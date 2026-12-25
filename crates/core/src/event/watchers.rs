@@ -233,7 +233,7 @@ fn watcher_init<W: WatcherKind>(
     let uv: *mut c_void = raw.cast();
     // SAFETY: `slot` is writable `W` storage (`uv` at offset 0, `fields` at `FIELDS_OFFSET`), and `lp` is live.
     unsafe {
-        fields_ptr.write(W::init_fields(lp.queue(runtime::LOOP_FAST_EVENTS), data));
+        fields_ptr.write(W::init_fields(lp.fast_events(), data));
         (W::INIT_UV)(legacy::raw_loop(lp.as_ptr()), uv);
         legacy::set_handle_data(uv, uv);
     }

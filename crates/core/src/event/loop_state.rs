@@ -92,11 +92,6 @@ impl<'a> LiveEventLoop<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.as_ptr().wrapping_byte_add(offset)
-    }
-
-    #[inline(always)]
     fn mutex_ptr(self) -> *mut c_void {
         self.raw().mutex.get().cast()
     }
@@ -112,15 +107,33 @@ impl<'a> LiveEventLoop<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveEventLoop<'a>` guarantees `self` is a live `Loop` with valid field `offset`.
-        unsafe { read(self.as_ptr(), offset) }
+    fn children_watcher_ptr(self) -> *mut c_void {
+        self.raw().children_watcher.get().cast()
     }
 
     #[inline(always)]
-    pub(crate) fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LiveEventLoop<'a>` guarantees `self` is a live `Loop` with writable field `offset`.
-        unsafe { write(self.as_ptr(), offset, value) }
+    pub(crate) fn children_kill_timer_ptr(self) -> *mut c_void {
+        self.raw().children_kill_timer.get().cast()
+    }
+
+    #[inline(always)]
+    pub(crate) fn exit_delay_timer_ptr(self) -> *mut c_void {
+        self.raw().exit_delay_timer.get().cast()
+    }
+
+    #[inline(always)]
+    pub(crate) fn events(self) -> *mut q::Queue {
+        self.raw().events.get()
+    }
+
+    #[inline(always)]
+    pub(crate) fn thread_events(self) -> *mut q::Queue {
+        self.raw().thread_events.get()
+    }
+
+    #[inline(always)]
+    pub(crate) fn fast_events(self) -> *mut q::Queue {
+        self.raw().fast_events.get()
     }
 
     #[inline(always)]
@@ -131,11 +144,6 @@ impl<'a> LiveEventLoop<'a> {
     #[inline(always)]
     pub(crate) fn set_recursive(self, value: i32) {
         self.raw().recursive.set(value);
-    }
-
-    #[inline(always)]
-    pub(crate) fn queue(self, offset: usize) -> *mut q::Queue {
-        self.read_field(offset)
     }
 }
 
@@ -173,10 +181,7 @@ pub(crate) unsafe fn handle_loop_wakeup(handle: *mut c_void) {
         };
         let mutex = lp.mutex_ptr();
         os::mutex_lock(mutex);
-        q::reovim_multiqueue_move_events(
-            lp.queue(runtime::LOOP_FAST_EVENTS),
-            lp.queue(runtime::LOOP_THREAD_EVENTS),
-        );
+        q::reovim_multiqueue_move_events(lp.fast_events(), lp.thread_events());
         os::mutex_unlock(mutex);
     }
 }
@@ -226,39 +231,35 @@ unsafe extern "C" fn deferred_native(argv: *mut *mut c_void) {
         let Some(lp) = LiveEventLoop::from_raw(args[0]) else {
             return;
         };
-        q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_EVENTS), event);
+        q::reovim_multiqueue_put_event(lp.events(), event);
     }
 }
 fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
-    lp.set_recursive(0);
-    lp.write_field(runtime::CLOSING, false);
-    lp.write_field(runtime::CHILDREN_SIZE, 0usize);
-    lp.write_field(runtime::CHILDREN_CAPACITY, 0usize);
-    lp.write_field(runtime::CHILDREN_ITEMS, ptr::null_mut::<c_void>());
+    let raw = lp.raw();
+    raw.recursive.set(0);
+    raw.closing.set(false);
+    raw.children_size.set(0);
+    raw.children_capacity.set(0);
+    raw.children_items.set(ptr::null_mut());
     // SAFETY: `lp` is live writable `Loop` storage being initialized on the main thread.
     unsafe {
         let uv = legacy::raw_loop(lp.as_ptr());
         legacy::init_loop(uv);
         legacy::set_loop_owner(uv, lp.as_ptr());
         let events = q::reovim_multiqueue_new(Some(entry_loop_on_put), lp.as_ptr());
-        lp.write_field(runtime::LOOP_EVENTS, events);
-        lp.write_field(
-            runtime::LOOP_FAST_EVENTS,
-            q::reovim_multiqueue_new_child(events),
-        );
-        lp.write_field(
-            runtime::LOOP_THREAD_EVENTS,
-            q::reovim_multiqueue_new(None, ptr::null_mut()),
-        );
+        raw.events.set(events);
+        raw.fast_events.set(q::reovim_multiqueue_new_child(events));
+        raw.thread_events
+            .set(q::reovim_multiqueue_new(None, ptr::null_mut()));
         os::mutex_init(lp.mutex_ptr());
         legacy::init_wakeup(uv, lp.async_handle_ptr(), legacy::loop_wakeup);
-        legacy::init_signal(uv, lp.field_ptr(runtime::CHILDREN_WATCHER));
-        for offset in [
-            runtime::CHILDREN_KILL_TIMER,
-            runtime::POLL_TIMER,
-            runtime::EXIT_DELAY_TIMER,
+        legacy::init_signal(uv, lp.children_watcher_ptr());
+        for timer in [
+            lp.children_kill_timer_ptr(),
+            lp.poll_timer_ptr(),
+            lp.exit_delay_timer_ptr(),
         ] {
-            legacy::init_timer(uv, lp.field_ptr(offset));
+            legacy::init_timer(uv, timer);
         }
     }
     mark_poll_timer(lp.poll_timer_ptr().addr(), false);
@@ -326,7 +327,7 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
 pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     let expired = poll_uv(lp, ms);
     // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
-    unsafe { q::reovim_multiqueue_process_events(lp.queue(runtime::LOOP_FAST_EVENTS)) };
+    unsafe { q::reovim_multiqueue_process_events(lp.fast_events()) };
     expired
 }
 
@@ -335,7 +336,7 @@ pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
 pub fn poll_main_loop(ms: i64) -> bool {
     // SAFETY: The main loop is a static, so its storage is live and zeroed before `loop_init`.
     unsafe { LiveEventLoop::from_raw(crate::startup::globals_retired::main_loop.get().cast()) }
-        .filter(|lp| !lp.queue(runtime::LOOP_FAST_EVENTS).is_null())
+        .filter(|lp| !lp.fast_events().is_null())
         .is_some_and(|lp| poll_live(lp, ms))
 }
 
@@ -344,7 +345,7 @@ fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {
         os::mutex_lock(mutex);
-        q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_THREAD_EVENTS), event);
+        q::reovim_multiqueue_put_event(lp.thread_events(), event);
         legacy::wake_loop(lp.async_handle_ptr());
         WAKE_PENDING.store(true, Ordering::Release);
         os::mutex_unlock(mutex);
@@ -374,17 +375,17 @@ fn on_put_live(lp: LiveEventLoop<'_>) {
 
 fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
     let mut result = true;
-    lp.write_field(runtime::CLOSING, true);
+    lp.raw().closing.set(true);
     crate::runtime_rs::uv::close_if_main(lp.as_ptr());
     // SAFETY: Caller owns teardown of a live initialized `Loop` on its owner thread.
     unsafe {
         os::mutex_destroy(lp.mutex_ptr());
-        for offset in [runtime::CHILDREN_WATCHER, runtime::CHILDREN_KILL_TIMER] {
-            legacy::close_handle(lp.field_ptr(offset), None);
+        for handle in [lp.children_watcher_ptr(), lp.children_kill_timer_ptr()] {
+            legacy::close_handle(handle, None);
         }
         legacy::close_handle(lp.poll_timer_ptr(), Some(legacy::loop_poll_timer_closed));
-        for offset in [runtime::EXIT_DELAY_TIMER, runtime::ASYNC_HANDLE] {
-            legacy::close_handle(lp.field_ptr(offset), None);
+        for handle in [lp.exit_delay_timer_ptr(), lp.async_handle_ptr()] {
+            legacy::close_handle(handle, None);
         }
         let start = if wait { os::hrtime_ns() } else { 0 };
         let mut didstop = false;
@@ -405,14 +406,10 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
                 didstop = true;
             }
         }
-        for offset in [
-            runtime::LOOP_FAST_EVENTS,
-            runtime::LOOP_THREAD_EVENTS,
-            runtime::LOOP_EVENTS,
-        ] {
-            q::reovim_multiqueue_free(lp.queue(offset));
+        for queue in [lp.fast_events(), lp.thread_events(), lp.events()] {
+            q::reovim_multiqueue_free(queue);
         }
-        reovim_xfree(lp.read_field(runtime::CHILDREN_ITEMS));
+        reovim_xfree(lp.raw().children_items.get().cast());
     }
     result
 }
@@ -422,8 +419,8 @@ fn purge_live(lp: LiveEventLoop<'_>) {
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards queue purges.
     unsafe {
         os::mutex_lock(mutex);
-        for offset in [runtime::LOOP_THREAD_EVENTS, runtime::LOOP_FAST_EVENTS] {
-            q::reovim_multiqueue_purge_events(lp.queue(offset));
+        for queue in [lp.thread_events(), lp.fast_events()] {
+            q::reovim_multiqueue_purge_events(queue);
         }
         os::mutex_unlock(mutex);
     }
@@ -434,7 +431,7 @@ fn size_live(lp: LiveEventLoop<'_>) -> usize {
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {
         os::mutex_lock(mutex);
-        let result = q::reovim_multiqueue_size(lp.queue(runtime::LOOP_THREAD_EVENTS));
+        let result = q::reovim_multiqueue_size(lp.thread_events());
         os::mutex_unlock(mutex);
         result
     }
