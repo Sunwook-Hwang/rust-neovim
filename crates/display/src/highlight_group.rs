@@ -318,10 +318,8 @@ fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
     }
     for _ in 0..100 {
         let g = host::get_group(current - 1);
-        // SAFETY: `namespace` is a live writable pointer and namespace tables are initialized.
-        let check = unsafe {
-            crate::highlight::core::namespace::ns_get_hl(namespace, current, true, g.set != 0)
-        };
+        let check =
+            crate::highlight::core::namespace::ns_get_hl(namespace, current, true, g.set != 0);
         if check == 0 {
             *id = current;
             return true;
@@ -341,27 +339,29 @@ fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
     *id = current;
     used
 }
+/// Resolves `id` in `namespace` to its highlight attribute, clearing `*optional` when a link
+/// overrides it.
+pub(crate) fn syn_ns_id2attr_ref(mut namespace: i32, mut id: i32, optional: &mut bool) -> i32 {
+    if final_id(&mut namespace, &mut id) {
+        *optional = false;
+    }
+    let g = host::get_group(id - 1);
+    let attr = crate::highlight::core::namespace::ns_get_hl(&mut namespace, id, false, g.set != 0);
+    if attr >= 0 || (*optional && namespace > 0) {
+        attr
+    } else {
+        g.attr
+    }
+}
 /// # Safety
 /// ID resolves to a native group; optional and host reference live editor storage.
 pub unsafe extern "C" fn reovim_syn_ns_id2attr(
-    mut namespace: i32,
-    mut id: i32,
+    namespace: i32,
+    id: i32,
     optional: *mut bool,
 ) -> i32 {
-    // SAFETY: Caller provides writable `optional` pointer; `id` resolves to a valid group.
-    unsafe {
-        if final_id(&mut namespace, &mut id) {
-            *optional = false;
-        }
-        let g = host::get_group(id - 1);
-        let attr =
-            crate::highlight::core::namespace::ns_get_hl(&mut namespace, id, false, g.set != 0);
-        if attr >= 0 || (*optional && namespace > 0) {
-            attr
-        } else {
-            g.attr
-        }
-    }
+    // SAFETY: Caller provides a valid writable `optional` pointer.
+    syn_ns_id2attr_ref(namespace, id, unsafe { &mut *optional })
 }
 /// Refreshes cached highlight attributes for every group after Normal colors change.
 pub extern "C" fn reovim_highlight_attr_set_all() {
@@ -1402,7 +1402,7 @@ pub extern "C" fn reovim_highlight_changed() {
             } else {
                 let mut optional = false;
                 reovim_base::editor_globals::HIGHLIGHT_USER
-                    .set(i, reovim_syn_ns_id2attr(-1, id, &mut optional));
+                    .set(i, syn_ns_id2attr_ref(-1, id, &mut optional));
                 reovim_base::editor_globals::HIGHLIGHT_STLNC.set(
                     i,
                     reovim_combine_stl_hlt(

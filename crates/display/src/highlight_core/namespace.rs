@@ -129,21 +129,21 @@ pub unsafe extern "C" fn ns_hl_def(
         (*p).hl_cached = false;
     }
 }
-/// # Safety
-/// Namespace pointer is writable; callbacks may relocate providers and group tables.
-pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
-    // SAFETY: Caller passes a valid writable `ns` pointer; provider and group tables are live.
-    unsafe {
-        if *ns == 0 {
+/// Looks up `id` in namespace `*ns` (updating `*ns` to the active or global namespace as needed).
+pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
+    if *ns == 0 {
+        return -1;
+    }
+    if *ns < 0 {
+        if reovim_base::editor_globals::ns_hl_active() <= 0 {
             return -1;
         }
-        if *ns < 0 {
-            if reovim_base::editor_globals::ns_hl_active() <= 0 {
-                return -1;
-            }
-            *ns = reovim_base::editor_globals::ns_hl_active();
-        }
-        let namespace = *ns;
+        *ns = reovim_base::editor_globals::ns_hl_active();
+    }
+    let namespace = *ns;
+    // SAFETY: Provider and group tables are live on the main editor thread; provider pointer is
+    // reacquired after definition/UI callbacks that may relocate the provider array.
+    let (item, valid) = unsafe {
         let p = provider(namespace);
         let mut item = super::ns_get_color(namespace, id, empty_color());
         let mut valid = item.version >= (*p).hl_valid;
@@ -203,12 +203,13 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
             super::ns_put_color(namespace, id, item);
             valid = true;
         }
-        let (result, reset_global) = resolve_ns_get_hl(item, valid, link, nodefault);
-        if reset_global {
-            *ns = 0;
-        }
-        result
+        (item, valid)
+    };
+    let (result, reset_global) = resolve_ns_get_hl(item, valid, link, nodefault);
+    if reset_global {
+        *ns = 0;
     }
+    result
 }
 /// # Safety
 /// Global namespace pointers and attribute caches are Native-owned and live.
