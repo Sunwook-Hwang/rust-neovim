@@ -15,7 +15,6 @@ macro_rules! safe_internal_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
         #[allow(non_snake_case, unused_variables)]
         pub(crate) fn $name($($arg:$typ),*)->$ret {
-            #[allow(unused_unsafe)]
             // SAFETY: Editor-thread completion boundary helper operating on active cmdline state.
             unsafe {$body}
         }
@@ -48,10 +47,16 @@ pub(super) fn init_line(first: i32, indent: i32, line: *mut c_void) {
         }
     }
 }
-safe_internal_boundary!(reovim_cmdline_at_end,()->bool, {command_load::<i32>(ccline(),3)>=command_load::<i32>(ccline(),2)});
-safe_internal_boundary!(reovim_cmdline_overstrike,()->bool, {command_load(ccline(),9)});
+pub(crate) fn reovim_cmdline_at_end() -> bool {
+    command_load::<i32>(ccline(), 3) >= command_load::<i32>(ccline(), 2)
+}
+pub(crate) fn reovim_cmdline_overstrike() -> bool {
+    command_load(ccline(), 9)
+}
 safe_internal_boundary!(reovim_cmdline_init,()->(), {ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE)});
-safe_internal_boundary!(reovim_get_cmdline_firstc,()->i32, {command_load(ccline(),5)});
+pub(crate) fn reovim_get_cmdline_firstc() -> i32 {
+    command_load(ccline(), 5)
+}
 pub fn reovim_get_cmdline_info() -> *mut c_void {
     ccline()
 }
