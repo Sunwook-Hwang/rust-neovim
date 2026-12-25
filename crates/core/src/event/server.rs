@@ -396,10 +396,8 @@ macro_rules! export {
         pub use $entry as $helper;
     };
     (safe_entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C RPC server entry point contract.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+        pub extern "C" fn $entry($($arg: $ty),*) -> $ret {
             $kernel($($arg),*)
         }
         pub use $entry as $helper;
