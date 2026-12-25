@@ -176,9 +176,8 @@ pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void) -> i32 {
     fmark.map_or(0, |mark| mark.read(fmark::POSITION).line)
 }
 
-/// # Safety
-/// Arguments follow do_buffer_ext's original action/range contracts.
-pub unsafe extern "C" fn reovim_buffer_dispatch(
+/// Dispatches buffer switching/wiping/unloading per `do_buffer_ext`.
+pub extern "C" fn reovim_buffer_dispatch(
     action: i32,
     start: i32,
     direction: i32,
@@ -196,19 +195,12 @@ pub unsafe extern "C" fn reovim_buffer_dispatch(
 
 pub use reovim_buffer_dispatch as do_buffer;
 
-/// # Safety
-/// Native title/icon allocations are owned; original pointers are deliberately retained after free.
-pub unsafe extern "C" fn reovim_buffer_free_titles() {
-    // SAFETY: Main-thread teardown freeing owned title/icon C strings.
-    unsafe {
-        reovim_xfree(
-            (*crate::storage::buffer_retired::reovim_buffer_last_title_value(false))
-                .cast::<c_void>(),
-        );
-        reovim_xfree(
-            (*crate::storage::buffer_retired::reovim_buffer_last_title_value(true))
-                .cast::<c_void>(),
-        );
+/// Frees the title and icon during shutdown; the slots are null afterwards.
+pub extern "C" fn reovim_buffer_free_titles() {
+    for icon in [false, true] {
+        let slot = super::buffer_retired::reovim_buffer_last_title_value(icon);
+        // SAFETY: the static slot is null or owns its string, and gives it up before the free.
+        unsafe { reovim_xfree(slot.replace(ptr::null_mut()).cast::<c_void>()) };
     }
 }
 
@@ -242,10 +234,9 @@ pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8) -> bool {
     unsafe { reovim_otherfile_buf(curbuf, name, ptr::null_mut(), false) }
 }
 
-/// # Safety
-/// Native title/icon strings are live; UI calls retain original icon-before-title ordering.
-pub unsafe extern "C" fn reovim_buffer_reset_title() {
-    // SAFETY: Main-thread access to retained title/icon C strings.
+/// Re-emits the retained icon and title strings (icon before title).
+pub extern "C" fn reovim_buffer_reset_title() {
+    // SAFETY: Main-thread read of retained title/icon C strings in static slots; each non-null pointer is NUL-terminated.
     unsafe {
         let icon = *crate::storage::buffer_retired::reovim_buffer_last_title_value(true);
         let title = *crate::storage::buffer_retired::reovim_buffer_last_title_value(false);
