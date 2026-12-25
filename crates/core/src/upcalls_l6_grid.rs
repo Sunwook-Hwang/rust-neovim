@@ -118,7 +118,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l6g_tui_set_size(p0: V, p1: i32, p2: i32);
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_tui_startup_timeout(p0: V);
+    pub safe fn reovim_upcall_l6g_tui_startup_timeout(p0: V);
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_comp_syn_init();
     #[cfg(not(test))]
@@ -152,7 +152,7 @@ mod tui_test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(_: V, _: i32, _: i32) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(_: V) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(_: V, _: i32, _: i32) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_: V) {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_: V) {}
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {}
