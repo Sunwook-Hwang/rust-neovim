@@ -972,27 +972,6 @@ pub unsafe fn reovim_set_has(set: *mut Set, key: *const u8, size: usize, kind: u
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_map_get(
-    map: *mut Map,
-    key: *const u8,
-    key_size: usize,
-    kind: u32,
-    value_size: usize,
-    initial: *const u8,
-) -> *const u8 {
-    // SAFETY: Caller upholds `Map` layout and `key` readability.
-    unsafe {
-        let map_ref = &mut *map;
-        let index = reovim_mh_get(&raw mut map_ref.set, key, key_size, kind);
-        if index == TOMBSTONE {
-            initial
-        } else {
-            map_ref.values.add(index as usize * value_size)
-        }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_set_destroy(set: *mut Set) {
     // SAFETY: Caller grants exclusive ownership of `set` and its backing allocations.
     unsafe {
