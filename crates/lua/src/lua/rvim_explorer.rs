@@ -44,6 +44,18 @@ fn collect_ignored_map(lua: LuaStack, idx: c_int, key: &CStr) -> HashMap<String,
     out
 }
 
+/// Pushes the identity key of a file: what `table.concat({ stat.type, stat.dev, stat.ino }, ":")`
+/// gives for its `uv.fs_lstat()` table.  Device and inode go through Lua numbers and Lua's own
+/// number-to-text rule, so a script can compare the key with one it makes itself.
+fn push_stat_key(lua: LuaStack, kind: &str, device: u64, inode: u64) {
+    lua.push_str(kind);
+    lua.push_bytes(b":");
+    lua.push_int(device as i64);
+    lua.push_bytes(b":");
+    lua.push_int(inode as i64);
+    lua.concat(5);
+}
+
 extern "C-unwind" fn scan_dir_impl(lua: LuaStack) -> c_int {
     let Some(dir) = lua.bytes(1) else {
         lua.create_table(0, 0);
@@ -72,7 +84,8 @@ extern "C-unwind" fn scan_dir_impl(lua: LuaStack) -> c_int {
         lua.create_table(0, 7);
         lua.set_bytes_field(c"name", &e.name);
         lua.set_bytes_field(c"path", &e.path);
-        lua.set_str_field(c"key", &e.stat_key);
+        push_stat_key(lua, e.kind, e.device, e.inode);
+        lua.set_field(-2, c"key");
         lua.set_int_field(c"size", e.size as i64);
         lua.set_int_field(c"mtime", e.mtime_sec);
         lua.set_bool_field(c"directory", e.is_dir);
