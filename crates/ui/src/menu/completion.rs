@@ -190,7 +190,6 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
         ptr::null_mut()
     }
 }
-/// # Safety
 /// Cursor is the corresponding independent Native static; returned pointers are
 /// borrowed. The extra byte holds the terminator after a truncated name and
 /// its magic separator; the original 256-byte copy limit remains unchanged.
@@ -207,51 +206,54 @@ pub(crate) fn reovim_get_menu_completion(index: i32, names_only: bool) -> *mut u
             cursor.menu = expand_menu;
             cursor.advance = false;
         }
-        let mut menu = cursor.menu;
+        let start = cursor.menu;
         // SAFETY: Caller invokes on the editor thread where the menu tree is live.
-        unsafe {
-            while !menu.is_null() {
-                let displayed = (*menu).displayed;
-                let skip = if names_only {
-                    super::reovim_menu_is_hidden(displayed)
-                        || super::reovim_menu_is_separator(displayed)
-                        || (*menu).children.is_null()
-                } else {
-                    super::reovim_menu_is_hidden(displayed)
-                        || (expand_emenu && super::reovim_menu_is_separator(displayed))
-                        || bytes(displayed).ends_with(b".")
-                };
-                if !skip {
-                    break;
+        let first = unsafe { start.as_ref() };
+        let Some(menu) = Siblings::from_first(first).find(|menu| {
+            let displayed = menu
+                .displayed_cstr()
+                .map_or(&[][..], core::ffi::CStr::to_bytes);
+            if names_only {
+                !super::menu_is_hidden_bytes(displayed)
+                    && !super::menu_is_separator_bytes(displayed)
+                    && menu.has_children()
+            } else {
+                !super::menu_is_hidden_bytes(displayed)
+                    && !(expand_emenu && super::menu_is_separator_bytes(displayed))
+                    && !displayed.ends_with(b".")
+            }
+        }) else {
+            cursor.menu = ptr::null_mut();
+            return ptr::null_mut();
+        };
+        cursor.menu = ptr::from_ref(menu).cast_mut();
+        let mut text = c"".as_ptr().cast_mut().cast::<u8>();
+        if menu.modes & expand_modes != 0 {
+            let use_english = cursor.advance;
+            text = if use_english {
+                menu.english_displayed
+            } else {
+                if menu.english_displayed.is_null() {
+                    cursor.advance = true;
                 }
-                menu = (*menu).next;
-            }
-            cursor.menu = menu;
-            if menu.is_null() {
-                return ptr::null_mut();
-            }
-            let mut text = c"".as_ptr().cast_mut().cast::<u8>();
-            if (*menu).modes & expand_modes != 0 {
-                text = if cursor.advance {
-                    (*menu).english_displayed
+                menu.displayed
+            };
+            if !names_only && menu.has_children() {
+                let src = if use_english {
+                    menu.english_bytes().map_or(&[][..], |(_, d)| d)
                 } else {
-                    if (*menu).english_displayed.is_null() {
-                        cursor.advance = true;
-                    }
-                    (*menu).displayed
+                    menu.displayed_cstr()
+                        .map_or(&[][..], core::ffi::CStr::to_bytes)
                 };
-                if !names_only && !(*menu).children.is_null() {
-                    let src = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                    format_submenu_label(&mut cursor.buffer, src);
-                    text = cursor.buffer.as_mut_ptr();
-                }
+                format_submenu_label(&mut cursor.buffer, src);
+                text = cursor.buffer.as_mut_ptr();
             }
-            if cursor.advance {
-                cursor.menu = (*menu).next;
-            }
-            cursor.advance = !cursor.advance;
-            text
         }
+        if cursor.advance {
+            cursor.menu = menu.next;
+        }
+        cursor.advance = !cursor.advance;
+        text
     })
 }
 
