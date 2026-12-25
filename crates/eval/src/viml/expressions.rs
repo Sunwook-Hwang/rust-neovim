@@ -82,24 +82,16 @@ pub(crate) fn reovim_viml_scale(num: f64, base: u8, exponent: u64, negative: boo
     result
 }
 pub(crate) fn reovim_viml_new_node(kind: i32) -> *mut Node {
-    // SAFETY: `xmalloc` returns valid storage for `Node`, which we fully initialize before returning.
-    unsafe {
-        let node = crate::allocation::xmalloc(size_of::<Node>()).cast::<Node>();
-        ptr::write(
-            node,
-            Node {
-                kind,
-                children: ptr::null_mut(),
-                next: ptr::null_mut(),
-                start: Position { line: 0, column: 0 },
-                length: 0,
-                data: Data {
-                    raw: [MaybeUninit::new(0); 3],
-                },
-            },
-        );
-        node
-    }
+    Box::into_raw(Box::new(Node {
+        kind,
+        children: ptr::null_mut(),
+        next: ptr::null_mut(),
+        start: Position { line: 0, column: 0 },
+        length: 0,
+        data: Data {
+            raw: [MaybeUninit::new(0); 3],
+        },
+    }))
 }
 /// # Safety
 /// AST is acyclic, owns all nodes and only string nodes own their data allocation.
@@ -139,7 +131,7 @@ pub unsafe fn reovim_viml_free_ast(mut ast: Ast) {
                 if matches!((*(*current)).kind, 26 | 27) {
                     crate::allocation::xfree((*(*current)).data.string.value.cast());
                 }
-                crate::allocation::xfree((*current).cast());
+                drop(Box::from_raw(*current));
                 *current = ptr::null_mut();
             }
         }
