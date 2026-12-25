@@ -50,15 +50,12 @@ fn id(i: usize) -> i32 {
 fn ends(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
 }
-/// # Safety
-/// The host command identifiers describe the live Native command table.
-pub unsafe extern "C" fn reovim_skip_command(e: *const Exarg) -> bool {
-    unsafe {
-        (*e).skip != 0
-            && ((*e).cmdidx < 0
-                || (*e).cmdidx as usize >= native::SKIP_COUNT
-                || native::skip_flag((*e).cmdidx as usize) == 0)
-    }
+/// Returns whether command `e` should be skipped while inside a false conditional branch.
+pub fn reovim_skip_command(e: &Exarg) -> bool {
+    e.skip != 0
+        && (e.cmdidx < 0
+            || e.cmdidx as usize >= native::SKIP_COUNT
+            || native::skip_flag(e.cmdidx as usize) == 0)
 }
 /// # Safety
 /// Command storage permits the original visual-range rewrite; modifiers are writable and search callbacks may reenter Native.
