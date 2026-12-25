@@ -1,6 +1,6 @@
 use super::{
     EventCallback, HandleKind, close_handle, dispatch, fast_callback_boundary, ffi, handle_id,
-    handle_ptr, is_closing_handle, register_handle, status, update_callback,
+    handle_ptr, register_handle, status, update_callback,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
 use core::ffi::c_void;
@@ -52,41 +52,6 @@ pub fn timer_start(
         |entry| &mut entry.event,
         Some(EventCallback::Timer(Box::new(callback))),
     )
-}
-
-pub fn timer_again(id: TimerId) -> UvResult<()> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the active timer live.
-    status(unsafe { ffi::uv_timer_again(timer) })
-}
-
-pub fn timer_stop(id: TimerId) -> UvResult<()> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the active timer live. The callback remains for timer_again.
-    status(unsafe { ffi::uv_timer_stop(timer) })
-}
-
-pub fn timer_set_repeat(id: TimerId, repeat_ms: u64) -> UvResult<()> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the active timer live.
-    unsafe { ffi::uv_timer_set_repeat(timer, repeat_ms) };
-    Ok(())
-}
-
-pub fn timer_get_repeat(id: TimerId) -> UvResult<u64> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the active timer live.
-    Ok(unsafe { ffi::uv_timer_get_repeat(timer) })
-}
-
-pub fn timer_due_in(id: TimerId) -> UvResult<u64> {
-    let timer = handle_ptr(id.0, KIND)?;
-    // SAFETY: the registry keeps the active timer live.
-    Ok(unsafe { ffi::uv_timer_get_due_in(timer) })
-}
-
-pub fn timer_is_closing(id: TimerId) -> bool {
-    is_closing_handle(id.0, KIND)
 }
 
 pub fn timer_close(id: TimerId) {

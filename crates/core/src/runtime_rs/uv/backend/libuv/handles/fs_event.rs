@@ -119,17 +119,6 @@ pub fn fs_event_stop(id: FsEventId) -> UvResult<()> {
     update_callback(id.0, KIND, |entry| &mut entry.event, None)
 }
 
-pub fn fs_event_getpath(id: FsEventId) -> UvResult<Vec<u8>> {
-    let handle = handle_ptr(id.0, KIND)?;
-    let mut size = 4096usize;
-    let mut buf = vec![0u8; size];
-    // SAFETY: the registry owns the active handle and `buf` has `size` writable bytes.
-    let code = unsafe { ffi::uv_fs_event_getpath(handle, buf.as_mut_ptr().cast(), &mut size) };
-    status(code)?;
-    buf.truncate(size);
-    Ok(buf)
-}
-
 pub fn fs_event_is_closing(id: FsEventId) -> bool {
     is_closing_handle(id.0, KIND)
 }
