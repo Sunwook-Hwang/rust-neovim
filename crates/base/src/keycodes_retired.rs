@@ -1231,19 +1231,16 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn message(msg: &core::ffi::CStr) {
-        // SAFETY: `msg` is a valid NUL-terminated error string; `emsg` is an exported C symbol.
-        unsafe {
-            crate::upcalls::emsg(msg.as_ptr().cast());
-        }
+        crate::upcalls::emsg_cstr(msg);
     }
 }
 
 macro_rules! entry_safe {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
         /// Retains the C entry point of the retired `keycodes.c`; same contract as the C function.
+        /// Sound without caller preconditions: all arguments are plain scalars and `$body` is safe.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };
@@ -1291,8 +1288,7 @@ entry!("replace_termcodes", entry_replace_termcodes,
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
 extern "C" fn alloc_u8(size: usize) -> *mut u8 {
-    // SAFETY: Allocates `size` bytes from the live global editor allocator.
-    unsafe { crate::allocation::xmalloc(size).cast() }
+    host::malloc(size).cast()
 }
 
 entry!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: *mut u8) -> *mut u8,
