@@ -157,14 +157,8 @@ fn cluster_len(bytes: &[u8]) -> usize {
     if len == 0 {
         return 0;
     }
-    // SAFETY: `bytes` is readable for `len` bytes and `utf_composinglike` is the live host callback.
-    let n = unsafe {
-        crate::grapheme::reovim_utfc_ptr2len_len(
-            bytes.as_ptr(),
-            len,
-            crate::value::mbyte::retired::utf_composinglike,
-        )
-    };
+    // SAFETY: `bytes` is readable for `len` bytes.
+    let n = unsafe { crate::grapheme::reovim_utfc_ptr2len_len(bytes.as_ptr(), len) };
     n.max(0) as usize
 }
 

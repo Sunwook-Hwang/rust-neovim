@@ -207,10 +207,7 @@ fn line_len(n: i32) -> i32 {
         if *line != 0 {
             loop {
                 let width = plines::chartabsize(win, line, col);
-                line = line.add(crate::grapheme::reovim_utfc_ptr2len(
-                    line,
-                    crate::value::mbyte::retired::utf_composinglike,
-                ) as usize);
+                line = line.add(crate::grapheme::reovim_utfc_ptr2len(line) as usize);
                 if *line == 0 {
                     break;
                 }

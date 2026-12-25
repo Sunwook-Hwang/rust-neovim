@@ -552,7 +552,6 @@ fn build_index(
 
         let mut has_non_ascii = false;
         let mut has_cross_class_boundary = false;
-        let compose = crate::value::mbyte::retired::utf_composinglike;
         let property = crate::value::mbyte::retired::reovim_unicode_property;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
@@ -622,8 +621,7 @@ fn build_index(
 
                 let mut i = 0usize;
                 while i < line_len {
-                    let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
-                        as usize)
+                    let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i)) as usize)
                         .clamp(1, line_len - i);
                     let Some(cls) = word_class_at(i) else {
                         i += clen;
@@ -632,7 +630,7 @@ fn build_index(
                     let w_start = i;
                     i += clen;
                     while i < line_len {
-                        let nclen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                        let nclen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i))
                             as usize)
                             .clamp(1, line_len - i);
                         match word_class_at(i) {
@@ -674,13 +672,12 @@ fn has_at_least_chars(idx: &BufferWordIndex, entry: &WordEntry, min_chars: usize
     if bytes.is_ascii() {
         return true;
     }
-    let compose = crate::value::mbyte::retired::utf_composinglike;
     let base = idx.word_ptr(entry);
     let mut i = 0usize;
     let mut count = 0usize;
     while i < bytes.len() {
         // SAFETY: `idx.word_ptr(entry)` is NUL-terminated at `bytes.len()` inside `idx.arena`.
-        let clen = (unsafe { crate::grapheme::reovim_utfc_ptr2len(base.add(i), compose) } as usize)
+        let clen = (unsafe { crate::grapheme::reovim_utfc_ptr2len(base.add(i)) } as usize)
             .clamp(1, bytes.len() - i);
         count += 1;
         if count >= min_chars {
@@ -834,9 +831,8 @@ pub(crate) fn next_match(
     } else if query.pattern.len() <= 16 {
         let mut stack = [0u8; 17];
         stack[..query.pattern.len()].copy_from_slice(query.pattern);
-        let compose = crate::value::mbyte::retired::utf_composinglike;
         // SAFETY: `stack` is NUL-terminated after the copied pattern.
-        let len = unsafe { crate::grapheme::reovim_utfc_ptr2len(stack.as_ptr(), compose) };
+        let len = unsafe { crate::grapheme::reovim_utfc_ptr2len(stack.as_ptr()) };
         len as usize >= query.pattern.len()
     } else {
         false

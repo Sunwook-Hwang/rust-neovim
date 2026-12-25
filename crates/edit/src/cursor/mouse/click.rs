@@ -704,10 +704,7 @@ pub unsafe fn reovim_do_mouse(
                         );
                         if reovim_base::option_values::SELECTION.first_byte() == b'e' && *p != 0 {
                             (reovim_base::window_cursor::cursor()).col +=
-                                crate::grapheme::reovim_utfc_ptr2len(
-                                    p,
-                                    crate::value::mbyte::retired::utf_composinglike,
-                                );
+                                crate::grapheme::reovim_utfc_ptr2len(p);
                         }
                         reovim_base::window_cursor::update_cursor(super::word_end);
                     }

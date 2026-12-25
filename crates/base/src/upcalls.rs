@@ -30,12 +30,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_get_var_value(name: *const u8) -> *mut u8;
     /// Writes the text shown for `c` into `text`, up to a NUL.
     pub safe fn reovim_upcall_l4e_t_transchar(c: i32, text: &mut [u8; 11]);
-    /// `utf_composinglike(p1, p2, state)` callback for `keycodes_retired`.
-    pub fn reovim_upcall_l0_utf_composinglike(
-        p1: *const u8,
-        p2: *const u8,
-        state: *mut i32,
-    ) -> bool;
     /// `reovim_os_getenv_noalloc(name)` callback for `environment_users`.
     pub fn reovim_upcall_l0_os_getenv_noalloc(name: *const u8) -> *const u8;
     /// `semsg_bytes(ptr, len)` callback for `environment_{identity,users}` on Windows.

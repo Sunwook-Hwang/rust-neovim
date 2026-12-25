@@ -717,10 +717,7 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
                                 let mut width = 0;
                                 while p < reg.end[0] {
                                     width += host::chartabsize(win, p, width);
-                                    p = p.add(crate::grapheme::reovim_utfc_ptr2len(
-                                        p,
-                                        crate::value::mbyte::retired::utf_composinglike,
-                                    ) as usize);
+                                    p = p.add(crate::grapheme::reovim_utfc_ptr2len(p) as usize);
                                 }
                                 slot.borrow_mut().indent = width;
                             }

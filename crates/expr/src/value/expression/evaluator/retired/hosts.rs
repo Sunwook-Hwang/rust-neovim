@@ -69,7 +69,6 @@ pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_scr
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_vim_table;
 pub(crate) use crate::value::expression::text::retired::reovim_chartab;
 pub(crate) use crate::value::mbyte::retired::mb_strnicmp;
-pub(crate) use crate::value::mbyte::retired::utf_composinglike;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;

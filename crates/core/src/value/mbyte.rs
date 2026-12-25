@@ -455,8 +455,7 @@ pub unsafe extern "C" fn reovim_mb_off_next(base: *const u8, p: *const u8) -> i3
         if off == 0 {
             0
         } else {
-            grapheme::reovim_utfc_ptr2len(p.offset(-(off as isize)), retired::utf_composinglike)
-                - off
+            grapheme::reovim_utfc_ptr2len(p.offset(-(off as isize))) - off
         }
     }
 }
@@ -917,11 +916,7 @@ fn iconv_string_vec(
                     *out = b'?';
                     out = out.add(1);
                 }
-                let n = grapheme::reovim_utfc_ptr2len_len(
-                    from,
-                    left as i32,
-                    retired::utf_composinglike,
-                ) as usize;
+                let n = grapheme::reovim_utfc_ptr2len_len(from, left as i32) as usize;
                 // It is 0 at a NUL, and past the end when that cuts the character off.
                 let n = n.clamp(1, left);
                 from = from.add(n);

@@ -613,37 +613,6 @@ pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
     grapheme::utf_iscomposing_first(c)
 }
 
-#[cfg(not(test))]
-pub unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
-    // Without a state, as with one that is still 0: only the two characters count.
-    let mut fresh = 0;
-    // SAFETY: Caller passes valid UTF-8 pointers `p1`/`p2`, and null or a grapheme state.
-    unsafe {
-        if *p2 < 128 {
-            return false;
-        }
-        let state = state.as_mut().unwrap_or(&mut fresh);
-        grapheme::reovim_composinglike(p1, p2, state, arabic_shape())
-    }
-}
-
-#[cfg(test)]
-pub unsafe extern "C" fn utf_composinglike(
-    _p1: *const u8,
-    p2: *const u8,
-    _state: *mut i32,
-) -> bool {
-    // SAFETY: Test stub reads 2 bytes of the caller's UTF-8 test buffer.
-    unsafe { *p2 == 0xcc && *p2.add(1) == 0x81 }
-}
-
-pub unsafe extern "C" fn utf_iscomposing(c1: i32, c2: i32, state: *mut i32) -> bool {
-    // SAFETY: Caller passes null or a valid writable grapheme state pointer.
-    let state = unsafe { state.as_mut() };
-    !crate::utf8proc::grapheme_break_stateful(c1, c2, state)
-        || grapheme::reovim_arabic_combine(c1, c2, arabic_shape())
-}
-
 pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer `p` and writable `firstc`.
     unsafe {

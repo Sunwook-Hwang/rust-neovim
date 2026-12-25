@@ -336,10 +336,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
             }
             RegionKind::Linewise => {}
         }
-        let length = crate::grapheme::reovim_utfc_ptr2len(
-            funcs_retired::native::ml_get_pos(&last),
-            crate::value::mbyte::retired::utf_composinglike,
-        );
+        let length = crate::grapheme::reovim_utfc_ptr2len(funcs_retired::native::ml_get_pos(&last));
         if length > 1 {
             last.col = last.col.wrapping_add(length - 1);
         }

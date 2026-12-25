@@ -1,7 +1,6 @@
 //! Neovim byte clusters with borrowed utf8proc rules and option snapshots.
 use crate::utf8::{byte_length, decode_bounded_slice, decode_with_length_slice};
 use std::ffi::c_int;
-type Compose = unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool;
 
 // Rust owners can borrow their composing state without a C callback adapter.
 #[inline]
@@ -9,7 +8,7 @@ pub unsafe fn cluster_from_length_with<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
     mut len: usize,
-    mut compose: impl FnMut(*const u8, *const u8, *mut i32) -> bool,
+    mut compose: impl FnMut(*const u8, *const u8, &mut i32) -> bool,
 ) -> c_int {
     // SAFETY: caller supplies the same byte length and bounds as `reovim_utfc_ptr2len*`.
     unsafe {
@@ -48,15 +47,23 @@ pub unsafe fn cluster_from_length_with<const BOUNDED: bool>(
     }
 }
 
+/// [`reovim_composinglike`] with the current 'arabicshape'.
+///
+/// # Safety
+/// As for [`reovim_composinglike`].
+#[inline(always)]
+unsafe fn continues_cluster(first: *const u8, second: *const u8, state: &mut i32) -> bool {
+    // SAFETY: the caller supplies readable character boundaries.
+    unsafe { reovim_composinglike(first, second, state, crate::live_state::arabic_shaping()) }
+}
+
 /// Return the first cluster's byte length, keeping the host's Unicode rules.
 ///
 /// # Safety
 /// `p` must be a readable NUL-terminated byte string whose first cluster fits
-/// in `c_int`. `compose` must implement the host's composing predicate, may
-/// read only within the provided terminated string, and must not unwind or
-/// retain the state pointer. Legacy 5/6-byte encodings are intentionally kept.
-pub unsafe fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> c_int {
-    // SAFETY: the caller provides a terminated string and valid callback.
+/// in `c_int`. Legacy 5/6-byte encodings are intentionally kept.
+pub unsafe fn reovim_utfc_ptr2len(p: *const u8) -> c_int {
+    // SAFETY: the caller provides a terminated string.
     unsafe {
         let first = *p;
         if first == 0 {
@@ -69,7 +76,7 @@ pub unsafe fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> c_int {
             p,
             usize::MAX,
             byte_length(p, usize::MAX),
-            |a, b, state| compose(a, b, state),
+            |a, b, state| continues_cluster(a, b, state),
         )
     }
 }
@@ -78,14 +85,14 @@ pub unsafe fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> c_int {
 ///
 /// # Safety
 /// For positive size, `p` must point to `size` readable bytes or a shorter
-/// NUL-terminated string. The callback must obey the same contract as above.
-/// Each non-ASCII next character is checked for truncation before the callback.
-pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int, compose: Compose) -> c_int {
+/// NUL-terminated string. Each non-ASCII next character is checked for truncation
+/// before it is read.
+pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int) -> c_int {
     if size <= 0 {
         return 0;
     }
     let size = size as usize;
-    // SAFETY: the caller supplies a bounded/terminated string and callback.
+    // SAFETY: the caller supplies a bounded/terminated string.
     unsafe {
         let first = *p;
         if first == 0 {
@@ -95,7 +102,7 @@ pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int, compose: Compos
             return 1;
         }
         cluster_from_length_with::<true>(p, size, byte_length(p, size), |a, b, state| {
-            compose(a, b, state)
+            continues_cluster(a, b, state)
         })
     }
 }

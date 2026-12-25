@@ -294,10 +294,7 @@ pub fn reovim_replace_do_bs(limit: i32) {
                 while index < inserted_length {
                     column += cell_width(crate::cursor::curwin(), p.add(index as usize), column);
                     // Native counts cluster bytes from the original p on each iteration.
-                    index += crate::grapheme::reovim_utfc_ptr2len(
-                        p,
-                        crate::value::mbyte::retired::utf_composinglike,
-                    );
+                    index += crate::grapheme::reovim_utfc_ptr2len(p);
                 }
                 column -= start_column;
                 update_cursor(|pos| pos.col += inserted_length);

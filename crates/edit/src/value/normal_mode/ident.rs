@@ -62,9 +62,7 @@ pub unsafe fn reovim_find_ident_at_pos(
                 crate::input::edit::reovim_input_unicode_property,
             )
         };
-        let width = |p: *const u8| {
-            crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
-        };
+        let width = |p: *const u8| crate::grapheme::reovim_utfc_ptr2len(p);
         let eval = flags & EVAL != 0;
         let mut pass = i32::from(flags & IDENT == 0);
         let mut col;

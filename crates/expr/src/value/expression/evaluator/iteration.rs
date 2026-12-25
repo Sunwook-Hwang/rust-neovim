@@ -150,12 +150,7 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
 /// The first character of `text`, with its composing characters; `text` ends with a NUL.
 fn next_character(text: &[u8]) -> Option<&[u8]> {
     // SAFETY: `text` is NUL-terminated.
-    let len = unsafe {
-        crate::grapheme::reovim_utfc_ptr2len(
-            text.as_ptr(),
-            super::retired::hosts::utf_composinglike,
-        )
-    };
+    let len = unsafe { crate::grapheme::reovim_utfc_ptr2len(text.as_ptr()) };
     text.get(..len as usize).filter(|text| !text.is_empty())
 }
 

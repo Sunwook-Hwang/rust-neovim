@@ -2209,10 +2209,7 @@ fn eval_statusline(
         let mut fill = 0;
         if opts.present & vim_hf::statusline_bits()[0] != 0 {
             if *opts.fillchar.data == 0
-                || crate::grapheme::reovim_utfc_ptr2len(
-                    opts.fillchar.data,
-                    crate::value::mbyte::retired::utf_composinglike,
-                ) as usize
+                || crate::grapheme::reovim_utfc_ptr2len(opts.fillchar.data) as usize
                     != opts.fillchar.size
             {
                 helpers::set_expected_bytes(err, b"fillchar", b"single character", None);

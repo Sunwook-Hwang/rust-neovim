@@ -300,10 +300,11 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         let mut composing = false;
                         if reovim_base::live_state::delcombine() {
                             let p = super::lifecycle::cursor_text();
-                            composing = (crate::value::mbyte::retired::utf_composinglike)(
+                            composing = crate::grapheme::reovim_composinglike(
                                 p,
                                 p.add(crate::utf8::reovim_utf_ptr2len(p) as usize),
-                                ptr::null_mut(),
+                                &mut 0,
+                                reovim_base::live_state::arabic_shaping(),
                             );
                         }
                         crate::input::edit::lifecycle::delete_character(false);

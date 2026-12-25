@@ -235,10 +235,6 @@ const _: () = {
         reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes;
     let _: unsafe extern "C-unwind" fn(*const u8, usize) =
         crate::upcall_exports_l0::reovim_upcall_l0_siemsg_bytes;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut i32) -> bool =
-        reovim_base::upcalls::reovim_upcall_l0_utf_composinglike;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut i32) -> bool =
-        crate::upcall_exports_l0::reovim_upcall_l0_utf_composinglike;
     let _: unsafe extern "C-unwind" fn(i32) -> bool = reovim_base::upcalls::vim_isprintc;
     let _: unsafe extern "C" fn(i32) -> bool =
         crate::value::expression::text::retired::vim_isprintc;

@@ -44,18 +44,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, le
 }
 
 /// # Safety
-/// `p1`/`p2` point to UTF-8 sequences; `state` is optional composition state.
-#[unsafe(export_name = "reovim_upcall_l0_utf_composinglike")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf_composinglike(
-    p1: *const u8,
-    p2: *const u8,
-    state: *mut i32,
-) -> bool {
-    // SAFETY: forwards to internal `utf_composinglike` entry point.
-    unsafe { crate::value::mbyte::retired::utf_composinglike(p1, p2, state) }
-}
-
-/// # Safety
 /// Forwards `reovim_os_getenv_noalloc` for `reovim-base::environment_users`.
 #[unsafe(export_name = "reovim_upcall_l0_os_getenv_noalloc")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_getenv_noalloc(name: *const u8) -> *const u8 {

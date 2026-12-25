@@ -682,11 +682,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             || action != 5
                             || crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
                             || *start == 0
-                            || *start.add(crate::grapheme::reovim_utfc_ptr2len(
-                                start,
-                                crate::value::mbyte::retired::utf_composinglike,
-                            ) as usize)
-                                == 0
+                            || *start.add(crate::grapheme::reovim_utfc_ptr2len(start) as usize) == 0
                         {
                             break;
                         }

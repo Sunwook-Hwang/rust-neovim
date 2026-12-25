@@ -163,10 +163,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                     if *p.add(1) == 0 {
                         update_cursor(|pos| pos.col += 1);
                     } else {
-                        (*s).index = crate::grapheme::reovim_utfc_ptr2len(
-                            p,
-                            crate::value::mbyte::retired::utf_composinglike,
-                        );
+                        (*s).index = crate::grapheme::reovim_utfc_ptr2len(p);
                         if *p.add((*s).index as usize) == 0 {
                             update_cursor(|pos| pos.col += (*s).index);
                         }
