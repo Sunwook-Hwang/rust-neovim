@@ -255,7 +255,13 @@ fn stop_live(rs: LiveRStream<'_>) {
     stop_inner_live(rs);
     rs.write_field(rstream_host::WANT_READ, false);
 }
-pub(crate) unsafe fn handle_read_buffer(handle: *mut c_void, _suggested: usize, buf: *mut c_void) {
+/// # Safety
+/// Invoked by libuv read allocation with `handle->data` pointing to the `Stream`.
+pub(crate) unsafe extern "C" fn handle_read_buffer(
+    handle: *mut c_void,
+    _suggested: usize,
+    buf: *mut c_void,
+) {
     // SAFETY: Invoked by libuv read allocation with `handle->data` pointing to the `Stream`.
     unsafe {
         let Some(rs) = LiveStream::from_raw(legacy::handle_data(handle)).map(LiveRStream::new)
@@ -301,7 +307,13 @@ fn invoke(rs: LiveRStream<'_>, eof: bool) {
         }
     }
 }
-pub(crate) unsafe fn handle_read_complete(uv: *mut c_void, count: isize, _buf: *const c_void) {
+/// # Safety
+/// Invoked by libuv read completion with `uv->data` pointing to the `Stream`.
+pub(crate) unsafe extern "C" fn handle_read_complete(
+    uv: *mut c_void,
+    count: isize,
+    _buf: *const c_void,
+) {
     // SAFETY: Invoked by libuv read completion with `uv->data` pointing to the `Stream`.
     unsafe {
         let Some(rs) = LiveStream::from_raw(legacy::handle_data(uv)).map(LiveRStream::new) else {
@@ -321,7 +333,9 @@ pub(crate) unsafe fn handle_read_complete(uv: *mut c_void, count: isize, _buf: *
         rs.record_read(count as usize);
     }
 }
-pub(crate) unsafe fn handle_read_file_idle(handle: *mut c_void) {
+/// # Safety
+/// Invoked by libuv idle callback for file-backed read streams.
+pub(crate) unsafe extern "C" fn handle_read_file_idle(handle: *mut c_void) {
     // SAFETY: Invoked by libuv idle callback for file-backed read streams.
     unsafe {
         let Some(rs) = LiveStream::from_raw(legacy::handle_data(handle)).map(LiveRStream::new)
@@ -441,15 +455,6 @@ fn may_close_live(rs: LiveRStream<'_>) {
     stream::may_close_live(rs.as_live_stream());
 }
 macro_rules! export {
-    (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Native read stream/handle/buffer layout and pending callback lifetime match the static host.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this read stream shim.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
     (void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
         export!(void $c_name, $entry, $kernel, ($($arg: $ty),*));
         pub use $entry as $helper;
@@ -498,9 +503,6 @@ export!(void "rstream_stop", entry_rstream_stop, reovim_event_rstream_rstream_st
 export!(ret "rstream_available", entry_rstream_available, reovim_event_rstream_rstream_available, LiveRStream::available, () -> usize, 0);
 export!(void "rstream_consume", entry_rstream_consume, reovim_event_rstream_rstream_consume, consume_live, (consumed: usize));
 export!(void "rstream_may_close", entry_rstream_may_close, reovim_event_rstream_rstream_may_close, may_close_live, ());
-export!(shim reovim_event_rstream_alloc_cb, handle_read_buffer, (handle: *mut c_void, suggested: usize, buf: *mut c_void) -> ());
-export!(shim reovim_event_rstream_read_cb, handle_read_complete, (uv: *mut c_void, count: isize, buf: *const c_void) -> ());
-export!(shim reovim_event_rstream_fread_idle_cb, handle_read_file_idle, (handle: *mut c_void) -> ());
 
 #[cfg(test)]
 mod tests {
