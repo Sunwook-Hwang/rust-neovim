@@ -12,7 +12,7 @@ pub use callbacks::*;
 mod io;
 pub use io::*;
 mod process;
-pub use process::{process_env, process_slot, spawn, stdio};
+pub use process::{process_slot, spawn, stdio};
 
 // Loop and wakeup.
 

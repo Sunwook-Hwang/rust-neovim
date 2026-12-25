@@ -1,10 +1,41 @@
 //! Backend stdio/spawn and close/exit callbacks are direct Rust process paths.
 #[path = "libuv_proc_retired.rs"]
 pub mod retired;
-use super::{libuv_proc_host, proc::LiveProc, proc_host, stream_host};
+use super::{
+    libuv_proc_host,
+    proc::{LiveProc, NativeProc},
+    proc_host, stream_host,
+};
 use crate::environment::reovim_os_free_fullenv;
 use crate::runtime_rs::uv::legacy;
-use core::ffi::c_void;
+use core::{
+    cell::{Cell, UnsafeCell},
+    ffi::c_void,
+    mem::{self, MaybeUninit, offset_of},
+};
+
+#[repr(C)]
+struct NativeLibuvProc {
+    _proc: NativeProc,
+    _uv_process: UnsafeCell<[MaybeUninit<u8>; 136]>,
+    _options_exit_cb: Cell<*mut c_void>,
+    _options_file: Cell<*mut c_void>,
+    _options_args: Cell<*mut c_void>,
+    options_env: Cell<*mut *mut c_void>,
+    _options_rest: UnsafeCell<[MaybeUninit<u8>; 32]>,
+    _stdio: UnsafeCell<[MaybeUninit<u8>; 64]>,
+}
+
+const _: () = {
+    assert!(
+        mem::size_of::<NativeLibuvProc>() == libuv_proc_host::OBJECT_SIZE
+            && mem::align_of::<NativeLibuvProc>() == 8
+    );
+    assert!(offset_of!(NativeLibuvProc, _uv_process) == 1456);
+    assert!(offset_of!(NativeLibuvProc, _options_exit_cb) == 1592);
+    assert!(offset_of!(NativeLibuvProc, options_env) == 1592 + 24);
+    assert!(offset_of!(NativeLibuvProc, _stdio) == 1656);
+};
 
 pub use legacy::stdio as reovim_event_libuv_proc_libuv_proc_stdio;
 
@@ -45,12 +76,10 @@ pub(crate) unsafe fn handle_process_closed(handle: *mut c_void) {
         let Some(lp) = LiveProc::from_raw(legacy::handle_data(handle)) else {
             return;
         };
-        if let Some(callback) =
-            lp.read_field::<Option<unsafe extern "C" fn(*mut c_void)>>(proc_host::INTERNAL_CLOSE_CB)
-        {
+        if let Some(callback) = lp.raw().internal_close_cb.get() {
             callback(lp.as_ptr());
         }
-        let env = legacy::process_env(lp.as_ptr());
+        let env = (*lp.as_ptr().cast::<NativeLibuvProc>()).options_env.get();
         if !env.is_null() {
             reovim_os_free_fullenv(env.cast());
         }
@@ -63,28 +92,36 @@ pub(crate) unsafe fn handle_process_exited(handle: *mut c_void, status: i64, sig
         let Some(lp) = LiveProc::from_raw(legacy::handle_data(handle)) else {
             return;
         };
+        let raw = lp.raw();
         let win_sig = if proc_host::WINDOWS {
-            lp.read_field::<u8>(proc_host::EXIT_SIGNAL)
+            raw.exit_signal.get()
         } else {
             0
         };
-        lp.write_field(
-            proc_host::STATUS,
-            compute_exit_status(status, signal, win_sig, proc_host::WINDOWS),
-        );
-        let callback =
-            lp.read_field::<unsafe extern "C" fn(*mut c_void)>(proc_host::INTERNAL_EXIT_CB);
-        callback(lp.as_ptr());
+        raw.status.set(compute_exit_status(
+            status,
+            signal,
+            win_sig,
+            proc_host::WINDOWS,
+        ));
+        if let Some(callback) = raw.internal_exit_cb.get() {
+            callback(lp.as_ptr());
+        }
     }
 }
 
 fn init_proc_live(lp: LiveProc<'_>, loop_: *mut c_void, data: *mut c_void, kind: i32) {
-    lp.write_field(proc_host::KIND, kind);
-    lp.write_field(proc_host::DATA, data);
-    lp.write_field(proc_host::LOOP, loop_);
-    lp.write_field(proc_host::STATUS, -1i32);
-    lp.write_field(proc_host::OUT + stream_host::FD, 1i32);
-    lp.write_field(proc_host::ERR + stream_host::FD, 2i32);
+    let raw = lp.raw();
+    raw.kind.set(kind);
+    raw.data.set(data);
+    raw.loop_.set(loop_);
+    raw.status.set(-1);
+    if let Some(out) = lp.stream(proc_host::OUT) {
+        out.write_field(stream_host::FD, 1i32);
+    }
+    if let Some(err) = lp.stream(proc_host::ERR) {
+        err.write_field(stream_host::FD, 2i32);
+    }
 }
 
 pub unsafe fn init_proc_object(

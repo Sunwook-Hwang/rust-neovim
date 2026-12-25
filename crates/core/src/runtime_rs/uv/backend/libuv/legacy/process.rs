@@ -42,11 +42,6 @@ pub fn process_slot(process: *mut c_void) -> *mut c_void {
     process.wrapping_byte_add(1456)
 }
 
-pub unsafe fn process_env(process: *mut c_void) -> *mut *mut c_void {
-    // SAFETY: the caller owns initialized process options with a synchronous native env array.
-    unsafe { read(process.byte_add(OPTIONS), OPTION_ENV) }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn stdio(
     p: *mut c_void,
