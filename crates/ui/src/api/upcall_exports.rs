@@ -69,13 +69,13 @@ upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values:
 upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_api_clear_error, (err: *mut Error), super::helpers::api_clear_error(err));
 upcall_export!(reovim_upcall_l6a_api_free_object, (o: Object), super::helpers::api_free_object(o));
-upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String, super::helpers::entry_api_metadata_raw());
+upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, safe, () -> String, super::helpers::entry_api_metadata_raw());
 upcall_export!(reovim_upcall_l6a_entry_cstr_as_string, (p: *const u8) -> String, super::helpers::entry_cstr_as_string(p));
 upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::entry_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_clear_error_native, (err: *mut Error), super::helpers::reovim_api_api_clear_error_native(err));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_free_dict_native, (d: Dict), super::helpers::reovim_api_api_free_dict_native(d));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_free_object_native, (o: Object), super::helpers::reovim_api_api_free_object_native(o));
-upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, () -> Object, super::helpers::reovim_api_api_metadata_native());
+upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, safe, () -> Object, super::helpers::reovim_api_api_metadata_native());
 upcall_export!(reovim_upcall_l6a_reovim_api_copy_array_native, (a: Array, arena: *mut Arena) -> Array, super::helpers::reovim_api_copy_array_native(a, arena));
 upcall_export!(reovim_upcall_l6a_reovim_api_copy_object_native, (o: Object, arena: *mut Arena) -> Object, super::helpers::reovim_api_copy_object_native(o, arena));
 upcall_export!(reovim_upcall_l6a_reovim_api_cstr_as_string, (p: *const u8) -> String, super::helpers::reovim_api_cstr_as_string(p));
