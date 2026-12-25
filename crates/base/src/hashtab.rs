@@ -212,6 +212,23 @@ impl HashTable {
         self.locked -= 1;
     }
 
+    /// Update counters after writing a key into an empty (`was_empty`) or tombstone slot.
+    #[inline]
+    pub fn record_add(&mut self, was_empty: bool) {
+        self.used += 1;
+        self.changed = self.changed.wrapping_add(1);
+        if was_empty {
+            self.filled += 1;
+        }
+    }
+
+    /// Update counters after replacing a live slot's key with the tombstone.
+    #[inline]
+    pub fn record_remove(&mut self) {
+        self.used -= 1;
+        self.changed = self.changed.wrapping_add(1);
+    }
+
     /// Record the backing array and reset counters after rehashing into `new_size` slots.
     #[inline]
     pub fn finish_resize(&mut self, new_array: *mut HashItem, new_size: usize) {
@@ -242,45 +259,6 @@ pub unsafe fn reovim_hash_init(table: *mut HashTable) {
         table.write_bytes(0, 1);
         (*table).array = std::ptr::addr_of_mut!((*table).smallarray).cast();
         (*table).mask = 15;
-    }
-}
-
-/// Populate a previously looked-up empty slot and update table counters.
-///
-/// # Safety
-/// `table` must be writable and initialized. `item` must be its NULL/tombstone
-/// slot, and `key` a live NUL-terminated key with the given hash. After this
-/// call, C must run `hash_may_resize` before another lookup.
-pub unsafe fn reovim_hash_add_item(
-    table: *mut HashTable,
-    item: *mut HashItem,
-    key: *const u8,
-    hash: usize,
-) {
-    // SAFETY: all storage is supplied by C, including any aliased embedded slot.
-    unsafe {
-        (*table).used += 1;
-        (*table).changed = (*table).changed.wrapping_add(1);
-        if (*item).key.is_null() {
-            (*table).filled += 1;
-        }
-        (*item).key = key;
-        (*item).hash = hash;
-    }
-}
-
-/// Mark a live slot deleted without freeing its key.
-///
-/// # Safety
-/// `table` must be writable and initialized with `item` as a live slot.
-/// `removed` must be its tombstone. C must run `hash_may_resize` afterwards;
-/// key/value ownership and cleanup remain the caller's responsibility.
-pub unsafe fn reovim_hash_remove(table: *mut HashTable, item: *mut HashItem, removed: *const u8) {
-    // SAFETY: the caller supplies a live slot and the table's tombstone.
-    unsafe {
-        (*table).used -= 1;
-        (*table).changed = (*table).changed.wrapping_add(1);
-        (*item).key = removed;
     }
 }
 
@@ -465,18 +443,24 @@ pub unsafe fn reovim_hash_add_item_full(
     key: *const u8,
     hash: usize,
 ) {
-    // SAFETY: caller upholds `reovim_hash_add_item` and `reovim_hash_may_resize` contracts.
+    // SAFETY: caller upholds `table`/`item` validity and `reovim_hash_may_resize` contract;
+    // slot writes finish before borrowing `&mut HashTable` so embedded `smallarray` slots never alias.
     unsafe {
-        reovim_hash_add_item(table, item, key, hash);
+        let was_empty = (*item).key.is_null();
+        (*item).key = key;
+        (*item).hash = hash;
+        (*table).record_add(was_empty);
         reovim_hash_may_resize(table, 0);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_hash_remove_full(table: *mut HashTable, item: *mut HashItem) {
-    // SAFETY: caller upholds `reovim_hash_remove` and `reovim_hash_may_resize` contracts.
+    // SAFETY: caller upholds `table`/`item` validity and `reovim_hash_may_resize` contract;
+    // slot write finishes before borrowing `&mut HashTable` so embedded `smallarray` slots never alias.
     unsafe {
-        reovim_hash_remove(table, item, host::removed());
+        (*item).key = host::removed();
+        (*table).record_remove();
         reovim_hash_may_resize(table, 0);
     }
 }
@@ -733,5 +717,12 @@ mod inline_compare_tests {
             0
         );
         assert_eq!(table.smallarray[3].key, key.as_ptr());
+
+        table.record_add(true);
+        assert_eq!((table.used, table.filled, table.changed), (2, 2, 2));
+        table.record_add(false);
+        assert_eq!((table.used, table.filled, table.changed), (3, 2, 3));
+        table.record_remove();
+        assert_eq!((table.used, table.filled, table.changed), (2, 2, 4));
     }
 }
