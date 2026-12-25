@@ -2258,6 +2258,9 @@ impl VarScope {
     }
 }
 
+/// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
+const NAME_WITHOUT_SCOPE: &[u8] = b"version";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VarNameParse<'a> {
     Bare(&'a [u8]),
@@ -2300,9 +2303,8 @@ evaluation!(find_var_ht_dict, reovim_find_var_ht_dict, (e, name: *const u8, len:
             None => return ptr::null_mut(),
             Some(VarNameParse::Bare(bare)) => {
                 *varname = name;
-                let item = lookup(&*eval_host::compat_table(), bare);
-                if !is_empty_slot(&*item) {
-                    return eval_host::compat_table();
+                if bare == NAME_WITHOUT_SCOPE {
+                    return ptr::addr_of_mut!((*eval_host::vim_dict()).table);
                 }
                 *dict = eval_host::scope_dict(i32::from(b'l'));
                 if (*dict).is_null() {

@@ -92,22 +92,6 @@ thread_local! {
         const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
         const { core::cell::UnsafeCell::new(zero_dict()) };
-    static COMPAT_HASHTAB: core::cell::UnsafeCell<HashTable> = const {
-        core::cell::UnsafeCell::new(HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: ptr::null_mut(),
-            smallarray: [const {
-                HashItem {
-                    hash: 0,
-                    key: ptr::null_mut(),
-                }
-            }; 16],
-        })
-    };
     static VIMVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
         const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static VIMVARDICT: core::cell::UnsafeCell<Dict> =
@@ -160,7 +144,7 @@ thread_local! {
     vim_var(c"statusmsg".as_ptr().cast(), 2, 0),
     vim_var(c"shell_error".as_ptr().cast(), 1, 2),
     vim_var(c"this_session".as_ptr().cast(), 2, 0),
-    vim_var(c"version".as_ptr().cast(), 1, 3),
+    vim_var(c"version".as_ptr().cast(), 1, 2),
     vim_var(c"lnum".as_ptr().cast(), 1, 4),
     vim_var(c"termrequest".as_ptr().cast(), 2, 2),
     vim_var(c"termresponse".as_ptr().cast(), 2, 2),
@@ -478,10 +462,6 @@ pub mod var_host_fns {
 pub mod eval_host_fns {
     use super::*;
 
-    #[inline(always)]
-    pub(crate) fn compat_table() -> *mut HashTable {
-        COMPAT_HASHTAB.with(core::cell::UnsafeCell::get)
-    }
     #[inline(always)]
     pub fn global_dict() -> *mut Dict {
         GLOBVARDICT.with(core::cell::UnsafeCell::get)

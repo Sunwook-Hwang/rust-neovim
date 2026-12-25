@@ -763,8 +763,6 @@ pub(super) fn init() {
         );
         reovim_init_var_dict(vim_dict, retired::var_runtime_host::vim_scope(), 1);
         (*vim_dict).lock = 2;
-        let compat_table = super::eval_host::compat_table();
-        crate::hashtab::reovim_hash_init(compat_table);
         let vimvars = core::slice::from_raw_parts_mut(
             retired::var_runtime_host::vimvars(),
             retired::VIMVAR_COUNT,
@@ -776,9 +774,6 @@ pub(super) fn init() {
             let key = variable.item.key.as_mut_ptr();
             if variable.item.value.kind != UNKNOWN {
                 crate::hashtab::reovim_hash_add(dict_table(vim_dict), key);
-            }
-            if variable.flags & 1 != 0 {
-                crate::hashtab::reovim_hash_add(compat_table, key);
             }
         }
     }

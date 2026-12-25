@@ -1946,7 +1946,7 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
             if d.is_null() {
                 d = if table == ptr::addr_of_mut!((*eval_host::global_dict()).table) {
                     eval_host::global_dict()
-                } else if table == eval_host::compat_table() {
+                } else if table == vars::dict_table(eval_host::vim_dict()) {
                     eval_host::vim_dict()
                 } else {
                     let item =
