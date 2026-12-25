@@ -1,24 +1,20 @@
 //! Affix (.aff) file reader for building spell files.
 //! Records live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use crate::{
+    regex_engine::CompiledRegex,
     spell_characters as characters,
     spell_file_read::decode_cluster_slice,
     spell_models::{RepEntry, SpellInfo},
     spell_wordtree as wordtree,
     upcalls::{
         reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_os_fopen as os_fopen,
-        reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
         reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
-        reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l3_vim_regcomp as vim_regcomp,
+        reovim_upcall_l3_vim_fgets as vim_fgets,
         reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     },
 };
-use core::{
-    cell::Cell,
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{cell::Cell, ffi::CStr, ptr};
 use reovim_base::{allocation, utf8};
 use std::collections::HashMap;
 
@@ -76,8 +72,9 @@ const M_FLAG_NOT_NUMBER: i32 = 30;
 const M_ILLEGAL_FLAG: i32 = 31;
 const M_NAME_TOO_LONG: i32 = 32;
 
+#[derive(Default)]
 pub struct AffFile {
-    pub enc: *mut u8,
+    pub enc: Option<Vec<u8>>,
     pub flagtype: i32,
     pub rare: u32,
     pub keepcase: u32,
@@ -96,36 +93,12 @@ pub struct AffFile {
     pub comp: HashMap<Vec<u8>, i32>,
 }
 
-impl Default for AffFile {
-    fn default() -> Self {
-        Self {
-            enc: ptr::null_mut(),
-            flagtype: 0,
-            rare: 0,
-            keepcase: 0,
-            bad: 0,
-            needaffix: 0,
-            circumfix: 0,
-            needcomp: 0,
-            comproot: 0,
-            compforbid: 0,
-            comppermit: 0,
-            nosuggest: 0,
-            pfxpostpone: 0,
-            ignoreextra: false,
-            pref: HashMap::new(),
-            suff: HashMap::new(),
-            comp: HashMap::new(),
-        }
-    }
-}
-
 pub struct AffEntry {
     pub chop: Option<Vec<u8>>,
     pub add: Option<Vec<u8>>,
     pub flags: Option<Vec<u8>>,
     pub cond: Option<Vec<u8>>,
-    pub prog: Cell<*mut c_void>,
+    pub prog: Cell<Option<CompiledRegex>>,
     pub compforbid: u8,
     pub comppermit: u8,
 }
@@ -137,7 +110,7 @@ impl Default for AffEntry {
             add: None,
             flags: None,
             cond: None,
-            prog: Cell::new(ptr::null_mut()),
+            prog: Cell::new(None),
             compforbid: 0,
             comppermit: 0,
         }
@@ -150,23 +123,6 @@ pub struct AffHeader {
     pub combine: i32,
     pub follows: i32,
     pub entries: Vec<AffEntry>,
-}
-
-impl Drop for AffFile {
-    fn drop(&mut self) {
-        // SAFETY: `enc` was allocated by `enc_canonize` (or null), and each `ae.prog` was
-        // compiled by `regcomp` (or null).
-        unsafe {
-            allocation::reovim_xfree(self.enc.cast());
-            for map in [&self.pref, &self.suff] {
-                for ah in map.values() {
-                    for ae in &ah.entries {
-                        regfree(ae.prog.get());
-                    }
-                }
-            }
-        }
-    }
 }
 
 use reovim_base::libc_ext::fclose;
@@ -192,17 +148,6 @@ pub fn parse_signed_digits(bytes: &[u8]) -> (i32, usize) {
     }
     let signed = if neg { -(val as i32) } else { val as i32 };
     (signed, pos)
-}
-fn regcomp(expr: &CStr, strict: bool) -> *mut c_void {
-    let flags = 1 + 2 + if strict { 4 } else { 0 };
-    // SAFETY: `expr` is a valid NUL-terminated `CStr` compiled on the main editor thread.
-    unsafe { vim_regcomp(expr.as_ptr().cast(), flags).cast() }
-}
-fn regfree(prog: *mut c_void) {
-    // SAFETY: caller guarantees `prog` is null or a compiled regex program.
-    unsafe {
-        regex_free_program(prog.cast());
-    }
 }
 pub(crate) enum FormatArg<'a> {
     Bytes(&'a [u8]),
@@ -918,14 +863,20 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             let is_affix = eq(item_cstr(0), c"PFX") || eq(item_cstr(0), c"SFX");
             let is_prefix = *items[0] == b'P';
 
-            if rule(c"SET", 2) && aff.enc.is_null() {
-                aff.enc = enc_canonize(items[1]);
-                if !ascii
-                    && reovim_spell_affix_conv_setup_failed(spin.conv_slot.as_spin_ptr(), aff.enc)
+            if rule(c"SET", 2) && aff.enc.is_none() {
+                let raw = enc_canonize(items[1]);
+                if !raw.is_null() {
+                    aff.enc = Some(CStr::from_ptr(raw.cast()).to_bytes_with_nul().to_vec());
+                }
+                if !ascii && reovim_spell_affix_conv_setup_failed(spin.conv_slot.as_spin_ptr(), raw)
                 {
-                    let enc_cstr = (!aff.enc.is_null()).then(|| CStr::from_ptr(aff.enc.cast()));
+                    let enc_cstr = aff
+                        .enc
+                        .as_deref()
+                        .and_then(|b| CStr::from_bytes_until_nul(b).ok());
                     message(M_CONV_UNSUPPORTED, Some(fname_cstr), 0, enc_cstr);
                 }
+                allocation::reovim_xfree(raw.cast());
                 spin.conv_slot.conv_fail = true;
             } else if rule(c"FLAG", 2) && aff.flagtype == AFT_CHAR {
                 if eq(item_cstr(1), c"long") {
@@ -1196,12 +1147,13 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                         let cond_bytes = CStr::from_ptr(items[4].cast()).to_bytes();
                         e.cond = Some(cond_bytes.to_vec());
                         format_affix_condition(&mut buf, is_prefix, cond_bytes);
-                        let compiled = regcomp(
+                        let compiled = CompiledRegex::compile(
                             CStr::from_bytes_until_nul(&buf).expect("NUL-terminated condition"),
-                            true,
+                            1 + 2 + 4,
                         );
+                        let failed = compiled.is_none();
                         e.prog.set(compiled);
-                        if compiled.is_null() {
+                        if failed {
                             message(
                                 M_BROKEN_CONDITION,
                                 Some(fname_cstr),
@@ -1253,11 +1205,10 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                                                 .to_vec();
                                             format_affix_condition(&mut buf, true, &new_cond);
                                             e.cond = Some(new_cond);
-                                            regfree(e.prog.get());
-                                            e.prog.set(regcomp(
+                                            e.prog.set(CompiledRegex::compile(
                                                 CStr::from_bytes_until_nul(&buf)
                                                     .expect("NUL-terminated condition"),
-                                                false,
+                                                1 + 2,
                                             ));
                                         }
                                     }

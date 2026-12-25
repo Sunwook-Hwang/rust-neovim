@@ -1,6 +1,5 @@
 //! Dictionary (.dic) and word-list readers for building spell files, including the generation
 //! of affixed words. Words go into the Native-visible word tree; nothing is cached across calls.
-use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_affix::{self as affix, AFT_NUM, AH_KEY_LEN, AffFile, MAXLINELEN, MAXWLEN};
 use crate::spell_characters as characters;
 use crate::spell_file_read::count_clusters_slice;
@@ -571,14 +570,14 @@ fn aff_word(
             // Skip a postponed prefix (no chop string and no flags), a chop string that
             // is not shorter than the word, a condition that does not match and, for a
             // circumfix, a second affix that lacks or has the CIRCUMFIX flag as required.
-            let mut prog = e.prog.get();
-            let cond_matches = prog.is_null() || {
-                // SAFETY: `prog` is a compiled affix regex and `word_z` is NUL-terminated.
-                let matched = unsafe {
-                    regex_exec_program((&raw mut prog).cast(), false, word_z.as_ptr().cast_mut(), 0)
-                };
-                e.prog.set(prog);
-                matched
+            let cond_matches = match e.prog.take() {
+                None => true,
+                Some(mut prog) => {
+                    let matched = CStr::from_bytes_until_nul(word_z)
+                        .is_ok_and(|word_cstr| prog.is_match(word_cstr));
+                    e.prog.set(Some(prog));
+                    matched
+                }
             };
             if !((combine_pref || affile.pfxpostpone == 0 || e.chop.is_some() || e.flags.is_some())
                 && e.chop.as_deref().is_none_or(|c| c.len() < wordlen)
