@@ -145,40 +145,36 @@ pub fn reovim_ins_ctrl_hat() {
 }
 /// Toggle reverse-insert mode (`<C-_>`).
 pub fn reovim_ins_ctrl_() {
-    // SAFETY: Single-threaded editor runtime; reverse-insert globals and cursor are live.
-    unsafe {
-        if super::with_edit_state(|s| s.revins.on && s.revins.chars != 0 && s.revins.scol >= 0) {
-            while crate::input::edit::lifecycle::cursor_character() != 0 {
-                let old = super::with_edit_state(|s| {
-                    let prev = s.revins.chars;
-                    s.revins.chars -= 1;
-                    prev
-                });
-                if old == 0 {
-                    break;
-                }
-                update_cursor(|pos| pos.col += 1);
+    if super::with_edit_state(|s| s.revins.on && s.revins.chars != 0 && s.revins.scol >= 0) {
+        while crate::input::edit::lifecycle::cursor_character() != 0 {
+            let old = super::with_edit_state(|s| {
+                let prev = s.revins.chars;
+                s.revins.chars -= 1;
+                prev
+            });
+            if old == 0 {
+                break;
             }
+            update_cursor(|pos| pos.col += 1);
         }
-        reovim_base::option_values::REVINS.set(!reovim_base::option_values::REVINS.get());
-        let revins_on = *crate::input::state::state_hf::mode() == 16
-            && reovim_base::option_values::REVINS.get();
-        let col = cursor().col;
-        super::with_edit_state(|s| {
-            s.revins.on = revins_on;
-            if revins_on {
-                s.revins.scol = col;
-                s.revins.legal += 1;
-                s.revins.chars = 0;
-            } else {
-                s.revins.scol = -1;
-            }
-        });
-        if revins_on {
-            super::ui::reovim_undisplay_dollar();
-        }
-        show_mode();
     }
+    reovim_base::option_values::REVINS.set(!reovim_base::option_values::REVINS.get());
+    let revins_on = mode_state() == 16 && reovim_base::option_values::REVINS.get();
+    let col = cursor().col;
+    super::with_edit_state(|s| {
+        s.revins.on = revins_on;
+        if revins_on {
+            s.revins.scol = col;
+            s.revins.legal += 1;
+            s.revins.chars = 0;
+        } else {
+            s.revins.scol = -1;
+        }
+    });
+    if revins_on {
+        super::ui::reovim_undisplay_dollar();
+    }
+    show_mode();
 }
 /// Toggle Insert/Replace mode (`<Insert>`).
 pub fn reovim_ins_insert(replace_state: i32) {
@@ -201,39 +197,30 @@ pub fn reovim_ins_insert(replace_state: i32) {
 }
 /// Handle `<Del>` in Insert mode.
 pub fn reovim_ins_del() {
-    // SAFETY: Single-threaded editor runtime; deletion/join services and insert state are live.
-    unsafe {
-        if !super::arrow::reovim_stop_arrow() {
-            return;
-        }
-        if crate::input::edit::lifecycle::cursor_character() == 0 {
-            let column = cursor().col;
-            if !backspace_allowed(108) || join(2, false, true, false, false) == 0 {
-                crate::input::edit::movement::beep(BACKSPACE_BEEP);
-            } else {
-                set_cursor_col(column);
-                if *crate::input::state::state_hf::mode() & 0x200 != 0
-                    && reovim_base::editor_globals::orig_line_count()
-                        > *super::buffer()
-                            .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                            .cast::<i32>()
-                {
-                    reovim_base::editor_globals::set_orig_line_count(
-                        *super::buffer()
-                            .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                            .cast::<i32>(),
-                    );
-                }
-            }
-        } else if !crate::input::edit::lifecycle::delete_character(false) {
-            crate::input::edit::movement::beep(BACKSPACE_BEEP);
-        }
-        reovim_base::editor_globals::set_did_ai(false);
-        reovim_base::editor_globals::set_did_si(false);
-        reovim_base::editor_globals::set_can_si(false);
-        reovim_base::editor_globals::set_can_si_back(false);
-        super::super::buffer::reovim_append_char_to_redobuff(DELETE_KEY);
+    if !super::arrow::reovim_stop_arrow() {
+        return;
     }
+    if crate::input::edit::lifecycle::cursor_character() == 0 {
+        let column = cursor().col;
+        if !backspace_allowed(108) || join(2, false, true, false, false) == 0 {
+            crate::input::edit::movement::beep(BACKSPACE_BEEP);
+        } else {
+            set_cursor_col(column);
+            let line_count = crate::cursor::buf_line_count(crate::cursor::curbuf());
+            if mode_state() & 0x200 != 0
+                && reovim_base::editor_globals::orig_line_count() > line_count
+            {
+                reovim_base::editor_globals::set_orig_line_count(line_count);
+            }
+        }
+    } else if !crate::input::edit::lifecycle::delete_character(false) {
+        crate::input::edit::movement::beep(BACKSPACE_BEEP);
+    }
+    reovim_base::editor_globals::set_did_ai(false);
+    reovim_base::editor_globals::set_did_si(false);
+    reovim_base::editor_globals::set_can_si(false);
+    reovim_base::editor_globals::set_can_si_back(false);
+    super::super::buffer::reovim_append_char_to_redobuff(DELETE_KEY);
 }
 
 /// Handle `<C-G>` prefix commands in Insert mode.
