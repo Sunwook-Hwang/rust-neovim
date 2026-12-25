@@ -109,7 +109,11 @@ fn run_joined(command: &mut ExCommand, text: &CStr) {
                 }
             }
             CMD_EXECUTE => {
-                hosts::reovim_message_execute_line(ptr, ptr::from_mut(command).cast());
+                crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+                    Some(text),
+                    command.source.get(),
+                    hosts::DOCMD_NOWAIT_VERBOSE,
+                );
             }
             _ => {}
         }

@@ -920,11 +920,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_get_scriptname
 );
 check_upcall_same!(
-    reovim_upcall_rt_get_sourced_lnum,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_get_sourced_lnum,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_get_sourced_lnum
-);
-check_upcall_same!(
     reovim_upcall_rt_new_script_item,
     reovim_state::upcalls_runtime::reovim_upcall_rt_new_script_item,
     reovim_runtime::upcall_exports::reovim_upcall_rt_new_script_item

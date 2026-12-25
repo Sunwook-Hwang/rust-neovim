@@ -47,7 +47,6 @@ c!(reovim_upcall_l4e_alist_add, (V, *mut u8, N));
 c!(reovim_upcall_l4e_alist_clear, (V));
 c!(reovim_upcall_l4e_alist_unlink, (V));
 c!(reovim_upcall_l4e_check_arg_idx, (V));
-c!(reovim_upcall_l4e_do_cmdline, (*mut u8, Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, V, N) -> N);
 c!(reovim_upcall_l4e_expand_sfile, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_get_pressedreturn, () -> B);
 c!(reovim_upcall_l4e_set_pressedreturn, (B));

@@ -4,7 +4,6 @@
 use crate::allocation::Arena;
 use crate::runtime::{self as rt, retired as rtr};
 use crate::script::api_object::ApiArray as Array;
-use crate::upcalls_l4_eval::Getter;
 use crate::value::{
     List, Value,
     abi_types::{EvalFuncData, Exarg, ScriptContext},
@@ -77,7 +76,6 @@ e!(reovim_upcall_rt_estack_push_ufunc, (ufunc: *mut c_void, lnum: i32), rt::reov
 e!(reovim_upcall_rt_estack_sfile, (which: i32) -> *mut u8, rt::reovim_estack_sfile(which));
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
 e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));
-e!(reovim_upcall_rt_get_sourced_lnum, (fgetline: Option<Getter>, cookie: *mut c_void) -> i32, rt::lines::reovim_get_sourced_lnum(fgetline, cookie));
 e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out));
 e!(reovim_upcall_rt_script_autoload, (name: *const u8, name_len: usize, reload: bool) -> bool, rt::autoload::reovim_script_autoload(name, name_len, reload));
 e!(reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));

@@ -18,8 +18,6 @@ type CV = *const c_void;
 type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
-/// `command::lines::Getter`: the line-source callback `do_cmdline` reads from.
-pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_alist_exp(a: *mut u8, b: *mut N, c: *mut *mut *mut u8, d: B) -> N;
@@ -80,12 +78,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_viml_init_simple(a: V, b: V, c: V);
 
     // C6b-1b: command
-    pub fn reovim_upcall_l4e_do_cmdline(
-        a: *mut u8,
-        b: Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>,
-        c: V,
-        d: N,
-    ) -> N;
     pub fn reovim_upcall_l4e_expand_sfile(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_get_pressedreturn() -> B;
     pub safe fn reovim_upcall_l4e_set_pressedreturn(a: B);
@@ -565,7 +557,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_get_command_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
-        reovim_upcall_l4e_do_cmdline(*mut u8, Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, V, N) -> N;
         reovim_upcall_l4e_do_ecmd(N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;

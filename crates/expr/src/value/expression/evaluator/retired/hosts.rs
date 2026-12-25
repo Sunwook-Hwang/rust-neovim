@@ -56,7 +56,6 @@ pub(crate) use crate::runtime::retired::c_get_scriptname as get_scriptname;
 pub(crate) use crate::runtime::retired::c_script_is_lua as script_is_lua;
 pub(crate) use crate::storage::buffer_retired::buflist_findnr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_set_ref_in_findfunc as set_ref_in_findfunc;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_get_pressedreturn as get_pressedreturn;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_pressedreturn as set_pressedreturn;
@@ -101,10 +100,6 @@ const W_FOLDEXPR_CONTEXT: usize = 1584;
 const W_P_FDT: usize = reovim_state::typed_refs::win::FOLDTEXT.offset();
 /// `offsetof(win_T, w_p_fde)`
 const W_P_FDE: usize = 920;
-/// `offsetof(exarg_T, ea_getline)`
-const EA_GETLINE: usize = 168;
-/// `offsetof(exarg_T, cookie)`
-const EA_COOKIE: usize = 176;
 /// `sizeof(yankreg_T)` (`_Alignof` 8)
 const YANKREG_SIZE: usize = 40;
 /// `sizeof(xfmark_T)` (`_Alignof` 8)
@@ -115,18 +110,16 @@ const VV_SHELL_ERROR: i32 = 6;
 const HLF_E: i32 = 6;
 const K_UI_MESSAGES: i32 = 4;
 /// `DOCMD_NOWAIT | DOCMD_VERBOSE`
-const DOCMD_NOWAIT_VERBOSE: i32 = 3;
+pub(crate) const DOCMD_NOWAIT_VERBOSE: i32 = 3;
 const IOSIZE: usize = 1025;
 const K_OBJECT_TYPE_STRING: i32 = 4;
 
 /// Offsets and sizes the ported callbacks hard-code, in this order, for the test.
-pub static reovim_eval_native_layout: [usize; 9] = [
+pub static reovim_eval_native_layout: [usize; 7] = [
     B_ML_LINE_COUNT,
     W_FOLDEXPR_CONTEXT,
     W_P_FDT,
     W_P_FDE,
-    EA_GETLINE,
-    EA_COOKIE,
     YANKREG_SIZE,
     XFMARK_SIZE,
     size_of::<AutocmdWindow>(),
@@ -480,27 +473,6 @@ pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
             HLF_E,
             true,
         )
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_message_execute_line(text: *const u8, command: *mut c_void) {
-    const EX_GETLINE: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::ExargTag,
-        Option<unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-    > = reovim_state::typed_refs::FieldOffset::new(EA_GETLINE);
-    const EX_COOKIE: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::ExargTag,
-        *mut c_void,
-    > = reovim_state::typed_refs::FieldOffset::new(EA_COOKIE);
-    // `ea_getline` may be NULL: it is passed on as a plain pointer.
-    // SAFETY: Caller supplies a live `exarg_T*` and NUL-terminated `text` on the editor main thread.
-    unsafe {
-        let ea = reovim_state::typed_refs::TypedRef::<reovim_state::typed_refs::ExargTag>::from_raw_unchecked(command);
-        do_cmdline(
-            text.cast_mut(),
-            ea.read(EX_GETLINE),
-            ea.read(EX_COOKIE),
-            DOCMD_NOWAIT_VERBOSE,
-        );
     }
 }
 

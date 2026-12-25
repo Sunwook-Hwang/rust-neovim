@@ -294,8 +294,7 @@ pub(super) const fn empty_exarg() -> Exarg {
         bad_char: 0,
         useridx: 0,
         errmsg: ptr::null_mut(),
-        ea_getline: ptr::null(),
-        cookie: ptr::null_mut(),
+        source: crate::value::abi_types::SourceSlot::NONE,
         cstack: ptr::null_mut(),
         line_end: ptr::null_mut(),
         line_kept: ptr::null_mut(),
@@ -1626,7 +1625,6 @@ use crate::command::arguments::reovim_cmd_get_bad_name;
 use crate::command::arguments::reovim_cmd_getargcmd;
 use crate::command::arguments::reovim_cmd_has_expr_args;
 use crate::command::arguments::reovim_cmd_skip_arg;
-use crate::command::commandline::reovim_do_cmdline;
 use crate::command::directories::reovim_cmd_change_directory;
 use crate::command::directories::reovim_cmd_free_directories;
 use crate::command::dispatch::reovim_apply_cmdmod;
@@ -1748,7 +1746,6 @@ pub use crate::command::arguments::{
     reovim_cmd_find_nextcmd as find_nextcmd, reovim_cmd_getargcmd as getargcmd,
     reovim_cmd_skip_arg as skip_cmd_arg,
 };
-pub use crate::command::commandline::reovim_do_cmdline as do_cmdline;
 pub use crate::command::directories::{
     reovim_cmd_change_directory as changedir_func, reovim_cmd_free_directories as free_cd_dir,
 };
@@ -1789,7 +1786,7 @@ pub use crate::command::settings::{
     reovim_set_no_hlsearch as set_no_hlsearch,
 };
 
-const _: () = assert!(core::mem::size_of::<Exarg>() == 208);
+const _: () = assert!(core::mem::size_of::<Exarg>() == 200);
 const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
 
 pub extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {

@@ -89,7 +89,9 @@ pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u
 }
 #[inline]
 fn source_getter(command: &crate::command::ranges::Exarg) -> bool {
-    crate::command::lines::command_source(command)
+    command
+        .source
+        .get()
         .is_some_and(|source| source.kind() == reovim_base::line_source::SourceKind::Script)
 }
 #[repr(C)]

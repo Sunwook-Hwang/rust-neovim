@@ -1,13 +1,11 @@
 //! The sources of command lines, and the lines a loop keeps to run them again.
 use super::ex_docmd_retired::line_native as native;
-use crate::{completion::boundary::reovim_getcmdline, value::abi_types::Exarg};
+use crate::completion::boundary::reovim_getcmdline;
 use core::{
     cell::{Cell, RefCell},
-    ffi::{CStr, c_void},
-    ptr,
+    ffi::CStr,
 };
 use reovim_base::line_source::{LineSource, RunningBody, SourceCookie, SourceKind, SourceLine};
-pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// A line of a `:while` or `:for` loop, kept to run it again.
 pub struct StoredLine {
     text: Box<CStr>,
@@ -90,47 +88,4 @@ impl LineSource for LoopSource<'_> {
     fn cookie(&self) -> SourceCookie {
         self.inner.map_or(SourceCookie::NONE, LineSource::cookie)
     }
-}
-/// The getter of every running command: `cookie` is the `Option<&dyn LineSource>` it reads from.
-///
-/// # Safety
-/// `cookie` is what `command_getter` made for a command that is still running.
-unsafe extern "C-unwind" fn read_command_source(
-    prompt: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    join: bool,
-) -> *mut u8 {
-    // SAFETY: As required above.
-    unsafe { *cookie.cast::<Option<&dyn LineSource>>() }
-        .and_then(|source| source.next_line(prompt, indent, join))
-        .map_or(ptr::null_mut(), SourceLine::into_raw)
-}
-/// What `Exarg` keeps of `source`, which stays where it is while the command runs.
-pub(super) fn command_getter(source: &Option<&dyn LineSource>) -> (*const c_void, *mut c_void) {
-    let getter = if source.is_some() {
-        read_command_source as *const c_void
-    } else {
-        ptr::null()
-    };
-    (getter, ptr::from_ref(source).cast_mut().cast())
-}
-/// The source that a command's getter and cookie stand for; `None` for any other getter.
-///
-/// # Safety
-/// The command that `getter` and `cookie` were taken from runs during `'a`.
-pub unsafe fn source_of_getter<'a>(
-    getter: *const c_void,
-    cookie: *mut c_void,
-) -> Option<&'a dyn LineSource> {
-    if getter != read_command_source as *const c_void {
-        return None;
-    }
-    // SAFETY: Only `command_getter` hands out this getter, with a source that lives as long.
-    unsafe { *cookie.cast::<Option<&'a dyn LineSource>>() }
-}
-/// Where the running command `e` reads its lines.
-pub fn command_source(e: &Exarg) -> Option<&dyn LineSource> {
-    // SAFETY: The record is lent only while its command runs.
-    unsafe { source_of_getter(e.ea_getline, e.cookie) }
 }

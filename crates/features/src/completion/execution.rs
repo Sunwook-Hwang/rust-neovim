@@ -111,9 +111,9 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         if restore {
             (*context).id = (*cmd).context.id;
         }
-        retired::reovim_usercmd_native_execution_command(
-            command.as_mut_ptr(),
-            eap,
+        crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+            CStr::from_bytes_until_nul(&command).ok(),
+            (*eap.cast::<crate::value::abi_types::Exarg>()).source.get(),
             retired::DOCMD_FLAGS,
         );
         // execute can redefine commands and invalidate cmd; do not dereference it again.

@@ -36,7 +36,6 @@ use crate::garray::GArray;
 pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
 pub(in crate::completion) use crate::message::{emsg_cstr, msg_putchar};
 use crate::startup::globals_retired;
-use crate::upcalls_l4_eval::Getter;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 use crate::value::abi_types::ScriptContext;
 pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;
@@ -52,7 +51,6 @@ pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
 pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use crate::upcalls as lua;
-pub(in crate::completion) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 pub(in crate::completion) use lua::reovim_lua_do_ucmd as nlua_do_ucmd;
 pub(in crate::completion) use lua::{
     reovim_lua_copy_ref as api_new_luaref, reovim_lua_free_ref as api_free_luaref,
@@ -214,7 +212,7 @@ pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [
     EXPAND_SHELLCMDLINE,
 ];
 /// `exarg_T` offsets: `arg`, `args`, `arglens`, `argc`, `cmd`, `cmdidx`, `argt`, `forceit`,
-/// `addr_count`, `line1`, `line2`, `addr_type`, `regname`, `useridx`, `ea_getline`, `cookie`.
+/// `addr_count`, `line1`, `line2`, `addr_type`, `regname`, `useridx`.
 pub(in crate::completion) const EA_ARG: usize = 0;
 pub(in crate::completion) const EA_ARGS: usize = 8;
 pub(in crate::completion) const EA_ARGLENS: usize = 16;
@@ -229,8 +227,6 @@ pub(in crate::completion) const EA_LINE2: usize = 88;
 pub(in crate::completion) const EA_ADDR_TYPE: usize = 92;
 pub(in crate::completion) const EA_REGNAME: usize = 128;
 pub(in crate::completion) const EA_USERIDX: usize = 156;
-const EA_GETLINE: usize = 168;
-const EA_COOKIE: usize = 176;
 /// `expand_T` offsets: `xp_pattern`, `xp_context`, `xp_arg`, `xp_luaref`, `xp_script_ctx`.
 pub(in crate::completion) const XP_PATTERN: usize = 0;
 pub(in crate::completion) const XP_CONTEXT: usize = 8;
@@ -415,24 +411,6 @@ pub(in crate::completion) fn reovim_usercmd_native_definition_error(kind: i32) {
         2 => emit_emsg(c"E841: Reserved name, cannot be used for user defined command"),
         3 => emit_emsg(c"E1208: -complete used without allowing arguments"),
         _ => {}
-    }
-}
-
-/// `do_cmdline(text,eap->ea_getline,eap->cookie,flags)`
-pub(in crate::completion) fn reovim_usercmd_native_execution_command(
-    text: *mut u8,
-    eap: *mut c_void,
-    flags: i32,
-) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer with readable `ea_getline` and `cookie` fields.
-    unsafe {
-        let eap = eap.cast::<u8>();
-        do_cmdline(
-            text,
-            eap.add(EA_GETLINE).cast::<Option<Getter>>().read(),
-            eap.add(EA_COOKIE).cast::<*mut c_void>().read(),
-            flags,
-        );
     }
 }
 

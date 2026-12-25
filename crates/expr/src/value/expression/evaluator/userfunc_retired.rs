@@ -17,28 +17,12 @@ const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
     (&raw const crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host).cast()
 }
 use crate::message::internal_error;
-use crate::runtime::retired::exestack;
-use crate::runtime::retired::script_items;
-use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
-/// `get_sourced_lnum()`: the getter keeps the C ABI of the command line reader.
-pub(super) unsafe fn get_sourced_lnum(
-    fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-    cookie: *mut c_void,
-) -> i32 {
-    // SAFETY: "C" and "C-unwind" function pointers share one call ABI.
-    unsafe {
-        crate::runtime::retired::c_get_sourced_lnum(
-            core::mem::transmute::<
-                Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-                Option<crate::upcalls_l4_eval::Getter>,
-            >(fgetline),
-            cookie,
-        )
-    }
-}
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
 pub(super) use crate::runtime::retired::c_estack_push_ufunc as estack_push_ufunc;
+use crate::runtime::retired::exestack;
+use crate::runtime::retired::script_items;
+use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 pub(super) use crate::value::expression::evaluator::message::last_set_msg;
 
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;

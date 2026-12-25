@@ -9,7 +9,6 @@ use crate::command::{
     services as csv, settings as cst, shell_controller as csc, substitution as csu,
     write_commands as cwr,
 };
-use crate::upcalls_l4_eval::Getter;
 use crate::value::abi_types::{Exarg, Replacement};
 use core::ffi::c_void;
 use reovim_features::ex_command::ExCommand;
@@ -91,7 +90,6 @@ e!(reovim_upcall_l4e_alist_add, (a: V, b: *mut u8, c: N), ar::alist_add(a.cast()
 e!(reovim_upcall_l4e_alist_clear, (a: V), ar::alist_clear(a.cast()));
 e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a.cast()));
 e!(reovim_upcall_l4e_check_arg_idx, (a: V), ar::check_arg_idx(a));
-e!(reovim_upcall_l4e_do_cmdline, (a: *mut u8, b: Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, c: V, d: N) -> N, ccl::do_cmdline(a, b, c, d));
 e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
 e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
 e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));

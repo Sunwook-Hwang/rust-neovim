@@ -3181,7 +3181,7 @@ unsafe fn get_function_body(
     to_free: &mut *mut u8,
     show: bool,
 ) -> bool {
-    // SAFETY: `command.getline`, `input`, and `to_free` satisfy the `:function` body reader ABI contract.
+    // SAFETY: `input`, and `to_free` satisfy the `:function` body reader ABI contract.
     unsafe {
         let mut wait = reovim_base::editor_globals::need_wait_return();
         let mut indent = 2;
@@ -3210,8 +3210,10 @@ unsafe fn get_function_body(
                 }
             } else {
                 crate::allocation::xfree((*to_free).cast());
-                line = if let Some(get) = command.getline {
-                    get(i32::from(b':'), command.cookie, indent, concatenate)
+                line = if let Some(source) = command.source.get() {
+                    source
+                        .next_line(i32::from(b':'), indent, concatenate)
+                        .map_or(ptr::null_mut(), SourceLine::into_raw)
                 } else {
                     retired::getcmdline(i32::from(b':'), 0, indent, concatenate)
                 };
@@ -3236,8 +3238,12 @@ unsafe fn get_function_body(
             if show {
                 retired::ui_ext_cmdline_block_append(indent as usize, line);
             }
-            let sourced = retired::get_sourced_lnum(command.getline, command.cookie);
             let current = *retired::reovim_userfunc_source_line();
+            let sourced = command
+                .source
+                .get()
+                .and_then(LineSource::line_number)
+                .unwrap_or(current);
             let offset = if current < sourced {
                 sourced - current
             } else {

@@ -1,7 +1,7 @@
 //! Buffer editing and reloading policy, including reentrant autocommand recovery.
 use super::{
     buffer_commands::{reovim_cmd_check_changed, reovim_cmd_check_filename},
-    commandline::reovim_do_cmdline,
+    commandline::run_lines,
     ex_cmds_retired::file_edit_native as native,
     operations::cursor,
     ranges::{Exarg, lines},
@@ -13,7 +13,10 @@ use crate::{
     text::reovim_text_skipwhite,
     value::mbyte::Position,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::typed_refs::LiveBuffer;
 use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
@@ -546,7 +549,7 @@ pub unsafe fn reovim_do_ecmd(
             BufferRef::from_raw_unchecked(super::ranges::cur_buffer())
                 .write(buf::LAST_USED, crate::os_time::reovim_os_time() as i64);
             if !command.is_null() {
-                reovim_do_cmdline(command, None, ptr::null_mut(), 1);
+                run_lines(Some(CStr::from_ptr(command.cast())), None, 1);
             }
             if crate::command::ranges::live_buffer().read(buf::KEYMAP_STATE) & 1 != 0 {
                 super::ex_cmds_retired::keymap_init();

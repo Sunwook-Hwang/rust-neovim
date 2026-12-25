@@ -5,6 +5,7 @@ use super::*;
 use crate::value::list_walk::ListWalk;
 use core::ffi::CStr;
 use core::mem::offset_of;
+use reovim_base::line_source::SourceLine;
 use reovim_features::ex_command::ExCommand;
 #[repr(C)]
 pub struct VimItem {
@@ -1443,15 +1444,11 @@ fn parse_heredoc_header_bytes(
 
 /// The next line of the script or the command line that `command` comes from.
 fn source_line(command: &mut ExCommand<'_>) -> userfunc::OwnedXString {
-    type Source = unsafe extern "C-unwind" fn(i32, *mut core::ffi::c_void, i32, bool) -> *mut u8;
-    // SAFETY: `ea_getline` is null or the line source of the live command, which takes its `cookie`
-    // and returns null or a text that the caller owns.
-    userfunc::OwnedXString::from_raw(unsafe {
-        core::mem::transmute::<*const core::ffi::c_void, Option<Source>>(command.ea_getline)
-            .map_or(ptr::null_mut(), |source| {
-                source(0, command.cookie, 0, false)
-            })
-    })
+    let line = command
+        .source
+        .get()
+        .and_then(|source| source.next_line(0, 0, false));
+    userfunc::OwnedXString::from_raw(line.map_or(ptr::null_mut(), SourceLine::into_raw))
 }
 /// `heredoc_get()`: the lines after `=<<`, whose header starts at `at` of the argument of `command`.
 /// `None` after an error. `script` is for `:lua << marker`.
@@ -1459,7 +1456,7 @@ pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<l
     // With line breaks in the command itself, the lines come from there.
     let inline = memchr::memchr(b'\n', &command.arg()[at..])
         .map(|line_break| command.split_arg_at(at + line_break).to_vec());
-    if inline.is_none() && command.ea_getline.is_null() {
+    if inline.is_none() && command.source.get().is_none() {
         safe_tv::emit_error(c"E991: Cannot use =<< here");
         return None;
     }

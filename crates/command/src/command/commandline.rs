@@ -1,7 +1,7 @@
 //! Command-line loops, conditional unwinding and error environments remain in Rust.
 use super::{
     execution::reovim_do_one_cmd,
-    lines::{Getter, LoopSource, StoredLine, source_of_getter},
+    lines::{LoopSource, StoredLine},
     normal::{
         DebugState, reovim_handle_did_throw, reovim_restore_debug, reovim_save_debug,
         reovim_verbose_command,
@@ -98,25 +98,6 @@ fn find_next_breakpoint(body: &RunningBody, line: i32) {
             debugger_name(body),
             line,
         ));
-}
-
-/// Runs command lines for a command that hands on its own source as the `getter` and `cookie` of its
-/// record.
-///
-/// # Safety
-/// `cmdline` is null or a NUL-terminated text; the command of `getter` and `cookie` is running.
-pub unsafe fn reovim_do_cmdline(
-    cmdline: *mut u8,
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-    flags: i32,
-) -> i32 {
-    // SAFETY: As required above.
-    unsafe {
-        let cmdline = (!cmdline.is_null()).then(|| CStr::from_ptr(cmdline.cast()));
-        let source = getter.and_then(|getter| source_of_getter(getter as *const c_void, cookie));
-        run_lines(cmdline, source, flags)
-    }
 }
 
 /// Runs the commands of `cmdline`, or of `source` when there is none, and those that `source` adds.
@@ -571,8 +552,6 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
         result
     }
 }
-
-pub use self::reovim_do_cmdline as do_cmdline;
 
 /// `do_cmdline`'s shell around a user-function body for the compiled runner (RS-044):
 /// the same prologue, per-command exception bookkeeping and epilogue as running the

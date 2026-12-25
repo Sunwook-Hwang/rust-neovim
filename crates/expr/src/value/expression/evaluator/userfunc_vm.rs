@@ -592,8 +592,7 @@ pub(crate) const fn empty_ex_command() -> ExCommand {
         bad_char: 0,
         user_index: 0,
         error: ptr::null_mut(),
-        getline: None,
-        cookie: ptr::null_mut(),
+        source: crate::value::abi_types::SourceSlot::NONE,
         stack: ptr::null_mut(),
         line_end: ptr::null_mut(),
         line_kept: ptr::null_mut(),
@@ -891,7 +890,7 @@ mod userfunc_vm_safe_tests {
         let cmd = empty_ex_command();
         assert!(cmd.arg.is_null());
         assert!(cmd.next.is_null());
-        assert!(cmd.getline.is_none());
+        assert!(cmd.source.get().is_none());
         assert_eq!(cmd.index, 0);
         assert_eq!(cmd.firstline, 0);
         assert_eq!(cmd.lastline, 0);

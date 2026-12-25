@@ -7,7 +7,6 @@ use super::{
     },
     dispatch::{NativeModifiers, reovim_undo_cmdmod},
     filename::{reovim_append_command, reovim_separate_nextcmd},
-    lines::command_source,
     lookup::reovim_cmd_after_range,
     operations::cursor,
     ranges::{
@@ -29,7 +28,9 @@ use reovim_state::typed_refs::win;
 /// Whether `e` was typed at the `:` prompt of Ex mode.
 #[cold]
 fn reads_from_ex_prompt(e: &Exarg) -> bool {
-    command_source(e).is_some_and(|source| source.kind() == SourceKind::ExPrompt)
+    e.source
+        .get()
+        .is_some_and(|source| source.kind() == SourceKind::ExPrompt)
 }
 #[repr(C)]
 pub struct ParseInfo {

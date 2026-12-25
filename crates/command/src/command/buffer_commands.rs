@@ -1,5 +1,5 @@
 //! Changed-buffer ownership, autowrite and command-list iteration.
-use super::{lines::Getter, services::run_command, write_controller::check_own_overwrite};
+use super::{services::run_command, write_controller::check_own_overwrite};
 use crate::allocation::reovim_xfree;
 use core::{
     ffi::{CStr, c_void},
@@ -747,7 +747,11 @@ pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
             }
             if !e.do_ecmd_cmd.is_null() {
                 let did = super::ex_cmds_retired::retired_set_swapcommand(e.do_ecmd_cmd, 0);
-                super::services::command(e.do_ecmd_cmd, None, ptr::null_mut(), id(18));
+                super::commandline::run_lines(
+                    Some(CStr::from_ptr(e.do_ecmd_cmd.cast())),
+                    None,
+                    id(18),
+                );
                 if did {
                     super::ex_cmds_retired::set_vim_var_string(id(17), ptr::null(), -1);
                 }
@@ -940,8 +944,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                 }
                 i += 1;
                 if execute {
-                    let getter: Option<Getter> = mem::transmute(e.ea_getline);
-                    super::services::command(e.arg, getter, e.cookie, id(14));
+                    super::commandline::run_lines(Some(e.arg_cstr()), e.source.get(), id(14));
                 }
                 if e.cmdidx == id(7) {
                     if next_number < 0 || next_number > e.line2 || !has_buf_nr(next_number) {

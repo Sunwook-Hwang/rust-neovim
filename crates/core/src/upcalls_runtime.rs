@@ -2,7 +2,6 @@
 
 use crate::allocation::Arena;
 use crate::script::api_object::ApiArray as Array;
-use crate::upcalls_l4_eval::Getter;
 use crate::value::{
     List,
     abi_types::{Exarg, ScriptContext},
@@ -49,7 +48,6 @@ unsafe extern "C-unwind" {
         script_ctx: ScriptContext,
         should_free: *mut bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_rt_get_sourced_lnum(fgetline: Option<Getter>, cookie: *mut c_void) -> i32;
     pub fn reovim_upcall_rt_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void;
     pub fn reovim_upcall_rt_script_autoload(name: *const u8, name_len: usize, reload: bool)
     -> bool;
@@ -134,7 +132,6 @@ mod test_stubs {
         reovim_upcall_rt_estack_sfile(i32) -> *mut u8;
         reovim_upcall_rt_get_lib_dir() -> *mut u8;
         reovim_upcall_rt_get_scriptname(ScriptContext, *mut bool) -> *mut u8;
-        reovim_upcall_rt_get_sourced_lnum(Option<Getter>, *mut c_void) -> i32;
         reovim_upcall_rt_new_script_item(*mut u8, *mut i32) -> *mut c_void;
         reovim_upcall_rt_script_autoload(*const u8, usize, bool) -> bool;
         reovim_upcall_rt_script_is_lua(i32) -> bool;

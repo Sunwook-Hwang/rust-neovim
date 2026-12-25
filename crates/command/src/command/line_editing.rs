@@ -1,7 +1,6 @@
 //! Line movement, Ex insertion and character display controllers.
 use super::{
     ex_cmds_retired::{set_append_indent, take_append_indent},
-    lines::Getter,
     operations::cursor,
     ranges::lines,
 };
@@ -343,24 +342,24 @@ fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
         e.split_arg_at(0);
         return Some(line);
     }
-    if e.ea_getline.is_null() {
+    if e.source.get().is_none() {
         return e.take_next_line();
     }
     let saved = normal_native::state();
     normal_native::set_state(IDS[10]);
-    // SAFETY: A non-null `ea_getline` is the command's line getter and `cookie` its argument;
-    // `cstack` is the running condition stack. The getter returns null or an owned C string.
-    let line = unsafe {
-        let getter: Getter = mem::transmute(e.ea_getline);
-        let conditions = &*e
-            .cstack
-            .cast::<crate::ex_eval::conditionals::ConditionalStack>();
-        let first_char = if conditions.loop_level > 0 { -1 } else { 0 };
-        let line = getter(first_char, e.cookie, indent, true);
-        let owned = (!line.is_null()).then(|| CStr::from_ptr(line.cast()).to_bytes().to_vec());
-        reovim_xfree(line.cast());
-        owned
-    };
+    // SAFETY: `cstack` is the running condition stack.
+    let in_loop = unsafe {
+        &*e.cstack
+            .cast::<crate::ex_eval::conditionals::ConditionalStack>()
+    }
+    .loop_level
+        > 0;
+    let first_char = if in_loop { -1 } else { 0 };
+    let line = e
+        .source
+        .get()
+        .and_then(|source| source.next_line(first_char, indent, true))
+        .map(|line| line.to_bytes().to_vec());
     normal_native::set_state(saved);
     line
 }
@@ -422,7 +421,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
             }
         }
         let read = next_appended_line(e, indent);
-        if read.is_some() || !e.ea_getline.is_null() {
+        if read.is_some() || e.source.get().is_some() {
             reovim_base::editor_globals::set_lines_left(
                 super::ex_cmds_retired::printing_native::rows() - 1,
             );

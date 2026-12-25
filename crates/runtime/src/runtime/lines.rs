@@ -3,7 +3,6 @@ use super::{engine::Cookie, retired};
 use crate::{
     allocation::xmemdupz,
     garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
-    upcalls_l4_eval::Getter,
     value::abi_types::Exarg,
 };
 use core::{
@@ -11,22 +10,14 @@ use core::{
     ptr,
 };
 use reovim_base::line_source::{LineSource, SourceKind};
-use reovim_command::command::lines::{command_source, source_of_getter};
-pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
-    // SAFETY: Callers pass the pair of a running command.
-    getter
-        .and_then(|getter| unsafe { source_of_getter(getter as *const c_void, cookie) })
-        .and_then(LineSource::line_number)
-        .unwrap_or_else(|| retired::exestack_top(None).map_or(0, |(line, _)| line))
-}
 /// The reader of the script that `e` is a command of.
 pub(super) fn source_cookie(e: &Exarg) -> Option<*mut c_void> {
-    let cookie = command_source(e)?.cookie();
+    let cookie = e.source.get()?.cookie();
     (cookie.kind() == SourceKind::Script).then(|| cookie.as_ptr())
 }
 pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
     // SAFETY: `e` is the record of a running command.
-    let source = command_source(unsafe { &*e });
+    let source = unsafe { &*e }.source.get();
     i32::from(source.is_some_and(|source| source.kind() == SourceKind::Script))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

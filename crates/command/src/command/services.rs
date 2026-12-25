@@ -12,7 +12,6 @@ std::thread_local! {
         const { RefCell::new([0; super::ex_docmd_retired::MSG_BUF_LEN]) };
 }
 
-pub(crate) use super::ex_docmd_retired::do_cmdline as command;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end;
 #[inline(always)]
 pub(crate) fn command_flags() -> i32 {

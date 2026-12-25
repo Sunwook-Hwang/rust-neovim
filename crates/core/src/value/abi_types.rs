@@ -5,7 +5,7 @@
 use crate::value::Callback;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
-use reovim_base::SyncCell;
+use reovim_base::{SyncCell, line_source::LineSource};
 
 // --- L3 (`regex`, `search::patterns`) ---
 
@@ -170,6 +170,31 @@ impl OperatorArguments {
 
 pub use reovim_base::options_consts::OptionContext as ScriptContext;
 
+/// The source of a command in the record of that command, which has no lifetime of its own and is
+/// `repr(C)`: a pointer to the `Option<&dyn LineSource>` of whoever runs the command, null for none.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct SourceSlot(*const c_void);
+
+impl SourceSlot {
+    /// A command that has no source: whatever needs more lines fails or asks the user.
+    pub const NONE: Self = Self(core::ptr::null());
+
+    /// # Safety
+    /// The record is not used any more when `source` or what it refers to ends.
+    #[must_use]
+    pub unsafe fn lend(source: &Option<&dyn LineSource>) -> Self {
+        Self(core::ptr::from_ref(source).cast())
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get(&self) -> Option<&dyn LineSource> {
+        // SAFETY: Null, or what `lend` was given, which lives as long as the record is used.
+        *unsafe { self.0.cast::<Option<&dyn LineSource>>().as_ref() }?
+    }
+}
+
 #[repr(C)]
 pub struct Exarg {
     pub arg: *mut u8,
@@ -203,8 +228,8 @@ pub struct Exarg {
     pub bad_char: i32,
     pub useridx: i32,
     pub errmsg: *mut u8,
-    pub ea_getline: *const c_void,
-    pub cookie: *mut c_void,
+    /// Where the command reads the lines that belong to it.
+    pub source: SourceSlot,
     pub cstack: *mut c_void,
     /// The first NUL after the start of the command, when it is known, so that nobody has to look
     /// for it again. Whoever moves or cuts the text moves it too or sets it to null.
@@ -619,8 +644,7 @@ pub struct ExCommand {
     pub bad_char: i32,
     pub user_index: i32,
     pub error: *mut u8,
-    pub getline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-    pub cookie: *mut c_void,
+    pub source: SourceSlot,
     pub stack: *mut c_void,
     /// The first NUL after the start of the command, when it is known, so that nobody has to look
     /// for it again. Whoever moves or cuts the text moves it too or sets it to null.

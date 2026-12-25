@@ -1,11 +1,12 @@
 //! One-command execution composes Rust parsing, range, argument and dispatch controllers.
 use super::{
-    arguments::*, dispatch::*, filename::*, lines::command_getter, lookup::*,
-    normal::reovim_ex_profile_command, operations::cursor, parser::*, ranges::*,
+    arguments::*, dispatch::*, filename::*, lookup::*, normal::reovim_ex_profile_command,
+    operations::cursor, parser::*, ranges::*,
 };
 use crate::command::ex_docmd_retired::dispatch_native;
 use crate::command::ex_docmd_retired::normal_native;
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
+use crate::value::abi_types::SourceSlot;
 use crate::{
     allocation::{reovim_xfree, reovim_xmemdupz},
     ex_eval::{
@@ -113,7 +114,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
             e.cmdlinep = cmdline;
             e.line_end = *line_end;
             e.line_kept = *cmdline;
-            (e.ea_getline, e.cookie) = command_getter(&source);
+            e.source = SourceSlot::lend(&source);
             e.cstack = stack.cast();
             if reovim_parse_modifiers(&mut e, &mut error, dispatch_native::modifiers(), false) == 0
             {

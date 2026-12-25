@@ -132,12 +132,13 @@ pub(super) static HEADER_TABLE: [HeaderEntry; 27] = headers! {
 };
 
 pub(super) fn reovim_keymap_line(eap: &mut Exarg) -> *mut u8 {
-    // SAFETY: `eap` is a valid mutable `Exarg` with a live `ea_getline` callback and cookie.
-    unsafe {
-        let getline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8 =
-            core::mem::transmute(eap.ea_getline);
-        getline(0, eap.cookie, 0, true)
-    }
+    eap.source
+        .get()
+        .and_then(|source| source.next_line(0, 0, true))
+        .map_or(
+            ptr::null_mut(),
+            reovim_base::line_source::SourceLine::into_raw,
+        )
 }
 pub(super) fn reovim_digraph_translate(text: &core::ffi::CStr) -> &core::ffi::CStr {
     text
