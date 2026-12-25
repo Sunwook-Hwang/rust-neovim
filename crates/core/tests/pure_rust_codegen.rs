@@ -1401,4 +1401,9 @@ fn pure_rust_api_metadata_matches_pinned_neovim() {
         rust_decoded, pinned_decoded,
         "pure-Rust api_metadata msgpack diverged from gen_api_metadata.lua"
     );
+    // Equal bytes: the order of the keys is seen through string(api_info()).
+    assert!(
+        rust_bytes == pinned_bytes,
+        "the keys of the api metadata are in another order than in nvim"
+    );
 }

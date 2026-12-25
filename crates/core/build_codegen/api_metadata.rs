@@ -196,18 +196,20 @@ pub fn encode_api_metadata(
     enc.str("build");
     enc.str(&version.build);
 
+    // The keys of a function and of a UI event have the order of nvim's `--api-info`: it is the
+    // order in which api_info() fills its dicts, so string() and keys() show it.
     // 2. functions
     enc.str("functions");
     enc.array_len(functions.len());
     for f in functions {
         let fields = if f.deprecated_since.is_some() { 6 } else { 5 };
         enc.map_len(fields);
-        enc.str("name");
-        enc.str(&f.name);
-        enc.str("method");
-        enc.bool(f.method);
         enc.str("since");
         enc.int(f.since);
+        enc.str("name");
+        enc.str(&f.name);
+        enc.str("return_type");
+        enc.str(&f.return_type);
         if let Some(dep) = f.deprecated_since {
             enc.str("deprecated_since");
             enc.int(dep);
@@ -219,8 +221,8 @@ pub fn encode_api_metadata(
             enc.str(ty);
             enc.str(pname);
         }
-        enc.str("return_type");
-        enc.str(&f.return_type);
+        enc.str("method");
+        enc.bool(f.method);
     }
 
     // 3. ui_events
@@ -229,8 +231,6 @@ pub fn encode_api_metadata(
     for ev in ui_events {
         let fields = if ev.deprecated_since.is_some() { 4 } else { 3 };
         enc.map_len(fields);
-        enc.str("name");
-        enc.str(&ev.name);
         enc.str("parameters");
         enc.array_len(ev.parameters.len());
         for (ty, pname) in &ev.parameters {
@@ -240,6 +240,8 @@ pub fn encode_api_metadata(
         }
         enc.str("since");
         enc.int(ev.since);
+        enc.str("name");
+        enc.str(&ev.name);
         if let Some(dep) = ev.deprecated_since {
             enc.str("deprecated_since");
             enc.int(dep);
