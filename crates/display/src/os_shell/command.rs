@@ -2,12 +2,11 @@
 #![allow(dead_code)]
 use super::{
     argv::reovim_shell_build_argv,
-    io::{reovim_read_input, reovim_write_output},
+    io::{read_input, reovim_write_output},
     process::{OutputMode, run_system},
 };
 use crate::{
     allocation::xfree,
-    decoration::NativeVec,
     message,
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
     upcalls_l4_eval::reovim_upcall_l4e_filter_command as reovim_filter_command,
@@ -103,19 +102,18 @@ fn sanitize_cmd_output_nul(buf: &mut [u8], len: usize) {
 
 fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
     let previous = reovim_base::live_state::mode_state();
-    let mut input = NativeVec::<u8> {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
     let plan = plan_shell_io(flags);
     reovim_signal_reject_deadly();
-    if plan.enter_extern_mode {
+    let input = if plan.enter_extern_mode {
         reovim_base::live_state::replace_mode_state(MODE_EXTERNCMD);
         if plan.read_input {
-            reovim_read_input(&mut input);
+            read_input()
+        } else {
+            Vec::new()
         }
-    }
+    } else {
+        Vec::new()
+    };
     let output_mode = if plan.capture_output {
         OutputMode::Collect
     } else if plan.forward_output {
@@ -124,27 +122,14 @@ fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
         OutputMode::Ignore
     };
     let emsg_silent = reovim_base::editor_globals::emsg_silent();
-    // SAFETY: `cmd` and `extra` are `Option<&CStr>` (null or valid NUL-terminated strings),
-    // and `input.items[..input.size]` was initialized locally by `reovim_read_input`, remains
-    // live throughout `run_system`, and is freed once right after `run_system` returns.
-    let (code, mut output) = unsafe {
-        let input_slice = if input.items.is_null() || input.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(input.items, input.size)
-        };
-        let result = run_system(
-            reovim_shell_build_argv(
-                cmd.map_or(ptr::null(), |s| s.as_ptr().cast()),
-                extra.map_or(ptr::null(), |s| s.as_ptr().cast()),
-            ),
-            input_slice,
-            output_mode,
-            emsg_silent != 0,
-        );
-        xfree(input.items.cast());
-        result
+    // SAFETY: `cmd` and `extra` are `Option<&CStr>` (null or valid NUL-terminated strings).
+    let argv = unsafe {
+        reovim_shell_build_argv(
+            cmd.map_or(ptr::null(), |s| s.as_ptr().cast()),
+            extra.map_or(ptr::null(), |s| s.as_ptr().cast()),
+        )
     };
+    let (code, mut output) = run_system(argv, &input, output_mode, emsg_silent != 0);
     if !output.is_empty() {
         reovim_write_output(&mut output, true);
     }
