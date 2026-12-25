@@ -1,6 +1,7 @@
 //! Insert completion owns redo text and restores cursor state after formatting services.
 use super::{Position, cursor, set_cursor, set_cursor_col, update_cursor};
-use crate::cursor::{curbuf, with_buf_line};
+use crate::cursor::{curbuf, curwin, with_buf_line};
+use reovim_base::live_state::mode_state;
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
 
 /// Every former `LifecycleHost` field is a constant or a direct reference now; the type stays
@@ -214,71 +215,53 @@ pub fn reovim_ins_start_select(character: i32) -> bool {
 
 /// Handle `<C-O>` in Insert mode.
 pub fn reovim_ins_ctrl_o() {
-    // SAFETY: Single-threaded editor runtime; restart flags and current window are live.
-    unsafe {
-        reovim_base::editor_globals::set_restart_visual_select(0);
-        let mode = *crate::input::state::state_hf::mode();
-        reovim_base::editor_globals::set_restart_edit(if mode & 0x200 != 0 {
-            86
-        } else if mode & 0x100 != 0 {
-            82
-        } else {
-            73
-        });
-        reovim_base::editor_globals::set_ins_at_eol(
-            if virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::input::buffer::buffer_hf::current_window(),
-            )) {
-                false
-            } else {
-                cursor_character() == 0
-            },
-        );
-    }
+    reovim_base::editor_globals::set_restart_visual_select(0);
+    let mode = mode_state();
+    reovim_base::editor_globals::set_restart_edit(if mode & 0x200 != 0 {
+        86
+    } else if mode & 0x100 != 0 {
+        82
+    } else {
+        73
+    });
+    reovim_base::editor_globals::set_ins_at_eol(if virtual_active(curwin()) {
+        false
+    } else {
+        cursor_character() == 0
+    });
 }
 
 /// Handle `<CR>` / `<NL>` in Insert mode.
 pub fn reovim_ins_eol(character: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; insert/undo state and open-line services are live.
-    unsafe {
-        if super::arrow::reovim_echeck_abbr(character + 256) {
-            return true;
-        }
-        if !super::arrow::reovim_stop_arrow() {
-            return false;
-        }
-        super::ui::reovim_undisplay_dollar();
-        let mode = *crate::input::state::state_hf::mode();
-        if mode & 0x100 != 0 && mode & 0x200 == 0 {
-            super::reovim_replace_push_nul();
-        }
-        if virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::input::buffer::buffer_hf::current_window(),
-        )) && cursor().extra > 0
-        {
-            advance(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::input::buffer::buffer_hf::current_window(),
-                ),
-                visual_column(),
-            );
-        }
-        if super::with_edit_state(|s| s.revins.on) {
-            let rest = text_length();
-            update_cursor(|pos| pos.col += rest);
-        }
-        super::super::buffer::append_to_redobuff(b"\n");
-        let result = crate::storage::change::open::open_line(
-            1,
-            if format_option(114) { 2 } else { 0 },
-            reovim_base::editor_globals::old_indent(),
-            None,
-        );
-        reovim_base::editor_globals::set_old_indent(0);
-        super::with_edit_state(|s| s.can_cindent = true);
-        crate::input::edit::arrow::open_fold();
-        result
+    if super::arrow::reovim_echeck_abbr(character + 256) {
+        return true;
     }
+    if !super::arrow::reovim_stop_arrow() {
+        return false;
+    }
+    super::ui::reovim_undisplay_dollar();
+    let mode = mode_state();
+    if mode & 0x100 != 0 && mode & 0x200 == 0 {
+        super::reovim_replace_push_nul();
+    }
+    if virtual_active(curwin()) && cursor().extra > 0 {
+        advance(curwin(), visual_column());
+    }
+    if super::with_edit_state(|s| s.revins.on) {
+        let rest = text_length();
+        update_cursor(|pos| pos.col += rest);
+    }
+    super::super::buffer::append_to_redobuff(b"\n");
+    let result = crate::storage::change::open::open_line(
+        1,
+        if format_option(114) { 2 } else { 0 },
+        reovim_base::editor_globals::old_indent(),
+        None,
+    );
+    reovim_base::editor_globals::set_old_indent(0);
+    super::with_edit_state(|s| s.can_cindent = true);
+    crate::input::edit::arrow::open_fold();
+    result
 }
 
 /// Backspace one step in Replace/VReplace mode up to `limit`.
@@ -340,15 +323,12 @@ pub fn reovim_replace_do_bs(limit: i32) {
 }
 /// Backspace until cursor column reaches `column`.
 pub fn reovim_backspace_until_column(column: i32) {
-    // SAFETY: Single-threaded editor runtime; cursor and replace state are live.
-    unsafe {
-        while cursor().col > column {
-            update_cursor(|pos| pos.col -= 1);
-            if *crate::input::state::state_hf::mode() & 0x100 != 0 {
-                reovim_replace_do_bs(column);
-            } else if !reovim_del_char_after_col(column) {
-                break;
-            }
+    while cursor().col > column {
+        update_cursor(|pos| pos.col -= 1);
+        if mode_state() & 0x100 != 0 {
+            reovim_replace_do_bs(column);
+        } else if !reovim_del_char_after_col(column) {
+            break;
         }
     }
 }
