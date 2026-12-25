@@ -178,15 +178,16 @@ fn with_slot<R>(
 
 /// Runs `f` on the emulator of `term` with its host, then any input that
 /// arrived meanwhile. `None` if the emulator is already in use.
-pub(super) unsafe fn with<R>(
-    term: Terminal,
+pub(super) fn with<R>(
+    term: requests::LiveTerminal<'_>,
     f: impl FnOnce(&mut Vterm, &mut TermCallbacks) -> R,
 ) -> Option<R> {
-    let slot = lookup(term)?;
+    let raw = term.as_ptr();
+    let slot = lookup(raw)?;
     if slot.busy.get() {
         return None;
     }
-    Some(with_slot(term, slot, f))
+    Some(with_slot(raw, slot, f))
 }
 
 /// Reads the emulator of `term`. `None` while it is in use.

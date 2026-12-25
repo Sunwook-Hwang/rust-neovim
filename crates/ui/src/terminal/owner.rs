@@ -82,7 +82,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
             1
         };
         let blink = (*h.shape).blinkon != 0 && (*h.shape).blinkoff != 0;
-        emulator::with(term, |vt, host| {
+        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
             vt.with_dispatch(host, |st, d| {
                 st.set_termprop(Prop::CursorShape, &PropValue::Int(shape), d);
                 st.set_termprop(Prop::CursorBlink, &PropValue::Bool(blink), d);
@@ -196,7 +196,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
                 let rgb = name_to_color(name, &raw mut index);
                 if rgb != -1 {
                     let color = Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
-                    emulator::with(term, |vt, _| {
+                    emulator::with(requests::LiveTerminal::from_raw(term), |vt, _| {
                         vt.state.set_palette_color(i.into(), &color);
                     });
                     *term.byte_add(h.colors).cast::<bool>().add(i.into()) = true;

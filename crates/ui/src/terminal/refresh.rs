@@ -326,7 +326,7 @@ pub unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
         if w == 0 || height == 0 || (curw == i32::from(w) && curh == i32::from(height)) {
             return;
         }
-        emulator::with(term, |vt, host| {
+        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
             vt.set_size(i32::from(height), i32::from(w), host);
             vt.screen.flush_damage(host);
         });

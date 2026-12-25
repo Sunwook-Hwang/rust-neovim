@@ -154,7 +154,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: 
     let key = convert_key(&mut c, &mut modifiers);
     // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
-        emulator::with(term, |vt, host| {
+        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
             vt.with_dispatch(host, |st, d| {
                 if key != KEY_NONE {
                     st.keyboard_key(key, modifiers as u32, d);
@@ -165,24 +165,22 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: 
         });
     }
 }
-unsafe extern "C" fn reovim_terminal_mouse_action(
-    term: Terminal,
+fn mouse_action(
+    term: requests::LiveTerminal<'_>,
     button: i32,
     row: i32,
     col: i32,
     pressed: bool,
     modifiers: i32,
 ) {
-    unsafe {
-        emulator::with(term, |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                st.mouse_move(row, col, modifiers as u32, d);
-                if button != 0 {
-                    st.mouse_button(button, pressed, modifiers as u32, d);
-                }
-            });
+    emulator::with(term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            st.mouse_move(row, col, modifiers as u32, d);
+            if button != 0 {
+                st.mouse_button(button, pressed, modifiers as u32, d);
+            }
         });
-    }
+    });
 }
 pub(super) fn button(c: i32) -> Option<(i32, bool)> {
     Some(match c {
@@ -235,8 +233,8 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                             reovim_base::editor_globals::mod_mask(),
                             &mut modifiers,
                         );
-                        reovim_terminal_mouse_action(
-                            term,
+                        mouse_action(
+                            requests::LiveTerminal::from_raw(term),
                             button,
                             row,
                             col - offset,

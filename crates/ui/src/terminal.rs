@@ -67,7 +67,7 @@ fn current() -> Terminal {
 unsafe fn paste_bracket(term: Terminal, start: bool) {
     // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
-        emulator::with(term, |vt, host| {
+        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
             vt.with_dispatch(host, |st, d| {
                 if start {
                     st.keyboard_start_paste(d);
@@ -238,7 +238,9 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
         if !emulator::input(term, &input) {
             return;
         }
-        emulator::with(term, |vt, host| vt.screen.flush_damage(host));
+        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
+            vt.screen.flush_damage(host)
+        });
         if read::<bool>(term, h.sync_pending) {
             write(term, h.sync_pending, false);
             let height = emulator::size(term).map_or(0, |(rows, _)| rows);
@@ -279,7 +281,7 @@ pub unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool
 unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
     // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
-        emulator::with(term, |vt, host| {
+        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
             vt.with_dispatch(host, |st, d| {
                 if focus {
                     st.focus_in(d);
