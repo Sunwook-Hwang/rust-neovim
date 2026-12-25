@@ -2492,15 +2492,6 @@ kernel!(dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const
         dict.add_allocated_string(key_bytes, string)
     }
 });
-kernel!(dict_add_func, reovim_tv_dict_add_func, (d: *mut Dict, key: *const u8, key_len: usize, name: *const u8, name_len: usize) -> i32, {
-    // SAFETY: host marshals ufunc's name span; function reference is added only after successful insertion.
-    unsafe {
-        let string = duplicate(name, name_len);
-        let item = dict_item_alloc(key, key_len); (*item).value.set_payload(TypedPayload::Func(string));
-        if dict_add(d, item) == 0 { dict_item_free(item); return 0; }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(core::ffi::CStr::from_ptr(string.cast())); 1
-    }
-});
 kernel!(dict_clear, reovim_tv_dict_clear, (d: *mut Dict) -> (), {
     // SAFETY: lock blocks rehash; preserve C's clear-before-hash-remove ordering.
     unsafe {
