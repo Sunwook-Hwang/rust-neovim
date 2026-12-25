@@ -77,14 +77,7 @@ impl MatchOptions<'_> {
             self.conceal = conceal_char(string(conceal, &mut [0u8; 65]));
         }
         if let Some(window) = dict_value(dict, b"window") {
-            // SAFETY: `window` is a live `Value` that is only read; a non-null result is a live
-            // window on the main editor thread.
-            let found = unsafe {
-                LiveWindowMut::from_raw(value::window::reovim_find_win_by_nr_or_id(
-                    ptr::from_ref(window).cast_mut(),
-                ))
-            };
-            let Some(found) = found else {
+            let Some(found) = find_window_mut(window) else {
                 report_match_error(MatchError::InvalidWindow, MatchErrorArg::Plain);
                 return None;
             };
@@ -94,18 +87,23 @@ impl MatchOptions<'_> {
     }
 }
 
+/// Resolves a Vimscript window number or window ID to a live mutable window handle.
+fn find_window_mut(val: &Value) -> Option<LiveWindowMut<'static>> {
+    let win = value::window::find_win_by_nr_or_id_live(Some(ValueRef::from_value(val)))?;
+    WindowId::from_ptr(win.as_ptr())?.live_mut()
+}
+
 /// The optional window argument `args[index]` (the current window when absent); `None`
 /// after an invalid window was reported.
-fn optional_window<'w>(args: &[Value], index: usize) -> Option<LiveWindowMut<'w>> {
-    // SAFETY: a non-null result is a live window on the main editor thread.
-    unsafe {
-        LiveWindowMut::from_raw(
-            reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(
-                args, index,
-            )
-            .cast(),
-        )
-    }
+fn optional_window(args: &[Value], index: usize) -> Option<LiveWindowMut<'static>> {
+    let Some(arg) = args.get(index) else {
+        return live_state::current_window_mut();
+    };
+    let Some(win) = find_window_mut(arg) else {
+        report_match_error(MatchError::InvalidWindow, MatchErrorArg::Plain);
+        return None;
+    };
+    Some(win)
 }
 
 pub fn f_clearmatches(args: &mut [Value], _ret: &mut Value) {
