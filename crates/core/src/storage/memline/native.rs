@@ -507,6 +507,14 @@ pub(super) fn same_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
     // SAFETY: both are NUL-terminated.
     unsafe { path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) == 0 }
 }
+/// Whether the last parts of the two names are the same.
+pub(super) fn same_tail(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
+    let tail_at = |name: &core::ffi::CStr| {
+        let name = name.to_bytes();
+        name.len() - crate::paths::native::path_tail_slice(name).len()
+    };
+    same_name(&a[tail_at(a)..], &b[tail_at(b)..])
+}
 pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
     std::fs::symlink_metadata(cstr_to_path(name)).is_ok()
 }

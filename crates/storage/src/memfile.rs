@@ -18,11 +18,13 @@ use core::{
     ffi::CStr,
     hash::{BuildHasherDefault, Hasher},
     num::NonZeroUsize,
+    sync::atomic::{AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation::reovim_xfree,
+    buffer_store::BufferNumber,
     editor_globals::{did_swapwrite_msg, got_int, set_did_swapwrite_msg, set_got_int},
-    typed_refs::{LiveBufferMut, buf},
+    typed_refs::{LiveBuffer, LiveBufferMut, buf},
 };
 use std::{
     borrow::Cow,
@@ -480,8 +482,21 @@ fn barrier_fsync(file: &File) -> bool {
     full_fsync(file)
 }
 
+/// Tells one memfile from another, also from a later one in the same memory. What to hold across
+/// code that can give the buffer another memfile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemFileId(u64);
+
+impl MemFileId {
+    fn next() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        Self(MADE.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The blocks of a buffer, in memory and in its swap file.
 pub struct MemFile {
+    id: MemFileId,
     slab: Vec<Option<Block>>,
     vacant: Vec<BlockId>,
     index: BlockIndex,
@@ -510,6 +525,7 @@ impl MemFile {
     /// Without names the blocks are kept in memory only.
     pub fn open(names: Option<SwapNames>, mode: OpenMode) -> Result<Self, SwapError> {
         let mut m = Self {
+            id: MemFileId::next(),
             slab: Vec::new(),
             vacant: Vec::new(),
             index: BlockIndex::default(),
@@ -539,6 +555,10 @@ impl MemFile {
             }
         }
         Ok(m)
+    }
+
+    pub fn id(&self) -> MemFileId {
+        self.id
     }
 
     /// Gives a file that is in memory only a new swap file.
@@ -1150,13 +1170,11 @@ fn has_open_file(buf: &mut LiveBufferMut<'_>) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn mf_release_all() -> bool {
     let mut released = false;
-    let mut current = reovim_base::live_state::buffers().next();
-    while let Some(live) = current {
-        // SAFETY: `live` is a buffer of the buffer list, used on the main thread.
-        if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(live.as_ptr()) } {
-            released |= release_blocks(&mut buf);
-        }
-        current = live.next();
+    let mut current = BufferNumber::of_opt(reovim_base::live_state::buffers().next());
+    while let Some(mut buf) = current.get_mut() {
+        released |= release_blocks(&mut buf);
+        // The rest has to wait for the next call if this buffer was wiped out.
+        current = BufferNumber::of_opt(current.get().and_then(LiveBuffer::next));
     }
     released
 }
@@ -1166,7 +1184,12 @@ fn release_blocks(buf: &mut LiveBufferMut<'_>) -> bool {
         return false;
     }
     if !has_open_file(buf) && buf.read(buf::MAY_SWAP) {
+        let number = BufferNumber::of(buf.as_ref());
         ml_open_file(buf);
+        // The prompt about another swap file can wipe the buffer out.
+        if !number.is_live() {
+            return false;
+        }
     }
     if !has_open_file(buf) {
         return false;
@@ -1191,7 +1214,7 @@ fn release_blocks(buf: &mut LiveBufferMut<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::sync::atomic::{AtomicU32, Ordering};
+    use core::sync::atomic::AtomicU32;
     use std::path::PathBuf;
 
     fn in_memory() -> MemFile {

@@ -7,6 +7,7 @@ use super::{
 use crate::storage::{buffer, change};
 use core::ffi::CStr;
 use memfile::{BlockId, BlockNr, MemFile, OpenMode, SwapNames};
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 use std::ffi::CString;
 
@@ -73,6 +74,7 @@ fn original_name() -> Option<CString> {
 
 /// The swap file to recover from, chosen by the user if there are several.
 fn choose_swap_file(check_extension: bool) -> Option<SwapChoice> {
+    let buffer = BufferNumber::of(current_buffer());
     let name = CString::new(current_buffer().read_cstr_bytes(buf::FNAME)).unwrap_or_default();
     if check_extension && is_direct_swap_extension(name.to_bytes()) {
         return Some(SwapChoice { name, direct: true });
@@ -93,7 +95,14 @@ fn choose_swap_file(check_extension: bool) -> Option<SwapChoice> {
         if !native::recovery_external() {
             native::recovery_message(RecoveryMessage::Newline);
         }
-        native::recovery_choose()
+        let ordinal = native::recovery_choose();
+        // Code that ran while the user was asked can have wiped the buffer out or renamed it: the
+        // swap files are not the ones of the current file then. nvim looks for a freed name.
+        let live = buffer.get()?;
+        if live.read_cstr_bytes(buf::FNAME) != name.to_bytes() {
+            return None;
+        }
+        ordinal
     };
     if !(1..=count).contains(&ordinal) {
         return None;
@@ -460,19 +469,23 @@ fn show_result(errors: i32, zero: &ZeroBlock, swap: &CStr) {
 
 /// Replaces the text of the current buffer with that of its swap file. Returns false after a message
 /// if there is no usable swap file.
-fn recover(check_extension: bool, open_buffer: bool) -> bool {
+fn recover(check_extension: bool) -> bool {
     let Some(SwapChoice { name: swap, direct }) = choose_swap_file(check_extension) else {
         return false;
     };
+    let open_buffer = buffer_file(&current_buffer()).is_none();
     if open_buffer && !lifecycle::open(&mut current_buffer_mut()) {
         native::getout(1);
     }
-    let Some(mut file) = open_swap_file(&swap) else {
-        return false;
-    };
-    let recovered = recover_from(&mut file, &swap, direct);
-    if let Err(error) = file.close(false) {
-        error.report();
+    let recovered = open_swap_file(&swap).is_some_and(|mut file| {
+        let recovered = recover_from(&mut file, &swap, direct);
+        if let Err(error) = file.close(false) {
+            error.report();
+        }
+        recovered
+    });
+    if !recovered && open_buffer {
+        lifecycle::close(&mut current_buffer_mut(), true);
     }
     recovered
 }
@@ -543,13 +556,11 @@ fn recover_from(file: &mut MemFile, swap: &CStr, direct: bool) -> bool {
 
 pub(crate) fn reovim_storage_recover(check_extension: bool) {
     reovim_base::editor_globals::set_recoverymode(true);
-    let open_buffer = buffer_file(&current_buffer()).is_none();
-    let recovered = recover(check_extension, open_buffer);
+    let had_text = buffer_file(&current_buffer()).is_some();
+    let recovered = recover(check_extension);
     reovim_base::editor_globals::set_msg_ext_skip_flush(false);
     reovim_base::editor_globals::set_recoverymode(false);
-    if !recovered && open_buffer {
-        lifecycle::close(&mut current_buffer_mut(), true);
-    } else {
+    if recovered || had_text {
         native::recovery_post(RecoveryAutocmd::BufReadPost, current_buffer());
         native::recovery_post(RecoveryAutocmd::BufWinEnter, current_buffer());
     }

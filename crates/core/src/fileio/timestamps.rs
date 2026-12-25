@@ -330,11 +330,11 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                                 warn = Some((TM::ChangedFile, Some(TM::HelpW11), true))
                             }
                             Reason::Mode => warn = Some((TM::ChangedMode, Some(TM::HelpW16), true)),
-                            Reason::Time => {
+                            Reason::Time if saved.is_live() => {
                                 live_b.write(buf::MTIME_READ, *sec);
                                 live_b.write(buf::MTIME_READ_NS, *ns);
                             }
-                            Reason::Deleted => {}
+                            Reason::Time | Reason::Deleted => {}
                         }
                     }
                 }
@@ -347,14 +347,17 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             *flags |= 0x20;
             warn = Some((retired::TimestampMsg::CreatedAfter, None, true));
         }
-        if let Some((id, help, ask)) = warn {
-            let (choice, error) = warning(live_b.as_ref(), id, help, ask);
+        if let Some((id, help, ask)) = warn
+            && let Some(live) = saved.get()
+        {
+            let (choice, error) = warning(live, id, help, ask);
             reload_kind = choice;
             if error {
                 result = 2;
             }
         }
-        if reload_kind != Reload::None {
+        // The user or the autocommands may have wiped the buffer out meanwhile.
+        if reload_kind != Reload::None && saved.is_live() {
             reload::reload(b, old_mode, reload_kind == Reload::Detect);
             if saved.is_live()
                 && live_b.read(buf::UNDOFILE) != 0

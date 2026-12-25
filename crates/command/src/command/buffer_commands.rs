@@ -1,5 +1,5 @@
 //! Changed-buffer ownership, autowrite and command-list iteration.
-use super::{lines::Getter, services::run_command, write_controller::check_overwrite};
+use super::{lines::Getter, services::run_command, write_controller::check_own_overwrite};
 use crate::allocation::reovim_xfree;
 use core::{
     ffi::{CStr, c_void},
@@ -251,7 +251,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
         let name = (!live_b.read(buf::FNAME).is_null()).then(|| live_b.read_cstr_bytes(buf::FNAME));
         format_dialog_message_slice(&mut text, b"Save changes to \"", name, b"\"?");
         let prompt = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
-        match buffer_dialog(all, prompt) {
+        let buffer = BufferNumber::of(live_b);
+        let answer = buffer_dialog(all, prompt);
+        // Code that ran while the dialog was open can have wiped the buffer out.
+        let Some(live_b) = buffer.get() else {
+            return;
+        };
+        match answer {
             2 => {
                 let empty = live_b.read(buf::FNAME).is_null();
                 if empty {
@@ -260,20 +266,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
                         c"Untitled".as_ptr().cast_mut().cast(),
                     );
                 }
-                if check_overwrite(
-                    force,
-                    false,
-                    b,
-                    live_b.read(buf::FNAME),
-                    live_b.read(buf::FULL_NAME),
-                    false,
-                )
-                .is_some()
+                if check_own_overwrite(force, buffer).is_some()
                     && reovim_cmd_write_all(b, false) == 1
                 {
                     return;
                 }
-                if empty && let Some(mut live_mut) = LiveBufferMut::from_raw(b) {
+                if empty && let Some(mut live_mut) = buffer.get_mut() {
                     live_mut.write(buf::FNAME, ptr::null_mut());
                     let full = live_mut.read(buf::FULL_NAME);
                     reovim_xfree(full.cast());
@@ -287,25 +285,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
             5 => {
                 let mut cur = host::firstbuf_live();
                 while let Some(live_p) = cur {
-                    let p = live_p.as_ptr();
                     if host::is_buffer_changed(live_p)
                         && !live_p.read(buf::FULL_NAME).is_null()
                         && live_p.read(buf::READONLY) == 0
                     {
                         let held = BufferNumber::of(live_p);
-                        let fname = live_p.read(buf::FNAME);
-                        if !fname.is_null()
-                            && let Some(granted) = check_overwrite(
-                                force,
-                                false,
-                                p,
-                                fname,
-                                live_p.read(buf::FULL_NAME),
-                                false,
-                            )
+                        if !live_p.read(buf::FNAME).is_null()
+                            && let Some(granted) = check_own_overwrite(force, held)
                         {
                             force = granted;
-                            reovim_cmd_write_all(p, false);
+                            reovim_cmd_write_all(live_p.as_ptr(), false);
                         }
                         if !held.is_live() {
                             cur = host::firstbuf_live();

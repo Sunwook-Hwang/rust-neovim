@@ -19,22 +19,24 @@ use crate::{
     value::abi_types::Exarg,
     value::window::reovim_bt_dontwrite,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::BufferNumber;
 
 pub(super) use crate::upcalls_l8_l9::reovim_upcall_l8_shada_check_marks_read as check_marks_read;
 pub(super) struct Reader {
     pub(super) i: Input,
     pub(super) short: *mut u8,
+    /// Where the caller has the names. Only to be compared: the prompt about a swap file and the
+    /// autocommands can free them, the names to use are copies.
+    given: [*mut u8; 2],
     pub(super) silent: bool,
     pub(super) saved_scroll: i32,
     pub(super) kind: FileInputKind,
     pub(super) was_empty: bool,
 }
+/// What the names of the current buffer were before the autocommands. The pointers are only compared.
 struct Names {
-    buf: *mut c_void,
+    buffer: BufferNumber,
     full: *mut u8,
     short: *mut u8,
     uses_full: bool,
@@ -44,7 +46,7 @@ impl Names {
     fn changed(&self) -> bool {
         use reovim_base::typed_refs::buf;
         crate::value::window::host::curbuf_live().is_none_or(|lb| {
-            lb.as_ptr() != self.buf
+            BufferNumber::of(lb) != self.buffer
                 || (self.uses_full && self.full != lb.read(buf::FULL_NAME))
                 || (self.uses_short && self.short != lb.read(buf::FNAME))
         })
@@ -115,16 +117,16 @@ impl Reader {
                 }
             }
             let b = *crate::value::window::host::current_buf();
-            let (full, short) = LiveBuffer::from_raw(b)
-                .map_or((ptr::null_mut(), ptr::null_mut()), |lb| {
-                    (lb.read(buf::FULL_NAME), lb.read(buf::FNAME))
-                });
+            let current = LiveBuffer::from_raw(b);
+            let (full, short) = current.map_or((ptr::null_mut(), ptr::null_mut()), |lb| {
+                (lb.read(buf::FULL_NAME), lb.read(buf::FNAME))
+            });
             let names = Names {
-                buf: b,
+                buffer: BufferNumber::of_opt(current),
                 full,
                 short,
-                uses_full: self.i.name == full || self.short == full,
-                uses_short: self.i.name == short || self.short == short,
+                uses_full: self.given.contains(&full),
+                uses_short: self.given.contains(&short),
             };
             reovim_base::editor_globals::set_ex_no_reprint(true);
             reovim_base::editor_globals::set_need_fileinfo(false);
@@ -487,6 +489,13 @@ pub unsafe extern "C-unwind" fn reovim_fileio_read(
     silent: bool,
 ) -> i32 {
     unsafe {
+        let given = [name, short];
+        let copies =
+            given.map(|name| (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned()));
+        let [name, short] = copies.each_ref().map(|copy| {
+            copy.as_ref()
+                .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+        });
         let i = Input {
             name,
             cmd: cmd.cast(),
@@ -506,6 +515,7 @@ pub unsafe extern "C-unwind" fn reovim_fileio_read(
         let mut r = Reader {
             i,
             short,
+            given,
             silent,
             saved_scroll: reovim_base::editor_globals::msg_scroll(),
             kind: FileInputKind::Regular,

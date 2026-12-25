@@ -71,6 +71,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         };
         let current = crate::value::window::host::current_buf();
         let win = crate::value::window::host::current_win();
+        // Reading the file runs autocommands, which can wipe the buffer out.
+        let target = BufferNumber::of(live_buf);
         let old_ro = live_buf.read(bf::READONLY);
         let mut context = AutoCommandSave::default();
         context::reovim_autocmd_prepare(&mut context, buf);
@@ -134,7 +136,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 cur_b.write(bf::FLAGS, bf_flags | 2); // BF_CHECK_RO
                 cur_b.write(bf::KEEP_FILETYPE, true);
             }
-            if super::read::reovim_fileio_read(
+            let old_name = live_buf.read_cstr(bf::FNAME).map(CStr::to_owned);
+            let status = super::read::reovim_fileio_read(
                 live_buf.read(bf::FULL_NAME),
                 live_buf.read(bf::FNAME),
                 0,
@@ -143,17 +146,18 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 (&raw mut ea).cast(),
                 flags,
                 reovim_base::option_values::shortmess(b'F'),
-            ) != 1
-            {
+            );
+            let is_current = target.names(LiveBuffer::from_raw(*current));
+            if status != 1 {
                 if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
-                    let fname = live_buf.read(bf::FNAME);
-                    retired::reload_error(
-                        retired::ReloadError::ReloadFailed,
-                        (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
-                    );
+                    let name = match target.get() {
+                        Some(live) => live.read_cstr(bf::FNAME),
+                        None => old_name.as_deref(),
+                    };
+                    retired::reload_error(retired::ReloadError::ReloadFailed, name);
                 }
                 if let Some(backup_live) = backup_id.get()
-                    && buf == *current
+                    && is_current
                 {
                     while !empty(*current) {
                         if memline::reovim_ml_delete_current(live_buf.read(bf::LINES), 0) == 0 {
@@ -162,7 +166,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                     }
                     super::read_support::move_lines(backup_live, live_buf);
                 }
-            } else if buf == *current {
+            } else if is_current {
                 change::reovim_change_unchanged(buf, true, true);
                 if flags & 0x20 == 0 {
                     undo::reovim_undo_clear_and_free(buf);

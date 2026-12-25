@@ -3,7 +3,8 @@ use super::{selection::select_swap, *};
 use crate::value::abi_types::VIM_VERSION;
 use crate::{allocation::reovim_xstrdup, upcalls_l5_input::reovim_upcall_l5i_os_char_avail};
 use core::ffi::CStr;
-use memfile::{BlockNr, Dirty, MemFile, OpenMode, SwapError, SwapNames};
+use memfile::{BlockNr, Dirty, MemFile, MemFileId, OpenMode, SwapError, SwapNames};
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::text::option_parts;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -393,9 +394,21 @@ fn create_swap_file(buf_mut: &mut LiveBufferMut<'_>, name: CString) -> Result<()
 /// How many names another editor may take from under one buffer before the next directory is tried.
 const SWAP_RACES: u32 = 100;
 
+/// The buffer, if its text is in the memfile `memfile` still. Choosing the name of a swap file shows
+/// a prompt and runs autocommands, and those can wipe the buffer out, unload it or read it again.
+fn with_memfile<'a>(buffer: BufferNumber, memfile: MemFileId) -> Option<LiveBufferMut<'a>> {
+    buffer
+        .get_mut()
+        .filter(|live| buffer_file(&live.as_ref()).is_some_and(|file| file.id() == memfile))
+}
+
+/// Gives `buf_mut` a swap file if it can have one and has none yet. Do not use `buf_mut` after this,
+/// see [`with_memfile`]; ask for the buffer again.
 pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
-    if lines_mut(buf_mut).file.is_none()
-        || has_open_swap_file(buf_mut)
+    let Some(memfile) = buffer_file(&buf_mut.as_ref()).map(MemFile::id) else {
+        return;
+    };
+    if has_open_swap_file(buf_mut)
         || buf_mut.read(buf::SWAPFILE) == 0
         || is_swap_forbidden()
         || !buf_mut.read(buf::TERMINAL).is_null()
@@ -410,16 +423,23 @@ pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         buf_mut.write(buf::MAY_SWAP, false);
         return;
     }
+    let buffer = BufferNumber::of(buf_mut.as_ref());
     let directory = reovim_base::option_values::DIRECTORY.read();
     let mut directories = option_parts(directory.to_bytes());
     let mut found = false;
     let mut lost_races = 0;
     while !directories.rest().is_empty() {
         let same_directory = directories.clone();
-        let Some(name) = select_swap(buf_mut, &mut directories, None, &mut found) else {
+        let name = select_swap(buffer, &mut directories, None, &mut found);
+        // A memfile that is gone needs no swap file. nvim makes one through the freed memfile; it
+        // stays on the disk without an owner, or becomes the one of a buffer in the same memory.
+        let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
+            return;
+        };
+        let Some(name) = name else {
             continue;
         };
-        let created = create_swap_file(buf_mut, name);
+        let created = create_swap_file(&mut buf_mut, name);
         if matches!(created, Err(SwapError::Taken)) && lost_races < SWAP_RACES {
             // Another editor was quicker with this name. nvim goes on to the next directory and
             // stays without a swap file when there is none; the next name here is as good.
@@ -429,19 +449,23 @@ pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         }
         if created.is_ok() {
             reovim_storage::large_file::reset_swap(buf_mut.as_ref());
-            if let Some(file) = &mut lines_mut(buf_mut).file {
+            if let Some(file) = &mut lines_mut(&mut buf_mut).file {
                 file.set_dirty(Dirty::NoSync);
             }
-            update_header(buf_mut, HeaderUpdateKind::DirectoryFlag);
-            if memfile::sync(buf_mut, 8) {
-                if let Some(file) = &mut lines_mut(buf_mut).file {
+            update_header(&mut buf_mut, HeaderUpdateKind::DirectoryFlag);
+            if memfile::sync(&mut buf_mut, 8) {
+                if let Some(file) = &mut lines_mut(&mut buf_mut).file {
                     file.set_dirty_all();
                 }
                 break;
             }
-            memfile::close_file(buf_mut, false);
+            memfile::close_file(&mut buf_mut, false);
         }
     }
+    // An error message can wait for a key.
+    let Some(buf_mut) = with_memfile(buffer, memfile) else {
+        return;
+    };
     if reovim_base::option_values::DIRECTORY.first_byte() != 0
         && swap_file_name(buf_mut.as_ref()).is_none()
     {
@@ -450,9 +474,12 @@ pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         super::native::storage_error(super::native::StorageError::UnableToOpen(buf_mut.as_ref()));
         reovim_base::editor_globals::adjust_no_wait_return(-1);
     }
-    buf_mut.write(buf::MAY_SWAP, false);
+    if let Some(mut buf_mut) = with_memfile(buffer, memfile) {
+        buf_mut.write(buf::MAY_SWAP, false);
+    }
 }
 
+/// Renames the swap file after the buffer. What [`open_file`] says about `buf_mut` holds here too.
 fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
     if !has_open_swap_file(buf_mut) {
         if reovim_base::option_values::UPDATECOUNT.get() != 0 && !is_swap_forbidden() {
@@ -460,38 +487,51 @@ fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
         }
         return;
     }
+    let buffer = BufferNumber::of(buf_mut.as_ref());
+    let Some(memfile) = buffer_file(&buf_mut.as_ref()).map(MemFile::id) else {
+        return;
+    };
     let mut success = false;
     let directory = reovim_base::option_values::DIRECTORY.read();
     let mut directories = option_parts(directory.to_bytes());
     let mut found = false;
     while !directories.rest().is_empty() {
-        // Finding a name runs autocommands, and renaming allocates.
-        let old = swap_file_name(buf_mut.as_ref());
-        let Some(name) = select_swap(buf_mut, &mut directories, old.as_deref(), &mut found) else {
-            continue;
+        let old = buffer.get().and_then(swap_file_name);
+        let name = select_swap(buffer, &mut directories, old.as_deref(), &mut found);
+        // The swap file went away with the memfile.
+        let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
+            return;
         };
-        let Some(old) = old else {
+        let (Some(name), Some(old)) = (name, old) else {
             continue;
         };
         if super::native::same_name(&name, &old) {
             success = true;
             break;
         }
-        if let Some(file) = &mut lines_mut(buf_mut).file {
+        if let Some(file) = &mut lines_mut(&mut buf_mut).file {
             // As in nvim an error here is not shown.
             let _ = file.close_descriptor();
         }
-        if crate::fileio::retired::vim_rename_cstr(&old, &name, false, false) == 0 {
+        let renamed = crate::fileio::retired::vim_rename_cstr(&old, &name, false, false) == 0;
+        // An error message of the rename can wait for a key.
+        let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
+            return;
+        };
+        if renamed {
             success = true;
             let names = SwapNames::new(name);
-            if let Some(file) = &mut lines_mut(buf_mut).file {
+            if let Some(file) = &mut lines_mut(&mut buf_mut).file {
                 file.set_names(names);
             }
-            update_header(buf_mut, HeaderUpdateKind::DirectoryFlag);
+            update_header(&mut buf_mut, HeaderUpdateKind::DirectoryFlag);
             break;
         }
     }
-    if let Some(file) = &mut lines_mut(buf_mut).file
+    let Some(mut buf_mut) = with_memfile(buffer, memfile) else {
+        return;
+    };
+    if let Some(file) = &mut lines_mut(&mut buf_mut).file
         && !file.is_open()
         && !file.reopen_existing()
     {
@@ -532,9 +572,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
 }
 pub fn reovim_storage_all(mode: i32, delete: bool) {
     let sweep = BufferSweepMode::from_raw(mode, delete);
-    // SAFETY: Called on the main thread while traversing the live buffer list.
+    // An error message can wait for a key, and a buffer can be wiped out meanwhile.
+    let buffers: Vec<BufferNumber> = crate::value::window::host::buffers_live_iter()
+        .map(BufferNumber::of)
+        .collect();
+    // SAFETY: Called on the main thread; each buffer is looked up when it is its turn.
     unsafe {
-        for buf_ref in crate::value::window::host::buffers_live_iter() {
+        for buf_ref in buffers.into_iter().filter_map(BufferNumber::get) {
             let b = buf_ref.as_ptr();
             match sweep {
                 BufferSweepMode::OpenFiles => {

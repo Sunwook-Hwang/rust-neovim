@@ -58,6 +58,7 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(buffer).as_live();
         if buf_ref.read(buf::CHANGED) == 0 {
+            let number = reovim_base::buffer_store::BufferNumber::of(buf_ref);
             let scroll = reovim_base::editor_globals::msg_scroll();
             reovim_change_warning(buffer, 0);
             if buf_ref.read(buf::MAY_SWAP) && !retired::bt_dontwrite(buffer) {
@@ -75,6 +76,11 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
                     reovim_base::editor_globals::set_msg_scroll(scroll);
                 } else {
                     reovim_base::editor_globals::set_need_wait_return(wait);
+                }
+                // The message about another swap file waits for a key. Code that ran meanwhile can
+                // have wiped the buffer out.
+                if !number.is_live() {
+                    return;
                 }
             }
             reovim_change_internal(buffer);
