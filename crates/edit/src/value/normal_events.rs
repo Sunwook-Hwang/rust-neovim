@@ -40,8 +40,7 @@ impl NormalEvents {
         let win = crate::value::window::host::curwin_live().expect("live curwin");
         let cursor = win.read(win::CURSOR);
         let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
-        // SAFETY: `NormalEvents.last_window` points to the live process-lifetime `last_cursormoved_win` slot.
-        let prev_win = unsafe { *self.last_window };
+        let prev_win = reovim_base::live_state::last_cursormoved_window_ptr();
         if win.as_ptr() != prev_win
             || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
         {
