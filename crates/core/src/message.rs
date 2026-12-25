@@ -3602,11 +3602,6 @@ impl SourceLocation {
             .as_deref()
             .map(|v| &v[..v.len().saturating_sub(1)])
     }
-
-    #[inline]
-    fn name_ptr(&self) -> *const u8 {
-        self.name.as_deref().map_or(ptr::null(), <[u8]>::as_ptr)
-    }
 }
 
 fn current_source_location() -> Option<SourceLocation> {
@@ -3790,8 +3785,8 @@ fn error_cstr(
                 let loc = current_source_location();
                 retired::reovim_message_error_log(
                     true,
-                    text.as_ptr().cast(),
-                    loc.as_ref().map_or(ptr::null(), SourceLocation::name_ptr),
+                    text,
+                    loc.as_ref().and_then(SourceLocation::name_bytes),
                     loc.as_ref().map_or(0, |l| l.line),
                 );
                 return true;
@@ -3799,8 +3794,8 @@ fn error_cstr(
             let loc = current_source_location();
             retired::reovim_message_error_log(
                 false,
-                text.as_ptr().cast(),
-                loc.as_ref().map_or(ptr::null(), SourceLocation::name_ptr),
+                text,
+                loc.as_ref().and_then(SourceLocation::name_bytes),
                 loc.as_ref().map_or(0, |l| l.line),
             );
             reovim_base::editor_globals::set_ex_exitval(1);
@@ -5796,11 +5791,7 @@ pub fn swmsg_bytes(highlight: bool, text: &[u8]) {
 
 fn schedule_bytes(text: &[u8], multiple: bool) {
     let slice = truncated_message_slice(text, retired::IOSIZE);
-    let owned = alloc_c_cstr(slice);
-    // SAFETY: Main-thread message subsystem state and heap-duplicated NUL-terminated payload uphold Neovim invariants.
-    unsafe {
-        retired::reovim_message_schedule(owned, multiple);
-    }
+    retired::reovim_message_schedule(slice, multiple);
 }
 
 /// Queues a formatted error, shown when the main loop can show one.
@@ -6764,19 +6755,17 @@ mod tests {
         assert_eq!(n_tiny, 7);
         assert_eq!(&tiny, b"E354: I\0");
 
-        // SourceLocation strips trailing NUL in name_bytes while keeping NUL-terminated name_ptr
+        // SourceLocation strips trailing NUL in name_bytes
         let loc = super::SourceLocation {
             name: Some(b"init.lua\0".to_vec()),
             line: 12,
         };
         assert_eq!(loc.name_bytes(), Some(b"init.lua".as_slice()));
-        assert!(!loc.name_ptr().is_null());
         let anon = super::SourceLocation {
             name: None,
             line: 0,
         };
         assert_eq!(anon.name_bytes(), None);
-        assert!(anon.name_ptr().is_null());
     }
 
     #[test]

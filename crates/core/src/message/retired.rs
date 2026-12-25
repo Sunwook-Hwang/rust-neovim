@@ -196,20 +196,23 @@ unsafe extern "C" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
     );
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
-    let mut argv = [ptr::null_mut(); 10];
-    argv[0] = text.cast();
-    let event = Event {
-        handler: Some(if multiline {
-            msg_semsg_multiline_event_handler
-        } else {
-            msg_semsg_event_handler
-        }),
-        argv,
-    };
-    // SAFETY: `main_loop` is initialized before message scheduling on the main editor thread;
-    // `event` carries a valid C-allocated message pointer consumed by the deferred handler.
-    unsafe { entry_loop_schedule_deferred(main_loop.get().cast(), event) }
+pub(super) fn reovim_message_schedule(text: &[u8], multiline: bool) {
+    // SAFETY: `text` is a valid byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy
+    // owned by the deferred event handler; `main_loop` is initialized on the main thread.
+    unsafe {
+        let owned = crate::allocation::reovim_xmemdupz(text.as_ptr().cast(), text.len());
+        let mut argv = [ptr::null_mut(); 10];
+        argv[0] = owned;
+        let event = Event {
+            handler: Some(if multiline {
+                msg_semsg_multiline_event_handler
+            } else {
+                msg_semsg_event_handler
+            }),
+            argv,
+        };
+        entry_loop_schedule_deferred(main_loop.get().cast(), event);
+    }
 }
 
 pub(super) fn reovim_message_has_progress() -> bool {
@@ -235,34 +238,28 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_progress_event(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
-    silent: bool,
-    text: *const u8,
-    name: *const u8,
-    line: i32,
-) {
+pub(super) fn reovim_message_error_log(silent: bool, text: &CStr, name: Option<&[u8]>, line: i32) {
     let (level, prefix) = error_log_level_and_prefix(silent);
-    // SAFETY: Caller passes valid NUL-terminated C strings (or NULL `name`).
-    unsafe {
-        let text_s = crate::logging::cstr_lossy(text);
-        if !name.is_null() && line != 0 {
-            let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_line(
-                level,
-                c"reovim_message_error_log",
-                4850,
-                true,
-                format_args!("{prefix}{text_s} ({name_s} (line {line}))"),
-            );
-        } else {
-            crate::logging::log_line(
-                level,
-                c"reovim_message_error_log",
-                4852,
-                true,
-                format_args!("{prefix}{text_s}"),
-            );
-        }
+    let text_s = text.to_string_lossy();
+    if let Some(name) = name
+        && line != 0
+    {
+        let name_s = String::from_utf8_lossy(name);
+        crate::logging::log_line(
+            level,
+            c"reovim_message_error_log",
+            4850,
+            true,
+            format_args!("{prefix}{text_s} ({name_s} (line {line}))"),
+        );
+    } else {
+        crate::logging::log_line(
+            level,
+            c"reovim_message_error_log",
+            4852,
+            true,
+            format_args!("{prefix}{text_s}"),
+        );
     }
 }
 
