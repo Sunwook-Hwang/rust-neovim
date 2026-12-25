@@ -78,9 +78,6 @@ pub(super) static reovim_fs_modes: Modes = Modes {
     directory: 0o040000,
 };
 
-#[cfg(unix)]
-use crate::ffi::libc_ext::getuid;
-
 /// What `path` is, links followed; `None` when it cannot be read.
 pub fn fileinfo(path: &CStr) -> Option<Stat> {
     fs::stat(path).ok()
@@ -118,8 +115,7 @@ pub fn os_isdir(path: &CStr) -> bool {
 /// Whether both `path` and what it links to belong to this user.
 #[cfg(unix)]
 fn file_owned(path: &CStr) -> bool {
-    // SAFETY: `getuid()` has no preconditions.
-    let uid = u64::from(unsafe { getuid() });
+    let uid = u64::from(crate::runtime_rs::uv::os::getuid());
     [fileinfo(path), fileinfo_link(path)]
         .iter()
         .all(|stat| stat.as_ref().is_some_and(|stat| stat.uid == uid))
