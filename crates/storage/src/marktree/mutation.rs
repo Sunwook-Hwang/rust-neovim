@@ -405,11 +405,10 @@ fn marktree_putp_aux_pos(
     mut key: Key,
     increment: &[u32; META_COUNT],
     did_split: &mut bool,
-) -> IntersectPath {
+    mut step: impl FnMut(i32),
+) -> (*mut Node, i32) {
     // SAFETY: Caller guarantees `node` is nonfull and writable.
     unsafe {
-        let mut steps = [0i32; 20];
-        let mut depth = 0usize;
         loop {
             let mut i = (marktree_getp_aux_ref(&*node, &key) + 1) as usize;
             if (*node).level == 0 {
@@ -420,12 +419,7 @@ fn marktree_putp_aux_pos(
                 (*node).keys[i] = key;
                 refkey(tree, (*node).keys[i], node);
                 (*node).count += 1;
-                return IntersectPath {
-                    node,
-                    index: i as i32,
-                    level: depth as i32,
-                    steps,
-                };
+                return (node, i as i32);
             }
             if (*(*inner(node)).children[i]).count == (2 * BRANCH - 1) as i32 {
                 split_node(tree, node, i as i32, key);
@@ -437,15 +431,20 @@ fn marktree_putp_aux_pos(
             if i > 0 {
                 relative((*node).keys[i - 1].pos, &mut key.pos);
             }
-            steps[depth] = i as i32;
-            depth += 1;
+            step(i as i32);
             let parent_inner = inner(node);
             meta_wrapping_add(&mut (*parent_inner).meta[i], increment);
             node = (*parent_inner).children[i];
         }
     }
 }
-fn marktree_put_key_pos(tree: &mut Tree, mut key: Key, did_split: &mut bool) -> IntersectPath {
+/// Inserts `key` and returns its node and index; `step` gets the child taken at each level.
+fn marktree_put_key_pos(
+    tree: &mut Tree,
+    mut key: Key,
+    did_split: &mut bool,
+    step: impl FnMut(i32),
+) -> (*mut Node, i32) {
     key.flags |= REAL;
     if tree.root.is_null() {
         tree.root = marktree_alloc_node(tree, true);
@@ -467,7 +466,7 @@ fn marktree_put_key_pos(tree: &mut Tree, mut key: Key, did_split: &mut bool) -> 
             root = new_root;
         }
         let increment = meta_for_key(&key);
-        let inserted = marktree_putp_aux_pos(tree, root, key, &increment, did_split);
+        let inserted = marktree_putp_aux_pos(tree, root, key, &increment, did_split, step);
         meta_wrapping_add(&mut tree.meta, &increment);
         inserted
     };
@@ -475,37 +474,53 @@ fn marktree_put_key_pos(tree: &mut Tree, mut key: Key, did_split: &mut bool) -> 
     inserted
 }
 
+/// [`marktree_put_key_pos`] for one end of a pair, which needs the whole path to the key.
+fn marktree_put_key_path(tree: &mut Tree, key: Key, did_split: &mut bool) -> IntersectPath {
+    let mut steps = [0i32; 20];
+    let mut depth = 0usize;
+    let (node, index) = marktree_put_key_pos(tree, key, did_split, |child| {
+        steps[depth] = child;
+        depth += 1;
+    });
+    IntersectPath {
+        node,
+        index,
+        level: depth as i32,
+        steps,
+    }
+}
+
 pub fn marktree_put_key(tree: &mut Tree, key: Key) {
     let mut did_split = false;
-    let _ = marktree_put_key_pos(tree, key, &mut did_split);
+    let _ = marktree_put_key_pos(tree, key, &mut did_split, |_| {});
 }
 pub fn marktree_put(tree: &mut Tree, mut key: Key, end_row: i32, end_col: i32, end_right: bool) {
     debug_assert!(key.flags & !0x7ff0 == 0);
-    if end_row >= 0 {
-        key.flags |= PAIRED;
+    if end_row < 0 {
+        marktree_put_key(tree, key);
+        return;
     }
+    key.flags |= PAIRED;
     let mut start_split = false;
-    let mut start_path = marktree_put_key_pos(tree, key, &mut start_split);
-    if end_row >= 0 {
-        let mut end = key;
-        end.flags = (key.flags & !RIGHT) | END | if end_right { RIGHT } else { 0 };
-        end.pos = Pos {
-            row: end_row,
-            col: end_col,
-        };
-        let mut end_split = false;
-        let end_path = marktree_put_key_pos(tree, end, &mut end_split);
-        if !end_split && start_path.node == end_path.node {
-            return;
-        }
-        let id = lookup_key(key);
-        if end_split {
-            let lookup = lookup_node_slot(tree, id, false).expect("just-inserted start key exists");
-            let start_idx = lookup.index.unwrap_or(lookup.count) as i32;
-            start_path = IntersectPath::from_node_ref(lookup.node, start_idx);
-        }
-        marktree_intersect_pair_paths(id, start_path, &end_path, false);
+    let mut start_path = marktree_put_key_path(tree, key, &mut start_split);
+    let mut end = key;
+    end.flags = (key.flags & !RIGHT) | END | if end_right { RIGHT } else { 0 };
+    end.pos = Pos {
+        row: end_row,
+        col: end_col,
+    };
+    let mut end_split = false;
+    let end_path = marktree_put_key_path(tree, end, &mut end_split);
+    if !end_split && start_path.node == end_path.node {
+        return;
     }
+    let id = lookup_key(key);
+    if end_split {
+        let lookup = lookup_node_slot(tree, id, false).expect("just-inserted start key exists");
+        let start_idx = lookup.index.unwrap_or(lookup.count) as i32;
+        start_path = IntersectPath::from_node_ref(lookup.node, start_idx);
+    }
+    marktree_intersect_pair_paths(id, start_path, &end_path, false);
 }
 /// Updates ancestor metadata counts after modifying the key at `itr`.
 pub fn marktree_revise_meta(tree: &mut Tree, itr: &Iter, old: Key) {
