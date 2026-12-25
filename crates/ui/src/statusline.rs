@@ -2350,7 +2350,7 @@ fn stl_basic_value(
                 }
             }
             b'v' | b'V' => {
-                let column = win.read(win::VIRTUAL_COLUMN) + 1;
+                let column = win.read(win::VIRTUAL_COLUMN).wrapping_add(1);
                 if v.option != b'V'
                     || column
                         != if *screen.state() & 16 == 0 && empty_line {

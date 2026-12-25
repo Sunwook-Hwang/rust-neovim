@@ -659,7 +659,7 @@ pub fn reovim_adjust_skipcol() {
     adjust_skip();
 }
 viewport!(reovim_validate_cursor_col,(w:*mut c_void)->(),h,{
-    let win=WindowRef::from_raw_unchecked(w).as_live();validate_vcol(win);if *flags(win)&crate::cursor::VALID_WCOL!=0{return;}let off=col_off(win);let mut col=win.read(win::VIRTUAL_COLUMN)+off;let width=win.read(win::VIEW_WIDTH)-off+col_off2(win);
+    let win=WindowRef::from_raw_unchecked(w).as_live();validate_vcol(win);if *flags(win)&crate::cursor::VALID_WCOL!=0{return;}let off=col_off(win);let mut col=win.read(win::VIRTUAL_COLUMN).wrapping_add(off);let width=win.read(win::VIEW_WIDTH)-off+col_off2(win);
     if win.read(win::WRAP)!=0&&col>=win.read(win::VIEW_WIDTH)&&width>0{col-=((col-win.read(win::VIEW_WIDTH))/width+1)*width;}
     col=if col>win.read(win::LEFTCOL){col-win.read(win::LEFTCOL)}else{0};*win.field_ptr(win::WCOL)=col;*flags(win)|=crate::cursor::VALID_WCOL;
 });

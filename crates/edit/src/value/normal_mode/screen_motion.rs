@@ -2,15 +2,20 @@
 use super::*;
 use crate::cursor::{mouse::control::Command, plines, viewport as vp};
 use crate::input::{buffer::OperatorArguments, edit::motion};
+use core::num::Wrapping;
 use reovim_base::window_cursor::{current, set_cursor_line};
 
 // Column just after the last displayed row, allowing for different margins on continuations.
+// The margins can leave no text columns (`first <= 0`, `continuation < 0`) while the line is
+// MAXCOL cells long: the columns wrap around then, as in nvim.
 fn row_end(length: i32, first: i32, continuation: i32) -> i32 {
-    if length > first {
-        ((length - first - 1) / continuation + 1) * continuation + first
+    let (length, first, continuation) = (Wrapping(length), Wrapping(first), Wrapping(continuation));
+    let end = if length > first {
+        ((length - first - Wrapping(1)) / continuation + Wrapping(1)) * continuation + first
     } else {
         first
-    }
+    };
+    end.0
 }
 
 pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip: bool) -> bool {
@@ -41,30 +46,33 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                     first - 1
                 };
             } else {
-                *want = (*want).min(row_end(length, first, cont) - 1);
+                *want = (*want).min(row_end(length, first, cont).wrapping_sub(1));
             }
             for _ in 0..dist {
                 if dir == BACKWARD {
                     if *want >= first && !folded(cursor().line) {
-                        *want -= cont;
+                        *want = want.read().wrapping_sub(cont);
                     } else if cursor().line <= 1 {
                         success = false;
                         break;
                     } else {
                         set_cursor_line(motion::line_above(current(), cursor().line, 1, skip));
                         length = plines::linetabsize(win, cursor().line);
-                        *want += row_end(length, first, cont) - first;
+                        let last_row = row_end(length, first, cont).wrapping_sub(first);
+                        *want = want.read().wrapping_add(last_row);
                     }
-                } else if *want + cont < row_end(length, first, cont) && !folded(cursor().line) {
-                    *want += cont;
+                } else if want.read().wrapping_add(cont) < row_end(length, first, cont)
+                    && !folded(cursor().line)
+                {
+                    *want = want.read().wrapping_add(cont);
                 } else if cursor().line >= line_count() {
                     success = false;
                     break;
                 } else {
                     set_cursor_line(motion::line_below(current(), cursor().line, 1, skip));
-                    *want %= cont;
+                    *want = want.read().wrapping_rem(cont);
                     if *want >= first {
-                        *want -= cont;
+                        *want = want.read().wrapping_sub(cont);
                     }
                     length = plines::linetabsize(win, cursor().line);
                 }
@@ -82,9 +90,9 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
             let mut col = *virt;
             if col > first {
                 let live = win;
-                col -= reovim_base::option_values::with_showbreak(live, |text| {
+                col = col.wrapping_sub(reovim_base::option_values::with_showbreak(live, |text| {
                     crate::value::expression::text::strsize(text)
-                });
+                }));
             }
             let code = crate::utf8::reovim_utf_ptr2char(
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
@@ -101,7 +109,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                 && (if *want < first {
                     *want > first / 2
                 } else {
-                    (*want - first) % cont > cont / 2
+                    want.read().wrapping_sub(first).wrapping_rem(cont) > cont / 2
                 })
             {
                 update_cursor(|pos| pos.col -= 1);
@@ -193,7 +201,8 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
                 let virt = win.field_ptr(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
                 let mut col = first - 1;
                 if *virt >= first && cont != 0 {
-                    col += ((*virt - first) / cont + 1) * cont;
+                    let rows = virt.read().wrapping_sub(first).wrapping_div(cont);
+                    col = col.wrapping_add(rows.wrapping_add(1).wrapping_mul(cont));
                 }
                 crate::value::normal_mode::retired::callbacks::col_advance(col);
                 vp::reovim_update_curswant_force();

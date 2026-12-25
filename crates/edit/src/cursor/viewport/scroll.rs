@@ -197,6 +197,19 @@ struct SmsTargetInputs {
     line_size: i32,
 }
 
+/// How often `width2`, the cells of a continuation row, is taken from `size` until no more than one
+/// row is left. A row of less than no cells makes the rest larger, until it wraps around as in nvim.
+/// With exactly none there is no end to it, so nothing is taken.
+fn sms_full_rows(size: i32, width2: i32) -> i32 {
+    if size <= width2 || width2 == 0 {
+        0
+    } else if width2 > 0 {
+        (size - 1) / width2
+    } else {
+        ((i64::from(i32::MAX) - i64::from(size)) / -i64::from(width2) + 1) as i32
+    }
+}
+
 /// Computes the clamped virtual column for smoothscroll when the cursor line is at `topline`.
 fn compute_sms_target_col(input: SmsTargetInputs) -> i32 {
     let mut so_cols = if input.so == 0 {
@@ -230,7 +243,7 @@ fn compute_sms_target_col(input: SmsTargetInputs) -> i32 {
     let mut col = input.col;
     if i64::from(col) < top {
         if col < input.width1 {
-            col += input.width1;
+            col = col.wrapping_add(input.width1);
         }
         while input.width2 > 0 && i64::from(col) < top {
             col += input.width2;
@@ -357,7 +370,7 @@ fn screen_position(win: LiveWindow<'_>, pos: &Position, local: bool) -> ScreenPo
                 Some(&mut ccol),
                 Some(&mut ecol),
             );
-            let mut col = scol + coloff;
+            let mut col = scol.wrapping_add(coloff);
             let view_width = win_read(win, win::VIEW_WIDTH);
             let width = view_width - coloff + col_off2(win);
             if win_read(win, win::WRAP) != 0 && col >= view_width && width > 0 {
@@ -369,9 +382,9 @@ fn screen_position(win: LiveWindow<'_>, pos: &Position, local: bool) -> ScreenPo
                 col -= ro * width;
                 row += ro;
             }
-            col -= win_read(win, win::LEFTCOL);
+            col = col.wrapping_sub(win_read(win, win::LEFTCOL));
             if col >= 0 && col < view_width && row >= 0 && row < win_read(win, win::VIEW_HEIGHT) {
-                off = col - scol + colbase + 1;
+                off = col.wrapping_sub(scol).wrapping_add(colbase + 1);
                 row += rowbase + 1;
             } else {
                 scol = 0;
@@ -387,9 +400,9 @@ fn screen_position(win: LiveWindow<'_>, pos: &Position, local: bool) -> ScreenPo
     }
     ScreenPos {
         row,
-        scol: scol + off,
-        ccol: ccol + off,
-        ecol: ecol + off,
+        scol: scol.wrapping_add(off),
+        ccol: ccol.wrapping_add(off),
+        ecol: ecol.wrapping_add(off),
     }
 }
 /// Converts a 0-based byte offset in `line_cstr` (NUL-terminated) to a 1-based byte column,
@@ -625,13 +638,16 @@ fn down(win: LiveWindow<'_>, count: i32, byfold: bool) -> bool {
                     let mut size = plines::linetabsize_eol(win, next_top);
                     if size > width1 {
                         win_write(win, win::SKIPCOL, width1);
-                        size -= width1;
+                        size = size.wrapping_sub(width1);
                         win_redraw(win, 40);
                     }
-                    while size > width2 {
-                        win_write(win, win::SKIPCOL, win_read(win, win::SKIPCOL) + width2);
-                        size -= width2;
-                    }
+                    let rows = sms_full_rows(size, width2);
+                    let skip = win_read(win, win::SKIPCOL);
+                    win_write(
+                        win,
+                        win::SKIPCOL,
+                        skip.wrapping_add(width2.wrapping_mul(rows)),
+                    );
                     done += 1;
                 } else {
                     done += plines::nofill(win, next_top, true);
@@ -1944,8 +1960,13 @@ pub(crate) fn columns_win(win: LiveWindow<'_>, may_scroll: bool) {
         reovim_base::editor_globals::set_dollar_vcol(-1);
     }
     let mut extra = col_off(win);
-    win_write(win, win::WCOL, win_read(win, win::VIRTUAL_COLUMN) + extra);
-    end += extra;
+    // Without text columns a line can reach the end of the column range: columns wrap, as in nvim.
+    win_write(
+        win,
+        win::WCOL,
+        win_read(win, win::VIRTUAL_COLUMN).wrapping_add(extra),
+    );
+    end = end.wrapping_add(extra);
     win_write(win, win::WROW, win_read(win, win::CLINE_ROW));
     let view_width = win_read(win, win::VIEW_WIDTH);
     let view_height = win_read(win, win::VIEW_HEIGHT);
@@ -2178,6 +2199,30 @@ mod scroll_safe_tests {
         assert!(st.update_if_changed(w1, p2));
         assert!(!st.update_if_changed(w1, p2));
         assert!(st.update_if_changed(w2, p2));
+    }
+
+    #[test]
+    fn full_rows_of_a_line_end_for_every_row_width() {
+        use super::sms_full_rows;
+        let stepwise = |mut size: i32, width: i32| {
+            let mut rows = 0;
+            while size > width {
+                size = size.wrapping_sub(width);
+                rows += 1;
+            }
+            rows
+        };
+        for width in [1, 2, 7, -1_000_000_000, -700_000_001] {
+            for size in [-3, 0, 1, 2, 3, 13, 14, 15, 100_000] {
+                assert_eq!(
+                    sms_full_rows(size, width),
+                    stepwise(size, width),
+                    "{size} {width}"
+                );
+            }
+        }
+        assert_eq!(sms_full_rows(i32::MAX, 0), 0);
+        assert_eq!(sms_full_rows(i32::MAX, -1), 1);
     }
 
     #[test]

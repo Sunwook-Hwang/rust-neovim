@@ -78,7 +78,7 @@ pub(super) fn put_view_curpos(out: &mut impl Write, window: LiveWindow<'_>, spac
         writeln!(
             out,
             "{spaces}normal! 0{}|",
-            window.read(win::VIRTUAL_COLUMN) + 1
+            window.read(win::VIRTUAL_COLUMN).wrapping_add(1)
         )
     };
     result.is_ok()

@@ -1,7 +1,7 @@
 //! Window text dimensions share cursor, storage, decoration and mark-tree owners.
 use super::CharSize;
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
-use core::{cmp::Ordering, ffi::c_void, ptr};
+use core::{cmp::Ordering, ffi::c_void, num::Wrapping, ptr};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef, buf, win};
 #[inline]
 fn state_ptr() -> *const i32 {
@@ -156,67 +156,77 @@ struct BreakindentWrapInput {
 }
 
 /// Pure Safe Rust wrap/breakindent/showbreak width and head-offset calculation.
+///
+/// When the margins leave a continuation row no text columns (`width2 <= 0`), `wcol` keeps the
+/// whole column and every character adds that many indents, so the column grows until it wraps
+/// around. nvim shows these wrapped columns (`virtcol()`, the cursor), so they wrap here too.
 fn compute_breakindent_wrap_adjust(
     input: BreakindentWrapInput,
     mut get_indent: impl FnMut() -> i32,
     cur_off: i32,
 ) -> CharSize {
-    let mut size = input.size;
-    let mut head = input.mb_added;
-    let view = input.view_width;
-    let mut prev_off = input.col_off;
-    let width2 = view - prev_off + input.col_off2;
-    let mut wcol = input.vcol + prev_off;
-    let max_head = input.max_head;
-    let mut added = 0;
-    let mut prev_head = 0;
+    let mut size = Wrapping(input.size);
+    let mut head = Wrapping(input.mb_added);
+    let vcol = Wrapping(input.vcol);
+    let view = Wrapping(input.view_width);
+    let mut prev_off = Wrapping(input.col_off);
+    let width2 = view - prev_off + Wrapping(input.col_off2);
+    let mut wcol = vcol + prev_off;
+    let max_head = Wrapping(input.max_head);
+    let zero = Wrapping(0);
+    let one = Wrapping(1);
+    let mut added = zero;
+    let mut prev_head = zero;
     if wcol >= view {
         wcol -= view;
         prev_off = view - width2;
-        if wcol >= width2 && width2 > 0 {
+        if wcol >= width2 && width2 > zero {
             wcol %= width2;
         }
-        prev_head = get_indent();
+        prev_head = Wrapping(get_indent());
         if wcol < prev_head {
             prev_head -= wcol;
             wcol += prev_head;
             added += prev_head;
-            if max_head <= 0 || input.vcol < max_head {
+            if max_head <= zero || vcol < max_head {
                 head += prev_head;
             }
         } else {
-            prev_head = 0;
+            prev_head = zero;
         }
         wcol += prev_off;
     }
     if wcol + size > view {
-        let mid = get_indent();
-        if mid > 0 {
+        let mid = Wrapping(get_indent());
+        if mid > zero {
             let remain = view - wcol;
-            let width = (width2 - mid).max(1);
-            let count = (size - remain + width - 1) / width;
+            let width = (width2 - mid).max(one);
+            let count = (size - remain + width - one) / width;
             added += count * mid;
-            if max_head == 0 || input.vcol + size + added < max_head {
+            if max_head == zero || vcol + size + added < max_head {
                 head += count * mid;
-            } else if width2 > 0 && max_head > input.vcol + prev_head + remain {
-                head += (max_head - (input.vcol + prev_head + remain) + width2 - 1) / width2 * mid;
-            } else if max_head < 0 {
-                let off = input.mb_added + cur_off;
+            } else if width2 > zero && max_head > vcol + prev_head + remain {
+                head += (max_head - (vcol + prev_head + remain) + width2 - one) / width2 * mid;
+            } else if max_head < zero {
+                let off = Wrapping(input.mb_added) + Wrapping(cur_off);
                 if off >= remain {
                     head += if size > off {
-                        (1 + (off - remain) / width) * mid
+                        (one + (off - remain) / width) * mid
                     } else {
-                        (off - remain + width - 1) / width * mid
+                        (off - remain + width - one) / width * mid
                     };
                 }
             }
         }
     }
     size += added;
-    CharSize { width: size, head }
+    CharSize {
+        width: size.0,
+        head: head.0,
+    }
 }
 
-/// Pure Safe Rust `'linebreak'` wrap boundary column limit.
+/// Pure Safe Rust `'linebreak'` wrap boundary column limit; wraps around like the columns it limits.
 fn compute_linebreak_max(
     view_width: i32,
     col_off: i32,
@@ -224,15 +234,16 @@ fn compute_linebreak_max(
     adj: i32,
     get_col_off2: impl FnOnce() -> i32,
 ) -> i32 {
-    let mut max = view_width - col_off - adj;
+    let (vcol, adj) = (Wrapping(vcol), Wrapping(adj));
+    let mut max = Wrapping(view_width) - Wrapping(col_off) - adj;
     if vcol >= max {
         max += adj;
-        let n = max + get_col_off2();
-        if n > 0 {
-            max += ((vcol + adj - max) / n + 1) * n - adj;
+        let n = max + Wrapping(get_col_off2());
+        if n > Wrapping(0) {
+            max += ((vcol + adj - max) / n + Wrapping(1)) * n - adj;
         }
     }
-    max
+    max.0
 }
 
 fn border(win: LiveWindow<'_>, col: i32) -> bool {
@@ -383,7 +394,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                             size += (*vt).width;
                             if use_tab {
                                 size -= tab_size;
-                                tab_size = tab(b, vcol + size);
+                                tab_size = tab(b, vcol.wrapping_add(size));
                                 size += tab_size;
                             }
                         }
@@ -401,7 +412,7 @@ unsafe fn regular_impl<const DECODED: bool>(
         }
         let mut mb_added = 0;
         let win_wrap = win.read(win::WRAP) != 0;
-        if double && win_wrap && border(win, vcol + size - 2) {
+        if double && win_wrap && border(win, vcol.wrapping_add(size - 2)) {
             size += 1;
             mb_added = 1;
         }
@@ -448,7 +459,7 @@ unsafe fn regular_impl<const DECODED: bool>(
         if need {
             let mut ci = crate::render::char_info(cur.cast_mut());
             let extra = crate::cursor::viewport::col_off(win);
-            let adj = size - 1;
+            let adj = size.wrapping_sub(1);
             let max = compute_linebreak_max(view_width, extra, vcol, adj, || {
                 crate::cursor::viewport::col_off2(win)
             });
@@ -461,7 +472,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 if !(c != 0 && (isbreak(c) || col == vcol || !isbreak(*prev))) {
                     break;
                 }
-                col += if c == 9 && use_tabstop {
+                let step = if c == 9 && use_tabstop {
                     tab(b, col)
                 } else if c < 128 {
                     cells(ci.ptr)
@@ -474,8 +485,9 @@ unsafe fn regular_impl<const DECODED: bool>(
                         crate::value::mbyte::retired::reovim_unicode_property,
                     )
                 };
+                col = col.wrapping_add(step);
                 if col >= max {
-                    size = max - vcol + adj;
+                    size = max.wrapping_sub(vcol).wrapping_add(adj);
                     break;
                 }
             }
@@ -597,7 +609,8 @@ fn tabsize(win: LiveWindow<'_>, n: i32, text: *mut u8, column: i32) -> i32 {
     linesize(&mut ctx, fast_type, column, i32::MAX)
 }
 fn tabsize_eol(win: LiveWindow<'_>, n: i32) -> i32 {
-    tabsize(win, n, line(win, n), 0) + i32::from(win_show_eol(win))
+    // A line that fills the column range is MAXCOL cells; its eol character wraps, as in nvim.
+    tabsize(win, n, line(win, n), 0).wrapping_add(i32::from(win_show_eol(win)))
 }
 pub(crate) fn linetabsize(win: LiveWindow<'_>, n: i32) -> i32 {
     tabsize(win, n, line(win, n), 0)
@@ -710,9 +723,10 @@ fn compute_vcol_cursor(input: VcolCursorInput) -> i32 {
         && !input.virtual_active
         && !(input.visual_active && (input.sel_exclusive || before_or_at_visual))
     {
-        input.col + input.char_width - 1
+        input.col.wrapping_add(input.char_width).wrapping_sub(1)
     } else {
-        input.col + input.cursor_offset + input.char_head
+        let start = input.col.wrapping_add(input.cursor_offset);
+        start.wrapping_add(input.char_head)
     }
 }
 
@@ -868,7 +882,7 @@ pub fn vcol(
                     break;
                 }
                 p = next_ci.ptr;
-                col += step_size.width;
+                col = col.wrapping_add(step_size.width);
             }
             if !new_checkpoints.is_empty()
                 && let Some(key) = cache_key
@@ -891,17 +905,17 @@ pub fn vcol(
                     break;
                 }
                 ci = next_ci;
-                col += char_size.width;
+                col = col.wrapping_add(char_size.width);
             }
         }
         if *ci.ptr == 0 && end_col < i32::MAX && end_col as isize > ci.ptr.offset_from(text) {
             pos.col = ci.ptr.offset_from(text) as i32;
         }
         if let Some(s) = start {
-            *s = col + char_size.head;
+            *s = col.wrapping_add(char_size.head);
         }
         if let Some(e) = end {
-            *e = col + char_size.width - 1;
+            *e = col.wrapping_add(char_size.width).wrapping_sub(1);
         }
         if let Some(c) = cursor {
             let normal_mode = *state_ptr() & 1 != 0;
@@ -951,7 +965,7 @@ pub fn vvcol(
         }
     };
     let (add, endadd) = compute_vvcol_offsets(pos.extra, char_cells);
-    col += add;
+    col = col.wrapping_add(add);
     if let Some(s) = start {
         *s = col;
     }
@@ -959,7 +973,7 @@ pub fn vvcol(
         *c = col;
     }
     if let Some(e) = end {
-        *e = col + endadd;
+        *e = col.wrapping_add(endadd);
     }
 }
 pub fn fill(win: LiveWindow<'_>, n: i32) -> i32 {
@@ -1114,7 +1128,7 @@ fn compute_vcol_span(
     let left = from1.min(from2);
     let right = if to2 > to1 {
         if exclusive_sel && from2 > to1 {
-            from2 - 1
+            from2.wrapping_sub(1)
         } else {
             to2
         }
@@ -1296,11 +1310,12 @@ pub fn plines_col(win: LiveWindow<'_>, n: i32, column: isize) -> i32 {
             if column < 0 {
                 break;
             }
-            col += size(ctx, fast_type, ci.ptr, col, ci.chr.value).width;
+            col = col.wrapping_add(size(ctx, fast_type, ci.ptr, col, ci.chr.value).width);
             ci = next(ci);
         }
         if ci.chr.value == 9 && *state_ptr() & 1 != 0 && ctx.tabstop {
-            col += size(ctx, fast_type, ci.ptr, col, ci.chr.value).width - 1;
+            let width = size(ctx, fast_type, ci.ptr, col, ci.chr.value).width;
+            col = col.wrapping_add(width).wrapping_sub(1);
         }
         compute_plines_col_rows(
             lines,
@@ -1446,6 +1461,38 @@ mod tests {
 
         assert_eq!(super::compute_linebreak_max(80, 4, 10, 0, || 0), 76);
         assert_eq!(super::compute_linebreak_max(80, 4, 78, 2, || 4), 154);
+    }
+
+    #[test]
+    fn columns_wrap_around_without_text_columns() {
+        // Three cells, all of them the number column: each character adds the column times the
+        // indent, and the column passes i32::MAX after some twenty characters.
+        let mut vcol = 0i32;
+        let mut wrapped = false;
+        for _ in 0..200 {
+            for max_head in [-1, 0, i32::MAX] {
+                let size = super::compute_breakindent_wrap_adjust(
+                    super::BreakindentWrapInput {
+                        vcol,
+                        size: 1,
+                        mb_added: 0,
+                        view_width: 3,
+                        col_off: 3,
+                        col_off2: 0,
+                        max_head,
+                    },
+                    || 2,
+                    1,
+                );
+                super::compute_linebreak_max(3, 3, vcol, size.width.wrapping_sub(1), || 0);
+                if max_head == -1 {
+                    let next = vcol.wrapping_add(size.width);
+                    wrapped |= next < vcol;
+                    vcol = next;
+                }
+            }
+        }
+        assert!(wrapped);
     }
 
     #[test]

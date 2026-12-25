@@ -3991,7 +3991,7 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 length += col_print_slice(
                     &mut out_slice[length..],
                     cursor.col + 1,
-                    cur_win.read(win::VIRTUAL_COLUMN) + 1,
+                    cur_win.read(win::VIRTUAL_COLUMN).wrapping_add(1),
                 );
             }
         }

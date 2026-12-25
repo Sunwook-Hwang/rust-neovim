@@ -364,7 +364,7 @@ fn tabstop_padding_slice(col: i32, vts: &[i32]) -> i32 {
     for &step in vts {
         tabcol += step;
         if tabcol > col {
-            return tabcol - col;
+            return tabcol.wrapping_sub(col);
         }
     }
     let last = *vts.last().unwrap();
@@ -404,7 +404,7 @@ pub fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
     } else if vcol == width1 - 1 {
         true
     } else {
-        width2 > 0 && (vcol - width1) % width2 == width2 - 1
+        width2 > 0 && vcol.wrapping_sub(width1) % width2 == width2 - 1
     }
 }
 
@@ -730,6 +730,8 @@ mod tests {
         assert!(reovim_in_win_border(7, 8, 8));
         assert!(reovim_in_win_border(15, 8, 8));
         assert!(!reovim_in_win_border(14, 8, 8));
+        // 'cpoptions' "n": no text cells in the first row, some in the next ones.
+        assert!(!reovim_in_win_border(i32::MAX, -2, 1 << 30));
 
         assert_eq!(adjust_wide_wrap(2, 0x4e00, 7, true, 8, 8), 3);
         assert_eq!(adjust_wide_wrap(2, 0x4e00, 7, false, 8, 8), 2);

@@ -48,7 +48,7 @@ fn compute_eol_target_col(linelen: i32, more: bool) -> i32 {
 
 /// Pure Safe Rust `curswant` calculation from visual line length for `$`/`MAXCOL` advance.
 fn compute_eol_curswant(linetabsize: i32, more: bool) -> i32 {
-    let want = linetabsize + i32::from(more);
+    let want = linetabsize.wrapping_add(i32::from(more));
     if want > 0 { want - 1 } else { want }
 }
 
@@ -194,7 +194,7 @@ fn plan_virtualedit_adjustment(
     let idx_usize = idx.max(0) as usize;
     let line_slice = &bytes_with_nul[..bytes_with_nul.len().saturating_sub(1)];
     if bytes_with_nul.get(idx_usize).copied().unwrap_or(0) == 0 {
-        let correct = wcol - col;
+        let correct = wcol.wrapping_sub(col);
         VirtualEditOutcome::Replace {
             newline: build_virtualedit_eol_pad(line_slice, idx_usize, correct.max(0) as usize),
             insert_col: idx,
@@ -204,7 +204,7 @@ fn plan_virtualedit_adjustment(
             new_col: wcol,
         }
     } else {
-        let correct = wcol - col - csize + 1;
+        let correct = wcol.wrapping_sub(col).wrapping_sub(csize).wrapping_add(1);
         if -correct > csize {
             return VirtualEditOutcome::Abort;
         }
@@ -231,7 +231,7 @@ fn clamp_wrap_wcol(wcol: i32, width: i32, line_vcol_max: i32, in_insert: bool) -
 
 /// Pure Safe Rust virtualedit `coladd` (`extra`) calculation for `coladvance2` finetuning.
 fn compute_virtualedit_extra(wcol: i32, col: i32, view_width: i32) -> i32 {
-    let diff = wcol - col;
+    let diff = wcol.wrapping_sub(col);
     if diff > 0 && diff < MAXCOL - 2 * view_width {
         diff
     } else {
@@ -834,16 +834,21 @@ fn coladvance2(
                 let size = walker.char_size(context, typ, col);
                 csize = size.width;
                 head = size.head;
-                col += size.width;
+                // Without text columns the column can pass i32::MAX; it wraps as in nvim.
+                col = col.wrapping_add(size.width);
                 walker.advance();
             }
             idx = walker.offset() as i32;
             if col > wcol || (!virt && !more) {
                 idx -= 1;
-                csize -= head;
-                col -= csize;
+                csize = csize.wrapping_sub(head);
+                col = col.wrapping_sub(csize);
             }
-            if virt && addspaces && wcol >= 0 && ((col != wcol && col != wcol + 1) || csize > 1) {
+            if virt
+                && addspaces
+                && wcol >= 0
+                && ((col != wcol && col != wcol.wrapping_add(1)) || csize > 1)
+            {
                 plan_virtualedit_adjustment(walker.bytes_with_nul(), idx, col, wcol, csize)
             } else {
                 VirtualEditOutcome::None
@@ -874,11 +879,11 @@ fn coladvance2(
             if !more {
                 let (mut s, mut e) = (0, 0);
                 plines::vcol(w, pos, Some(&mut s), None, Some(&mut e));
-                pos.extra = e - s;
+                pos.extra = e.wrapping_sub(s);
             }
         } else {
             pos.extra = compute_virtualedit_extra(wcol, col, view_width);
-            col += wcol - col;
+            col = wcol;
         }
     }
     mark_mb_adjustpos(b, pos);
@@ -947,7 +952,7 @@ pub fn check_cursor_col(w: LiveWindow<'_>) {
         p.extra = clamp_cursor_coladd(oldcol, oldadd, p.col, p.extra, flags, len, || {
             let (mut s, mut e) = (0, 0);
             plines::vcol(w, p, Some(&mut s), None, Some(&mut e));
-            e - s
+            e.wrapping_sub(s)
         });
     });
 }

@@ -927,7 +927,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
             let virtcol = win.read(win::VIRTUAL_COLUMN);
             PosInfoMode::Normal {
                 col: cur.col + 1,
-                virtcol: virtcol + 1,
+                virtcol: virtcol.wrapping_add(1),
                 line: cur.line,
                 line_len: crate::cursor::reovim_get_cursor_line_len(),
                 tabsize: linetabsize_col(0, p),

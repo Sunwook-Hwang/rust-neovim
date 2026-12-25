@@ -4770,7 +4770,10 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                         if rv.rv_line_count <= 1 {
                             let w = crate::cursor::curwin();
                             crate::cursor::viewport::validate_vcol(w);
-                            curwin_live().read(win::VIRTUAL_COLUMN) + rv.rv_vcol - 1
+                            curwin_live()
+                                .read(win::VIRTUAL_COLUMN)
+                                .wrapping_add(rv.rv_vcol)
+                                .wrapping_sub(1)
                         } else {
                             rv.rv_vcol
                         }
