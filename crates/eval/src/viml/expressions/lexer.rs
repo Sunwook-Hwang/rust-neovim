@@ -377,42 +377,36 @@ fn lex_token(bytes: &[u8], start: Position, flags: i32) -> Option<Token> {
     Some(token)
 }
 
-/// # Safety
-/// State and host are initialized. Reader lines provide a trailing terminator
-/// for the shared bounded numeric primitive, retaining the original reader ABI.
-pub(crate) unsafe fn reovim_viml_next_token(state: &mut State, flags: i32) -> Token {
+pub(crate) fn reovim_viml_next_token(state: &mut State, flags: i32) -> Token {
     let start = state.position;
-    // SAFETY: Caller guarantees `state` is initialized and reader lines remain valid.
-    let (token, full_line_size) = unsafe {
-        let Some((bytes, full_line_size)) = super::super::reovim_viml_remaining_line(state) else {
-            return Token {
-                start,
-                length: 0,
-                kind: 3,
-                data: TokenData {
-                    raw: [core::mem::MaybeUninit::new(0); 3],
-                },
-            };
+    let Some((bytes, full_line_size)) = super::super::reovim_viml_remaining_line(state) else {
+        return Token {
+            start,
+            length: 0,
+            kind: 3,
+            data: TokenData {
+                raw: [core::mem::MaybeUninit::new(0); 3],
+            },
         };
-        let token = if let Some(token) = lex_token(bytes, start, flags) {
-            token
-        } else {
-            let mut token = Token {
-                start,
-                length: crate::grapheme::reovim_utfc_ptr2len_len(
-                    bytes.as_ptr(),
-                    bytes.len() as i32,
-                    crate::value::mbyte::retired::utf_composinglike,
-                ) as usize,
-                kind: 0,
-                data: TokenData {
-                    raw: [core::mem::MaybeUninit::new(0); 3],
-                },
-            };
-            invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s");
-            token
+    };
+    let token = if let Some(token) = lex_token(bytes, start, flags) {
+        token
+    } else {
+        let arabic = reovim_base::live_state::arabic_shaping();
+        let length =
+            reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
+                reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
+            });
+        let mut token = Token {
+            start,
+            length,
+            kind: 0,
+            data: TokenData {
+                raw: [core::mem::MaybeUninit::new(0); 3],
+            },
         };
-        (token, full_line_size)
+        invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s");
+        token
     };
     if flags & 1 == 0 {
         super::super::reovim_viml_advance(state, full_line_size, token.length);
