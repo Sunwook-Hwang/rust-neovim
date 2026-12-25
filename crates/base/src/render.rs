@@ -245,7 +245,7 @@ pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     }
 }
 
-/// Safe slice core for [`reovim_utfc_ptrlen2schar_direct`]: encodes up to `bytes.len()` bytes of a cluster
+/// Safe slice encoder for up to `bytes.len()` bytes of a grapheme cluster
 /// into `(schar, first_codepoint)`.
 pub fn ptrlen2schar_slice(
     bytes: &[u8],
@@ -270,36 +270,6 @@ pub fn ptrlen2schar_slice(
     };
     let schar = store_first_slice(&bytes[..len], first, &mut store);
     (schar, code)
-}
-
-/// # Safety
-/// `p` is terminated or readable through `len` bytes; `breaks` implements utf8proc.
-pub unsafe fn reovim_utfc_ptrlen2schar_direct(
-    p: *const u8,
-    len: i32,
-    firstc: *mut i32,
-    first_compose: FirstCompose,
-    breaks: crate::grapheme::Break,
-    arabic: bool,
-    store: Store,
-) -> u32 {
-    // SAFETY: caller provides readable input for `len` bytes (or 1 byte when `len <= 0`),
-    // writable `firstc`, and valid host Unicode/store callbacks.
-    unsafe {
-        if len <= 0 {
-            *firstc = i32::from(*p);
-            return 0;
-        }
-        let bytes = core::slice::from_raw_parts(p, len as usize);
-        let (schar, code) = ptrlen2schar_slice(
-            bytes,
-            |c| first_compose(c),
-            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            |s| store(s.as_ptr(), s.len()),
-        );
-        *firstc = code;
-        schar
-    }
 }
 
 #[repr(C)]
