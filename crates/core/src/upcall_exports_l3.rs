@@ -560,10 +560,9 @@ pub extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -
     crate::value::mbyte::retired::reovim_input_unicode_property(c)
 }
 
-/// # Safety
 /// Forwards `reovim_tv_list_alloc` and increments `refs` for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_alloc")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {
+pub extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {
     // SAFETY: allocates a VimScript list via `reovim_value_host` and bumps its refcount.
     unsafe {
         let list = crate::value::reovim_tv_list_alloc(len as isize);
@@ -652,7 +651,7 @@ pub extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
 /// Opens a new window with copied `'spelllang'` and `'spell'` enabled for `:spelldump`,
 /// returning `true` when the new buffer is empty and ready for dumping.
 #[unsafe(export_name = "reovim_upcall_l3_out_ex_dump_open_new_buf")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
+pub extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
     const OPT_SPELL: i32 = crate::options::ids::K_OPT_SPELL;
     const OPT_SPELLLANG: i32 = crate::options::ids::K_OPT_SPELLLANG;
     // SAFETY: Mirrors the original `spell::output::ex_dump` option and buffer setup.
