@@ -344,32 +344,34 @@ fn key_bytes_if_valid<'a>(key: &'a Value, numbuf: &'a mut [u8; 65]) -> Option<&'
     (!bytes.is_empty()).then_some(bytes)
 }
 
+/// Whether `pairs` make a dictionary: every key is a text that is not empty and holds no NUL, and no
+/// key comes twice. nvim finds a key that comes twice only while it fills the dictionary, so that one
+/// gives an error message.
 fn can_build_dict(pairs: &[[Value; 2]]) -> bool {
-    let mut buf_a = [0u8; 65];
-    if pairs.len() <= 16 {
-        let mut buf_b = [0u8; 65];
-        for (idx, [key, _]) in pairs.iter().enumerate() {
-            let Some(k) = key_bytes_if_valid(key, &mut buf_a) else {
-                return false;
-            };
-            for [prev, _] in &pairs[..idx] {
-                if key_bytes_if_valid(prev, &mut buf_b) == Some(k) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-    let mut seen = std::collections::HashSet::with_capacity(pairs.len());
-    for [key, _] in pairs {
-        let Some(k) = key_bytes_if_valid(key, &mut buf_a) else {
+    let (mut buf_a, mut buf_b) = ([0u8; 65], [0u8; 65]);
+    let mut seen = std::collections::HashSet::new();
+    let mut twice = None;
+    for (idx, [key, _]) in pairs.iter().enumerate() {
+        let Some(name) = key_bytes_if_valid(key, &mut buf_a) else {
             return false;
         };
-        if !seen.insert(k.to_vec()) {
-            return false;
+        let known = if pairs.len() <= 16 {
+            pairs[..idx]
+                .iter()
+                .any(|[before, _]| key_bytes_if_valid(before, &mut buf_b) == Some(name))
+        } else {
+            !seen.insert(name.to_vec())
+        };
+        if known {
+            twice = twice.or(Some(idx));
         }
     }
-    true
+    let Some(idx) = twice else {
+        return true;
+    };
+    let name = key_bytes_if_valid(&pairs[idx][0], &mut buf_a);
+    reovim_base::upcalls::siemsg(&reovim_base::hashtab::format_duplicate_key_msg(name));
+    false
 }
 
 fn decode_ext_line(line: &[u8]) -> std::borrow::Cow<'_, [u8]> {
