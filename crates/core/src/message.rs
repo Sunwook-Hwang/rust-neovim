@@ -1077,7 +1077,7 @@ pub fn msg_outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text
         }
     }
     if (pos > plain || plain == 0) && !reovim_base::editor_globals::got_int() {
-        deliver_bytes(&bytes[plain..pos], highlight, history, empty_text);
+        msg_puts_part(&bytes[plain..pos], highlight, history, empty_text);
     }
     reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
     result
@@ -1467,27 +1467,34 @@ fn use_printf() -> bool {
         && host::ui_count_val() == 0
         && !host::ui_ext_messages()
 }
+/// An empty text shows nothing; only a UI that draws messages itself is told of it.
+#[cold]
+fn show_empty_text() {
+    if host::ui_ext_messages() {
+        flush_external();
+        host::ui_msg_show(
+            api_string_cstr(c"empty"),
+            empty_array(),
+            false,
+            false,
+            false,
+            integer(-1),
+            ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            },
+        );
+        reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
+    }
+}
 fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool, empty_cstr: bool) {
     debug_assert!(!bytes.contains(&0));
     if !bytes.is_empty() || empty_cstr {
         redirect_bytes(bytes);
     }
     if reovim_base::editor_globals::msg_silent() != 0 || (bytes.is_empty() && empty_cstr) {
-        if bytes.is_empty() && empty_cstr && host::ui_ext_messages() {
-            flush_external();
-            host::ui_msg_show(
-                api_string_cstr(c"empty"),
-                empty_array(),
-                false,
-                false,
-                false,
-                integer(-1),
-                ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-            );
-            reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
+        if bytes.is_empty() && empty_cstr {
+            show_empty_text();
         }
         return;
     }
@@ -5300,8 +5307,13 @@ pub fn verb_msg_cstr(text: &core::ffi::CStr) -> i32 {
     i32::from(result)
 }
 /// Puts `bytes`, a part of a text; `empty_text` when the whole text is empty.
+/// An empty text does not go to the redirection, which would fill it up to the message column.
 pub fn msg_puts_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bool) {
-    deliver_bytes(bytes, highlight, history, empty_text);
+    if empty_text {
+        show_empty_text();
+    } else {
+        deliver_bytes(bytes, highlight, history, false);
+    }
 }
 /// Puts the first character of `bytes` in a readable form and returns its length.
 pub fn msg_outtrans_one_bytes(bytes: &[u8], highlight: i32, history: bool) -> usize {

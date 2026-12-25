@@ -487,7 +487,7 @@ pub static reovim_expression_completion_host: u8 = 0;
 
 // --- reovim_message_host ----------------------------------------------------------------
 pub(crate) fn reovim_message_empty() {
-    crate::message::msg_puts_bytes(b"");
+    crate::message::msg_puts_part(b"", 0, false, true);
 }
 pub(crate) use msg_end as reovim_message_end;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
