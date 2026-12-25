@@ -23,91 +23,6 @@ pub struct Emit {
     pub out_hunk: *mut c_void,
     pub out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
 }
-pub unsafe fn xdl_diff(
-    a: *mut File,
-    b: *mut File,
-    parameters: *const Parameters,
-    configuration: *const Configuration,
-    emit: *mut Emit,
-) -> i32 {
-    // SAFETY: Caller guarantees `a`, `b`, `parameters`, `configuration`, and `emit`
-    // point to valid initialized ABI structs and readable byte slices for this call.
-    unsafe {
-        let slice_a = if (*a).size <= 0 || (*a).data.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts((*a).data, (*a).size as usize)
-        };
-        let slice_b = if (*b).size <= 0 || (*b).data.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts((*b).data, (*b).size as usize)
-        };
-
-        let mut anchor_slices: Vec<&[u8]> = Vec::new();
-        if !(*parameters).anchors.is_null() && (*parameters).anchor_count > 0 {
-            anchor_slices.reserve((*parameters).anchor_count);
-            for i in 0..(*parameters).anchor_count {
-                let p = *(*parameters).anchors.add(i);
-                if !p.is_null() {
-                    anchor_slices.push(CStr::from_ptr(p.cast()).to_bytes());
-                }
-            }
-        }
-        #[allow(clippy::unnecessary_cast)]
-        let params = xdiff::Params {
-            flags: (*parameters).flags as u64,
-            anchors: &anchor_slices,
-        };
-        #[allow(clippy::unnecessary_cast)]
-        let cfg = xdiff::EmitConfig {
-            ctxlen: (*configuration).context as isize,
-            interhunkctxlen: (*configuration).interhunk as isize,
-            flags: (*configuration).flags as u64,
-        };
-        let priv_ptr = (*emit).private;
-
-        if let Some(hunk_cb) = (*configuration).hunk {
-            match xdiff::diff_hunks(slice_a, slice_b, &params, &cfg, |sa, ca, sb, cb| {
-                hunk_cb(sa, ca, sb, cb, priv_ptr)
-            }) {
-                Ok(()) => 0,
-                Err(_) => -1,
-            }
-        } else if let Some(line_cb) = (*emit).out_line {
-            match xdiff::diff_unified(slice_a, slice_b, &params, &cfg, |segs| {
-                let mut files = [
-                    File {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                    File {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                    File {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                ];
-                let count = segs.len().min(files.len());
-                for i in 0..count {
-                    files[i] = File {
-                        data: segs[i].as_ptr().cast_mut(),
-                        size: segs[i].len() as i32,
-                    };
-                }
-                line_cb(priv_ptr, files.as_mut_ptr(), count as i32)
-            }) {
-                Ok(()) => 0,
-                Err(_) => -1,
-            }
-        } else {
-            0
-        }
-    }
-}
-
 use crate::allocation::xmalloc;
 use core::{ffi::CStr, ptr};
 use reovim_base::text_unicode::reovim_text_charlen;
@@ -129,8 +44,8 @@ fn copy_escaped_line(source: &[u8], destination: &mut [u8]) {
     }
 }
 
-fn map_diff_flags(algorithm: i32, flags: i32) -> c_ulong {
-    let mut xdiff_flags = algorithm as c_ulong;
+fn map_diff_flags(algorithm: i32, flags: i32) -> u64 {
+    let mut xdiff_flags = algorithm as u64;
     for (diff, xdiff) in [
         (0x008, 1 << 2),
         (0x010, 1 << 1),
@@ -238,30 +153,38 @@ pub unsafe extern "C" fn reovim_diff_file_internal(
     algorithm: i32,
     flags: i32,
 ) -> bool {
-    let params = Parameters {
+    let params = xdiff::Params {
         flags: map_diff_flags(algorithm, flags),
-        anchors: ptr::null_mut(),
-        anchor_count: 0,
+        anchors: &[],
     };
-    let config = Configuration {
-        context: 0,
-        interhunk: 0,
+    let cfg = xdiff::EmitConfig {
+        ctxlen: 0,
+        interhunkctxlen: 0,
         flags: 0,
-        find: ptr::null_mut(),
-        find_private: ptr::null_mut(),
-        hunk: Some(crate::upcalls::reovim_upcall_l2_diff_xdiff_out),
     };
-    let mut emit = Emit {
-        private: result.cast(),
-        out_hunk: ptr::null_mut(),
-        out_line: None,
-    };
-    // SAFETY: Caller guarantees `a`, `b`, and `result` point to valid initialized structs.
+    // SAFETY: Caller guarantees `a`, `b`, and `result` point to valid initialized structs
+    // and readable byte slices for this call.
     unsafe {
         if !validate_file_sizes((*a).size, (*b).size) {
             return false;
         }
-        xdl_diff(a, b, &params, &config, &mut emit) >= 0
+        let slice_of = |f: &File| {
+            if f.size <= 0 || f.data.is_null() {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(f.data, f.size as usize)
+            }
+        };
+        xdiff::diff_hunks(
+            slice_of(&*a),
+            slice_of(&*b),
+            &params,
+            &cfg,
+            |sa, ca, sb, cb| {
+                crate::upcalls::reovim_upcall_l2_diff_xdiff_out(sa, ca, sb, cb, result)
+            },
+        )
+        .is_ok()
     }
 }
 
