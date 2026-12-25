@@ -101,8 +101,7 @@ pub(super) fn stdin_fd() -> i32 {
 }
 #[inline]
 pub(super) fn cmdmod() -> i32 {
-    // SAFETY: Accessed on the editor main thread where global command modifier state is initialized.
-    unsafe { *globals_retired::cmdmod.get().cast_const().cast::<i32>() }
+    globals_retired::cmdmod.int(0)
 }
 
 use crate::runtime_rs::uv::error::UvError;
@@ -366,83 +365,78 @@ pub(crate) enum TempLogEvent {
 }
 
 pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
-    // SAFETY: Runs on the editor main thread with valid UTF-8 `path`/`user` slices and static C function name.
-    unsafe {
-        match event {
-            TempLogEvent::DisappearedNotice(count) => {
-                let mut buf = [0u8; 96];
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E5431: tempdir disappeared ({count} times)"),
-                );
-                crate::message::msg_schedule_semsg_bytes(&buf[..n]);
-            }
-            TempLogEvent::TmpdirUnset => {
-                let _ = crate::logging::log_line(
-                    LOGLVL_DBG,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("$TMPDIR is unset"),
-                );
-            }
-            TempLogEvent::TmpdirNotDir => {
-                let _ = crate::logging::log_line(
-                    LOGLVL_WRN,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{path}\""),
-                );
-            }
-            TempLogEvent::RootNotOwned => {
-                let _ = crate::logging::log_line(
-                    LOGLVL_ERR,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir root not owned by current user ({user}): {path}"),
-                );
-            }
-            TempLogEvent::RootNotDir => {
-                let _ = crate::logging::log_line(
-                    LOGLVL_ERR,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir root not a directory: {path}"),
-                );
-            }
-            TempLogEvent::RootBadPerms(perm) => {
-                let _ = crate::logging::log_line(
-                    LOGLVL_ERR,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir root has invalid permissions ({perm:o}): {path}"),
-                );
-            }
-            TempLogEvent::CreateFailed(code) => {
-                let err = CStr::from_ptr(UvError(code).message_ptr().cast())
-                    .to_str()
-                    .unwrap_or("");
-                let _ = crate::logging::log_line(
-                    LOGLVL_WRN,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir create failed: {err}: {path}"),
-                );
-            }
-            TempLogEvent::Disappeared => {
-                let _ = crate::logging::log_line(
-                    LOGLVL_ERR,
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir disappeared (antivirus or broken cleanup job?): {path}"),
-                );
-            }
+    match event {
+        TempLogEvent::DisappearedNotice(count) => {
+            let mut buf = [0u8; 96];
+            let n = crate::message::format_into_stack_buf(
+                &mut buf,
+                format_args!("E5431: tempdir disappeared ({count} times)"),
+            );
+            crate::message::msg_schedule_semsg_bytes(&buf[..n]);
+        }
+        TempLogEvent::TmpdirUnset => {
+            let _ = crate::logging::log_line(
+                LOGLVL_DBG,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("$TMPDIR is unset"),
+            );
+        }
+        TempLogEvent::TmpdirNotDir => {
+            let _ = crate::logging::log_line(
+                LOGLVL_WRN,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{path}\""),
+            );
+        }
+        TempLogEvent::RootNotOwned => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir root not owned by current user ({user}): {path}"),
+            );
+        }
+        TempLogEvent::RootNotDir => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir root not a directory: {path}"),
+            );
+        }
+        TempLogEvent::RootBadPerms(perm) => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir root has invalid permissions ({perm:o}): {path}"),
+            );
+        }
+        TempLogEvent::CreateFailed(code) => {
+            let err = UvError(code).text().to_str().unwrap_or("");
+            let _ = crate::logging::log_line(
+                LOGLVL_WRN,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir create failed: {err}: {path}"),
+            );
+        }
+        TempLogEvent::Disappeared => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir disappeared (antivirus or broken cleanup job?): {path}"),
+            );
         }
     }
 }
@@ -683,24 +677,8 @@ fn vim_copyfile_cstr(from: &CStr, to: &CStr) -> i32 {
 
 pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated source and destination path pointers.
-    let (from_cstr, to_cstr, copied) = unsafe {
-        let from_cstr = CStr::from_ptr(from.cast());
-        let to_cstr = CStr::from_ptr(to.cast());
-        #[cfg(unix)]
-        if let Some(res) = copy_symlink_if_link(from_cstr, to_cstr) {
-            return res;
-        }
-        let acl = crate::filesystem::attributes::reovim_os_get_acl(from);
-        let copied =
-            crate::runtime_rs::uv::fs::copyfile(from_cstr, to_cstr, UV_FS_COPYFILE_EXCL).is_ok();
-        if copied {
-            crate::filesystem::attributes::reovim_os_set_acl(to, acl);
-        }
-        crate::filesystem::attributes::reovim_os_free_acl(acl);
-        (from_cstr, to_cstr, copied)
-    };
-    let _ = (from_cstr, to_cstr);
-    i32::from(copied)
+    let (from_cstr, to_cstr) = unsafe { (CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) };
+    vim_copyfile_cstr(from_cstr, to_cstr)
 }
 
 pub fn c_vim_deltempdir() {
