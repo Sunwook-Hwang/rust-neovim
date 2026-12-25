@@ -6,12 +6,13 @@
 
 use crate::options_facade::*;
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveWindowMut;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_dump_set_option_copy_stats();
     pub fn reovim_upcall_opt_free_option(value: *mut u8);
-    pub fn reovim_upcall_opt_lc_reovim_check_blending(window: *mut c_void);
+    pub safe fn reovim_upcall_opt_lc_reovim_check_blending(window: &mut LiveWindowMut<'_>);
     pub fn reovim_upcall_opt_lc_reovim_get_bkc_flags(buffer: *mut c_void) -> u32;
     pub fn reovim_upcall_opt_lc_reovim_get_sidescrolloff_value(window: *mut c_void) -> i64;
     pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(window: *mut c_void) -> u32;
@@ -140,7 +141,7 @@ unsafe extern "C-unwind" {
         value: OptionValue,
     ) -> crate::script::api_object::ApiObject;
     pub fn reovim_upcall_opt_reovim_optval_free(value: OptionValue);
-    pub fn reovim_upcall_opt_reovim_parse_winhl_opt(value: *const u8, window: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32);
     pub fn reovim_upcall_opt_reovim_set_option_direct(
         index: i32,
@@ -213,7 +214,7 @@ mod link_test_stubs_split {
         reovim_upcall_opt_reovim_do_set(*mut u8, i32, *const c_void) -> i32;
         reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
         reovim_upcall_opt_reovim_get_scrolloff_value(*mut c_void, *const c_void) -> i64;
-        reovim_upcall_opt_reovim_parse_winhl_opt(*const u8, *mut c_void, *const c_void) -> bool;
+        reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
         reovim_upcall_opt_reovim_set_option_direct(i32, OptionValue, i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_option_value(i32, OptionValue, i32, *const c_void) -> *const u8;
 

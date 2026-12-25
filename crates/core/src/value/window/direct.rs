@@ -870,13 +870,7 @@ pub mod host_fns {
     pub(crate) use crate::options::reovim_do_set as modeline_do_set;
     pub(crate) use crate::options::reovim_get_fileformat_force as write_file_format;
 
-    #[inline]
-    pub(crate) fn parse_highlights(w: reovim_base::typed_refs::LiveWindow<'_>) {
-        // SAFETY: `w` is a live `win_T` on the editor main thread.
-        unsafe {
-            crate::options::reovim_parse_winhl_opt(ptr::null(), w.as_ptr());
-        }
-    }
+    pub(crate) use crate::options::read_winhighlight;
 
     // --- Marks (via self.marks_host — ZERO extern statics!) ---
     /// C `setpcmark()`: record the cursor as the previous context. The command that called

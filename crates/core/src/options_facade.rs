@@ -192,6 +192,7 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
 pub use reovim_base::text::skip_to_option_part_cstr as reovim_skip_to_option_part;
 pub use reovim_base::text::valid_name_cstr as reovim_valid_name;
 pub use up::reovim_upcall_opt_or_c_set_option_value as set_option_value;
+pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
 pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
 pub use up::reovim_upcall_opt_reovim_makefoldset as reovim_makefoldset;
@@ -201,7 +202,6 @@ pub use up::reovim_upcall_opt_reovim_option_has_scope as reovim_option_has_scope
 pub use up::reovim_upcall_opt_reovim_option_set_callback_func as reovim_option_set_callback_func;
 pub use up::reovim_upcall_opt_reovim_optval_as_object as reovim_optval_as_object;
 pub use up::reovim_upcall_opt_reovim_optval_free as reovim_optval_free;
-pub use up::reovim_upcall_opt_reovim_parse_winhl_opt as reovim_parse_winhl_opt;
 pub use up::reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat;
 pub use up::reovim_upcall_opt_reovim_set_option_direct as reovim_set_option_direct;
 pub use up::reovim_upcall_opt_reovim_set_option_direct_for as reovim_set_option_direct_for;

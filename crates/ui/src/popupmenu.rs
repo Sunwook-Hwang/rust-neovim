@@ -2307,9 +2307,9 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                 let cur =
                                     crate::value::window::host::curwin_live().expect("live curwin");
                                 if cur.read(win::HEIGHT) < line {
-                                    crate::value::window::reovim_win_setheight_win(
+                                    crate::value::window::win_setheight_win(
                                         line,
-                                        cur.as_ptr(),
+                                        crate::value::window::host::curwin_live_mut(),
                                     );
                                     resized = true;
                                 }

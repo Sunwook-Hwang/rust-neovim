@@ -403,17 +403,15 @@ fn dimension<const HEIGHT: bool>(id: i32, e: &mut Error) -> i64 {
     }
 }
 fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: &mut Error) {
-    let Some(w) = helpers::find_window_live(id, e) else {
+    let window = find_window_live_mut(id, e);
+    if window.is_none() {
         return;
-    };
+    }
     with_try(e, || {
-        // SAFETY: `w` is a live window on the main thread inside a try block.
-        unsafe {
-            if HEIGHT {
-                window::reovim_win_setheight_win(n as i32, w.as_ptr())
-            } else {
-                window::reovim_win_setwidth_win(n as i32, w.as_ptr())
-            }
+        if HEIGHT {
+            window::win_setheight_win(n as i32, window);
+        } else {
+            window::win_setwidth_win(n as i32, window);
         }
     });
 }

@@ -3521,8 +3521,8 @@ pub use super::{
     reovim_highlight_has_attr as highlight_has_attr, reovim_load_colors as load_colors,
     reovim_name_to_color as name_to_color,
     reovim_set_context_in_highlight_cmd as set_context_in_highlight_cmd,
-    reovim_set_hl_group as set_hl_group, reovim_syn_check_group as syn_check_group,
-    reovim_syn_name2id_len as syn_name2id_len, reovim_syn_ns_id2attr as syn_ns_id2attr,
+    reovim_set_hl_group as set_hl_group, reovim_syn_name2id_len as syn_name2id_len,
+    reovim_syn_ns_id2attr as syn_ns_id2attr,
 };
 
 #[cfg(test)]

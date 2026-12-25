@@ -284,7 +284,9 @@ fn add_group_bytes(bytes: &[u8]) -> i32 {
     id
 }
 
-fn check_group_bytes(bytes: &[u8]) -> i32 {
+/// The number of the group `bytes`, which is added when it is new. 0 when the name is too long or not
+/// valid.
+pub(crate) fn check_group_bytes(bytes: &[u8]) -> i32 {
     if bytes.len() > 200 {
         group_error(3);
         return 0;

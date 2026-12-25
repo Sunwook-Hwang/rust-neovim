@@ -129,8 +129,12 @@ pub fn reovim_win_locked(window: *mut c_void) -> i32 {
             i32::from(w.read(reovim_base::typed_refs::win::LOCKED))
         })
 }
-control!(reovim_win_setheight,(height:i32)->(),{super::frame::reovim_win_setheight_win(height,curwin_ptr())});
-control!(reovim_win_setwidth,(width:i32)->(),{super::frame::reovim_win_setwidth_win(width,curwin_ptr())});
+pub extern "C" fn reovim_win_setheight(height: i32) {
+    super::frame::win_setheight_win(height, super::host::curwin_live_mut());
+}
+pub extern "C" fn reovim_win_setwidth(width: i32) {
+    super::frame::win_setwidth_win(width, super::host::curwin_live_mut());
+}
 pub fn reovim_win_valid(window: *mut c_void) -> bool {
     valid_window(window)
 }

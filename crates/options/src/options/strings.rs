@@ -26,7 +26,13 @@ pub extern "C" fn reovim_did_set_cinoptions(args: &mut OptionSet<'_>) -> *const 
     crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(&mut args.buffer);
     ptr::null()
 }
-option_cb!(reovim_did_set_colorcolumn,(args:&mut OptionSet<'_>)->*const u8,{crate::value::window::reovim_check_colorcolumn(args.text().read().as_ptr().cast(),if sets_local_value(args) {args.window.as_ptr()} else {ptr::null_mut()})});
+pub extern "C" fn reovim_did_set_colorcolumn(args: &mut OptionSet<'_>) -> *const u8 {
+    let local = sets_local_value(args);
+    crate::value::window::check_colorcolumn(
+        Some(args.text().read().to_bytes()),
+        local.then_some(&mut args.window),
+    )
+}
 option_cb!(reovim_did_set_completeslash,(args:&mut OptionSet<'_>)->*const u8,{let slash_global: *mut *mut u8 = ptr::null_mut(); let slash_values: *const *const u8 = ptr::null(); if reovim_opt_strings_flags(*slash_global,slash_values,ptr::null_mut(),false)!=1 || reovim_opt_strings_flags(load(args.buffer.as_ptr(),SLASH_OFFSET),slash_values,ptr::null_mut(),false)!=1 {crate::options::host::invalid_argument()} else {ptr::null()}});
 pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 {
     let _ = args;

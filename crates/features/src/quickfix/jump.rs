@@ -242,7 +242,7 @@ fn help_window(stack: StackHandle, new: bool, opened: &mut bool) -> bool {
             let min_height = reovim_base::option_values::HELPHEIGHT.get();
             window::host::curwin_live().map(|split_win| {
                 if i64::from(split_win.height()) < min_height {
-                    window::reovim_win_setheight_win(min_height as i32, split_win.as_ptr());
+                    window::win_setheight_win(min_height as i32, window::host::curwin_live_mut());
                 }
                 split_win.as_ptr()
             })

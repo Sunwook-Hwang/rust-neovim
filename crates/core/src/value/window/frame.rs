@@ -301,12 +301,12 @@ fn win_setheight_win_live(height: i32, live_win: &mut LiveWindowMut<'_>) {
         }
     }
 }
+/// Makes `live_win` `height` lines high.
 pub fn win_setheight_win(height: i32, live_win: Option<LiveWindowMut<'_>>) {
     if let Some(mut live_win) = live_win {
         win_setheight_win_live(height, &mut live_win);
     }
 }
-export!(i32_live_win_mut reovim_win_setheight_win, win_setheight_win);
 fn win_setwidth_win_live(width: i32, live_win: &mut LiveWindowMut<'_>) {
     let is_current = super::host::curwin_live().is_some_and(|cw| cw.raw() == live_win.raw());
     let width = clamp_win_width(width, is_current, super::host::min_width_val());
@@ -326,12 +326,12 @@ fn win_setwidth_win_live(width: i32, live_win: &mut LiveWindowMut<'_>) {
         }
     }
 }
-fn win_setwidth_win(width: i32, live_win: Option<LiveWindowMut<'_>>) {
+/// Makes `live_win` `width` columns wide.
+pub fn win_setwidth_win(width: i32, live_win: Option<LiveWindowMut<'_>>) {
     if let Some(mut live_win) = live_win {
         win_setwidth_win_live(width, &mut live_win);
     }
 }
-export!(i32_live_win_mut reovim_win_setwidth_win, win_setwidth_win);
 pub fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     let Some(drag) = dragwin else {
         return;
@@ -2794,12 +2794,11 @@ fn parse_colorcolumns(input: &[u8], textwidth: i64, out: &mut [i32; 256]) -> Res
     Ok(used)
 }
 
-fn check_colorcolumn(
-    setting: Option<&core::ffi::CStr>,
-    live_win_mut: Option<LiveWindowMut<'_>>,
-) -> *const u8 {
+/// Reads `text`, or the 'colorcolumn' of `window`, into the columns of `window`. Returns the error
+/// when it is not valid.
+pub fn check_colorcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>) -> *const u8 {
     use reovim_base::typed_refs::{buf, win};
-    let live_win = live_win_mut.as_ref().map(LiveWindowMut::as_ref);
+    let live_win = window.as_deref().map(LiveWindowMut::as_ref);
     if let Some(lw) = live_win
         && lw.buffer().is_none()
     {
@@ -2808,35 +2807,29 @@ fn check_colorcolumn(
     let textwidth = live_win
         .and_then(|lw| lw.buffer())
         .map_or(0, |lb| lb.read(buf::TEXTWIDTH));
-    let input = match setting {
-        Some(cstr) => cstr.to_bytes(),
-        None => match live_win {
-            Some(lw) => lw.read_cstr_bytes(win::COLORCOLUMN),
-            None => b"",
-        },
-    };
+    let input = text
+        .unwrap_or_else(|| live_win.map_or(&[], |window| window.read_cstr_bytes(win::COLORCOLUMN)));
     let mut columns = [0i32; 256];
     let Ok(used) = parse_colorcolumns(input, textwidth, &mut columns) else {
         return reovim_base::errors::E_INVARG.as_ptr().cast();
     };
-    let Some(mut live_win_mut) = live_win_mut else {
+    let Some(window) = window else {
         return ptr::null();
     };
-    // SAFETY: `live_win_mut`'s `COLORCOLUMNS` is null or owned heap memory; `output` holds `used + 1` `i32`s.
+    // SAFETY: `window`'s `COLORCOLUMNS` is null or owned heap memory; `output` holds `used + 1` `i32`s.
     unsafe {
-        crate::allocation::xfree(live_win_mut.read(win::COLORCOLUMNS).cast());
+        crate::allocation::xfree(window.read(win::COLORCOLUMNS).cast());
         if used == 0 {
-            live_win_mut.write(win::COLORCOLUMNS, ptr::null_mut());
+            window.write(win::COLORCOLUMNS, ptr::null_mut());
         } else {
             let output =
                 crate::allocation::xmalloc((used + 1) * core::mem::size_of::<i32>()).cast::<i32>();
-            live_win_mut.write(win::COLORCOLUMNS, output);
+            window.write(win::COLORCOLUMNS, output);
             core::slice::from_raw_parts_mut(output, used + 1).copy_from_slice(&columns[..=used]);
         }
     }
     ptr::null()
 }
-export!(cstr_const_live_win reovim_check_colorcolumn, check_colorcolumn);
 
 fn win_new_screensize() {
     // The editor owns one screen state, matching the original function statics.
@@ -3689,7 +3682,9 @@ fn win_equal_rec(
         ),
     }
 }
-fn win_equal(next: Option<LiveWindow<'_>>, current: bool, mut direction: i32) {
+/// Makes the windows of the current tab page equally high and wide. `direction` is `b'v'`, `b'h'`,
+/// `b'b'`, or 0 for 'eadirection'.
+pub fn win_equal(next: Option<LiveWindow<'_>>, current: bool, mut direction: i32) {
     if direction == 0 {
         direction = i32::from(super::host::equal_direction_byte());
     }
@@ -3711,7 +3706,6 @@ fn win_equal(next: Option<LiveWindow<'_>>, current: bool, mut direction: i32) {
         win_fix_scroll(true);
     }
 }
-export!(live_win reovim_win_equal,win_equal,(current:bool,direction:i32)->());
 
 fn can_close_floating_windows(tab: Option<TabpageId>) -> bool {
     use reovim_base::typed_refs::buf;
@@ -6991,9 +6985,9 @@ pub mod direct {
     pub use super::reovim_setfname as setfname;
     pub(crate) use super::reovim_win_alloc_first as win_alloc_first;
     pub use super::reovim_win_close as win_close;
-    pub(crate) use super::reovim_win_equal as win_equal;
     pub(crate) use super::reovim_win_init_size as win_init_size;
     pub(crate) use super::reovim_win_new_screensize as win_new_screensize;
+    pub(crate) use super::win_equal;
 }
 
 /// Pure Safe Rust base room calculation when dragging a statusline downward.

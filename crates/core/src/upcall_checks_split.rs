@@ -585,9 +585,9 @@ check_upcall_same!(
     reovim_display::upcall_exports::reovim_upcall_l2_hl_invalidate_blends
 );
 check_upcall_same!(
-    reovim_upcall_l2_ns_hl_def,
-    reovim_state::upcalls_l2::reovim_upcall_l2_ns_hl_def,
-    reovim_display::upcall_exports::reovim_upcall_l2_ns_hl_def
+    reovim_upcall_l2_ns_link_group,
+    reovim_state::upcalls_l2::reovim_upcall_l2_ns_link_group,
+    reovim_display::upcall_exports::reovim_upcall_l2_ns_link_group
 );
 check_upcall_same!(
     reovim_upcall_l2_shada_write_file,

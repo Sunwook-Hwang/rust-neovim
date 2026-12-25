@@ -4057,10 +4057,7 @@ pub unsafe fn reovim_msg_multihl(
                 core::ffi::CStr::from_ptr(d.status.data.cast()).to_bytes()
             };
             let mut prefix = format_progress_prefix_chunks(title, status, d.percent, |group| {
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                    group.as_ptr(),
-                    group.len(),
-                )
+                crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(group)
             });
             if !prefix.is_empty() {
                 *clear = true;

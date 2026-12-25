@@ -118,10 +118,10 @@ fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
     // SAFETY: `win` is a live `win_T*`, and `current_win` is live on the editor main thread.
     unsafe {
         window::reovim_win_goto(win.as_ptr());
-        if resize && let Some(cur) = host::curwin_live() {
+        if resize && host::curwin_live().is_some() {
             if vertical {
                 if size != win.width() {
-                    window::reovim_win_setwidth_win(size, cur.as_ptr());
+                    window::win_setwidth_win(size, host::curwin_live_mut());
                 }
             } else if qf_should_resize_height(
                 size,
@@ -131,7 +131,7 @@ fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
                 tabline_height,
                 reovim_base::editor_globals::cmdline_row(),
             ) {
-                window::reovim_win_setheight_win(size, cur.as_ptr());
+                window::win_setheight_win(size, host::curwin_live_mut());
             }
         }
     }
@@ -346,7 +346,7 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
             && reovim_base::live_state::current_tab() == tab.and_then(TabpageId::in_place)
             && curwin.width() == host::columns_val()
         {
-            window::reovim_win_setheight_win(height, curwin.as_ptr());
+            window::win_setheight_win(height, host::curwin_live_mut());
         }
         if let Some(mut curwin) = host::curwin_live_mut() {
             curwin.write(win::FIXHEIGHT, 1);

@@ -81,7 +81,10 @@ c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
 // Moved L2 highlight_group upcalls.
 
 // L4 display (`highlight_group`) upcalls.
-c!(reovim_upcall_l4d_hg_syn_check_group, (*const u8, usize) -> N);
+const _: () = {
+    let _: fn(&[u8]) -> N = decls::reovim_upcall_l4d_hg_check_group;
+    let _: fn(&[u8]) -> N = defs::reovim_upcall_l4d_hg_check_group;
+};
 c!(reovim_upcall_l4d_hg_syn_name2id, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2id_len, (*const u8, usize) -> N);
 c!(reovim_upcall_l4d_hg_syn_id2attr, (N) -> N);
@@ -94,10 +97,7 @@ c!(reovim_upcall_l4d_hg_get_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 
 // Moved L2 highlight_core upcalls.
 c_l2!(reovim_upcall_l2_hl_invalidate_blends, ());
-c_l2!(
-    reovim_upcall_l2_ns_hl_def,
-    (N, N, crate::highlight::HlAttrs, N, V)
-);
+c_l2!(reovim_upcall_l2_ns_link_group, (N, N, N));
 c_l2!(reovim_upcall_l2_dump_hl_inspect_stats, ());
 
 // L4 display (`highlight_core`) upcalls.

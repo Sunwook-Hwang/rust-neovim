@@ -94,7 +94,7 @@ pub use super::control::{
     reovim_window_layout_unlock as window_layout_unlock,
 };
 pub use super::frame::{
-    close_tabpage, free_tabpage, goto_tabpage_tp, reovim_check_colorcolumn as check_colorcolumn,
+    check_colorcolumn, close_tabpage, free_tabpage, goto_tabpage_tp,
     reovim_close_others as close_others, reovim_close_windows as close_windows,
     reovim_command_height as command_height, reovim_do_window as do_window,
     reovim_entering_window as entering_window, reovim_goto_tabpage as goto_tabpage,
@@ -107,11 +107,10 @@ pub use super::frame::{
     reovim_win_fdccol_count as win_fdccol_count, reovim_win_fix_current_dir as win_fix_current_dir,
     reovim_win_goto as win_goto, reovim_win_init_empty as win_init_empty,
     reovim_win_move_after as win_move_after, reovim_win_set_buf as win_set_buf,
-    reovim_win_setheight_win as win_setheight_win, reovim_win_setwidth_win as win_setwidth_win,
     reovim_win_split as win_split, reovim_win_splitmove as win_splitmove,
     reovim_win_valid_any_tab as win_valid_any_tab,
     reovim_window_layout_locked as window_layout_locked, trigger_tabclosedpre, valid_tabpage_win,
-    win_append, win_new_tabpage, win_remove, winframe_remove,
+    win_append, win_new_tabpage, win_remove, win_setheight_win, win_setwidth_win, winframe_remove,
 };
 pub use super::{
     find_tabpage, reovim_check_can_set_curbuf_forceit as check_can_set_curbuf_forceit,

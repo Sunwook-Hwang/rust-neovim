@@ -285,8 +285,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
         reovim_base::editor_globals::add_autocmd_no_leave(-1);
         host::startup_time_msg(c"editing files in windows");
         if p.window_count > 1 && !tabs {
-            let curwin = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            win_equal(curwin, false, i32::from(b'b'));
+            win_equal(win_host::curwin_live(), false, i32::from(b'b'));
         }
     }
 }

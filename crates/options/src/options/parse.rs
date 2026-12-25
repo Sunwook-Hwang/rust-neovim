@@ -7,10 +7,13 @@ pub(super) use reovim_base::text::{
     copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset,
 };
 
+/// The flags of the options whose value is part of a file name.
+pub(super) const NAME_FLAGS: u32 = (1 << 17) | (1 << 21);
+
 /// Returns `true` if `value` contains path characters forbidden by `flags` (`P_NFNAME` / `P_NDNAME`).
 #[inline]
 pub(super) fn has_illegal_path_bytes(value: &[u8], flags: u32, secure: bool) -> bool {
-    if flags & ((1 << 17) | (1 << 21)) == 0 {
+    if flags & NAME_FLAGS == 0 {
         return false;
     }
     let filename = if secure {

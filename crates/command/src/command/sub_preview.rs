@@ -49,14 +49,9 @@ fn highlight_group() -> i32 {
         static GROUP: Cell<i32> = const { Cell::new(0) };
     }
     if GROUP.get() == 0 {
-        let name = c"Substitute";
-        // SAFETY: The name is a text of that length.
-        GROUP.set(unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                name.as_ptr().cast(),
-                name.count_bytes(),
-            )
-        });
+        GROUP.set(crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(
+            b"Substitute",
+        ));
     }
     GROUP.get()
 }

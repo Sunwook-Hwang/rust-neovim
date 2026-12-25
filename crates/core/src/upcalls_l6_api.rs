@@ -71,7 +71,7 @@ unsafe extern "C-unwind" {
         n: usize,
         err: E,
     ) -> Handler;
-    pub fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
+    pub safe fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
     pub fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
     pub fn reovim_upcall_l6a_reovim_api_describe_ns_native(
         ns: i32,

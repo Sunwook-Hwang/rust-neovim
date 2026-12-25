@@ -1417,7 +1417,7 @@ fn init_chartab_tables(
     chartab: &mut [u8; 256],
     keyword: &mut [u64; 4],
     opts: &ChartabInitOpts<'_>,
-    is_alpha: impl Fn(i32) -> bool,
+    letters: impl Fn() -> [u64; 4],
 ) -> bool {
     if opts.global {
         init_global_chartab(chartab, opts.uhex);
@@ -1438,29 +1438,30 @@ fn init_chartab_tables(
             return false;
         };
         let kw = (target == IsOptTarget::Keyword).then_some(&mut *keyword);
-        apply_isopt_entries(&entries, target, chartab, kw, opts.uhex, &is_alpha);
+        apply_isopt_entries(&entries, target, chartab, kw, opts.uhex, &letters);
     }
     true
 }
 
-/// Whether `c`, below 256, has a lower or an upper case partner: what "@" in 'iskeyword' stands for.
-fn is_letter(c: i32) -> bool {
-    /// The letters with the default 'casemap', a bit for each.
+/// The characters below 256 with a lower or an upper case partner, a bit for each: what "@" in
+/// 'iskeyword' stands for.
+fn letters() -> [u64; 4] {
+    /// The letters with the default 'casemap'.
     static LETTERS: std::sync::OnceLock<[u64; 4]> = std::sync::OnceLock::new();
     const INTERNAL_KEEPASCII: u32 = 3;
-    let ask = |c| retired::mb_islower(c) || retired::mb_isupper(c);
-    if reovim_base::editor_globals::CMP_FLAGS.get() & INTERNAL_KEEPASCII != INTERNAL_KEEPASCII {
-        // The C library answers, and its answer depends on the locale.
-        return ask(c);
-    }
-    let letters = LETTERS.get_or_init(|| {
+    let ask = || {
         let mut letters = [0; 4];
-        for c in (0..256).filter(|&c| ask(c)) {
+        for c in (0..256).filter(|&c| retired::mb_islower(c) || retired::mb_isupper(c)) {
             letters[c as usize / 64] |= 1 << (c % 64);
         }
         letters
-    });
-    letters[c as usize / 64] >> (c % 64) & 1 != 0
+    };
+    if reovim_base::editor_globals::CMP_FLAGS.get() & INTERNAL_KEEPASCII == INTERNAL_KEEPASCII {
+        *LETTERS.get_or_init(ask)
+    } else {
+        // The C library answers, and its answer depends on the locale.
+        ask()
+    }
 }
 
 fn init_buf_chartab(
@@ -1486,7 +1487,7 @@ fn init_buf_chartab(
             global_opts,
             buf_isk,
         };
-        init_chartab_tables(chartab, &mut keyword, &opts, is_letter)
+        init_chartab_tables(chartab, &mut keyword, &opts, letters)
     };
     live_buf.write(buf::CHARTAB, keyword);
     if ok {
@@ -1595,58 +1596,58 @@ enum IsOptTarget {
     Keyword,
 }
 
+impl IsOptEntry {
+    /// The characters of the entry, a bit for each. `letters` is what "@" stands for.
+    fn characters(self, letters: impl Fn() -> [u64; 4]) -> [u64; 4] {
+        let set = if self.alpha { letters() } else { [u64::MAX; 4] };
+        core::array::from_fn(|word| {
+            let first = word as i32 * 64;
+            let from = (self.start - first).clamp(0, 64) as u32;
+            let past = (self.end + 1 - first).clamp(0, 64) as u32;
+            let below = |bit| 1u64.checked_shl(bit).unwrap_or(0).wrapping_sub(1);
+            set[word] & below(past) & !below(from)
+        })
+    }
+}
+
 fn apply_isopt_entries(
     entries: &[IsOptEntry],
     target: IsOptTarget,
     chartab: &mut [u8; 256],
-    mut keyword: Option<&mut [u64; 4]>,
+    keyword: Option<&mut [u64; 4]>,
     uhex: bool,
-    is_alpha: impl Fn(i32) -> bool,
+    letters: impl Fn() -> [u64; 4],
 ) {
-    for &entry in entries {
-        for c in entry.start..=entry.end {
-            if !entry.alpha || is_alpha(c) {
-                let slot = &mut chartab[c as usize];
-                match target {
-                    IsOptTarget::Ident => {
-                        if entry.exclude {
-                            *slot &= !32;
-                        } else {
-                            *slot |= 32;
-                        }
-                    }
-                    IsOptTarget::Print => {
-                        if !(32..=126).contains(&c) {
-                            *slot = (*slot & !7)
-                                + if entry.exclude {
-                                    if uhex { 4 } else { 2 }
-                                } else {
-                                    1
-                                };
-                            if entry.exclude {
-                                *slot &= !16;
-                            } else {
-                                *slot |= 16;
-                            }
-                        }
-                    }
-                    IsOptTarget::Fname => {
-                        if entry.exclude {
-                            *slot &= !64;
-                        } else {
-                            *slot |= 64;
-                        }
-                    }
-                    IsOptTarget::Keyword => {
-                        if let Some(table) = keyword.as_deref_mut() {
-                            let bit = 1u64 << (c & 63);
-                            if entry.exclude {
-                                table[(c as usize) >> 6] &= !bit;
-                            } else {
-                                table[(c as usize) >> 6] |= bit;
-                            }
-                        }
-                    }
+    let sets = entries
+        .iter()
+        .map(|entry| (entry.characters(&letters), entry.exclude));
+    if target == IsOptTarget::Keyword {
+        if let Some(table) = keyword {
+            for (set, exclude) in sets {
+                for (word, bits) in table.iter_mut().zip(set) {
+                    *word = if exclude { *word & !bits } else { *word | bits };
+                }
+            }
+        }
+        return;
+    }
+    for (mut set, exclude) in sets {
+        // The bits to clear in the slot of a character, and those to set after that.
+        let (clear, add) = match target {
+            IsOptTarget::Ident => (32, if exclude { 0 } else { 32 }),
+            IsOptTarget::Fname => (64, if exclude { 0 } else { 64 }),
+            _ => {
+                // The printable characters of ASCII stay printable.
+                set[0] &= (1 << 32) - 1;
+                set[1] &= 1 << 63;
+                let unprintable = if uhex { 4 } else { 2 };
+                (7 | 16, if exclude { unprintable } else { 1 | 16 })
+            }
+        };
+        for (slots, bits) in chartab.as_chunks_mut::<64>().0.iter_mut().zip(set) {
+            for (bit, slot) in slots.iter_mut().enumerate() {
+                if bits >> bit & 1 != 0 {
+                    *slot = *slot & !clear | add;
                 }
             }
         }
@@ -3083,6 +3084,33 @@ mod text_safe_tests {
     }
 
     #[test]
+    fn isopt_entry_characters_are_the_range() {
+        let odd = [0xaaaa_aaaa_aaaa_aaaa; 4];
+        for (start, end) in [
+            (1, 1),
+            (1, 255),
+            (63, 64),
+            (64, 127),
+            (48, 57),
+            (192, 255),
+            (255, 255),
+        ] {
+            for alpha in [false, true] {
+                let entry = IsOptEntry {
+                    start,
+                    end,
+                    exclude: false,
+                    alpha,
+                };
+                let set = entry.characters(|| odd);
+                for c in 0..256 {
+                    let expected = (start..=end).contains(&c) && (!alpha || c % 2 == 1);
+                    assert_eq!(set[c as usize / 64] >> (c % 64) & 1 != 0, expected, "{c}");
+                }
+            }
+        }
+    }
+    #[test]
     fn apply_isopt_entries_and_transstr_bytes_work_without_unsafe() {
         let mut chartab = [0u8; 256];
         let mut kw = [0u64; 4];
@@ -3106,7 +3134,7 @@ mod text_safe_tests {
             &mut chartab,
             Some(&mut kw),
             false,
-            |_| false,
+            || [0; 4],
         );
         assert_ne!(kw[1] & (1u64 << (b'a' & 63)), 0);
         assert_eq!(kw[1] & (1u64 << (b'b' & 63)), 0);
@@ -3297,7 +3325,7 @@ mod text_safe_tests {
                 global_opts: [b"a-z".as_slice(), b"160".as_slice(), b"48-57".as_slice()],
                 buf_isk: b"@,48-57,_",
             },
-            |c| (c as u8).is_ascii_lowercase(),
+            || [0, 0x7ff_fffe << 32, 0, 0],
         ));
         assert_ne!(chartab[b'a' as usize] & 32, 0);
         assert_ne!(chartab[160] & 16, 0);
@@ -3317,7 +3345,7 @@ mod text_safe_tests {
                 global_opts: [b"".as_slice(), b"".as_slice(), b"".as_slice()],
                 buf_isk: b"57-48",
             },
-            |_| false,
+            || [0; 4],
         ));
         assert_eq!(keyword, [0; 4]);
 

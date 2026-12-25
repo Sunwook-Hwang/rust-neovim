@@ -2597,7 +2597,7 @@ fn set_curbuf(
             if let Some(cur_buf) = super::host::curbuf_live()
                 && old_width != cur_buf.read(buf::TEXTWIDTH)
             {
-                check_colorcolumn(None, super::host::curwin_live_mut());
+                check_colorcolumn(None, super::host::curwin_live_mut().as_mut());
             }
         }
         if let Some(prev_buf) = previous_ref.get() {
@@ -2639,7 +2639,7 @@ pub fn handle_swap_exists(old_buffer: BufferNumber) {
             if buffer.is_some() {
                 enter_buffer(buffer);
                 if old_width != super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH)) {
-                    check_colorcolumn(None, super::host::curwin_live_mut());
+                    check_colorcolumn(None, super::host::curwin_live_mut().as_mut());
                 }
             }
             super::host::cleanup_leave(cleanup);
@@ -2926,7 +2926,7 @@ fn open_buffer(
             eval_retired::reovim_buffer_allocation_error(false);
             enter_buffer(super::host::curbuf_live());
             if old_width != super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH)) {
-                check_colorcolumn(None, super::host::curwin_live_mut());
+                check_colorcolumn(None, super::host::curwin_live_mut().as_mut());
             }
             return 0;
         }

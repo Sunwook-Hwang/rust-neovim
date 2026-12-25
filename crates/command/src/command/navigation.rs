@@ -480,10 +480,16 @@ pub(crate) fn reovim_ex_resize(e: &mut ExCommand<'_>) {
         let arg_bytes = if e.arg.is_null() { &[][..] } else { e.arg() };
         if self::split() & id(15) != 0 {
             let n = compute_resize_target(arg_bytes, win_ref.width(), host::columns_val());
-            super::ex_docmd_retired::win_setwidth_win(n, win_ref.as_ptr());
+            super::ex_docmd_retired::win_setwidth_win(
+                n,
+                reovim_base::typed_refs::LiveWindowMut::from_raw(win_ref.as_ptr()),
+            );
         } else {
             let n = compute_resize_target(arg_bytes, win_ref.height(), host::rows_val() - 1);
-            super::ex_docmd_retired::win_setheight_win(n, win_ref.as_ptr());
+            super::ex_docmd_retired::win_setheight_win(
+                n,
+                reovim_base::typed_refs::LiveWindowMut::from_raw(win_ref.as_ptr()),
+            );
         }
     }
 }

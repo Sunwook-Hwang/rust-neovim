@@ -43,7 +43,12 @@ pub extern "C-unwind" fn reovim_upcall_opt_dump_set_option_copy_stats() {
     crate::options::dump_set_option_copy_stats()
 }
 upcall_opt_host!(reovim_upcall_opt_free_option, (value: *mut u8), crate::options::free_option);
-upcall_opt!(reovim_upcall_opt_lc_reovim_check_blending, (window: *mut c_void), crate::options::lifecycle::reovim_check_blending);
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_check_blending(
+    window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+) {
+    crate::options::lifecycle::check_blending(window)
+}
 upcall_opt!(reovim_upcall_opt_lc_reovim_get_bkc_flags, (buffer: *mut c_void) -> u32, crate::options::lifecycle::reovim_get_bkc_flags);
 upcall_opt!(reovim_upcall_opt_lc_reovim_get_sidescrolloff_value, (window: *mut c_void) -> i64, crate::options::lifecycle::reovim_get_sidescrolloff_value);
 upcall_opt!(reovim_upcall_opt_lc_reovim_get_ve_flags, (window: *mut c_void) -> u32, crate::options::lifecycle::reovim_get_ve_flags);
@@ -172,7 +177,12 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_option_has_scope(index: i32, s
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_option_set_callback_func, (value: *mut u8, callback: *mut crate::value::Callback) -> i32, crate::options::reovim_option_set_callback_func);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_optval_as_object, (value: OptionValue) -> crate::script::api_object::ApiObject, crate::options::reovim_optval_as_object);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_optval_free, (value: OptionValue), crate::options::reovim_optval_free);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_parse_winhl_opt, (value: *const u8, window: *mut c_void) -> bool, crate::options::reovim_parse_winhl_opt);
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_upcall_opt_read_winhighlight(
+    window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+) {
+    crate::options::parse_winhighlight(None, Some(window));
+}
 #[unsafe(export_name = "reovim_upcall_opt_reovim_set_fileformat")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32) {
     crate::options::reovim_set_fileformat(style, flags)

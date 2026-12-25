@@ -76,7 +76,10 @@ pub extern "C-unwind" fn reovim_upcall_l4d_fuzzy_dump_stats() {
 // Moved L2 highlight_group upcall exports.
 
 // L4 display (`highlight_group`) upcall exports.
-e!(reovim_upcall_l4d_hg_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_check_group(name, len));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_hg_check_group(name: &[u8]) -> N {
+    crate::highlight_group::check_group_bytes(name)
+}
 e!(reovim_upcall_l4d_hg_syn_name2id, (name: *const u8) -> N, crate::highlight_group::boundary::reovim_group_syn_name2id(name));
 e!(reovim_upcall_l4d_hg_syn_name2id_len, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_name2id_len(name, len));
 e!(reovim_upcall_l4d_hg_syn_id2attr, (id: N) -> N, crate::highlight_group::boundary::reovim_group_syn_id2attr(id));
@@ -101,7 +104,11 @@ e!(
     (),
     crate::highlight_core::abi::reovim_hlcore_hl_invalidate_blends()
 );
-e!(reovim_upcall_l2_ns_hl_def, (ns_id: N, hl_id: N, attrs: crate::highlight::HlAttrs, link_id: N, dict: V), crate::highlight_core::abi::reovim_hlcore_ns_hl_def(ns_id, hl_id, attrs, link_id, dict.cast()));
+e!(
+    safe reovim_upcall_l2_ns_link_group,
+    (namespace: N, group: N, target: N),
+    crate::highlight_core::namespace::ns_link_group(namespace, group, target)
+);
 e!(
     safe reovim_upcall_l2_dump_hl_inspect_stats,
     (),
@@ -129,11 +136,10 @@ e!(reovim_upcall_l4d_em_adjust, (buf: V, line1: N, line2: N, amount: N, amount_a
 e!(reovim_upcall_l4d_em_apply_undo, (undo_info: reovim_storage::undo::UndoObject, undo: B), crate::extmark::native::extmark_apply_undo(undo_info, undo));
 
 // Moved L2 decoration upcall exports.
-e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
-    let provider = crate::decoration::reovim_get_decor_provider(namespace, true);
-    if !provider.is_null() {
-        (*provider).hl_valid = (*provider).hl_valid.wrapping_add(1);
-    }
+e!(safe reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
+    crate::decoration_provider::with_or_insert_provider_mut(namespace, |provider| {
+        provider.hl_valid = provider.hl_valid.wrapping_add(1);
+    });
 });
 
 // Moved L3 decoration upcall exports (for reovim-text::spell_navigation).

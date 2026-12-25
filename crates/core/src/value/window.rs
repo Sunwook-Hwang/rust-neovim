@@ -112,14 +112,6 @@ macro_rules! export {
             $kernel(live_win, out)
         }
     };
-    (i32_live_win_mut $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol(value: i32, window: *mut c_void) {
-            // SAFETY: Caller guarantees `window` is null or a live writable `win_T*` on the editor main thread.
-            $kernel(value, unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) })
-        }
-    };
     (live_win_mut_win $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -168,20 +160,6 @@ macro_rules! export {
                 )
             };
             $kernel(live_info, live_buf);
-        }
-    };
-    (cstr_const_live_win $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `setting` is null or a NUL-terminated C string and `window` is null or a live writable `win_T*`.
-        pub unsafe extern "C" fn $symbol(setting: *const u8, window: *mut c_void) -> *const u8 {
-            // SAFETY: Caller guarantees `setting` is null or NUL-terminated and `window` is null or live.
-            let (setting_cstr, live_win) = unsafe {
-                (
-                    (!setting.is_null()).then(|| core::ffi::CStr::from_ptr(setting.cast())),
-                    reovim_base::typed_refs::LiveWindowMut::from_raw(window),
-                )
-            };
-            $kernel(setting_cstr, live_win)
         }
     };
     (live_win_buf_api_err $symbol:ident, $kernel:ident) => {
@@ -2758,7 +2736,7 @@ pub use frame::{win_config_float, win_new_float, win_place_float_again};
 pub use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
 
 pub use frame::reovim_buflist_nr2name;
-pub use frame::{goto_tabpage_tp, goto_tabpage_win, reovim_win_setheight_win};
+pub use frame::{goto_tabpage_tp, goto_tabpage_win, win_setheight_win};
 pub use frame::{reovim_buf_close_terminal, reovim_buflist_new, reovim_read_buffer_into};
 
 pub use frame::reovim_win_ui_flush;
@@ -2778,8 +2756,8 @@ pub use frame::reovim_win_check_anchored_floats;
 pub use frame::reovim_win_float_update_statusline;
 
 pub use frame::{
-    reovim_command_height, reovim_set_winbar, reovim_win_equal, reovim_win_new_screen_rows,
-    reovim_win_setwidth_win,
+    reovim_command_height, reovim_set_winbar, reovim_win_new_screen_rows, win_equal,
+    win_setwidth_win,
 };
 
 pub mod host {
@@ -3260,7 +3238,7 @@ pub mod host {
     }
 }
 
-pub use frame::{free_tabpage, reovim_check_colorcolumn};
+pub use frame::{check_colorcolumn, free_tabpage};
 
 pub use frame::reovim_buf_ensure_loaded;
 

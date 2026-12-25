@@ -1348,8 +1348,7 @@ fn pop_keydict_integer(lua: LuaStack, highlight: bool) -> Result<i64, ConvError>
         let group = if bytes.is_empty() {
             0
         } else {
-            // SAFETY: `bytes` is a valid non-empty slice from `LuaStack::bytes_at`.
-            i64::from(unsafe { converter_retired::syn_check_group(bytes.as_ptr(), bytes.len()) })
+            i64::from(reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(bytes))
         };
         lua.pop(1);
         return Ok(group);

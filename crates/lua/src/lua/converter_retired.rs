@@ -5,7 +5,6 @@ use super::encode::push_value;
 use super::*;
 
 pub(super) use crate::message::internal_error;
-pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group as syn_check_group;
 
 // `static` C callbacks of the retired file, ported one to one.
 fn report_stack_error(fmt: &core::ffi::CStr, size: i32) {

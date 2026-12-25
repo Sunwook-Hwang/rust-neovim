@@ -1148,9 +1148,9 @@ fn open_window_inner(
                 }
                 if size > 0 {
                     if vertical && created_ref.width() != size {
-                        window::reovim_win_setwidth_win(size, created);
+                        window::win_setwidth_win(size, LiveWindowMut::from_raw(created));
                     } else if !vertical && created_ref.height() != size {
-                        window::reovim_win_setheight_win(size, created);
+                        window::win_setheight_win(size, LiveWindowMut::from_raw(created));
                     }
                 }
             }
@@ -1345,10 +1345,10 @@ fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &FloatConfig, was_split: b
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
     unsafe {
         if o.has(OptionKey::Width) {
-            window::reovim_win_setwidth_win(c.width, win);
+            window::win_setwidth_win(c.width, LiveWindowMut::from_raw(win));
         }
         if o.has(OptionKey::Height) {
-            window::reovim_win_setheight_win(c.height, win);
+            window::win_setheight_win(c.height, LiveWindowMut::from_raw(win));
         }
     }
     // `width` and `height` are fields of a float too: they are used before being cleared.

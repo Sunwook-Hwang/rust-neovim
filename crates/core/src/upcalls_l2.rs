@@ -5,7 +5,6 @@
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l2`.
 
 use crate::garray::GArray;
-use crate::highlight::HlAttrs;
 use crate::value::List;
 use crate::value::abi_types::Exarg;
 use core::ffi::{c_char, c_void};
@@ -91,17 +90,12 @@ unsafe extern "C-unwind" {
 
     // --- highlight & highlight_group ---
     pub safe fn reovim_upcall_l2_hl_invalidate_blends();
-    pub fn reovim_upcall_l2_ns_hl_def(
-        ns_id: i32,
-        hl_id: i32,
-        attrs: HlAttrs,
-        link_id: i32,
-        dict: *mut c_void,
-    );
+    /// Links `group` to `target` in the highlight namespace of a window.
+    pub safe fn reovim_upcall_l2_ns_link_group(namespace: i32, group: i32, target: i32);
     pub fn reovim_upcall_l2_dump_hl_inspect_stats();
 
     // --- decoration, extmark, signs, shada ---
-    pub fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
+    pub safe fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
     pub fn reovim_upcall_l2_extmark_free_all(buf: *mut c_void);
     pub fn reovim_upcall_l2_extmark_clear(
         buf: *mut c_void,

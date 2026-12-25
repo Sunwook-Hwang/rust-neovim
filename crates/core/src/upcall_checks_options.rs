@@ -16,7 +16,10 @@ macro_rules! check_upcall_opt {
 
 check_upcall_opt!(reovim_upcall_opt_dump_set_option_copy_stats, ());
 check_upcall_opt!(reovim_upcall_opt_free_option, (*mut u8));
-check_upcall_opt!(reovim_upcall_opt_lc_reovim_check_blending, (*mut c_void));
+check_upcall_opt!(
+    reovim_upcall_opt_lc_reovim_check_blending,
+    (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
+);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_bkc_flags, (*mut c_void) -> u32);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_sidescrolloff_value, (*mut c_void) -> i64);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_ve_flags, (*mut c_void) -> u32);
@@ -98,7 +101,10 @@ check_upcall_opt!(reovim_upcall_opt_reovim_option_has_scope, (i32, i32) -> bool)
 check_upcall_opt!(reovim_upcall_opt_reovim_option_set_callback_func, (*mut u8, *mut crate::value::Callback) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_optval_as_object, (OptionValue) -> crate::script::api_object::ApiObject);
 check_upcall_opt!(reovim_upcall_opt_reovim_optval_free, (OptionValue));
-check_upcall_opt!(reovim_upcall_opt_reovim_parse_winhl_opt, (*const u8, *mut c_void) -> bool);
+check_upcall_opt!(
+    reovim_upcall_opt_read_winhighlight,
+    (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
+);
 check_upcall_opt!(reovim_upcall_opt_reovim_set_fileformat, (i32, i32));
 check_upcall_opt!(
     reovim_upcall_opt_reovim_set_option_direct,

@@ -107,27 +107,50 @@ pub unsafe extern "C" fn ns_hl_def(
             crate::highlight_group::retired::set_hl_group(id, attrs, dict.cast(), link);
             return;
         }
-        if attrs.rgb_ae_attr & 0x2000 != 0 && super::ns_contains_color(ns, id) {
-            return;
-        }
-        provider(ns);
-        let attr = if link > 0 {
-            -1
-        } else {
-            super::hl_get_syn_attr_safe(ns, id, attrs)
-        };
-        // Attribute/UI callbacks can relocate the provider array.
-        let p = provider(ns);
-        let item = ColorItem {
-            attr,
-            link,
-            version: (*p).hl_valid,
-            default: attrs.rgb_ae_attr & 0x2000 != 0,
-            global: attrs.rgb_ae_attr & 0x4000 != 0,
-        };
-        super::ns_put_color(ns, id, item);
-        (*p).hl_cached = false;
     }
+    define_in_namespace(ns, id, attrs, link);
+}
+/// Defines group `id` in the namespace `ns`, which is not the global one.
+fn define_in_namespace(ns: i32, id: i32, attrs: HlAttrs, link: i32) {
+    use crate::decoration_provider::with_or_insert_provider_mut;
+    if attrs.rgb_ae_attr & 0x2000 != 0 && super::ns_contains_color(ns, id) {
+        return;
+    }
+    let attr = if link > 0 {
+        -1
+    } else {
+        // The provider is made before the attribute, whose callbacks can make others.
+        with_or_insert_provider_mut(ns, |_| ());
+        super::hl_get_syn_attr_safe(ns, id, attrs)
+    };
+    let version = with_or_insert_provider_mut(ns, |provider| {
+        provider.hl_cached = false;
+        provider.hl_valid
+    });
+    let item = ColorItem {
+        attr,
+        link,
+        version,
+        default: attrs.rgb_ae_attr & 0x2000 != 0,
+        global: attrs.rgb_ae_attr & 0x4000 != 0,
+    };
+    super::ns_put_color(ns, id, item);
+}
+/// Links `group` to `target` in `namespace`, for 'winhighlight'. Without a definition of `target` in
+/// the namespace its global definition counts.
+pub(crate) fn ns_link_group(namespace: i32, group: i32, target: i32) {
+    let attrs = HlAttrs {
+        rgb_ae_attr: 0x4000,
+        cterm_ae_attr: 0,
+        rgb_fg_color: -1,
+        rgb_bg_color: -1,
+        rgb_sp_color: -1,
+        cterm_fg_color: 0,
+        cterm_bg_color: 0,
+        hl_blend: -1,
+        url: -1,
+    };
+    define_in_namespace(namespace, group, attrs, target);
 }
 /// Looks up `id` in namespace `*ns` (updating `*ns` to the active or global namespace as needed).
 pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
@@ -290,18 +313,12 @@ pub extern "C" fn update_ns_hl(ns: i32) {
         );
         for (index, name) in super::HLF_NAMES.iter().enumerate() {
             let Some(name) = name else { continue };
-            let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                name.as_ptr().cast(),
-                name.count_bytes(),
-            );
+            let id = crate::highlight_group::check_group_bytes(name.to_bytes());
             let idx_i32 = index as i32;
             let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];
             attrs[index] = hl_get_ui_attr(ns, idx_i32, id, optional);
         }
-        let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-            c"Normal".as_ptr().cast(),
-            6,
-        );
+        let id = crate::highlight_group::check_group_bytes(b"Normal");
         attrs[0] = hl_get_ui_attr(ns, -1, id, true);
         (*provider(ns)).hl_cached = true;
     }
@@ -387,7 +404,7 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
             }
         }
         live.write(win::BORDER_LOOK, look);
-        crate::options::lifecycle::reovim_check_blending(window);
+        crate::options::lifecycle::reovim_check_blending(&mut live);
         let inactive_idx = super::constants()[0] as usize;
         let inactive = attrs_slice[inactive_idx];
         let normal_nc = if inactive == 0 {

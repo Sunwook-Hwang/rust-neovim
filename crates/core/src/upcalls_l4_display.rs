@@ -38,7 +38,6 @@ unsafe extern "C-unwind" {
         functions: B,
     );
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
-    pub fn reovim_upcall_l4d_hg_syn_check_group(name: *const u8, len: usize) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
     pub fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
@@ -114,8 +113,17 @@ unsafe extern "C-unwind" {
     ) -> N;
 }
 
+unsafe extern "Rust" {
+    /// The number of the highlight group `name`, which is added when it is new. 0 when it cannot be.
+    pub safe fn reovim_upcall_l4d_hg_check_group(name: &[u8]) -> N;
+}
+
 #[cfg(test)]
 mod link_test_stubs {
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4d_hg_check_group(_: &[u8]) -> N {
+        0
+    }
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
@@ -145,7 +153,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_fuzzy_match_str(*mut u8, *const u8) -> N;
         reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(V, *mut *mut *mut u8, N, B);
         reovim_upcall_l4d_fuzzy_dump_stats();
-        reovim_upcall_l4d_hg_syn_check_group(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_id2attr(N) -> N;
@@ -156,7 +163,7 @@ mod link_test_stubs {
         reovim_upcall_l4d_hg_set_context_cmd(*mut u8, *const u8);
         reovim_upcall_l4d_hg_get_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l2_hl_invalidate_blends();
-        reovim_upcall_l2_ns_hl_def(N, N, crate::highlight::HlAttrs, N, V);
+        reovim_upcall_l2_ns_link_group(N, N, N);
         reovim_upcall_l2_dump_hl_inspect_stats();
         reovim_upcall_l4d_hl_combine_attr(N, N) -> N;
         reovim_upcall_l4d_hl_init();

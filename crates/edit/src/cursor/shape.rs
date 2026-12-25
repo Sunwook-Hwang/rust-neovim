@@ -248,10 +248,7 @@ pub fn reovim_parse_shape_opt(what: i32) -> *const u8 {
             }
         });
         let res = parse_guicursor_into(input, what, &names, table, |group| {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                group.as_ptr(),
-                group.len(),
-            )
+            crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(group)
         });
         match res {
             Ok(()) => {

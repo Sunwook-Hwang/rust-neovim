@@ -115,7 +115,7 @@ fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>
         append_window_option(w, win::FILLCHARS, b",eob: ");
     }
     append_window_option(w, win::HIGHLIGHTS, b",EndOfBuffer:");
-    super::host::parse_highlights(w.as_ref());
+    super::host::read_winhighlight(w);
     if should_replace_signcolumn(w.read_cstr_bytes(win::SIGN_OPTION)) {
         replace_window_option(w, win::SIGN_OPTION, b"auto");
     }
