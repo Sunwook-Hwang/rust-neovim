@@ -8,5 +8,4 @@ pub use super::{
     extmark_splice_cols as reovim_em_extmark_splice_cols,
     extmark_splice_delete as reovim_em_extmark_splice_delete,
     extmark_splice_impl as reovim_em_extmark_splice_impl,
-    native::extmark_get as reovim_em_extmark_get,
 };
