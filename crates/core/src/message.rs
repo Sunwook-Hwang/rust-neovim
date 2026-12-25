@@ -2064,13 +2064,10 @@ pub extern "C-unwind" fn reovim_msg_ui_flush() {
 
 fn line_flush() {
     let cols = host::message_grid_ref().map_or(0, |g| g.cols);
-    // SAFETY: Main-thread message grid line mirror and flush upcalls uphold Neovim invariants.
-    unsafe {
-        if reovim_base::editor_globals::cmdmsg_rl() {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror(cols);
-        }
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush_if_valid_row();
+    if reovim_base::editor_globals::cmdmsg_rl() {
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror(cols);
     }
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush_if_valid_row();
 }
 fn cursor_goto(row: i32, col: i32) {
     let mut row = row;

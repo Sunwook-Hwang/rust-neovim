@@ -32,12 +32,12 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_grid_ins_lines(p0: G, p1: i32, p2: i32, p3: i32, p4: i32, p5: i32);
     pub fn reovim_upcall_l6g_grid_line_start(p0: W, p1: i32);
     pub safe fn reovim_upcall_l6g_grid_line_flush();
-    pub fn reovim_upcall_l6g_grid_line_flush_if_valid_row();
+    pub safe fn reovim_upcall_l6g_grid_line_flush_if_valid_row();
     pub fn reovim_upcall_l6g_grid_line_fill(p0: i32, p1: i32, p2: u32, p3: i32) -> i32;
     pub safe fn reovim_upcall_l6g_grid_line_put_schar(p0: i32, p1: u32, p2: i32);
     pub fn reovim_upcall_l6g_grid_line_puts(p0: i32, p1: *const u8, p2: i32, p3: i32) -> i32;
-    pub fn reovim_upcall_l6g_grid_line_mirror(p0: i32);
-    pub fn reovim_upcall_l6g_grid_line_cursor_goto(p0: i32);
+    pub safe fn reovim_upcall_l6g_grid_line_mirror(p0: i32);
+    pub safe fn reovim_upcall_l6g_grid_line_cursor_goto(p0: i32);
     pub fn reovim_upcall_l6g_grid_getchar(p0: G, p1: i32, p2: i32, p3: *mut i32) -> u32;
     pub fn reovim_upcall_l6g_grid_adjust(p0: W, p1: *mut i32, p2: *mut i32) -> G;
     pub fn reovim_upcall_l6g_grid_assign_handle(p0: G);
