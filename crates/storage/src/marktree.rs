@@ -810,19 +810,8 @@ pub(crate) fn marktree_alloc_node(tree: &mut Tree, internal: bool) -> *mut Node 
     node
 }
 /// Summarizes the metadata counts of `node` and its children.
-pub(crate) fn meta_describe_node(node: *const Node) -> [u32; META_COUNT] {
-    // SAFETY: Caller guarantees `node` is live with `count` keys and (if internal) `count + 1` child metas.
-    unsafe {
-        let n = &*node;
-        let count = n.count as usize;
-        let keys = &n.keys[..count];
-        let child_metas = if n.level != 0 {
-            &(&*inner(node.cast_mut())).meta[..=count]
-        } else {
-            &[]
-        };
-        meta_accumulate_node(keys, child_metas)
-    }
+pub(crate) fn meta_describe_node(node: iterator::NodeRef<'_>) -> [u32; META_COUNT] {
+    meta_accumulate_node(node.keys(), node.child_metas())
 }
 /// Promotes intersections shared by all children of `node` up to `node`.
 pub(crate) fn bubble_up(node: *mut Node) {

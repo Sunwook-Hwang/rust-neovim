@@ -100,6 +100,14 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline]
+    pub(crate) fn child_metas(self) -> &'a [[u32; META_COUNT]] {
+        match self.inner() {
+            Some(inner_ref) => &inner_ref.meta[..=self.0.count as usize],
+            None => &[],
+        }
+    }
+
+    #[inline]
     pub(crate) fn child(self, idx: usize) -> Self {
         let inner_ref = self.inner().expect("leaf node has no children");
         let child_ptr = inner_ref.children[..=self.0.count as usize][idx];

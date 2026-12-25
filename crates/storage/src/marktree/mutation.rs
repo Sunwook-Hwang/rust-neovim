@@ -386,7 +386,7 @@ pub(crate) fn split_node(tree: &mut Tree, parent: *mut Node, index: i32, next: K
         ps.children.copy_within(i + 1..=pcount, i + 2);
         ps.meta.copy_within(i + 1..=pcount, i + 2);
         ps.children[i + 1] = z;
-        ps.meta[i + 1] = meta_describe_node(z);
+        ps.meta[i + 1] = meta_describe_node(NodeRef::from_node(&*z));
         (*z).parent = parent;
         for (j, &child) in ps.children.iter().enumerate().take(pcount + 2).skip(i + 1) {
             (*child).parent_index = j as i16;
