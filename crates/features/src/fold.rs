@@ -2089,14 +2089,23 @@ fn add_marker(
         }
     }
 }
-fn delete_marker(
-    buffer: reovim_state::typed_refs::LiveBuffer<'_>,
-    line_number: i32,
-    marker_bytes: &[u8],
-) {
-    if line_number > buffer.line_count() {
-        return;
+/// The number of a line that the buffer has. A fold can name one that it does not have: line changes move folds
+/// before the first line and past the last one until 'foldmethod' computes them again.
+struct BufferLine(i32);
+
+impl BufferLine {
+    fn of(buffer: reovim_state::typed_refs::LiveBuffer<'_>, line: i32) -> Option<Self> {
+        (1..=buffer.line_count())
+            .contains(&line)
+            .then_some(Self(line))
     }
+}
+
+/// nvim goes on with a line number under 1 and writes in front of the text of a block.
+fn delete_marker(buffer: reovim_state::typed_refs::LiveBuffer<'_>, line: i32, marker_bytes: &[u8]) {
+    let Some(BufferLine(line_number)) = BufferLine::of(buffer, line) else {
+        return;
+    };
     let comment_bytes = buffer.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
     let buf_ptr = buffer.as_ptr();
     // SAFETY: `buf_ptr` is a live `buf_T`, and line storage is NUL-terminated.
