@@ -511,9 +511,8 @@ pub(crate) fn reovim_cmd_get_bad_opt(bytes: &[u8], e: &mut Exarg) -> bool {
     e.bad_char = value;
     true
 }
-/// # Safety
-/// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-pub unsafe extern "C-unwind" fn reovim_cmd_get_bad_name(
+/// Returns the completion candidate name for `++bad=` at `index`, or null when out of range.
+pub extern "C-unwind" fn reovim_cmd_get_bad_name(
     _context: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
@@ -526,9 +525,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_bad_name(
     .cast_mut()
     .cast()
 }
-/// # Safety
-/// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-pub unsafe extern "C-unwind" fn reovim_cmd_get_argopt_name(
+/// Returns the completion candidate name for `++` option arguments at `index`, or null when out of range.
+pub extern "C-unwind" fn reovim_cmd_get_argopt_name(
     _context: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
