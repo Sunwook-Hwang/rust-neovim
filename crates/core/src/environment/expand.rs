@@ -1,5 +1,5 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
-use crate::allocation::{xfree, xmemdupz};
+use crate::allocation::xfree;
 use crate::paths::is_pathsep;
 use core::{cell::RefCell, ffi::CStr, ptr};
 
@@ -60,10 +60,9 @@ pub(super) fn homedir_bytes() -> Option<Vec<u8>> {
 }
 
 fn chartab_flag(c: i32, mask: u32, multi: bool) -> bool {
-    // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table on the main thread.
-    let table =
-        unsafe { &*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast::<[u8; 256]>() };
-    reovim_base::text::chartab_has_mask(c, table, mask, multi)
+    crate::value::mbyte::with_chartab(|table| {
+        reovim_base::text::chartab_has_mask(c, table, mask, multi)
+    })
 }
 
 fn vim_is_id_c(c: i32) -> bool {
@@ -284,8 +283,7 @@ pub unsafe fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> 
 
 fn reovim_expand_env_save_opt(src: &CStr, one: bool, capacity: i32) -> *mut u8 {
     let bytes = expand_env_bytes(src, one, capacity.max(1) as usize);
-    // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
-    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+    crate::value::duplicate_bytes(&bytes)
 }
 
 const MAXPATHL: i32 = 4096;
