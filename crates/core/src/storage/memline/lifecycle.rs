@@ -863,7 +863,7 @@ pub fn reovim_storage_goto_byte(count: i32) {
         if offset != 0 {
             offset -= 1;
         }
-        let n = reovim_ml_find_offset(cur_buf.as_ptr(), 0, &mut offset, false);
+        let n = find_line_or_offset(cur_buf, 0, Some(&mut offset), false);
         if n < 1 {
             let mut pos = win_mut.read(win::CURSOR);
             pos.line = cur_buf.line_count();

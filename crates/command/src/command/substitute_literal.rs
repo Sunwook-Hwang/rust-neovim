@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     storage::{
-        memline::{native::with_buf_line, replace_current_line},
+        memline::{replace_current_line, with_buf_line},
         parallel_search::{
             LineHit, ScanOutcome, SimplePatKind, SimplePattern, scan_matching_lines,
         },

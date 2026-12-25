@@ -16,7 +16,7 @@ use crate::{
     allocation::reovim_xfree,
     regex::Pos,
     startup::globals_retired::{search_match_endcol, search_match_lines},
-    storage::memline::{native::with_buf_line, replace_current_line},
+    storage::memline::{replace_current_line, with_buf_line},
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::{editor_globals, option_values::LAZYREDRAW, text::stored_text};

@@ -1509,21 +1509,12 @@ pub fn charidx_to_byteidx_bytes(
 fn with_buf_line_bytes(buffer: *mut c_void, line: i32, f: impl FnOnce(&[u8], bool) -> i32) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
     // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
-    let bytes = unsafe {
-        let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buffer) else {
-            return -1;
-        };
-        if buf_ref
-            .read(reovim_state::typed_refs::buf::MEMFILE)
-            .is_null()
-        {
-            return -1;
-        }
-        let line = line.min(buf_ref.read(reovim_state::typed_refs::buf::LINES));
-        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
-        core::ffi::CStr::from_ptr(s.cast()).to_bytes()
-    };
-    f(bytes, arabic)
+    let loaded = unsafe { reovim_state::typed_refs::LiveBuffer::from_raw(buffer) }
+        .filter(|buf| !buf.read(reovim_state::typed_refs::buf::MEMFILE).is_null());
+    loaded.map_or(-1, |buf| {
+        let line = line.min(buf.line_count());
+        crate::storage::memline::with_buf_line(buf, line, |bytes| f(bytes, arabic))
+    })
 }
 
 /// # Safety

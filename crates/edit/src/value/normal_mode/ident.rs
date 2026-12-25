@@ -47,10 +47,9 @@ pub unsafe fn reovim_find_ident_at_pos(
     flags: i32,
 ) -> usize {
     unsafe {
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        let line = crate::storage::memline::reovim_ml_get_buf(buffer, lnum);
+        let window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live();
+        let buffer = window.buffer().expect("live w_buffer");
+        let line = crate::storage::memline::buf_line_ptr(buffer, lnum);
         // 'iskeyword' always comes from the current buffer, even for another window.
         let chartab = crate::cursor::curbuf()
             .field_ptr(reovim_state::typed_refs::buf::CHARTAB)

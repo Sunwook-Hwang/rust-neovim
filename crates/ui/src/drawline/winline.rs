@@ -391,11 +391,9 @@ pub(super) unsafe fn reovim_winline_whitespace(
             }
             let base_offset = position.offset_from(text) as i32;
             if has_glyph(win_fields::LIST_TRAIL) {
-                let len = crate::storage::memline::reovim_ml_get_length(
-                    live_win.read(win_fields::BUFFER),
-                    n,
-                );
-                let slice = core::slice::from_raw_parts(position, len.max(0) as usize);
+                let buffer = live_win.buffer().expect("live w_buffer");
+                let len = crate::storage::memline::buf_line_len(buffer, n);
+                let slice = core::slice::from_raw_parts(position, len as usize);
                 out.trailing = trailing_whitespace_col(slice, base_offset);
             }
             if has_glyph(win_fields::LIST_LEAD)
@@ -498,16 +496,14 @@ pub(super) fn reovim_winline_spell(
             return;
         };
         if n < buf.line_count() {
-            let next_ptr = crate::storage::memline::reovim_ml_get_impl(buf.as_ptr(), n + 1, false);
+            let next_ptr = crate::storage::memline::buf_line_ptr(buf, n + 1);
             crate::spell::incoming::reovim_spell_cat_line_direct(
                 nextline[150..].as_mut_ptr(),
                 next_ptr,
                 150,
             );
         }
-        let line_ptr = crate::storage::memline::reovim_ml_get_impl(buf.as_ptr(), n, false);
-        let len = crate::storage::memline::reovim_ml_get_length(buf.as_ptr(), n).max(0) as usize;
-        core::slice::from_raw_parts(line_ptr, len)
+        &*crate::storage::memline::with_buf_line(buf, n, ptr::from_ref)
     };
     prepare_spell_nextline(line_bytes, sp, n, nextline, out);
 }
@@ -824,8 +820,8 @@ pub(super) unsafe fn reovim_winline_viewport(
                 let length = crate::spell::incoming::reovim_spell_navigation_move_direct(
                     w, FORWARD, SPELL_ALL, true, &mut kind,
                 );
-                let buffer = live_win.read(win_fields::BUFFER);
-                out.text = crate::storage::memline::reovim_ml_get_impl(buffer, line.line, false);
+                let buffer = live_win.buffer().expect("live w_buffer");
+                out.text = crate::storage::memline::buf_line_ptr(buffer, line.line);
                 out.position = out.text.offset(column as isize);
                 if length == 0 || (*p).col > column {
                     out.word_end =
@@ -1059,11 +1055,8 @@ pub(super) fn reovim_winline_margins(
                 return 1;
             }
             if draw_text {
-                out.text = crate::storage::memline::reovim_ml_get_impl(
-                    live_win.read(win_fields::BUFFER),
-                    line.line,
-                    false,
-                );
+                let buffer = live_win.buffer().expect("live w_buffer");
+                out.text = crate::storage::memline::buf_line_ptr(buffer, line.line);
                 out.position = out.text.offset(column as isize);
             }
         } else {

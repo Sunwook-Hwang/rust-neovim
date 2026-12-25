@@ -4,15 +4,18 @@ use crate::large_file::{self, Replacements, StoreKey};
 use crate::memfile::{Block, BlockId, BlockNr, Dirty, MemFile, SwapError};
 use crate::upcalls::{
     reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_utf_head_off,
-    reovim_upcall_l3_utfc_ptr2len, reovim_upcall_opt_reovim_get_fileformat,
+    reovim_upcall_l3_utfc_ptr2len,
 };
 use reovim_base::{
     Position,
     allocation::{int_length, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     garray::string_len,
+    text::FileFormat,
     text_unicode::utflen_slice,
-    typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf},
+    typed_refs::{
+        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, buffer_file_format,
+    },
 };
 
 use core::{
@@ -128,7 +131,7 @@ fn ml_error(kind: i32, buf: &LiveBufferMut<'_>, arg: i64) {
 }
 
 #[inline]
-fn sha256_update(ctx: &mut reovim_base::sha256::Context, bytes: &[u8]) {
+pub(crate) fn sha256_update(ctx: &mut reovim_base::sha256::Context, bytes: &[u8]) {
     // SAFETY: `ctx` is uniquely borrowed and `bytes` is readable for `bytes.len()` bytes.
     unsafe { reovim_base::sha256::reovim_sha256_update(ctx, bytes.as_ptr(), bytes.len()) }
 }
@@ -1445,61 +1448,62 @@ fn ml_get_impl_live(buf: &mut LiveBufferMut<'_>, n: i32, change: bool) -> *mut u
     ml_get_impl_slow(buf, n, change)
 }
 
-/// # Safety
-/// Buffer and host fields are live; cached text may be invalidated by the original flush/read sequence.
-pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
-    b: *mut c_void,
-    n: i32,
-    change: bool,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return ptr::null_mut();
-    };
-    ml_get_impl_live(&mut buf, n, change)
+/// Write access to the line cache in `buf`. Every reader of a line needs it, because a line that is
+/// not cached replaces the one that is.
+#[inline(always)]
+fn cache_of(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
+    // SAFETY: `buf` is a live buffer, and only the editor thread uses the line cache. The readers
+    // below lend a line for one closure, so none is borrowed here from an earlier read.
+    unsafe { buf.raw().as_live_mut() }
 }
 
-/// Whether `reovim_ml_get_impl(.., n, false, ..)` would return the cached line as is.
+/// Line `n` with the NUL that ends it. This is one call for every reader, so that only the closure of
+/// the reader is inlined in the loop around it.
+#[inline(never)]
+fn read_line<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
+    if !read_cache_hit(lines_mut(buf), n) {
+        ml_get_impl_slow(buf, n, false);
+        if !read_cache_hit(lines_mut(buf), n) {
+            return ml_line_again(buf, n);
+        }
+    }
+    lines_mut(buf).cached_line()
+}
+
+/// Lends line `n` of `buf` to `f`, without the NUL that ends it. The line is valid until the next
+/// read of the buffer, so `f` must copy it before it reads another line.
+#[inline]
+pub fn with_buf_line<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    with_buf_line_cstr(buf, n, |line| f(&line[..line.len() - 1]))
+}
+
+/// [`with_buf_line`] with the NUL that ends the line.
+#[inline]
+pub fn with_buf_line_cstr<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    f(read_line(&mut cache_of(buf), n))
+}
+
+/// The number of bytes of line `n`, without its NUL.
+#[inline]
+pub fn buf_line_len(buf: LiveBuffer<'_>, n: i32) -> i32 {
+    with_buf_line(buf, n, |line| line.len() as i32)
+}
+
+/// The address of line `n`, for the callers that keep a position in the line over calls which can
+/// read the buffer. It is valid until the next line is read; reading through it is unsafe. It is not
+/// inlined: the drawing loops that call it once per line would keep their locals farther away.
+#[inline(never)]
+pub fn buf_line_ptr(buf: LiveBuffer<'_>, n: i32) -> *mut u8 {
+    ml_get_impl_live(&mut cache_of(buf), n, false)
+}
+
+/// Whether line `n` is in the cache, so that a read returns it as is.
 #[inline(always)]
 fn read_cache_hit(l: &Lines, n: i32) -> bool {
     l.file.is_some()
         && n <= l.count()
         && l.number == n.max(1)
         && (!allocate_lines() || l.cache_is(CacheFlags::OWNED))
-}
-
-fn ml_get_with_length_live(buf: &mut LiveBufferMut<'_>, n: i32) -> (*mut u8, i32) {
-    if !read_cache_hit(lines_mut(buf), n) {
-        let text = ml_get_impl_slow(buf, n, false);
-        if !read_cache_hit(lines_mut(buf), n) {
-            return (text, ml_get_length_live(buf, n));
-        }
-    }
-    let l = lines_mut(buf);
-    let text = l.text;
-    let len = if l.cached_bytes().first() == Some(&0) {
-        0
-    } else {
-        assert!(l.text_length > 0);
-        l.text_length - 1
-    };
-    (text, len)
-}
-
-/// `reovim_ml_get_impl(b, n, false)` followed by `reovim_ml_get_length(b, n)`.
-/// Text and length come from the cached line after one check of the cache when it holds the
-/// line (the usual case); every other case runs the original two calls, so results and side
-/// effects match.
-///
-/// # Safety
-/// Same contract as `reovim_ml_get_impl` / `reovim_ml_get_length`.
-#[inline]
-pub unsafe fn ml_get_with_length(b: *mut c_void, n: i32) -> (*mut u8, i32) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return (ptr::null_mut(), 0);
-    };
-    ml_get_with_length_live(&mut buf, n)
 }
 
 #[inline(never)]
@@ -1630,16 +1634,6 @@ fn ml_get_length_live(buf: &mut LiveBufferMut<'_>, n: i32) -> i32 {
         assert!(l.text_length > 0);
         l.text_length - 1
     }
-}
-
-/// # Safety
-/// b is a live buffer; the returned cached line is checked before reading its length.
-pub unsafe extern "C-unwind" fn reovim_ml_get_length(b: *mut c_void, n: i32) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return 0;
-    };
-    ml_get_length_live(&mut buf, n)
 }
 
 /// The bytes of deleted lines since this count started, and the replaced lines that may add some.
@@ -2405,15 +2399,6 @@ impl ZeroBlock {
 
 pub extern "C-unwind" fn reovim_ml_get(n: i32) -> *mut u8 {
     let Some(mut buf) = current_live_mut() else {
-        return ptr::null_mut();
-    };
-    ml_get_impl_live(&mut buf, n, false)
-}
-/// # Safety
-/// Buffer and requested line obey ml_get_buf's Native contract.
-pub unsafe extern "C-unwind" fn reovim_ml_get_buf(b: *mut c_void, n: i32) -> *mut u8 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
         return ptr::null_mut();
     };
     ml_get_impl_live(&mut buf, n, false)
@@ -3312,23 +3297,11 @@ fn find_line_at_byte(buf: &mut LiveBufferMut<'_>, offset: i64, dos: i64) -> Opti
     }
 }
 
-/// # Safety
-/// off is writable when searching by byte offset; fileformat and option fields use Native layouts.
-pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
-    b: *mut c_void,
-    n: i32,
-    off: *mut i32,
-    no_ff: bool,
-) -> i32 {
-    // SAFETY: Caller guarantees `b` is live and `off` is null or writable.
-    let (mut buf, off_ref, dos) = unsafe {
-        let Some(buf) = LiveBufferMut::from_raw(b) else {
-            return -1;
-        };
-        let dos = i32::from(!no_ff && reovim_upcall_opt_reovim_get_fileformat(b.cast_const()) == 1);
-        (buf, off.as_mut(), dos)
-    };
-    ml_find_offset_live(&mut buf, n, off_ref, no_ff, dos)
+/// The byte offset of line `n`, or for `n` 0 the line with the byte `off`, which becomes the column of
+/// that byte. The line breaks count as 'fileformat' says, unless `no_ff`. -1 when there is no answer.
+pub fn find_line_or_offset(buf: LiveBuffer<'_>, n: i32, off: Option<&mut i32>, no_ff: bool) -> i32 {
+    let dos = i32::from(!no_ff && buffer_file_format(Some(buf)) == FileFormat::Dos);
+    ml_find_offset_live(&mut cache_of(buf), n, off, no_ff, dos)
 }
 
 // Position iteration shares the same cached-line controller as text mutation.

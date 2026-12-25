@@ -375,13 +375,13 @@ fn get_buffer_lines_live(
             return;
         };
         while s_line <= e_line {
-            crate::storage::memline::native::with_buf_line(live_buf, s_line, |bytes| {
+            crate::storage::memline::with_buf_line(live_buf, s_line, |bytes| {
                 list.append_bytes(bytes);
             });
             s_line += 1;
         }
     } else if start >= 1 && start <= count {
-        crate::storage::memline::native::with_buf_line(live_buf, start, |bytes| {
+        crate::storage::memline::with_buf_line(live_buf, start, |bytes| {
             ret.set_bytes(bytes);
         });
     }
@@ -513,9 +513,7 @@ fn set_buffer_lines(
         }
         if !append && line_number <= curbuf_lines() {
             let old_length = crate::value::window::host::curbuf_live().map_or(0, |cb| {
-                crate::storage::memline::native::with_buf_line(cb, line_number, |bytes| {
-                    bytes.len() as i32
-                })
+                crate::storage::memline::with_buf_line(cb, line_number, |bytes| bytes.len() as i32)
             });
             if retired::u_savesub(line_number) != 0
                 && retired::native_replace(line_number, &line_cstr, true) != 0
@@ -724,7 +722,7 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 let mut nbuf = [0u8; 65];
                 let right = target_ref.str_bytes(&mut nbuf).unwrap_or(b"");
                 let new = if number > 0 {
-                    crate::storage::memline::native::with_buf_line(live_ro, number, |left| {
+                    crate::storage::memline::with_buf_line(live_ro, number, |left| {
                         concatenate_bytes(left, right)
                     })
                 } else {
@@ -825,7 +823,7 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
             let cur_col =
                 crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).col);
             let old_column = start.col;
-            let (plan, replacement) = crate::storage::memline::native::with_buf_line(
+            let (plan, replacement) = crate::storage::memline::with_buf_line(
                 live_buf.as_ref(),
                 number,
                 |old_line_slice| {

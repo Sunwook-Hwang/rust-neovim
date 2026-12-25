@@ -871,7 +871,7 @@ pub unsafe extern "C" fn extmark_adjust(
             return;
         }
         let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
-        let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true) as isize;
+        let start = memline::find_line_or_offset(buf.as_ref(), line1, None, true) as isize;
         let rows = compute_adjust_rows(line1, line2, amount, after);
         let (old_byte, uncounted) = if rows.uses_deleted_bytes {
             memline::deleted_bytes(buf.as_ref(), DeletedText::Extmarks)
@@ -879,7 +879,7 @@ pub unsafe extern "C" fn extmark_adjust(
             (0, Replacements::default())
         };
         let new_byte = if rows.new_row > 0 {
-            memline::reovim_ml_find_offset(b, line1 + rows.new_row, ptr::null_mut(), true) as isize
+            memline::find_line_or_offset(buf.as_ref(), line1 + rows.new_row, None, true) as isize
                 - start
         } else {
             0

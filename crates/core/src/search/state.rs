@@ -108,7 +108,7 @@ export!(reovim_search_find_match_default, (oap: *mut c_void, initial: i32) -> *m
 });
 pub fn reovim_search_line_white(line: i32) -> bool {
     crate::value::window::host::curbuf_live()
-        .is_none_or(|buf| crate::storage::memline::native::with_buf_line(buf, line, is_line_white))
+        .is_none_or(|buf| crate::storage::memline::with_buf_line(buf, line, is_line_white))
 }
 export!(reovim_search_copy_line, (line: i32, buffer: *mut u8) -> *mut u8, {
     let buf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());

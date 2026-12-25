@@ -1,7 +1,7 @@
 //! Prompt submission prepares buffer state before entering reentrant callbacks.
 use super::*;
 use crate::storage::buffer::{BufferTypeKind, buffer_type_live};
-use crate::storage::memline::native::with_buf_line;
+use crate::storage::memline::with_buf_line;
 use crate::value::ValueMut;
 use crate::value::expression::{buffer_callback, callback_duplicate, callback_release, safe_tv};
 use reovim_base::buffer_marks::BufferMark;

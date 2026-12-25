@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     decoration::MarkPos,
-    storage::memline::native::with_buf_line,
+    storage::memline::with_buf_line,
     value::{mbyte::Position, window::frame::direct::buflist_findnr},
 };
 use core::{cell::Cell, ops::RangeInclusive};

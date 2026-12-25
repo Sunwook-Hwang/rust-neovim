@@ -135,7 +135,7 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
         if ignore_empty
             && flags & 16 != 0
             && buf_ref.line_count() == 1
-            && *memline::reovim_ml_get_impl(b, 1, false) == 0
+            && memline::with_buf_line(buf_ref, 1, <[u8]>::is_empty)
         {
             return false;
         }

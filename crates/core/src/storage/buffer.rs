@@ -127,7 +127,7 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void) {
 /// Returns `true` when `buf` contains a single empty line.
 #[inline]
 pub fn buffer_empty_live(buf: LiveBuffer<'_>) -> bool {
-    buf.line_count() == 1 && super::memline::native::with_buf_line(buf, 1, |line| line.is_empty())
+    buf.line_count() == 1 && super::memline::with_buf_line(buf, 1, |line| line.is_empty())
 }
 
 /// # Safety

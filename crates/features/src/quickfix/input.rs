@@ -254,16 +254,7 @@ impl State {
         let Some(live) = buf.get() else {
             return LineStatus::Eof;
         };
-        // SAFETY: `live` is a buffer of the editor; a line it does not have gives an error text.
-        let src = unsafe {
-            let (p, len) = memline::ml_get_with_length(live.as_ptr(), current);
-            if len <= 0 || p.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(p, len as usize)
-            }
-        };
-        self.copy_source_bytes(src);
+        memline::with_buf_line(live, current, |line| self.copy_source_bytes(line));
         LineStatus::Line
     }
 

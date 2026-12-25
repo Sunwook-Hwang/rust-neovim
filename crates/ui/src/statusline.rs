@@ -2428,10 +2428,10 @@ fn stl_basic_value(
                 if v.option == b'O' {
                     v.base = 16;
                 }
-                let offset = crate::storage::memline::reovim_ml_find_offset(
-                    buffer,
+                let offset = crate::storage::memline::find_line_or_offset(
+                    buf_live,
                     cursor.line,
-                    ptr::null_mut(),
+                    None,
                     false,
                 );
                 v.number = if buf_live.has_no_lines() || offset < 0 {

@@ -451,7 +451,7 @@ fn find_rawstring_end(
         } else {
             None
         };
-        if crate::storage::memline::native::with_buf_line(buf, n, |s_bytes| {
+        if crate::storage::memline::with_buf_line(buf, n, |s_bytes| {
             line_has_rawstring_close(s_bytes, start_col, end_col, &delim)
         }) {
             return true;
@@ -924,7 +924,7 @@ fn find_exact_line_in_buf(
             start = pos.line;
         }
         let (col, matched) =
-            crate::storage::memline::native::with_buf_line(live_buf, pos.line, |line_bytes| {
+            crate::storage::memline::with_buf_line(live_buf, pos.line, |line_bytes| {
                 match_exact_line_bytes(
                     line_bytes,
                     pat_bytes,
@@ -1018,27 +1018,25 @@ fn run_char_search(
     } else {
         0
     };
-    let Some(new_col) =
-        crate::storage::memline::native::with_buf_line(curbuf, pos.line, |line_slice| {
-            retired::with_last_char_bytes(cluster_len_bytes, |target_cluster| {
-                find_char_in_line(
-                    line_slice,
-                    CharSearchQuery {
-                        start_col: pos.col,
-                        dir,
-                        count,
-                        stop,
-                        until,
-                        target: if target_cluster.is_empty() {
-                            CharTarget::Byte(c)
-                        } else {
-                            CharTarget::Cluster(target_cluster)
-                        },
+    let Some(new_col) = crate::storage::memline::with_buf_line(curbuf, pos.line, |line_slice| {
+        retired::with_last_char_bytes(cluster_len_bytes, |target_cluster| {
+            find_char_in_line(
+                line_slice,
+                CharSearchQuery {
+                    start_col: pos.col,
+                    dir,
+                    count,
+                    stop,
+                    until,
+                    target: if target_cluster.is_empty() {
+                        CharTarget::Byte(c)
+                    } else {
+                        CharTarget::Cluster(target_cluster)
                     },
-                )
-            })
+                },
+            )
         })
-    else {
+    }) else {
         return false;
     };
     pos.col = new_col;
@@ -1348,9 +1346,8 @@ fn current_search(count: i32, forward: bool) -> i32 {
                     crate::value::window::host::curwin_live().and_then(|w| w.buffer())
                 {
                     pos.line = buf.read(reovim_base::typed_refs::buf::LINES);
-                    pos.col = crate::storage::memline::native::with_buf_line(buf, pos.line, |s| {
-                        s.len() as i32
-                    });
+                    pos.col =
+                        crate::storage::memline::with_buf_line(buf, pos.line, |s| s.len() as i32);
                 } else {
                     pos.line = 0;
                     pos.col = 0;
@@ -2204,7 +2201,7 @@ fn buf_col_is_end(
     let Some(live_buf) = buf else {
         return true;
     };
-    crate::storage::memline::native::with_buf_line(live_buf, lnum, |line| {
+    crate::storage::memline::with_buf_line(live_buf, lnum, |line| {
         (col.max(0) as usize) >= line.len()
     })
 }
@@ -2222,9 +2219,7 @@ fn advance_buf_cluster_col(
     let Some(live_buf) = buf else {
         return col;
     };
-    crate::storage::memline::native::with_buf_line(live_buf, lnum, |line| {
-        next_cluster_col(line, col)
-    })
+    crate::storage::memline::with_buf_line(live_buf, lnum, |line| next_cluster_col(line, col))
 }
 
 fn searchit_impl<const COUNT_ONLY: bool>(
@@ -2405,7 +2400,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 && pos.col < i32::MAX - 2
                 && let Some(b) = live_buf
             {
-                crate::storage::memline::native::with_buf_line(b, pos.line, |line| {
+                crate::storage::memline::with_buf_line(b, pos.line, |line| {
                     let col = pos.col.max(0) as usize;
                     if col >= line.len() {
                         1
@@ -2729,7 +2724,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                     && let Some(b) = live_buf
                                 {
                                     pos.line -= 1;
-                                    pos.col = crate::storage::memline::native::with_buf_line(
+                                    pos.col = crate::storage::memline::with_buf_line(
                                         b,
                                         pos.line,
                                         |line| line.len() as i32,
@@ -2740,7 +2735,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 if pos.line <= line_count
                                     && let Some(b) = live_buf
                                 {
-                                    pos.col -= crate::storage::memline::native::with_buf_line(
+                                    pos.col -= crate::storage::memline::with_buf_line(
                                         b,
                                         pos.line,
                                         |line| {
@@ -2843,9 +2838,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         if pos.line > lines() {
             pos.line = lines();
             pos.col = live_buf.map_or(0, |b| {
-                crate::storage::memline::native::with_buf_line(b, pos.line, |line| {
-                    line.len() as i32
-                })
+                crate::storage::memline::with_buf_line(b, pos.line, |line| line.len() as i32)
             });
             if pos.col > 0 {
                 pos.col -= 1;
@@ -3533,7 +3526,7 @@ impl LineBuf {
     }
 
     fn load(&mut self, buf: reovim_base::typed_refs::LiveBuffer<'_>, lnum: i32) {
-        crate::storage::memline::native::with_buf_line(buf, lnum, |bytes| {
+        crate::storage::memline::with_buf_line(buf, lnum, |bytes| {
             self.set_bytes(bytes);
         });
     }
@@ -3789,7 +3782,7 @@ fn findmatchlimit_pos(
             .flatten();
         let passes_over = |line: i32| {
             brackets.and_then(|brackets| {
-                crate::storage::memline::native::with_buf_line(curbuf, line, |bytes| {
+                crate::storage::memline::with_buf_line(curbuf, line, |bytes| {
                     brackets.passes_over(bytes, lisp, flags & 4 != 0)
                 })
             })
@@ -3974,7 +3967,7 @@ fn findmatchlimit_pos(
                             }
                         }
                         if pos.line > 1
-                            && crate::storage::memline::native::with_buf_line(
+                            && crate::storage::memline::with_buf_line(
                                 curbuf,
                                 pos.line - 1,
                                 |prev_bytes| prev_bytes.last() == Some(&b'\\'),

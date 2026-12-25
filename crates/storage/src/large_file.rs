@@ -1734,7 +1734,7 @@ impl LargeFileStore {
         }
     }
 
-    /// Implements `reovim_ml_find_offset` semantics for `LargeFileStore`:
+    /// Implements `find_line_or_offset` semantics for `LargeFileStore`:
     /// - When `n > 0`: returns 0-based byte offset of 1-based line `n` (or `-1` if out of range).
     /// - When `n == 0`: searches by 0-based byte offset `*off`, returns 1-based line number (or `-1`)
     ///   and writes the 0-based byte offset within that line to `*off`.
@@ -2551,7 +2551,7 @@ pub fn clear_marked(buf: LiveBuffer<'_>) -> bool {
     })
 }
 
-/// Implements `reovim_ml_find_offset` for a `LargeFileStore`-backed buffer.
+/// Implements `find_line_or_offset` for a `LargeFileStore`-backed buffer.
 pub fn find_offset(
     buf: LiveBuffer<'_>,
     n: i32,

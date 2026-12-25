@@ -1,6 +1,6 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{BlockSpan, Buffers, active_slots, reovim_diff_check_sanity};
-use crate::{storage::memline::reovim_ml_get_buf, text_unicode::utf_casecmp};
+use crate::{storage::memline::buf_line_ptr, text_unicode::utf_casecmp};
 use core::ffi::CStr;
 use reovim_base::diff_text::{
     ALL_SPACE, END_SPACE, IGNORE_BLANK, IGNORE_CASE, SPACE_CHANGE, compare_c_bytes,
@@ -30,7 +30,7 @@ fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i
 /// `buffer` must be loaded and have that line.
 pub(super) unsafe fn line_text<'a>(buffer: BufferRef, line: i32) -> &'a [u8] {
     // SAFETY: the caller guarantees the line; its text ends with a NUL.
-    unsafe { CStr::from_ptr(reovim_ml_get_buf(buffer.as_ptr(), line).cast()) }.to_bytes()
+    unsafe { CStr::from_ptr(buf_line_ptr(buffer.as_live(), line).cast()) }.to_bytes()
 }
 
 /// Returns `true` when the lines of buffers `a` and `b` are equal under 'diffopt'.

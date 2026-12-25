@@ -69,8 +69,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) 
         let line_count = buf.line_count();
         let mut n = 1;
         while n <= line_count {
-            let p = memline::reovim_ml_get_buf(b, n);
-            sha256::reovim_sha256_update(&mut ctx, p, string_len(p) + 1);
+            memline::with_buf_line_cstr(buf, n, |line| memline::sha256_update(&mut ctx, line));
             n += 1;
         }
         hash.cast::<[u8; 32]>()

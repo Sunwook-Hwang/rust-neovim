@@ -1850,12 +1850,12 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn with_current_line<R>(f: impl FnOnce(&[u8]) -> R) -> R {
-        crate::cursor::with_buf_line(curbuf(), cursor_pos(curwin()).line, f)
+        crate::storage::memline::with_buf_line(curbuf(), cursor_pos(curwin()).line, f)
     }
 
     #[inline]
     pub(super) fn with_buf_line<R>(buffer: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-        crate::cursor::with_buf_line(live_ref(buffer), line, f)
+        crate::storage::memline::with_buf_line(live_ref(buffer), line, f)
     }
 
     pub(crate) use crate::value::mbyte::reovim_mb_islower as is_lower;

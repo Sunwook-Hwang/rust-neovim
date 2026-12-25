@@ -169,12 +169,9 @@ pub(super) unsafe fn kernel_check(
             ) {
                 state.has_syntax = false;
             }
-            state.text = crate::storage::memline::reovim_ml_get_impl(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::BUFFER),
-                line.line,
-                false,
-            );
+            let window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
+            let buffer = window.buffer().expect("live w_buffer");
+            state.text = crate::storage::memline::buf_line_ptr(buffer, line.line);
             state.position = state.text.offset(column as isize);
             state.previous = state.text.offset(previous_column);
             state.syntax_flags = if state.cell == 0 {

@@ -92,8 +92,8 @@ fn completion(w: WindowRef, n: i32, current: bool) -> bool {
 fn reload(w: WindowRef, n: i32, offset: i32) -> (*mut u8, *mut u8) {
     // SAFETY: `w` is a live `WindowRef` and `offset` is a valid byte offset into line `n`.
     unsafe {
-        let buffer = *w.field(reovim_state::typed_refs::win::BUFFER);
-        let text = crate::storage::memline::reovim_ml_get_buf(buffer, n);
+        let buffer = w.as_live().buffer().expect("live w_buffer");
+        let text = crate::storage::memline::buf_line_ptr(buffer, n);
         (text, text.offset(offset as isize))
     }
 }
@@ -227,7 +227,7 @@ pub(crate) fn reovim_win_line(
         let mut viewport = Viewport {
             text,
             text_len: if draw_text {
-                usize::try_from(crate::cursor::buf_line_len(buf_ref, n)).unwrap_or(0)
+                usize::try_from(crate::storage::memline::buf_line_len(buf_ref, n)).unwrap_or(0)
             } else {
                 0
             },

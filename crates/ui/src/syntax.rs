@@ -2,6 +2,7 @@
 use crate::garray::GArray;
 use crate::hashtab::HashTable;
 use crate::regex::{ExtMatch, Pos};
+use crate::storage::memline::{buf_line_len, with_buf_line};
 use crate::value::ex_command::ExCommand;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
@@ -226,8 +227,6 @@ pub(crate) mod syn_hf {
     }
     pub(crate) use crate::fold::reovim_fold_method_syntax as fold_syntax;
     pub(crate) use crate::os_time::reovim_os_hrtime as clock;
-    pub(crate) use crate::storage::memline::reovim_ml_get_buf as line;
-    pub(crate) use crate::storage::memline::reovim_ml_get_length as line_len;
     /// `line_breakcheck()`: lets a long syntax sync notice CTRL-C.
     pub(crate) fn poll() {
         crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck()
@@ -1000,6 +999,16 @@ impl Default for SynRuntime {
 }
 
 impl SynRuntime {
+    /// The buffer being highlighted.
+    ///
+    /// # Panics
+    /// If no window was started.
+    fn buffer<'a>(&self) -> LiveBuffer<'a> {
+        // SAFETY: `syntax_start` installs the live window's buffer, which stays live for the whole
+        // redraw on the main editor thread.
+        unsafe { LiveBuffer::from_raw(self.syn_buf) }.expect("live syntax buffer")
+    }
+
     pub const fn new() -> Self {
         Self {
             current_attr: 0,
@@ -1703,7 +1712,7 @@ struct EndPosTarget<'a> {
 
 fn update_si_end(si: &mut StateItem, startcol: i32, force: bool) {
     let (current_lnum, syn_block, syn_buf) =
-        with_rt(|rt| (rt.current_lnum, rt.syn_block, rt.syn_buf));
+        with_rt(|rt| (rt.current_lnum, rt.syn_block, rt.buffer()));
     if si.idx < 0 || (!force && si.match_end.line >= current_lnum) {
         return;
     }
@@ -1734,7 +1743,7 @@ fn update_si_end(si: &mut StateItem, startcol: i32, force: bool) {
         if oneline {
             si.ends = 1;
             si.match_end.line = current_lnum;
-            si.match_end.col = syn_line_bytes(syn_buf, current_lnum).len() as i32;
+            si.match_end.col = buf_line_len(syn_buf, current_lnum);
         } else {
             si.ends = 0;
             si.match_end.line = 0;
@@ -1851,28 +1860,20 @@ fn syn_start_line() {
         rt.next_seqnr = 1;
     });
 }
-/// Reads a buffer line as a safe byte slice from the main editor thread.
+/// Line `lnum` of `buf`, valid until the next line of the buffer is read.
 #[inline]
-fn syn_line_bytes<'a>(buf: *mut c_void, lnum: i32) -> &'a [u8] {
-    // SAFETY: `buf` is a live `buf_T` on the main editor thread and `reovim_ml_get_buf`
-    // returns a valid NUL-terminated buffer line of at least `line_len` bytes.
-    unsafe {
-        let base = syn_hf::line(buf, lnum);
-        let len = syn_hf::line_len(buf, lnum).max(0) as usize;
-        if base.is_null() || len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(base, len)
-        }
-    }
+fn syn_line_bytes(buf: LiveBuffer<'_>, lnum: i32) -> &[u8] {
+    let line: *const [u8] = with_buf_line(buf, lnum, ptr::from_ref);
+    // SAFETY: the caller reads the line again after each call that can read another one.
+    unsafe { &*line }
 }
 
 /// Returns the byte at `col` on `lnum`, or `0` at or past end-of-line.
 #[inline]
-fn syn_line_byte_at(buf: *mut c_void, lnum: i32, col: i32) -> u8 {
+fn syn_line_byte_at(buf: LiveBuffer<'_>, lnum: i32, col: i32) -> u8 {
     usize::try_from(col)
         .ok()
-        .and_then(|idx| syn_line_bytes(buf, lnum).get(idx).copied())
+        .and_then(|idx| with_buf_line(buf, lnum, |line| line.get(idx).copied()))
         .unwrap_or(0)
 }
 
@@ -1884,7 +1885,7 @@ fn syn_finish_line(syncing: bool) -> bool {
                 (
                     rt.current_state.last().map_or(-1, |si| si.idx),
                     rt.syn_block,
-                    rt.syn_buf,
+                    rt.buffer(),
                     rt.current_lnum,
                     rt.current_col,
                 )
@@ -2068,7 +2069,7 @@ fn check_state_ends() {
             rt.current_lnum,
             rt.current_col,
             rt.syn_block,
-            rt.syn_buf,
+            rt.buffer(),
         ))
     }) {
         if si.end_idx != 0 && (si.end_of_end.line, si.end_of_end.col) > (lnum, col) {
@@ -2343,27 +2344,27 @@ fn syn_apply_match_offset(
 ) {
     let (line, mut column, offset) = resolve_match_offset_base(m, pat, index, extra, is_start);
     result.line = line;
-    let buf = with_rt(|rt| rt.syn_buf);
+    let buf = with_rt(SynRuntime::buffer);
     let max_lines = with_active_buf_mut(|b| b.as_ref().line_count()).unwrap_or(0);
     if result.line > max_lines {
         if is_start {
             result.line = max_lines;
-            column = syn_line_bytes(buf, result.line).len() as i32;
+            column = buf_line_len(buf, result.line);
         } else {
             result.col = 0;
             return;
         }
     }
     if offset != 0 {
-        let line_bytes = syn_line_bytes(buf, result.line);
-        let line_len = line_bytes.len();
-        column = step_line_by_chars(
-            line_len,
-            column.max(0) as usize,
-            offset,
-            |col| syn_hf::advance_slice(&line_bytes[col..]) as usize,
-            |col| crate::value::mbyte::utf_head_off_slice(line_bytes, col - 1) + 1,
-        ) as i32;
+        column = with_buf_line(buf, result.line, |line| {
+            step_line_by_chars(
+                line.len(),
+                column.max(0) as usize,
+                offset,
+                |col| syn_hf::advance_slice(&line[col..]) as usize,
+                |col| crate::value::mbyte::utf_head_off_slice(line, col - 1) + 1,
+            ) as i32
+        });
     }
     result.col = column;
 }
@@ -2552,7 +2553,7 @@ fn compute_sync_start_line(start_line: i32, sync_minlines: i32, sync_maxlines: i
 }
 fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum: Option<i32>) {
     let win_ptr = window.as_ptr();
-    let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
+    let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.buffer()));
     let key = block_key(syn_block);
     let (sync_minlines, sync_maxlines, sync_flags, sync_id) =
         with_active_block(|b| (b.sync_minlines, b.sync_maxlines, b.sync_flags, b.sync_id));
@@ -2564,9 +2565,10 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
     start_line = compute_sync_start_line(start_line, sync_minlines, sync_maxlines);
     with_rt_mut(|rt| rt.current_lnum = start_line);
     if sync_flags & 1 != 0 {
-        let _curwin_guard = syn_hf::TempCurwinGuard::enter(win_ptr, syn_buf);
+        let _curwin_guard = syn_hf::TempCurwinGuard::enter(win_ptr, syn_buf.as_ptr());
         while start_line > 1 {
-            if syn_line_bytes(syn_hf::curbuf(), start_line - 1).last() != Some(&b'\\') {
+            let curbuf = crate::value::window::host::curbuf_live().expect("live curbuf");
+            if !with_buf_line(curbuf, start_line - 1, |line| line.ends_with(b"\\")) {
                 break;
             }
             start_line -= 1;
@@ -3262,25 +3264,19 @@ fn syn_chartab_is_ascii_word(chartab: &[u64; 4], byte: u8) -> bool {
 // ASCII keyword classification reads the live buffer table installed by save_chartab.
 // Unicode and invalid multibyte input retain the existing host owner.
 #[inline]
-fn syntax_word_at(line_bytes: &[u8], pos: usize, buffer: *mut c_void) -> bool {
+fn syntax_word_at(line_bytes: &[u8], pos: usize, buffer: LiveBuffer<'_>) -> bool {
     let Some(&byte) = line_bytes.get(pos) else {
         return false;
     };
-    // SAFETY: `buffer` is a live `buf_T` on the main editor thread; `tmp` is NUL-terminated.
-    unsafe {
-        if byte < 128 {
-            let chartab = LiveBuffer::from_raw(buffer)
-                .expect("live syntax buffer")
-                .read(buf::CHARTAB);
-            syn_chartab_is_ascii_word(&chartab, byte)
-        } else {
-            let tail = &line_bytes[pos..];
-            let mut tmp = [0u8; 8];
-            let copy_len = tail.len().min(7);
-            tmp[..copy_len].copy_from_slice(&tail[..copy_len]);
-            syn_hf::word(tmp.as_ptr(), buffer)
-        }
+    if byte < 128 {
+        return syn_chartab_is_ascii_word(&buffer.read(buf::CHARTAB), byte);
     }
+    let tail = &line_bytes[pos..];
+    let mut tmp = [0u8; 8];
+    let copy_len = tail.len().min(7);
+    tmp[..copy_len].copy_from_slice(&tail[..copy_len]);
+    // SAFETY: `tmp` is NUL-terminated.
+    unsafe { syn_hf::word(tmp.as_ptr(), buffer.as_ptr()) }
 }
 struct KeywordMatch {
     id: i32,
@@ -3301,7 +3297,7 @@ fn keyword_match_from_entry(entry: &KeywordEntry, end: i32) -> KeywordMatch {
 }
 
 fn check_keyword_id(line_bytes: &[u8], start: usize, tables: &SynTables) -> Option<KeywordMatch> {
-    let (syn_buf, block) = with_rt(|rt| (rt.syn_buf, rt.syn_block));
+    let (syn_buf, block) = with_rt(|rt| (rt.buffer(), rt.syn_block));
     let text_bytes = line_bytes.get(start..)?;
     let mut len = 0usize;
     loop {
@@ -4271,7 +4267,7 @@ fn find_endpos(
     out: EndPosTarget<'_>,
     start_ext: Option<&Rc<ExtMatch>>,
 ) {
-    let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
+    let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.buffer()));
     let key = block_key(syn_block);
     if index < 0 {
         return;
@@ -4319,7 +4315,7 @@ fn find_endpos(
                 if pos.line > start.line {
                     break;
                 }
-                let len = syn_line_bytes(syn_buf, start.line).len() as i32;
+                let len = buf_line_len(syn_buf, start.line);
                 column = advance_skip_column(column, pos.col, m.end[0].col, len);
                 if column >= len {
                     break;
@@ -6257,7 +6253,7 @@ fn syn_current_attr(
     keep_state: bool,
 ) -> i32 {
     let (syn_buf, syn_block, init_lnum, init_col) =
-        with_rt(|rt| (rt.syn_buf, rt.syn_block, rt.current_lnum, rt.current_col));
+        with_rt(|rt| (rt.buffer(), rt.syn_block, rt.current_lnum, rt.current_col));
     let mut line_bytes = syn_line_bytes(syn_buf, init_lnum);
     let col = init_col as usize;
     if line_bytes.get(col).copied().unwrap_or(0) == 0 && col != 0 {

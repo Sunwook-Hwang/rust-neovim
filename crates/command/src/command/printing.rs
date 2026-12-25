@@ -479,7 +479,7 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
             false,
         );
     }
-    crate::storage::memline::native::with_buf_line(curbuf_live(), line, |bytes| {
+    crate::storage::memline::with_buf_line(curbuf_live(), line, |bytes| {
         crate::message::msg_prt_line_bytes(reovim_base::text::stored_text(bytes), list);
     });
 }
@@ -517,10 +517,8 @@ pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool
 }
 
 fn measure_cursor_line_width(scratch: &mut Vec<u8>) -> AlignedLine {
-    let has_tab = crate::storage::memline::native::with_buf_line(
-        curbuf_live(),
-        current_cursor().line,
-        |bytes| {
+    let has_tab =
+        crate::storage::memline::with_buf_line(curbuf_live(), current_cursor().line, |bytes| {
             let bytes = reovim_base::text::stored_text(bytes);
             if bytes.is_empty() {
                 return None;
@@ -530,8 +528,7 @@ fn measure_cursor_line_width(scratch: &mut Vec<u8>) -> AlignedLine {
             scratch.extend_from_slice(&bytes[..end]);
             scratch.push(0);
             Some(has_tab)
-        },
-    );
+        });
     let Some(has_tab) = has_tab else {
         return AlignedLine {
             len: 0,

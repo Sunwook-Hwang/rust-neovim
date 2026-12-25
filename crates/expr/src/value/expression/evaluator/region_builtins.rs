@@ -376,7 +376,7 @@ fn for_each_region_line(
                 }
             });
             let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
-            crate::storage::memline::native::with_buf_line(buffer, line_number, |line| {
+            crate::storage::memline::with_buf_line(buffer, line_number, |line| {
                 let block = span.map(|span| RegionBlock {
                     start_spaces: span.startspaces,
                     end_spaces: span.endspaces,

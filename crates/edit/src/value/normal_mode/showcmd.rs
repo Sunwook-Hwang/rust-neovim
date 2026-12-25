@@ -217,7 +217,7 @@ fn measure_visual_chars(first: &Pos, last: &Pos, inclusive_end: bool) -> (i32, i
     let Some(curbuf) = crate::value::window::host::curbuf_live() else {
         return (0, 0);
     };
-    crate::storage::memline::native::with_buf_line(curbuf, first.line, |line| {
+    crate::storage::memline::with_buf_line(curbuf, first.line, |line| {
         let start = (first.col.max(0) as usize).min(line.len());
         let end = (last.col.max(0) as usize).min(line.len());
         count_visual_chars(&line[start..], end.saturating_sub(start), inclusive_end)

@@ -73,7 +73,7 @@ pub(super) fn read_input() -> Vec<u8> {
     loop {
         let append_nl =
             should_append_line_newline(line, end, is_binary, fixeol, noeol_line, line_count, eol);
-        memline::native::with_buf_line(cur, line, |bytes| {
+        memline::with_buf_line(cur, line, |bytes| {
             if !bytes.is_empty() || append_nl {
                 push_encoded_buffer_line(&mut out, bytes, append_nl);
             }

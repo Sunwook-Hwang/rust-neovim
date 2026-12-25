@@ -954,9 +954,9 @@ pub fn buffer_file_format(buffer: Option<LiveBuffer<'_>>) -> crate::text::FileFo
     if b.read(buf::BINARY) != 0 {
         return FileFormat::Unix;
     }
-    match b.read_cstr_bytes(buf::FILEFORMAT).first() {
-        Some(b'u') => FileFormat::Unix,
-        Some(b'm') => FileFormat::Mac,
+    match b.first_byte(buf::FILEFORMAT) {
+        b'u' => FileFormat::Unix,
+        b'm' => FileFormat::Mac,
         _ => FileFormat::Dos,
     }
 }

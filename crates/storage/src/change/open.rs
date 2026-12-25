@@ -631,15 +631,7 @@ fn comment(
 }
 
 fn save_line(line: i32) -> *mut u8 {
-    // SAFETY: Caller guarantees `line` is a valid 1-based line in the current buffer.
-    unsafe {
-        let text = memline::reovim_ml_get(line);
-        let len = memline::reovim_ml_get_length(current(), line) as usize;
-        let copy = allocation::reovim_xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, copy, len);
-        *copy.add(len) = 0;
-        copy
-    }
+    memline::ml_dup_line(&mut super::curbuf_mut(), line)
 }
 
 /// Opens a line below (`dir` is 1) or above the cursor line and moves the cursor there
@@ -938,7 +930,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                 set_cursor_line(old.line + 1);
             }
             if appended {
-                let extra = memline::reovim_ml_get_length(current(), cursor().line);
+                let extra = memline::buf_line_len(super::curbuf_mut().as_ref(), cursor().line);
                 retired::extmark_splice(
                     current(),
                     cursor().line - 1,

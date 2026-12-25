@@ -122,13 +122,12 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     if crate::input::edit::lifecycle::format_option(97)
                         && crate::input::edit::lifecycle::format_option(119)
                     {
-                        let line = crate::storage::memline::reovim_ml_get_buf(
-                            buffer().cast(),
+                        let space_at_end = crate::storage::memline::with_buf_line(
+                            crate::cursor::curbuf(),
                             cursor().line,
+                            |line| line.ends_with(b" ").then(|| line.len() - 1),
                         );
-                        let length = crate::storage::memline::reovim_ml_length(cursor().line);
-                        if length > 0 && *line.add((length - 1) as usize) == 32 {
-                            let last = length as usize - 1;
+                        if let Some(last) = space_at_end {
                             crate::storage::memline::replace_in_line(
                                 &mut crate::value::indent::current_buffer_mut(),
                                 cursor().line,

@@ -6,10 +6,11 @@
 //! numbers with the expression in a comment; `tests/storage_retired_memline_verify.py` checks
 //! every one of them (and the callback constants below) against the C headers.
 use super::{
-    FirstBlock, ZeroBlock,
+    FirstBlock, ZeroBlock, buf_line_len, buf_line_ptr,
     discovery::{
         reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
     },
+    find_line_or_offset,
     lifecycle::{
         FileStat, open_file, reovim_storage_all, reovim_storage_check_swap, reovim_storage_close,
         reovim_storage_file_in_directory, reovim_storage_goto_byte, reovim_storage_open,
@@ -20,11 +21,11 @@ use super::{
     reovim_ml_allocated, reovim_ml_append_buffer, reovim_ml_append_current, reovim_ml_clear_marked,
     reovim_ml_current_deleted, reovim_ml_decrement, reovim_ml_decrement_skip,
     reovim_ml_delete_buffer, reovim_ml_delete_current, reovim_ml_deleted_len,
-    reovim_ml_find_offset, reovim_ml_first_marked, reovim_ml_flush_deleted, reovim_ml_get,
-    reovim_ml_get_buf, reovim_ml_get_length, reovim_ml_get_mut, reovim_ml_increment,
-    reovim_ml_increment_skip, reovim_ml_length, reovim_ml_mark, reovim_ml_position,
-    reovim_ml_position_char, reovim_ml_position_length, reovim_ml_replace, reovim_ml_replace_buf,
-    reovim_ml_replace_current, reovim_ml_replace_current_len, report, selection,
+    reovim_ml_first_marked, reovim_ml_flush_deleted, reovim_ml_get, reovim_ml_get_mut,
+    reovim_ml_increment, reovim_ml_increment_skip, reovim_ml_length, reovim_ml_mark,
+    reovim_ml_position, reovim_ml_position_char, reovim_ml_position_length, reovim_ml_replace,
+    reovim_ml_replace_buf, reovim_ml_replace_current, reovim_ml_replace_current_len, report,
+    selection,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
@@ -940,11 +941,11 @@ entry! {
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
     "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        reovim_ml_get_buf(buf, lnum);
+        LiveBuffer::from_raw(buf).map_or(ptr::null_mut(), |buf| buf_line_ptr(buf, lnum));
     "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
         reovim_ml_get_mut(buf, lnum);
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
-        reovim_ml_get_length(buf, lnum);
+        LiveBuffer::from_raw(buf).map_or(0, |buf| buf_line_len(buf, lnum));
     // newfile ? ML_APPEND_NEW : 0
     "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: usize, newfile: bool) -> i32 =
         reovim_ml_append_current(lnum, line, len, i32::from(newfile));
@@ -1003,26 +1004,8 @@ entry! {
         lnum: i32,
         offp: *mut i32,
         no_ff: bool
-    ) -> i32 = reovim_ml_find_offset(buf, lnum, offp, no_ff);
-}
-
-/// Borrows line `lnum` of `buf` as a byte slice for the duration of `f`.
-///
-/// The closure scope ensures the borrowed line cannot outlive a subsequent
-/// `ml_get_buf` call that might evict the cached line.
-#[inline]
-pub fn with_buf_line<R>(
-    buf: reovim_base::typed_refs::LiveBuffer<'_>,
-    lnum: i32,
-    f: impl FnOnce(&[u8]) -> R,
-) -> R {
-    // SAFETY: `buf` is a live `buf_T` on the main thread; the line and its length stay valid
-    // until the next memline access on `buf`.
-    let bytes = unsafe {
-        let (ptr, len) = super::ml_get_with_length(buf.as_ptr(), lnum);
-        core::slice::from_raw_parts(ptr, len.max(0) as usize)
-    };
-    f(bytes)
+    ) -> i32 = LiveBuffer::from_raw(buf)
+        .map_or(-1, |buf| find_line_or_offset(buf, lnum, offp.as_mut(), no_ff));
 }
 
 #[cfg(test)]

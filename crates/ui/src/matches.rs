@@ -356,7 +356,7 @@ impl<'a> SearchTarget<'a> {
 #[inline]
 fn with_line<R>(win: LiveWindow<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
     let buf = win.buffer().expect("live window buffer");
-    memline::native::with_buf_line(buf, n, f)
+    memline::with_buf_line(buf, n, f)
 }
 
 fn cluster_len(bytes: &[u8]) -> i32 {
@@ -670,14 +670,17 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                 || (s.regexp.end[0].line == 0 && s.regexp.end[0].col <= s.regexp.start[0].col)
             {
                 let start = s.regexp.start[0].col;
-                let (line, len) = memline::ml_get_with_length(s.buffer, n);
-                let line_bytes = core::slice::from_raw_parts(line, len.max(0) as usize);
-                let tail = line_tail(line_bytes, start);
-                if tail.is_empty() {
+                let buffer =
+                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(s.buffer).as_live();
+                let step = memline::with_buf_line(buffer, n, |line| {
+                    let tail = line_tail(line, start);
+                    (!tail.is_empty()).then(|| cluster_len(tail))
+                });
+                let Some(step) = step else {
                     s.line = 0;
                     break;
-                }
-                start.wrapping_add(cluster_len(tail))
+                };
+                start.wrapping_add(step)
             } else {
                 s.regexp.end[0].col
             };

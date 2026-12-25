@@ -12,7 +12,7 @@ use super::{
 use crate::{
     decoration::MarkPos,
     storage::{
-        memline::{native::with_buf_line, replace_current_line},
+        memline::{replace_current_line, with_buf_line},
         undo::reovim_undo_save_range,
     },
     upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,

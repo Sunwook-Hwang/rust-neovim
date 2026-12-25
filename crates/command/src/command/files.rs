@@ -97,7 +97,7 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
 }
 /// Drops the one line an empty buffer had before `:read` in Ex mode, if it is still empty.
 fn delete_former_empty_line(lnum: i32) {
-    let is_empty = crate::storage::memline::native::with_buf_line(live_buffer(), lnum, |bytes| {
+    let is_empty = crate::storage::memline::with_buf_line(live_buffer(), lnum, |bytes| {
         bytes.first().copied().unwrap_or(0) == 0
     });
     if is_empty && super::ex_docmd_retired::u_savedel(lnum, 1) == 1 {

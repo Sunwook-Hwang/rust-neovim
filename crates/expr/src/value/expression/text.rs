@@ -2083,7 +2083,7 @@ pub fn cursor_line_white_columns() -> isize {
         return 0;
     };
     let line = window.read(reovim_base::typed_refs::win::CURSOR).line;
-    crate::storage::memline::native::with_buf_line(buffer, line, |text| {
+    crate::storage::memline::with_buf_line(buffer, line, |text| {
         text.iter()
             .take_while(|byte| matches!(byte, b' ' | b'\t'))
             .count() as isize

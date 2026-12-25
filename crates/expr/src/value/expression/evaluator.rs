@@ -4937,21 +4937,14 @@ pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     let Ok(sub) = submatches(args.get(4)) else {
         return;
     };
-    let buffer = live_buf.as_ptr();
     let Some(mut reg) = CompiledRegex::compile(pattern, userfunc::host_ignorecase()) else {
         return;
     };
     while start <= end {
-        // SAFETY: `buffer` is loaded and `1 <= start <= line_count`, so `get_buffer_line` returns a live NUL-terminated line.
-        let text = unsafe {
-            let p = eval_host::get_buffer_line(buffer, start);
-            if p.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(p.cast())
-            }
-        };
-        get_matches_in_str(text, &mut reg, &mut output, start, sub, true);
+        crate::storage::memline::with_buf_line_cstr(live_buf, start, |line| {
+            let text = CStr::from_bytes_until_nul(line).unwrap_or_default();
+            get_matches_in_str(text, &mut reg, &mut output, start, sub, true);
+        });
         start = start.wrapping_add(1);
     }
 }
@@ -5267,7 +5260,6 @@ pub mod eval_host {
     pub(crate) use crate::regex::{
         reovim_reg_submatch as submatch_string, reovim_reg_submatch_list as submatch_list,
     };
-    pub(crate) use crate::storage::memline::reovim_ml_get_buf as get_buffer_line;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;

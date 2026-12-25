@@ -384,7 +384,8 @@ fn collect_into(
     let raw_b = b.as_ptr();
     // SAFETY: `b` is a live buffer on the main thread; `sink`/`arena` match caller's destination.
     unsafe {
-        if LiveBuffer::from_raw(raw_b).is_some_and(crate::storage::large_file::is_active) {
+        let live = b.as_live();
+        if crate::storage::large_file::is_active(live) {
             memline::reovim_ml_flush(raw_b, false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
                 if let Some(sink) = sink.as_deref_mut() {
@@ -395,12 +396,12 @@ fn collect_into(
             }
         }
         for i in 0..n {
-            let line = start + i as i32;
-            let s = memline::reovim_ml_get_buf(raw_b, line);
-            let len = memline::reovim_ml_get_length(raw_b, line) as usize;
-            if let Some(sink) = sink.as_deref_mut() {
-                push_line(sink, s, len, idx + i as i32, replace, arena);
-            }
+            memline::with_buf_line_cstr(live, start + i as i32, |line| {
+                if let Some(sink) = sink.as_deref_mut() {
+                    let len = line.len() - 1;
+                    push_line(sink, line.as_ptr(), len, idx + i as i32, replace, arena);
+                }
+            });
         }
     }
 }
@@ -614,7 +615,7 @@ fn adjust_position_for_text_edit(
 }
 
 fn fix_position(
-    b: BufferRef,
+    b: LiveBuffer<'_>,
     p: &mut Position,
     sr: i32,
     sc: i32,
@@ -625,8 +626,7 @@ fn fix_position(
     mode: i32,
 ) {
     adjust_position_for_text_edit(p, sr, sc, er, ec, new_rows, new_cols, mode, |end| {
-        // SAFETY: `b` is a live buffer on the main thread.
-        unsafe { memline::reovim_ml_get_length(b.as_ptr(), end) }
+        memline::buf_line_len(b, end)
     });
 }
 fn fix_columns(
@@ -659,7 +659,7 @@ fn fix_columns(
             1
         };
         fix_position(
-            buf.raw(),
+            buf,
             &mut cursor_pos,
             sr,
             sc,
@@ -889,33 +889,19 @@ fn set_text(
     let raw_b = b.as_ptr();
     let single_empty = [helpers::string(helpers::empty_string())];
     let mut window_update: Option<(usize, i32, usize, usize, i32)> = None;
+    let slen = memline::buf_line_len(b, sr as i32);
+    let Some(sc) = normalize_col(sc, slen) else {
+        range(e, c"start_col");
+        return;
+    };
+    let prefix = memline::with_buf_line(b, sr as i32, |line| line[..sc].to_vec());
+    let Some(ec) = normalize_col(ec, memline::buf_line_len(b, er as i32)) else {
+        range(e, c"end_col");
+        return;
+    };
+    let suffix = memline::with_buf_line(b, er as i32, |line| line[ec..].to_vec());
     // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` is caller-owned.
     unsafe {
-        // Another line lookup can release its cache: copy before the next lookup.
-        let text = memline::reovim_ml_get_buf(raw_b, sr as i32);
-        let slen = memline::reovim_ml_get_length(raw_b, sr as i32);
-        let Some(sc) = normalize_col(sc, slen) else {
-            range(e, c"start_col");
-            return;
-        };
-        let start_line = if text.is_null() || slen <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, slen as usize)
-        };
-        let prefix = start_line.get(..sc).unwrap_or(&[]).to_vec();
-        let text = memline::reovim_ml_get_buf(raw_b, er as i32);
-        let elen = memline::reovim_ml_get_length(raw_b, er as i32);
-        let Some(ec) = normalize_col(ec, elen) else {
-            range(e, c"end_col");
-            return;
-        };
-        let end_line = if text.is_null() || elen <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, elen as usize)
-        };
-        let suffix = end_line.get(ec..).unwrap_or(&[]).to_vec();
         if sr > er || (sr == er && sc > ec) {
             invalid(e, b"'start' is higher than 'end'");
             return;
@@ -934,7 +920,7 @@ fn set_text(
         } else {
             let mut total = (slen as usize - sc) as isize + ec as isize + 1;
             for i in 1..er - sr {
-                total += memline::reovim_ml_get_length(raw_b, (sr + i) as i32) as isize + 1;
+                total += memline::buf_line_len(b, (sr + i) as i32) as isize + 1;
             }
             total
         };
@@ -973,7 +959,7 @@ fn set_text(
             {
                 let mut visual = reovim_base::editor_globals::VISUAL.get();
                 fix_position(
-                    b.raw(),
+                    b,
                     &mut visual,
                     sr as i32,
                     sc as i32,
@@ -1034,10 +1020,12 @@ fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
         invalid(e, b"Index out of bounds");
         return 0;
     }
-    // SAFETY: `b` is a live loaded buffer and `index` is within `0..=line_count`.
-    unsafe {
-        memline::reovim_ml_find_offset(b.as_ptr(), index as i32 + 1, ptr::null_mut(), true) as i64
-    }
+    i64::from(memline::find_line_or_offset(
+        b,
+        index as i32 + 1,
+        None,
+        true,
+    ))
 }
 /// Non-erroring buffer variable lookup (zero allocations on miss).
 pub fn try_get_var(id: i32, name: String, arena: Option<&mut Arena>) -> Option<Object> {

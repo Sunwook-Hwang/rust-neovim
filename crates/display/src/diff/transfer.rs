@@ -91,7 +91,9 @@ impl Region {
                 if nr > source.read(buf::LINES) {
                     break;
                 }
-                let line = xstrdup(memline::reovim_ml_get_buf(source.as_ptr(), nr));
+                let line = memline::with_buf_line_cstr(source.as_live(), nr, |line| {
+                    xstrdup(line.as_ptr())
+                });
                 memline::reovim_ml_append_current(self.first + i - 1, line, 0, 0);
                 xfree(line.cast());
                 added += 1;

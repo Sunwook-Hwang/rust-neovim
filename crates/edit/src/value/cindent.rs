@@ -79,7 +79,7 @@ fn pos_vcol(mut pos: Position) -> i32 {
 /// Returns an owned copy of buffer line `lnum` (1-based) without trailing NUL.
 /// Returning an owned `Vec<u8>` isolates callers from memline's single-slot pointer invalidation.
 fn line_bytes(lnum: i32) -> Vec<u8> {
-    crate::storage::memline::native::with_buf_line(curbuf_live(), lnum, |bytes| bytes.to_vec())
+    crate::storage::memline::with_buf_line(curbuf_live(), lnum, |bytes| bytes.to_vec())
 }
 
 fn cursor_line_bytes() -> Vec<u8> {

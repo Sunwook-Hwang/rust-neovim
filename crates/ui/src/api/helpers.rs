@@ -964,8 +964,9 @@ pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Er
     }
     // SAFETY: `buf` is a live `buf_T` pointer and memline returns valid line data.
     unsafe {
-        let p = crate::storage::memline::reovim_ml_get_buf(buf.as_ptr(), lnum as i32);
-        let n = crate::storage::memline::reovim_ml_get_length(buf.as_ptr(), lnum as i32) as i64;
+        let buf = buf.as_live();
+        let p = crate::storage::memline::buf_line_ptr(buf, lnum as i32);
+        let n = i64::from(crate::storage::memline::buf_line_len(buf, lnum as i32));
         let Some((offset, size)) = normalize_col_range(n, start, end) else {
             set_error(err, 1, b"start_col must be less than or equal to end_col");
             return empty_string();

@@ -1,6 +1,6 @@
 //! Effective 'shiftwidth'/'softtabstop', indent queries and smart-indent gates.
 use super::indent::{indent_size_ts_bytes, retired};
-use crate::storage::memline::native::with_buf_line;
+use crate::storage::memline::with_buf_line;
 use crate::value::mbyte::Position;
 use core::ffi::CStr;
 use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, buf, win};

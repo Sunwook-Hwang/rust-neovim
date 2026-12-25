@@ -901,8 +901,10 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
         let mut current = *position;
         let mut looped = false;
         let whole = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_mode() == 3;
-        let line_count =
-            reovim_state::typed_refs::LiveBuffer::from_raw(buffer).map_or(0, |b| b.line_count());
+        let Some(live) = reovim_state::typed_refs::LiveBuffer::from_raw(buffer) else {
+            return false;
+        };
+        let line_count = live.line_count();
         let end = if crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buffer)
         {
             *start
@@ -927,7 +929,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                 break;
             }
             if current.line >= 1 && current.line <= line_count {
-                *text = crate::storage::memline::reovim_ml_get_impl(buffer, current.line, false);
+                *text = crate::storage::memline::buf_line_ptr(live, current.line);
                 if !whole {
                     *text = (*text).add(current.col as usize);
                 }
@@ -948,8 +950,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                         }
                     } else if reovim_fuzzy_match_str(*text, pattern) != i32::MIN {
                         *position = current;
-                        *length =
-                            crate::storage::memline::reovim_ml_get_length(buffer, current.line);
+                        *length = crate::storage::memline::buf_line_len(live, current.line);
                         return true;
                     }
                 }

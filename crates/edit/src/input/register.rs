@@ -323,14 +323,8 @@ pub(crate) mod host {
     pub(crate) fn cursor_line() -> RegisterLine {
         let window = crate::value::window::host::curwin_live().expect("live curwin");
         let line = window.read(win::CURSOR).line;
-        // SAFETY: the cursor line of the current buffer; its text is copied before anything runs.
-        let text = unsafe {
-            CStr::from_ptr(
-                crate::storage::memline::reovim_ml_get_buf(window.read(win::BUFFER).cast(), line)
-                    .cast(),
-            )
-        };
-        RegisterLine::new(text.to_bytes())
+        let buffer = window.buffer().expect("live w_buffer");
+        crate::storage::memline::with_buf_line(buffer, line, RegisterLine::new)
     }
     pub(crate) use crate::storage::change::delete_characters;
     pub(crate) use crate::storage::undo::reovim_undo_save_cursor as save_cursor;

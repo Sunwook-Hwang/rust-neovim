@@ -101,7 +101,7 @@ use super::plines::next;
 pub(crate) fn vcol2col(win: LiveWindow<'_>, n: i32, target: i32, add: Option<&mut i32>) -> i32 {
     // SAFETY: `win` is a live window; `ci` stays in its NUL-terminated line `n`.
     unsafe {
-        let line = crate::storage::memline::reovim_ml_get_buf(win.read(win::BUFFER).cast(), n);
+        let line = crate::storage::memline::buf_line_ptr(win.buffer().expect("live w_buffer"), n);
         let mut scratch = crate::input::empty_character_size_context(win);
         let context = &mut scratch;
         let typ = plines::init(context, n, line);

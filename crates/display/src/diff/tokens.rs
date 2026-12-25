@@ -7,9 +7,8 @@ use super::{
     retired::diff_update_host,
 };
 use crate::{
-    linematch::File, options::load, storage::memline::reovim_ml_get_buf,
-    text_unicode::reovim_text_charlen, unicode::char2bytes_slice, utf8::decode_with_length_slice,
-    value::mbyte::retired::reovim_input_unicode_property,
+    linematch::File, options::load, text_unicode::reovim_text_charlen, unicode::char2bytes_slice,
+    utf8::decode_with_length_slice, value::mbyte::retired::reovim_input_unicode_property,
 };
 use core::{
     ffi::{CStr, c_void},

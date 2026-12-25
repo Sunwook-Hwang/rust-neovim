@@ -1,5 +1,5 @@
 //! Window text dimensions share cursor, storage, decoration and mark-tree owners.
-use super::CharSize;
+use super::{CharSize, buf_line_len, buf_line_ptr, with_buf_line_cstr};
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
 use core::{cmp::Ordering, ffi::c_void, num::Wrapping, ptr};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf, win};
@@ -51,9 +51,7 @@ fn has_fold(
     }
 }
 fn line(win: LiveWindow<'_>, n: i32) -> *mut u8 {
-    let buf_ptr = win.read(win::BUFFER);
-    // SAFETY: `win` is a live window whose `w_buffer` is a live `buf_T`.
-    unsafe { crate::storage::memline::reovim_ml_get_buf(buf_ptr, n) }
+    buf_line_ptr(win.buffer().expect("live w_buffer"), n)
 }
 fn tab(b: LiveBuffer<'_>, col: i32) -> i32 {
     // SAFETY: `b` is a live buffer; `TABSTOP_VALUE` and `TABSTOPS` are valid fields.
@@ -867,35 +865,32 @@ fn vcol_cache_key(win: LiveWindow<'_>, lnum: i32, tabstop: bool) -> Option<VcolC
     };
     let win_handle = win.read(win::HANDLE);
     let list = win.read(win::LIST);
-    // SAFETY: `win`/`b` are live on the main thread; `width_options` are initialized.
-    unsafe {
-        if !b.read(buf::TABSTOPS).is_null() {
-            return None;
-        }
-        let wopts = width_options();
-        let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
-        let display_width = crate::unicode::DisplayWidthKey::from_options(
-            &wopts,
-            crate::value::mbyte::arabic_shaping(),
-            uhex,
-        );
-        Some(VcolCacheKey {
-            win: win_handle,
-            buf: b.number(),
-            changedtick: crate::storage::buffer::buf_changedtick_live(b),
-            flush_count: b.read(buf::FLUSH_COUNT),
-            memline_gen: crate::storage::memline::edit_generation(),
-            lnum,
-            line_len: crate::storage::memline::reovim_ml_get_length(b.as_ptr(), lnum),
-            tabstop,
-            ts: b.read(buf::TABSTOP_VALUE),
-            list,
-            wrap,
-            width1,
-            width2,
-            display_width,
-        })
+    if !b.read(buf::TABSTOPS).is_null() {
+        return None;
     }
+    let wopts = width_options();
+    let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
+    let display_width = crate::unicode::DisplayWidthKey::from_options(
+        &wopts,
+        crate::value::mbyte::arabic_shaping(),
+        uhex,
+    );
+    Some(VcolCacheKey {
+        win: win_handle,
+        buf: b.number(),
+        changedtick: crate::storage::buffer::buf_changedtick_live(b),
+        flush_count: b.read(buf::FLUSH_COUNT),
+        memline_gen: crate::storage::memline::edit_generation(),
+        lnum,
+        line_len: buf_line_len(b, lnum),
+        tabstop,
+        ts: b.read(buf::TABSTOP_VALUE),
+        list,
+        wrap,
+        width1,
+        width2,
+        display_width,
+    })
 }
 
 #[inline(never)]
@@ -1056,18 +1051,15 @@ pub fn vvcol(
     }
     let mut col = 0;
     vcol(win, pos, Some(&mut col), None, None);
-    let text = line(win, pos.line);
-    let buf_ptr = win.read(win::BUFFER);
-    // SAFETY: `win` is a live window, `text` is NUL-terminated for `pos.line`, and `pos` is valid.
-    let char_cells = unsafe {
-        if pos.col < crate::storage::memline::reovim_ml_get_length(buf_ptr, pos.line) {
-            let p = text.add(pos.col as usize);
-            let c = crate::utf8::reovim_utf_ptr2char(p);
-            (c != 9 && self::retired::vim_isprintc(c)).then(|| cells(p))
-        } else {
-            None
+    let buffer = win.buffer().expect("live w_buffer");
+    let char_cells = with_buf_line_cstr(buffer, pos.line, |line| {
+        let at = line.get(pos.col as usize..).filter(|at| at.len() > 1)?;
+        // SAFETY: `at` starts at a character of the line and ends with its NUL.
+        unsafe {
+            let c = crate::utf8::reovim_utf_ptr2char(at.as_ptr());
+            (c != 9 && self::retired::vim_isprintc(c)).then(|| cells(at.as_ptr()))
         }
-    };
+    });
     let (add, endadd) = compute_vvcol_offsets(pos.extra, char_cells);
     col = col.wrapping_add(add);
     if let Some(s) = start {
@@ -1142,7 +1134,7 @@ pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i3
     let ctx = &mut scratch;
     let (off, off2) = crate::cursor::viewport::col_offsets(win);
     let (width, width2) = compute_wrap_widths(win.read(win::VIEW_WIDTH), off, off2);
-    let buf_ptr = win.read(win::BUFFER);
+    let buffer = win.buffer().expect("live w_buffer");
     // SAFETY: `win` is a live window; `text` is NUL-terminated for buffer line `n`.
     let mut col = unsafe {
         if *text == 0 && ctx.virtual_row < 0 {
@@ -1152,7 +1144,7 @@ pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i3
             return 32000;
         }
         if fast_type {
-            let line_len = crate::storage::memline::reovim_ml_get_length(buf_ptr, n) as usize;
+            let line_len = buf_line_len(buffer, n) as usize;
             let max_col_opt = compute_wrap_col_threshold(width, width2, limit_lines);
             let max_scan = max_col_opt.map_or(line_len, |m| line_len.min(m));
             let skipped = crate::render::scan_printable_ascii_swar::<false>(text, max_scan);
@@ -1369,8 +1361,7 @@ pub fn plines_col(win: LiveWindow<'_>, n: i32, column: isize) -> i32 {
         let ctx = &mut scratch;
         let mut col = 0;
         let mut ci = if fast_type && column > 0 {
-            let line_len =
-                crate::storage::memline::reovim_ml_get_length(win.read(win::BUFFER), n) as usize;
+            let line_len = buf_line_len(win.buffer().expect("live w_buffer"), n) as usize;
             let max_scan = (column as usize).min(line_len);
             let skipped = crate::render::scan_printable_ascii_swar::<false>(text, max_scan);
             column -= skipped as isize;

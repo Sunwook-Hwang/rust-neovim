@@ -330,7 +330,7 @@ fn fast_search_pair_ascii(
             time,
             arabic: crate::value::mbyte::arabic_shaping(),
         };
-        let outcome = crate::storage::memline::native::with_buf_line(buf, lnum, |line_bytes| {
+        let outcome = crate::storage::memline::with_buf_line(buf, lnum, |line_bytes| {
             scan_line_ascii_pair(line_bytes, cfg, &mut state)
         });
         match outcome {

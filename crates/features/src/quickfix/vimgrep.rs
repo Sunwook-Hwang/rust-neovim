@@ -329,7 +329,7 @@ fn match_line_regex(
             ptr::null_mut(),
         ) > 0
         {
-            let text = memline::reovim_ml_get_buf(b.as_ptr(), m.start[0].line.wrapping_add(line));
+            let text = memline::buf_line_ptr(b, m.start[0].line.wrapping_add(line));
             let start = m.start[0];
             let end = m.end[0];
             if !record_match_entry(
@@ -357,7 +357,7 @@ fn match_line_regex(
             }
             let end_col = m.end[0].col;
             col = end_col.wrapping_add(i32::from(col == end_col));
-            if col > memline::reovim_ml_get_length(b.as_ptr(), line) {
+            if col > memline::buf_line_len(b, line) {
                 break;
             }
         }
@@ -433,8 +433,8 @@ fn matches(
                 );
             } else {
                 let mut col = 0i32;
-                let text = memline::reovim_ml_get_buf(b.as_ptr(), line);
-                let len = memline::reovim_ml_get_length(b.as_ptr(), line);
+                let text = memline::buf_line_ptr(b.as_ref(), line);
+                let len = memline::buf_line_len(b.as_ref(), line);
                 let mut score = 0;
                 let mut positions = [0u32; 1024];
                 while crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match(

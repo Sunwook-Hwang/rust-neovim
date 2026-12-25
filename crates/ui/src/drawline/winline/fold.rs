@@ -58,8 +58,8 @@ pub(super) fn reovim_winline_fold(
             line.extra_cell = 0;
             line.final_cell = 0;
             *line.extra_pointer.add(line.extra_count as usize) = 0;
-            let buffer = *w.field(reovim_state::typed_refs::win::BUFFER);
-            out.text = crate::storage::memline::reovim_ml_get_buf(buffer, line.line);
+            let buffer = w.as_live().buffer().expect("live w_buffer");
+            out.text = crate::storage::memline::buf_line_ptr(buffer, line.line);
             out.position = out.text.offset(offset as isize);
         }
         if draw_folded

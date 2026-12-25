@@ -3,7 +3,6 @@
 use crate::ffi::libc_ext::_close as close;
 #[cfg(not(windows))]
 use crate::ffi::libc_ext::close;
-use crate::storage::memline::reovim_ml_get_length;
 use crate::{
     allocation::{reovim_xfree, reovim_xmemdupz},
     autocmd::{
@@ -11,7 +10,7 @@ use crate::{
         groups::reovim_autocmd_group_exists,
     },
     filesystem::{operations::os_remove, reovim_os_open},
-    storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf},
+    storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, reovim_setfname},
 };
@@ -135,10 +134,9 @@ pub(super) fn move_lines(from: LiveBuffer<'_>, to: LiveBuffer<'_>) -> bool {
         let mut n = 1;
         let mut ok = true;
         while n <= from.read(buf::LINES) {
-            let copy = reovim_xmemdupz(
-                reovim_ml_get_buf(from_ptr, n).cast(),
-                reovim_ml_get_length(from_ptr, n) as usize,
-            );
+            let copy = with_buf_line(from, n, |line| {
+                reovim_xmemdupz(line.as_ptr().cast(), line.len())
+            });
             ok = reovim_ml_append_current(n - 1, copy.cast(), 0, 0) != 0;
             reovim_xfree(copy.cast());
             if !ok {

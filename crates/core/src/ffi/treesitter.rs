@@ -337,13 +337,11 @@ pub unsafe fn reovim_ts_input_chunk(
             position.column as usize,
             count,
             |number| {
-                let (text, length) = crate::storage::memline::ml_get_with_length(buffer, number);
-                let len = length.max(0) as usize;
-                if text.is_null() || len == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(text.cast_const(), len)
-                }
+                // The slice is copied to the output before the next line is read.
+                let line = crate::storage::memline::with_buf_line(live_buf, number, |line| {
+                    core::ptr::from_ref(line)
+                });
+                &*line
             },
             |number| line_has_eol(number, count, binary, fixed, eol, no_eol),
             core::slice::from_raw_parts_mut(output, capacity),

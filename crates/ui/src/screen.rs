@@ -1183,27 +1183,19 @@ fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
         let mut col = w.read(win::WCOL);
         if w.read(win::RIGHTLEFT) != 0 {
             let pos = w.read(win::CURSOR);
-            let buf_ptr = w.buffer().map_or(ptr::null_mut(), |b| b.as_ptr());
-            let line_ptr = crate::storage::memline::reovim_ml_get_buf(buf_ptr, pos.line);
-            let cursor_bytes = if line_ptr.is_null() {
-                &[]
-            } else {
-                let col_idx = usize::try_from(pos.col).unwrap_or(0);
-                core::ffi::CStr::from_ptr(line_ptr.cast())
-                    .to_bytes()
-                    .get(col_idx..)
-                    .unwrap_or(&[])
-            };
-            let width = if !cursor_bytes.is_empty()
-                && crate::statusline::slice_cluster_cells(cursor_bytes) == 2
-                && crate::unicode::reovim_isprint(
-                    crate::utf8::reovim_utf_ptr2char(cursor_bytes.as_ptr()),
-                    crate::value::expression::text::chartab(),
-                ) {
-                2
-            } else {
-                1
-            };
+            let col_idx = usize::try_from(pos.col).unwrap_or(0);
+            let buffer = w.buffer().expect("live w_buffer");
+            let wide = crate::storage::memline::with_buf_line_cstr(buffer, pos.line, |line| {
+                let at_cursor = line.get(col_idx..).unwrap_or(b"\0");
+                at_cursor.len() > 1
+                    && crate::statusline::slice_cluster_cells(&at_cursor[..at_cursor.len() - 1])
+                        == 2
+                    && crate::unicode::reovim_isprint(
+                        crate::utf8::reovim_utf_ptr2char(at_cursor.as_ptr()),
+                        crate::value::expression::text::chartab(),
+                    )
+            });
+            let width = if wide { 2 } else { 1 };
             col = compute_rtl_cursor_col(w.view_width(), w.read(win::WCOL), width);
         }
         let grid = crate::grid::controller::abi::reovim_grid_grid_adjust(
@@ -1883,12 +1875,11 @@ pub fn reovim_show_cursor_info_later(force: bool) {
         return;
     };
     let position = curwin.read(win::CURSOR);
-    let buf_ptr = curwin.buffer().map_or(ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: `Screen.state()` and memline buffer for `curwin` are live on the main thread.
-    let empty = unsafe {
-        (*h.state() & 0x10) == 0
-            && *crate::storage::memline::reovim_ml_get_buf(buf_ptr, position.line) == 0
-    };
+    let buffer = curwin.buffer().expect("live w_buffer");
+    // SAFETY: `Screen.state()` is live on the main thread.
+    let inserting = unsafe { *h.state() & 0x10 != 0 };
+    let empty = !inserting
+        && crate::storage::memline::with_buf_line(buffer, position.line, <[u8]>::is_empty);
     crate::cursor::viewport::validate_vcol(curwin);
     let Some(mut curwin) = host::curwin_live_mut() else {
         return;

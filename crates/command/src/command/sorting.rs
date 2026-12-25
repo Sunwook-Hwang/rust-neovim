@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     regex::Match,
-    storage::memline::native::with_buf_line,
+    storage::memline::with_buf_line,
     text::{
         reovim_text_skiptobin, reovim_text_skiptodigit, reovim_text_skiptohex,
         reovim_text_skipwhite, reovim_text_str2nr,

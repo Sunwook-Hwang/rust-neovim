@@ -56,25 +56,14 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
             };
             return 1;
         }
-        let start = crate::storage::memline::reovim_ml_find_offset(
-            super::ranges::cur_buffer(),
-            first,
-            ptr::null_mut(),
-            true,
-        ) as isize;
-        let end = crate::storage::memline::reovim_ml_find_offset(
-            super::ranges::cur_buffer(),
-            last + 1,
-            ptr::null_mut(),
-            true,
-        ) as isize;
+        let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
+        let start =
+            crate::storage::memline::find_line_or_offset(buffer, first, None, true) as isize;
+        let end =
+            crate::storage::memline::find_line_or_offset(buffer, last + 1, None, true) as isize;
         let extent = end - start;
-        let target = crate::storage::memline::reovim_ml_find_offset(
-            super::ranges::cur_buffer(),
-            dest + 1,
-            ptr::null_mut(),
-            true,
-        ) as isize;
+        let target =
+            crate::storage::memline::find_line_or_offset(buffer, dest + 1, None, true) as isize;
         let count = last - first + 1;
         if crate::storage::undo::reovim_undo_save_current(dest, dest + 1) == 0 {
             return 0;

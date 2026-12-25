@@ -263,7 +263,7 @@ fn snapshot_buffer_text(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> Ve
 
     let mut out = Vec::with_capacity((count as usize).saturating_mul(48).min(8 * 1024 * 1024));
     for lnum in 1..=count {
-        crate::storage::memline::native::with_buf_line(live_buf, lnum, |src| {
+        crate::storage::memline::with_buf_line(live_buf, lnum, |src| {
             if !src.is_empty() {
                 let start = out.len();
                 out.extend_from_slice(src);

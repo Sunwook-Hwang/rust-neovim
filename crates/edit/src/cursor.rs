@@ -8,6 +8,9 @@ pub mod upcall_exports;
 pub mod viewport;
 pub(crate) use crate::fold::has_folding;
 use crate::input::edit::text::CharacterSizeContext;
+pub(crate) use crate::storage::memline::{
+    buf_line_len, buf_line_ptr, with_buf_line, with_buf_line_cstr,
+};
 use crate::value::mbyte::Position;
 use crate::value::operators::XmallocLineBuf;
 use core::{ffi::c_void, ptr};
@@ -489,40 +492,8 @@ fn win_buffer(w: LiveWindow<'_>) -> LiveBuffer<'_> {
     w.buffer().expect("live w_buffer")
 }
 #[inline]
-pub fn buf_line_len(b: LiveBuffer<'_>, line: i32) -> i32 {
-    with_buf_line(b, line, |bytes| bytes.len() as i32)
-}
-#[inline]
 pub(crate) fn buf_line_count(b: LiveBuffer<'_>) -> i32 {
     b.line_count()
-}
-
-#[inline]
-fn with_buf_line_cstr_raw<R>(
-    b: LiveBuffer<'_>,
-    line: i32,
-    f: impl FnOnce(&[u8], *mut u8) -> R,
-) -> R {
-    // SAFETY: `b` is a live buffer; the line slice does not outlive `f`.
-    let (ptr, len) = unsafe { crate::storage::memline::ml_get_with_length(b.as_ptr(), line) };
-    if ptr.is_null() {
-        let mut empty = [0u8; 1];
-        let empty_ptr = empty.as_mut_ptr();
-        return f(&empty, empty_ptr);
-    }
-    // SAFETY: `ml_get_with_length` returns a NUL-terminated line of `len` bytes (`len + 1` readable).
-    let bytes_with_nul = unsafe { core::slice::from_raw_parts(ptr, len.max(0) as usize + 1) };
-    f(bytes_with_nul, ptr)
-}
-
-#[inline]
-pub(crate) fn with_buf_line<R>(b: LiveBuffer<'_>, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    with_buf_line_cstr_raw(b, line, |cstr, _| f(&cstr[..cstr.len().saturating_sub(1)]))
-}
-
-#[inline]
-pub(crate) fn with_buf_line_cstr<R>(b: LiveBuffer<'_>, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    with_buf_line_cstr_raw(b, line, |cstr, _| f(cstr))
 }
 
 /// Lets `f` change line `line` of the current buffer in place, with the NUL that ends it.
@@ -541,23 +512,16 @@ fn buf_line_byte_at(b: LiveBuffer<'_>, line: i32, col: i32) -> Option<u8> {
     with_buf_line(b, line, |bytes| bytes.get(col_idx).copied())
 }
 
-#[inline]
-fn buf_line_ptr(b: LiveBuffer<'_>, line: i32) -> *mut u8 {
-    // SAFETY: `b` is a live buffer.
-    unsafe { crate::storage::memline::reovim_ml_get_buf(b.as_ptr(), line) }
-}
-
 /// Safe grapheme-cluster cursor over a borrowed NUL-terminated memline buffer.
 pub(crate) struct LineWalker<'a> {
     bytes_with_nul: &'a [u8],
-    base: *mut u8,
     ci: crate::render::StrCharInfo,
 }
 
 impl LineWalker<'_> {
     #[inline]
     fn as_mut_ptr(&self) -> *mut u8 {
-        self.base
+        self.bytes_with_nul.as_ptr().cast_mut()
     }
 
     #[inline]
@@ -574,12 +538,15 @@ impl LineWalker<'_> {
     /// Prepares `ctx` for the characters of this line. The result goes into `char_size`.
     #[inline]
     pub(crate) fn init_size(&self, ctx: &mut CharacterSizeContext<'_>, line: i32) -> bool {
-        plines::init(ctx, line, self.base)
+        plines::init(ctx, line, self.as_mut_ptr())
     }
 
     #[inline]
     fn decode(&self, at: usize) -> crate::render::StrCharInfo {
-        decode_cstr_char_info(&self.bytes_with_nul[at..], self.base.wrapping_add(at))
+        decode_cstr_char_info(
+            &self.bytes_with_nul[at..],
+            self.as_mut_ptr().wrapping_add(at),
+        )
     }
 
     /// The character at byte `at` and the offset of the character after it.
@@ -587,7 +554,7 @@ impl LineWalker<'_> {
     pub(crate) fn char_at(&self, at: usize) -> (i32, usize) {
         let ci = self.decode(at);
         let next = plines::next(ci);
-        (ci.chr.value, next.ptr as usize - self.base as usize)
+        (ci.chr.value, next.ptr as usize - self.as_mut_ptr() as usize)
     }
 
     /// Cells the character at byte `at` takes when it starts at column `col`.
@@ -605,7 +572,7 @@ impl LineWalker<'_> {
     #[inline]
     pub(crate) fn offset(&self) -> usize {
         (self.ci.ptr as usize)
-            .saturating_sub(self.base as usize)
+            .saturating_sub(self.as_mut_ptr() as usize)
             .min(self.bytes_with_nul.len().saturating_sub(1))
     }
 
@@ -652,13 +619,9 @@ pub(crate) fn with_line_walker<R>(
     line: i32,
     f: impl FnOnce(LineWalker<'_>) -> R,
 ) -> R {
-    with_buf_line_cstr_raw(b, line, |bytes_with_nul, base| {
-        let ci = decode_cstr_char_info(bytes_with_nul, base);
-        f(LineWalker {
-            bytes_with_nul,
-            base,
-            ci,
-        })
+    with_buf_line_cstr(b, line, |bytes_with_nul| {
+        let ci = decode_cstr_char_info(bytes_with_nul, bytes_with_nul.as_ptr().cast_mut());
+        f(LineWalker { bytes_with_nul, ci })
     })
 }
 

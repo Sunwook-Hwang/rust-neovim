@@ -126,7 +126,7 @@ pub(crate) fn reovim_system_save_string(
         }
         let mut out = Vec::new();
         for line in 1..=total_lines {
-            crate::storage::memline::native::with_buf_line(live_buf, line, |bytes| {
+            crate::storage::memline::with_buf_line(live_buf, line, |bytes| {
                 append_serialized_line(&mut out, bytes, true, false);
             });
         }

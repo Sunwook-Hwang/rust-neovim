@@ -239,8 +239,8 @@ pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
             return;
         }
         let old_count = (*lines(b)).count();
-        let old_end = crate::storage::memline::reovim_ml_get_length(b, old_count);
         let buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live();
+        let old_end = crate::storage::memline::buf_line_len(buffer, old_count);
         let old_bytes = retired::get_region_bytecount(buffer, 1, old_count, 0, old_end);
         let mut winid = 0;
         if (*s).kind == 1 {
@@ -272,7 +272,7 @@ pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
             return;
         }
         let new_count = (*lines(b)).count();
-        let new_end = crate::storage::memline::reovim_ml_get_length(b, new_count);
+        let new_end = crate::storage::memline::buf_line_len(buffer, new_count);
         let delta = new_count - old_count;
         if old.is_none() {
             let new_bytes = retired::get_region_bytecount(buffer, 1, new_count, 0, new_end);
