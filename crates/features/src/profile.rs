@@ -1,5 +1,4 @@
 //! Profiling arithmetic preserves Native wraparound and signed-duration conventions.
-type Clock = unsafe extern "C" fn() -> u64;
 type SafeClock = extern "C" fn() -> u64;
 pub extern "C" fn reovim_profile_start(clock: SafeClock) -> u64 {
     clock()
@@ -327,25 +326,31 @@ pub unsafe extern "C" fn reovim_profile_function_line_end(cookie: *mut c_void) {
     }
 }
 /// # Safety
-/// The borrowed editor wait counter and clock remain valid for the call.
-pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: Clock) {
+/// The borrowed editor wait counter remains valid for the call.
+pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: SafeClock) {
     if wait.is_null() {
         return;
     }
-    // SAFETY: Caller passes a writable `wait` pointer and valid clock callback.
+    let now = clock();
+    // SAFETY: Caller passes a writable `wait` pointer.
     unsafe {
-        *wait = clock();
+        *wait = now;
     }
 }
 /// # Safety
 /// Wait counters represent the paired input-start call on the editor thread.
-pub unsafe extern "C" fn reovim_profile_input_end(input: *mut u64, total: *mut u64, clock: Clock) {
+pub unsafe extern "C" fn reovim_profile_input_end(
+    input: *mut u64,
+    total: *mut u64,
+    clock: SafeClock,
+) {
     if input.is_null() || total.is_null() {
         return;
     }
-    // SAFETY: Caller passes writable `input`/`total` pointers and valid clock callback.
+    let now = clock();
+    // SAFETY: Caller passes writable `input`/`total` pointers.
     unsafe {
-        *input = clock().wrapping_sub(*input);
+        *input = now.wrapping_sub(*input);
         *total = (*total).wrapping_add(*input);
     }
 }

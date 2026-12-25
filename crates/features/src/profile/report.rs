@@ -210,106 +210,106 @@ fn write_c_stream(file: *mut c_void, bytes: &[u8]) {
     }
 }
 
-/// # Safety
-/// Hash table and function arrays are the Native profiling objects for this thread.
-pub unsafe extern "C" fn reovim_profile_report_functions(file: *mut c_void) {
-    // SAFETY: `file` is a valid `FILE*` and the function hash table is live on the main thread.
+struct FuncSummary {
+    name: Vec<u8>,
+    time_count: i32,
+    time_total: u64,
+    time_self: u64,
+}
+
+fn append_sorted_summaries(summaries: &mut [FuncSummary], out: &mut Vec<u8>) {
+    if summaries.is_empty() {
+        return;
+    }
+    summaries.sort_by(|a, b| reovim_profile_cmp(a.time_total, b.time_total).cmp(&0));
+    let total_rows: Vec<(i32, u64, u64, &[u8])> = summaries
+        .iter()
+        .take(20)
+        .map(|f| (f.time_count, f.time_total, f.time_self, f.name.as_slice()))
+        .collect();
+    format_sorted_table("TOTAL", &total_rows, false, out);
+
+    summaries.sort_by(|a, b| reovim_profile_cmp(a.time_self, b.time_self).cmp(&0));
+    let self_rows: Vec<(i32, u64, u64, &[u8])> = summaries
+        .iter()
+        .take(20)
+        .map(|f| (f.time_count, f.time_total, f.time_self, f.name.as_slice()))
+        .collect();
+    format_sorted_table("SELF", &self_rows, true, out);
+}
+
+fn append_profile_report_functions(out: &mut Vec<u8>) {
+    let mut summaries: Vec<FuncSummary> = Vec::new();
+    // SAFETY: The function hash table and its `Function` entries are live on the main thread.
     unsafe {
         let table = func_tbl_get();
-        let mut todo = (*table).used as i32;
-        if todo == 0 {
+        if table.is_null() || (*table).used == 0 || (*table).array.is_null() {
             return;
         }
-        let mut sorted: Vec<*mut Function> = Vec::with_capacity(todo as usize);
-        let mut out = Vec::with_capacity(4096);
-        let mut item = (*table).array;
-        while todo > 0 {
-            let key = (*item).key;
-            if !key.is_null() && key != &raw const hash_removed {
-                todo -= 1;
-                let fp = key
-                    .sub(offset_of!(Function, name))
-                    .cast_mut()
-                    .cast::<Function>();
-                if (*fp).profile_initialized != 0 {
-                    sorted.push(fp);
-                    let raw_name =
-                        CStr::from_ptr(core::ptr::addr_of!((*fp).name).cast()).to_bytes();
-                    let mut owned_script = false;
-                    let script_ptr = if (*fp).script.id != 0 {
-                        get_scriptname((*fp).script, &mut owned_script)
-                    } else {
-                        core::ptr::null_mut()
-                    };
-                    let defined = (!script_ptr.is_null()).then(|| {
-                        (
-                            CStr::from_ptr(script_ptr.cast()).to_bytes(),
-                            (*fp).script.line,
-                        )
-                    });
-                    let n_lines = (*fp).lines.len.max(0) as usize;
-                    let mut line_rows = Vec::with_capacity(n_lines);
-                    if n_lines > 0 && !(*fp).lines.data.is_null() {
-                        let ptrs = core::slice::from_raw_parts(
-                            (*fp).lines.data.cast::<*mut u8>(),
-                            n_lines,
-                        );
-                        let counts = core::slice::from_raw_parts((*fp).line_count, n_lines);
-                        let totals = core::slice::from_raw_parts((*fp).line_total, n_lines);
-                        let selves = core::slice::from_raw_parts((*fp).line_self, n_lines);
-                        for i in 0..n_lines {
-                            if !ptrs[i].is_null() {
-                                let text = CStr::from_ptr(ptrs[i].cast()).to_bytes();
-                                line_rows.push((counts[i], totals[i], selves[i], text));
-                            }
-                        }
-                    }
-                    format_function_section(
-                        raw_name,
-                        defined,
-                        (*fp).time_count,
-                        (*fp).time_total,
-                        (*fp).time_self,
-                        &line_rows,
-                        &mut out,
-                    );
-                    if owned_script {
-                        xfree(script_ptr.cast());
+        summaries.reserve((*table).used);
+        let removed = &raw const hash_removed;
+        let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
+        for slot in slots {
+            if !slot.is_live(removed) {
+                continue;
+            }
+            let fp = &*slot.key.sub(offset_of!(Function, name)).cast::<Function>();
+            if fp.profile_initialized == 0 {
+                continue;
+            }
+            let raw_name = CStr::from_ptr(slot.key.cast()).to_bytes();
+            summaries.push(FuncSummary {
+                name: raw_name.to_vec(),
+                time_count: fp.time_count,
+                time_total: fp.time_total,
+                time_self: fp.time_self,
+            });
+            let mut owned_script = false;
+            let script_ptr = if fp.script.id != 0 {
+                get_scriptname(fp.script, &mut owned_script)
+            } else {
+                core::ptr::null_mut()
+            };
+            let defined = (!script_ptr.is_null())
+                .then(|| (CStr::from_ptr(script_ptr.cast()).to_bytes(), fp.script.line));
+            let n_lines = fp.lines.len.max(0) as usize;
+            let mut line_rows = Vec::with_capacity(n_lines);
+            if n_lines > 0
+                && !fp.lines.data.is_null()
+                && !fp.line_count.is_null()
+                && !fp.line_total.is_null()
+                && !fp.line_self.is_null()
+            {
+                let ptrs = core::slice::from_raw_parts(fp.lines.data.cast::<*mut u8>(), n_lines);
+                let counts = core::slice::from_raw_parts(fp.line_count, n_lines);
+                let totals = core::slice::from_raw_parts(fp.line_total, n_lines);
+                let selves = core::slice::from_raw_parts(fp.line_self, n_lines);
+                for i in 0..n_lines {
+                    if !ptrs[i].is_null() {
+                        let text = CStr::from_ptr(ptrs[i].cast()).to_bytes();
+                        line_rows.push((counts[i], totals[i], selves[i], text));
                     }
                 }
             }
-            item = item.add(1);
+            format_function_section(
+                raw_name,
+                defined,
+                fp.time_count,
+                fp.time_total,
+                fp.time_self,
+                &line_rows,
+                out,
+            );
+            if owned_script {
+                xfree(script_ptr.cast());
+            }
         }
-        if !sorted.is_empty() {
-            sorted.sort_by(|&a, &b| reovim_profile_cmp((*a).time_total, (*b).time_total).cmp(&0));
-            let total_rows: Vec<(i32, u64, u64, &[u8])> = sorted
-                .iter()
-                .take(20)
-                .map(|&fp| {
-                    let raw = CStr::from_ptr(core::ptr::addr_of!((*fp).name).cast()).to_bytes();
-                    ((*fp).time_count, (*fp).time_total, (*fp).time_self, raw)
-                })
-                .collect();
-            format_sorted_table("TOTAL", &total_rows, false, &mut out);
-
-            sorted.sort_by(|&a, &b| reovim_profile_cmp((*a).time_self, (*b).time_self).cmp(&0));
-            let self_rows: Vec<(i32, u64, u64, &[u8])> = sorted
-                .iter()
-                .take(20)
-                .map(|&fp| {
-                    let raw = CStr::from_ptr(core::ptr::addr_of!((*fp).name).cast()).to_bytes();
-                    ((*fp).time_count, (*fp).time_total, (*fp).time_self, raw)
-                })
-                .collect();
-            format_sorted_table("SELF", &self_rows, true, &mut out);
-        }
-        write_c_stream(file, &out);
     }
+    append_sorted_summaries(&mut summaries, out);
 }
-/// # Safety
-/// Script line arrays remain valid on the editor thread while reporting.
-pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
-    // SAFETY: `file` is a valid `FILE*` and `script_items` is live on the editor thread.
+
+fn append_profile_report_scripts(out: &mut Vec<u8>) {
+    // SAFETY: `script_items` and its `Script` entries are live on the editor thread.
     unsafe {
         let items = &*script_items.get();
         if items.len <= 0 || items.data.is_null() {
@@ -318,14 +318,16 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
         let scripts =
             core::slice::from_raw_parts(items.data.cast::<*mut Script>(), items.len as usize);
         let mut io_buf = vec![0u8; IOSIZE as usize];
-        let mut out = Vec::with_capacity(4096);
         for &si_ptr in scripts {
+            if si_ptr.is_null() {
+                continue;
+            }
             let si = &*si_ptr;
-            if !si.profiling {
+            if !si.profiling || si.name.is_null() {
                 continue;
             }
             let name_bytes = CStr::from_ptr(si.name.cast()).to_bytes();
-            format_script_header(name_bytes, si.count, si.total, si.own, &mut out);
+            format_script_header(name_bytes, si.count, si.total, si.own, out);
             let source = os_fopen(si.name, c"r".as_ptr().cast());
             if source.is_null() {
                 out.extend_from_slice(b"Cannot open file!\n");
@@ -347,7 +349,7 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
                     let (cnt, tot, own) = lines
                         .get(i)
                         .map_or((0, 0, 0), |l| (l.count, l.total, l.own));
-                    append_profile_report_prefix(cnt, tot, own, true, &mut out);
+                    append_profile_report_prefix(cnt, tot, own, true, out);
                     let line_bytes =
                         CStr::from_bytes_until_nul(&io_buf).map_or(&io_buf[..], |c| c.to_bytes());
                     out.extend_from_slice(line_bytes);
@@ -357,23 +359,25 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
             }
             out.push(b'\n');
         }
-        write_c_stream(file, &out);
     }
 }
+
 /// Dumps collected script and function profiling reports to the configured output file.
 pub extern "C" fn reovim_profile_dump() {
     let fname = profile_fname();
     if fname.is_null() {
         return;
     }
+    let mut out = Vec::with_capacity(4096);
     // SAFETY: `fname` is editor-thread owned and `os_fopen`/`fclose` pair cleanly.
     unsafe {
         let file = os_fopen(fname, c"w".as_ptr().cast());
         if file.is_null() {
             reovim_profile_not_open(fname);
         } else {
-            reovim_profile_report_scripts(file);
-            reovim_profile_report_functions(file);
+            append_profile_report_scripts(&mut out);
+            append_profile_report_functions(&mut out);
+            write_c_stream(file, &out);
             fclose(file);
         }
     }
@@ -381,6 +385,9 @@ pub extern "C" fn reovim_profile_dump() {
 /// # Safety
 /// Command and pause timer follow Native Ex and profiling-state layouts.
 pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: *mut u64) {
+    if command.is_null() || pause.is_null() {
+        return;
+    }
     // SAFETY: `command` is a valid `ExCommand` and `pause` is writable on the editor thread.
     unsafe {
         let arg = (*command).arg;
@@ -430,9 +437,9 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
 #[cfg(test)]
 mod profile_report_safe_tests {
     use super::{
-        ProfileCommand, append_func_display_name, format_function_section,
-        format_profile_report_prefix, format_script_header, format_sorted_table,
-        truncate_utf8_io_line,
+        FuncSummary, ProfileCommand, append_func_display_name, append_sorted_summaries,
+        format_function_section, format_profile_report_prefix, format_script_header,
+        format_sorted_table, truncate_utf8_io_line,
     };
 
     #[test]
@@ -520,5 +527,38 @@ mod profile_report_safe_tests {
         let script = String::from_utf8(script_out).unwrap();
         assert!(script.contains("SCRIPT  /tmp/s.vim\nSourced 2 times\n"));
         assert!(script.contains("Total time:   1.000000\n Self time:   0.250000\n"));
+    }
+
+    #[test]
+    fn append_sorted_summaries_orders_total_and_self_descending() {
+        let mut summaries = vec![
+            FuncSummary {
+                name: b"LowTotalHighSelf".to_vec(),
+                time_count: 1,
+                time_total: 1_000_000_000,
+                time_self: 900_000_000,
+            },
+            FuncSummary {
+                name: b"HighTotalLowSelf".to_vec(),
+                time_count: 2,
+                time_total: 3_000_000_000,
+                time_self: 100_000_000,
+            },
+        ];
+        let mut out = Vec::new();
+        append_sorted_summaries(&mut summaries, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        let total_pos = text.find("FUNCTIONS SORTED ON TOTAL TIME").unwrap();
+        let self_pos = text.find("FUNCTIONS SORTED ON SELF TIME").unwrap();
+        let total_section = &text[total_pos..self_pos];
+        let self_section = &text[self_pos..];
+        assert!(
+            total_section.find("HighTotalLowSelf()").unwrap()
+                < total_section.find("LowTotalHighSelf()").unwrap()
+        );
+        assert!(
+            self_section.find("LowTotalHighSelf()").unwrap()
+                < self_section.find("HighTotalLowSelf()").unwrap()
+        );
     }
 }
