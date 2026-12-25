@@ -248,18 +248,19 @@ pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {
     }
 }
 
-pub(super) unsafe fn reovim_ui_client_enqueue_connect(
-    callback: unsafe extern "C" fn(*mut *mut c_void),
-    address: *mut u8,
-) {
-    let mut argv = [ptr::null_mut(); 10];
-    argv[0] = address.cast();
-    let event = Event {
-        handler: Some(callback),
-        argv,
-    };
-    // SAFETY: `main_loop` is initialized on the main thread and `LOOP_FAST_EVENTS` holds its fast-event `Queue*`.
+pub(super) unsafe fn reovim_ui_client_enqueue_connect(address: &[u8]) {
+    // SAFETY: `address` is a readable byte slice; `reovim_xmemdupz` allocates a fresh
+    // NUL-terminated copy transferred to `reovim_channel_connect_callback`, and `main_loop`
+    // is initialized on the main thread with its fast-event `Queue*` at `LOOP_FAST_EVENTS`.
     unsafe {
+        let owned: *mut u8 =
+            crate::allocation::reovim_xmemdupz(address.as_ptr().cast(), address.len()).cast();
+        let mut argv = [ptr::null_mut(); 10];
+        argv[0] = owned.cast();
+        let event = Event {
+            handler: Some(super::reovim_channel_connect_callback),
+            argv,
+        };
         let fast_events = main_loop
             .get()
             .byte_add(LOOP_FAST_EVENTS)
