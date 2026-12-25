@@ -637,10 +637,14 @@ fn save_line(line: i32) -> *mut u8 {
     }
 }
 
-/// Opens a line below (`dir` is 1) or above the cursor line and moves the cursor there
-/// (`open_line()`). `flags` are the `OPENLINE_` ones, `second` is the indent of a second line of a
-/// paragraph; `did_comment` tells whether a comment leader was put in. False when it did not work.
-pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut bool>) -> bool {
+/// # Safety
+/// Native cursor, options, replace stack and buffer hosts remain live across ordered edit callbacks.
+pub unsafe extern "C-unwind" fn reovim_change_open_line(
+    dir: i32,
+    flags: i32,
+    second: i32,
+    did_comment: *mut bool,
+) -> bool {
     // SAFETY: Main-thread cursor, buffer, options, and replace stack remain live across open-line callbacks.
     unsafe {
         let curbuf = super::curbuf();
@@ -706,6 +710,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             && (curbuf.read(buf::CINDENT) != 0 || *curbuf.read(buf::INDENTEXPR) != 0)
             && retired::open_cinkeys(dir, retired::linewhite((*cursor()).line))
             && flags & 64 == 0;
+        let did_comment_ref = (!did_comment.is_null()).then(|| &mut *did_comment);
         comment(
             &mut w,
             curbuf,
@@ -714,7 +719,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             second,
             do_si,
             do_cindent,
-            did_comment,
+            did_comment_ref,
         );
         let mut less_cols = 0;
         let mut less_off = 0;
@@ -825,7 +830,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                     );
                 }
                 memline::reovim_ml_replace_current((*cursor()).line, w.extra, true);
-                views::changed_bytes((*cursor()).line, 0);
+                views::reovim_change_bytes((*cursor()).line, 0);
                 (*cursor()).line -= 1;
                 appended = false;
             }
@@ -927,7 +932,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                             );
                         }
                     } else {
-                        views::changed_bytes((*cursor()).line, (*cursor()).col);
+                        views::reovim_change_bytes((*cursor()).line, (*cursor()).col);
                     }
                 }
                 (*cursor()).line = old.line + 1;
@@ -985,11 +990,15 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             }
             if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
                 let cur_line = (*cursor()).line;
-                let text = memline::ml_get_line_bytes(&mut super::curbuf_mut(), cur_line).to_vec();
+                let raw_text = memline::reovim_ml_get(cur_line);
+                let raw_len = memline::reovim_ml_get_length(current(), cur_line) as usize;
+                let mut text = Vec::with_capacity(raw_len + 1);
+                text.extend_from_slice(core::slice::from_raw_parts(raw_text, raw_len));
+                text.push(0);
                 memline::reovim_ml_replace_current(cur_line, w.next, false);
                 (*cursor()).col = 0;
                 (*cursor()).extra = 0;
-                insert_bytes(&text);
+                reovim_change_insert_string_bytes(text.as_mut_ptr());
                 w.next = ptr::null_mut();
             }
             true

@@ -416,7 +416,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                         }
                     }
                     (*cursor()).line = first;
-                    crate::storage::change::delete_lines(count, true);
+                    crate::storage::change::reovim_change_delete_lines(count, true);
                     let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         super::ranges::cur_buffer(),
                     );

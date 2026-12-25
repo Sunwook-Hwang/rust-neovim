@@ -49,7 +49,7 @@ let mut character=character;let allow=allow_modifiers!=0||reovim_base::editor_gl
   character= *name.add((length-1)as usize)as i32;
   if length>2{
    if !super::arrow::reovim_stop_arrow(){return;}*name.add((length-1)as usize)=0;
-   crate::storage::change::insert_text(core::slice::from_raw_parts(name,(length-1)as usize));
+   crate::storage::change::reovim_change_insert_string(name,(length-1)as usize);
    buffer::reovim_AppendToRedobuffLit(name,-1);literal=false;
   }
  }
@@ -125,7 +125,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
    let mut index=cursor().col;loop{index-=1;if index<0||!white(*line.add(index as usize)as i32){break;}}index+=1;index-=middle;
    if index>=0&&end>0&&leader[(end-1)as usize]as i32== reovim_base::editor_globals::end_comment_pending(){
     super::lifecycle::reovim_backspace_until_column(index);
-    crate::storage::change::insert_bytes(&leader[..(end-1)as usize]);
+    crate::storage::change::reovim_change_insert_bytes(leader.as_mut_ptr(),(end-1)as usize);
    }
   }
  }
@@ -141,14 +141,14 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
    character=buffer::reovim_vgetc();text[length]=character as u8;length+=1;
   }
   digraph::reovim_do_digraph(-1);digraph::reovim_do_digraph(text[length-1]as i32);text[length]=0;
-  crate::storage::change::insert_text(&text[..length]);
+  crate::storage::change::reovim_change_insert_string(text.as_mut_ptr(),length);
   let start=if flags&4!=0{super::reovim_redo_literal(text[0]as i32);1}else{0};
   if text[start]!=0{buffer::reovim_AppendToRedobuffLit(text.as_ptr().add(start),-1);}
  }else{
   let length=crate::text_unicode::reovim_text_charlen(character);
   if length>1{let mut text=[0u8;7];crate::unicode::reovim_utf_char2bytes(character,text.as_mut_ptr());text[length as usize]=0;
-   crate::storage::change::insert_char_bytes(&text[..length as usize]);buffer::reovim_AppendCharToRedobuff(character);
-  }else{crate::storage::change::insert_char(character);if flags&4!=0{super::reovim_redo_literal(character);}else{buffer::reovim_AppendCharToRedobuff(character);}}
+   crate::storage::change::reovim_change_insert_character_bytes(text.as_mut_ptr(),length as usize);buffer::reovim_AppendCharToRedobuff(character);
+  }else{crate::storage::change::reovim_change_insert_character(character);if flags&4!=0{super::reovim_redo_literal(character);}else{buffer::reovim_AppendCharToRedobuff(character);}}
  }
 });
 
@@ -190,7 +190,7 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
  if (*prompt_start()).line==cursor().line&&missing{
   if *text==0{
    crate::storage::memline::reovim_ml_replace_current((*prompt_start()).line,prompt,true);
-   crate::storage::change::inserted_bytes((*prompt_start()).line,0,0,prompt_length);
+   crate::storage::change::reovim_change_inserted((*prompt_start()).line,0,0,prompt_length);
   }else{
    let line= buf_ref.read(buf::LINES);
    crate::storage::memline::reovim_ml_append_current(line,prompt,0,0);

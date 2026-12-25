@@ -301,7 +301,7 @@ pub(super) fn after_change(change: LineChange, at_once: bool) {
                     crate::storage::change::reovim_change_deleted(buffer, line, count);
                 }
             }
-            LineChange::Text(line) => crate::storage::change::views::changed_bytes(line, 0),
+            LineChange::Text(line) => crate::storage::change::views::reovim_change_bytes(line, 0),
             LineChange::Replaced(first, end, more) => {
                 let added = i64::from(end - first);
                 crate::storage::change::views::changed_lines(

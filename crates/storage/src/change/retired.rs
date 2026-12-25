@@ -62,6 +62,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l6s_redraw_later as redraw_later,
     reovim_upcall_l6s_set_must_redraw as set_must_redraw, reovim_upcall_l6s_showmode as showmode,
     reovim_upcall_l6u_active as active, reovim_upcall_l6u_has as ui_has,
+    reovim_upcall_opt_lc_reovim_get_ve_flags as get_ve_flags,
 };
 pub(super) use reovim_base::grapheme::utf_iscomposing_first;
 pub(super) use reovim_base::upcalls::os_time_secs as undo_os_time;
@@ -72,6 +73,16 @@ const KEY_OPEN_BACK: i32 = 0x102;
 pub(super) const FO_NO_OPEN_COMS: i32 = b'/' as i32;
 const K_MT_META_INLINE: usize = 0;
 const K_MT_META_LINES: usize = 1;
+
+/// `extern "C"` bridge for `grapheme::reovim_utfc_ptr2len*` callbacks.
+pub(super) unsafe extern "C" fn utf_composinglike(
+    p1: *const u8,
+    p2: *const u8,
+    state: *mut i32,
+) -> bool {
+    // SAFETY: Caller passes valid UTF-8 byte pointers and mutable state per `utf_composinglike` ABI.
+    unsafe { reovim_base::upcalls::reovim_upcall_l0_utf_composinglike(p1, p2, state) }
+}
 
 pub(super) fn metadata(buffer: LiveBuffer<'_>, kind: i32) -> u32 {
     let tree_ptr = buffer

@@ -81,7 +81,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             return;
         }
         if literal == 0 && matches!(c, 10 | 13) {
-            change::delete_characters(count, false);
+            change::reovim_change_delete_characters(count, 0);
             crate::value::normal_mode::retired::stuffcharReadbuff(13);
             crate::value::normal_mode::retired::stuffcharReadbuff(27);
             invoke_edit(cap, 1, i32::from(b'r'), 0);
@@ -117,14 +117,17 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                     let other = cursor().line + if c == 25 { -1 } else { 1 };
                     let copied = edit::text::reovim_ins_copychar(other);
                     if copied != 0 {
-                        change::insert_char(copied);
+                        change::reovim_change_insert_character(copied);
                     } else {
                         update_cursor(|pos| pos.col += 1);
                     }
                 } else if cap.composing_length != 0 {
-                    change::insert_char_bytes(&cap.composing[..cap.composing_length as usize]);
+                    change::reovim_change_insert_character_bytes(
+                        (&raw mut cap.composing).cast(),
+                        cap.composing_length as usize,
+                    );
                 } else {
-                    change::insert_char(c);
+                    change::reovim_change_insert_character(c);
                 }
                 *crate::value::normal_mode::host::state() = state;
             }

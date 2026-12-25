@@ -171,7 +171,7 @@ fn normal(s: &mut InsertState) {
                         {
                             super::lifecycle::reovim_ins_eol((*s).character);
                         } else {
-                            crate::storage::change::insert_char((*s).character);
+                            crate::storage::change::reovim_change_insert_character((*s).character);
                         }
                         p = p.add(crate::grapheme::reovim_utfc_ptr2len(
                             p,

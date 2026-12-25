@@ -21,7 +21,7 @@ pub(crate) mod garray {
 
     pub(crate) use crate::upcalls::ga_concat_len as reovim_ga_concat_len;
 }
-pub(crate) use reovim_base::{maps, unicode, utf8};
+pub(crate) use reovim_base::{grapheme, maps, unicode, utf8};
 
 pub mod change;
 pub mod chunk_index;

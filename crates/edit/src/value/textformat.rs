@@ -431,16 +431,17 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             startcol -= cursor().col;
             startcol = startcol.max(0);
 
-            let saved_text = if is_vreplace {
+            let mut saved_text = if is_vreplace {
                 // In MODE_VREPLACE state, we will backspace over the text to be
                 // wrapped, so save a copy now to put on the next line.
                 let cur_pos = cursor();
-                let bytes =
+                let mut bytes =
                     crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_pos.line, |line| {
                         let start = (cur_pos.col.max(0) as usize).min(line.len());
                         let take = (startcol.max(0) as usize).min(line.len() - start);
                         line[start..start + take].to_vec()
                     });
+                bytes.push(0);
                 set_cursor_col(orig_col);
 
                 // Backspace over characters that will move to the next line
@@ -512,7 +513,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                             // add the additional whitespace needed after the
                             // comment leader for the numbered list.
                             for _ in 0..padding {
-                                crate::storage::change::insert_text(b" ");
+                                retired::ins_str(c" ".as_ptr().cast_mut().cast(), 1);
                             }
                         } else {
                             let _ = crate::value::indent::reovim_set_indent(
@@ -528,7 +529,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             if (*retired::State()) & VREPLACE_FLAG != 0 {
                 // In MODE_VREPLACE state we have backspaced over the text to be
                 // moved, now we re-insert it into the new line.
-                crate::storage::change::insert_bytes(&saved_text);
+                retired::ins_bytes(saved_text.as_mut_ptr());
             } else {
                 // Check if cursor is not past the NUL off the line, cindent
                 // may have added or removed indent.
@@ -931,7 +932,10 @@ fn check_auto_format(end_insert: bool) {
         }
         if c != 0 {
             // The space is no longer at the end of the line, delete it.
-            crate::storage::change::delete_character(false);
+            // SAFETY: Single-threaded editor runtime; current buffer and cursor are live.
+            unsafe {
+                let _ = retired::del_char(false);
+            }
             DID_ADD_SPACE.with(|c| c.set(false));
         }
     }
@@ -1360,7 +1364,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                         break;
                     }
                     if next_leader_len > 0 {
-                        crate::storage::change::delete_bytes(next_leader_len, false, false);
+                        let _ = retired::del_bytes(next_leader_len, false, false);
                         crate::value::marks::reovim_mark_col_adjust(
                             cursor().line,
                             0,
@@ -1373,7 +1377,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                         let indent = retired::getwhitecols_curline() as i32;
 
                         if indent > 0 {
-                            crate::storage::change::delete_bytes(indent, false, false);
+                            let _ = retired::del_bytes(indent, false, false);
                             crate::value::marks::reovim_mark_col_adjust(
                                 cursor().line,
                                 0,

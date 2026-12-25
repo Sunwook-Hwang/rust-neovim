@@ -247,7 +247,11 @@ fn changed_lines(first: i32, col: i32, last: i32, extra: i32) {
     }
 }
 
-pub(crate) use change::views::changed_bytes;
+#[inline]
+pub(crate) fn changed_bytes(line: i32, col: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` change tracking is live.
+    unsafe { change::views::reovim_change_bytes(line, col) }
+}
 
 #[inline]
 fn update_changes(line: i32, old: i64, new: i64) {

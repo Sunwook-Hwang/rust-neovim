@@ -7,7 +7,7 @@ pub(super) use crate::change::{
     notify::reovim_change_warning as change_warning,
     reovim_change_format_differs as change_format_differs,
     reovim_change_unchanged as change_unchanged,
-    views::{changed_bytes as change_bytes, reovim_change_lines as change_lines},
+    views::{reovim_change_bytes as change_bytes, reovim_change_lines as change_lines},
 };
 
 static U_NEWCOUNT: AtomicI32 = AtomicI32::new(0);

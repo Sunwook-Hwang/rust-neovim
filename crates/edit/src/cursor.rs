@@ -671,6 +671,30 @@ pub(crate) fn replace_curbuf_line(line: i32, newline: XmallocLineBuf) {
     }
 }
 
+/// Inserts `text` before the cursor and moves the cursor behind it.
+pub(crate) fn insert_text(text: &[u8]) {
+    // SAFETY: `text` is readable for its length and the insertion only reads it.
+    unsafe {
+        crate::storage::change::retired::ins_str(text.as_ptr().cast_mut(), text.len());
+    }
+}
+
+/// Inserts `text` the way typed characters go in: Replace mode overwrites with them.
+pub(crate) fn insert_bytes(text: &[u8]) {
+    // SAFETY: `text` is readable for its length and the insertion only reads it.
+    unsafe {
+        crate::storage::change::retired::ins_bytes_len(text.as_ptr().cast_mut(), text.len());
+    }
+}
+
+#[inline]
+fn notify_inserted_bytes(line: i32, col: i32, old_len: i32, new_len: i32) {
+    // SAFETY: Current buffer change tracking is live on the main editor thread.
+    unsafe {
+        crate::storage::change::retired::inserted_bytes(line, col, old_len, new_len);
+    }
+}
+
 #[inline]
 fn mark_mb_adjustpos(b: BufferRef, pos: &mut Position) {
     crate::value::marks::adjust_mb_pos(b, pos);
@@ -853,7 +877,7 @@ fn coladvance2(
                 new_col,
             } => {
                 replace_curbuf_line(pos.line, newline);
-                crate::storage::change::inserted_bytes(pos.line, insert_col, old_len, new_len);
+                notify_inserted_bytes(pos.line, insert_col, old_len, new_len);
                 idx = new_idx;
                 col = new_col;
             }

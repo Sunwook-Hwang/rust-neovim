@@ -8,7 +8,7 @@ use crate::upcalls::{
 };
 use reovim_base::{
     Position,
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdup, reovim_xmemdupz, reovim_xrealloc},
+    allocation::{reovim_xfree, reovim_xmemdup, reovim_xmemdupz, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     garray::string_len,
     text_unicode::utflen_slice,
@@ -21,7 +21,6 @@ use reovim_base::{
 use core::{
     ffi::{CStr, c_void},
     mem,
-    ops::Range,
     ptr::{self, NonNull},
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
@@ -128,38 +127,6 @@ fn sha256_update(ctx: &mut reovim_base::sha256::Context, bytes: &[u8]) {
 fn dup_bytes(bytes: &[u8]) -> *mut u8 {
     // SAFETY: `bytes` is readable for `bytes.len()` bytes and `reovim_xmemdup` allocates an owned copy.
     unsafe { reovim_xmemdup(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
-/// A new line in the allocator of the line cache: the `parts` one behind the other, then a NUL.
-fn new_line(parts: &[&[u8]]) -> *mut u8 {
-    let len = parts.iter().map(|part| part.len()).sum::<usize>();
-    // SAFETY: `reovim_xmalloc` returns `len + 1` writable bytes, and the parts together have `len`.
-    unsafe {
-        let line = reovim_xmalloc(len + 1).cast::<u8>();
-        let mut end = line;
-        for part in parts {
-            ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
-            end = end.add(part.len());
-        }
-        *end = 0;
-        line
-    }
-}
-
-/// The part of `range` that a line of `len` bytes has.
-fn range_in(len: usize, range: Range<usize>) -> Range<usize> {
-    let end = range.end.min(len);
-    range.start.min(end)..end
-}
-
-/// Puts `with` in place of the bytes `range` of the line of `len` bytes at the start of `line`,
-/// which has room for the result and its NUL. The bytes in front of `range` stay where they are.
-fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]) {
-    let end = range.start + with.len();
-    if end != range.end {
-        line.copy_within(range.end..=len, end);
-    }
-    line[range.start..end].copy_from_slice(with);
 }
 
 #[inline]
@@ -560,39 +527,14 @@ impl Lines {
         }
     }
 
-    /// Puts `with` in place of the bytes `range` of the cached line `n`, which the cache owns
-    /// afterwards. `range` is cut to the line.
-    ///
-    /// Bound: a line the cache owns already copies `with` and the text behind `range`, and the
-    /// whole line only when it outgrows the size class of its allocation. A line that is still in
-    /// its block, or a line `n` that does not exist (`???`), is copied once.
-    fn splice_cached(&mut self, n: i32, range: Range<usize>, with: &[u8]) {
-        let exists = n <= self.count() && !self.file.is_null();
-        let old = if exists { self.cached_text() } else { b"???" };
-        let len = old.len();
-        let range = range_in(len, range);
-        let new_len = len - range.len() + with.len();
-        if !(exists && self.number == n && self.cache_is(CacheFlags::OWNED)) {
-            let text = new_line(&[&old[..range.start], with, &old[range.end..]]);
-            if self.cache_is(CacheFlags::OWNED) {
-                self.free_cached_text();
-            }
-            self.take_replaced_line(n, text, new_len as i32 + 1, true);
-            return;
+    /// Takes the bytes of `range` out of the cached line, which was just read.
+    pub fn remove_cached(&mut self, range: core::ops::Range<usize>) {
+        let line = self.cached_bytes();
+        let shorter = [&line[..range.start], &line[range.end..]].concat();
+        if self.cache_is(CacheFlags::OWNED) {
+            self.free_cached_text();
         }
-        if new_len > len {
-            // SAFETY: The cache owns `text`, so it is an allocation of its own with `len + 1` bytes
-            // in use. It gets `new_len + 1` bytes, and those that are new are set.
-            unsafe {
-                self.text = reovim_xrealloc(self.text.cast(), new_len + 1).cast();
-                self.text.add(len + 1).write_bytes(0, new_len - len);
-            }
-        }
-        // SAFETY: The allocation holds the longer of the old and the new line with its NUL, and
-        // `self` is borrowed for as long as the slice is.
-        let line = unsafe { core::slice::from_raw_parts_mut(self.text, len.max(new_len) + 1) };
-        splice_in_place(line, len, range, with);
-        self.take_replaced_line(n, self.text, new_len as i32 + 1, true);
+        self.take_replaced_line(self.number, dup_bytes(&shorter), shorter.len() as i32, true);
     }
 
     /// Whether the cache owns the text at `address`: an edited line, freed when it leaves the cache.
@@ -952,17 +894,8 @@ pub(crate) fn ml_get_line_bytes<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &
 }
 
 /// Line `n` with the NUL that ends it, for the character functions that stop at that NUL.
-pub(crate) fn ml_get_line_with_nul<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
+fn ml_get_line_with_nul<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
     ml_get_impl_live(buf, n, false);
-    ml_line_again(buf, n)
-}
-
-/// [`ml_get_line_with_nul`] for a line that was just read: when there is no such line, the error is
-/// not given a second time.
-pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
-    if lines_mut(buf).number != n {
-        ml_get_impl_live(buf, n, false);
-    }
     let l = lines_mut(buf);
     if l.file.is_null() {
         return b"\0";
@@ -971,15 +904,6 @@ pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [
         return b"???\0";
     }
     l.cached_line()
-}
-
-/// The number of bytes from the start of the character around byte `at` to that byte. `line` ends
-/// with its NUL.
-pub(crate) fn head_offset(line: &[u8], at: usize) -> i32 {
-    let rest = &line[at..];
-    assert_eq!(line.last(), Some(&0));
-    // SAFETY: `rest` is a tail of `line`, which ends with its NUL.
-    unsafe { reovim_upcall_l3_utf_head_off(line.as_ptr(), rest.as_ptr()) }
 }
 
 /// Duplicates line `n` as a newly allocated NUL-terminated `xmemdup` C string.
@@ -1708,74 +1632,9 @@ fn ml_begin_replace(buf: &mut LiveBufferMut<'_>, n: i32) {
         ml_flush_live(buf, false);
     }
     if buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
-        ml_count_deleted_line(buf, n);
+        let old = ml_get_line_bytes(buf, n).to_vec();
+        ml_deleted_len_live(buf, &old);
     }
-}
-
-/// Counts the text line `n` has now as deleted.
-fn ml_count_deleted_line(buf: &mut LiveBufferMut<'_>, n: i32) {
-    ml_get_impl_live(buf, n, false);
-    let l = lines_mut(buf);
-    if l.file.is_null() {
-        ml_deleted_len_live(buf, b"");
-    } else if n > l.count() {
-        ml_deleted_len_live(buf, b"???");
-    } else {
-        ml_deleted_cached_line(buf);
-    }
-}
-
-/// Edits line `n` in the line cache: `with` takes the place of the bytes `range`, which is cut to
-/// the line. The text that goes away is not counted as deleted and nobody is told about the change:
-/// the caller does what it needs of that (`change::inserted_bytes`). False when the buffer has no
-/// lines and could not be opened.
-///
-/// The block of the line keeps the old text until the cache is flushed, as after `ml_replace()`, so
-/// the layout of the blocks does not depend on how a line was edited.
-///
-/// Bound: the first edit of a line copies it. After that an edit copies `with` and the text behind
-/// `range`, and the whole line only when it outgrows the size class of its allocation: never more
-/// than the copy of the whole line that `ml_replace()` needs for every edit.
-pub fn replace_in_line(
-    buf: &mut LiveBufferMut<'_>,
-    n: i32,
-    range: Range<usize>,
-    with: &[u8],
-) -> bool {
-    if !ensure_open(buf) {
-        return false;
-    }
-    // Another edited line leaves the cache here.
-    ml_line_again(buf, n);
-    lines_mut(buf).splice_cached(n, range, with);
-    bump_edit_generation();
-    true
-}
-
-/// [`replace_in_line`] that counts the old text of the line as deleted, as `ml_replace()` does, when
-/// somebody listens to the buffer; the count reads the whole line only if it needs codepoints.
-pub fn splice_line(buf: &mut LiveBufferMut<'_>, n: i32, range: Range<usize>, with: &[u8]) -> bool {
-    if !ensure_open(buf) {
-        return false;
-    }
-    ml_begin_replace(buf, n);
-    replace_in_line(buf, n, range, with)
-}
-
-/// Makes `text`, which holds no NUL, line `n`: [`splice_line`] over the whole line. The cache owns a
-/// copy of `text`, and an edited line gives its allocation to it. Bound: one copy of `text`.
-pub fn replace_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8]) -> bool {
-    splice_line(buf, n, 0..usize::MAX, text)
-}
-
-/// Counts the cached line of `buf` as deleted if it was edited since it was read, listeners or not:
-/// `del_bytes()` does that before it shortens such a line in place. False for an unedited line.
-pub(crate) fn count_edited_line(buf: &mut LiveBufferMut<'_>) -> bool {
-    let edited = lines_mut(buf).cache_is(CacheFlags::LINE_DIRTY);
-    if edited {
-        ml_deleted_cached_line(buf);
-    }
-    edited
 }
 
 /// Second half of a replacement that `ml_begin_replace` started: the cache takes `text` over.
@@ -2191,7 +2050,11 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noal
     {
         return 1;
     }
-    ml_replace_finish_owned(buf, n, new_line(&[bytes]), bytes.len() as i32 + 1, noalloc)
+    let mut with_nul = Vec::with_capacity(bytes.len() + 1);
+    with_nul.extend_from_slice(bytes);
+    with_nul.push(0);
+    let owned = dup_bytes(&with_nul);
+    ml_replace_finish_owned(buf, n, owned, with_nul.len() as i32, noalloc)
 }
 
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -3435,7 +3298,8 @@ pub extern "C-unwind" fn reovim_ml_decrement(pos: &mut Position) -> i32 {
     }
     let line = ml_get_line_with_nul(&mut buf, pos.line);
     if let Some(rest) = line.get(pos.col as usize..).filter(|rest| !rest.is_empty()) {
-        pos.col -= head_offset(line, line.len() - rest.len());
+        // SAFETY: `rest` is a tail of `line`, which ends with its NUL.
+        pos.col -= unsafe { reovim_upcall_l3_utf_head_off(line.as_ptr(), rest.as_ptr()) };
     }
     result
 }
@@ -3683,47 +3547,6 @@ mod tests {
             assert_eq!(lines.cached_line(), text);
             assert_eq!(lines.cached_text(), &text[..text.len() - 1]);
         }
-    }
-
-    #[test]
-    fn a_line_is_edited_like_a_vec() {
-        let mut line = vec![0];
-        let mut want: Vec<u8> = Vec::new();
-        let edits: [(usize, usize, &[u8]); 12] = [
-            (0, 0, b"hello"),
-            (5, 5, b" world"),
-            (0, 0, "\u{ac00}".as_bytes()),
-            (3, 4, b"J"),
-            (4, 9, b""),
-            (2, 2, &[b'x'; 300]),
-            (10, 290, b"\t"),
-            (0, 1, b""),
-            (3, usize::MAX, b"tail"),
-            (usize::MAX, usize::MAX, b"!"),
-            (0, usize::MAX, b""),
-            (0, 0, b"again"),
-        ];
-        for (start, end, with) in edits {
-            let len = want.len();
-            let range = super::range_in(len, start..end);
-            assert!(range.start <= range.end && range.end <= len);
-            want.splice(range.clone(), with.iter().copied());
-            line.resize(len.max(want.len()) + 1, b'?');
-            super::splice_in_place(&mut line, len, range, with);
-            line.truncate(want.len() + 1);
-            assert_eq!(line.split_last(), Some((&0, &want[..])));
-        }
-    }
-
-    #[test]
-    fn an_edit_of_a_line_moves_nothing_else() {
-        let mut line = b"abcdef\0--".to_vec();
-        super::splice_in_place(&mut line, 6, 4..4, b"XY");
-        assert_eq!(line, b"abcdXYef\0");
-        super::splice_in_place(&mut line, 8, 4..6, b"");
-        assert_eq!(&line[..7], b"abcdef\0");
-        super::splice_in_place(&mut line, 6, 1..2, b"Q");
-        assert_eq!(line, b"aQcdef\0f\0");
     }
 
     #[test]
