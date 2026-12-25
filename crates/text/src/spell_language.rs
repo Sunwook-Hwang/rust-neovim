@@ -100,6 +100,11 @@ struct LoadState<'a> {
 }
 
 impl LoadState<'_> {
+    /// False for an empty item of `'spelllang'`: nvim looks for one file only and asks nothing.
+    fn has_name(&self) -> bool {
+        !self.failed && !self.name.is_empty()
+    }
+
     fn load_file(&mut self, path: &CStr) -> bool {
         let name = if self.failed { c"" } else { self.name };
         let Some(file) = SpellFile::load(path, name, false) else {
@@ -214,12 +219,15 @@ fn load(name: &CStr, asked: bool) {
         if state.find(pattern(&file), false) {
             return true;
         }
+        if !state.has_name() {
+            return false;
+        }
         join(&mut file[..80], &[b"spell/", lang, b".ascii.spl"]);
         state.find(pattern(&file), false)
     };
     lock_current_buffer(1);
     let mut found = find(&mut state);
-    if !found && !asked && ask_for_spell_file(name) {
+    if !found && !asked && state.has_name() && ask_for_spell_file(name) {
         found = find(&mut state);
     }
     if found && state.loaded {
