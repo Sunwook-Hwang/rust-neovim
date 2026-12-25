@@ -820,8 +820,7 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
         }
     }
     if did && modeline {
-        // SAFETY: Editor state is initialized on the main thread after autocmd execution.
-        unsafe { crate::value::window::reovim_do_modelines(0) };
+        crate::value::window::reovim_do_modelines(0);
     }
 }
 

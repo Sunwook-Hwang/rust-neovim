@@ -1,6 +1,6 @@
 //! Retired `src/nvim/message.c` symbols and host table (`reovim_message_core_host`).
 
-use super::kind::KindSlot;
+use super::kind::{KindSlot, MessageId};
 use super::{Highlighted, PendingKind, host};
 use crate::script::api_object::{ApiData, ApiObject};
 use core::cell::Cell;
@@ -66,6 +66,7 @@ const EVENT_PROGRESS: i32 = 88;
 const AUGROUP_ALL: i32 = -3;
 pub(super) const K_OBJECT_TYPE_NIL: i32 = 0;
 pub(super) const K_OBJECT_TYPE_INTEGER: i32 = 2;
+pub(super) const K_OBJECT_TYPE_STRING: i32 = 4;
 pub(super) const K_OBJECT_TYPE_DICT: i32 = 6;
 const PROGRESS_TARGET_CMD: i32 = 0x01;
 
@@ -87,6 +88,8 @@ thread_local! {
             data: ApiData { integer: 1 },
         })
     };
+    /// The text of an id that is one; `MSG_EXT_ID` then holds the kind alone.
+    static MSG_EXT_ID_TEXT: Cell<Option<Rc<[u8]>>> = const { Cell::new(None) };
 }
 static MSG_EXT_KIND: KindSlot = KindSlot::new(&MSG_EXT_KIND_TEXT);
 static MSG_EXT_TRIGGER: KindSlot = KindSlot::new(&MSG_EXT_TRIGGER_TEXT);
@@ -354,11 +357,29 @@ pub mod host_fns {
         [HLF_8, HLF_T]
     }
     #[inline(always)]
-    pub(crate) fn get_message_id() -> crate::script::api_object::ApiObject {
-        super::MSG_EXT_ID.with(Cell::get)
+    pub(in crate::message) fn message_id() -> MessageId {
+        let id = super::MSG_EXT_ID.with(Cell::get);
+        if id.kind != K_OBJECT_TYPE_STRING {
+            return MessageId::Object(id);
+        }
+        super::MSG_EXT_ID_TEXT.with(|slot| {
+            let text = slot.take().unwrap_or_default();
+            slot.set(Some(text.clone()));
+            MessageId::Text(text)
+        })
     }
     #[inline(always)]
-    pub(crate) fn set_message_id(id: crate::script::api_object::ApiObject) {
+    pub(in crate::message) fn set_message_id(id: MessageId) {
+        let id = match id {
+            MessageId::Object(id) => id,
+            MessageId::Text(text) => {
+                super::MSG_EXT_ID_TEXT.with(|slot| slot.set(Some(text)));
+                ApiObject {
+                    kind: K_OBJECT_TYPE_STRING,
+                    data: ApiData { integer: 0 },
+                }
+            }
+        };
         super::MSG_EXT_ID.with(|cell| cell.set(id));
     }
     #[inline(always)]

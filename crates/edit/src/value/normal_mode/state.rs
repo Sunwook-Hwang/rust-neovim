@@ -562,10 +562,7 @@ fn update_normal_cursor() {
 }
 
 fn show_fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and message state are live.
-    unsafe {
-        crate::value::window::reovim_fileinfo(full, short_help, dont_truncate);
-    }
+    crate::value::window::reovim_fileinfo(full, short_help, dont_truncate);
 }
 
 fn may_clear_sb_text() {

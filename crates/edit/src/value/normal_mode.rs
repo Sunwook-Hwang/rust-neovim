@@ -661,10 +661,7 @@ pub fn reovim_nv_page(cap: &mut Command) {
         cap.count_one,
     ) {
         PageCommand::GotoTabpage(tab) => {
-            // SAFETY: Single-threaded editor runtime; tabpage list and window state are live.
-            unsafe {
-                retired::goto_tabpage(tab);
-            }
+            retired::goto_tabpage(tab);
         }
         PageCommand::PageScroll { dir, count } => {
             retired::callbacks::page_scroll(dir, count);
@@ -1613,10 +1610,7 @@ pub fn reovim_nv_window(cap: &mut Command) {
         cap.next = 0;
         ex_commands::nv_colon(cap);
     } else if !check_clear_cap_op(cap) {
-        // SAFETY: Single-threaded editor runtime; window layout and buffer state are live.
-        unsafe {
-            retired::do_window(cap.next, cap.count, 0); // everything is in window.c
-        }
+        retired::do_window(cap.next, cap.count, 0); // everything is in window.c
     }
 }
 use reovim_nv_window as nv_window;

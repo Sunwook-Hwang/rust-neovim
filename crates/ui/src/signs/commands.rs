@@ -1,9 +1,7 @@
 //! Ex sign parsing/completion and list traversals retain the original mutation order.
 use super::*;
-use crate::{
-    text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white},
-    value::abi_types::Exarg,
-};
+use crate::text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white};
+use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SignExpandTarget {
@@ -562,10 +560,8 @@ fn parse_sign_cmd_args(cmd: i32, arg: &CStr) -> Option<SignCmdArgs> {
     Some(out)
 }
 
-pub(crate) fn ex_sign(ex: &mut Exarg) {
-    // SAFETY: `ex.arg` is the live NUL-terminated argument of this `:sign` command.
-    let arg = unsafe { CStr::from_ptr(ex.arg.cast()) };
-    sign_command(arg);
+pub fn ex_sign(command: &mut ExCommand<'_>) {
+    sign_command(command.arg_cstr());
 }
 
 /// `:sign {subcommand} ...` over the command argument `arg`.

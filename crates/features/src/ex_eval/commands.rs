@@ -4,7 +4,7 @@ use super::{
     RewindTarget,
     cleanup::{ConditionalStack, SilentState, reovim_cleanup_conditionals, reovim_do_throw},
     lifecycle::{reovim_do_intthrow, reovim_throw_exception},
-    pending::reovim_report_make_pending,
+    pending::{Held, reovim_report_make_pending},
     retired, rewind_conditionals,
 };
 use crate::{
@@ -240,7 +240,7 @@ command!(reovim_ex_continue, e, {
             (*s).loop_flags |= 4;
         } else {
             (*s).pending[index as usize] = 16;
-            reovim_report_make_pending(16, ptr::null_mut());
+            reovim_report_make_pending(Held::Continue);
         }
     }
 });
@@ -252,7 +252,7 @@ command!(reovim_ex_break, e, {
         let index = reovim_cleanup_conditionals(&mut *s, 8 | 16, 1);
         if index >= 0 && (*s).flags[index as usize] & (8 | 16) == 0 {
             (*s).pending[index as usize] = 8;
-            reovim_report_make_pending(8, ptr::null_mut());
+            reovim_report_make_pending(Held::Break);
         }
     }
 });

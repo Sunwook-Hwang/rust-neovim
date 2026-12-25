@@ -1,4 +1,6 @@
-//! The kind of the next message.
+//! The kind and the id of the next message.
+use super::retired::K_OBJECT_TYPE_STRING;
+use crate::script::api_object::{ApiData, ApiObject, ApiString};
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU8, Ordering};
@@ -106,6 +108,34 @@ impl KindSlot {
             code => MessageKind::ALL
                 .get(usize::from(code) - 1)
                 .map(|kind| PendingKind::Editor(*kind)),
+        }
+    }
+}
+
+/// The id of the message that is being put together.
+///
+/// It outlives the call that chose it: a `nvim_echo()` without text leaves its id to the next message.
+/// So a text is owned here, and what else nvim lets through by reference lasts for the call only.
+#[derive(Clone)]
+pub(super) enum MessageId {
+    Object(ApiObject),
+    Text(Rc<[u8]>),
+}
+
+impl MessageId {
+    /// The id for a UI event; it borrows from `self`.
+    pub(super) fn object(&self) -> ApiObject {
+        match self {
+            Self::Object(id) => *id,
+            Self::Text(text) => ApiObject {
+                kind: K_OBJECT_TYPE_STRING,
+                data: ApiData {
+                    string: ApiString {
+                        data: text.as_ptr().cast_mut(),
+                        size: text.len(),
+                    },
+                },
+            },
         }
     }
 }

@@ -17,14 +17,17 @@ use std::sync::OnceLock;
 /// A command function that takes the C record of the running command.
 pub type RawHandler = unsafe extern "C-unwind" fn(*mut Exarg);
 
+/// A command function that takes the running command.
+pub type TypedHandler = fn(&mut ExCommand<'_>);
+
 /// The commands whose functions live in crates that this one does not depend on. It cannot name those
 /// functions: a reference to one would keep every binary without its crate, such as the unit tests of
 /// `reovim-ui`, from starting.
 pub struct OuterHandlers {
     pub abbreviate: RawHandler,
     pub abclear: RawHandler,
-    pub changes: RawHandler,
-    pub clearjumps: RawHandler,
+    pub changes: TypedHandler,
+    pub clearjumps: TypedHandler,
     pub delmarks: RawHandler,
     pub display: RawHandler,
     pub doautoall: RawHandler,
@@ -32,7 +35,7 @@ pub struct OuterHandlers {
     pub finish: RawHandler,
     pub history: RawHandler,
     pub intro: RawHandler,
-    pub jumps: RawHandler,
+    pub jumps: TypedHandler,
     pub loadkeymap: RawHandler,
     pub loadview: RawHandler,
     pub lua: RawHandler,
@@ -54,7 +57,7 @@ pub struct OuterHandlers {
     pub scriptencoding: RawHandler,
     pub scriptnames: RawHandler,
     pub set: RawHandler,
-    pub sign: RawHandler,
+    pub sign: TypedHandler,
     pub source: RawHandler,
     pub syntax: RawHandler,
     pub syntime: RawHandler,
@@ -261,8 +264,8 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Breaklist => debugger::entry_ex_breaklist,
         Handler::BufferAll => reovim_state::storage::buffer_retired::ex_buffer_all,
         Handler::Call => userfunc::entry_ex_call,
-        Handler::Changes => outer().changes,
-        Handler::Clearjumps => outer().clearjumps,
+        Handler::Changes => return (outer().changes)(command),
+        Handler::Clearjumps => return (outer().clearjumps)(command),
         Handler::Comclear => user_commands::ex_comclear,
         Handler::Command => user_commands::ex_command,
         Handler::Debug => debugger::entry_ex_debug,
@@ -287,7 +290,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Function => userfunc::entry_ex_function,
         Handler::History => outer().history,
         Handler::Intro => outer().intro,
-        Handler::Jumps => outer().jumps,
+        Handler::Jumps => return (outer().jumps)(command),
         Handler::Language => reovim_state::environment::locale::ex_language,
         Handler::Let => vars::entry_ex_let,
         Handler::Loadkeymap => outer().loadkeymap,
@@ -316,7 +319,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Scriptencoding => outer().scriptencoding,
         Handler::Scriptnames => outer().scriptnames,
         Handler::Set => outer().set,
-        Handler::Sign => outer().sign,
+        Handler::Sign => return (outer().sign)(command),
         Handler::Source => outer().source,
         Handler::Spell => reovim_state::spell::retired::entry_ex_spell,
         Handler::Syntax => outer().syntax,

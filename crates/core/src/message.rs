@@ -4,6 +4,7 @@ pub mod retired;
 use crate::script::api_object::ApiString;
 use crate::value::TypedPayload;
 use core::{ffi::c_void, ptr};
+use kind::MessageId;
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
 #[repr(C)]
@@ -1399,6 +1400,7 @@ fn flush_external() {
     let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
     if !chunks.is_empty() {
         reovim_base::editor_globals::set_msg_col(0);
+        let id = host::message_id();
         with_ext_chunks_api_array(&chunks, |content| {
             let kind = host::kind();
             let trigger = host::trigger();
@@ -1408,7 +1410,7 @@ fn flush_external() {
                 reovim_base::editor_globals::msg_ext_overwrite(),
                 host::history_added().load(core::sync::atomic::Ordering::Relaxed),
                 host::append().load(core::sync::atomic::Ordering::Relaxed),
-                host::get_message_id(),
+                id.object(),
                 api_string_opt_cstr(trigger.as_deref()),
             );
         });
@@ -1427,9 +1429,9 @@ fn flush_external() {
         host::append().store(false, core::sync::atomic::Ordering::Relaxed);
         host::clear_kind();
         let cur_next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
-        let (updated_next, next_obj) = next_ext_message_id(host::get_message_id(), cur_next);
+        let (updated_next, next_obj) = next_ext_message_id(host::message_id().object(), cur_next);
         host::next_id().store(updated_next, core::sync::atomic::Ordering::Relaxed);
-        host::set_message_id(next_obj);
+        host::set_message_id(MessageId::Object(next_obj));
     }
 }
 fn flush_showmode() {
@@ -3997,7 +3999,7 @@ pub unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
 /// Shows a highlighted message and returns its id.
 ///
 /// # Safety
-/// `chunks` holds live text; `data` is null or a live `MessageData`; `clear` is writable.
+/// `id` and `chunks` hold live text; `data` is null or a live `MessageData`; `clear` is writable.
 pub unsafe fn reovim_msg_multihl(
     mut id: crate::script::api_object::ApiObject,
     chunks: Highlighted,
@@ -4033,7 +4035,16 @@ pub unsafe fn reovim_msg_multihl(
             set_kind(kind.clone());
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-        host::set_message_id(id);
+        host::set_message_id(if id.kind == retired::K_OBJECT_TYPE_STRING {
+            let text = id.data.string;
+            MessageId::Text(if text.size == 0 {
+                std::rc::Rc::default()
+            } else {
+                core::slice::from_raw_parts(text.data, text.size).into()
+            })
+        } else {
+            MessageId::Object(id)
+        });
 
         let mut progress_owned: Option<Vec<HistoryChunk>> = None;
         if progress && !data.is_null() {
@@ -4113,6 +4124,11 @@ pub unsafe fn reovim_msg_multihl(
         host::multihl().store(0, core::sync::atomic::Ordering::Relaxed);
         reovim_base::editor_globals::adjust_no_wait_return(-1);
         end();
+        if id.kind > retired::K_OBJECT_TYPE_STRING {
+            // The list, dict or function of this id belongs to the caller.
+            let next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
+            host::set_message_id(MessageId::Object(integer(next)));
+        }
         id
     }
 }
@@ -4231,7 +4247,7 @@ fn emit_history_entry_chunks(entry: &HistoryEntry) {
         set_kind(entry.kind.clone());
     }
     reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-    host::set_message_id(id);
+    host::set_message_id(MessageId::Object(id));
     let mut need_clear = false;
     for chunk in &entry.chunks {
         host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -6680,10 +6696,10 @@ mod tests {
         let (nil_next, _) = super::next_ext_message_id(super::nil_object(), 7);
         assert_eq!(nil_next, 7);
 
-        let saved = super::host::get_message_id();
-        super::host::set_message_id(super::integer(42));
+        let saved = super::host::message_id();
+        super::host::set_message_id(super::MessageId::Object(super::integer(42)));
         assert_eq!(
-            super::api_object_integer(super::host::get_message_id()),
+            super::api_object_integer(super::host::message_id().object()),
             Some(42)
         );
         super::host::set_message_id(saved);

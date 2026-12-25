@@ -1134,10 +1134,7 @@ fn delete(id: i32, opts: &DeleteOptions, e: &mut Error) {
     if e.kind != -1 {
         return;
     }
-    let result = {
-        // SAFETY: `b` is a live buffer on the main thread.
-        unsafe { window::reovim_do_buffer_ext(opts.action(), 1i32, 1, b.number(), opts.flags()) }
-    };
+    let result = { window::reovim_do_buffer_ext(opts.action(), 1i32, 1, b.number(), opts.flags()) };
     if result == 0 {
         error(e, b"Failed to unload buffer.");
     }

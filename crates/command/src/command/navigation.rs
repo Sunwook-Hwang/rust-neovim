@@ -615,29 +615,26 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
     let Some(cur_tab) = reovim_base::live_state::current_tab() else {
         return;
     };
-    // SAFETY: `cur_tab` and main-thread window/tab globals remain live or are reacquired after autocommands.
-    unsafe {
-        super::ex_docmd_retired::trigger_tabclosedpre(Some(cur_tab));
-        let Some(saved) = reovim_base::live_state::current_tab() else {
-            return;
-        };
-        saved.set_closed_pre(true);
-        while let Some(w) = host::curwin_live().filter(|w| w.is_floating()) {
-            super::editing::close_window(force != 0, w, None);
-        }
-        if host::firstwin_live() != host::lastwin_live() {
-            super::ex_docmd_retired::close_others(1, force);
-        }
-        if host::firstwin_live() == host::lastwin_live()
-            && let Some(w) = host::curwin_live()
-        {
-            super::editing::close_window(force != 0, w, None);
-        }
-        if let Some(saved) = saved.in_place()
-            && reovim_base::live_state::current_tab() == Some(saved)
-        {
-            saved.set_closed_pre(false);
-        }
+    super::ex_docmd_retired::trigger_tabclosedpre(Some(cur_tab));
+    let Some(saved) = reovim_base::live_state::current_tab() else {
+        return;
+    };
+    saved.set_closed_pre(true);
+    while let Some(w) = host::curwin_live().filter(|w| w.is_floating()) {
+        super::editing::close_window(force != 0, w, None);
+    }
+    if host::firstwin_live() != host::lastwin_live() {
+        super::ex_docmd_retired::close_others(1, force);
+    }
+    if host::firstwin_live() == host::lastwin_live()
+        && let Some(w) = host::curwin_live()
+    {
+        super::editing::close_window(force != 0, w, None);
+    }
+    if let Some(saved) = saved.in_place()
+        && reovim_base::live_state::current_tab() == Some(saved)
+    {
+        saved.set_closed_pre(false);
     }
 }
 pub(crate) fn reovim_ex_tabclose(e: &mut ExCommand<'_>) {

@@ -246,8 +246,7 @@ pub(crate) fn reovim_qf_open_file(
     reference: *mut Stack,
 ) -> Option<reovim_base::option_text::OverriddenOption> {
     let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
-    // SAFETY: `win_split` runs on the main thread.
-    if unsafe { window::reovim_win_split(0, flags) } == 0 {
+    if window::reovim_win_split(0, flags) == 0 {
         return None;
     }
     let blanked = reovim_base::option_values::SWITCHBUF.blank();

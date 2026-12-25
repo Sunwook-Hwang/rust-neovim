@@ -456,7 +456,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_ex_exception_state_clear();
     pub fn reovim_upcall_feat_ex_exception_state_restore(estate: *mut core::ffi::c_void);
     pub safe fn reovim_upcall_feat_ex_update_force_abort();
-    pub fn reovim_upcall_feat_ex_report_make_pending(pending: i32, value: *mut core::ffi::c_void);
     pub fn reovim_upcall_feat_ex_cleanup_conditionals(
         stack: *mut core::ffi::c_void,
         searched: i32,

@@ -194,12 +194,8 @@ pub fn reovim_mouse_tab_close(number: i32) {
 pub fn reovim_move_tab_to_mouse() {
     let clicked = click_table::tabline_click_at(reovim_base::editor_globals::mouse_col());
     let n = clicked.unwrap_or_default().number();
-    // SAFETY: the current tab page handle is live.
-    unsafe {
-        let current_idx =
-            crate::value::window::tabpage_index(reovim_base::live_state::current_tab());
-        crate::value::window::reovim_tabpage_move(tab_move_target(n, current_idx));
-    }
+    let current_idx = crate::value::window::tabpage_index(reovim_base::live_state::current_tab());
+    crate::value::window::reovim_tabpage_move(tab_move_target(n, current_idx));
 }
 
 pub use scroll as do_mousescroll;

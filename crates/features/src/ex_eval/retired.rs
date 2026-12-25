@@ -11,7 +11,6 @@ pub use super::cleanup::{
     reovim_leave_cleanup as c_leave_cleanup,
 };
 pub use super::lifecycle::reovim_discard_current_exception as c_discard_current_exception;
-pub use super::pending::reovim_report_make_pending as c_report_make_pending;
 use super::{
     Message,
     commands::{
@@ -53,7 +52,6 @@ use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_x_do_return as do_return, reovim_upcall_l4e_x_free_for_info as free_for_info,
-    reovim_upcall_l4e_x_get_return_cmd as get_return_cmd,
 };
 
 #[inline]
@@ -101,10 +99,7 @@ pub(super) static reovim_ex_command_ids: [i32; 4] = [140, 141, 525, 147];
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as reovim_exception_handle_throw;
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_x_free_for_info as reovim_exception_free_for,
-    reovim_upcall_l4e_x_get_return_cmd as reovim_pending_return_command,
-};
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_free_for_info as reovim_exception_free_for;
 
 extern "C" fn reovim_exception_end_error(kind: i32) -> *const u8 {
     match kind {
@@ -422,10 +417,6 @@ pub mod pend {
     #[inline(always)]
     pub(crate) fn errors_throw() -> extern "C" fn() -> bool {
         reovim_pending_errors_throw
-    }
-    #[inline(always)]
-    pub(crate) fn return_command() -> unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8 {
-        reovim_pending_return_command
     }
 }
 

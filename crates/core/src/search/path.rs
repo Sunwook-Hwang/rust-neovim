@@ -747,8 +747,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 
 #[inline]
 fn split_window() -> bool {
-    // SAFETY: Called on the main thread with valid editor window state.
-    unsafe { crate::value::window::reovim_win_split(0, 0) != 0 }
+    crate::value::window::reovim_win_split(0, 0) != 0
 }
 pub(crate) use crate::value::window::control::valid_window;
 #[inline]

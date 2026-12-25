@@ -185,16 +185,13 @@ pub unsafe extern "C" fn reovim_buffer_dispatch(
     count: i32,
     force: i32,
 ) -> i32 {
-    // SAFETY: Caller upholds `do_buffer_ext` action/range contract on the main thread.
-    unsafe {
-        reovim_do_buffer_ext(
-            action,
-            start,
-            direction,
-            count,
-            if force != 0 { FORCE } else { 0 },
-        )
-    }
+    reovim_do_buffer_ext(
+        action,
+        start,
+        direction,
+        count,
+        if force != 0 { FORCE } else { 0 },
+    )
 }
 
 pub use reovim_buffer_dispatch as do_buffer;

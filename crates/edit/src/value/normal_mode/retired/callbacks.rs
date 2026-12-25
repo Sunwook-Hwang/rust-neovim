@@ -519,10 +519,7 @@ pub(in crate::value::normal_mode) fn show_mode() -> i32 {
     showmode()
 }
 pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
-    // SAFETY: Single-threaded editor runtime; current buffer is live.
-    unsafe {
-        crate::value::window::reovim_fileinfo(fullname, 0, true);
-    }
+    crate::value::window::reovim_fileinfo(fullname, 0, true);
 }
 pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     use reovim_state::typed_refs::{FieldOffset, SynBlockTag, win};
@@ -543,8 +540,7 @@ pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     redraw_curwin(UPD_CLEAR);
 }
 pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
-    // SAFETY: Single-threaded editor runtime; `buflist_getfile` validates buffer number `n`.
-    let _ = unsafe { crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0) };
+    let _ = crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
 }
 pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
     reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(

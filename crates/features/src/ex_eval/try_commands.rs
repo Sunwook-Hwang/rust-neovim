@@ -8,7 +8,7 @@ use super::{
     lifecycle::{
         Exception, reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow,
     },
-    pending::{reovim_report_discard_pending, reovim_report_resume_pending},
+    pending::{Held, reovim_report_discard_pending, reovim_report_resume_pending},
     reovim_discard_pending_return, retired, rewind_conditionals,
 };
 use crate::ex_command::ExCommand;
@@ -158,7 +158,11 @@ pub fn reovim_ex_finally(e: &mut ExCommand<'_>) {
                 || reovim_base::editor_globals::did_throw()
             {
                 if (*s).pending[(*s).index as usize] == 24 {
-                    reovim_report_discard_pending(24, (*s).values[(*s).index as usize]);
+                    reovim_report_discard_pending(Held::Return(
+                        (*s).values[(*s).index as usize]
+                            .cast::<crate::value::Value>()
+                            .as_ref(),
+                    ));
                     reovim_discard_pending_return((*s).values[(*s).index as usize].cast());
                 }
                 if pending == 1 && reovim_base::editor_globals::did_emsg() == 0 {
@@ -258,16 +262,15 @@ pub fn reovim_ex_endtry(e: &mut ExCommand<'_>) {
         }
         (*s).try_level -= 1;
         if !skipped {
-            reovim_report_resume_pending(
-                i32::from(pending),
-                if pending == 24 {
-                    value
-                } else if pending & 4 != 0 {
-                    *exc::current()
-                } else {
-                    ptr::null_mut()
-                },
-            );
+            reovim_report_resume_pending(if pending == 24 {
+                Held::Return(value.cast::<crate::value::Value>().as_ref())
+            } else if pending & 4 != 0 {
+                Held::Exception(core::ffi::CStr::from_ptr(
+                    (*(*exc::current()).cast::<Exception>()).value.cast(),
+                ))
+            } else {
+                Held::without_value(i32::from(pending))
+            });
             match pending {
                 0 => {}
                 16 => reovim_ex_continue(e),

@@ -95,7 +95,10 @@ pub extern "C" fn reovim_did_set_foldlevel(_args: *mut OptionSet) -> *const u8 {
 }
 option_cb!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all((*args).window);ptr::null()});
 option_cb!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab((*args).buffer,false);ptr::null()});
-option_cb!(reovim_did_set_showtabline,(args:*mut OptionSet)->*const u8,{let _=args;crate::value::window::reovim_win_new_screen_rows();ptr::null()});
+pub extern "C" fn reovim_did_set_showtabline(_args: *mut OptionSet) -> *const u8 {
+    crate::value::window::reovim_win_new_screen_rows();
+    ptr::null()
+}
 option_cb!(reovim_unset_option_local_value,(index:i32)->*const u8,{debug_assert!(global_local_option(index));reovim_set_option_value(index,reovim_get_option_unset_value(index),2)});
 /// One bit per option: its default owns an allocated string, set through
 /// `reovim_change_option_default` or copied by `reovim_own_hidden_defaults`. Other table

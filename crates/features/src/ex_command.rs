@@ -85,9 +85,18 @@ impl<'a> ExCommand<'a> {
         unsafe { self.raw.cmdlinep.as_ref() }.copied()
     }
 
+    /// The argument text with its NUL.
+    pub fn arg_cstr(&self) -> &CStr {
+        self.cstr_at(self.raw.arg)
+    }
+
     fn text_at(&self, text: *const u8) -> &[u8] {
+        self.cstr_at(text).to_bytes()
+    }
+
+    fn cstr_at(&self, text: *const u8) -> &CStr {
         if text.is_null() {
-            return &[];
+            return c"";
         }
         let (cmd, end) = (self.raw.cmd.cast_const(), self.raw.line_end.cast_const());
         let known = (cmd..=end)
@@ -98,7 +107,7 @@ impl<'a> ExCommand<'a> {
         // NUL of the text that starts at `cmd`.
         unsafe {
             let len = known.unwrap_or_else(|| CStr::from_ptr(text.cast()).count_bytes());
-            core::slice::from_raw_parts(text, len)
+            CStr::from_bytes_with_nul_unchecked(core::slice::from_raw_parts(text, len + 1))
         }
     }
 

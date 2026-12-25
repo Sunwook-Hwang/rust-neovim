@@ -413,11 +413,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_ex_finish_cstack
 );
 check_upcall_same!(
-    reovim_upcall_feat_ex_report_make_pending,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_report_make_pending,
-    reovim_features::reovim_upcall_feat_ex_report_make_pending
-);
-check_upcall_same!(
     reovim_upcall_feat_ex_update_force_abort,
     reovim_state::upcalls_features::reovim_upcall_feat_ex_update_force_abort,
     reovim_features::reovim_upcall_feat_ex_update_force_abort

@@ -14,14 +14,14 @@ use reovim_events::autocmd::retired as autocmd;
 use reovim_lua::lua::converter::{executor, secure};
 use reovim_runtime::upcall_exports as runtime;
 use reovim_ui::{
-    matches::retired as matches, menu::retired as menu, signs::retired as signs, syntax,
+    matches::retired as matches, menu::retired as menu, signs::commands as signs, syntax,
 };
 
 static HANDLERS: OuterHandlers = OuterHandlers {
     abbreviate: mapping::ex_abbreviate,
     abclear: mapping::ex_abclear,
-    changes: marks::entry_ex_changes,
-    clearjumps: marks::entry_ex_clearjumps,
+    changes: |_| reovim_edit::value::marks::reovim_ex_changes(),
+    clearjumps: |_| reovim_edit::value::marks::reovim_ex_clearjumps(),
     delmarks: marks::entry_ex_delmarks,
     display: register::entry_ex_display,
     doautoall: autocmd::ex_doautoall,
@@ -29,7 +29,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     finish: runtime::reovim_upcall_rt_ex_finish,
     history: cmdhist::entry_ex_history,
     intro: version::ex_intro,
-    jumps: marks::entry_ex_jumps,
+    jumps: |_| reovim_edit::value::marks::reovim_ex_jumps(),
     loadkeymap: digraph::ex_loadkeymap,
     loadview: session::c_ex_loadview,
     lua: executor::reovim_lua_ex_lua,

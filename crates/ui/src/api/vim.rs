@@ -1035,8 +1035,7 @@ fn set_current_buffer(id: i32, err: &mut Error) {
     let num = b.number();
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: `num` is a valid buffer number on the main editor thread.
-    unsafe { window::reovim_do_buffer_ext(BUFFER_ACTION, BUFFER_FIRST, 1, num, 0) };
+    window::reovim_do_buffer_ext(BUFFER_ACTION, BUFFER_FIRST, 1, num, 0);
     helpers::try_leave(&saved, err);
 }
 fn set_current_window(id: i32, err: &mut Error) {
@@ -1499,10 +1498,12 @@ fn put_text(
     }
 }
 
-fn term_pause(_pause: bool, _data: *mut c_void) {}
-fn term_resize(_width: u16, _height: u16, _data: *mut c_void) {}
-fn term_resume(_data: *mut c_void) {}
-unsafe fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) {
+extern "C" fn term_pause(_pause: bool, _data: *mut c_void) {}
+extern "C" fn term_resize(_width: u16, _height: u16, _data: *mut c_void) {}
+extern "C" fn term_resume(_data: *mut c_void) {}
+/// # Safety
+/// `ch` is the live channel of the terminal and `bytes` has `size` readable bytes.
+unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) {
     // SAFETY: Caller supplies a live channel pointer `ch` and readable `bytes[..size]`.
     unsafe {
         let callback = read::<i32>(ch, channel::INTERNAL_CB);
@@ -1539,7 +1540,9 @@ unsafe fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) {
         *vim_hf::textlock() -= 1;
     }
 }
-unsafe fn term_close(ch: *mut c_void) {
+/// # Safety
+/// `ch` is the live channel of the terminal that closes; the terminal uses it no more.
+unsafe extern "C" fn term_close(ch: *mut c_void) {
     // SAFETY: Caller supplies a live channel pointer `ch` being closed.
     unsafe {
         channel::retired::terminal_destroy(ch.byte_add(channel::TERM).cast());
@@ -2506,11 +2509,11 @@ static TERMINAL_CALLBACKS: SyncTerminalOptions = SyncTerminalOptions(channel::Te
     data: ptr::null_mut(),
     width: 0,
     height: 0,
-    pause: reovim_api_vim_term_pause_native,
-    write: reovim_api_vim_term_write_native,
-    resize: reovim_api_vim_term_resize_native,
-    resume: reovim_api_vim_term_resume_native,
-    close: reovim_api_vim_term_close_native,
+    pause: term_pause,
+    write: term_write,
+    resize: term_resize,
+    resume: term_resume,
+    close: term_close,
     force_crlf: false,
 });
 // Integer fields mirror the C initializer expressions (offsetof/enums/keyset bits);
@@ -2668,27 +2671,6 @@ pub unsafe extern "C" fn nvim__complete_set(
     let (opts_ref, err_ref) = unsafe { (&*opts, &mut *err) };
     complete_set(index, opts_ref, arena, err_ref)
 }
-
-macro_rules! native_callback {
-    (safe $name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
-        /// # Safety
-        /// Terminal retains the canonical registered API host and channel lifetime.
-        pub unsafe extern "C" fn $name($($arg:$ty),*) { $kernel($($arg),*) }
-    };
-    ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
-        /// # Safety
-        /// Terminal retains the canonical registered API host and channel lifetime.
-        pub unsafe extern "C" fn $name($($arg:$ty),*) {
-            // SAFETY: Terminal callback caller satisfies channel lifetime invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
-native_callback!(safe reovim_api_vim_term_pause_native,term_pause,(pause:bool,ch:*mut c_void));
-native_callback!(reovim_api_vim_term_write_native,term_write,(bytes:*const u8,size:usize,ch:*mut c_void));
-native_callback!(safe reovim_api_vim_term_resize_native,term_resize,(width:u16,height:u16,ch:*mut c_void));
-native_callback!(safe reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
-native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
 
 #[cfg(test)]
 mod vim_api_safe_tests {

@@ -226,8 +226,7 @@ fn page(up: bool) {
         // <C-PageUp>: tab page back, <C-PageDown>: tab page forward
         if reovim_base::tabpage_store::count() > 1 {
             arrow::start_arrow(InsertEnd::Cursor);
-            // SAFETY: the tab pages are live.
-            unsafe { tab(if up { -1 } else { 0 }) };
+            tab(if up { -1 } else { 0 });
         }
         return;
     }

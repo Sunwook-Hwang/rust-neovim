@@ -273,8 +273,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
 fn split_window() -> bool {
     crate::value::window::host::set_tab_modifier(0);
     let flags = diff_split_flags(super::retired::diff_flags());
-    // SAFETY: Main-thread window split after resetting `cmdmod.cmod_tab`.
-    unsafe { window::reovim_win_split(0, flags) != 0 }
+    window::reovim_win_split(0, flags) != 0
 }
 
 pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {

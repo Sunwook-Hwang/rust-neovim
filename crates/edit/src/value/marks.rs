@@ -143,8 +143,7 @@ fn got_int() -> bool {
 
 #[inline]
 fn buflist_nr2name(number: i32, full: bool) -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; buffer list is initialized.
-    unsafe { crate::value::window::reovim_buflist_nr2name(number, i32::from(full), 1) }
+    crate::value::window::reovim_buflist_nr2name(number, i32::from(full), 1)
 }
 
 #[inline]
@@ -987,15 +986,12 @@ use reovim_mark_check as mark_check;
 fn switch_to_mark_buf(m: &Mark, pcmark: bool) -> i32 {
     let cur_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     if m.number != cur_num {
-        // SAFETY: Single-threaded editor runtime; `buflist_getfile` validates `m.number`.
-        if unsafe {
-            crate::value::window::reovim_buflist_getfile(
-                m.number,
-                m.position.line,
-                i32::from(pcmark),
-                0,
-            )
-        } == 1
+        if crate::value::window::reovim_buflist_getfile(
+            m.number,
+            m.position.line,
+            i32::from(pcmark),
+            0,
+        ) == 1
         {
             4
         } else {

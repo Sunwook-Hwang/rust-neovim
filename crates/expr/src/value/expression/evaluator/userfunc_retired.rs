@@ -190,7 +190,6 @@ pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_exception_state_re
 
 pub(super) use crate::upcalls::reovim_lua_typval_call as nlua_typval_call;
 pub(super) use crate::upcalls::reovim_lua_typval_callable as typval_exec_lua_callable;
-pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_report_make_pending as report_make_pending;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort as update_force_abort;
 
 /// `funcargs` (formerly reached through the removed `parser::UserHost`).

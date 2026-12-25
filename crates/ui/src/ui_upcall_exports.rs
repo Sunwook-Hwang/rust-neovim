@@ -243,23 +243,19 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_describe_text(buf: *mut u
     }
 }
 
-/// # Safety
 /// Returns the `idx`-th defined sign name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_sign_get_name")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_get_name(
+pub extern "C-unwind" fn reovim_upcall_l6u_sign_get_name(
     xp: &reovim_base::expand::Expand,
     idx: i32,
 ) -> *mut u8 {
-    // SAFETY: caller guarantees `xp` is a valid expand context pointer.
-    unsafe { crate::signs::retired::get_sign_name(xp, idx) }
+    crate::signs::commands::get_sign_name(xp, idx)
 }
 
-/// # Safety
 /// Frees all sign definitions during shutdown.
 #[unsafe(export_name = "reovim_upcall_l6u_sign_free_all")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_free_all() {
-    // SAFETY: invoked during shutdown on the main thread.
-    unsafe { crate::signs::retired::free_signs() }
+pub extern "C-unwind" fn reovim_upcall_l6u_sign_free_all() {
+    crate::signs::free_signs();
 }
 
 #[unsafe(export_name = "reovim_upcall_l6u_menu_show_popupmenu")]

@@ -3,7 +3,8 @@ use super::retired::{clean, exc, life, pend};
 use super::{
     lifecycle::{Exception, reovim_discard_exception, reovim_finish_exception},
     pending::{
-        reovim_report_discard_pending, reovim_report_make_pending, reovim_report_resume_pending,
+        Held, reovim_report_discard_pending, reovim_report_make_pending,
+        reovim_report_resume_pending,
     },
     reovim_aborting, reovim_discard_pending_return, reovim_free_global_msglist,
 };
@@ -77,14 +78,15 @@ pub fn reovim_cleanup_conditionals(
                     match stack.pending[slot] as i32 {
                         0 => {}
                         16 | 8 | 32 => {
-                            reovim_report_discard_pending(
+                            reovim_report_discard_pending(Held::without_value(
                                 stack.pending[slot] as i32,
-                                ptr::null_mut(),
-                            );
+                            ));
                             stack.pending[slot] = 0;
                         }
                         24 => {
-                            reovim_report_discard_pending(24, stack.values[slot]);
+                            reovim_report_discard_pending(Held::Return(
+                                stack.values[slot].cast::<crate::value::Value>().as_ref(),
+                            ));
                             reovim_discard_pending_return(stack.values[slot].cast());
                             stack.pending[slot] = 0;
                         }
@@ -93,10 +95,9 @@ pub fn reovim_cleanup_conditionals(
                                 if stack.pending[slot] & 4 != 0 && !stack.values[slot].is_null() {
                                     reovim_discard_exception(stack.values[slot].cast(), false);
                                 } else {
-                                    reovim_report_discard_pending(
+                                    reovim_report_discard_pending(Held::without_value(
                                         stack.pending[slot] as i32,
-                                        ptr::null_mut(),
-                                    );
+                                    ));
                                 }
                                 stack.pending[slot] = 0;
                             }
@@ -175,7 +176,7 @@ pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
             reovim_base::editor_globals::set_got_int(false);
             reovim_base::editor_globals::set_did_emsg(0);
             // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
-            reovim_report_make_pending(0, cleanup.exception.cast());
+            reovim_report_make_pending(Held::Nothing);
         } else {
             cleanup.pending = 0;
             cleanup.exception = ptr::null_mut();
@@ -193,7 +194,7 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
             if pending & 4 != 0 {
                 reovim_discard_exception(cleanup.exception, false);
             } else {
-                reovim_report_discard_pending(pending, ptr::null_mut());
+                reovim_report_discard_pending(Held::without_value(pending));
             }
             if !(*exc::messages()).is_null() {
                 reovim_free_global_msglist();
@@ -214,14 +215,13 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
             if pending & 4 != 0 {
                 reovim_base::editor_globals::set_need_rethrow(true);
             }
-            reovim_report_resume_pending(
-                pending,
-                if pending & 4 != 0 {
-                    *exc::current()
-                } else {
-                    ptr::null_mut()
-                },
-            );
+            reovim_report_resume_pending(if pending & 4 != 0 {
+                Held::Exception(core::ffi::CStr::from_ptr(
+                    (*(*exc::current()).cast::<Exception>()).value.cast(),
+                ))
+            } else {
+                Held::without_value(pending)
+            });
         }
     }
 }

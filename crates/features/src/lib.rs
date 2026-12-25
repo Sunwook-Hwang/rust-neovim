@@ -557,13 +557,6 @@ pub extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_restore(
 pub extern "C-unwind" fn reovim_upcall_feat_ex_update_force_abort() {
     crate::ex_eval::retired::c_update_force_abort()
 }
-#[unsafe(export_name = "reovim_upcall_feat_ex_report_make_pending")]
-pub extern "C-unwind" fn reovim_upcall_feat_ex_report_make_pending(
-    pending: i32,
-    value: *mut core::ffi::c_void,
-) {
-    crate::ex_eval::retired::c_report_make_pending(pending, value)
-}
 #[unsafe(export_name = "reovim_upcall_feat_ex_cleanup_conditionals")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_cleanup_conditionals(
     stack: *mut core::ffi::c_void,
@@ -590,7 +583,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
     let index = crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack, 0, 1);
     if index >= 0 {
         stack.pending[index as usize] = 32;
-        crate::ex_eval::pending::reovim_report_make_pending(32, core::ptr::null_mut());
+        crate::ex_eval::pending::reovim_report_make_pending(crate::ex_eval::pending::Held::Finish);
         true
     } else {
         false

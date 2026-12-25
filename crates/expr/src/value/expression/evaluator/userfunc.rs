@@ -2467,7 +2467,9 @@ function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanim
                     *(*cur).result = number_value(0);
                 }
             }
-            reovim_features::reovim_upcall_feat_ex_report_make_pending(24, value.cast());
+            reovim_features::ex_eval::pending::reovim_report_make_pending(
+reovim_features::ex_eval::pending::Held::Return(value.as_ref()),
+);
         } else {
             (*cur).returned = 1;
             if !reanimate && let Some(src_val) = value.as_ref() {

@@ -6,10 +6,10 @@ use super::{
 };
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc, reovim_xstrdup};
 use crate::garray::string_len as length;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
+use crate::value::Value;
+use core::{ffi::CStr, ptr};
+use std::ffi::CString;
 /// Pure Safe Rust prefix check for `"Vim E###: "` error messages: returns byte offset `4`
 /// to strip the leading `"Vim "` prefix, or `0` otherwise.
 pub(crate) fn strip_vim_error_prefix_offset(bytes: &[u8]) -> usize {
@@ -94,93 +94,110 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
         true
     }
 }
-fn report_pending(action: i32, pending: i32, value: *mut c_void) {
-    use super::retired::exception_text;
-    use crate::message::{FormatArg, format_to_buf};
-    // SAFETY: `value` is valid for `pending` flags on the editor main thread.
+/// What a `:finally` clause holds back until it ends.
+#[derive(Clone, Copy)]
+pub enum Held<'a> {
+    Nothing,
+    Break,
+    Continue,
+    Finish,
+    /// A `:return` and its value.
+    Return(Option<&'a Value>),
+    /// An exception and its value.
+    Exception(&'a CStr),
+    Error,
+    Interrupt,
+    ErrorAndInterrupt,
+}
+impl Held<'_> {
+    /// The `CSTP_` flags of a conditional that holds no value.
+    ///
+    /// # Panics
+    /// When `pending` names an exception.
+    pub fn without_value(pending: i32) -> Self {
+        assert!(pending & 4 == 0, "an exception has a value");
+        match pending {
+            0 => Self::Nothing,
+            8 => Self::Break,
+            16 => Self::Continue,
+            24 => Self::Return(None),
+            32 => Self::Finish,
+            _ if pending & 3 == 3 => Self::ErrorAndInterrupt,
+            _ if pending & 1 != 0 => Self::Error,
+            _ => Self::Interrupt,
+        }
+    }
+}
+/// The `:return` command that gives `value`, shortened as in a message.
+fn return_command(value: Option<&Value>) -> CString {
+    let value = value.map_or(ptr::null(), ptr::from_ref);
+    // SAFETY: `value` is null or borrowed, and the callee only reads it. The text it returns is
+    // NUL-terminated and ours to free.
     unsafe {
-        assert!(!value.is_null() || pending & 4 == 0);
-        let message = exception_text(match action {
-            0 => 8,
-            1 => 9,
-            _ => 10,
-        });
-        let mut exception_message = Vec::new();
-        let mut message = message;
-        let mut returned: *mut u8 = ptr::null_mut();
-        let text = match pending {
-            0 => return,
-            16 => FormatArg::Str(c":continue"),
-            8 => FormatArg::Str(c":break"),
-            32 => FormatArg::Str(c":finish"),
-            24 => {
-                returned = (pend::return_command())(value);
-                FormatArg::from_ptr(returned)
-            }
-            _ => {
-                if pending & 4 != 0 {
-                    let mut head = [0u8; 64];
-                    let len =
-                        format_to_buf(&mut head, message, &[FormatArg::Str(exception_text(11))]);
-                    exception_message.extend_from_slice(&head[..len]);
-                    exception_message.extend_from_slice(b": %s\0");
-                    message = CStr::from_bytes_until_nul(&exception_message).unwrap_or(c"");
-                    FormatArg::from_ptr((*value.cast::<Exception>()).value)
-                } else {
-                    FormatArg::Str(exception_text(if pending & 3 == 3 {
-                        12
-                    } else if pending & 1 != 0 {
-                        13
-                    } else {
-                        14
-                    }))
-                }
-            }
-        };
+        let text = get_return_cmd(value.cast_mut().cast());
+        let owned = CStr::from_ptr(text.cast()).to_owned();
+        reovim_base::allocation::ops::free(text.cast());
+        owned
+    }
+}
+/// Says under 'verbose' or in the debugger what happens to `held`.
+fn report(action: &'static CStr, held: Held<'_>) {
+    use crate::message::{FormatArg, smsg_fmt};
+    let debugging = reovim_base::editor_globals::debug_break_level() > 0;
+    if reovim_base::option_values::VERBOSE.get() < 14 && !debugging {
+        return;
+    }
+    if !debugging {
+        crate::message::reovim_verbose_enter();
+    }
+    let returned;
+    let text = match held {
+        Held::Nothing => None,
+        Held::Break => Some(c":break"),
+        Held::Continue => Some(c":continue"),
+        Held::Finish => Some(c":finish"),
+        Held::Return(value) => {
+            returned = return_command(value);
+            Some(&*returned)
+        }
+        Held::Exception(value) => Some(value),
+        Held::Error => Some(c"Error"),
+        Held::Interrupt => Some(c"Interrupt"),
+        Held::ErrorAndInterrupt => Some(c"Error and interrupt"),
+    };
+    if let Some(text) = text {
         let saved = reovim_base::editor_globals::msg_silent();
-        if reovim_base::editor_globals::debug_break_level() > 0 {
+        if debugging {
             reovim_base::editor_globals::set_msg_silent(0);
         }
         reovim_base::editor_globals::adjust_no_wait_return(1);
         reovim_base::editor_globals::set_msg_scroll(1);
-        crate::message::smsg_fmt(0, message, &[text]);
+        let (text, action) = (FormatArg::Str(text), FormatArg::Str(action));
+        if matches!(held, Held::Exception(_)) {
+            smsg_fmt(0, c"Exception %s: %s", &[action, text]);
+        } else {
+            smsg_fmt(0, c"%s %s", &[text, action]);
+        }
         crate::message::msg_puts_bytes(b"\n");
         reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
         reovim_base::editor_globals::adjust_no_wait_return(-1);
-        if reovim_base::editor_globals::debug_break_level() > 0 {
+        if debugging {
             reovim_base::editor_globals::set_msg_silent(saved);
         }
-        if pending == 24 {
-            reovim_base::allocation::ops::free(returned.cast());
-        }
+    }
+    if !debugging {
+        crate::message::reovim_verbose_leave();
     }
 }
-fn report_action(action: i32, pending: i32, value: *mut c_void) {
-    // SAFETY: `value` and main-thread diagnostics/verbose globals are valid.
-    unsafe {
-        if reovim_base::option_values::VERBOSE.get() >= 14
-            || reovim_base::editor_globals::debug_break_level() > 0
-        {
-            if reovim_base::editor_globals::debug_break_level() <= 0 {
-                (life::verbose_enter())();
-            }
-            report_pending(action, pending, value);
-            if reovim_base::editor_globals::debug_break_level() <= 0 {
-                (life::verbose_leave())();
-            }
-        }
-    }
+pub fn reovim_report_make_pending(held: Held<'_>) {
+    report(c"made pending", held);
 }
-macro_rules! report_export {
-    ($name:ident,$action:expr) => {
-        pub extern "C-unwind" fn $name(pending: i32, value: *mut c_void) {
-            report_action($action, pending, value);
-        }
-    };
+pub(crate) fn reovim_report_resume_pending(held: Held<'_>) {
+    report(c"resumed", held);
 }
-report_export!(reovim_report_make_pending, 0);
-report_export!(reovim_report_resume_pending, 1);
-report_export!(reovim_report_discard_pending, 2);
+pub(crate) fn reovim_report_discard_pending(held: Held<'_>) {
+    report(c"discarded", held);
+}
 
 #[cfg(test)]
 mod tests {

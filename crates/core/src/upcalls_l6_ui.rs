@@ -151,8 +151,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_syn_maybe_enable();
     pub fn reovim_upcall_l6u_syn_stack_free_all(block: *mut c_void);
     pub fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32);
-    pub fn reovim_upcall_l6u_sign_get_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8;
-    pub fn reovim_upcall_l6u_sign_free_all();
+    pub safe fn reovim_upcall_l6u_sign_get_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l6u_sign_free_all();
     pub safe fn reovim_upcall_l6u_menu_show_popupmenu(
         state: i32,
         visual_active: bool,
@@ -314,7 +317,6 @@ mod link_test_stubs {
         ex_menutranslate(V);
         ex_match(V);
         ex_ownsyntax(V);
-        ex_sign(V);
         ex_syntax(V);
         ex_syntime(V);
         f_clearmatches(V, V);

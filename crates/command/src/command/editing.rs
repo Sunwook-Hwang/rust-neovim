@@ -576,8 +576,7 @@ fn open_in_split(e: &mut ExCommand<'_>, old: *mut c_void) {
     } else {
         0
     };
-    // SAFETY: The current window may be split between two commands.
-    if unsafe { editing_native::split(size, flags) } == 0 {
+    if editing_native::split(size, flags) == 0 {
         return;
     }
     if !e.arg().is_empty() {
