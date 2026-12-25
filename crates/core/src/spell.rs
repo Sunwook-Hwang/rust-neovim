@@ -16,21 +16,14 @@ pub mod output {
         reovim_spell_output_dump, reovim_spell_output_prefixes, reovim_spell_output_word,
     };
 
-    /// Matches C `ex_spellrepall` ABI contract; ignores `_e`.
-    pub extern "C-unwind" fn reovim_spell_output_replace(_e: *mut Exarg) {
-        reovim_text::spell_output::reovim_spell_output_replace_inner()
-    }
+    pub use reovim_text::spell_output::{
+        reovim_spell_output_info_inner as ex_spellinfo,
+        reovim_spell_output_replace_inner as ex_spellrepall,
+    };
 
-    /// Matches C `ex_spellinfo` ABI contract; ignores `_e`.
-    pub extern "C-unwind" fn reovim_spell_output_info(_e: *mut Exarg) {
-        reovim_text::spell_output::reovim_spell_output_info_inner()
-    }
-
-    /// # Safety
-    /// Caller guarantees `e` is a valid `Exarg` pointer.
-    pub unsafe extern "C-unwind" fn reovim_spell_output_ex_dump(e: *mut Exarg) {
-        // SAFETY: Caller guarantees `e` is a valid `Exarg` pointer.
-        unsafe { reovim_text::spell_output::reovim_spell_output_ex_dump_force((*e).forceit != 0) }
+    /// `:spelldump`.
+    pub fn ex_spelldump(command: &Exarg) {
+        reovim_text::spell_output::reovim_spell_output_ex_dump_force(command.forceit != 0);
     }
 }
 pub use reovim_text::spell_phonetic as phonetic;

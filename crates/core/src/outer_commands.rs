@@ -27,10 +27,10 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     emenu: menu::ex_emenu,
     finish: runtime::commands::reovim_ex_finish,
     history: cmdhist::entry_ex_history,
-    intro: version::ex_intro,
+    intro: |_| version::ex_intro(),
     jumps: |_| reovim_edit::value::marks::reovim_ex_jumps(),
     loadkeymap: digraph::ex_loadkeymap,
-    loadview: session::c_ex_loadview,
+    loadview: |command| session::c_ex_loadview(command),
     lua: executor::reovim_lua_ex_lua,
     luado: executor::reovim_lua_ex_luado,
     luafile: executor::reovim_lua_ex_luafile,
@@ -40,7 +40,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     r#match: matches::entry_ex_match,
     menu: menu::ex_menu,
     menutranslate: menu::ex_menutranslate,
-    mkrc: session::c_ex_mkrc,
+    mkrc: |command| session::c_ex_mkrc(command),
     options: |_| runtime::commands::reovim_ex_options(),
     ownsyntax: syntax::entry_ex_ownsyntax,
     packadd: |command| runtime::pack::reovim_ex_packadd(command),
@@ -56,7 +56,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     syntime: syntax::entry_ex_syntime,
     trust: secure::entry_ex_trust,
     unmap: mapping::ex_unmap,
-    version: version::ex_version,
+    version: |command| version::ex_version(command),
 };
 
 /// Lets the dispatch run the Ex commands of every crate.

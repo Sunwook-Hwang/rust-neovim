@@ -51,7 +51,7 @@ fn parse_view_arg(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, forceit: &mut i32) {
+pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
     let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
     let command = WriteCommand::from_cmdidx(cmdidx);
     let view_session = command.is_view_or_session();
@@ -61,7 +61,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, forceit: &mut i32) {
     let filename: &CStr = if command == WriteCommand::View
         && let Some(view_char) = parse_view_arg(arg.to_bytes())
     {
-        *forceit = 1;
+        forceit = true;
         let Some(name) = get_view_file(view_char) else {
             return;
         };
@@ -78,7 +78,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, forceit: &mut i32) {
         if using_directory && !super::retired::os_isdir(&view_dir) {
             super::retired::vim_mkdir_emsg(view_dir.as_ptr().cast(), 0o755);
         }
-        if let Some(mut out) = SessionFile::open(filename, *forceit != 0, c"wb") {
+        if let Some(mut out) = SessionFile::open(filename, forceit, c"wb") {
             let mut failed = false;
             let flags = if command == WriteCommand::View {
                 reovim_base::editor_globals::VOP_FLAGS.get()

@@ -137,8 +137,8 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
 
 /// # Safety
 /// Undo tree is well formed and Native messaging services are live during list rendering.
-pub unsafe fn undo_list() {
-    // SAFETY: Caller guarantees current buffer's undo tree is well formed on the main thread.
+pub fn undo_list() {
+    // SAFETY: The current buffer's undo tree is well formed on the main thread.
     unsafe {
         let mut line_buf = [0u8; 256];
         let mut changes = 1;

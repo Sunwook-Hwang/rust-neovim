@@ -222,6 +222,7 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
 }}
+pub use {replay::undo_join, report::undo_list};
 safe_entry!("u_save_cursor",entry_u_save_cursor,()->i32,reovim_undo_save_cursor());
 safe_entry!("u_save",entry_u_save,(top:i32,bot:i32)->i32,reovim_undo_save_current(top,bot));
 entry!("u_save_buf",entry_u_save_buf,(b:*mut c_void,top:i32,bot:i32)->i32,reovim_undo_save(b,top,bot));
@@ -248,8 +249,6 @@ entry!("undo_time",entry_undo_time,(step:i32,sec:bool,file:bool,absolute:bool)->
 entry!("undo_fmt_time",entry_undo_fmt_time,(out:*mut u8,capacity:usize,stamp:i64)->(),
     report::format_time(out,capacity,stamp));
 safe_entry!("u_sync",entry_u_sync,(force: bool)->(),reovim_undo_sync(force));
-entry!("ex_undolist",entry_ex_undolist,(_eap:*mut crate::value::abi_types::Exarg)->(),report::undo_list());
-entry!("ex_undojoin",entry_ex_undojoin,(_eap:*mut crate::value::abi_types::Exarg)->(),replay::undo_join());
 entry!("u_unchanged",entry_u_unchanged,(b:*mut c_void)->(),reovim_undo_unchanged(b));
 entry!("u_find_first_changed",entry_u_find_first_changed,()->(),reovim_undo_first_changed());
 entry!("u_update_save_nr",entry_u_update_save_nr,(b:*mut c_void)->(),reovim_undo_save_number(b));

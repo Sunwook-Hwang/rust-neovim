@@ -246,12 +246,10 @@ fn parse_language_arg(arg: &CStr) -> (Option<usize>, i32, &'static CStr, &CStr) 
     )
 }
 
-/// # Safety
-/// `eap` points to a valid `exarg_T`.
-pub unsafe extern "C-unwind" fn ex_language(eap: *mut crate::value::abi_types::Exarg) {
+pub fn ex_language(command: &crate::value::abi_types::Exarg) {
     // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` with NUL-terminated `arg`.
     unsafe {
-        let arg = CStr::from_ptr((*eap).arg.cast());
+        let arg = command.argument();
         let (selection, what, label, name) = parse_language_arg(arg);
         if name.is_empty() {
             let show = |mut current: *mut u8| {

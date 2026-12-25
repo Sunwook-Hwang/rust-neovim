@@ -1,7 +1,6 @@
 //! Production callback defaults enter Rust owners without a C parent relay.
 //! Custom Host callbacks and the public Native spell ABI remain available.
 use super::{characters, dictionary, language, lookup, navigation, output, phonetic};
-use crate::value::abi_types::Exarg;
 use core::{ffi::c_void, ptr};
 
 macro_rules! direct_export {
@@ -40,9 +39,6 @@ pub extern "C-unwind" fn reovim_spell_expand_cap_direct(c: i32) {
 }
 direct!(reovim_spell_previous_direct,(w:*mut c_void)->usize,navigation::reovim_spell_navigation_move(w,-1,0,true,ptr::null_mut()));
 direct!(reovim_spell_dump_direct,(p:*mut u8,i:i32,d:*mut i32,f:i32)->(),output::reovim_spell_output_dump(p,i,d,f));
-direct_export!(safe reovim_spell_repall_direct,(e:*mut Exarg)->(),output::reovim_spell_output_replace(e));
-direct_export!(safe reovim_spell_info_direct,(e:*mut Exarg)->(),output::reovim_spell_output_info(e));
-direct_export!(reovim_spell_ex_dump_direct,(e:*mut Exarg)->(),output::reovim_spell_output_ex_dump(e));
 
 direct!(reovim_spell_option_language_direct,(w:*mut c_void)->*const u8,language::reovim_spell_language_parse_direct(w));
 pub extern "C-unwind" fn reovim_spell_option_direct() -> *const u8 {

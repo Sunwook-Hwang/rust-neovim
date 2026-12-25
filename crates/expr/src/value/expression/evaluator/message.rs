@@ -2,6 +2,7 @@
 use super::retired::hosts;
 use super::*;
 use crate::value::ValueRef;
+use crate::value::ex_command::ExCommand;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use userfunc::Exarg;
@@ -48,7 +49,7 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
     }
 }
 
-pub(crate) fn reovim_message_echo(command: &mut Exarg) {
+pub(crate) fn reovim_message_echo(command: &mut ExCommand<'_>) {
     let skip = command.skip != 0;
     let with_spaces = command.cmdidx == CMD_ECHO;
     let (mut first, mut clear) = (true, true);
@@ -74,7 +75,8 @@ pub(crate) fn reovim_message_echo(command: &mut Exarg) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    command.nextcmd = next_pointer(next_command(cursor.rest()));
+    let next = offset_in_argument(command, next_command(cursor.rest()));
+    command.set_next_in_arg(next);
     hosts::msg_ext_set_append(false);
     if skip {
         reovim_base::editor_globals::add_emsg_skip(-1);
@@ -92,7 +94,11 @@ pub(crate) fn reovim_message_echo(command: &mut Exarg) {
 }
 
 /// What `:execute`, `:echomsg` or `:echoerr` does with its joined values.
-fn run_joined(command: &mut Exarg, text: &CStr) {
+/// Where `rest`, a part of the argument of `command`, starts in it.
+fn offset_in_argument(command: &Exarg, rest: Option<&CStr>) -> Option<usize> {
+    rest.map(|rest| rest.as_ptr().addr() - command.arg.addr())
+}
+fn run_joined(command: &Exarg, text: &CStr) {
     let ptr = text.as_ptr().cast();
     // SAFETY: `text` is NUL-terminated and `command` the live command, on the main thread.
     unsafe {
@@ -120,7 +126,7 @@ fn run_joined(command: &mut Exarg, text: &CStr) {
     }
 }
 
-pub(crate) fn reovim_message_execute(command: &mut Exarg) {
+pub(crate) fn reovim_message_execute(command: &mut ExCommand<'_>) {
     let skip = command.skip != 0;
     let mut joined: Option<Vec<u8>> = None;
     if skip {
@@ -154,14 +160,14 @@ pub(crate) fn reovim_message_execute(command: &mut Exarg) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    let next = next_pointer(next_command(cursor.rest()));
+    let next = offset_in_argument(command, next_command(cursor.rest()));
     if parsed && let Some(mut out) = joined {
         out.push(0);
         if let Ok(text) = CStr::from_bytes_until_nul(&out) {
             run_joined(command, text);
         }
     }
-    command.nextcmd = next;
+    command.set_next_in_arg(next);
     if skip {
         reovim_base::editor_globals::add_emsg_skip(-1);
     }

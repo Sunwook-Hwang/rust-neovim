@@ -137,9 +137,8 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
     true
 }
 
-/// # Safety
-/// Current buffer has initialized undo state; Native error reporting is allowed.
-pub unsafe fn undo_join() {
+/// `:undojoin`: the next change belongs to the last undo step.
+pub fn undo_join() {
     let mut buf = current_live_mut();
     if buf.as_ref().read(buf::U_NEWHEAD).is_null() {
         return;

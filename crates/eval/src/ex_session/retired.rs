@@ -55,33 +55,12 @@ pub(super) static reovim_write_commands: [i32; 3] = [286, 283, 285];
 
 // C entry points of the retired `ex_session.c`.
 
-/// `void ex_loadview(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument with a NUL-terminated `arg`.
-#[unsafe(export_name = "ex_loadview")]
-pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller provides a valid `exarg_T` whose `arg` field is NUL-terminated.
-    unsafe {
-        let arg = (*eap).arg;
-        ex_loadview(*arg);
-    }
+/// `:loadview`.
+pub fn c_ex_loadview(command: &crate::value::abi_types::Exarg) {
+    ex_loadview(command.argument().to_bytes_with_nul()[0]);
 }
 
-/// `void ex_mkrc(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument with a NUL-terminated `arg`.
-#[unsafe(export_name = "ex_mkrc")]
-pub unsafe extern "C-unwind" fn c_ex_mkrc(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller provides a live `exarg_T` whose `arg` field is NUL-terminated.
-    let (cmdidx, arg, forceit) = unsafe {
-        let exarg = &mut *eap;
-        (
-            exarg.cmdidx,
-            CStr::from_ptr(exarg.arg.cast()),
-            &mut exarg.forceit,
-        )
-    };
-    ex_mkrc(cmdidx, arg, forceit);
+/// `:mkexrc`, `:mkvimrc`, `:mksession` and `:mkview`.
+pub fn c_ex_mkrc(command: &crate::value::abi_types::Exarg) {
+    ex_mkrc(command.cmdidx, command.argument(), command.forceit != 0);
 }

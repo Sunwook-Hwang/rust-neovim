@@ -70,31 +70,16 @@ pub unsafe extern "C-unwind" fn eval_foldexpr(window: *const c_void, prefix: *mu
     unsafe { super::parser::reovim_eval_foldexpr(window, prefix) }
 }
 /// `:echo` and `:echon`.
-///
-/// # Safety
-/// `command` is a live command that nothing else uses during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_echo(command: *mut Exarg) {
-    // SAFETY: the caller keeps the contract above.
-    super::message::reovim_message_echo(unsafe { &mut *command.cast() });
+pub fn ex_echo(command: &mut crate::value::ex_command::ExCommand<'_>) {
+    super::message::reovim_message_echo(command);
 }
 /// `:echohl`.
-///
-/// # Safety
-/// `command` is a live command.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_echohl(command: *mut Exarg) {
-    // SAFETY: the caller keeps the contract above.
-    super::message::reovim_message_highlight(unsafe { &*command.cast() });
+pub fn ex_echohl(command: &Exarg) {
+    super::message::reovim_message_highlight(command);
 }
 /// `:execute`, `:echomsg` and `:echoerr`.
-///
-/// # Safety
-/// `command` is a live command that nothing else uses during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_execute(command: *mut Exarg) {
-    // SAFETY: the caller keeps the contract above.
-    super::message::reovim_message_execute(unsafe { &mut *command.cast() });
+pub fn ex_execute(command: &mut crate::value::ex_command::ExCommand<'_>) {
+    super::message::reovim_message_execute(command);
 }
 /// `eval_call_provider()` of the retired `eval.c`.
 ///
