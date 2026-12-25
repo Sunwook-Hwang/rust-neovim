@@ -262,7 +262,7 @@ fn watcher_close<W: WatcherKind>(w: LiveWatcher<'_, W>, callback: Option<TimeCal
     }
 }
 
-unsafe extern "C" fn time_event_native(argv: *mut *mut c_void) {
+unsafe extern "C" fn time_callback_event_native<const CLOSE: bool>(argv: *mut *mut c_void) {
     if argv.is_null() {
         return;
     }
@@ -271,7 +271,8 @@ unsafe extern "C" fn time_event_native(argv: *mut *mut c_void) {
         let Some(w) = LiveTimeWatcher::from_raw(*argv) else {
             return;
         };
-        if let Some(callback) = w.cb() {
+        let callback = if CLOSE { w.close_cb() } else { w.cb() };
+        if let Some(callback) = callback {
             callback(w.as_ptr(), w.data());
         }
     }
@@ -289,22 +290,7 @@ pub(crate) unsafe fn handle_time_watcher_tick(handle: *mut c_void) {
         }) {
             return;
         }
-        dispatch(events, time_event_native, w.as_ptr());
-    }
-}
-
-unsafe extern "C" fn time_close_event_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the closing `TimeWatcher`.
-    unsafe {
-        let Some(w) = LiveTimeWatcher::from_raw(*argv) else {
-            return;
-        };
-        if let Some(callback) = w.close_cb() {
-            callback(w.as_ptr(), w.data());
-        }
+        dispatch(events, time_callback_event_native::<false>, w.as_ptr());
     }
 }
 
@@ -315,7 +301,7 @@ pub(crate) unsafe fn handle_time_watcher_closed(handle: *mut c_void) {
             return;
         };
         if w.close_cb().is_some() {
-            dispatch(w.events(), time_close_event_native, w.as_ptr());
+            dispatch(w.events(), time_callback_event_native::<true>, w.as_ptr());
         }
     }
 }
@@ -416,7 +402,7 @@ pub use entry_time_watcher_stop as time_watcher_stop;
 mod tests {
     use super::{
         SignalWatcher, TimeWatcher, WatcherKind, build_watcher_event, runtime,
-        should_skip_blockable_tick, time_event_native,
+        should_skip_blockable_tick, time_callback_event_native,
     };
     use core::{mem::size_of, ptr};
 
@@ -432,7 +418,7 @@ mod tests {
     #[test]
     fn build_watcher_event_places_watcher_in_argv0_and_zeroes_rest() {
         let sentinel = ptr::without_provenance_mut(0x1234);
-        let event = build_watcher_event(time_event_native, sentinel);
+        let event = build_watcher_event(time_callback_event_native::<false>, sentinel);
         assert!(event.handler.is_some());
         assert_eq!(event.argv[0], sentinel);
         assert!(event.argv[1..].iter().all(|p| p.is_null()));
