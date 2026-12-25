@@ -572,7 +572,7 @@ pub fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
         return;
     };
     // SAFETY: `win` and `dict` are live non-null window/dict pointers on the editor main thread.
-    unsafe { funcs_retired::native::get_tagstack(win.as_ptr(), dict.as_ptr().cast()) };
+    unsafe { funcs_retired::native::get_tagstack(win.as_ptr(), &mut dict) };
 }
 
 pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {

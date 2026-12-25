@@ -378,12 +378,9 @@ pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: D
     // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe { super::control::reovim_value_uniq(argvars, rettv) }
 }
-val_entry!("tv_dict_alloc", entry_tv_dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict);
 val_entry!("tv_dict_free", entry_tv_dict_free, reovim_tv_dict_free, (d: *mut Dict) -> ());
 val_entry!("tv_dict_unref", entry_tv_dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> ());
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
-val_entry!("tv_dict_add_list", entry_tv_dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32);
-val_entry!("tv_dict_add_nr", entry_tv_dict_add_nr, reovim_tv_dict_add_nr, (d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32);
 val_entry!("tv_blob_equal", entry_tv_blob_equal, reovim_tv_blob_equal, (b1: *const Blob, b2: *const Blob) -> bool);
 val_entry!("tv_blob_check_index", entry_tv_blob_check_index, reovim_tv_blob_check_index, (len: i32, n1: i64, quiet: bool) -> i32);
 val_entry!("tv_blob_check_range", entry_tv_blob_check_range, reovim_tv_blob_check_range, (len: i32, n1: i64, n2: i64, quiet: bool) -> i32);

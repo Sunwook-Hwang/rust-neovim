@@ -1153,7 +1153,7 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
                             }
                         };
                         let list = buffer_list(bytes);
-                        value::reovim_tv_dict_add_list(dict, kind, name.len(), list);
+                        (*dict).add_list(name, &mut *list);
                     } else {
                         let kind_cstr = crate::autocmd::opt_cstr(kind);
                         retired::channel_error(retired::ChannelError::DuplicateStreamKey {
@@ -1393,7 +1393,7 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
         let mut tv = value();
         reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
-        value::reovim_tv_dict_add_dict(v, c"info".as_ptr().cast(), 4, tv.dict_ptr());
+        (*v).add_dict_ptr(b"info", tv.dict_ptr());
         (*v).set_keys_readonly();
         crate::autocmd::retired::apply_autocmds(
             event,

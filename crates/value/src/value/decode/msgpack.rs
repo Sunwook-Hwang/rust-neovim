@@ -426,20 +426,16 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
     let pairs = entries.as_chunks_mut::<2>().0;
     if can_build_dict(pairs) {
         *result = Value::unknown();
-        if let Some(dict) = Dict::alloc_new(1) {
-            let mut numbuf = [0u8; 65];
-            for [key_tv, val_tv] in pairs {
-                let key_bytes = ValueRef::from_value(key_tv)
-                    .str_bytes(&mut numbuf)
-                    .unwrap_or(&[]);
-                dict.add_owned(key_bytes, *val_tv);
-                if matches!(val_tv.kind, LIST | DICT) {
-                    val_tv.clear();
-                }
-                key_tv.clear();
-            }
-            *result = Value::new(TypedPayload::Dict(dict));
+        let dict = Dict::alloc_new(1);
+        let mut numbuf = [0u8; 65];
+        for [key_tv, val_tv] in pairs {
+            let key_bytes = ValueRef::from_value(key_tv)
+                .str_bytes(&mut numbuf)
+                .unwrap_or(&[]);
+            dict.insert(key_bytes, *val_tv);
+            key_tv.clear();
         }
+        *result = Value::new(TypedPayload::Dict(dict));
         return;
     }
     let count = pairs.len();

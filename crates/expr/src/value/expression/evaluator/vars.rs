@@ -788,7 +788,7 @@ pub(super) fn init() {
     for &index in &indices[3..=4] {
         with_vim_value_mut(index, |value| {
             value.clear();
-            let dict = Dict::alloc_with_lock(2).unwrap_or_else(|| std::process::abort());
+            let dict = Dict::alloc_with_lock(2);
             dict.refs += 1;
             value.set_payload(TypedPayload::Dict(dict));
         });
@@ -831,9 +831,7 @@ pub(super) fn init() {
 }
 /// Sets `v:msgpack_types`, whose lists the decoder compares by address.
 fn init_msgpack_types(index: i32) {
-    let Some(types) = Dict::alloc_with_lock(2) else {
-        std::process::abort();
-    };
+    let types = Dict::alloc_with_lock(2);
     let lists = retired::msgpack_type_names.map(|name| {
         let Some(list) = List::alloc_new(0) else {
             std::process::abort();

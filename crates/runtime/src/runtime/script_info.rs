@@ -145,12 +145,11 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             if path.is_null() || (filter && !reovim_regex_exec(&mut matches, path, 0)) {
                 continue;
             }
-            let d = value::reovim_tv_dict_alloc();
-            value::reovim_tv_list_append_dict(list, d);
-            value::reovim_tv_dict_add_str_len(d, c"name".as_ptr().cast(), 4, path, -1);
-            value::reovim_tv_dict_add_nr(d, c"sid".as_ptr().cast(), 3, n.into());
-            value::reovim_tv_dict_add_nr(d, c"version".as_ptr().cast(), 7, 1);
-            value::reovim_tv_dict_add_bool(d, c"autoload".as_ptr().cast(), 8, 0);
+            let d = Dict::alloc_new(0);
+            d.add_text(b"name", Some(CStr::from_ptr(path.cast())));
+            d.add_number(b"sid", n.into());
+            d.add_number(b"version", 1);
+            d.add_bool(b"autoload", false);
             if id > 0 {
                 let vars = load::<*mut c_void>(scripts::script(n), retired::SCRIPTITEM_SN_VARS_OFF);
                 let copied = value::reovim_tv_dict_copy(
@@ -159,14 +158,10 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                     true,
                     crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id(),
                 );
-                value::reovim_tv_dict_add_dict(d, c"variables".as_ptr().cast(), 9, copied);
-                value::reovim_tv_dict_add_list(
-                    d,
-                    c"functions".as_ptr().cast(),
-                    9,
-                    reovim_get_script_local_funcs(n),
-                );
+                d.add_dict_ptr(b"variables", copied);
+                d.add_list(b"functions", &mut *reovim_get_script_local_funcs(n));
             }
+            (*list).append_dict(d);
         }
         reovim_regex_free_program(matches.prog);
         xfree(pat.cast());

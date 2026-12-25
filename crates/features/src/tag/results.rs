@@ -156,34 +156,29 @@ pub(crate) fn expand_tags(names: bool, pattern: &CStr) -> Option<FoundNames> {
         (status != 0).then_some(found)
     }
 }
-fn field(d: *mut Dict, key: &[u8], start: *const u8, end: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `d` is valid and `start..end` is readable.
-    unsafe {
-        if (*d).find_item(key).is_some() {
-            if reovim_base::option_values::VERBOSE.get() > 0 {
-                duplicate(Some(key));
-            }
-            return 0;
+fn field(d: &mut Dict, key: &[u8], start: *const u8, end: *const u8) -> bool {
+    if d.find_item(key).is_some() {
+        if reovim_base::option_values::VERBOSE.get() > 0 {
+            duplicate(Some(key));
         }
-        let mut buf = Vec::new();
-        if !start.is_null() {
-            let slice = if end.is_null() {
-                trim_trailing_crlf(core::slice::from_raw_parts(
-                    start,
-                    crate::text::length(start),
-                ))
-            } else {
-                core::slice::from_raw_parts(start, end.offset_from(start) as usize)
-            };
-            let len = slice.len().min(super::files::MAX_PATH - 1);
-            buf.reserve_exact(len + 1);
-            buf.extend_from_slice(&slice[..len]);
-        }
-        buf.push(0);
-        value::reovim_tv_dict_add_str_len(d, key.as_ptr(), key.len(), buf.as_ptr(), -1)
+        return false;
     }
+    // SAFETY: Caller guarantees `start..end` is readable.
+    let text = unsafe {
+        if start.is_null() {
+            &[]
+        } else if end.is_null() {
+            trim_trailing_crlf(core::slice::from_raw_parts(
+                start,
+                crate::text::length(start),
+            ))
+        } else {
+            core::slice::from_raw_parts(start, end.offset_from(start) as usize)
+        }
+    };
+    d.add_bytes(key, &text[..text.len().min(super::files::MAX_PATH - 1)])
 }
-pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *mut u8) -> i32 {
+pub(crate) fn reovim_tag_get_results(list: &mut List, pat: *mut u8, filename: *mut u8) -> i32 {
     // SAFETY: Caller guarantees `list`, `pat`, `filename`, and `frame` follow tag search contracts.
     unsafe {
         let mut count: i32 = 0;
@@ -214,28 +209,17 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
                 crate::regex::free(record.cast());
                 continue;
             }
-            let d = value::reovim_tv_dict_alloc();
-            value::reovim_tv_list_append_dict(list, d);
+            let d = Dict::alloc_new(0);
             let full = super::files::reovim_tag_full_filename(&t);
-            if field(d, b"name", t.name, t.name_end) == 0
-                || field(d, b"filename", full, ptr::null()) == 0
-                || field(d, b"cmd", t.command, t.command_end) == 0
-                || field(
-                    d,
-                    b"kind",
-                    t.kind,
-                    if t.kind.is_null() {
-                        ptr::null()
-                    } else {
-                        t.kind_end
-                    },
-                ) == 0
-                || value::reovim_tv_dict_add_nr(
-                    d,
-                    c"static".as_ptr().cast(),
-                    6,
-                    i64::from(static_tag),
-                ) == 0
+            let kind_end = match t.kind.is_null() {
+                true => ptr::null(),
+                false => t.kind_end,
+            };
+            if !field(d, b"name", t.name, t.name_end)
+                || !field(d, b"filename", full, ptr::null())
+                || !field(d, b"cmd", t.command, t.command_end)
+                || !field(d, b"kind", t.kind, kind_end)
+                || !d.add_number(b"static", i64::from(static_tag))
             {
                 result = 0;
             }
@@ -257,11 +241,12 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
                 for ext in ext_fields {
                     let val_start = ext.value.as_ptr();
                     let val_end = val_start.add(ext.value.len());
-                    if field(d, ext.key, val_start, val_end) == 0 {
+                    if !field(d, ext.key, val_start, val_end) {
                         result = 0;
                     }
                 }
             }
+            list.append_dict(d);
             crate::regex::free(record.cast());
         }
         crate::regex::free(matches.cast());

@@ -536,7 +536,6 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-pub(super) use crate::value::control::reovim_value_dict_add_str as tv_dict_add_str;
 use crate::value::expression::callback_release;
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_throwpoint as v_throwpoint;

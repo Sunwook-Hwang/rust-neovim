@@ -1,9 +1,6 @@
 //! Terminal/UI/filetype triggers retain their independent reentrancy and saved-state rules.
 use super::{dispatch, field, retired};
-use crate::{
-    event::multiqueue::{self, Event},
-    value,
-};
+use crate::event::multiqueue::{self, Event};
 use core::{
     ffi::c_void,
     ptr,
@@ -132,7 +129,7 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
         super::retired::get_v_event(ptr::addr_of_mut!(saved).cast()).cast();
     debug_assert!(chanid < i64::MAX as u64);
 
-    value::reovim_tv_dict_add_nr(dict, c"chan".as_ptr().cast(), 4, chanid as i64);
+    (*dict).add_number(b"chan", chanid as i64);
     (*dict).set_keys_readonly();
     apply(EVENTS[if attached { 2 } else { 3 }], current());
     super::retired::restore_v_event(dict.cast(), ptr::addr_of_mut!(saved).cast());

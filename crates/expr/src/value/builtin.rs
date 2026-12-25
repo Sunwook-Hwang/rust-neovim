@@ -222,7 +222,7 @@ pub fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `list`, `pattern`, and `filename` are valid main-thread pointers for `get_tags`.
     unsafe {
         crate::value::expression::evaluator::funcs_retired::native::get_tags(
-            list.as_ptr(),
+            &mut *list.as_ptr(),
             pattern.as_ptr().cast_mut().cast(),
             filename.map_or(ptr::null_mut(), |f| f.as_ptr().cast_mut().cast()),
         );

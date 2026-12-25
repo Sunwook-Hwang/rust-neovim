@@ -4,7 +4,7 @@ use crate::{
     event::multiqueue::{self, Event},
     hashtab,
     script::api_object::{ApiError, ApiObject},
-    value::{self, Dict, TypedPayload, Value, abi_types::AutoCommandSave},
+    value::{Dict, TypedPayload, Value, abi_types::AutoCommandSave},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -445,8 +445,11 @@ fn deferred(argv: *mut *mut c_void) {
                         super::retired::api_clear_error(&mut error);
                         continue;
                     }
-                    value::reovim_tv_dict_add_tv(event, item.key.data, item.key.size, &tv);
-                    super::retired::tv_clear(&mut tv);
+                    let key = match item.key.data.is_null() {
+                        true => &[],
+                        false => core::slice::from_raw_parts(item.key.data.cast(), item.key.size),
+                    };
+                    (*event).insert(key, tv);
                 }
             }
             (*event).set_keys_readonly();

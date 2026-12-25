@@ -121,12 +121,12 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void);
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_get_tags(
-        list: *mut crate::value::List,
+        list: &mut crate::value::List,
         pat: *mut u8,
         buf_fname: *mut u8,
     ) -> i32;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_get_tagstack(wp: *mut c_void, retdict: *mut c_void);
+    pub fn reovim_upcall_feat_tag_get_tagstack(wp: *mut c_void, retdict: &mut crate::value::Dict);
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_set_tagstack(
         wp: *mut c_void,
@@ -566,7 +566,7 @@ mod test_stubs {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(_: *mut c_void) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
-        _: *mut crate::value::List,
+        _: &mut crate::value::List,
         _: *mut u8,
         _: *mut u8,
     ) -> i32 {
@@ -574,7 +574,7 @@ mod test_stubs {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
         _: *mut c_void,
-        _: *mut c_void,
+        _: &mut crate::value::Dict,
     ) {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_tagstack(

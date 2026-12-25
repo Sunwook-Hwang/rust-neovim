@@ -43,11 +43,11 @@ const _: () = {
 };
 check_upcall_feat!(
     reovim_upcall_feat_tag_get_tags,
-    (*mut reovim_state::value::List, *mut u8, *mut u8) -> i32
+    (&mut reovim_state::value::List, *mut u8, *mut u8) -> i32
 );
 check_upcall_feat!(
     reovim_upcall_feat_tag_get_tagstack,
-    (*mut c_void, *mut c_void)
+    (*mut c_void, &mut reovim_state::value::Dict)
 );
 check_upcall_feat!(reovim_upcall_feat_tag_set_tagstack, (*mut c_void, *const c_void, i32) -> i32);
 check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));

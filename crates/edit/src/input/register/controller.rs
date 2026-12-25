@@ -1,9 +1,6 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
 use super::YankRegister;
-use crate::input::complete::{
-    VEventGuard,
-    host::{DictField, dict_set},
-};
+use crate::input::complete::VEventGuard;
 use crate::value::List;
 use crate::{
     input::buffer::OperatorArguments,
@@ -327,20 +324,14 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
     let (name, operator) = (o.register as u8, operation_character(o.operation) as u8);
     let (name, operator) = ([name], [operator]);
     let mut guard = VEventGuard::enter();
-    let set = |key, field| dict_set(guard.event, key, field);
-    set(c"regcontents", DictField::List(list));
-    set(c"regtype", DictField::Bytes(kind));
-    set(
-        c"regname",
-        DictField::Bytes(&name[..usize::from(name[0] != 0)]),
-    );
-    set(c"inclusive", DictField::Bool(o.inclusive));
-    set(
-        c"operator",
-        DictField::Bytes(&operator[..usize::from(operator[0] != 0)]),
-    );
-    set(c"visual", DictField::Bool(o.visual));
-    guard.dict().set_keys_readonly();
+    let event = guard.dict();
+    event.add_list(b"regcontents", list);
+    event.add_bytes(b"regtype", kind);
+    event.add_bytes(b"regname", &name);
+    event.add_bool(b"inclusive", o.inclusive);
+    event.add_bytes(b"operator", &operator);
+    event.add_bool(b"visual", o.visual);
+    event.set_keys_readonly();
     let _lock = reovim_base::live_state::TextLock::enter();
     autocommands();
 }

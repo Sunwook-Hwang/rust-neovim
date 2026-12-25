@@ -3783,7 +3783,7 @@ fn shows_key_name(index: i32, character: i64) -> bool {
 }
 
 option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::value::Dict, {
-    let dict = crate::value::reovim_tv_dict_alloc();
+    let dict = crate::value::Dict::alloc_new(0);
     for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
         let scopes = option.scopes;
@@ -3791,7 +3791,7 @@ option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::valu
             let slot = effective_slot(option,OptionOwners::current());
             let value = crate::options::host::option_as_tv(slot_value(option.index,slot),true);
             let name = option.name.as_ptr().cast_mut().cast::<u8>();
-            crate::value::reovim_tv_dict_add_tv(dict,name,bytes(name).len(),&value);
+            dict.add_copy(bytes(name), &value);
         }
     }
     dict

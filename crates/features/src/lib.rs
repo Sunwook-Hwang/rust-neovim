@@ -82,7 +82,7 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tags")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
-        list: *mut crate::value::List,
+        list: &mut crate::value::List,
         pat: *mut u8,
         buf_fname: *mut u8,
     ) -> i32 {
@@ -91,9 +91,9 @@ pub mod upcall_exports {
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagstack")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
         wp: *mut c_void,
-        retdict: *mut c_void,
+        retdict: &mut crate::value::Dict,
     ) {
-        tag::stack::reovim_tag_stack_get(wp, retdict.cast());
+        tag::stack::reovim_tag_stack_get(wp, retdict);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_tagstack")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_set_tagstack(

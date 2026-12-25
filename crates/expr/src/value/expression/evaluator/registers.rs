@@ -190,9 +190,7 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     if name == i32::from(b'@') {
         name = i32::from(b'"');
     }
-    let Some(dict) = Dict::alloc_new(1) else {
-        return;
-    };
+    let dict = Dict::alloc_new(1);
     ret.set_payload(TypedPayload::Dict(dict));
     let RegContents::List(Some(list)) = reg_contents(name, GREG_EXPR_SRC, true) else {
         return;
@@ -208,7 +206,7 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     if name == i32::from(b'"') {
         dict.add_allocated_string(b"points_to", duplicate_bytes(&[unnamed]));
     } else {
-        dict.add_bool(b"isunnamed", i32::from(name == i32::from(unnamed)));
+        dict.add_bool(b"isunnamed", name == i32::from(unnamed));
     }
 }
 

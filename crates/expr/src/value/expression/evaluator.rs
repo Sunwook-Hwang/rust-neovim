@@ -4541,12 +4541,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                             if let Some(mut dict) = ValueMut::from_value(ret).alloc_dict() {
                                 dict.add_number(b"required", i64::from(required));
                                 dict.add_number(b"optional", i64::from(optional));
-                                dict_add_bool(
-                                    dict.as_ptr(),
-                                    c"varargs".as_ptr().cast(),
-                                    7,
-                                    i32::from(varargs),
-                                );
+                                dict.add_bool(b"varargs", varargs);
                             }
                         }
                         None => {

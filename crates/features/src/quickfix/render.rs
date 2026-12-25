@@ -283,17 +283,14 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
             retired::qftf_cb_ptr()
         };
         if !(*cb).is_none() {
-            let d = value::reovim_tv_dict_alloc_lock(2);
-            for (key, n) in [
-                (c"quickfix", i64::from((*l).kind == 0)),
-                (c"winid", i64::from(win)),
-                (c"id", i64::from((*l).id)),
-                (c"start_idx", i64::from(first)),
-                (c"end_idx", i64::from(last)),
-            ] {
-                value::reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.count_bytes(), n);
-            }
-            (*d).refs += 1;
+            let d = value::Dict::alloc_with_lock(2);
+            d.add_number(b"quickfix", i64::from((*l).kind == 0));
+            d.add_number(b"winid", i64::from(win));
+            d.add_number(b"id", i64::from((*l).id));
+            d.add_number(b"start_idx", i64::from(first));
+            d.add_number(b"end_idx", i64::from(last));
+            d.refs += 1;
+            let d = ptr::from_mut(d);
             let mut argument = Value::new(TypedPayload::Dict(d));
             let mut ret = retired::empty_value();
             *retired::textlock_ptr() += 1;

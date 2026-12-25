@@ -194,29 +194,23 @@ fn reovim_stacktrace_push_item(
     line: i32,
     file: Option<&CStr>,
 ) {
-    let Some(d) = value::Dict::alloc_with_lock(2) else {
-        return;
-    };
+    let d = value::Dict::alloc_with_lock(2);
     if let Some(name) = function_name {
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let name = &name[..end];
         if d.add_owned(
             b"funcref",
             Value::new(TypedPayload::Func(value::duplicate_bytes(name))),
-        ) != 0
-            && let Ok(cstr) = std::ffi::CString::new(name)
+        ) && let Ok(cstr) = std::ffi::CString::new(name)
         {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(&cstr);
         }
     }
     if let Some(event) = event {
-        d.add_allocated_string(b"event", value::duplicate_bytes(event.to_bytes()));
+        d.add_text(b"event", Some(event));
     }
     d.add_number(b"lnum", i64::from(line));
-    d.add_allocated_string(
-        b"filepath",
-        file.map_or(ptr::null_mut(), |s| value::duplicate_bytes(s.to_bytes())),
-    );
+    d.add_text(b"filepath", file);
     let tv = Value::with_lock(TypedPayload::Dict(d), 1);
     list.append_clone(&tv);
 }

@@ -3140,9 +3140,9 @@ fn buflist_new_live<'a>(
         if buffer != *super::host::current_buf() || (*super::host::current_buf()).is_null() {
             buffer = BufferId::alloc().as_ptr();
             let mut new_buf = LiveBufferMut::from_raw(buffer).expect("allocated buffer");
-            let variables = reovim_tv_dict_alloc();
-            new_buf.write(buf::VARS, variables.cast());
-            super::host::init_vars(&mut *variables, &mut new_buf, buf::SCOPE_VARIABLE);
+            let variables = Dict::alloc_new(0);
+            new_buf.write(buf::VARS, ptr::from_mut(variables).cast());
+            super::host::init_vars(variables, &mut new_buf, buf::SCOPE_VARIABLE);
             super::host::init_changedtick(new_buf.as_ptr());
         }
         let mut live_buf = LiveBufferMut::from_raw(buffer).expect("live buffer");

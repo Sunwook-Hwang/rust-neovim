@@ -69,7 +69,6 @@ pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_han
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_object_to_vim as object_to_vim;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_pop as estack_pop;
-pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::check_lnums_nested;
 pub(super) use crate::value::window::retired::close_tabpage;

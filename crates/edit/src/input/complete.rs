@@ -1861,21 +1861,19 @@ pub(crate) mod host {
     pub(crate) use crate::value::mbyte::reovim_mb_isupper as is_upper;
 
     #[inline]
-    pub(crate) fn completed_item(dict: *mut Dict) {
-        if !dict.is_null() {
-            // SAFETY: `dict` is a non-null mutable `Dict` on the main editor thread.
-            unsafe {
-                crate::value::expression::evaluator::reovim_set_vim_var_dict(
-                    completed_item_index(),
-                    dict,
-                )
-            }
+    pub(crate) fn completed_item(dict: &mut Dict) {
+        // SAFETY: `dict` is a live `Dict` on the main editor thread, and `v:completed_item` counts it.
+        unsafe {
+            crate::value::expression::evaluator::reovim_set_vim_var_dict(
+                completed_item_index(),
+                dict,
+            )
         }
     }
 
     #[inline]
     pub(super) fn clear_completed_item() {
-        completed_item(dict_alloc_lock(2));
+        completed_item(Dict::alloc_with_lock(2));
     }
 
     #[inline]
@@ -2034,52 +2032,6 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn aborting() -> bool {
         crate::ex_eval::reovim_aborting()
-    }
-
-    #[inline]
-    pub(super) fn dict_alloc_lock(lock: i32) -> *mut Dict {
-        // SAFETY: Main-thread Vimscript dict allocator is live.
-        unsafe { crate::value::reovim_tv_dict_alloc_lock(lock) }
-    }
-
-    pub(crate) enum DictField<'a> {
-        Bytes(&'a [u8]),
-        Bool(bool),
-        Tv(*const Value),
-        Dict(*mut Dict),
-        /// The dictionary holds the list from then on.
-        List(&'a mut crate::value::List),
-    }
-
-    #[inline]
-    pub(crate) fn dict_set(dict: *mut Dict, key: &CStr, field: DictField<'_>) -> i32 {
-        let key_ptr = key.as_ptr().cast();
-        let key_len = key.count_bytes();
-        // SAFETY: `dict` is a live `Dict`, `key` is NUL-terminated, and each variant's payload is valid.
-        unsafe {
-            match field {
-                DictField::Bytes(bytes) => {
-                    let (p, len) = if bytes.is_empty() {
-                        (c"".as_ptr().cast(), 0)
-                    } else {
-                        (bytes.as_ptr(), bytes.len() as i32)
-                    };
-                    crate::value::reovim_tv_dict_add_str_len(dict, key_ptr, key_len, p, len)
-                }
-                DictField::Bool(v) => {
-                    crate::value::reovim_tv_dict_add_bool(dict, key_ptr, key_len, i32::from(v))
-                }
-                DictField::Tv(tv) => {
-                    crate::value::reovim_tv_dict_add_tv(dict, key_ptr, key_len, tv)
-                }
-                DictField::Dict(sub) => {
-                    crate::value::reovim_tv_dict_add_dict(dict, key_ptr, key_len, sub)
-                }
-                DictField::List(list) => {
-                    crate::value::reovim_tv_dict_add_list(dict, key_ptr, key_len, list)
-                }
-            }
-        }
     }
 
     #[inline]
@@ -3275,33 +3227,26 @@ fn get_cpt_sources_count() -> i32 {
     count_cpt_sources_bytes(source)
 }
 
-fn populate_match_dict(dict: *mut Dict, entry: LiveMatch, include_match: Option<bool>) {
+fn populate_match_dict(dict: &mut Dict, entry: LiveMatch, include_match: Option<bool>) {
     let m = entry.get();
-    host::dict_set(dict, c"word", host::DictField::Bytes(api_bytes(m.text)));
-    for (slot_idx, key) in [(0usize, c"abbr"), (2, c"menu"), (1, c"kind"), (3, c"info")] {
-        entry.with_display_bytes(slot_idx, |bytes| {
-            host::dict_set(dict, key, host::DictField::Bytes(bytes));
-        });
-    }
+    dict.add_bytes(b"word", api_bytes(m.text));
+    entry.with_display_bytes(0, |text| dict.add_bytes(b"abbr", text));
+    entry.with_display_bytes(2, |text| dict.add_bytes(b"menu", text));
+    entry.with_display_bytes(1, |text| dict.add_bytes(b"kind", text));
+    entry.with_display_bytes(3, |text| dict.add_bytes(b"info", text));
     if let Some(in_array) = include_match {
-        host::dict_set(dict, c"match", host::DictField::Bool(in_array));
+        dict.add_bool(b"match", in_array);
     }
     if m.user_data.kind == 0 {
-        host::dict_set(dict, c"user_data", host::DictField::Bytes(&[]));
+        dict.add_bytes(b"user_data", &[]);
     } else {
-        host::dict_set(
-            dict,
-            c"user_data",
-            host::DictField::Tv(&raw const m.user_data),
-        );
+        dict.add_copy(b"user_data", &m.user_data);
     }
 }
 
-fn ins_compl_dict_alloc(entry: LiveMatch) -> *mut crate::value::Dict {
-    let dict = host::dict_alloc_lock(2);
-    if !dict.is_null() {
-        populate_match_dict(dict, entry, None);
-    }
+fn ins_compl_dict_alloc(entry: LiveMatch) -> &'static mut Dict {
+    let dict = Dict::alloc_with_lock(2);
+    populate_match_dict(dict, entry, None);
     dict
 }
 
@@ -4794,16 +4739,10 @@ pub fn reovim_ins_compl_col_range_attr(line: i32, column: i32) -> i32 {
 fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
     let mut guard = VEventGuard::enter();
     let mode_name = host::mode_name_bytes(mode);
-    host::dict_set(
-        guard.event,
-        c"complete_word",
-        host::DictField::Bytes(word.unwrap_or(&[])),
-    );
-    host::dict_set(
-        guard.event,
-        c"complete_type",
-        host::DictField::Bytes(mode_name),
-    );
+    guard
+        .dict()
+        .add_bytes(b"complete_word", word.unwrap_or(&[]));
+    guard.dict().add_bytes(b"complete_type", mode_name);
     let reason: &[u8] = if key == 25 || word.is_some() {
         b"accept"
     } else if key == 5 {
@@ -4811,7 +4750,7 @@ fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
     } else {
         b"discard"
     };
-    host::dict_set(guard.event, c"reason", host::DictField::Bytes(reason));
+    guard.dict().add_bytes(b"reason", reason);
     guard.dict().set_keys_readonly();
     host::completion_event(false);
 }
@@ -4820,15 +4759,12 @@ fn trigger_complete_changed_event(current: i32) {
     let Some(_guard) = CompletionEventGuard::try_enter() else {
         return;
     };
-    let item = if current < 0 {
-        DictMut::alloc().map_or(ptr::null_mut(), DictMut::into_raw)
-    } else if let Some(curr) = curr_match() {
-        ins_compl_dict_alloc(curr)
-    } else {
-        DictMut::alloc().map_or(ptr::null_mut(), DictMut::into_raw)
+    let item = match curr_match().filter(|_| current >= 0) {
+        Some(curr) => ins_compl_dict_alloc(curr),
+        None => Dict::alloc_new(0),
     };
     let mut vevent = VEventGuard::enter();
-    host::dict_set(vevent.event, c"completed_item", host::DictField::Dict(item));
+    vevent.dict().add_dict_ptr(b"completed_item", item);
     host::popup_event_info(vevent.event);
     vevent.dict().set_keys_readonly();
     let saved_lock = host::ComplGlobals::read().text_lock;
@@ -5970,9 +5906,8 @@ fn collect_complete_info_items(
                 && (items || (matches && m.in_array))
                 && let Some(mut d) = DictMut::alloc()
             {
-                let raw = d.as_ptr();
+                populate_match_dict(&mut d, node, (matches && items).then_some(m.in_array));
                 out.append_dict(d);
-                populate_match_dict(raw, node, (matches && items).then_some(m.in_array));
             }
             if curr_num == Some(m.number) {
                 selected = index;
@@ -6012,18 +5947,14 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
             true
         });
     }
-    let mut result = 1;
+    let mut result = true;
     if flags & 1 != 0 {
-        result = host::dict_set(
-            dict.as_ptr(),
-            c"mode",
-            host::DictField::Bytes(ins_compl_mode_bytes()),
-        );
+        result = dict.add_bytes(b"mode", ins_compl_mode_bytes());
     }
-    if result == 1 && flags & 2 != 0 {
+    if result && flags & 2 != 0 {
         result = dict.add_number(b"pum_visible", i64::from(host::popup_visible()));
     }
-    if result == 1 && flags & 64 != 0 {
+    if result && flags & 64 != 0 {
         let cur_col = cursor_pos(curwin()).col.max(0) as usize;
         let end_col = compl_state(|s| s.insertion_end.get()).max(0) as usize;
         result = host::with_current_line(|line| {
@@ -6032,14 +5963,10 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
             } else {
                 &[]
             };
-            host::dict_set(
-                dict.as_ptr(),
-                c"preinserted_text",
-                host::DictField::Bytes(preinserted),
-            )
+            dict.add_bytes(b"preinserted_text", preinserted)
         });
     }
-    if result == 1 && flags & (4 | 8 | 32 | 16) != 0 {
+    if result && flags & (4 | 8 | 32 | 16) != 0 {
         let mut selected = -1;
         let items = flags & 4 != 0;
         let matches = flags & 32 != 0;
@@ -6059,7 +5986,7 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
         } else {
             selected = collect_complete_info_items(None, false, false);
         }
-        if result == 1 && flags & 8 != 0 {
+        if result && flags & 8 != 0 {
             result = dict.add_number(b"selected", selected as i64);
             if let Some(win) = host::preview_window_live() {
                 let handle = host::win_id(win);
@@ -6068,15 +5995,14 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
                 dict.add_number(b"preview_bufnr", number as i64);
             }
         }
-        if result == 1
+        if result
             && selected != -1
             && completed
             && let Some(curr) = curr_match()
-            && let Some(d) = DictMut::alloc()
         {
-            let raw = d.into_raw();
-            populate_match_dict(raw, curr, None);
-            host::dict_set(dict.as_ptr(), c"completed", host::DictField::Dict(raw));
+            let item = Dict::alloc_new(0);
+            populate_match_dict(item, curr, None);
+            dict.add_dict_ptr(b"completed", item);
         }
     }
 }

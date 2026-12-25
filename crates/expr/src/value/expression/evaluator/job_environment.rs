@@ -2,7 +2,6 @@
 use self::job_environment_funcs_retired::{PTY_IGNORED_ENV_VARS, REQUIRED_ENV_VARS, job_server};
 use super::*;
 use core::ffi::CStr;
-use reovim_features::safe_facade::DictMut as FacadeDictMut;
 
 const MICROSOFT: bool = cfg!(windows);
 
@@ -32,7 +31,7 @@ pub unsafe fn reovim_job_environment(
 ) -> *mut Dict {
     // SAFETY: Caller supplies a valid optional `term` C string on main thread.
     unsafe {
-        let env = crate::value::reovim_tv_dict_alloc();
+        let env = Dict::alloc_new(0);
         if !clear {
             let mut temporary = crate::value::expression::empty_value();
             environment::reovim_f_environ(&mut temporary);
@@ -42,22 +41,20 @@ pub unsafe fn reovim_job_environment(
             }
             if pty {
                 for key in PTY_IGNORED_ENV_VARS {
-                    remove(&mut *env, key);
+                    remove(env, key);
                 }
-                if reovim_base::option_values::TERMGUICOLORS.get()
-                    && let Some(mut env_mut) = FacadeDictMut::from_mut_ptr(env)
-                {
-                    env_mut.add_cstr_ptr("COLORTERM", c"truecolor".as_ptr().cast());
+                if reovim_base::option_values::TERMGUICOLORS.get() {
+                    env.add_text(b"COLORTERM", Some(c"truecolor"));
                 }
             }
         }
         if pty && !term.is_null() {
-            replace(&mut *env, c"TERM", CStr::from_ptr(term.cast()));
+            replace(env, c"TERM", CStr::from_ptr(term.cast()));
         }
         if address {
             let name = job_server();
             if *name != 0 {
-                replace(&mut *env, c"NVIM", CStr::from_ptr(name.cast()));
+                replace(env, c"NVIM", CStr::from_ptr(name.cast()));
             }
         }
         if let Some(custom_dict) =
@@ -69,7 +66,7 @@ pub unsafe fn reovim_job_environment(
                         CStr::from_ptr(crate::value::dict_key(item).cast()),
                     );
                     let text = safe_tv::get_string(&(*item).value);
-                    replace(&mut *env, CStr::from_ptr(key.cast()), text);
+                    replace(env, CStr::from_ptr(key.cast()), text);
                     crate::allocation::xfree(key.cast());
                     true
                 });
@@ -79,16 +76,11 @@ pub unsafe fn reovim_job_environment(
         }
         if pty {
             for key in REQUIRED_ENV_VARS {
-                if (*env).find_item(key.to_bytes()).is_none() {
+                if env.find_item(key.to_bytes()).is_none() {
                     let key_ptr: *const u8 = key.as_ptr().cast();
                     let text = funcs_retired::native::os_getenv(key_ptr);
                     if !text.is_null() {
-                        crate::value::reovim_tv_dict_add_allocated_str(
-                            env,
-                            key_ptr,
-                            key.to_bytes().len(),
-                            text,
-                        );
+                        env.add_allocated_string(key.to_bytes(), text);
                     }
                 }
             }

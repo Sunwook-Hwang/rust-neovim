@@ -17,12 +17,9 @@ use crate::{
     highlight_group::name_to_color,
     options::{OptionData, OptionString, OptionValue, set_option_value},
     storage::{change::deleted_lines_buf, memline::ml_delete_buf},
-    value::{
-        expression::evaluator::{
-            parser::direct::{get_v_event, restore_v_event},
-            vars::get_globvar_dict,
-        },
-        tv_dict_add_nr,
+    value::expression::evaluator::{
+        parser::direct::{get_v_event, restore_v_event},
+        vars::get_globvar_dict,
     },
 };
 use core::ffi::CStr;
@@ -286,7 +283,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
             return;
         }
         let dict = get_v_event(save.cast());
-        tv_dict_add_nr(dict, c"status".as_ptr().cast(), 6, i64::from(status));
+        (*dict).add_number(b"status", i64::from(status));
         (*dict).set_keys_readonly();
         let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
         let mut data = ApiObject {

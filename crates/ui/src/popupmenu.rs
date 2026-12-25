@@ -1339,7 +1339,6 @@ pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
     let Some(dictionary) = dictionary else {
         return;
     };
-    let dictionary: *mut crate::value::Dict = dictionary;
     pum_state(|s| {
         if !s.visible.get() {
             return;
@@ -1350,30 +1349,12 @@ pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
             s.row.get() as f64,
             s.col.get() as f64,
         ));
-        // SAFETY: `dictionary` is a valid mutable `Dict`; UI pum query runs on the main thread.
-        unsafe {
-            crate::value::reovim_tv_dict_add_float(
-                dictionary,
-                c"height".as_ptr().cast(),
-                6,
-                height,
-            );
-            crate::value::reovim_tv_dict_add_float(dictionary, c"width".as_ptr().cast(), 5, width);
-            crate::value::reovim_tv_dict_add_float(dictionary, c"row".as_ptr().cast(), 3, row);
-            crate::value::reovim_tv_dict_add_float(dictionary, c"col".as_ptr().cast(), 3, col);
-            crate::value::reovim_tv_dict_add_nr(
-                dictionary,
-                c"size".as_ptr().cast(),
-                4,
-                s.size.get() as i64,
-            );
-            crate::value::reovim_tv_dict_add_bool(
-                dictionary,
-                c"scrollbar".as_ptr().cast(),
-                9,
-                i32::from(s.scrollbar.get() != 0),
-            );
-        }
+        dictionary.add_float(b"height", height);
+        dictionary.add_float(b"width", width);
+        dictionary.add_float(b"row", row);
+        dictionary.add_float(b"col", col);
+        dictionary.add_number(b"size", s.size.get() as i64);
+        dictionary.add_bool(b"scrollbar", s.scrollbar.get() != 0);
     });
 }
 fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {

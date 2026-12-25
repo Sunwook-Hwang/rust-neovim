@@ -1978,17 +1978,15 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
         let Some(mut owned_data) = crate::value::DictMut::alloc_owned() else {
             return;
         };
-        let data = owned_data.as_ptr();
-        if let Some(mut data_mut) = reovim_features::safe_facade::DictMut::from_mut_ptr(data) {
-            if let Some(nv) = new_value.as_ref() {
-                data_mut.add_tv("new", nv);
-            }
-            if let Some(ov) = old_value.as_ref()
-                && ov.kind != UNKNOWN
-            {
-                data_mut.add_tv("old", ov);
-            }
+        if let Some(nv) = new_value.as_ref() {
+            owned_data.add_copy(b"new", nv);
         }
+        if let Some(ov) = old_value.as_ref()
+            && ov.kind != UNKNOWN
+        {
+            owned_data.add_copy(b"old", ov);
+        }
+        let data = owned_data.into_raw();
         let mut key_val = empty_value();
         ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
         let mut args = [

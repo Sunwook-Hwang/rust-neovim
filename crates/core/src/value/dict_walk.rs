@@ -6,7 +6,8 @@ use core::ptr;
 
 use super::refusal::refuse_variable_name;
 use super::{
-    Dict, DictItem, DictMut, FUNC, PARTIAL, Value, dict_item_alloc, dict_item_free, dict_key, host,
+    Dict, DictItem, DictMut, FUNC, PARTIAL, Value, dict_add, dict_item_alloc, dict_item_free,
+    dict_key, host,
 };
 use crate::hashtab::{HashItem, reovim_hash_add_item_full, reovim_hash_lookup};
 use reovim_base::hash::hash_bytes;
@@ -148,15 +149,39 @@ impl Dict {
         }
     }
 
-    /// As [`DictMut::insert_value`](super::DictMut::insert_value), for a name whose hash is known.
+    /// The part of [`Self::insert`] that is one call for all callers. The name of an item ends at its
+    /// first NUL, so `hash` is not the one of a name with a NUL.
+    #[inline(never)]
+    pub(super) fn insert_named(&mut self, name: &[u8], hash: usize, value: Value) -> bool {
+        if name.contains(&0) {
+            return self.insert_checked(name, value);
+        }
+        self.insert_hashed(name, hash, value)
+    }
+
+    /// As [`Self::insert`], for a name whose hash is known.
     #[inline]
     pub(super) fn insert_hashed(&mut self, name: &[u8], hash: usize, value: Value) -> bool {
         let slot = self.lookup(name, hash);
         if slot.is_live(host::removed()) || matches!(value.kind, FUNC | PARTIAL) {
-            return self.insert(name, value, false);
+            return self.insert_checked(name, value);
         }
         self.fill_slot(self.place(slot), name, hash, value);
         true
+    }
+
+    /// The insert that may be refused: for the name of a function, or a key that is taken.
+    fn insert_checked(&mut self, name: &[u8], value: Value) -> bool {
+        // SAFETY: the item is new and owns `value`; the dictionary takes it, or it is freed.
+        unsafe {
+            let item = dict_item_alloc(name.as_ptr(), name.len());
+            (*item).value = value;
+            let added = dict_add(self, item) != 0;
+            if !added {
+                dict_item_free(item);
+            }
+            added
+        }
     }
 
     /// Whether the value of `item` is a function that may not have its name here; says so.

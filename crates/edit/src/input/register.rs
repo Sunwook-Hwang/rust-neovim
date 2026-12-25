@@ -3,13 +3,7 @@
 pub mod controller;
 pub mod put;
 pub mod retired;
-use crate::input::{
-    buffer::OperatorArguments,
-    complete::{
-        VEventGuard,
-        host::{DictField, dict_set},
-    },
-};
+use crate::input::{buffer::OperatorArguments, complete::VEventGuard};
 use crate::value::List;
 pub use crate::value::abi_types::YankRegister;
 use crate::value::operators::xmalloc_cstr;
@@ -1053,8 +1047,8 @@ pub(super) fn do_record(character: i32) -> bool {
     let name = REG_STATE.with(|s| s.recording_name.get());
     {
         let mut guard = VEventGuard::enter();
-        dict_set(guard.event, c"regcontents", DictField::Bytes(&text));
-        dict_set(guard.event, c"regname", DictField::Bytes(&[name as u8]));
+        guard.dict().add_bytes(b"regcontents", &text);
+        guard.dict().add_bytes(b"regname", &[name as u8]);
         guard.dict().set_keys_readonly();
         host::recording_event(false);
     }

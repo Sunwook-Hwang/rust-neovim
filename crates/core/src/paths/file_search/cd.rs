@@ -4,7 +4,6 @@ use crate::filesystem::executable::os_chdir;
 use crate::paths::wildcard::reovim_path_adjust_slashes;
 use crate::runtime_rs::uv::error::UvError;
 use crate::value::abi_types::SavedEvent;
-use crate::value::{reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len};
 use core::{
     ffi::CStr,
     mem::MaybeUninit,
@@ -133,23 +132,11 @@ pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool
         };
         #[cfg(not(windows))]
         let dir_cstr = dir;
-        let dir_ptr = dir_cstr.as_ptr().cast_mut().cast::<u8>();
-        let key = cd_event_key(pre);
-        reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), dir_ptr, -1);
-        reovim_tv_dict_add_str_len(
-            dict,
-            c"scope".as_ptr().cast(),
-            5,
-            scope_cstr.as_ptr().cast(),
-            -1,
-        );
-        reovim_tv_dict_add_bool(
-            dict,
-            c"changed_window".as_ptr().cast(),
-            14,
-            i32::from(cause.changed_window()),
-        );
-        (*dict).set_keys_readonly();
+        let event_dict = &mut *dict;
+        event_dict.add_text(cd_event_key(pre).to_bytes(), Some(dir_cstr));
+        event_dict.add_text(b"scope", Some(scope_cstr));
+        event_dict.add_bool(b"changed_window", cause.changed_window());
+        event_dict.set_keys_readonly();
         let pattern = build_matcher_pattern(cause.matcher_cstr(scope));
         let pattern_cstr =
             CStr::from_bytes_until_nul(&pattern).expect("matcher pattern is NUL-terminated");

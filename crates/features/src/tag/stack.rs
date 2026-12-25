@@ -1,5 +1,5 @@
 //! Tag stack storage reuses canonical marks and Rust value/container owners.
-use crate::safe_facade::{DictMut, ListRef, TypvalKind, TypvalRef};
+use crate::safe_facade::{ListRef, TypvalKind, TypvalRef};
 use crate::value::{self, Dict, abi_types::MarkView, mbyte::Position};
 use core::{
     ffi::{CStr, c_void},
@@ -40,23 +40,21 @@ fn details(tag: &Tag, slot: &TagSlot, out: &mut value::DictMut<'_>) {
     });
 }
 
-pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
+pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out: &mut Dict) {
     let Some(window) = WindowId::from_ptr(w) else {
         return;
     };
     // Making values does not reach window code, so the stack can stay borrowed.
-    // SAFETY: `out_ptr` is a valid mutable `Dict*`; the list and the dicts belong to it.
-    window.with_tags(|tags| unsafe {
-        let mut out = DictMut::from_mut_ptr(out_ptr).expect("non-null output dict");
-        out.add_number("length", tags.len() as i64);
-        out.add_number("curidx", tags.index() as i64 + 1);
-        let mut list = value::ListMut::alloc(2).expect("tv_list_alloc non-null");
-        out.add_list_ptr("items", list.as_ptr());
-        for (tag, slot) in tags.iter() {
-            let mut item_dict = value::DictMut::alloc().expect("tv_dict_alloc non-null");
-            details(tag, slot, &mut item_dict);
-            list.append_dict(item_dict);
-        }
+    window.with_tags(|tags| {
+        out.add_number(b"length", tags.len() as i64);
+        out.add_number(b"curidx", tags.index() as i64 + 1);
+        value::DictMut::from(out).add_new_list(b"items", 2, |list| {
+            for (tag, slot) in tags.iter() {
+                let mut item_dict = value::DictMut::alloc().expect("tv_dict_alloc non-null");
+                details(tag, slot, &mut item_dict);
+                list.append_dict(item_dict);
+            }
+        });
     });
 }
 

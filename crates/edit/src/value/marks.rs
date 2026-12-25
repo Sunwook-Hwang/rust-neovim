@@ -1328,8 +1328,7 @@ fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Opt
     let Some(mut d) = DictMut::alloc() else {
         return 0;
     };
-    let d_ptr = d.as_ptr();
-    let ok_pos = d.add_new_list(b"pos", -3, |pos| {
+    let complete = d.add_new_list(b"pos", -3, |pos| {
         for n in [
             i64::from(num),
             i64::from(p.line),
@@ -1338,16 +1337,10 @@ fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Opt
         ] {
             pos.append_number(n);
         }
-    }) != 0;
+    }) && d.add_text(b"mark", Some(name))
+        && fname.is_none_or(|file| d.add_text(b"file", Some(file)));
     l.append_dict(d);
-    // SAFETY: `d_ptr` is a live `Dict` just attached to `l`, and `name`/`fname` are NUL-terminated `CStr`s.
-    let ok_strs = unsafe {
-        dict_add_str_len(d_ptr, b"mark".as_ptr(), 4, name.as_ptr().cast(), -1) != 0
-            && fname.is_none_or(|f| {
-                dict_add_str_len(d_ptr, b"file".as_ptr(), 4, f.as_ptr().cast(), -1) != 0
-            })
-    };
-    i32::from(ok_pos && ok_strs)
+    i32::from(complete)
 }
 
 fn get_buf_local_marks_live(live_b: LiveBuffer<'_>, list: &mut ListMut<'_>) {

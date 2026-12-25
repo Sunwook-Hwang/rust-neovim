@@ -5,7 +5,7 @@ pub mod ex_getln_retired;
 pub mod retired;
 use crate::allocation::reovim_xstrdup as copy_text;
 use crate::options::{OptionKind, bytes, field, ids, load};
-use crate::safe_facade::{DictMut, DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
+use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
 use crate::value::TypedPayload;
 use crate::value::window::host::{
@@ -3616,10 +3616,10 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
     let mut saved = empty_saved_event();
     let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(&mut saved);
     let name = [first as u8,0];
-    if let Some(mut dict_mut) = DictMut::from_mut_ptr(dict) {
-        dict_mut.add_cstr_ptr("cmdtype", name.as_ptr());
+    if let Some(dict_mut) = dict.as_mut() {
+        dict_mut.add_bytes(b"cmdtype", &name);
         dict_mut.add_number(
-            "cmdlevel",
+            b"cmdlevel",
             command_line::with_current(|line| line.level.get()).unwrap_or(0) as i64,
         );
     }
@@ -5695,7 +5695,7 @@ safe_export!(reovim_command_line_handle_key, (line:&CommandLine,state:*mut c_voi
 fn command_prompt_event(
     state: *mut c_void,
     event: i32,
-    name: *mut u8,
+    name: &[u8; 2],
     leaving: bool,
     error: *mut crate::decoration::ApiError,
 ) {
@@ -5703,26 +5703,21 @@ fn command_prompt_event(
     unsafe {
         let mut saved = empty_saved_event();
         let dictionary = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(&mut saved);
-        if let Some(mut dict_mut) = DictMut::from_mut_ptr(dictionary) {
-            dict_mut.add_cstr_ptr("cmdtype", name);
-            dict_mut.add_number("cmdlevel", command_line::current().level.get() as i64);
+        if let Some(dict_mut) = dictionary.as_mut() {
+            dict_mut.add_bytes(b"cmdtype", name);
+            dict_mut.add_number(b"cmdlevel", command_line::current().level.get() as i64);
         }
         (*dictionary).set_keys_readonly();
         if leaving {
-            crate::value::reovim_tv_dict_add_bool(
-                dictionary,
-                c"abort".as_ptr().cast(),
-                5,
-                i32::from(state_load::<bool>(state, 18)),
-            );
+            (*dictionary).add_bool(b"abort", state_load::<bool>(state, 18));
             crate::options::host::cmdline_set_variable_character(state_load(state, 3));
         }
         let mut try_state = [0usize; 16];
         crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
         crate::options::host::autocommands(
             event,
-            name,
-            name,
+            name.as_ptr().cast_mut(),
+            name.as_ptr().cast_mut(),
             false,
             curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),
         );
@@ -5784,9 +5779,9 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
             if *input_mode==constants[3] as i64 { *crate::options::host::state().cast_mut()|=0x20; }
         }
         crate::options::host::set_mouse();let typechar=if first>0 { first } else { b'-' as i32 };*state_field::<i32>(state,7)=typechar;
-        let mut name=[typechar as u8,0];let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
+        let name=[typechar as u8,0];let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
         if crate::options::host::command_has_event(crate::options::CMDLINE_ENTER_EVENT) {
-            command_prompt_event(state,crate::options::CMDLINE_ENTER_EVENT,name.as_mut_ptr(),false,&mut error);
+            command_prompt_event(state,crate::options::CMDLINE_ENTER_EVENT,&name,false,&mut error);
             if error.kind!= -1 {
                 if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::message::reovim_msg_putchar(10); }
                 reovim_base::editor_globals::set_msg_scroll(1);crate::message::msg_puts_hl_bytes(bytes(error.message),crate::options::COMMAND_ERROR_HIGHLIGHT,true);crate::options::host::command_clear_error(&mut error);redraw_command_line(&line);
@@ -5815,7 +5810,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
         }
         reovim_base::editor_globals::set_did_emsg(0);reovim_base::editor_globals::set_got_int(false);crate::completion::ex_getln_retired::c_reovim_cmdline_state_enter(state);
         if !state_load::<bool>(state,24) { crate::completion::ex_getln_retired::c_reovim_cmdline_leave_pre(state_load(state,3),state_load(state,7)); }
-        if crate::options::host::command_has_event(crate::options::CMDLINE_LEAVE_EVENT) { command_prompt_event(state,crate::options::CMDLINE_LEAVE_EVENT,name.as_mut_ptr(),true,&mut error); }
+        if crate::options::host::command_has_event(crate::options::CMDLINE_LEAVE_EVENT) { command_prompt_event(state,crate::options::CMDLINE_LEAVE_EVENT,&name,true,&mut error); }
         reovim_base::editor_globals::set_cmdmsg_rl(false);
         if reovim_cmdline_pum_active() { reovim_cmdline_pum_remove(false); } else { crate::options::host::cmdline_popup_check_clear(); }
         reovim_wildmenu_cleanup(&line);*state_field::<bool>(state,20)=false;*state_field::<i32>(state,21)=0;

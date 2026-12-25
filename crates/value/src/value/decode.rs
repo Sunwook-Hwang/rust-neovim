@@ -32,9 +32,7 @@ pub(crate) fn decode_special_list_with(
     len: isize,
     fill: impl FnOnce(&mut List),
 ) {
-    let Some(dict) = Dict::alloc_new(1) else {
-        return;
-    };
+    let dict = Dict::alloc_new(1);
     if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
         dict.add_list(b"_TYPE", type_list);
     }
@@ -46,7 +44,7 @@ pub(crate) fn decode_special_list_with(
 }
 
 pub(crate) fn decode_map_parts(length: isize) -> Option<(Value, &'static mut List)> {
-    let dict = Dict::alloc_new(1)?;
+    let dict = Dict::alloc_new(1);
     if let Some(type_list) = msgpack_type_list_mut(MP_MAP as usize) {
         dict.add_list(b"_TYPE", type_list);
     }

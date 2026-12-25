@@ -1247,9 +1247,8 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                 }
                                 DICT_OBJECT => {
                                     if props.string_keys == 0 {
-                                        let dict = value::reovim_tv_dict_alloc();
-                                        (*dict).refs += 1;
-                                        (*dict).lua_ref = reference;
+                                        let dict = value::Dict::alloc_new(1);
+                                        dict.lua_ref = reference;
                                         *current.value = Value::new(TypedPayload::Dict(dict));
                                     } else {
                                         current.special = props.string_with_nul;
@@ -1264,9 +1263,8 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                             (*(*current.value).data.list.ptr()).lua_ref = reference;
                                             current.length = props.string_keys;
                                         } else {
-                                            let dict = value::reovim_tv_dict_alloc();
-                                            (*dict).refs += 1;
-                                            (*dict).lua_ref = reference;
+                                            let dict = value::Dict::alloc_new(1);
+                                            dict.lua_ref = reference;
                                             *current.value = Value::new(TypedPayload::Dict(dict));
                                         }
                                         current.container = true;

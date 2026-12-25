@@ -442,16 +442,9 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
                 core::slice::from_raw_parts(t.command, cmd_len)
             };
             let target = parse_tag_location_command(raw_cmd, COMMAND_SIZE as usize);
-            let d = value::reovim_tv_dict_alloc();
-            value::reovim_tv_list_append_dict(list, d);
-            value::reovim_tv_dict_add_str_len(d, c"text".as_ptr().cast(), 4, name.as_ptr(), -1);
-            value::reovim_tv_dict_add_str_len(
-                d,
-                c"filename".as_ptr().cast(),
-                8,
-                fname.as_ptr(),
-                -1,
-            );
+            let d = value::Dict::alloc_new(0);
+            d.add_bytes(b"text", &name);
+            d.add_bytes(b"filename", &fname);
             let line = match target {
                 TagLocationTarget::Line(line) => line,
                 TagLocationTarget::Pattern(cmd) => {
@@ -459,16 +452,11 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
                     0
                 }
             };
-            value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
+            d.add_number(b"lnum", i64::from(line));
             if line == 0 {
-                value::reovim_tv_dict_add_str_len(
-                    d,
-                    c"pattern".as_ptr().cast(),
-                    7,
-                    pattern.as_ptr(),
-                    -1,
-                );
+                d.add_bytes(b"pattern", &pattern);
             }
+            (*list).append_dict(d);
         }
         let mut title = row_text(TagDisplayRow::LocationTitle {
             name: CStr::from_ptr(tag.cast()).to_bytes(),

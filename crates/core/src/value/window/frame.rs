@@ -4010,9 +4010,9 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
         {
             super::host::assign_grid(live_grid);
         }
-        let vars = reovim_tv_dict_alloc();
-        w.write(win::VARS, vars.cast());
-        super::host::init_vars(&mut *vars, &mut w, win::WINVAR);
+        let vars = Dict::alloc_new(0);
+        w.write(win::VARS, ptr::from_mut(vars).cast());
+        super::host::init_vars(vars, &mut w, win::WINVAR);
         crate::value::window::eval_retired::reovim_window_block(true);
         if !hidden {
             let tab = after
@@ -4906,8 +4906,7 @@ fn may_trigger_win_scrolled_resized() {
         }
         let mut scroll_dict = ptr::null_mut();
         if scroll {
-            scroll_dict = reovim_tv_dict_alloc();
-            (*scroll_dict).refs = 1;
+            scroll_dict = ptr::from_mut(Dict::alloc_new(1));
             check_window_scroll_resize(None, None, None, None, DictMut::from_raw(scroll_dict));
         }
         snapshot_windows_scroll_size();
@@ -4931,7 +4930,7 @@ fn may_trigger_win_scrolled_resized() {
         if resize {
             let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
-            if reovim_tv_dict_add_list(event, c"windows".as_ptr().cast(), 7, windows) != 0 {
+            if (*event).add_list(b"windows", &mut *windows) {
                 (*event).set_keys_readonly();
                 super::host::autocmd_named(
                     super::EVENT_WINRESIZED,

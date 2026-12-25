@@ -641,9 +641,6 @@ support!(reovim_value_sort,(args:*mut Value,result:*mut Value)->(),{
 support!(reovim_value_uniq,(args:*mut Value,result:*mut Value)->(),{
     sort_uniq(args, result, false)
 });
-support!(reovim_value_dict_add_str,(dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
-    reovim_tv_dict_add_str_len(dict, key, length, text, -1)
-});
 support!(reovim_value_bool,(value:*const Value)->i64,{
     reovim_tv_get_number_chk(value, ptr::null_mut())
 });

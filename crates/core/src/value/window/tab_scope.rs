@@ -1,7 +1,7 @@
 //! The `t:` variables of a tab page. The tab page owns them, and the rest of the editor reaches
 //! them by its ID.
 
-use crate::value::{Dict, DictItem, ScopeItem, Value, reovim_tv_dict_alloc};
+use crate::value::{Dict, DictItem, ScopeItem, Value};
 use core::{
     cell::Cell,
     ptr::{self, NonNull},
@@ -39,7 +39,7 @@ pub(super) fn create(tab: TabpageId) {
     // SAFETY: Both live until the tab page is freed; `ScopeItem` is a `DictItem` with a key of one
     // byte.
     let dict = unsafe {
-        let dict = reovim_tv_dict_alloc();
+        let dict = ptr::from_mut(Dict::alloc_new(0));
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(
             dict,
             item.as_ptr().cast::<DictItem>(),

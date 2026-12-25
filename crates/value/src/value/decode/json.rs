@@ -187,7 +187,7 @@ impl<'a> JsonDecoder<'a> {
                 let key_bytes = ValueRef::from_value(&key.value)
                     .str_bytes(&mut numbuf)
                     .expect("dictionary key must be a string");
-                if dict.add_owned(key_bytes, object.value) == 0 {
+                if !dict.add_owned(key_bytes, object.value) {
                     std::process::abort();
                 }
                 if matches!(object.value.kind, LIST | DICT) {
@@ -904,10 +904,7 @@ fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
                         };
                         ContainerKind::SpecialMap { outer, list }
                     } else {
-                        let Some(dict) = Dict::alloc_new(1) else {
-                            status = 0;
-                            break 'decode;
-                        };
+                        let dict = Dict::alloc_new(1);
                         ContainerKind::Dict(dict)
                     };
                     dec.containers.push(DecoderContainer {

@@ -7,6 +7,7 @@ use core::mem::{offset_of, size_of};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 use reovim_base::arena::TabpageId;
+use reovim_base::hash::hash_bytes;
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -418,7 +419,7 @@ impl Value {
     /// Allocates a Vimscript `Dict` into this `Value` slot and returns a mutable handle.
     #[inline]
     pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
-        let d = Dict::alloc_new(1)?;
+        let d = Dict::alloc_new(1);
         self.set_payload(TypedPayload::Dict(d));
         Some(DictMut(d))
     }
@@ -941,14 +942,14 @@ impl<'a> DictMut<'a> {
     /// Intended for dicts immediately attached to a parent list/dict (which increments `refs`).
     #[inline]
     pub fn alloc() -> Option<DictMut<'static>> {
-        Dict::alloc_new(0).map(DictMut)
+        Some(DictMut(Dict::alloc_new(0)))
     }
 
     /// Allocates a new owned Vimscript dictionary (`refs == 1`) on the editor main thread.
     /// Intended for callers returning a standalone `*mut Dict` that will later be `dict_unref`'d.
     #[inline]
     pub fn alloc_owned() -> Option<DictMut<'static>> {
-        Dict::alloc_new(1).map(DictMut)
+        Some(DictMut(Dict::alloc_new(1)))
     }
 
     /// Wraps a non-null raw `*mut Dict` at an FFI boundary.
@@ -973,21 +974,15 @@ impl<'a> DictMut<'a> {
         self.0 as *mut Dict
     }
 
-    /// Adds a numeric entry (`key -> n`) to the dictionary.
-    #[inline]
-    pub fn add_number(&mut self, key: &[u8], n: i64) -> i32 {
-        self.0.add_number(key, n)
-    }
-
     /// Adds a string entry (`key -> value`) to the dictionary, copying `value` into an owned buffer.
-    #[inline]
-    pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> i32 {
+    #[inline(always)]
+    pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> bool {
         self.0.add_allocated_string(key, duplicate_bytes(value))
     }
 
     /// Adds a list entry (`key -> list`) to the dictionary.
-    #[inline]
-    pub fn add_list(&mut self, key: &[u8], list: ListMut<'_>) -> i32 {
+    #[inline(always)]
+    pub fn add_list(&mut self, key: &[u8], list: ListMut<'_>) -> bool {
         self.0.add_list(key, list.0)
     }
 
@@ -998,23 +993,23 @@ impl<'a> DictMut<'a> {
     }
 
     /// Moves `value` into the dictionary under `key`. A list or dictionary gains a reference.
-    #[inline]
-    pub fn add_value(&mut self, key: &[u8], value: Value) -> i32 {
+    #[inline(always)]
+    pub fn add_value(&mut self, key: &[u8], value: Value) -> bool {
         self.0.add_owned(key, value)
     }
 
     /// Moves `value` into the dictionary under `key`, together with the reference that a list or
     /// dictionary value holds. Returns whether `key` was free; if not, `value` is released.
-    #[inline]
+    #[inline(always)]
     pub fn insert_value(&mut self, key: &[u8], value: Value) -> bool {
-        self.0.insert(key, value, false)
+        self.0.insert(key, value)
     }
 
     /// Transfers an owned dictionary (`refs >= 1`) into `self` under `key`.
     /// Releases the caller's reference on both success and failure.
     #[inline]
     pub fn add_owned_dict(&mut self, key: &[u8], dict: DictMut<'_>) -> bool {
-        let added = self.0.add_dict_ptr(key, dict.0) != 0;
+        let added = self.0.add_dict_ptr(key, dict.0);
         let mut owned = Value::new(TypedPayload::Dict(dict.0));
         owned.clear();
         added
@@ -1022,7 +1017,7 @@ impl<'a> DictMut<'a> {
 
     /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
     #[inline]
-    pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> i32 {
+    pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> bool {
         self.0.add_dict_ptr(key, owner.vars_dict_ptr())
     }
 
@@ -1033,12 +1028,35 @@ impl<'a> DictMut<'a> {
         key: &[u8],
         len: isize,
         fill: impl FnOnce(&mut ListMut<'_>),
-    ) -> i32 {
+    ) -> bool {
         let Some(mut list) = List::alloc_new(len).map(ListMut) else {
-            return -1;
+            return false;
         };
         fill(&mut list);
         self.add_list(key, list)
+    }
+}
+
+impl<'a> From<&'a mut Dict> for DictMut<'a> {
+    #[inline]
+    fn from(dict: &'a mut Dict) -> Self {
+        Self(dict)
+    }
+}
+
+impl core::ops::Deref for DictMut<'_> {
+    type Target = Dict;
+
+    #[inline]
+    fn deref(&self) -> &Dict {
+        self.0
+    }
+}
+
+impl core::ops::DerefMut for DictMut<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Dict {
+        self.0
     }
 }
 
@@ -1399,7 +1417,7 @@ impl Dict {
     }
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
-    pub fn alloc_new(refs: i32) -> Option<&'static mut Self> {
+    pub fn alloc_new(refs: i32) -> &'static mut Self {
         // SAFETY: zeroed C-owned allocation, published to GC before caller can create cycles.
         let dict = unsafe {
             let d = crate::allocation::xcalloc(1, size_of::<Self>()).cast::<Self>();
@@ -1415,20 +1433,18 @@ impl Dict {
             (*q).next = q;
             (*q).prev = q;
             (*d).lua_ref = crate::value::typval_retired::LUA_NOREF;
-            d.as_mut()
-        }?;
-        if refs != 0 {
-            dict.refs = refs;
-        }
-        Some(dict)
+            &mut *d
+        };
+        dict.refs = refs;
+        dict
     }
 
     /// Allocates a new `Dict` with `lock` set before it escapes.
     #[inline]
-    pub fn alloc_with_lock(lock: i32) -> Option<&'static mut Self> {
-        let dict = Self::alloc_new(0)?;
+    pub fn alloc_with_lock(lock: i32) -> &'static mut Self {
+        let dict = Self::alloc_new(0);
         dict.lock = lock;
-        Some(dict)
+        dict
     }
 
     /// Looks up `key` in this dictionary and returns a borrowed `&Value` if present.
@@ -1496,85 +1512,97 @@ impl Dict {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value.0)
     }
 
-    /// Inserts an owned `Value` under `key` into this dictionary.
-    #[inline]
-    pub fn add_owned(&mut self, key: &[u8], value: Value) -> i32 {
-        i32::from(self.insert(key, value, true))
+    /// Moves `value` under `key`, with the reference that a list or dictionary value holds. Returns
+    /// whether the key was free; if not, `value` is released, after the error message.
+    ///
+    /// The inserters by name are always inlined, down to [`hash_bytes`]: see [`Self::find_item`].
+    #[inline(always)]
+    pub fn insert(&mut self, key: &[u8], value: Value) -> bool {
+        self.insert_named(key, hash_bytes(key), value)
     }
 
-    /// Moves `value` under `key`, or releases it when the key is taken. With `share`, the caller
-    /// keeps its reference to a list or dictionary and the dictionary takes one of its own.
-    #[inline]
-    fn insert(&mut self, key: &[u8], value: Value, share: bool) -> bool {
-        // SAFETY: ownership of `value` transfers even when duplicate insertion fails.
-        unsafe {
-            let item = dict_item_alloc(key.as_ptr(), key.len());
-            let payload = value.payload();
-            (*item).value.set_payload(payload);
-            match payload {
-                TypedPayload::List(l) if share => {
-                    if !l.is_null() {
-                        (*l).refs += 1;
-                    }
+    /// As [`Self::insert`], but the caller keeps its reference to a list or dictionary, and this
+    /// dictionary counts one of its own.
+    #[inline(always)]
+    pub fn add_owned(&mut self, key: &[u8], value: Value) -> bool {
+        match value.payload() {
+            // SAFETY: a list that is not null is live, and nothing else refers to it here.
+            TypedPayload::List(list) => {
+                if let Some(list) = unsafe { list.as_mut() } {
+                    list.refs += 1;
                 }
-                TypedPayload::Dict(d) if share => {
-                    if ptr::eq(d, self) {
-                        self.refs += 1;
-                    } else if !d.is_null() {
-                        (*d).refs += 1;
-                    }
+            }
+            TypedPayload::Dict(dict) if ptr::eq(dict, self) => self.refs += 1,
+            // SAFETY: as a list; it is not `self`.
+            TypedPayload::Dict(dict) => {
+                if let Some(dict) = unsafe { dict.as_mut() } {
+                    dict.refs += 1;
                 }
-                _ => {}
             }
-            if dict_add(self, item) == 0 {
-                dict_item_free(item);
-                return false;
-            }
-            true
+            _ => {}
         }
+        self.insert(key, value)
     }
 
     /// Adds a numeric entry (`key -> n`) to this dictionary.
-    #[inline]
-    pub fn add_number(&mut self, key: &[u8], number: i64) -> i32 {
-        self.add_owned(key, Value::new(TypedPayload::Number(number)))
+    #[inline(always)]
+    pub fn add_number(&mut self, key: &[u8], number: i64) -> bool {
+        self.insert(key, Value::new(TypedPayload::Number(number)))
     }
 
     /// Adds a float entry (`key -> float`) to this dictionary.
-    #[inline]
-    pub fn add_float(&mut self, key: &[u8], float: f64) -> i32 {
-        self.add_owned(key, Value::new(TypedPayload::Float(float)))
+    #[inline(always)]
+    pub fn add_float(&mut self, key: &[u8], float: f64) -> bool {
+        self.insert(key, Value::new(TypedPayload::Float(float)))
     }
 
-    /// Adds a boolean entry (`key -> small`) to this dictionary.
-    #[inline]
-    pub fn add_bool(&mut self, key: &[u8], small: i32) -> i32 {
-        self.add_owned(key, Value::new(TypedPayload::Bool(small)))
+    /// Adds `v:true` or `v:false` under `key`.
+    #[inline(always)]
+    pub fn add_bool(&mut self, key: &[u8], on: bool) -> bool {
+        self.insert(key, Value::new(TypedPayload::Bool(i32::from(on))))
+    }
+
+    /// Adds a copy of `text` under `key`: an empty string without one.
+    #[inline(always)]
+    pub fn add_text(&mut self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
+        let copy = text.map_or(ptr::null_mut(), |text| duplicate_bytes(text.to_bytes()));
+        self.add_allocated_string(key, copy)
+    }
+
+    /// Adds a copy of `bytes` up to the first NUL under `key`.
+    #[inline(always)]
+    pub fn add_bytes(&mut self, key: &[u8], bytes: &[u8]) -> bool {
+        self.add_allocated_string(key, duplicate_text(bytes))
+    }
+
+    /// Adds a copy of `value` under `key`; a list or dictionary counts one more reference.
+    #[inline(always)]
+    pub fn add_copy(&mut self, key: &[u8], value: &Value) -> bool {
+        self.insert(key, value.duplicate())
     }
 
     /// Adds an already-allocated NUL-terminated string pointer (or null) under `key`.
-    #[inline]
-    pub fn add_allocated_string(&mut self, key: &[u8], string: *mut u8) -> i32 {
-        self.add_owned(key, Value::new(TypedPayload::Text(string)))
+    #[inline(always)]
+    pub fn add_allocated_string(&mut self, key: &[u8], string: *mut u8) -> bool {
+        self.insert(key, Value::new(TypedPayload::Text(string)))
     }
 
-    /// Adds a list entry (`key -> list`) to this dictionary.
-    #[inline]
-    pub fn add_list(&mut self, key: &[u8], list: &mut List) -> i32 {
-        self.add_owned(key, Value::new(TypedPayload::List(list)))
+    /// Adds a list entry (`key -> list`) to this dictionary, which counts a reference to it.
+    #[inline(always)]
+    pub fn add_list(&mut self, key: &[u8], list: &mut List) -> bool {
+        list.refs += 1;
+        self.insert(key, Value::new(TypedPayload::List(list)))
     }
 
     /// Adds a dictionary pointer entry (`key -> dict`) to this dictionary.
-    #[inline]
-    pub fn add_dict_ptr(&mut self, key: &[u8], dict: *mut Dict) -> i32 {
+    #[inline(always)]
+    pub fn add_dict_ptr(&mut self, key: &[u8], dict: *mut Dict) -> bool {
         self.add_owned(key, Value::new(TypedPayload::Dict(dict)))
     }
 
     #[inline]
     fn copy_mode<const DEEP: bool>(&mut self, conv: *const c_void, copy_id: i32) -> *mut Self {
-        let Some(copy) = Self::alloc_new(0) else {
-            return ptr::null_mut();
-        };
+        let copy = Self::alloc_new(0);
         if copy_id != 0 {
             self.copy_id = copy_id;
             self.copy_dict = copy;
@@ -1699,6 +1727,12 @@ pub unsafe fn list_len(l: *const List) -> i32 {
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
     // SAFETY: `bytes` is a valid readable byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy.
     unsafe { crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+}
+/// A copy of `bytes` up to the first NUL.
+#[inline]
+pub fn duplicate_text(bytes: &[u8]) -> *mut u8 {
+    let end = bytes.iter().position(|&byte| byte == 0);
+    duplicate_bytes(&bytes[..end.unwrap_or(bytes.len())])
 }
 #[inline]
 pub unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
@@ -2284,9 +2318,6 @@ kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut 
         (*di).value.clone_into(&mut (*copy).value); copy
     }
 });
-kernel!(dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict, {
-    Dict::alloc_new(0).map_or(ptr::null_mut(), ptr::from_mut)
-});
 kernel!(dict_free_dict, reovim_tv_dict_free_dict, (d: *mut Dict) -> (), {
     // SAFETY: unlink GC links before invoking Lua cleanup and releasing allocation.
     unsafe {
@@ -2328,87 +2359,6 @@ kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32
     unsafe {
         if (*d).refuses_function(&*item) { return 0; }
         (crate::value::typval_retired::reovim_value_hash_add)(ptr::addr_of_mut!((*d).table), dict_key(item))
-    }
-});
-kernel!(dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32, {
-    // SAFETY: nullable list gains one reference after allocation, balanced on failed insertion.
-    unsafe {
-        let Some(dict) = d.as_mut() else { return 0; };
-        let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dict.add_owned(key_bytes, Value::new(TypedPayload::List(list)))
-    }
-});
-kernel!(dict_add_dict, reovim_tv_dict_add_dict, (d: *mut Dict, key: *const u8, len: usize, dict: *mut Dict) -> i32, {
-    // SAFETY: dictionary argument is non-NULL; failure cleanup balances the added reference.
-    unsafe {
-        let Some(dst) = d.as_mut() else { return 0; };
-        let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dst.add_dict_ptr(key_bytes, dict)
-    }
-});
-kernel!(dict_add_tv, reovim_tv_dict_add_tv, (d: *mut Dict, key: *const u8, len: usize, tv: *const Value) -> i32, {
-    // SAFETY: copied value ownership belongs to item, including on duplicate-key failure.
-    unsafe {
-        let item = dict_item_alloc(key, len); (*tv).clone_into(&mut (*item).value);
-        if dict_add(d, item) == 0 { dict_item_free(item); return 0; } 1
-    }
-});
-kernel!(dict_add_nr, reovim_tv_dict_add_nr, (d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32, {
-    // SAFETY: tagged numeric value has no additional allocation/refcount.
-    unsafe {
-        let Some(dict) = d.as_mut() else { return 0; };
-        let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dict.add_number(key_bytes, number)
-    }
-});
-kernel!(dict_add_float, reovim_tv_dict_add_float, (d: *mut Dict, key: *const u8, len: usize, float: f64) -> i32, {
-    // SAFETY: tagged float value has no additional allocation/refcount.
-    unsafe {
-        let Some(dict) = d.as_mut() else { return 0; };
-        let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dict.add_float(key_bytes, float)
-    }
-});
-kernel!(dict_add_bool, reovim_tv_dict_add_bool, (d: *mut Dict, key: *const u8, len: usize, small: i32) -> i32, {
-    // SAFETY: bool enum initializes only its active four-byte payload, as C does.
-    unsafe {
-        let Some(dict) = d.as_mut() else { return 0; };
-        let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dict.add_bool(key_bytes, small)
-    }
-});
-kernel!(dict_add_string, reovim_tv_dict_add_allocated_str, (d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32, {
-    // SAFETY: string ownership always transfers, including when duplicate insertion fails.
-    unsafe {
-        let Some(dict) = d.as_mut() else { return 0; };
-        let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dict.add_allocated_string(key_bytes, string)
-    }
-});
-kernel!(dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const u8, key_len: usize, s: *const u8, len: i32) -> i32, {
-    // SAFETY: xstrndup clamps to the first NUL; NULL value remains NULL.
-    unsafe {
-        let Some(dict) = d.as_mut() else { return 0; };
-        let key_bytes = if key_len == 0 { &[] } else { core::slice::from_raw_parts(key, key_len) };
-        let string = if s.is_null() { ptr::null_mut() } else {
-            let n = if len < 0 {
-                garray::string_len(s)
-            } else {
-                let bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(s, len as usize) };
-                bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
-            };
-            duplicate(s, n)
-        };
-        dict.add_allocated_string(key_bytes, string)
-    }
-});
-kernel!(dict_alloc_lock, reovim_tv_dict_alloc_lock, (lock: i32) -> *mut Dict, {
-    Dict::alloc_with_lock(lock).map_or(ptr::null_mut(), ptr::from_mut)
-});
-kernel!(dict_alloc_ret, reovim_tv_dict_alloc_ret, (tv: *mut Value) -> (), {
-    // SAFETY: preserve existing tv lock; caller supplies a live writable `Value`.
-    if let Some(value) = unsafe { tv.as_mut() } {
-        let _ = value.alloc_dict();
     }
 });
 
@@ -3014,7 +2964,6 @@ pub mod refusal;
 pub mod typval_retired;
 
 pub use reovim_tv_copy as tv_copy;
-pub use reovim_tv_dict_add_nr as tv_dict_add_nr;
 pub use reovim_tv_list_alloc as tv_list_alloc;
 pub use reovim_tv_list_append_allocated_string as tv_list_append_allocated_string;
 pub use reovim_tv_list_append_list as tv_list_append_list;

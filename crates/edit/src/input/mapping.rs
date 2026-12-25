@@ -1815,7 +1815,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
         let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena);
         host::dict_to_value(dict,result);let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);
-    } else {crate::value::reovim_tv_dict_alloc_ret(result);}
+    } else {(*result).alloc_dict();}
     crate::input::free(allocation.cast());crate::input::free(alternate.cast());
 });
 export!(reovim_f_maparg,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,1)});

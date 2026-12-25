@@ -109,28 +109,20 @@ pub(crate) fn reovim_tag_function(
         let mut flags_string = [0u8; 4];
         args[0].set_payload(TypedPayload::Text(pat));
         args[1].kind = 2;
-        let dict = value::reovim_tv_dict_alloc_lock(2);
+        let dict = value::Dict::alloc_with_lock(2);
         if flags & 64 == 0
             && let Some(data) = stack_user_data()
         {
-            value::reovim_tv_dict_add_str_len(
-                dict,
-                c"user_data".as_ptr().cast(),
-                9,
-                data.as_ptr().cast(),
-                -1,
-            );
+            dict.add_text(b"user_data", Some(&data));
         }
         if !filename.is_null() {
-            value::reovim_tv_dict_add_str_len(
-                dict,
-                c"buf_ffname".as_ptr().cast(),
-                10,
-                filename,
-                -1,
+            dict.add_text(
+                b"buf_ffname",
+                Some(core::ffi::CStr::from_ptr(filename.cast())),
             );
         }
-        (*dict).refs += 1;
+        dict.refs += 1;
+        let dict = ptr::from_mut(dict);
         args[2].set_payload(TypedPayload::Dict(dict));
         args[3].kind = 0;
         let mut n = 0;

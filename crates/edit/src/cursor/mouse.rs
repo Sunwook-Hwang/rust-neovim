@@ -568,25 +568,11 @@ pub unsafe fn reovim_f_getmousepos(
             reovim_base::editor_globals::mouse_grid(),
         );
         let (mut id, mut wr, mut wc, mut n, mut col, mut add) = (0, 0, 0, 0, 0, 0);
-        crate::value::reovim_tv_dict_alloc_ret(ret);
-        let d = (*ret).dict_ptr();
-        for (key, value) in [
-            (
-                c"screenrow",
-                i64::from(reovim_base::editor_globals::mouse_row()) + 1,
-            ),
-            (
-                c"screencol",
-                i64::from(reovim_base::editor_globals::mouse_col()) + 1,
-            ),
-        ] {
-            crate::value::reovim_tv_dict_add_nr(
-                d,
-                key.as_ptr().cast(),
-                key.to_bytes().len(),
-                value,
-            );
-        }
+        let Some(mut d) = (*ret).alloc_dict() else {
+            return;
+        };
+        d.add_number(b"screenrow", i64::from(r) + 1);
+        d.add_number(b"screencol", i64::from(c) + 1);
         if let Some(win) = inner(&mut g, &mut r, &mut c) {
             let height = win.outer_height();
             if r < height + win.read(reovim_state::typed_refs::win::BORDER_ADJ)[2] {
@@ -599,21 +585,12 @@ pub unsafe fn reovim_f_getmousepos(
                 }
             }
         }
-        for (key, value) in [
-            (c"winid", id),
-            (c"winrow", wr),
-            (c"wincol", wc),
-            (c"line", n),
-            (c"column", col),
-            (c"coladd", add),
-        ] {
-            crate::value::reovim_tv_dict_add_nr(
-                d,
-                key.as_ptr().cast(),
-                key.to_bytes().len(),
-                i64::from(value),
-            );
-        }
+        d.add_number(b"winid", i64::from(id));
+        d.add_number(b"winrow", i64::from(wr));
+        d.add_number(b"wincol", i64::from(wc));
+        d.add_number(b"line", i64::from(n));
+        d.add_number(b"column", i64::from(col));
+        d.add_number(b"coladd", i64::from(add));
     }
 }
 

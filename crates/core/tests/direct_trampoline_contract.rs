@@ -222,7 +222,6 @@ const RETIRED_TRAMPOLINES: &[&str] = &[
     "string_convert",
     "tv_clear",
     "tv_copy",
-    "tv_dict_add_nr",
     "tv_dict_find",
     "tv_list_alloc",
     "tv_list_append_allocated_string",

@@ -20,7 +20,7 @@ pub(crate) fn reovim_menu_get_recursive(
     if menu.modes & modes == 0 {
         return None;
     }
-    let dict = Dict::alloc_new(0)?;
+    let dict = Dict::alloc_new(0);
     let displayed = menu.displayed_cstr().map_or(&[][..], CStr::to_bytes);
     put_bytes(dict, b"name", displayed);
     dict.add_number(b"priority", i64::from(menu.priority));
@@ -37,28 +37,25 @@ pub(crate) fn reovim_menu_get_recursive(
         put_bytes(dict, b"tooltip", menu.string_bytes(7));
     }
     if !menu.has_children() {
-        if let Some(commands) = Dict::alloc_new(0) {
-            dict.add_dict_ptr(b"mappings", commands);
-            for bit in 0..8 {
-                if menu.modes & modes & (1 << bit) != 0
-                    && let Some(implementation) = Dict::alloc_new(0)
-                {
-                    let rhs = crate::message::with_str2special(
-                        menu.string_bytes(bit),
-                        false,
-                        false,
-                        value::duplicate_bytes,
-                    );
-                    implementation.add_allocated_string(b"rhs", rhs);
-                    implementation.add_number(b"silent", i64::from(menu.silent[bit]));
-                    implementation
-                        .add_number(b"enabled", i64::from(menu.enabled & (1 << bit) != 0));
-                    implementation.add_number(b"noremap", i64::from(menu.noremap[bit] == -1));
-                    implementation.add_number(b"sid", i64::from(menu.noremap[bit] == -2));
-                    commands.add_dict_ptr(&retired::MENU_MODE_NAMES[bit][..1], implementation);
-                }
+        let commands = Dict::alloc_new(0);
+        for bit in 0..8 {
+            if menu.modes & modes & (1 << bit) != 0 {
+                let implementation = Dict::alloc_new(0);
+                let rhs = crate::message::with_str2special(
+                    menu.string_bytes(bit),
+                    false,
+                    false,
+                    value::duplicate_bytes,
+                );
+                implementation.add_allocated_string(b"rhs", rhs);
+                implementation.add_number(b"silent", i64::from(menu.silent[bit]));
+                implementation.add_number(b"enabled", i64::from(menu.enabled & (1 << bit) != 0));
+                implementation.add_number(b"noremap", i64::from(menu.noremap[bit] == -1));
+                implementation.add_number(b"sid", i64::from(menu.noremap[bit] == -2));
+                commands.add_dict_ptr(&retired::MENU_MODE_NAMES[bit][..1], implementation);
             }
         }
+        dict.add_dict_ptr(b"mappings", commands);
     } else if let Some(children) = List::alloc_new(-3) {
         for child in menu.children() {
             if let Some(item) = reovim_menu_get_recursive(Some(child), modes)
@@ -139,10 +136,10 @@ pub(crate) fn reovim_menuitem_getinfo(
                 };
                 dict.add_allocated_string(b"rhs", rhs);
             }
-            dict.add_bool(b"noremenu", i32::from(menu.noremap[bit] == -1));
-            dict.add_bool(b"script", i32::from(menu.noremap[bit] == -2));
-            dict.add_bool(b"silent", i32::from(menu.silent[bit]));
-            dict.add_bool(b"enabled", i32::from(menu.enabled & (1 << bit) != 0));
+            dict.add_bool(b"noremenu", menu.noremap[bit] == -1);
+            dict.add_bool(b"script", menu.noremap[bit] == -2);
+            dict.add_bool(b"silent", menu.silent[bit]);
+            dict.add_bool(b"enabled", menu.enabled & (1 << bit) != 0);
         }
     } else if let Some(list) = List::alloc_new(-3) {
         dict.add_list(b"submenus", list);
@@ -155,9 +152,10 @@ pub(crate) fn reovim_menuitem_getinfo(
 
 pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
     // SAFETY: `arguments` is a valid `Value` slice and `result` is a writable return `Value` on the main thread.
-    let (dict, name, which) = unsafe {
-        value::reovim_tv_dict_alloc_ret(result);
-        let dict = &mut *result.dict_ptr();
+    let (mut dict, name, which) = unsafe {
+        let Some(dict) = result.alloc_dict() else {
+            return;
+        };
         let Some(first) = arguments.first() else {
             return;
         };
@@ -192,7 +190,7 @@ pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
         if let Some(menu) = menu
             && menu.modes & modes != 0
         {
-            reovim_menuitem_getinfo(name, Some(menu), modes, dict);
+            reovim_menuitem_getinfo(name, Some(menu), modes, &mut dict);
         }
     });
 }

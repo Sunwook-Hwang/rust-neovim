@@ -134,18 +134,16 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Val
                 && let Some(handle) = StackHandle::new(properties::stack_for_window(w))
             {
                 handle.with(|stack| {
-                    properties::reovim_qf_export_errors(stack, -1, 0, list);
+                    properties::reovim_qf_export_errors(stack, -1, 0, &mut *list);
                 });
             }
         } else {
-            value::reovim_tv_dict_alloc_ret(ret);
+            let result = (*ret).alloc_dict();
             if quick || w.is_some() {
                 if what_ref.kind() == TypvalKind::Dict {
                     if let Some(d) = what_ref.as_dict_ptr()
                         && let Some(what_dict) = crate::safe_facade::DictRef::from_ptr(d)
-                        && let Some(mut out_dict) = TypvalRef::from_ref(&*ret)
-                            .as_dict_ptr()
-                            .and_then(|p| crate::safe_facade::DictMut::from_mut_ptr(p))
+                        && let Some(mut out_dict) = result
                     {
                         properties::reovim_qf_query_properties(w, what_dict, &mut out_dict);
                     }

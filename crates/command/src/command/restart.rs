@@ -229,19 +229,11 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             !listen.is_null() && super::ex_docmd_retired::server_stop(listen, true)
         };
         let environment = super::ex_docmd_retired::reovim_command_restart_environment();
-        super::ex_docmd_retired::tv_dict_add_str(
-            environment.cast(),
-            c"__NVIM_STARTREASON".as_ptr().cast(),
-            b"__NVIM_STARTREASON".len(),
-            reason,
-        );
+        let variables = &mut *environment.cast::<crate::value::Dict>();
+        let why = (!reason.is_null()).then(|| core::ffi::CStr::from_ptr(reason.cast()));
+        variables.add_text(b"__NVIM_STARTREASON", why);
         if cfg!(windows) {
-            super::ex_docmd_retired::tv_dict_add_str(
-                environment.cast(),
-                c"__NVIM_RESTART_ALLOC_CONSOLE".as_ptr().cast(),
-                b"__NVIM_RESTART_ALLOC_CONSOLE".len(),
-                c"1".as_ptr().cast(),
-            );
+            variables.add_bytes(b"__NVIM_RESTART_ALLOC_CONSOLE", b"1");
         }
         let mut status: i64 = 0;
         let channel = super::ex_docmd_retired::reovim_command_restart_job(

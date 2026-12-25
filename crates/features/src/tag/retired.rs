@@ -215,7 +215,7 @@ pub(crate) fn find_tags(
 }
 
 /// `int get_tags(list_T *list, char *pat, char *buf_fname)`
-pub(crate) fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
+pub(crate) fn get_tags(list: &mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
     reovim_tag_get_results(list, pat, buf_fname)
 }
 

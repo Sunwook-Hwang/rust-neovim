@@ -205,18 +205,13 @@ pub(super) fn reovim_storage_swap_exists(
         SwapExistsChoice::from_v_swapchoice(*native::get_vim_var_str(48i32))
     }
 }
-fn string(d: &mut Dict, key: &[u8], text: *const u8, length: i32) {
-    // SAFETY: `d` is a valid mutable `Dict` and `text` is a valid C string or length-bounded byte pointer.
-    unsafe {
-        value::reovim_tv_dict_add_str_len(d, key.as_ptr(), key.len(), text, length);
-    }
-}
 /// # Safety
 /// Name is terminated; dictionary is live for allocation and insertion services.
 pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
     // SAFETY: Caller passes a NUL-terminated path and a live mutable `Dict` on the main thread.
     unsafe {
         let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
+        let dict = &mut *d;
         let error = match name_cstr.map(native::read_zero_block) {
             None | Some(Err(native::SwapReadError::Open)) => Some(c"Cannot open file"),
             Some(Err(native::SwapReadError::Read)) => Some(c"Cannot read file"),
@@ -226,31 +221,21 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
                 } else if zero_block_magic_wrong(&block) != 0 {
                     Some(c"Magic number mismatch")
                 } else {
-                    for (key, text, len) in [
-                        (b"version".as_slice(), block.version.as_ptr(), 10),
-                        (b"user".as_slice(), block.user.as_ptr(), 40),
-                        (b"host".as_slice(), block.hostname.as_ptr(), 40),
-                        (b"fname".as_slice(), block.filename.as_ptr(), 900),
-                    ] {
-                        string(&mut *d, key, text, len);
-                    }
-                    for (key, n) in [
-                        (
-                            b"pid".as_slice(),
-                            i64::from(lifecycle::reovim_storage_process_running(&block, name_cstr)),
-                        ),
-                        (b"mtime".as_slice(), le4_to_long(block.mtime)),
-                        (b"dirty".as_slice(), i64::from(block.filename[899] != 0)),
-                        (b"inode".as_slice(), le4_to_long(block.inode)),
-                    ] {
-                        value::reovim_tv_dict_add_nr(d, key.as_ptr(), key.len(), n);
-                    }
+                    let process = lifecycle::reovim_storage_process_running(&block, name_cstr);
+                    dict.add_bytes(b"version", &block.version);
+                    dict.add_bytes(b"user", &block.user);
+                    dict.add_bytes(b"host", &block.hostname);
+                    dict.add_bytes(b"fname", &block.filename);
+                    dict.add_number(b"pid", i64::from(process));
+                    dict.add_number(b"mtime", le4_to_long(block.mtime));
+                    dict.add_number(b"dirty", i64::from(block.filename[899] != 0));
+                    dict.add_number(b"inode", le4_to_long(block.inode));
                     None
                 }
             }
         };
         if let Some(error) = error {
-            string(&mut *d, b"error", error.as_ptr().cast(), -1);
+            dict.add_text(b"error", Some(error));
         }
     }
 }
