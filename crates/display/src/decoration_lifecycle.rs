@@ -33,18 +33,14 @@ pub unsafe fn reovim_decor_state_free(state: &mut DecorState) {
     state.indices.items = ptr::null_mut();
 }
 pub extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
-    // SAFETY: `decor_state` is live editor state and any non-null `window` is a live `win_T`.
-    unsafe {
-        let state = crate::startup::globals_retired::decor_state
-            .get()
-            .cast::<DecorState>();
-        let window = (*state).window;
-        if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(window)
-            && win.read(reovim_state::typed_refs::win::BUFFER) == buffer
+    decoration::with_decor_state(|state| {
+        // SAFETY: the window of the decoration state is null or live.
+        if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(state.window)
+            && unsafe { win.read(reovim_state::typed_refs::win::BUFFER) } == buffer
         {
-            (*state).iterator_valid = false;
+            state.iterator_valid = false;
         }
-    }
+    });
 }
 /// Whether `range` has a virtual-text or UI-watched position.
 pub(crate) fn virt_pos(range: &DecorRange) -> bool {
@@ -72,9 +68,6 @@ pub fn hl_group_name(id: i32, name: bool) -> ApiObject {
 }
 /// Whether lines of `window` can be hidden: it has folds, or 'conceallevel' is 2 or more.
 pub fn lines_concealed(window: LiveWindow<'_>) -> bool {
-    // SAFETY: `window` is a live window.
-    let folds = unsafe {
-        crate::upcalls_features::reovim_upcall_feat_fold_has_any_folding(window.as_ptr())
-    };
-    folds != 0 || window.read(win::CONCEAL) >= 2
+    crate::fold::retired::entry_hasAnyFolding(window.as_ptr()) != 0
+        || window.read(win::CONCEAL) >= 2
 }
