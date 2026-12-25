@@ -8,6 +8,27 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
+use std::path::Path;
+
+fn cstr_to_path(path: &CStr) -> UvResult<&Path> {
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        Ok(Path::new(OsStr::from_bytes(path.to_bytes())))
+    }
+    #[cfg(not(unix))]
+    {
+        path.to_str().map(Path::new).map_err(|_| UvError::INVALID)
+    }
+}
+
+fn io_to_uv_error(err: std::io::Error) -> UvError {
+    match err.raw_os_error() {
+        Some(code) if code > 0 => UvError::from_sys_error(code),
+        _ => UvError::INVALID,
+    }
+}
 
 #[repr(C, align(16))]
 struct Request([MaybeUninit<u8>; 1024]);
@@ -68,19 +89,43 @@ pub fn access(path: &CStr, mode: i32) -> UvResult<i32> {
 }
 
 pub fn chmod(path: &CStr, mode: i32) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_chmod(ptr::null_mut(), req, path.as_ptr().cast(), mode, None))
-    })
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            cstr_to_path(path)?,
+            std::fs::Permissions::from_mode(mode as u32),
+        )
+        .map(|()| 0)
+        .map_err(io_to_uv_error)
+    }
+    #[cfg(not(unix))]
+    {
+        let path = cstr_to_path(path)?;
+        let mut perms = std::fs::metadata(path)
+            .map_err(io_to_uv_error)?
+            .permissions();
+        perms.set_readonly((mode & 0o200) == 0);
+        std::fs::set_permissions(path, perms)
+            .map(|()| 0)
+            .map_err(io_to_uv_error)
+    }
 }
 
 pub fn chown(path: &CStr, uid: Owner, gid: Owner) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| {
-            ffi::uv_fs_chown(ptr::null_mut(), req, path.as_ptr().cast(), uid, gid, None)
-        })
-    })
+    #[cfg(unix)]
+    {
+        let uid = (uid != u32::MAX).then_some(uid);
+        let gid = (gid != u32::MAX).then_some(gid);
+        std::os::unix::fs::chown(cstr_to_path(path)?, uid, gid)
+            .map(|()| 0)
+            .map_err(io_to_uv_error)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, uid, gid);
+        Ok(0)
+    }
 }
 
 pub fn close(fd: i32) -> UvResult<i32> {
@@ -121,10 +166,18 @@ pub fn fsync(fd: i32) -> UvResult<i32> {
 }
 
 pub fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_mkdir(ptr::null_mut(), req, path.as_ptr().cast(), mode, None))
-    })
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(mode as u32);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    builder
+        .create(cstr_to_path(path)?)
+        .map(|()| 0)
+        .map_err(io_to_uv_error)
 }
 
 pub fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
@@ -144,32 +197,21 @@ pub fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
 }
 
 pub fn rename(from: &CStr, to: &CStr) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| {
-            ffi::uv_fs_rename(
-                ptr::null_mut(),
-                req,
-                from.as_ptr().cast(),
-                to.as_ptr().cast(),
-                None,
-            )
-        })
-    })
+    std::fs::rename(cstr_to_path(from)?, cstr_to_path(to)?)
+        .map(|()| 0)
+        .map_err(io_to_uv_error)
 }
 
 pub fn rmdir(path: &CStr) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_rmdir(ptr::null_mut(), req, path.as_ptr().cast(), None))
-    })
+    std::fs::remove_dir(cstr_to_path(path)?)
+        .map(|()| 0)
+        .map_err(io_to_uv_error)
 }
 
 pub fn unlink(path: &CStr) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_unlink(ptr::null_mut(), req, path.as_ptr().cast(), None))
-    })
+    std::fs::remove_file(cstr_to_path(path)?)
+        .map(|()| 0)
+        .map_err(io_to_uv_error)
 }
 
 pub fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
