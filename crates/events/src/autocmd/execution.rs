@@ -493,6 +493,20 @@ fn script_callback(id: i32, table: crate::script::Object) -> bool {
     }
     native::call(NativeRef(id), &NativeEvent::Autocmd(&event)).detaches()
 }
+fn write_current_sctx(sctx: ScriptContext) {
+    const _: () = {
+        assert!(core::mem::offset_of!(ScriptContext, id) == 0);
+        assert!(core::mem::offset_of!(ScriptContext, sequence) == 4);
+        assert!(core::mem::offset_of!(ScriptContext, line) == 8);
+        assert!(core::mem::offset_of!(ScriptContext, channel) == 16);
+        assert!(core::mem::size_of::<ScriptContext>() == 24);
+    };
+    let slot = &reovim_base::globals_retired::current_sctx;
+    slot.set_int(0, sctx.id);
+    slot.set_int(4, sctx.sequence);
+    slot.set_int(8, sctx.line);
+    slot.set_long(16, sctx.channel as i64);
+}
 fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
     next(apc);
     if apc.last_pattern.is_null() {
@@ -505,41 +519,38 @@ fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
             copy: CallbackSnapshot,
         },
     }
-    // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
-    let action = unsafe {
-        registry::with_event_commands_mut(apc.event, |commands| {
-            debug_assert!(apc.index < commands.len());
-            let ac = &mut commands[apc.index];
-            debug_assert!(!ac.pattern.is_null());
-            let oneshot = ac.once;
-            if reovim_base::option_values::VERBOSE.get() >= 9 {
-                super::retired::reovim_autocmd_execution_verbose(3, None);
-                let text = registry::handler_text(ac);
-                super::retired::reovim_autocmd_execution_verbose(4, Some(&text));
-                super::retired::reovim_autocmd_execution_verbose(5, None);
+    let action = registry::with_event_commands_mut(apc.event, |commands| {
+        debug_assert!(apc.index < commands.len());
+        let ac = &mut commands[apc.index];
+        debug_assert!(!ac.pattern.is_null());
+        let oneshot = ac.once;
+        if reovim_base::option_values::VERBOSE.get() >= 9 {
+            super::retired::reovim_autocmd_execution_verbose(3, None);
+            let text = registry::handler_text(ac);
+            super::retired::reovim_autocmd_execution_verbose(4, Some(&text));
+            super::retired::reovim_autocmd_execution_verbose(5, None);
+        }
+        super::retired::set_nested(ac.nested);
+        write_current_sctx(ac.script);
+        apc.script = ac.script;
+        if !ac.command.is_null() {
+            let cmd = duplicate(super::groups::opt_cstr(ac.command));
+            if oneshot {
+                registry::release(ac);
             }
-            super::retired::set_nested(ac.nested);
-            *SCRIPT = ac.script;
-            apc.script = *SCRIPT;
-            if !ac.command.is_null() {
-                let cmd = duplicate(super::groups::opt_cstr(ac.command));
-                if oneshot {
-                    registry::release(ac);
-                }
-                Action::Command(cmd)
-            } else {
-                // Callback may grow the vector. Copy its live owner and reacquire the slot afterwards.
-                let copy = callback_snapshot(ac);
-                if oneshot {
-                    ac.pattern = ptr::null_mut();
-                }
-                Action::Callback {
-                    initial_oneshot: oneshot,
-                    copy,
-                }
+            Action::Command(cmd)
+        } else {
+            // Callback may grow the vector. Copy its live owner and reacquire the slot afterwards.
+            let copy = callback_snapshot(ac);
+            if oneshot {
+                ac.pattern = ptr::null_mut();
             }
-        })
-    };
+            Action::Callback {
+                initial_oneshot: oneshot,
+                copy,
+            }
+        }
+    });
     let result = match action {
         Action::Command(cmd) => cmd,
         Action::Callback {
