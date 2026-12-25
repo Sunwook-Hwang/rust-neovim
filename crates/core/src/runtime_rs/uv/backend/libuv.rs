@@ -266,19 +266,23 @@ const UV_EOF: i32 = -4095;
 /// Hands the name of each entry of the directory `path` to `each` until that answers false. An error
 /// when `path` cannot be read.
 pub fn each_entry(path: &CStr, mut each: impl FnMut(&CStr) -> bool) -> UvResult<()> {
-    // SAFETY: `path` is NUL-terminated. A successful scan fills `entry`, and its name lives until the
-    // next step of the scan.
-    unsafe {
-        with_request(|req| {
-            let path = path.as_ptr().cast();
-            UvError::from_status(ffi::uv_fs_scandir(ptr::null_mut(), req, path, 0, None))?;
-            let mut entry = MaybeUninit::<Dirent>::uninit();
-            while ffi::uv_fs_scandir_next(req, entry.as_mut_ptr().cast()) == 0
-                && each(CStr::from_ptr((*entry.as_ptr()).name.cast()))
-            {}
-            Ok(())
-        })
+    let entries = std::fs::read_dir(cstr_to_path(path)?).map_err(io_to_uv_error)?;
+    let mut names = Vec::new();
+    for item in entries {
+        let Ok(entry) = item else {
+            continue;
+        };
+        if let Ok(name) = std::ffi::CString::new(entry.file_name().into_encoded_bytes()) {
+            names.push(name);
+        }
     }
+    names.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    for name in &names {
+        if !each(name.as_c_str()) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::runtime_rs::uv) mod dispatch;
