@@ -53,17 +53,7 @@ pub unsafe extern "C" fn reovim_grid_schar_get(buf_out: *mut u8, sc: u32) -> usi
 pub fn reovim_grid_schar_high(sc: u32) -> bool {
     schar_high(sc)
 }
-/// Clears the screen-character glyph cache and re-validates char options.
-pub fn reovim_grid_schar_cache_clear() {
-    // SAFETY: Main-thread decoration and option globals are initialized.
-    unsafe {
-        crate::decoration::reovim_decor_check_invalid_glyphs();
-        crate::grid::retired::glyph_clear();
-        if !crate::options::reovim_check_chars_options().is_null() {
-            abort();
-        }
-    }
-}
+pub use super::schar_cache_clear as reovim_grid_schar_cache_clear;
 pub use super::schar_cache_clear_if_full as reovim_grid_schar_cache_clear_if_full;
 pub use super::schar_from_buf as reovim_grid_schar_from_buf;
 /// # Safety

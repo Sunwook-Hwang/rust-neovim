@@ -659,7 +659,6 @@ impl GridCtl {
         crate::startup::globals_retired::hl_attr_active.get().cast()
     }
 }
-use crate::ffi::libc_ext::abort;
 #[inline]
 fn schar_high(sc: u32) -> bool {
     sc.to_ne_bytes()[0] == 255
@@ -1080,18 +1079,21 @@ pub fn schar_from_char(c: i32) -> u32 {
     let len = crate::unicode::char2bytes_slice(c, &mut b);
     schar_from_slice(&b[..len])
 }
+/// Clears the screen-character glyph cache and re-validates char options.
+pub fn schar_cache_clear() {
+    // SAFETY: Main-thread decoration and option globals are initialized.
+    unsafe {
+        crate::decoration::reovim_decor_check_invalid_glyphs();
+    }
+    super::retired::glyph_clear();
+    if !crate::options::reovim_check_chars_options().is_null() {
+        std::process::abort();
+    }
+}
 /// Clears the glyph cache if it has exceeded the 2 MiB threshold.
 pub fn schar_cache_clear_if_full() -> bool {
     if super::retired::glyph_bytes_count() > 1 << 21 {
-        // SAFETY: Main-thread decoration and option globals are initialized.
-        let invalid_chars = unsafe {
-            crate::decoration::reovim_decor_check_invalid_glyphs();
-            !crate::options::reovim_check_chars_options().is_null()
-        };
-        super::retired::glyph_clear();
-        if invalid_chars {
-            std::process::abort();
-        }
+        schar_cache_clear();
         true
     } else {
         false
