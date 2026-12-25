@@ -252,13 +252,10 @@ fn clamp_win_height(requested: i32, is_current: bool, min_height: i64, winbar_he
     } else {
         min_height
     };
-    requested
-        .min(super::host::LARGEST_SIZE)
-        .max(minimum as i32 + winbar_height)
+    requested.max(minimum as i32 + winbar_height)
 }
 
 fn clamp_win_width(requested: i32, is_current: bool, min_width: i64) -> i32 {
-    let requested = requested.min(super::host::LARGEST_SIZE);
     if is_current {
         requested.max(min_width as i32).max(1)
     } else {
@@ -267,11 +264,11 @@ fn clamp_win_width(requested: i32, is_current: bool, min_width: i64) -> i32 {
 }
 
 fn frame_outer_height(inner: i32, hsep: i32, status_height: i32) -> i32 {
-    inner + hsep + status_height
+    inner.min(super::host::LARGEST_SIZE) + hsep + status_height
 }
 
 fn frame_outer_width(inner: i32, vsep: i32) -> i32 {
-    inner + vsep
+    inner.min(super::host::LARGEST_SIZE) + vsep
 }
 
 fn win_setheight_win_live(height: i32, live_win: &mut LiveWindowMut<'_>) {
@@ -1830,6 +1827,18 @@ fn scroll_to_fraction(live_win: Option<LiveWindowMut<'_>>, previous_height: i32)
     }
 }
 export!(live_win_mut reovim_scroll_to_fraction,scroll_to_fraction,(previous_height:i32)->());
+/// The part of a wanted view size that is drawn. A UI or a plugin can ask for any size, and every cell
+/// takes memory: with more cells than the largest screen has, each side is cut to that screen's.
+fn drawable_size(width: i32, height: i32) -> (i32, i32) {
+    const COLUMNS: i32 = 10_000;
+    const ROWS: i32 = 1_000;
+    if i64::from(width) * i64::from(height.max(1)) > i64::from(COLUMNS * ROWS) {
+        (width.min(COLUMNS), height.min(ROWS))
+    } else {
+        (width, height)
+    }
+}
+
 fn win_set_inner_size(mut live_win: Option<LiveWindowMut<'_>>, valid_cursor: bool) {
     if let Some(ref mut live_win) = live_win {
         win_set_inner_size_ref(live_win, valid_cursor);
@@ -1850,6 +1859,7 @@ pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cur
     if height == 0 {
         height = (live_win.read(win::HEIGHT) - live_win.read(win::BAR_HEIGHT)).max(0);
     }
+    let (width, height) = drawable_size(width, height);
     // SAFETY: `live_win` is a live writable `win_T` and cursor/terminal upcalls run on the main thread.
     unsafe {
         if height != previous_height {
@@ -7058,9 +7068,9 @@ mod frame_geometry_tests {
         FloatCompInput, RawAucmdWin, clamp_win_height, clamp_win_width, compute_available_rows,
         compute_fix_cursor_target, compute_float_comp_pos, compute_float_relative_row_offset,
         compute_max_wincount, compute_overflow_skipcol, compute_status_drag_down_base_room,
-        decode_win_sizes, default_scroll_amount, encode_win_sizes, format_cmd_with_count_into,
-        frame_outer_height, frame_outer_width, leaf_frame_needs_resize, parse_colorcolumns,
-        parse_foldcolumn_width,
+        decode_win_sizes, default_scroll_amount, drawable_size, encode_win_sizes,
+        format_cmd_with_count_into, frame_outer_height, frame_outer_width, leaf_frame_needs_resize,
+        parse_colorcolumns, parse_foldcolumn_width,
     };
 
     #[test]
@@ -7077,6 +7087,11 @@ mod frame_geometry_tests {
 
         assert_eq!(frame_outer_height(10, 1, 1), 12);
         assert_eq!(frame_outer_width(40, 1), 41);
+
+        assert_eq!(drawable_size(20_000, 500), (20_000, 500));
+        assert_eq!(drawable_size(i32::MAX, 0), (10_000, 0));
+        assert_eq!(drawable_size(5, i32::MAX), (5, 1_000));
+        assert_eq!(drawable_size(i32::MAX, i32::MAX), (10_000, 1_000));
     }
 
     #[test]
