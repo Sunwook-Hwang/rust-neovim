@@ -5,6 +5,7 @@
 #![allow(non_upper_case_globals)]
 use crate::profile::{self as owner, startup};
 use crate::value::abi_types::ScriptContext;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -48,22 +49,18 @@ const EXPAND_CONTEXTS: [i32; 4] = [35, 2, 19, 0];
 // Cross-crate ABI statics referenced by `crates/edit/src/input/os.rs` via `.get()`.
 
 /// `proftime_T reovim_profile_wait_time;` (`prof_wait_time`).
-pub static reovim_profile_wait_time: SyncCell<u64> = SyncCell::new(0);
+pub static reovim_profile_wait_time: AtomicU64 = AtomicU64::new(0);
 /// `proftime_T reovim_profile_input_wait_time;` (`wait_time`).
 pub static reovim_profile_input_wait_time: SyncCell<u64> = SyncCell::new(0);
 
 #[inline]
 pub(crate) fn profile_wait_time() -> u64 {
-    // SAFETY: `reovim_profile_wait_time` is accessed exclusively on the editor thread.
-    unsafe { *reovim_profile_wait_time.get() }
+    reovim_profile_wait_time.load(Ordering::Relaxed)
 }
 
 #[inline]
 pub(crate) fn set_profile_wait_time(value: u64) {
-    // SAFETY: `reovim_profile_wait_time` is accessed exclusively on the editor thread.
-    unsafe {
-        *reovim_profile_wait_time.get() = value;
-    }
+    reovim_profile_wait_time.store(value, Ordering::Relaxed);
 }
 
 #[inline]
@@ -305,7 +302,7 @@ entry_safe!("prof_input_end", prof_input_end, () -> (), {
     unsafe {
         owner::reovim_profile_input_end(
             reovim_profile_input_wait_time.get(),
-            reovim_profile_wait_time.get(),
+            reovim_profile_wait_time.as_ptr(),
             os_hrtime,
         );
     }

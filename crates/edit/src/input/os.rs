@@ -430,7 +430,7 @@ pub(crate) mod os_hf {
     }
     #[inline(always)]
     pub(crate) fn profile_total_wait() -> *mut u64 {
-        crate::profile_retired::reovim_profile_wait_time.get()
+        crate::profile_retired::reovim_profile_wait_time.as_ptr()
     }
 
     pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_init_fd as stream_initialize;
