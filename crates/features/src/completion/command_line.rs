@@ -5,12 +5,13 @@
 //! shared and its fields are cells: callbacks that run while a line is drawn or coloured read and
 //! change the same line.
 use crate::value::Callback;
-use reovim_base::command_text::{CommandText, EnteredText};
+use reovim_base::command_text::EnteredText;
 use reovim_base::expand::Expand;
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, Ref, RefCell},
     ffi::CString,
     mem::ManuallyDrop,
+    ops::Range,
     rc::Rc,
 };
 
@@ -31,10 +32,11 @@ pub(super) struct ColoredText {
 }
 
 pub struct CommandLine {
-    text: RefCell<Option<CommandText>>,
+    /// The bytes and their NUL.
+    text: RefCell<Option<Vec<u8>>>,
     /// The text before the key that is running, to tell whether the key changed it.
     before_key: RefCell<Vec<u8>>,
-    /// Bytes in use, without the NUL.
+    /// Bytes in use, without the NUL. It stays when the text is moved out.
     pub(super) length: Cell<i32>,
     pub(super) position: Cell<i32>,
     pub(super) screen_column: Cell<i32>,
@@ -108,17 +110,56 @@ impl CommandLine {
         self.text.borrow().is_some()
     }
 
-    fn text(&self) -> Option<CommandText> {
-        self.text.borrow().clone()
+    /// The text without its NUL; empty when there is none. Nothing that can change the command
+    /// line may run while it is borrowed.
+    pub(super) fn text(&self) -> Ref<'_, [u8]> {
+        Ref::map(self.text.borrow(), |text| match text.as_deref() {
+            Some([text @ .., _]) => text,
+            _ => &[],
+        })
+    }
+
+    /// The byte at `index`: 0 at the end of the text and after it.
+    pub(super) fn byte(&self, index: i32) -> u8 {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        self.text().get(index).copied().unwrap_or(0)
+    }
+
+    /// Writes the byte at `index`, the closing NUL included, and returns the old one. The length
+    /// stays.
+    pub(super) fn replace_byte(&self, index: i32, byte: u8) -> u8 {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        let mut text = self.text.borrow_mut();
+        let place = text.as_mut().and_then(|text| text.get_mut(index));
+        place.map_or(0, |place| core::mem::replace(place, byte))
+    }
+
+    /// Puts `with` in place of the bytes in `range`, as far as the text has them.
+    pub(super) fn replace_range(&self, range: Range<i32>, with: &[u8]) {
+        let mut text = self.text.borrow_mut();
+        let Some(text) = text.as_mut() else { return };
+        let length = text.len() - 1;
+        let end = usize::try_from(range.end).unwrap_or(0).min(length);
+        let start = usize::try_from(range.start).unwrap_or(0).min(end);
+        let old = text.len();
+        let new = old - (end - start) + with.len();
+        // The NUL moves with the text after the range.
+        if new > old {
+            text.resize(new, 0);
+        }
+        text.copy_within(end..old, start + with.len());
+        text.truncate(new);
+        text[start..start + with.len()].copy_from_slice(with);
+        self.length.set(new as i32 - 1);
     }
 
     /// A copy of the text as an allocated C string; null when there is none.
     pub(super) fn text_as_c_string(&self) -> *mut u8 {
-        let length = usize::try_from(self.length.get()).unwrap_or(0);
-        self.text
-            .borrow()
-            .as_ref()
-            .map_or(core::ptr::null_mut(), |text| c_string(&text[..length]))
+        if self.is_active() {
+            c_string(&self.text())
+        } else {
+            core::ptr::null_mut()
+        }
     }
 
     /// Moves the text out, as the end of a command line does; the length stays.
@@ -126,15 +167,13 @@ impl CommandLine {
         self.text.take().map(EnteredText::new)
     }
 
-    /// The text for code that still walks it by address; null when there is none. The address is
-    /// good until the text is reallocated.
-    pub(super) fn text_ptr(&self) -> *mut u8 {
+    /// The text for code that still reads it by address, up to its NUL; null when there is none.
+    /// The address is good until the text changes its size.
+    pub(super) fn text_ptr(&self) -> *const u8 {
         self.text
             .borrow()
             .as_ref()
-            .map_or(core::ptr::null_mut(), |text| {
-                text.as_ptr().cast_mut().cast()
-            })
+            .map_or(core::ptr::null(), |text| text.as_ptr())
     }
 
     /// The prompt for code that reads it by address; null when there is none.
@@ -152,16 +191,13 @@ impl CommandLine {
         self.text
             .borrow()
             .as_ref()
-            .map_or(0, |text| text.len() as i32)
+            .map_or(0, |text| text.capacity() as i32)
     }
 
-    /// Replaces the content of `bytes` with the first `length` bytes.
+    /// Replaces the content of `bytes` with the text.
     pub(super) fn read_into(&self, bytes: &mut Vec<u8>) {
         bytes.clear();
-        if let Some(text) = self.text.borrow().as_ref() {
-            let length = usize::try_from(self.length.get()).unwrap_or(0);
-            bytes.extend(text[..length].iter().map(Cell::get));
-        }
+        bytes.extend_from_slice(&self.text());
     }
 
     /// Keeps the text as it is before a key.
@@ -171,39 +207,27 @@ impl CommandLine {
 
     /// Whether the text differs from the one `remember_text` kept.
     pub(super) fn text_changed(&self) -> bool {
-        let length = usize::try_from(self.length.get()).unwrap_or(0);
-        let text = self.text.borrow();
-        let text = text.as_ref().map_or(&[][..], |text| &text[..length]);
-        let before = self.before_key.borrow();
-        text.len() != before.len()
-            || text
-                .iter()
-                .zip(&*before)
-                .any(|(now, old)| now.get() != *old)
+        *self.text() != **self.before_key.borrow()
     }
 
     /// An empty text with room for `length` bytes and some typing.
     pub(super) fn allocate(&self, length: i32) {
-        let size = if length < 80 {
-            100
-        } else {
-            length as usize + 20
-        };
-        *self.text.borrow_mut() = Some(std::iter::repeat_n(Cell::new(0), size).collect());
+        let mut text = Vec::with_capacity(buffer_size(length));
+        text.push(0);
+        *self.text.borrow_mut() = Some(text);
+        self.length.set(0);
     }
 
-    /// Makes room for `length` bytes, keeping the text. Returns the old text when it moved.
-    pub(super) fn grow(&self, length: i32) -> Option<CommandText> {
-        let old = self.text()?;
-        if (length as usize) < old.len() {
+    /// Makes room for `length` bytes, keeping the text. Returns the address the text had when it
+    /// may have moved.
+    pub(super) fn grow(&self, length: i32) -> Option<usize> {
+        let mut text = self.text.borrow_mut();
+        let text = text.as_mut()?;
+        if (length as usize) < text.capacity() {
             return None;
         }
-        self.allocate(length);
-        if let Some(new) = self.text() {
-            for (to, from) in new.iter().zip(&old[..self.length.get() as usize]) {
-                to.set(from.get());
-            }
-        }
+        let old = text.as_ptr().addr();
+        text.reserve_exact(buffer_size(length) - text.len());
         Some(old)
     }
 
@@ -213,9 +237,10 @@ impl CommandLine {
             .iter()
             .position(|&byte| byte == 0)
             .unwrap_or(bytes.len());
-        let padding = std::iter::repeat_n(0, bytes.len() + 1 - end);
-        let text = bytes[..end].iter().copied().chain(padding).map(Cell::new);
-        *self.text.borrow_mut() = Some(text.collect());
+        let mut text = Vec::with_capacity(buffer_size(bytes.len() as i32));
+        text.extend_from_slice(&bytes[..end]);
+        text.resize(bytes.len() + 1, 0);
+        *self.text.borrow_mut() = Some(text);
         self.length.set(bytes.len() as i32);
     }
 
@@ -230,6 +255,15 @@ impl CommandLine {
     }
 }
 
+/// The size of a buffer for `length` bytes and some typing.
+fn buffer_size(length: i32) -> usize {
+    if length < 80 {
+        100
+    } else {
+        length as usize + 20
+    }
+}
+
 fn address_of(text: &RefCell<Option<CString>>) -> *const u8 {
     text.borrow()
         .as_ref()
@@ -237,14 +271,14 @@ fn address_of(text: &RefCell<Option<CString>>) -> *const u8 {
 }
 
 /// `text` as an allocated C string; it is freed with `xfree`.
-fn c_string(text: &[Cell<u8>]) -> *mut u8 {
-    // SAFETY: a `Cell<u8>` is laid out as a `u8`, and nothing writes the cells during the copy.
+fn c_string(text: &[u8]) -> *mut u8 {
+    // SAFETY: `text` is readable for its length.
     unsafe { crate::allocation::xmemdupz(text.as_ptr().cast(), text.len()) }
 }
 
 /// The entered text for callers that keep a C string; null when the line was left.
 pub(super) fn entered_c_string(text: Option<EnteredText>) -> *mut u8 {
-    text.map_or(core::ptr::null_mut(), |text| c_string(text.cells()))
+    text.map_or(core::ptr::null_mut(), |text| c_string(text.bytes()))
 }
 
 /// The command lines of the editor.

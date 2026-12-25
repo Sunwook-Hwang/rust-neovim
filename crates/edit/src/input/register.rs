@@ -96,7 +96,7 @@ impl ExprLineBuffer {
     fn take_entered(&mut self, text: &EnteredText) {
         let buf = self.bytes.get_or_insert_default();
         buf.clear();
-        buf.extend(text.bytes());
+        buf.extend_from_slice(text.bytes());
         buf.push(0);
     }
 

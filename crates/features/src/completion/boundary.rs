@@ -22,26 +22,18 @@ macro_rules! safe_internal_boundary {
     };
 }
 pub(super) fn init_line(first: i32, indent: i32, line: &CommandLine) {
-    // SAFETY: `line` is a valid `cmdline_info_T*` on the editor main thread.
-    unsafe {
-        assert!(indent >= 0);
-        line.overstrike.set(false);
-        line.first.set(if first == b'@' as i32 { 0 } else { first });
-        line.indent.set(if first > 0 { indent } else { 0 });
-        line.allocate(indent.wrapping_add(50));
-        line.length.set(0);
-        line.position.set(0);
-        *line.text_ptr() = 0;
-        line.colored.take();
-        crate::message::reovim_sb_text_start_cmdline();
-        if first <= 0 {
-            let buffer = line.text_ptr();
-            ptr::write_bytes(buffer, b' ', indent as usize);
-            *buffer.add(indent as usize) = 0;
-            line.position.set(indent);
-            line.screen_column.set(indent);
-            line.length.set(indent);
-        }
+    assert!(indent >= 0);
+    line.overstrike.set(false);
+    line.first.set(if first == b'@' as i32 { 0 } else { first });
+    line.indent.set(if first > 0 { indent } else { 0 });
+    line.allocate(indent.wrapping_add(50));
+    line.position.set(0);
+    line.colored.take();
+    crate::message::reovim_sb_text_start_cmdline();
+    if first <= 0 {
+        line.replace_range(0..0, &vec![b' '; indent.max(0) as usize]);
+        line.position.set(indent);
+        line.screen_column.set(indent);
     }
 }
 pub(crate) fn reovim_cmdline_at_end() -> bool {
