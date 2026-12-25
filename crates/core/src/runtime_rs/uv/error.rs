@@ -12,6 +12,14 @@ impl UvError {
     pub const BUSY: Self = Self(if cfg!(windows) { -4082 } else { -16 });
     pub(crate) const NO_MEMORY: Self = Self(if cfg!(windows) { -4057 } else { -12 });
     pub const BROKEN_PIPE: Self = Self(if cfg!(windows) { -4047 } else { -32 });
+    pub const NOT_FOUND: Self = Self(if cfg!(windows) { -4058 } else { -2 });
+    pub const NO_BUFFER_SPACE: Self = Self(if cfg!(windows) {
+        -4060
+    } else if cfg!(target_os = "linux") {
+        -105
+    } else {
+        -55
+    });
 
     pub fn from_status(status: i32) -> UvResult<i32> {
         if status < 0 {

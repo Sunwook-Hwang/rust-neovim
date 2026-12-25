@@ -16,14 +16,38 @@ use std::{
     ffi::CString,
     net::{IpAddr, SocketAddr},
     rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-const REALTIME_CLOCK: i32 = 1;
+#[cfg(unix)]
+const LUV_PATH_CAPACITY: usize = 2048;
 
-#[repr(C)]
-struct TimeParts {
-    seconds: i64,
-    subsecond: i32,
+#[cfg(unix)]
+fn io_to_uv_error(err: std::io::Error) -> UvError {
+    match err.raw_os_error() {
+        Some(code) if code > 0 => UvError::from_sys_error(code),
+        _ => UvError::INVALID,
+    }
+}
+
+#[cfg(unix)]
+fn check_luv_path_len(bytes: Vec<u8>) -> UvResult<Vec<u8>> {
+    if bytes.len() >= LUV_PATH_CAPACITY {
+        return Err(UvError::NO_BUFFER_SPACE);
+    }
+    Ok(bytes)
+}
+
+fn luv_path(query: unsafe extern "C" fn(*mut u8, *mut usize) -> i32) -> UvResult<Vec<u8>> {
+    // Luv uses a fixed 2048-byte buffer and returns ENOBUFS for longer paths.
+    let mut buffer = core::mem::MaybeUninit::<[u8; 2048]>::uninit();
+    let mut size = 2048;
+    let ptr = buffer.as_mut_ptr().cast::<u8>();
+    // SAFETY: The libuv path queries write at most the input capacity bytes and, on success,
+    // set size to the byte length they wrote (without the terminator), so `ptr[..size]` is
+    // initialized. No zero fill: it showed up as most of `uv.cwd()` under QEMU emulation.
+    UvError::from_status(unsafe { query(ptr, &mut size) })?;
+    Ok(unsafe { core::slice::from_raw_parts(ptr, size) }.to_vec())
 }
 
 pub fn hrtime_ns() -> u64 {
@@ -38,24 +62,29 @@ pub unsafe fn now_ms() -> u64 {
 }
 
 pub fn realtime_ns() -> UvResult<i64> {
-    let mut time = MaybeUninit::<TimeParts>::uninit();
-    // SAFETY: time has the libuv timespec64 layout and is initialized on success.
-    unsafe {
-        UvError::from_status(ffi::uv_clock_gettime(
-            REALTIME_CLOCK,
-            time.as_mut_ptr().cast(),
-        ))?;
-        let time = time.assume_init();
-        Ok(time.seconds * 1_000_000_000 + i64::from(time.subsecond))
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => {
+            Ok(elapsed.as_secs() as i64 * 1_000_000_000 + i64::from(elapsed.subsec_nanos()))
+        }
+        Err(before) => {
+            let delta = before.duration();
+            Ok(-(delta.as_secs() as i64 * 1_000_000_000 + i64::from(delta.subsec_nanos())))
+        }
     }
 }
 
 pub fn wall_clock_millis() -> UvResult<i32> {
-    let mut time = MaybeUninit::<TimeParts>::uninit();
-    // SAFETY: time has the libuv timeval64 layout and is initialized on success.
-    unsafe {
-        UvError::from_status(ffi::uv_gettimeofday(time.as_mut_ptr().cast()))?;
-        Ok(time.assume_init().subsecond / 1000)
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => Ok(elapsed.subsec_millis() as i32),
+        Err(before) => {
+            let sub_nanos = before.duration().subsec_nanos();
+            let usec = if sub_nanos == 0 {
+                0
+            } else {
+                (1_000_000_000 - sub_nanos) / 1000
+            };
+            Ok((usec / 1000) as i32)
+        }
     }
 }
 
@@ -77,8 +106,17 @@ pub fn total_memory() -> u64 {
 pub use ffi::{uv_exepath as exepath_into, uv_os_setenv as setenv, uv_os_unsetenv as unsetenv};
 
 pub fn chdir(path: &CStr) -> UvResult<()> {
-    // SAFETY: A CStr supplies a readable NUL-terminated path.
-    UvError::from_status(unsafe { ffi::uv_chdir(path.as_ptr().cast()) }).map(|_| ())
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::env::set_current_dir(std::ffi::OsStr::from_bytes(path.to_bytes()))
+            .map_err(io_to_uv_error)
+    }
+    #[cfg(not(unix))]
+    {
+        // SAFETY: A CStr supplies a readable NUL-terminated path.
+        UvError::from_status(unsafe { ffi::uv_chdir(path.as_ptr().cast()) }).map(|_| ())
+    }
 }
 
 /// The current directory, written to `buf`.
@@ -93,28 +131,48 @@ pub fn current_dir(buf: &mut [u8]) -> UvResult<&CStr> {
 /// buf must be writable for the capacity passed in size, per the editor ABI.
 pub use ffi::uv_os_homedir as homedir_into;
 
-fn luv_path(query: unsafe extern "C" fn(*mut u8, *mut usize) -> i32) -> UvResult<Vec<u8>> {
-    // Luv uses a fixed 2048-byte buffer and returns ENOBUFS for longer paths.
-    let mut buffer = core::mem::MaybeUninit::<[u8; 2048]>::uninit();
-    let mut size = 2048;
-    let ptr = buffer.as_mut_ptr().cast::<u8>();
-    // SAFETY: The libuv path queries write at most the input capacity bytes and, on success,
-    // set size to the byte length they wrote (without the terminator), so `ptr[..size]` is
-    // initialized. No zero fill: it showed up as most of `uv.cwd()` under QEMU emulation.
-    UvError::from_status(unsafe { query(ptr, &mut size) })?;
-    Ok(unsafe { core::slice::from_raw_parts(ptr, size) }.to_vec())
-}
-
 pub fn cwd() -> UvResult<Vec<u8>> {
     luv_path(ffi::uv_cwd)
 }
 
 pub fn homedir() -> UvResult<Vec<u8>> {
-    luv_path(ffi::uv_os_homedir)
+    #[cfg(unix)]
+    {
+        let bytes = if let Some(home) = std::env::var_os("HOME") {
+            home.into_encoded_bytes()
+        } else {
+            get_passwd()?
+                .homedir
+                .ok_or(UvError::NOT_FOUND)?
+                .into_bytes()
+        };
+        check_luv_path_len(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        luv_path(ffi::uv_os_homedir)
+    }
 }
 
 pub fn tmpdir() -> UvResult<Vec<u8>> {
-    luv_path(ffi::uv_os_tmpdir)
+    #[cfg(unix)]
+    {
+        let mut bytes = ["TMPDIR", "TMP", "TEMP", "TEMPDIR"]
+            .into_iter()
+            .find_map(std::env::var_os)
+            .map_or_else(|| b"/tmp".to_vec(), |v| v.into_encoded_bytes());
+        if bytes.len() >= LUV_PATH_CAPACITY {
+            return Err(UvError::NO_BUFFER_SPACE);
+        }
+        if bytes.len() > 1 && bytes.last() == Some(&b'/') {
+            bytes.pop();
+        }
+        Ok(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        luv_path(ffi::uv_os_tmpdir)
+    }
 }
 
 pub struct Uname {
@@ -129,10 +187,8 @@ pub fn uname() -> UvResult<Uname> {
     let mut fields = [[0u8; 256]; 4];
     // SAFETY: fields matches uv_utsname_t size and byte alignment.
     UvError::from_status(unsafe { ffi::uv_os_uname(fields.as_mut_ptr().cast()) })?;
-    let [sysname, release, version, machine] = fields.map(|field| {
-        // SAFETY: On success uv_os_uname guarantees a NUL terminator in each field.
-        unsafe { CStr::from_ptr(field.as_ptr().cast()) }.to_owned()
-    });
+    let [sysname, release, version, machine] =
+        fields.map(|field| CStr::from_bytes_until_nul(&field).unwrap_or(c"").to_owned());
     Ok(Uname {
         sysname,
         release,
@@ -183,7 +239,7 @@ pub fn cpu_info() -> UvResult<Vec<CpuInfo>> {
     };
     // SAFETY: Both output pointers are writable for uv_cpu_info.
     UvError::from_status(unsafe { ffi::uv_cpu_info(&mut list.entries, &mut list.count) })?;
-    if list.count == 0 {
+    if list.count <= 0 || list.entries.is_null() {
         return Ok(Vec::new());
     }
     // SAFETY: A successful call returned count initialized uv_cpu_info_t entries.
@@ -234,8 +290,7 @@ impl ThreadId {
     }
 
     pub fn same_as(self, other: Self) -> bool {
-        // SAFETY: Both thread IDs are valid scalar values.
-        unsafe { crate::runtime_rs::uv::native::thread::uv_thread_equal(&self.0, &other.0) != 0 }
+        self.0 == other.0
     }
 }
 
@@ -314,12 +369,13 @@ pub fn random(size: usize) -> UvResult<Vec<u8>> {
 
 pub fn gethostname() -> UvResult<CString> {
     // Darwin allows 256 hostname bytes plus the terminating NUL.
-    let mut buffer = [0; 257];
+    let mut buffer = [0u8; 257];
     let mut size = buffer.len();
     // SAFETY: The buffer is writable for the supplied capacity.
     UvError::from_status(unsafe { ffi::uv_os_gethostname(buffer.as_mut_ptr(), &mut size) })?;
-    // SAFETY: libuv returned a NUL-terminated hostname in buffer.
-    Ok(unsafe { CStr::from_ptr(buffer.as_ptr().cast()) }.to_owned())
+    CStr::from_bytes_until_nul(&buffer)
+        .map(CStr::to_owned)
+        .map_err(|_| UvError::INVALID)
 }
 
 pub fn getpid() -> i32 {
