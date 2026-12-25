@@ -535,7 +535,7 @@ pub(crate) fn with_buf_line_cstr<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8
 }
 
 #[inline]
-fn with_buf_line_cstr_mut(b: BufferRef, line: i32, f: impl FnOnce(&mut [u8])) {
+pub(crate) fn with_buf_line_cstr_mut(b: BufferRef, line: i32, f: impl FnOnce(&mut [u8])) {
     // SAFETY: `BufferRef` carries a live `buf_T` pointer; `reovim_ml_get_mut` caches `line` as writable.
     let ptr = unsafe { crate::storage::memline::reovim_ml_get_mut(b.as_ptr(), line) };
     if ptr.is_null() {

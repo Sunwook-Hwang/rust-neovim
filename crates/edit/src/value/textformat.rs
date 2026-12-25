@@ -111,7 +111,7 @@ fn format_option_in_bytes(fo: &[u8], x: i32) -> bool {
 
 /// Return true if format option 'x' is in effect.
 /// Take care of no formatting when 'paste' is set.
-fn has_format_option(x: i32) -> bool {
+pub(crate) fn has_format_option(x: i32) -> bool {
     if reovim_base::option_values::PASTE.get() {
         return false;
     }

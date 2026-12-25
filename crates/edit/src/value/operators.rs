@@ -38,8 +38,6 @@ const _: () = assert!(offset_of!(OperatorArguments, start_column) == 64);
 const _: () = assert!(offset_of!(OperatorArguments, end_column) == 68);
 const _: () = assert!(offset_of!(OperatorArguments, exclude_whitespace) == 80);
 
-/// `offsetof(buf_T, b_ml.ml_line_textlen)` (`int`).
-const BUF_ML_LINE_TEXTLEN: FieldOffset<BufferTag, i32> = FieldOffset::new(44);
 /// `offsetof(buf_T, b_visual.vi_end)` (`pos_T`).
 const BUF_VISUAL_END: FieldOffset<BufferTag, Position> = FieldOffset::new(1436);
 /// `offsetof(buf_T, b_op_start_orig)` (`pos_T`).
@@ -1382,17 +1380,17 @@ export!(reovim_mb_adjust_opend,(oap:*mut c_void) -> () => mb_adjust_opend(&mut *
 /// put byte 'c' at position 'lp', but verify that the position is valid
 fn pbyte(mut lp: Position, c: i32) {
     let b = crate::cursor::curbuf();
-    // SAFETY: Single-threaded editor runtime; `curbuf` line at `lp` is live.
-    unsafe {
-        let p = crate::storage::memline::native::ml_get_buf_mut(b.as_ptr(), lp.line);
-        let len = curbuf_live().read(BUF_ML_LINE_TEXTLEN);
+    crate::cursor::with_buf_line_cstr_mut(b, lp.line, |bytes_with_nul| {
+        let len = bytes_with_nul.len() as i32;
 
         // safety check
         if lp.col >= len {
             lp.col = if len > 1 { len - 2 } else { 0 };
         }
-        *p.offset(lp.col as isize) = c as u8;
-    }
+        if let Some(slot) = bytes_with_nul.get_mut(lp.col as usize) {
+            *slot = c as u8;
+        }
+    });
     if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
         ops_hf::splice_cols(lp.line - 1, lp.col, 1, 1);
     }

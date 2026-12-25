@@ -103,24 +103,13 @@ pub(crate) fn alternate_name(name: &mut *mut u8) -> bool {
     }
 }
 fn buf() -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.
-    unsafe { *super::reg_hf::current_buffer() as *mut u8 }
+    crate::cursor::curbuf().as_ptr().cast::<u8>()
 }
 fn op_start() -> *mut Position {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_OP_START` is `b_op_start`.
-    unsafe {
-        buf()
-            .add(crate::input::register::retired::BUF_OP_START)
-            .cast()
-    }
+    crate::cursor::curbuf().field(reovim_state::typed_refs::buf::OP_START)
 }
 fn op_end() -> *mut Position {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_OP_END` is `b_op_end`.
-    unsafe {
-        buf()
-            .add(crate::input::register::retired::BUF_OP_END)
-            .cast()
-    }
+    crate::cursor::curbuf().field(reovim_state::typed_refs::buf::OP_END)
 }
 fn contains(s: &[u8], ch: u8) -> bool {
     s.contains(&ch)

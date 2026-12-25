@@ -1,5 +1,5 @@
 //! Insert completion owns redo text and restores cursor state after formatting services.
-use super::{Position, buffer, cursor, set_cursor, set_cursor_col, update_cursor};
+use super::{Position, cursor, set_cursor, set_cursor_col, update_cursor};
 use crate::cursor::{curbuf, with_buf_line};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
 
@@ -34,17 +34,7 @@ pub(crate) use crate::cursor::reovim_check_visual_pos as check_visual;
 pub(crate) use crate::storage::change::{delete_bytes, delete_character};
 #[inline]
 pub(crate) fn format_option(character: i32) -> bool {
-    if reovim_base::option_values::PASTE.get() {
-        return false;
-    }
-    // SAFETY: Single-threaded editor runtime; `curbuf->b_p_fo` is live.
-    unsafe {
-        !crate::text_unicode::reovim_text_strchr(
-            *buffer().add(FORMAT_OPTION_OFFSET).cast::<*const u8>(),
-            character,
-        )
-        .is_null()
-    }
+    crate::value::textformat::has_format_option(character)
 }
 
 pub(super) use crate::input::state::reovim_virtual_active as virtual_active;
@@ -52,8 +42,7 @@ pub(super) fn adjust_cursor() {
     update_cursor(|pos| crate::value::marks::adjust_mb_pos(curbuf(), pos));
 }
 pub(super) fn cursor_text() -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.col` is within the current line.
-    unsafe { super::arrow::current_line().add(cursor().col as usize) }
+    super::arrow::current_line().wrapping_add(cursor().col as usize)
 }
 /// Bytes from the cursor to the end of its line.
 pub(super) fn text_length() -> i32 {

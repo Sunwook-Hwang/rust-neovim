@@ -259,15 +259,7 @@ fn update_changes(line: i32, old: i64, new: i64) {
 
 #[inline]
 fn cmdmod_lockmarks() -> bool {
-    // SAFETY: Single-threaded editor runtime; `cmdmod` starts with `cmod_flags: i32`.
-    unsafe {
-        *crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            & 0x800
-            != 0
-    }
+    crate::value::window::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0
 }
 
 #[inline]

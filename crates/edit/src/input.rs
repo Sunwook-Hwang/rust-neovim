@@ -632,8 +632,7 @@ fn add_to_history_cstr(
     if input_hf::length() <= 0 {
         return;
     }
-    // SAFETY: Single-threaded editor runtime; `command_flags()` points to live `cmdmod`.
-    let cmd_flags = unsafe { *input_hf::command_flags() };
+    let cmd_flags = crate::value::window::host::command_flags_val();
     if cmd_flags & 0x1000 != 0 && kind.is_search() {
         return;
     }
