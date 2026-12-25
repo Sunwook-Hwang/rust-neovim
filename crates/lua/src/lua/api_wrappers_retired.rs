@@ -501,17 +501,9 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_bufs(lstate: *mut State) -> i32 {
             return nlua_api_error_cold(lua, &mut err, None);
         }
         lua.create_table(8, 0);
-        let mut idx: i32 = 1;
-        let mut b = *crate::value::window::host::first_buffer();
-        while !b.is_null() {
-            let handle = *b.cast::<i32>();
-            lua.push_number(f64::from(handle));
-            lua.raw_seti(-2, idx);
-            idx += 1;
-            b = *b
-                .cast::<u8>()
-                .add(crate::value::window::BUFFER_NEXT)
-                .cast::<*mut c_void>();
+        for (idx, buf) in reovim_base::live_state::buffers().enumerate() {
+            lua.push_number(f64::from(buf.number()));
+            lua.raw_seti(-2, idx as i32 + 1);
         }
         1
     }
