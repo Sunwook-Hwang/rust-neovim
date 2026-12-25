@@ -12,7 +12,6 @@ use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
     allocation::reovim_xfree,
     message::{FormatArg, emsg_cstr, smsg_fmt},
-    os_shell::utfc_ptr2len,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
 };
 use core::{
@@ -423,10 +422,13 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
         emsg_cstr(filename_error_cstr(15));
         return;
     }
-    let escaped_arg = escape_normal_arg(e.arg(), id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
-        // SAFETY: `e.arg()` is followed by its NUL, so every `tail` is NUL-terminated.
-        unsafe { utfc_ptr2len(tail.as_ptr()) as usize }
-    });
+    let escaped_arg = escape_normal_arg(
+        e.arg(),
+        id(3) as u8,
+        id(4) as u8,
+        id(5) as u8,
+        super::substitute_matches::cluster_len,
+    );
     let escaped_bytes = escaped_arg
         .as_deref()
         .map(|buf| buf.strip_suffix(&[0]).unwrap_or(buf));
