@@ -267,14 +267,6 @@ fn static_tag(t: &Pointers) -> bool {
         is_static_tag_command(command)
     }
 }
-fn compare(left: *const u8, right: *const u8, count: usize) -> i32 {
-    // SAFETY: `left` and `right` are valid NUL-terminated C strings.
-    unsafe {
-        let l = core::ffi::CStr::from_ptr(left.cast()).to_bytes();
-        let r = core::ffi::CStr::from_ptr(right.cast()).to_bytes();
-        compare_ascii_nocase(l, r, count)
-    }
-}
 fn prepare(p: &mut Pattern, has_regex: bool) {
     // SAFETY: `p.pattern` is a valid NUL-terminated C string.
     unsafe {

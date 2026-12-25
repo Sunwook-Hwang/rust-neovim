@@ -104,7 +104,7 @@ pub(crate) fn reovim_tag_parse_candidate(
                     a.sort_error = true;
                 }
                 let mut cmp = if a.sorted_case {
-                    super::compare(t.name, s.pattern.head, n as usize)
+                    super::compare_ascii_nocase(name_slice, head_slice, n as usize)
                 } else {
                     compare_c_prefix(name_slice, head_slice, n as usize) as i32
                 };

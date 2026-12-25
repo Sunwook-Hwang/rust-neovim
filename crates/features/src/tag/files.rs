@@ -69,10 +69,8 @@ pub(super) fn expand(filename: &CStr, tag_file: &CStr, wild: bool) -> *mut u8 {
             CStr::from_ptr(expanded.cast()).to_bytes()
         };
         let from_tags_file = reovim_base::option_values::TAGRELATIVE.get()
-            || *(*super::retired::curbuf_ptr())
-                .cast::<u8>()
-                .add(BUFFER_HELP)
-                .cast::<bool>();
+            || crate::value::window::host::curbuf_live()
+                .is_some_and(|b| b.read(reovim_state::typed_refs::buf::HELP));
         let directory = if from_tags_file && !crate::paths::is_abs_name_bytes(name, PATH_FLAGS) {
             let tag_file = tag_file.to_bytes();
             &tag_file[..tag_file.len() - crate::paths::native::path_tail_slice(tag_file).len()]

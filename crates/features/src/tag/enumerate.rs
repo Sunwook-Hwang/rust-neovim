@@ -76,10 +76,8 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
         if first != 0 {
             n.write_bytes(0, 1);
         }
-        if *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(super::files::BUFFER_HELP)
-            .cast::<bool>()
+        if crate::value::window::host::curbuf_live()
+            .is_some_and(|b| b.read(reovim_state::typed_refs::buf::HELP))
         {
             if first != 0 {
                 super::retired::clear_tag_fnames();
