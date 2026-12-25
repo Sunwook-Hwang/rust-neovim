@@ -423,21 +423,6 @@ unsafe extern "C" {
         mode: i32,
         callback: FsCallback,
     ) -> i32;
-    pub fn uv_fs_chmod(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        callback: FsCallback,
-    ) -> i32;
-    pub fn uv_fs_chown(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        uid: crate::filesystem::operations::Owner,
-        gid: crate::filesystem::operations::Owner,
-        callback: FsCallback,
-    ) -> i32;
     pub fn uv_fs_copyfile(
         loop_: *mut c_void,
         req: *mut c_void,
@@ -465,13 +450,6 @@ unsafe extern "C" {
         path: *const u8,
         callback: FsCallback,
     ) -> i32;
-    pub fn uv_fs_mkdir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        callback: FsCallback,
-    ) -> i32;
     pub fn uv_fs_mkdtemp(
         loop_: *mut c_void,
         req: *mut c_void,
@@ -484,20 +462,7 @@ unsafe extern "C" {
         path: *const u8,
         callback: FsCallback,
     ) -> i32;
-    pub fn uv_fs_rename(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        callback: FsCallback,
-    ) -> i32;
     pub fn uv_fs_req_cleanup(req: *mut c_void);
-    pub fn uv_fs_rmdir(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        callback: FsCallback,
-    ) -> i32;
     pub fn uv_fs_scandir(
         loop_: *mut c_void,
         req: *mut c_void,
@@ -507,12 +472,6 @@ unsafe extern "C" {
     ) -> i32;
     pub fn uv_fs_scandir_next(req: *mut c_void, ent: *mut c_void) -> i32;
     pub fn uv_fs_stat(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        callback: FsCallback,
-    ) -> i32;
-    pub fn uv_fs_unlink(
         loop_: *mut c_void,
         req: *mut c_void,
         path: *const u8,
@@ -683,34 +642,6 @@ unsafe extern "C" {
 
     pub fn uv_fs_get_type(req: *const c_void) -> i32;
     pub fn uv_fs_get_result(req: *const c_void) -> isize;
-    pub fn uv_fs_link(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        cb: FsCallback,
-    ) -> i32;
-    pub fn uv_fs_symlink(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        flags: i32,
-        cb: FsCallback,
-    ) -> i32;
-    pub fn uv_fs_readlink(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        cb: FsCallback,
-    ) -> i32;
-    pub fn uv_fs_fchmod(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        fd: i32,
-        mode: i32,
-        cb: FsCallback,
-    ) -> i32;
     pub fn uv_fs_event_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub fn uv_fs_event_start(
         handle: *mut c_void,
@@ -776,7 +707,6 @@ unsafe extern "C" {
         handle: *mut c_void,
         close_cb: Option<unsafe extern "C" fn(*mut c_void)>,
     ) -> i32;
-    pub fn uv_udp_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub fn uv_udp_init_ex(loop_: *mut c_void, handle: *mut c_void, flags: u32) -> i32;
     pub fn uv_udp_open_ex(handle: *mut c_void, sock: i32, flags: u32) -> i32;
     pub fn uv_udp_using_recvmmsg(handle: *const c_void) -> i32;
