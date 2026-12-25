@@ -216,6 +216,68 @@ fn apply_quote_highlights(
         highlight(state, line, start_col + token.length - 1, 1, groups.quote);
     }
 }
+fn decode_double_quoted_escape(src: &[u8], position: &mut usize, buf: &mut Vec<u8>) -> bool {
+    let ch = src[*position];
+    let mut bytes = [0u8; 9];
+    let mut unrecognized = false;
+    let length = if let Some(decoded) = decode_simple_escape(ch) {
+        bytes[0] = decoded;
+        *position += 1;
+        1
+    } else {
+        match ch {
+            b'x' | b'X' | b'u' | b'U' => {
+                if let Some((number, consumed)) =
+                    parse_hex_escape(&src[*position + 1..], hex_escape_max_digits(ch))
+                {
+                    *position += 1 + consumed;
+                    if matches!(ch, b'x' | b'X') {
+                        bytes[0] = number as u8;
+                        1
+                    } else {
+                        crate::unicode::char2bytes_slice(number, &mut bytes)
+                    }
+                } else {
+                    bytes[0] = ch;
+                    *position += 1;
+                    unrecognized = true;
+                    1
+                }
+            }
+            b'0'..=b'7' => {
+                let (number, consumed) = parse_octal_escape(ch, &src[*position + 1..]);
+                *position += 1 + consumed;
+                bytes[0] = number;
+                1
+            }
+            b'<' => {
+                if let Some((after, written)) =
+                    decode_special_key_escape(&src[*position..], &mut bytes)
+                {
+                    *position += after;
+                    written
+                } else {
+                    unrecognized = true;
+                    let cluster = quoted_cluster_len(&src[*position..]);
+                    buf.extend_from_slice(&src[*position..*position + cluster]);
+                    *position += cluster;
+                    0
+                }
+            }
+            _ => {
+                unrecognized = true;
+                let cluster = quoted_cluster_len(&src[*position..]);
+                buf.extend_from_slice(&src[*position..*position + cluster]);
+                *position += cluster;
+                0
+            }
+        }
+    };
+    if length != 0 {
+        buf.extend_from_slice(&bytes[..length]);
+    }
+    unrecognized
+}
 /// # Safety
 /// Token is a string token in the reader's buffered line. Its closed flag and span
 /// come from the lexer; node owns its resulting allocation after this call.
@@ -263,65 +325,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                     buf.push(src[original]);
                     break;
                 }
-                let ch = src[position];
-                let mut bytes = [0u8; 9];
-                let length;
-                if let Some(decoded) = decode_simple_escape(ch) {
-                    bytes[0] = decoded;
-                    position += 1;
-                    length = 1;
-                } else {
-                    match ch {
-                        b'x' | b'X' | b'u' | b'U' => {
-                            if let Some((number, consumed)) =
-                                parse_hex_escape(&src[position + 1..], hex_escape_max_digits(ch))
-                            {
-                                position += 1 + consumed;
-                                if matches!(ch, b'x' | b'X') {
-                                    bytes[0] = number as u8;
-                                    length = 1;
-                                } else {
-                                    length = crate::unicode::char2bytes_slice(number, &mut bytes);
-                                }
-                            } else {
-                                bytes[0] = ch;
-                                length = 1;
-                                position += 1;
-                                unrecognized = true;
-                            }
-                        }
-                        b'0'..=b'7' => {
-                            let (number, consumed) = parse_octal_escape(ch, &src[position + 1..]);
-                            position += 1 + consumed;
-                            bytes[0] = number;
-                            length = 1;
-                        }
-                        b'<' => {
-                            if let Some((after, written)) =
-                                decode_special_key_escape(&src[position..], &mut bytes)
-                            {
-                                position += after;
-                                length = written;
-                            } else {
-                                unrecognized = true;
-                                let cluster = quoted_cluster_len(&src[position..]);
-                                buf.extend_from_slice(&src[position..position + cluster]);
-                                position += cluster;
-                                length = 0;
-                            }
-                        }
-                        _ => {
-                            unrecognized = true;
-                            let cluster = quoted_cluster_len(&src[position..]);
-                            buf.extend_from_slice(&src[position..position + cluster]);
-                            position += cluster;
-                            length = 0;
-                        }
-                    }
-                }
-                if length != 0 {
-                    buf.extend_from_slice(&bytes[..length]);
-                }
+                unrecognized = decode_double_quoted_escape(src, &mut position, &mut buf);
             }
             if state.has_colors() {
                 shifts.push(Shift {
