@@ -188,9 +188,10 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
         true
     }
 }
-pub(super) unsafe fn reovim_term_sb_push(cells: &[Cell], term: Terminal) {
+pub(super) fn reovim_term_sb_push(cells: &[Cell], term: requests::LiveTerminal<'_>) {
+    let term = term.as_ptr();
     let h = retired::cells();
-    // SAFETY: `term` is a live `TermData` pointer; `sb_push` runs exclusively on the main thread.
+    // SAFETY: `term` is a proof-carrying live `TermData` pointer; `sb_push` runs exclusively on the main thread.
     unsafe {
         if !reovim_term_may_alloc_scrollback(term, ptr::null_mut()) {
             return;
@@ -210,9 +211,10 @@ pub(super) unsafe fn reovim_term_sb_push(cells: &[Cell], term: Terminal) {
         mark_dirty(term);
     }
 }
-pub(super) unsafe fn reovim_term_sb_pop(cells: &mut [Cell], term: Terminal) -> bool {
+pub(super) fn reovim_term_sb_pop(cells: &mut [Cell], term: requests::LiveTerminal<'_>) -> bool {
+    let term = term.as_ptr();
     let h = retired::cells();
-    // SAFETY: `term` is a live `TermData` pointer; `sb_pop` runs exclusively on the main thread.
+    // SAFETY: `term` is a proof-carrying live `TermData` pointer; `sb_pop` runs exclusively on the main thread.
     unsafe {
         let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
         if !sb.pop_into(cells) {
@@ -228,9 +230,10 @@ pub(super) unsafe fn reovim_term_sb_pop(cells: &mut [Cell], term: Terminal) -> b
         true
     }
 }
-pub(super) unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
+pub(super) fn reovim_term_sb_clear(term: requests::LiveTerminal<'_>) -> i32 {
+    let term = term.as_ptr();
     let h = retired::cells();
-    // SAFETY: `term` is a live `TermData` pointer and `h.invalidate` expects `(term, start, end)`.
+    // SAFETY: `term` is a proof-carrying live `TermData` pointer and `h.invalidate` expects `(term, start, end)`.
     unsafe {
         let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
         if read::<bool>(term, h.altscreen) || sb.capacity == 0 || sb.len() == 0 {
@@ -342,10 +345,11 @@ fn format_row_into(
 
 /// Writes the text of `row` to the terminal's text buffer, NUL-terminated
 /// after the last non-blank cell, and returns its length.
-unsafe fn fetch_row(term: Terminal, row: i32, end_col: i32) -> usize {
+fn fetch_row(term: requests::LiveTerminal<'_>, row: i32, end_col: i32) -> usize {
+    let term = term.as_ptr();
     let h = retired::cells();
-    // SAFETY: `term` is a live `TermData` pointer; `h.scrollback` (`Scrollback`) and `h.text`
-    // (`[u8; TEXTBUF_SIZE]`) refer to disjoint initialized fields.
+    // SAFETY: `term` is a proof-carrying live `TermData` pointer; `h.scrollback` (`Scrollback`)
+    // and `h.text` (`[u8; TEXTBUF_SIZE]`) refer to disjoint initialized fields.
     let (sb, textbuf) = unsafe {
         let sb = &*term.byte_add(h.scrollback).cast::<Scrollback>();
         let textbuf = &mut *term.byte_add(h.text).cast::<[u8; TEXTBUF_SIZE]>();
@@ -670,8 +674,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Termina
             deleted -= 1;
         }
         old = old.min(lines());
+        let live_term = requests::LiveTerminal::from_raw(term);
         while read::<i32>(term, h.pending) > 0 {
-            fetch_row(term, -read::<i32>(term, h.pending), width);
+            fetch_row(live_term, -read::<i32>(term, h.pending), width);
             let index = lines() - old;
             ml_append_buf(buf, index, term.byte_add(h.text).cast(), 0, false);
             appended_lines_buf(buf, index, 1);
@@ -711,8 +716,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, b
         let mut line = reovim_terminal_row_to_linenr(term, row);
         let text = term.byte_add(h.text).cast::<u8>();
         let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
+        let live_term = requests::LiveTerminal::from_raw(term);
         while row < read::<i32>(term, t.end) {
-            let len = fetch_row(term, row, width);
+            let len = fetch_row(live_term, row, width);
             if line <= read::<i32>(buf, h.lines) {
                 ml_mirror_line(&mut live_buf, line, slice::from_raw_parts(text, len));
                 changed += 1;

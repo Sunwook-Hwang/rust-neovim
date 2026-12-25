@@ -276,20 +276,13 @@ impl ScreenCallbacks for TermCallbacks {
         Some(reovim_base::option_values::BACKGROUND.first_byte() == b'd')
     }
     fn sb_pushline(&mut self, cells: &[ScreenCell]) {
-        // SAFETY: `cells` is a valid slice and `self.term` is a live `Terminal` handle.
-        unsafe {
-            cells::reovim_term_sb_push(cells, self.term);
-        }
+        cells::reovim_term_sb_push(cells, self.live_term_mut().0);
     }
     fn sb_popline(&mut self, cells: &mut [ScreenCell]) -> bool {
-        // SAFETY: `cells` is a valid mutable slice and `self.term` is a live `Terminal` handle.
-        unsafe { cells::reovim_term_sb_pop(cells, self.term) }
+        cells::reovim_term_sb_pop(cells, self.live_term_mut().0)
     }
     fn sb_clear(&mut self) -> bool {
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe {
-            cells::reovim_term_sb_clear(self.term);
-        }
+        cells::reovim_term_sb_clear(self.live_term_mut().0);
         true
     }
     fn fallback_osc(&mut self, command: i32, frag: StringFragment<'_>) -> bool {
