@@ -137,33 +137,32 @@ pub extern "C" fn get_mess_lang() -> *mut u8 {
     }
 }
 
-fn get_mess_env() -> *mut u8 {
+fn with_mess_env<R>(f: impl FnOnce(*mut u8) -> R) -> R {
     if LC_MESSAGES >= 0 {
-        return get_locale_val(LC_MESSAGES);
+        return f(get_locale_val(LC_MESSAGES));
     }
-    // SAFETY: Queries static environment variable names on the main thread.
-    unsafe {
-        for key in [c"LC_ALL", c"LC_MESSAGES"] {
-            let value = access::reovim_os_getenv_noalloc(key.as_ptr().cast());
-            if !value.is_null() {
-                return value;
-            }
-        }
-        let lang = access::reovim_os_getenv_noalloc(c"LANG".as_ptr().cast());
-        if !lang.is_null() && !(*lang).is_ascii_digit() {
-            lang
-        } else {
-            get_locale_val(LC_CTYPE)
+    for key in [c"LC_ALL", c"LC_MESSAGES"] {
+        if let Some(mut value) = access::getenv_bytes(key) {
+            value.push(0);
+            return f(value.as_mut_ptr());
         }
     }
+    if let Some(mut lang) = access::getenv_bytes(c"LANG")
+        && !lang.first().is_some_and(u8::is_ascii_digit)
+    {
+        lang.push(0);
+        return f(lang.as_mut_ptr());
+    }
+    f(get_locale_val(LC_CTYPE))
 }
 
-/// # Safety
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
 pub fn set_lang_var() {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_CTYPE, get_locale_val(LC_CTYPE), -1);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_LANG, get_mess_env(), -1);
+        with_mess_env(|lang| {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_LANG, lang, -1);
+        });
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
             VV_LC_TIME,
             get_locale_val(LC_TIME),
@@ -250,22 +249,24 @@ pub unsafe extern "C-unwind" fn ex_language(eap: *mut crate::value::abi_types::E
         let arg = CStr::from_ptr((*eap).arg.cast());
         let (selection, what, label, name) = parse_language_arg(arg);
         if name.is_empty() {
-            let mut current = if selection == Some(0) {
-                get_mess_env()
-            } else {
-                get_locale_val(what)
+            let show = |mut current: *mut u8| {
+                if current.is_null() || *current == 0 {
+                    current = c"Unknown".as_ptr().cast_mut().cast();
+                }
+                crate::message::smsg_fmt(
+                    0,
+                    c"Current %slanguage: \"%s\"",
+                    &[
+                        crate::message::FormatArg::Str(label),
+                        crate::message::FormatArg::from_ptr(current),
+                    ],
+                );
             };
-            if current.is_null() || *current == 0 {
-                current = c"Unknown".as_ptr().cast_mut().cast();
+            if selection == Some(0) {
+                with_mess_env(show);
+            } else {
+                show(get_locale_val(what));
             }
-            crate::message::smsg_fmt(
-                0,
-                c"Current %slanguage: \"%s\"",
-                &[
-                    crate::message::FormatArg::Str(label),
-                    crate::message::FormatArg::from_ptr(current),
-                ],
-            );
             return;
         }
         if what >= 0 {
