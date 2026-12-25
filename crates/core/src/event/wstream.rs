@@ -4,7 +4,10 @@ use super::{
     stream_host,
 };
 use crate::runtime_rs::uv::legacy;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    ptr::{self, NonNull},
+};
 type Finalizer = unsafe extern "C" fn(*mut c_void);
 type WriteCallback = unsafe extern "C" fn(*mut c_void, *mut c_void, i32);
 #[repr(C)]
@@ -14,11 +17,50 @@ pub struct Buffer {
     pub data: *mut c_void,
     callback: Option<Finalizer>,
 }
+/// Owned single-reference handle to a live `Buffer` created by `new_buffer`.
+#[repr(transparent)]
+struct WBufferRef(NonNull<Buffer>);
+
+impl WBufferRef {
+    /// Wraps a non-null raw `Buffer*` at an FFI boundary, transferring one owned refcount.
+    ///
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `Buffer` allocated by `new_buffer` with at
+    /// least one owned refcount transferred to this handle, and its `callback` (if `Some`)
+    /// must be valid to invoke with `data` when the refcount reaches zero.
+    #[inline(always)]
+    unsafe fn from_raw(ptr: *mut Buffer) -> Option<Self> {
+        NonNull::new(ptr).map(Self)
+    }
+
+    #[inline(always)]
+    fn as_ref(&self) -> &Buffer {
+        // SAFETY: `WBufferRef` holds a live refcount on the single-threaded event loop,
+        // and the temporary `&Buffer` borrow ends before any `release` mutates `refcount`.
+        unsafe { self.0.as_ref() }
+    }
+
+    fn release(self) {
+        // SAFETY: `WBufferRef` owns one refcount on a `Box`-allocated `Buffer` from
+        // `new_buffer`; consuming `self` ensures this refcount cannot be released twice.
+        unsafe {
+            let ptr = self.0.as_ptr();
+            (*ptr).refcount = (*ptr).refcount.wrapping_sub(1);
+            if (*ptr).refcount == 0 {
+                if let Some(cb) = (*ptr).callback {
+                    cb((*ptr).data);
+                }
+                drop(Box::from_raw(ptr));
+            }
+        }
+    }
+}
+
 const REQUEST_UV_SIZE: usize = 192;
 #[repr(C, align(16))]
 struct WriteRequest {
     stream: *mut c_void,
-    buffer: *mut Buffer,
+    buffer: WBufferRef,
     uv_req: [u8; REQUEST_UV_SIZE],
 }
 const NO_MEMORY: i32 = -12;
@@ -83,47 +125,34 @@ fn new_buffer(
         callback,
     }))
 }
-unsafe fn release(buffer: *mut Buffer) {
-    // SAFETY: Caller passes a live `Buffer` created by `new_buffer`.
-    unsafe {
-        (*buffer).refcount = (*buffer).refcount.wrapping_sub(1);
-        if (*buffer).refcount == 0 {
-            if let Some(cb) = (*buffer).callback {
-                cb((*buffer).data);
-            }
-            drop(Box::from_raw(buffer));
-        }
-    }
-}
-fn write_buffer_sync(st: LiveStream<'_>, buffer: *mut Buffer) -> i32 {
-    write_buffer_live(st, buffer, false)
-}
 /// Fast-path `wstream_write` for RPC/UI channels that never register a `write_cb` after
 /// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
 /// callers such as `os_shell::process` register `wstream_set_write_cb(write_done)` right
 /// after `wstream_write` to close child stdin on completion.
 pub unsafe fn reovim_event_wstream_wstream_write_try(s: *mut c_void, buffer: *mut Buffer) -> i32 {
-    // SAFETY: Caller provides initialized stream and buffer matching `wstream_write`.
-    match unsafe { LiveStream::from_raw(s) } {
-        Some(st) => write_buffer_live(st, buffer, true),
-        None => UNKNOWN,
+    // SAFETY: Caller provides initialized stream and owned `Buffer` matching `wstream_write`.
+    match unsafe { (LiveStream::from_raw(s), WBufferRef::from_raw(buffer)) } {
+        (Some(st), Some(buf)) => write_buffer_live(st, buf, true),
+        _ => UNKNOWN,
     }
 }
-fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: bool) -> i32 {
+fn write_buffer_live(st: LiveStream<'_>, buffer: WBufferRef, allow_try_write: bool) -> i32 {
     assert!(st.read_field::<usize>(stream_host::MAXMEM) != 0);
     assert!(!st.read_field::<bool>(stream_host::CLOSED));
-    // SAFETY: `st` is an open `Stream` and `buffer` is a live `Buffer` on the event loop thread.
+    let buf_data = buffer.as_ref().data;
+    let buf_size = buffer.as_ref().size;
+    // SAFETY: `st` is an open `Stream` and `buf_data[..buf_size]` is valid until `buffer` is released.
     unsafe {
         let uv = st.read_field::<*mut c_void>(stream_host::UVSTREAM);
         if uv.is_null() {
             let (error, result) = legacy::write_file(
                 legacy::handle_loop(st.uv_ptr()),
                 st.read_field(stream_host::FD),
-                (*buffer).data,
-                (*buffer).size,
+                buf_data,
+                buf_size,
                 st.read_field(stream_host::FPOS),
             );
-            release(buffer);
+            buffer.release();
             assert!(
                 st.read_field::<Option<WriteCallback>>(stream_host::WRITE_CB)
                     .is_none()
@@ -137,7 +166,7 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: b
         }
         if st.read_field::<usize>(stream_host::CURMEM) > st.read_field::<usize>(stream_host::MAXMEM)
         {
-            release(buffer);
+            buffer.release();
             return NO_MEMORY;
         }
         let mut offset = 0usize;
@@ -146,11 +175,11 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: b
             st.read_field::<usize>(stream_host::PENDING_REQS),
             st.read_field::<Option<WriteCallback>>(stream_host::WRITE_CB)
                 .is_some(),
-            (*buffer).size,
+            buf_size,
         ) {
-            let tried = legacy::try_write_stream(uv, (*buffer).data, (*buffer).size);
-            if tried == (*buffer).size as i32 {
-                release(buffer);
+            let tried = legacy::try_write_stream(uv, buf_data, buf_size);
+            if tried == buf_size as i32 {
+                buffer.release();
                 return 0;
             }
             if tried > 0 {
@@ -160,7 +189,7 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: b
         st.write_field(
             stream_host::CURMEM,
             st.read_field::<usize>(stream_host::CURMEM)
-                .wrapping_add((*buffer).size),
+                .wrapping_add(buf_size),
         );
         let request = Box::into_raw(Box::new(WriteRequest {
             stream: st.as_ptr(),
@@ -172,13 +201,13 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: b
         let error = legacy::write_stream(
             uvreq,
             uv,
-            (*buffer).data.byte_add(offset),
-            (*buffer).size - offset,
+            buf_data.byte_add(offset),
+            buf_size - offset,
             legacy::stream_write_complete,
         );
         if error != 0 {
-            drop(Box::from_raw(request));
-            release(buffer);
+            let request = Box::from_raw(request);
+            request.buffer.release();
             return error;
         }
         st.write_field(
@@ -190,19 +219,20 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: b
     }
 }
 pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32) {
-    // SAFETY: Invoked by libuv when a `write_buffer_inner` request completes.
+    // SAFETY: Invoked by libuv when a `write_buffer_live` request completes.
     unsafe {
         let request = Box::from_raw(legacy::request_data(req).cast::<WriteRequest>());
         let Some(st) = LiveStream::from_raw(request.stream) else {
+            request.buffer.release();
             return;
         };
         let buffer = request.buffer;
         st.write_field(
             stream_host::CURMEM,
             st.read_field::<usize>(stream_host::CURMEM)
-                .wrapping_sub((*buffer).size),
+                .wrapping_sub(buffer.as_ref().size),
         );
-        release(buffer);
+        buffer.release();
         if let Some(cb) = st.read_field::<Option<WriteCallback>>(stream_host::WRITE_CB) {
             cb(st.as_ptr(), st.read_field(stream_host::CB_DATA), status);
         }
@@ -240,20 +270,22 @@ macro_rules! export {
             }
         });
     };
-    (ret $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
-        export!(@emit $c_name, $entry, (s: *mut c_void $(, $arg: $ty)*) -> $ret, {
-            // SAFETY: Caller passes a live initialized `Stream` on the event loop thread.
-            match unsafe { LiveStream::from_raw(s) } {
-                Some(st) => $kernel(st $(, $arg)*),
-                None => $default,
+    (write_buffer $c_name:literal, $entry:ident, $helper:ident) => {
+        export!(@emit $c_name, $entry, (s: *mut c_void, buffer: *mut Buffer) -> i32, {
+            // SAFETY: Caller passes a live `Stream` and owned `Buffer` on the event loop thread.
+            match unsafe { (LiveStream::from_raw(s), WBufferRef::from_raw(buffer)) } {
+                (Some(st), Some(buf)) => write_buffer_live(st, buf, false),
+                _ => UNKNOWN,
             }
         });
         pub use $entry as $helper;
     };
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller upholds the `# Safety` contract for this write stream entry point.
-            unsafe { $kernel($($arg),*) }
+    (release_buffer $c_name:literal, $entry:ident, $helper:ident) => {
+        export!(@emit $c_name, $entry, (buffer: *mut Buffer) -> (), {
+            // SAFETY: Caller passes null or a live `Buffer` with an owned refcount.
+            if let Some(buf) = unsafe { WBufferRef::from_raw(buffer) } {
+                buf.release();
+            }
         });
         pub use $entry as $helper;
     };
@@ -275,8 +307,8 @@ export!(void "wstream_init_stream", entry_wstream_init_stream, init_stream_live,
 export!(void "wstream_init", entry_wstream_init, reovim_event_wstream_wstream_init, init_live, (maxmem: usize));
 export!(void "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_wstream_wstream_set_write_cb, set_callback_live, (cb: WriteCallback, data: *mut c_void));
 export!(safe_entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
-export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
-export!(ret "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer_sync, (buffer: *mut Buffer) -> i32, UNKNOWN);
+export!(release_buffer "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer);
+export!(write_buffer "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write);
 
 #[cfg(test)]
 mod tests {
