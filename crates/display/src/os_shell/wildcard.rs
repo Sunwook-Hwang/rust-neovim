@@ -1,6 +1,6 @@
 use super::command::*;
 use crate::{
-    allocation::{xfree, xmalloc, xstrdup},
+    allocation::{xfree, xmalloc},
     filesystem::os_can_exe,
     message,
     os_time::reovim_os_delay,
@@ -10,7 +10,6 @@ use crate::{
         wild_bytes,
     },
     runtime_rs::uv::fs,
-    text::halve_with,
 };
 use core::{ffi::CStr, mem::size_of_val, ptr, slice};
 use std::io::Read as _;
@@ -38,20 +37,53 @@ fn export_list(items: &[*mut u8]) -> *mut *mut u8 {
         list
     }
 }
+fn should_strip_wildcard_backslash(
+    tail: &[u8],
+    is_windows: bool,
+    is_file_char: impl Fn(u8) -> bool,
+) -> bool {
+    let Some(&first) = tail.first() else {
+        return false;
+    };
+    let Some(&next) = tail.get(1) else {
+        return false;
+    };
+    first == b'\\'
+        && next != 0
+        && (!is_windows
+            || (next < 128
+                && (next == b' ' || (!matches!(next, b'*' | b'?') && !is_file_char(next)))))
+}
+
+fn halve_wildcard_pattern_with(
+    pat: &[u8],
+    is_windows: bool,
+    is_file_char: impl Fn(u8) -> bool,
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(pat.len() + 1);
+    buf.extend_from_slice(pat);
+    buf.push(0);
+    let len = reovim_base::text::halve_in_place(&mut buf, |tail| {
+        should_strip_wildcard_backslash(tail, is_windows, &is_file_char)
+    });
+    buf.truncate(len);
+    buf
+}
+
+fn halve_wildcard_pattern(pat: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        crate::value::mbyte::with_width_table(|table| {
+            halve_wildcard_pattern_with(pat, true, |b| table.chartab[usize::from(b)] & 0x40 != 0)
+        })
+    } else {
+        halve_wildcard_pattern_with(pat, false, |_| false)
+    }
+}
+
 fn reovim_save_patterns(pats: &[&CStr], num: &mut i32, out: &mut *mut *mut u8) {
     let copies: Vec<*mut u8> = pats
         .iter()
-        .map(|pat| {
-            // SAFETY: `pat` is a NUL-terminated C string; `xstrdup` returns a fresh owned copy,
-            // which `halve_with` edits in place within its terminator.
-            unsafe {
-                let item = xstrdup(pat.as_ptr().cast());
-                halve_with(item, |p| {
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
-                });
-                item
-            }
-        })
+        .map(|pat| crate::value::duplicate_bytes(&halve_wildcard_pattern(pat.to_bytes())))
         .collect();
     *out = export_list(&copies);
     *num = pats.len() as i32;
@@ -485,6 +517,23 @@ pub use self::reovim_os_expand_wildcards as entry_os_expand_wildcards;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn halve_wildcard_pattern_unescapes_backslashes_and_preserves_windows_rules() {
+        let is_file = |b: u8| b.is_ascii_alphanumeric();
+        assert_eq!(
+            halve_wildcard_pattern_with(b"foo\\ bar\\*", false, is_file),
+            b"foo bar*"
+        );
+        assert_eq!(
+            halve_wildcard_pattern_with(b"a\\\\b\\", false, is_file),
+            b"a\\b\\"
+        );
+        assert_eq!(
+            halve_wildcard_pattern_with(b"C:\\dir\\file\\ name\\+\\*\\?", true, is_file),
+            b"C:\\dir\\file name+\\*\\?"
+        );
+    }
 
     #[test]
     fn style_from_parts_classifies_shells_and_backticks() {
