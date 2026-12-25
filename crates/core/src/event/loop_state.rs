@@ -265,36 +265,21 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
     mark_poll_timer(lp.poll_timer_ptr().addr(), false);
     crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
 }
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
-/// Minimum interval between consecutive non-blocking (`ms == 0`) `os_breakcheck` / `inbuf_poll(0)`
-/// kernel `kevent`/`epoll` polls when no cross-thread wakeup is pending (250 µs = 4,000 Hz).
-const NOWAIT_POLL_COALESCE_NS: u64 = 250_000;
+/// Lua started a handle that libuv calls on every turn of the loop, or asked for the number of turns.
+static TURNS_ARE_SEEN: AtomicBool = AtomicBool::new(false);
 
-/// Monotonic nanosecond timestamp (`reovim_os_hrtime`) of the last `poll_uv` call (`0` = never).
-static LAST_POLL_NS: AtomicU64 = AtomicU64::new(0);
-/// Set whenever `schedule_fast` / `schedule_deferred` posts a cross-thread event so the next
-/// non-blocking poll never gets coalesced.
-static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
-
-#[inline]
-pub(crate) fn should_skip_nowait_poll_at(now_ns: u64, last_ns: u64, wake_pending: bool) -> bool {
-    if wake_pending || last_ns == 0 {
-        return false;
-    }
-    now_ns.saturating_sub(last_ns) < NOWAIT_POLL_COALESCE_NS
+/// From now on every poll turns the loop, also when nothing waits.
+pub fn see_every_turn() {
+    TURNS_ARE_SEEN.store(true, Ordering::Relaxed);
 }
 
-/// Returns `true` if a non-blocking (`0 ms`) input/breakcheck poll can safely skip entering
-/// `uv_run(UV_RUN_NOWAIT)` because we already polled within `NOWAIT_POLL_COALESCE_NS` and no
-/// cross-thread wakeup has been scheduled since.
-#[inline]
-pub fn can_skip_nowait_poll(now_ns: u64) -> bool {
-    should_skip_nowait_poll_at(
-        now_ns,
-        LAST_POLL_NS.load(Ordering::Relaxed),
-        WAKE_PENDING.load(Ordering::Acquire),
-    )
+/// Whether the kernel queue `queue` can hold an event. Darwin gives the number of the events that wait in a kqueue as
+/// its size, in 0.15 us; `kevent` takes 11 us to answer that there is none.
+#[cfg(target_os = "macos")]
+fn event_waits(queue: i32) -> bool {
+    crate::runtime_rs::uv::fs::fstat(queue).map_or(true, |stat| stat.size != 0)
 }
 
 fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
@@ -303,23 +288,45 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     if recursive != 0 {
         std::process::abort();
     }
-    WAKE_PENDING.store(false, Ordering::Relaxed);
     let timer = lp.poll_timer_ptr();
     let timer_key = timer.addr();
-    mark_poll_timer(timer_key, false);
+    // The timer runs only for a wait with an end: a poll before a key does not look it up.
+    let timed = ms > 0;
+    if timed {
+        mark_poll_timer(timer_key, false);
+    }
     let mode = poll_run_mode(ms);
     // SAFETY: `lp` is a live initialized `Loop` polled non-recursively on its owner thread.
     unsafe {
-        if ms > 0 {
+        if timed {
             legacy::start_timer(timer, legacy::loop_poll_timeout, ms as u64, ms as u64);
         }
-        legacy::run_loop(legacy::raw_loop(lp.as_ptr()), mode);
-        LAST_POLL_NS.store(os::hrtime_ns(), Ordering::Relaxed);
-        if ms > 0 {
+        let uv = legacy::raw_loop(lp.as_ptr());
+        #[cfg(target_os = "macos")]
+        if ms == 0 && !TURNS_ARE_SEEN.load(Ordering::Relaxed) {
+            // Before a key mostly nothing is due, and then a turn of the loop does nothing. 0 is for a timer that is
+            // due, an idle or closing handle, a callback that waits and a descriptor that the kernel does not watch yet.
+            legacy::update_time(uv);
+            if legacy::due_in(uv) != 0 {
+                // Asked once, of a queue with an event in it: does this kernel count?
+                static COUNTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let queue = legacy::kernel_queue(uv);
+                let counts = *COUNTS.get_or_init(|| {
+                    legacy::wake_loop(lp.async_handle_ptr());
+                    event_waits(queue)
+                });
+                if counts && !event_waits(queue) {
+                    lp.set_recursive(recursive);
+                    return false;
+                }
+            }
+        }
+        legacy::run_loop(uv, mode);
+        if timed {
             legacy::stop_timer(timer);
         }
     }
-    let expired = is_poll_timer_expired(timer_key);
+    let expired = timed && is_poll_timer_expired(timer_key);
     lp.set_recursive(lp.recursive().wrapping_sub(1));
     expired
 }
@@ -347,7 +354,6 @@ fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
         os::mutex_lock(mutex);
         q::reovim_multiqueue_put_event(lp.thread_events(), event);
         legacy::wake_loop(lp.async_handle_ptr());
-        WAKE_PENDING.store(true, Ordering::Release);
         os::mutex_unlock(mutex);
     }
 }
@@ -485,15 +491,6 @@ export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size_li
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn nowait_poll_coalesce_respects_interval_and_wakeup() {
-        assert!(!should_skip_nowait_poll_at(1_000_000, 0, false));
-        assert!(should_skip_nowait_poll_at(1_100_000, 1_000_000, false));
-        assert!(should_skip_nowait_poll_at(1_249_999, 1_000_000, false));
-        assert!(!should_skip_nowait_poll_at(1_250_000, 1_000_000, false));
-        assert!(!should_skip_nowait_poll_at(1_010_000, 1_000_000, true));
-    }
 
     #[test]
     fn poll_and_close_run_modes_and_timeout_match_contract() {

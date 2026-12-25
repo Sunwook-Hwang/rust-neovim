@@ -18,7 +18,8 @@ pub use process::{process_slot, spawn, stdio};
 
 pub use ffi::{
     uv_accept as accept_stream, uv_async_init as init_wakeup, uv_async_send as wake_loop,
-    uv_close as close_handle, uv_freeaddrinfo as free_addresses, uv_handle_get_data as handle_data,
+    uv_backend_fd as kernel_queue, uv_backend_timeout as due_in, uv_close as close_handle,
+    uv_freeaddrinfo as free_addresses, uv_handle_get_data as handle_data,
     uv_handle_get_type as handle_kind, uv_handle_set_data as set_handle_data,
     uv_idle_init as init_idle, uv_idle_start as start_idle, uv_idle_stop as stop_idle,
     uv_is_closing as handle_is_closing, uv_listen as listen_stream, uv_loop_close as close_loop,
@@ -34,7 +35,7 @@ pub use ffi::{
     uv_timer_get_due_in as timer_due_in, uv_timer_init as init_timer,
     uv_timer_start as start_timer, uv_timer_stop as stop_timer, uv_tty_get_winsize as tty_size,
     uv_tty_init as init_tty, uv_tty_set_mode as set_tty_mode, uv_unref as unref_handle,
-    uv_walk as walk_handles,
+    uv_update_time as update_time, uv_walk as walk_handles,
 };
 
 #[cfg(windows)]

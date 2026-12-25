@@ -18,6 +18,7 @@ fn luv_new_prepare(s: LuvStack) -> i32 {
 }
 
 fn luv_prepare_start(s: LuvStack) -> i32 {
+    crate::event::loop_state::see_every_turn();
     handle::start_simple_handle(s, HandleKind::Prepare, libuv::uv_prepare_start)
 }
 

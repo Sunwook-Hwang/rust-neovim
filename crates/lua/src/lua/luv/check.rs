@@ -17,6 +17,7 @@ fn luv_new_check(s: LuvStack) -> i32 {
 }
 
 fn luv_check_start(s: LuvStack) -> i32 {
+    crate::event::loop_state::see_every_turn();
     handle::start_simple_handle(s, HandleKind::Check, libuv::uv_check_start)
 }
 

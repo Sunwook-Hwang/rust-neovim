@@ -525,12 +525,9 @@ pub fn reovim_os_isatty(descriptor: i32) -> bool {
     retired::reovim_os_is_terminal(descriptor)
 }
 pub fn reovim_os_breakcheck() {
-    if reovim_base::editor_globals::got_int()
-        || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock())
-    {
-        return;
+    if !reovim_base::editor_globals::got_int() {
+        crate::event::loop_state::poll_main_loop(0);
     }
-    crate::event::loop_state::poll_main_loop(0);
 }
 fn breakcheck(threshold: i32) {
     if with_os_state(|s| s.record_breakcheck(threshold)) {
@@ -649,9 +646,6 @@ pub fn reovim_input_enqueue_mouse(code: i32, modifier: u8, grid: i32, row: i32, 
 }
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events) { return 1; }
-    if milliseconds == 0 && !with_os_state(|s| s.eof) && crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {
-        return 0;
-    }
     if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
         os_hf::profile_start();
     }
