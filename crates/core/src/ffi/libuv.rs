@@ -643,27 +643,8 @@ unsafe extern "C" {
     pub fn uv_fs_get_type(req: *const c_void) -> i32;
     pub fn uv_fs_get_result(req: *const c_void) -> isize;
     pub fn uv_fs_event_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
-    pub fn uv_fs_event_start(
-        handle: *mut c_void,
-        callback: unsafe extern "C" fn(*mut c_void, *const c_char, i32, i32),
-        path: *const c_char,
-        flags: u32,
-    ) -> i32;
     pub fn uv_fs_event_stop(handle: *mut c_void) -> i32;
-    pub fn uv_pipe_connect2(
-        request: *mut c_void,
-        handle: *mut c_void,
-        name: *const c_char,
-        len: usize,
-        flags: u32,
-        callback: unsafe extern "C" fn(*mut c_void, i32),
-    ) -> i32;
     pub fn uv_tcp_getpeername(handle: *const c_void, address: *mut c_void, len: *mut i32) -> i32;
-    pub fn uv_shutdown(
-        request: *mut c_void,
-        handle: *mut c_void,
-        callback: unsafe extern "C" fn(*mut c_void, i32),
-    ) -> i32;
     pub fn uv_timer_again(timer: *mut c_void) -> i32;
     pub fn uv_timer_set_repeat(timer: *mut c_void, repeat: u64);
     pub fn uv_queue_work(
