@@ -347,7 +347,7 @@ impl<'a> PackWriter<'a> {
 
 #[inline]
 fn api_string_bytes<'a>(value: String) -> &'a [u8] {
-    if value.size == 0 {
+    if value.size == 0 || value.data.is_null() {
         &[]
     } else {
         // SAFETY: Valid `ApiString` carries a readable `data[..size]` slice for `'a`.
@@ -393,7 +393,7 @@ fn view_object(value: &Object) -> ObjectView<'_> {
             4 => ObjectView::String(api_string_bytes(value.data.string)),
             5 => {
                 let array = value.data.array;
-                let items = if array.size == 0 {
+                let items = if array.size == 0 || array.items.is_null() {
                     &[]
                 } else {
                     core::slice::from_raw_parts(array.items, array.size)
@@ -402,7 +402,7 @@ fn view_object(value: &Object) -> ObjectView<'_> {
             }
             6 => {
                 let dict = value.data.dict;
-                let pairs = if dict.size == 0 {
+                let pairs = if dict.size == 0 || dict.items.is_null() {
                     &[]
                 } else {
                     core::slice::from_raw_parts(dict.items, dict.size)
@@ -430,7 +430,7 @@ fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
             4 => ObjectViewMut::String(api_string_bytes(value.data.string)),
             5 => {
                 let array = value.data.array;
-                let items = if array.size == 0 {
+                let items = if array.size == 0 || array.items.is_null() {
                     &mut []
                 } else {
                     core::slice::from_raw_parts_mut(array.items, array.size)
@@ -439,7 +439,7 @@ fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
             }
             6 => {
                 let dict = value.data.dict;
-                let pairs = if dict.size == 0 {
+                let pairs = if dict.size == 0 || dict.items.is_null() {
                     &mut []
                 } else {
                     core::slice::from_raw_parts_mut(dict.items, dict.size)
@@ -472,22 +472,9 @@ fn consume_script_ref(value: &mut Object) {
 }
 
 /// # Safety
-/// `*out` has room for at least 5 bytes.
-#[inline]
-pub unsafe fn uint(out: *mut *mut u8, value: u32) {
-    let mut buf = [0u8; 9];
-    let n = encode_uint(value, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for the encoded uint (`<= 5` bytes) non-overlapping with `buf`.
-    unsafe {
-        ptr::copy_nonoverlapping(buf.as_ptr(), *out, n);
-        *out = (*out).add(n);
-    }
-}
-
-/// # Safety
 /// `data[..len]` is readable and `buffer` is a live `Buffer`.
 pub unsafe extern "C" fn reovim_rpc_mpack_raw(data: *const u8, len: usize, buffer: *mut Buffer) {
-    let slice = if len == 0 {
+    let slice = if len == 0 || data.is_null() {
         &[]
     } else {
         // SAFETY: Caller guarantees `data` is valid for `len` bytes for this FFI call.
@@ -912,7 +899,7 @@ fn pack_object_array(items: &mut [Object], writer: &mut PackWriter<'_>) {
 /// # Safety
 /// `value` holds valid `Object`s and `buffer` is a live `Buffer` with header room.
 pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mut Buffer) {
-    let items = if value.size == 0 {
+    let items = if value.size == 0 || value.items.is_null() {
         &mut []
     } else {
         // SAFETY: Caller guarantees `value.items` is valid for `value.size` mutable `Object`s.
@@ -923,9 +910,9 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mu
     pack_object_array(items, &mut writer);
 }
 
-/// # Safety
-/// Returned `Buffer` owns an `xmalloc`'d backing allocation released via `reovim_rpc_packer_take_string`.
-pub unsafe extern "C" fn reovim_rpc_packer_string_buffer() -> Buffer {
+/// Allocates a 64-byte `xmalloc`-backed `Buffer` whose backing allocation is released via
+/// `reovim_rpc_packer_take_string`.
+pub extern "C" fn reovim_rpc_packer_string_buffer() -> Buffer {
     // SAFETY: `reovim_xmalloc(64)` returns a 64-byte allocation owned by the returned `Buffer`.
     unsafe {
         let start = reovim_xmalloc(64).cast::<u8>();
