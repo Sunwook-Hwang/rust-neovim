@@ -5432,6 +5432,7 @@ pub(crate) fn swap_rtl_key(key: i32, pairs: &[[i32; 2]]) -> i32 {
 }
 
 safe_export!(extern "C" reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, {
+    let _script=(!crate::completion::ex_getln_retired::only_edits(key)).then(reovim_base::own_work::Script::runs);
     let current_line=command_line::current();let line=&*current_line;
     let keys=core::slice::from_raw_parts(crate::options::host::cmdline_execute_keys(),23);
     if keys[..2].contains(&key) { return -1; }

@@ -13,11 +13,10 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 pub(super) const METHODS: &[SafeMethod] = &[(c"start", luv_check_start), (c"stop", luv_check_stop)];
 
 fn luv_new_check(s: LuvStack) -> i32 {
-    handle::init_simple_handle(s, HandleKind::Check, libuv::uv_check_init)
+    handle::init_turn_handle(s, HandleKind::Check, libuv::uv_check_init)
 }
 
 fn luv_check_start(s: LuvStack) -> i32 {
-    crate::event::loop_state::see_every_turn();
     handle::start_simple_handle(s, HandleKind::Check, libuv::uv_check_start)
 }
 

@@ -1088,6 +1088,8 @@ fn get(mut polled: Option<NothingDue>) -> i32 {
         && reovim_base::editor_globals::want_garbage_collect()
     {
         host::collect(false);
+        // A finalizer may run any code.
+        reovim_base::own_work::done();
         polled = None;
     }
     let mut character;

@@ -230,7 +230,7 @@ fn luv_metrics_idle_time(s: LuvStack) -> i32 {
 
 fn luv_metrics_info(s: LuvStack) -> i32 {
     // It tells the number of turns.
-    crate::event::loop_state::see_every_turn();
+    core::mem::forget(crate::event::loop_state::TurnsAreSeen::begin());
     #[repr(C)]
     struct UvMetrics {
         loop_count: u64,

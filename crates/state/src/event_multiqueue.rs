@@ -499,6 +499,10 @@ unsafe fn move_linked_events(destination: LiveQueue<'_>, source: LiveQueue<'_>) 
 /// # Safety
 /// Every queued event handler and its `argv` must satisfy its Native lifetime contract.
 unsafe fn process(q: LiveQueue<'_>) {
+    if q.is_empty() {
+        return;
+    }
+    let _script = reovim_base::own_work::Script::runs();
     while !q.is_empty() {
         let mut event = get(q);
         if let Some(callback) = event.handler {

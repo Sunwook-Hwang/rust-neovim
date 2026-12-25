@@ -90,6 +90,7 @@ pub mod options_consts;
 pub mod os_pty_fallback;
 pub mod os_shell_argv;
 pub mod os_win_pty_quote;
+pub mod own_work;
 pub mod paths;
 mod place_index;
 pub mod registers;

@@ -103,6 +103,7 @@ fn find_next_breakpoint(body: &RunningBody, line: i32) {
 /// Runs the commands of `cmdline`, or of `source` when there is none, and those that `source` adds.
 ///
 pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags: i32) -> i32 {
+    let _script = reovim_base::own_work::Script::runs();
     // SAFETY: Main-thread globals are live.
     unsafe {
         let mut copy = WorkingLine::default();

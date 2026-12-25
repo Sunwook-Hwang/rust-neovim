@@ -1913,6 +1913,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                 } else {
                     let name = CStr::from_ptr(fname.cast()).to_bytes();
                     let given = count as usize;
+                    let _script = reovim_base::own_work::Script::runs();
                     let outcome = if let Some(base) = execution.basetv.as_ref() {
                         call_method(name, core::slice::from_raw_parts(args, given), result, base)
                     } else {
@@ -3975,6 +3976,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let profile_call=profiling && ((*fp).profiling!=0 || (!(*fc).caller.is_null() && (*(*(*fc).caller).function).profiling!=0));
         let mut call_start=0;if profile_call{(*fp).time_count+=1;call_start=retired::profile_start();(*fp).time_children=0;}
         let mut wait_start: u64 = 0;if profiling{retired::script_prof_save(&mut wait_start);}
+        let _script = reovim_base::own_work::Script::runs();
         let context = *fn_host::script_context();
         *fn_host::script_context().cast_mut() = (*fp).script;
         let saved_error = reovim_base::editor_globals::take_did_emsg();

@@ -138,6 +138,7 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: WBufferRef, allow_try_write: bo
     let raw = st.raw();
     assert!(raw.maxmem.get() != 0);
     assert!(!raw.closed.get());
+    reovim_base::own_work::done();
     let buf_data = buffer.as_ref().data;
     let buf_size = buffer.as_ref().size;
     // SAFETY: `st` is an open `Stream` and `buf_data[..buf_size]` is valid until `buffer` is released.

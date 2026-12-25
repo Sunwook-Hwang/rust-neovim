@@ -317,6 +317,40 @@ fn dispatch_command(s: &mut NormalState) -> bool {
     true
 }
 
+/// Whether the command `character` makes no event for the event loop, unless it runs a script: it moves the cursor in
+/// the window, changes the text, or starts Insert mode. Any other command is taken for work of any kind.
+fn only_edits(character: i32) -> bool {
+    u8::try_from(character).is_ok_and(|c| {
+        matches!(
+            c,
+            b'h'..=b'l'
+                | b'w'
+                | b'W'
+                | b'b'
+                | b'B'
+                | b'e'
+                | b'E'
+                | b'0'
+                | b'^'
+                | b'$'
+                | b'a'
+                | b'A'
+                | b'I'
+                | b'o'
+                | b'O'
+                | b'c'
+                | b'C'
+                | b's'
+                | b'S'
+                | b'd'
+                | b'D'
+                | b'x'
+                | b'X'
+                | 27
+        )
+    })
+}
+
 pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
     s.command_finished = false;
     s.ctrl_w = false;
@@ -381,6 +415,7 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
         s.ca.character = s.c;
     }
     refresh_index(s);
+    let _script = (!only_edits(s.ca.character)).then(reovim_base::own_work::Script::runs);
     if !dispatch_command(s) {
         s.command_finished = true;
     }

@@ -1016,6 +1016,7 @@ impl MemFile {
     fn write_pages(&mut self, nr: i64, pages: u32, source: BlockId) -> Result<(), SwapError> {
         let offset = block_byte_offset(nr, self.page_size).cast_unsigned();
         let len = self.page_size.wrapping_mul(pages) as usize;
+        reovim_base::own_work::done();
         for retry in [false, true] {
             if retry {
                 // The old descriptor is closed first.

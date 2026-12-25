@@ -1,6 +1,7 @@
 //! Insert state machine composes completion, literal and movement kernels.
 use super::{controller::InsertState, cursor};
 use crate::input::{buffer, complete, state::VimState};
+use reovim_base::own_work::Script;
 /// Every former `EntryHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&EntryHost` pointers.
 /// `kOptFdoFlagInsert`.
@@ -35,10 +36,19 @@ pub(crate) use crate::fold::retired::entry_foldCheckClose as close_folds;
 pub(crate) use crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind as scrollbind;
 /// # Safety
 /// VimState is the leading field of a live Native InsertState with valid insert services.
+/// Whether `key` makes no event for the event loop, unless it runs a script. The other keys, and a completion, which can
+/// read files, are taken for work of any kind.
+fn only_changes_text(key: i32) -> bool {
+    (matches!(key, 9 | 13 | 27 | BACKSPACE) || (key >= 32 && key != 127))
+        && !complete::tail::reovim_ins_compl_active()
+        && !complete::reovim_ins_compl_has_autocomplete()
+}
+
 unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
     // SAFETY: Caller upholds the VimState callback contract; `state` is the leading field of `InsertState`.
     unsafe {
         let s = state.cast::<InsertState>();
+        let _script = (!only_changes_text(key)).then(Script::runs);
         if reovim_base::editor_globals::stop_insert_mode() {
             if key != IGNORE && key != NO_OP {
                 buffer::reovim_vungetc(key);

@@ -979,6 +979,7 @@ fn call_builtin(body: Body, args: &mut [Value], out: &mut Value) -> bool {
     let _testing_guard = TestingFuncArgsGuard::push(args, count);
     // call_func's builtin branch: the result defaults to 0, then the builtin.
     TypvalMut::from_mut(out).set_number(0);
+    let _script = reovim_base::own_work::Script::runs();
     run(body, args, out);
     crate::value::expression::safe_tv::update_force_abort();
     finish_call(true, &mut args[..count], out)

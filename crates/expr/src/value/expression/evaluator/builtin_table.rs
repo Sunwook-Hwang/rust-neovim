@@ -95,7 +95,7 @@ pub(super) fn check_count(definition: &Definition, count: usize) -> FuncCallErro
     }
 }
 
-/// Calls the builtin `name`. The arguments are all of `args` but the last, which `run` needs.
+/// Calls the builtin `name`, inside of a script (`own_work::Script`). The arguments are all of `args` but the last, which `run` needs.
 pub fn call_function(name: &[u8], args: &mut [Value], ret: &mut Value) -> FuncCallError {
     let Some(place) = find(name) else {
         return FuncCallError::Unknown;
@@ -109,7 +109,7 @@ pub fn call_function(name: &[u8], args: &mut [Value], ret: &mut Value) -> FuncCa
     outcome
 }
 
-/// Calls the builtin `name` as a method of `base`.
+/// Calls the builtin `name` as a method of `base`, inside of a script (`own_work::Script`).
 pub fn call_method(name: &[u8], args: &[Value], ret: &mut Value, base: &Value) -> FuncCallError {
     let Some(place) = find(name) else {
         return FuncCallError::Unknown;

@@ -199,6 +199,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         let skip = buffer::inserted_text().map_or(0, |text| text.len() as i32);
         super::with_edit_state(|st| st.new_insert_skip = skip);
         reovim_base::editor_globals::set_old_indent(0);
+        let _keys = reovim_base::own_work::Keys::are_read();
         loop {
             crate::input::state::reovim_state_enter(&mut (*s).state);
             if super::escape::reovim_ins_esc(&mut (*s).count, (*s).command_character, (*s).no_move)

@@ -267,6 +267,13 @@ pub fn c_reovim_cmdline_enter_layout() -> *const usize {
     CMDLINE_ENTER_LAYOUT.as_ptr()
 }
 
+/// Whether `key` makes no event for the event loop, unless it runs a script: a character, <BS>, and the keys that end the
+/// command line. The other keys, as those of a completion that reads files, are taken for work of any kind.
+pub(super) fn only_edits(key: i32) -> bool {
+    const BACKSPACE: i32 = -25195;
+    matches!(key, 3 | 8 | 13 | 27 | BACKSPACE) || (key >= 32 && key != 127)
+}
+
 /// # Safety
 /// Installs `command_line_check`/`command_line_execute` into `CommandLineState::state` and enters the state loop.
 pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
@@ -275,6 +282,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
         let vim_state = state.cast::<VimState>();
         (*vim_state).check = command_line_check;
         (*vim_state).execute = command_line_execute;
+        let _keys = reovim_base::own_work::Keys::are_read();
         state_enter(state.cast());
     }
 }

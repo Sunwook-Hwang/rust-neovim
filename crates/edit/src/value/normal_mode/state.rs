@@ -92,6 +92,7 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
     storage.noexmode = noexmode;
     storage.toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
     let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.ca.operator).cast());
+    let _keys = reovim_base::own_work::Keys::are_read();
     crate::input::state::reovim_state_enter(&mut storage.state);
 }
 

@@ -265,21 +265,37 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
     mark_poll_timer(lp.poll_timer_ptr().addr(), false);
     crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
 }
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering};
+use reovim_base::own_work;
+#[cfg(target_os = "macos")]
+use std::{fs::File, mem::ManuallyDrop, os::fd::FromRawFd as _};
 
-/// Lua started a handle that libuv calls on every turn of the loop, or asked for the number of turns.
-static TURNS_ARE_SEEN: AtomicBool = AtomicBool::new(false);
+/// How many `TurnsAreSeen` there are.
+static TURNS_ARE_SEEN: AtomicUsize = AtomicUsize::new(0);
 
-/// From now on every poll turns the loop, also when nothing waits.
-pub fn see_every_turn() {
-    TURNS_ARE_SEEN.store(true, Ordering::Relaxed);
+/// While it lives, every poll turns the loop, also when nothing waits: Lua has a handle that libuv calls on every
+/// turn of the loop, or asked for the number of turns.
+pub struct TurnsAreSeen(());
+
+impl TurnsAreSeen {
+    #[must_use]
+    pub fn begin() -> Self {
+        TURNS_ARE_SEEN.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for TurnsAreSeen {
+    fn drop(&mut self) {
+        TURNS_ARE_SEEN.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Whether the kernel queue `queue` can hold an event. Darwin gives the number of the events that wait in a kqueue as
-/// its size, in 0.15 us; `kevent` takes 11 us to answer that there is none.
+/// its size, in 0.15 us; `kevent` takes 11 us to answer that there is none, and would take a waiting event away.
 #[cfg(target_os = "macos")]
-fn event_waits(queue: i32) -> bool {
-    crate::runtime_rs::uv::fs::fstat(queue).map_or(true, |stat| stat.size != 0)
+fn event_waits(queue: &File) -> bool {
+    queue.metadata().map_or(true, |stat| stat.len() != 0)
 }
 
 /// How a poll of the loop ended.
@@ -287,10 +303,11 @@ enum Polled {
     /// The loop turned, or an event of its own queue ran.
     Turned { expired: bool },
     /// Nothing was due, so that the turn was left out.
-    NothingDue,
+    NothingDue(NothingDue),
 }
 
-fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
+/// Polls the loop. With `may_know`, an answer of the kernel that still counts is enough, see `own_work`.
+fn poll_uv(lp: LiveEventLoop<'_>, ms: i64, may_know: bool) -> Polled {
     let recursive = lp.recursive();
     lp.set_recursive(recursive.wrapping_add(1));
     if recursive != 0 {
@@ -311,25 +328,33 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
         }
         let uv = legacy::raw_loop(lp.as_ptr());
         #[cfg(target_os = "macos")]
-        if ms == 0 && !TURNS_ARE_SEEN.load(Ordering::Relaxed) {
+        if ms == 0 && TURNS_ARE_SEEN.load(Ordering::Relaxed) == 0 {
             // Before a key mostly nothing is due, and then a turn of the loop does nothing. 0 is for a timer that is
             // due, an idle or closing handle, a callback that waits and a descriptor that the kernel does not watch yet.
             legacy::update_time(uv);
             if legacy::due_in(uv) != 0 {
+                let now = legacy::loop_time(uv);
+                if may_know && own_work::none_since(now) {
+                    lp.set_recursive(recursive);
+                    return Polled::NothingDue(NothingDue { from_kernel: false });
+                }
                 // Asked once, of a queue with an event in it: does this kernel count?
                 static COUNTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                let queue = legacy::kernel_queue(uv);
+                // Only looked at: the loop keeps it.
+                let queue = ManuallyDrop::new(File::from_raw_fd(legacy::kernel_queue(uv)));
                 let counts = *COUNTS.get_or_init(|| {
                     legacy::wake_loop(lp.async_handle_ptr());
-                    event_waits(queue)
+                    event_waits(&queue)
                 });
-                if counts && !event_waits(queue) {
+                if counts && !event_waits(&queue) {
                     lp.set_recursive(recursive);
-                    return Polled::NothingDue;
+                    own_work::kernel_had_none(now);
+                    return Polled::NothingDue(NothingDue { from_kernel: true });
                 }
             }
         }
         legacy::run_loop(uv, mode);
+        own_work::done();
         if timed {
             legacy::stop_timer(timer);
         }
@@ -339,8 +364,8 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
     Polled::Turned { expired }
 }
 
-fn poll_and_run(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
-    let polled = poll_uv(lp, ms);
+fn poll_and_run(lp: LiveEventLoop<'_>, ms: i64, may_know: bool) -> Polled {
+    let polled = poll_uv(lp, ms, may_know);
     // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
     let had_events = unsafe {
         let had_events = !q::reovim_multiqueue_empty(lp.fast_events());
@@ -348,13 +373,16 @@ fn poll_and_run(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
         had_events
     };
     match polled {
-        Polled::NothingDue if had_events => Polled::Turned { expired: false },
+        Polled::NothingDue(_) if had_events => Polled::Turned { expired: false },
         polled => polled,
     }
 }
 
 pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
-    matches!(poll_and_run(lp, ms), Polled::Turned { expired: true })
+    matches!(
+        poll_and_run(lp, ms, false),
+        Polled::Turned { expired: true }
+    )
 }
 
 /// The editor's main loop; a loop that `loop_init` has not set up yet has no events and is `None`.
@@ -375,17 +403,33 @@ pub fn poll_main_loop(ms: i64) -> bool {
 /// Until this process does something that can make work, such as run a command, a callback or a script, one more poll
 /// finds only what came from outside in that moment. That has no order with what runs here, so the next key may find
 /// it as well, and whoever holds this may leave that poll out. It is passed on by value for that: nothing that runs
-/// in between can keep it valid by mistake, as it could with a flag. The kernel itself has to be asked once for each key:
-/// only it knows of a descriptor that became ready, also through a process that an earlier key has started or written to.
+/// in between can keep it valid by mistake, as it could with a flag.
+///
+/// From one key to the next the loop is asked again for its timers and handles, which takes no system call. The kernel
+/// is asked again when this process did something that can make an event, which `own_work` keeps track of, and in
+/// each new millisecond of the loop's clock, for a descriptor that another process made ready.
 #[must_use]
-pub struct NothingDue(());
+pub struct NothingDue {
+    from_kernel: bool,
+}
 
-/// Polls the main loop for what is due.
+impl NothingDue {
+    /// Whether the kernel was asked in this poll, and not for a key before.
+    pub fn is_from_kernel(&self) -> bool {
+        self.from_kernel
+    }
+}
+
+/// Polls the main loop for what is due before a key.
 pub fn poll_due() -> Option<NothingDue> {
-    matches!(poll_and_run(main_loop()?, 0), Polled::NothingDue).then_some(NothingDue(()))
+    match poll_and_run(main_loop()?, 0, true) {
+        Polled::NothingDue(due) => Some(due),
+        Polled::Turned { .. } => None,
+    }
 }
 
 fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
+    own_work::done();
     let mutex = lp.mutex_ptr();
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {

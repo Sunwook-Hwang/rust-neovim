@@ -362,6 +362,7 @@ fn typeahead_len() -> i32 {
 }
 pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
     let mut op = OperatorArguments::empty();
+    let _keys = reovim_base::own_work::Keys::are_read();
     reovim_base::editor_globals::set_finish_op(false);
     loop {
         let available = !super::ex_docmd_retired::stuff_empty()

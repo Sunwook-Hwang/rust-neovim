@@ -211,6 +211,8 @@ fn mark_curbuf_tick_seen(seen: FieldOffset<BufferTag, i64>) {
 pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
     unsafe {
         let h = retired::mode_host();
+        // Its keys are written to the job.
+        let _script = reovim_base::own_work::Script::runs();
         let buf = *CURBUF;
         let term = current();
         let mut s = Mode {

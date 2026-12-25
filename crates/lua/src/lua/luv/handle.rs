@@ -12,6 +12,7 @@ use core::{
 
 use super::REGISTRY;
 use super::thread_arg::ThreadArg;
+use crate::event::loop_state::TurnsAreSeen;
 use std::sync::Mutex;
 
 /// Typed per-handle auxiliary state owned by `Box<HandleData>` (replaces raw `*mut c_void` + `extra_gc`).
@@ -19,6 +20,8 @@ pub(super) enum HandleExtra {
     None,
     AsyncArgs(Mutex<Vec<ThreadArg>>),
     UdpMmsgs(usize),
+    /// Of a check or prepare handle that is not closed.
+    SeesTurns(TurnsAreSeen),
 }
 
 pub(super) struct HandleData {
@@ -227,6 +230,9 @@ pub(super) unsafe extern "C-unwind" fn close_cb(h: RawHandle) {
     unsafe {
         let data = data(h);
         if !data.is_null() {
+            if matches!((*data).extra, HandleExtra::SeesTurns(_)) {
+                (*data).extra = HandleExtra::None;
+            }
             if (*data).reference > 0 {
                 let s = LuvStack::from_raw((*(*data).ctx).state);
                 call_callback(data, CallbackSlot::Close, 0);
@@ -476,6 +482,24 @@ pub(super) fn init_simple_handle(
     kind: HandleKind,
     init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
 ) -> i32 {
+    init_handle_with_extra(s, kind, init, HandleExtra::None)
+}
+
+/// `init_simple_handle` for a handle whose callback runs at every turn of the loop.
+pub(super) fn init_turn_handle(
+    s: LuvStack,
+    kind: HandleKind,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
+) -> i32 {
+    init_handle_with_extra(s, kind, init, HandleExtra::SeesTurns(TurnsAreSeen::begin()))
+}
+
+fn init_handle_with_extra(
+    s: LuvStack,
+    kind: HandleKind,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
+    extra: HandleExtra,
+) -> i32 {
     init_handle_with(
         s,
         kind,
@@ -483,7 +507,7 @@ pub(super) fn init_simple_handle(
             // SAFETY: `loop_` is the live event loop and `raw` is freshly allocated for `kind`.
             unsafe { init(loop_, raw) }
         },
-        |_| {},
+        |data| data.extra = extra,
     )
 }
 

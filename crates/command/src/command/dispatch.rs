@@ -257,6 +257,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
     info: *mut c_void,
     preview: bool,
 ) -> i32 {
+    let _script = reovim_base::own_work::Script::runs();
     unsafe {
         let mut result = 0;
         if reovim_do_cmdline_start() == 0 {

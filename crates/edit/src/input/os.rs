@@ -668,7 +668,8 @@ export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void,polled:Option<Not
     let mut before = if remaining > 0 { os_hf::clock() } else { 0 };
     while !reovim_os_input_ready(events) && !with_os_state(|s| s.eof) {
         if remaining == 0 {
-            if polled.is_none() {
+            // The keys that waited are used up: here only an answer of the kernel for this very key counts.
+            if !polled.is_some_and(|due| due.is_from_kernel()) {
                 crate::event::loop_state::poll_main_loop(0);
             }
             break;

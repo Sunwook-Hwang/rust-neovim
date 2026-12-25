@@ -16,7 +16,7 @@ use crate::value::expression::evaluator::builtin_table::call_function;
 use crate::value::expression::evaluator::userfunc::FuncCallError;
 use core::ffi::CStr;
 use core::sync::atomic::Ordering;
-use reovim_base::{expand::Expand, found_names::FoundNames};
+use reovim_base::{expand::Expand, found_names::FoundNames, own_work::Script};
 use std::{ffi::CString, io::Write as _};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
@@ -180,7 +180,9 @@ pub(super) fn pcall_lua(lua: LuaStack, nargs: i32, mut nresults: i32) -> i32 {
     lua.remove(-2);
     lua.insert(-2 - nargs);
     let before = lua.get_top();
+    let script = Script::runs();
     let status = lua.pcall(nargs, nresults, -2 - nargs);
+    drop(script);
     if status != 0 {
         lua.remove(-2);
     } else {
@@ -1714,6 +1716,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
         crate::lua::converter::executor::retired::reovim_lua_key_recursive.store(false, Ordering::Relaxed);
         return false;
     }
+    let _script = Script::runs();
     lua.push_bytes(&buffer[..length]);
     lua.push_cstr(core::ffi::CStr::from_ptr(typed.cast()));
     let interrupted = reovim_base::editor_globals::got_int();
