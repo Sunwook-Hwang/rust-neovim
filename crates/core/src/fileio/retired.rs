@@ -629,17 +629,13 @@ pub use remove_recursive as c_delete_recursive;
 pub use super::names::modname as c_modname;
 pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
     // SAFETY: Caller passes valid `Exarg` and non-null `buf_T` pointers on the main thread.
-    unsafe {
+    let (eap, live_buf) = unsafe {
         let Some(live_buf) = LiveBuffer::from_raw(buf.cast_mut()) else {
             return;
         };
-        let fenc = live_buf.read(buf::FILEENCODING).cast_const();
-        let ff_ptr = live_buf.read(buf::FORMAT).cast_const();
-        let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
-        let bad_char = live_buf.read(buf::BAD_CHAR);
-        let bin = live_buf.read(buf::BINARY) != 0;
-        encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin);
-    }
+        (&mut *eap, live_buf)
+    };
+    encoding::prep_exarg(eap, live_buf);
 }
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
 pub use read::reovim_fileio_read as c_readfile;

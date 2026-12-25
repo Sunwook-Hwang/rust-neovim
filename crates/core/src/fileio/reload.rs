@@ -77,13 +77,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         context::reovim_autocmd_prepare(&mut context, buf);
         let mut ea = empty_exarg();
         if !options {
-            super::encoding::reovim_fileio_prep_exarg(
-                &mut ea,
-                live_buf.read(bf::FILEENCODING).cast_const(),
-                *live_buf.read(bf::FORMAT),
-                live_buf.read(bf::BAD_CHAR),
-                live_buf.read(bf::BINARY) != 0,
-            );
+            super::encoding::prep_exarg(&mut ea, live_buf);
         }
         let (old_cursor, old_top) = LiveWindow::from_raw(*win).map_or(
             (

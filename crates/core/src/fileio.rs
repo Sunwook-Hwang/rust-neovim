@@ -1,38 +1,34 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
 mod encoding {
     use crate::{allocation::reovim_xfree, text::length, value::mbyte::reovim_enc_canonize};
-    use core::ptr;
     pub use reovim_storage::fileio_encoding::*;
 
-    fn build_enc_cmd_nul(enc: &[u8]) -> Vec<u8> {
-        let mut cmd = Vec::with_capacity(8 + enc.len() + 1);
+    fn build_enc_cmd(enc: &[u8]) -> Vec<u8> {
+        let mut cmd = Vec::with_capacity(8 + enc.len());
         cmd.extend_from_slice(b"e ++enc=");
         cmd.extend_from_slice(enc);
-        cmd.push(0);
         cmd
     }
 
-    pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
-        e: *mut crate::value::abi_types::Exarg,
-        enc: *const u8,
-        format: u8,
-        bad: i32,
-        binary: bool,
+    pub(super) fn prep_exarg(
+        e: &mut crate::value::abi_types::Exarg,
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
     ) {
-        // SAFETY: Caller passes valid `Exarg` pointer and NUL-terminated `enc` string.
-        unsafe {
-            let enc_bytes = core::ffi::CStr::from_ptr(enc.cast()).to_bytes();
-            let built = build_enc_cmd_nul(enc_bytes);
-            let cmd = crate::allocation::reovim_xmalloc(enc_bytes.len() + 15).cast::<u8>();
-            (*e).cmd = cmd;
-            ptr::copy_nonoverlapping(built.as_ptr(), cmd, built.len());
-            (*e).force_enc = 8;
-            (*e).bad_char = bad;
-            (*e).force_ff = i32::from(format);
-            (*e).force_bin = if binary { 1 } else { 2 };
-            (*e).read_edit = 0;
-            (*e).forceit = 0;
-        }
+        use reovim_base::typed_refs::buf as bf;
+        let enc_bytes = buf.read_cstr_bytes(bf::FILEENCODING);
+        let format = buf
+            .read_cstr_bytes(bf::FORMAT)
+            .first()
+            .copied()
+            .unwrap_or(0);
+        let built = build_enc_cmd(enc_bytes);
+        e.cmd = crate::value::duplicate_bytes(&built);
+        e.force_enc = 8;
+        e.bad_char = buf.read(bf::BAD_CHAR);
+        e.force_ff = i32::from(format);
+        e.force_bin = if buf.read(bf::BINARY) != 0 { 1 } else { 2 };
+        e.read_edit = 0;
+        e.forceit = 0;
     }
 
     pub unsafe extern "C-unwind" fn reovim_fileio_set_options(
@@ -94,6 +90,17 @@ mod encoding {
             };
             reovim_set_option_direct(id, val, 2, 0);
             reovim_xfree(name.cast());
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::build_enc_cmd;
+
+        #[test]
+        fn build_enc_cmd_prefixes_encoding() {
+            assert_eq!(build_enc_cmd(b"utf-8"), b"e ++enc=utf-8");
+            assert_eq!(build_enc_cmd(b""), b"e ++enc=");
         }
     }
 }
