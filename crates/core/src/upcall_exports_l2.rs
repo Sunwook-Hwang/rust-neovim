@@ -293,16 +293,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
     b: *const u8,
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated strings.
-    unsafe {
-        crate::value::mbyte::reovim_mb_strcmp_ic(
-            ic,
-            a,
-            b,
-            1024,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-            crate::ffi::libc_ext::strcmp,
-        )
-    }
+    unsafe { crate::value::mbyte::reovim_mb_strcmp_ic(ic, a, b) }
 }
 
 /// Fixes filename case on case-insensitive filesystems for `reovim-storage::paths::resolve`.

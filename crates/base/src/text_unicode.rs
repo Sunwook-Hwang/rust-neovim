@@ -6,32 +6,11 @@ use crate::utf8::{
     byte_length_slice, decode_bounded_slice, decode_with_length, decode_with_length_slice,
     lead_length,
 };
+use crate::utf8proc::fold_single;
 use std::ptr;
 
 // Borrow the platform's optimized, page-safe byte search for ASCII needles.
 use crate::ffi::libc_ext::strnlen;
-
-/// Pure-Rust `Decompose` callback replacing `utf8proc_decompose_char(..., UTF8PROC_CASEFOLD, NULL)`.
-///
-/// # Safety
-/// If `bufsize > 0` and `!dst.is_null()`, `dst` must be writable for `bufsize as usize` `i32`s.
-pub unsafe extern "C" fn reovim_utf8proc_decompose_casefold(
-    codepoint: i32,
-    dst: *mut i32,
-    bufsize: isize,
-    _options: i32,
-    _last_boundclass: *mut i32,
-) -> isize {
-    let slice = if bufsize > 0 && !dst.is_null() {
-        // SAFETY: Caller guarantees `dst` is valid for `bufsize` writable `i32`s.
-        unsafe { core::slice::from_raw_parts_mut(dst, bufsize as usize) }
-    } else {
-        &mut []
-    };
-    crate::utf8proc::casefold_into(codepoint, slice)
-}
-
-pub type Decompose = unsafe extern "C" fn(i32, *mut i32, isize, i32, *mut i32) -> isize;
 
 pub fn reovim_text_charlen(c: i32) -> i32 {
     char_encoded_len(c) as i32
@@ -405,18 +384,6 @@ pub unsafe fn reovim_text_encoding_skip(p: *mut u8) -> *mut u8 {
     }
 }
 
-/// Safe pure case-folding logic with Neovim's U+00DF / U+0130 exceptions.
-#[inline]
-pub fn fold_with(a: i32, mut decompose: impl FnMut(i32) -> Option<i32>) -> i32 {
-    if a < 128 {
-        return if (65..=90).contains(&a) { a + 32 } else { a };
-    }
-    if matches!(a, 0xdf | 0x130) {
-        return a;
-    }
-    decompose(a).unwrap_or(a)
-}
-
 #[inline]
 fn compare_nul_bounded_bytes(a: &[u8], b: &[u8]) -> i32 {
     let mut ai = a.iter().copied().take_while(|&x| x != 0);
@@ -436,20 +403,29 @@ fn compare_nul_bounded_bytes(a: &[u8], b: &[u8]) -> i32 {
     }
 }
 
-/// Safe slice case-folded UTF-8 comparison matching Neovim's `utf_strnicmp`.
-pub fn utf_compare_slice(
-    mut a_slice: &[u8],
-    mut b_slice: &[u8],
-    mut decompose: impl FnMut(i32) -> Option<i32>,
-) -> i32 {
+/// `utf_strnicmp()`: compares two texts, each up to its first NUL, without regard to case.
+pub fn utf_casecmp(mut a: &[u8], mut b: &[u8]) -> i32 {
     let (ca, cb) = loop {
-        let ca = read_adv(&mut a_slice);
-        let cb = read_adv(&mut b_slice);
+        // ASCII characters are compared without decoding them.
+        if let ([x @ 1..=127, a_rest @ ..], [y @ 1..=127, b_rest @ ..]) = (a, b) {
+            let diff = i32::from(x.to_ascii_lowercase()) - i32::from(y.to_ascii_lowercase());
+            if diff != 0 {
+                return diff;
+            }
+            let same = a_rest
+                .iter()
+                .zip(b_rest)
+                .take_while(|&(x, y)| matches!(x, 1..=127) && (x == y || x.eq_ignore_ascii_case(y)))
+                .count();
+            (a, b) = (&a_rest[same..], &b_rest[same..]);
+        }
+        let ca = read_adv(&mut a);
+        let cb = read_adv(&mut b);
         if ca <= 0 || cb <= 0 {
             break (ca, cb);
         }
         if ca != cb {
-            let diff = fold_with(ca, &mut decompose) - fold_with(cb, &mut decompose);
+            let diff = fold_single(ca) - fold_single(cb);
             if diff != 0 {
                 return diff;
             }
@@ -466,48 +442,30 @@ pub fn utf_compare_slice(
     }
     let mut buffer = [0u8; 6];
     let (a_tail, b_tail) = if ca != -1 && cb == -1 {
-        let n = char2bytes_slice(fold_with(ca, &mut decompose), &mut buffer);
-        (&buffer[..n], b_slice)
+        let n = char2bytes_slice(fold_single(ca), &mut buffer);
+        (&buffer[..n], b)
     } else if cb != -1 && ca == -1 {
-        let n = char2bytes_slice(fold_with(cb, &mut decompose), &mut buffer);
-        (a_slice, &buffer[..n])
+        let n = char2bytes_slice(fold_single(cb), &mut buffer);
+        (a, &buffer[..n])
     } else {
-        (a_slice, b_slice)
+        (a, b)
     };
     compare_nul_bounded_bytes(a_tail, b_tail)
 }
 
+/// [`utf_casecmp`] of texts that are only known by their address.
+///
 /// # Safety
-/// a/b are terminated or readable for na/nb; decompose is the host utf8proc callback.
-pub unsafe fn reovim_text_utf_compare(
-    a: *const u8,
-    b: *const u8,
-    na: usize,
-    nb: usize,
-    flags: i32,
-    decompose: Decompose,
-) -> i32 {
-    // SAFETY: byte traversal uses original bounds and stops at the first invalid byte/NUL.
-    let (a_slice, b_slice) = unsafe {
-        (
-            if na == 0 || a.is_null() {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(a, na)
-            },
-            if nb == 0 || b.is_null() {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(b, nb)
-            },
-        )
+/// `a` and `b` are null or readable up to `na` and `nb` bytes, or an earlier NUL.
+pub unsafe fn reovim_text_utf_compare(a: *const u8, b: *const u8, na: usize, nb: usize) -> i32 {
+    let bytes = |p: *const u8, n: usize| {
+        if n == 0 || p.is_null() {
+            return &[][..];
+        }
+        // SAFETY: the comparison stops at the first NUL.
+        unsafe { core::slice::from_raw_parts(p, n) }
     };
-    utf_compare_slice(a_slice, b_slice, |ch| {
-        let mut out = 0;
-        // SAFETY: `decompose` obeys `utf8proc_decompose_char`'s ABI and writes at most one `i32`.
-        let n = unsafe { decompose(ch, &mut out, 1, flags, ptr::null_mut()) };
-        (n == 1).then_some(out)
-    })
+    utf_casecmp(bytes(a, na), bytes(b, nb))
 }
 
 /// Safe slice unescaping of a single multibyte mapping sequence.
@@ -1065,18 +1023,8 @@ pub unsafe fn reovim_text_escape(
 
 #[cfg(windows)]
 pub unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {
-    const UTF8PROC_CASEFOLD: i32 = 1 << 10;
     // SAFETY: caller upholds `mb_strnicmp` readable bounds for `left` and `right`.
-    unsafe {
-        reovim_text_utf_compare(
-            left,
-            right,
-            len,
-            len,
-            UTF8PROC_CASEFOLD,
-            reovim_utf8proc_decompose_casefold,
-        )
-    }
+    unsafe { reovim_text_utf_compare(left, right, len, len) }
 }
 
 #[cfg(test)]
@@ -1085,10 +1033,20 @@ mod wrapper_tests {
 
     #[test]
     fn safe_text_unicode_helpers_handle_keys_clusters_and_utflen() {
-        assert_eq!(fold_with(b'Z' as i32, |_| None), b'z' as i32);
-        assert_eq!(fold_with(0xdf, |_| Some(0x73)), 0xdf);
-        assert_eq!(fold_with(0x130, |_| Some(0x69)), 0x130);
-        assert_eq!(fold_with(0x00c9, |_| Some(0x00e9)), 0x00e9);
+        assert_eq!(
+            utf_casecmp("\u{c9}Z".as_bytes(), "\u{e9}z\0x".as_bytes()),
+            0
+        );
+        assert_eq!(utf_casecmp(b"ab", b"abc"), -1);
+        assert_eq!(utf_casecmp(b"b", b"A"), 1);
+        assert_eq!(utf_casecmp(b"\xffb", b"\xffa"), 1);
+        assert_eq!(
+            utf_casecmp("aB\u{e9}cD".as_bytes(), "Ab\u{c9}Cd".as_bytes()),
+            0
+        );
+        assert_eq!(utf_casecmp(b"aB\0x", b"Ab\0y"), 0);
+        assert_eq!(utf_casecmp(b"aB\0x", b"AbC"), -1);
+        assert_eq!(utf_casecmp(b"ab\xffb", b"AB\xffa"), 1);
 
         let mut keybuf = [0u8; 18];
         let n = add_keychar_into(0x80, &mut keybuf, 128, 254, 88);
@@ -1144,14 +1102,9 @@ mod wrapper_tests {
         assert_eq!(encoding_skip_len(b"utf-8"), 0);
         assert_eq!(encoding_skip_len(b"2byte"), 0);
 
-        assert_eq!(utf_compare_slice(b"AbC", b"abc", |_| None), 0);
-        assert_eq!(utf_compare_slice(b"abc", b"abd", |_| None), -1);
-        assert_eq!(utf_compare_slice(b"ab", b"abc", |_| None), -1);
-        assert_eq!(
-            utf_compare_slice("\u{00c9}".as_bytes(), "\u{00e9}".as_bytes(), |c| {
-                (c == 0x00c9).then_some(0x00e9)
-            }),
-            0
-        );
+        assert_eq!(utf_casecmp(b"AbC", b"abc"), 0);
+        assert_eq!(utf_casecmp(b"abc", b"abd"), -1);
+        assert_eq!(utf_casecmp(b"ab", b"abc"), -1);
+        assert_eq!(utf_casecmp("\u{00c9}".as_bytes(), "\u{00e9}".as_bytes()), 0);
     }
 }

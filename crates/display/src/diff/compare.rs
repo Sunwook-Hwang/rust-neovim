@@ -1,20 +1,12 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{BlockSpan, Buffers, active_slots, reovim_diff_check_sanity};
-use crate::{
-    storage::memline::reovim_ml_get_buf,
-    text_unicode::{
-        reovim_text_utf_compare, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char,
-    },
-};
+use crate::{storage::memline::reovim_ml_get_buf, text_unicode::utf_casecmp};
 use core::ffi::CStr;
 use reovim_base::diff_text::{
     ALL_SPACE, END_SPACE, IGNORE_BLANK, IGNORE_CASE, SPACE_CHANGE, compare_c_bytes,
     diff_cmp_with_spaces, equal_cluster_bytes, is_blank_line,
 };
 use reovim_base::typed_refs::BufferRef;
-
-// Checked against utf8proc.h by the native adapter.
-const CASEFOLD: i32 = 1 << 10;
 
 /// Byte length of the equal leading grapheme cluster of `a` and `b`, if they start with one.
 fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i32 {
@@ -25,18 +17,7 @@ fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i
         if flags & IGNORE_CASE == 0 {
             return compare_c_bytes(a_bytes, b_bytes);
         }
-        // `reovim_text_utf_compare` reads up to the bounded slice lengths without requiring NUL.
-        // SAFETY: Both pointers are valid for their respective slice lengths.
-        return unsafe {
-            reovim_text_utf_compare(
-                a_bytes.as_ptr(),
-                b_bytes.as_ptr(),
-                a_bytes.len(),
-                b_bytes.len(),
-                CASEFOLD,
-                utf8proc_decompose_char,
-            )
-        };
+        return utf_casecmp(a_bytes, b_bytes);
     }
     diff_cmp_with_spaces(a_bytes, b_bytes, flags, |sa, sb, icase| {
         equal_cluster_bytes(sa, sb, icase, arabic)

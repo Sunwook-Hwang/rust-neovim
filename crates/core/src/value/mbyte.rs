@@ -1377,14 +1377,11 @@ pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *
     }
 }
 /// # Safety
-/// Both strings and native comparison/decomposition callbacks are valid.
+/// Both strings are NUL-terminated.
 pub unsafe extern "C" fn reovim_mb_strcmp_ic(
     ignore_case: bool,
     left: *const u8,
     right: *const u8,
-    flags: i32,
-    decompose: crate::text_unicode::Decompose,
-    compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
 ) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1394,11 +1391,9 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
                 right,
                 i32::MAX as usize,
                 i32::MAX as usize,
-                flags,
-                decompose,
             )
         } else {
-            compare(left, right)
+            crate::ffi::libc_ext::strcmp(left, right)
         }
     }
 }

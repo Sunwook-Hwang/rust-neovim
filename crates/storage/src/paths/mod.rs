@@ -18,11 +18,9 @@ pub(crate) mod retired {
     use super::*;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
-    pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
     use reovim_base::typed_refs::buf;
 
     pub(super) const MAXPATHL: usize = 4096;
-    pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
     pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
 
     #[cfg(unix)]

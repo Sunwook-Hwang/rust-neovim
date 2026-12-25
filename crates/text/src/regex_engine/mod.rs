@@ -50,8 +50,6 @@ pub fn dump_regcomp_stats_if_requested() {
 }
 pub use substitute::{Matched, Replacement, SubOptions, append_replacement};
 
-use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-
 pub(crate) use crate::upcalls::reovim_upcall_l2s_ml_get_buf as get_line;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
@@ -161,17 +159,7 @@ pub fn fold(c: i32) -> i32 {
 }
 #[inline]
 pub fn compare(a: &[u8], b: &[u8]) -> i32 {
-    // SAFETY: `a` and `b` are valid readable byte slices.
-    unsafe {
-        text_unicode::reovim_text_utf_compare(
-            a.as_ptr(),
-            b.as_ptr(),
-            a.len(),
-            b.len(),
-            1024,
-            utf8proc_decompose_char,
-        )
-    }
+    text_unicode::utf_casecmp(a, b)
 }
 #[inline]
 pub fn strnicmp(a: &[u8], b: &[u8]) -> i32 {

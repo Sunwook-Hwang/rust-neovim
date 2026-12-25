@@ -33,7 +33,7 @@ use core::{
     ptr,
 };
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, win};
-use reovim_base::{allocation, editor_globals, render, text_unicode, unicode, utf8, utf8proc};
+use reovim_base::{allocation, editor_globals, render, unicode, utf8, utf8proc};
 
 const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
@@ -119,10 +119,7 @@ fn read_utf8_adv(bytes: &mut &[u8]) -> i32 {
 
 #[inline]
 fn casefold_cp(c: i32) -> i32 {
-    text_unicode::fold_with(c, |ch| {
-        let mut out = [0];
-        (utf8proc::casefold_into(ch, &mut out) == 1).then_some(out[0])
-    })
+    utf8proc::fold_single(c)
 }
 
 /// Case-folded equality of the first `n` bytes of `a` and `b`; a NUL also ends either side.

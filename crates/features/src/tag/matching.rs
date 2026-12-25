@@ -4,8 +4,6 @@ use super::{
     stream::{MatchArgs, SearchInfo, State},
 };
 use core::{mem, ptr};
-const FOLD_FLAGS: i32 = 1024;
-use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 fn compare_c_prefix(a: &[u8], b: &[u8], n: usize) -> core::cmp::Ordering {
     let a_len = a
@@ -57,18 +55,7 @@ fn unpack_tag_record_in_place(record: &mut [u8]) {
 
 #[inline]
 fn folded(a: &[u8], b: &[u8]) -> i32 {
-    // SAFETY: `a` and `b` are valid Rust byte slices and `utf8proc_decompose_char` matches the
-    // expected `Decompose` ABI.
-    unsafe {
-        crate::text_unicode::reovim_text_utf_compare(
-            a.as_ptr(),
-            b.as_ptr(),
-            a.len(),
-            b.len(),
-            FOLD_FLAGS,
-            utf8proc_decompose_char,
-        )
-    }
+    crate::text_unicode::utf_casecmp(a, b)
 }
 pub(crate) fn reovim_tag_parse_candidate(
     s: &mut State,

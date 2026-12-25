@@ -960,16 +960,10 @@ fn syn_extmatch_equal(ic: bool, left: Option<&ExtMatch>, right: Option<&ExtMatch
     (0..10).all(|j| match (left.group(j), right.group(j)) {
         (None, None) => true,
         (Some(a), Some(b)) => {
-            // SAFETY: `a` and `b` are NUL-terminated group strings owned by live `ExtMatch`es.
-            unsafe {
-                crate::value::mbyte::reovim_mb_strcmp_ic(
-                    ic,
-                    a.as_ptr().cast(),
-                    b.as_ptr().cast(),
-                    1 << 10,
-                    utf8proc_decompose_char,
-                    strcmp,
-                ) == 0
+            if ic {
+                crate::text_unicode::utf_casecmp(a.to_bytes(), b.to_bytes()) == 0
+            } else {
+                a == b
             }
         }
         _ => false,
@@ -3374,7 +3368,6 @@ fn check_keyword_id(line_bytes: &[u8], start: usize, tables: &SynTables) -> Opti
     })
     .flatten()
 }
-use crate::ffi::libc_ext::strcmp;
 
 /// Pure Safe Rust formatter for a single-`%s` C format template (preserving raw non-UTF-8 bytes).
 fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) -> usize {
@@ -3412,7 +3405,6 @@ fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) 
     out[pos] = 0;
     pos
 }
-use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 use crate::startup::globals_retired;
 

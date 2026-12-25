@@ -9,7 +9,7 @@ use core::ffi::{CStr, c_void};
 use reovim_base::SyncCell;
 use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
 use reovim_base::typed_refs::{LiveWindow, buf};
-use reovim_base::{grapheme, render, text_unicode, unicode, utf8, utf8proc};
+use reovim_base::{grapheme, render, unicode, utf8, utf8proc};
 
 const MAXWLEN: usize = 254;
 
@@ -173,10 +173,7 @@ pub fn upper(c: i32) -> bool {
 
 #[inline]
 fn fold_non_ascii(c: i32) -> i32 {
-    text_unicode::fold_with(c, |ch| {
-        let mut out = 0i32;
-        (utf8proc::casefold_into(ch, core::slice::from_mut(&mut out)) == 1).then_some(out)
-    })
+    utf8proc::fold_single(c)
 }
 
 fn fold(c: i32) -> i32 {

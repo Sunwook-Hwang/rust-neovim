@@ -881,10 +881,7 @@ fn step_menu_selection(current: i32, is_non_empty: &[bool], delta: i32) -> i32 {
 
 #[inline]
 fn fold_codepoint(ch: i32) -> i32 {
-    crate::text_unicode::fold_with(ch, |c| {
-        let mut out = 0i32;
-        (crate::utf8proc::casefold_into(c, core::slice::from_mut(&mut out)) == 1).then_some(out)
-    })
+    crate::utf8proc::fold_single(ch)
 }
 
 #[inline]

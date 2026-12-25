@@ -2,14 +2,12 @@
 use super::resolve::full_name_into;
 #[cfg(windows)]
 use super::retired::_getdrive;
-use super::retired::{UTF8PROC_CASEFOLD, utf8proc_decompose_char};
 use super::{BACKSLASH, WINDOWS, separator, tail_bytes, tail_sep_bytes};
 use core::ffi::CStr;
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
-use reovim_base::text_unicode::fold_with;
 use reovim_base::utf8::decode_with_length_slice;
-use reovim_base::utf8proc::{casefold_into, grapheme_break_stateful};
+use reovim_base::utf8proc::grapheme_break_stateful;
 
 #[inline]
 pub fn ignore_case() -> bool {
@@ -269,10 +267,7 @@ fn fnamencmp_backslash_bytes<'a>(
     let slash = |c: i32| matches!(c, 47 | 92);
     let fold = |c: i32| {
         if ignore {
-            fold_with(c, |ch| {
-                let mut out = [0i32; 1];
-                (casefold_into(ch, &mut out) == 1).then_some(out[0])
-            })
+            reovim_base::utf8proc::fold_single(c)
         } else {
             c
         }
@@ -332,14 +327,7 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
         let sb = CStr::from_ptr(b.cast()).to_bytes();
         if flags & BACKSLASH == 0 {
             return if ignore {
-                reovim_base::text_unicode::reovim_text_utf_compare(
-                    a,
-                    b,
-                    len,
-                    len,
-                    UTF8PROC_CASEFOLD,
-                    utf8proc_decompose_char,
-                )
+                reovim_base::text_unicode::reovim_text_utf_compare(a, b, len, len)
             } else {
                 compare_bytes_n(sa, sb, len)
             };

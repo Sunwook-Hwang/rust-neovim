@@ -27,7 +27,7 @@ use reovim_base::typed_refs::{buf, win};
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
-use crate::ffi::libc_ext::{setlocale, strcmp, towlower, towupper};
+use crate::ffi::libc_ext::{setlocale, towlower, towupper};
 use crate::message::emsg_cstr;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
@@ -62,7 +62,6 @@ pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
     (glyph, length as usize, first)
 }
 
-const UTF8PROC_CASEFOLD: i32 = 1024;
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
@@ -762,16 +761,7 @@ pub use crate::text_unicode::{
 
 pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) -> i32 {
     // SAFETY: Caller passes valid UTF-8 byte pointers readable up to `nn` bytes (or NUL).
-    unsafe {
-        reovim_text_utf_compare(
-            s1,
-            s2,
-            nn,
-            nn,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-        )
-    }
+    unsafe { reovim_text_utf_compare(s1, s2, nn, nn) }
 }
 
 pub use super::{reovim_show_utf8 as show_utf8, reovim_utf_head_off as utf_head_off};
@@ -984,16 +974,7 @@ pub extern "C-unwind" fn get_encoding_name(_xp: &reovim_base::expand::Expand, id
 
 pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated UTF-8 C strings.
-    unsafe {
-        reovim_mb_strcmp_ic(
-            ic,
-            s1,
-            s2,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-            strcmp,
-        )
-    }
+    unsafe { reovim_mb_strcmp_ic(ic, s1, s2) }
 }
 
 pub use crate::grapheme::pack_unicode_property;
