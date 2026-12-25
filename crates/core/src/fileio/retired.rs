@@ -527,7 +527,8 @@ pub(crate) fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
 
 /// Pure Safe Rust directory scanner replacing `MaybeUninit<Request>` + `os_scandir` +
 /// `GArray`/`reovim_sort_strings`. Returns lexicographically sorted entry basenames.
-/// `filter` receives each NUL-terminated entry name: `< 0` stops scanning, `0` skips, `> 0` keeps.
+/// `filter` receives each NUL-terminated entry name in that order, after the whole directory has been
+/// read: `< 0` stops, `0` skips, `> 0` keeps.
 pub fn read_dir_entries_filtered(
     path_bytes: &[u8],
     mut filter: impl FnMut(&[u8]) -> i32,
@@ -535,32 +536,25 @@ pub fn read_dir_entries_filtered(
     let path = bytes_to_path(path_bytes).ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid UTF-8 path")
     })?;
-    let iter = std::fs::read_dir(path)?;
-    let mut entries = Vec::with_capacity(20);
-    let mut scratch = Vec::new();
-    for item in iter {
-        let Ok(entry) = item else {
-            continue;
-        };
-        let file_name = entry.file_name();
-        let bytes = file_name.as_encoded_bytes();
-        if is_dot_or_dotdot(bytes) {
-            continue;
-        }
-        scratch.clear();
-        scratch.extend_from_slice(bytes);
-        scratch.push(0);
-        let verdict = filter(&scratch);
+    let mut names: Vec<Vec<u8>> = std::fs::read_dir(path)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().into_encoded_bytes())
+        .filter(|name| !is_dot_or_dotdot(name))
+        .collect();
+    names.sort();
+    let mut kept = Vec::with_capacity(names.len());
+    for mut name in names {
+        name.push(0);
+        let verdict = filter(&name);
         if verdict < 0 {
             break;
         }
-        if verdict == 0 {
-            continue;
+        if verdict > 0 {
+            name.pop();
+            kept.push(name);
         }
-        entries.push(bytes.to_vec());
     }
-    entries.sort();
-    Ok(entries)
+    Ok(kept)
 }
 
 fn stat_path(path: &CStr) -> Option<std::fs::Metadata> {

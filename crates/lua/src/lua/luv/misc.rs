@@ -132,7 +132,7 @@ pub(super) fn luv_cwd(s: LuvStack) -> i32 {
     }
 }
 
-/// `uv.chdir(dir) -> true | (nil, err, name)`
+/// `uv.chdir(dir) -> 0 | (nil, err, name)`
 pub(super) fn luv_chdir(s: LuvStack) -> i32 {
     let slice = s.check_c_bytes(1);
     let Ok(cpath) = CString::new(slice) else {
@@ -140,7 +140,7 @@ pub(super) fn luv_chdir(s: LuvStack) -> i32 {
     };
     match os::chdir(&cpath) {
         Ok(()) => {
-            s.push_bool(true);
+            s.push_integer(0);
             1
         }
         Err(err) => s.push_uv_err(err, None),

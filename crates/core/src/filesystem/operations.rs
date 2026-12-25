@@ -109,9 +109,12 @@ pub fn mkdir_recurse(path: &CStr, mode: i32) -> Result<Option<CString>, MkdirErr
     for end in mkdir_recurse_prefixes(path, head_len, sep, is_dir_bytes, tail_sep_offset) {
         let directory = CString::new(&path[..end]).unwrap_or_default();
         let status = UvError::status(fs::mkdir(&directory, mode));
-        if status != 0 && is_dir_bytes(&path[..end]) {
+        let part = path[..end].rsplit(|&b| b == sep).next();
+        let dots = matches!(part, Some(b"." | b".."));
+        if status != 0 && !dots && is_dir_bytes(&path[..end]) {
             // Another process made it since the plan was drawn up; the editor and its UI client
             // both do so for a new state directory. It is there, which is what was asked for.
+            // "new/.." is there because "new" was just made: nvim fails on it.
             continue;
         }
         if status != 0 {
