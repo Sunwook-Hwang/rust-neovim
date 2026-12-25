@@ -1,5 +1,5 @@
 //! Menu string allocation, translations and alias-aware destruction.
-use super::{retired, translation};
+use super::translation;
 use crate::allocation::reovim_xmemdupz;
 use core::{ffi::CStr, ptr};
 #[repr(C)]
@@ -303,13 +303,6 @@ pub(crate) fn reovim_menu_text(
         *slot = m;
     }
     alloc_nul_bytes(&displayed)
-}
-
-pub(crate) fn reovim_popup_mode_name(name: &[u8], index: usize) -> *mut u8 {
-    debug_assert!(name.len() >= 4);
-    let mode_bytes = retired::MENU_MODE_NAMES[index];
-    let built = build_popup_mode_name(name, mode_bytes);
-    alloc_nul_bytes(&built)
 }
 
 pub(crate) fn reovim_menutrans_lookup(name: &[u8]) -> *mut u8 {

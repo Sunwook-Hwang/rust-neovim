@@ -151,17 +151,16 @@ pub(crate) unsafe fn skipwhite(mut text: *mut u8) -> *mut u8 {
         text
     }
 }
-/// # Safety
-/// Path, initialized menuarg modes/remap0/silent0, terminated priority table and
-/// Native graph/allocation services follow add_menu_path's original contract.
-pub(crate) unsafe fn reovim_add_menu_path(
-    path: *const u8,
-    argument: *const Menu,
-    priorities: *const i32,
-    mapping: *const u8,
+fn add_menu_path(
+    path: &[u8],
+    argument: &Menu,
+    priorities: &[i32; 11],
+    mapping: Option<&[u8]>,
 ) -> i32 {
+    let mut modes = argument.modes;
+    let parts = menu_path_parts(path);
+    // SAFETY: Manipulates the main-thread `root_menu` linked list of owned `Menu` nodes.
     unsafe {
-        let mut modes = (*argument).modes;
         let mut menu = ptr::null_mut::<Menu>();
         let mut parent = ptr::null_mut::<Menu>();
         let mut displayed = ptr::null_mut::<u8>();
@@ -172,7 +171,6 @@ pub(crate) unsafe fn reovim_add_menu_path(
             .cast::<*mut Menu>();
         let mut link = root;
         let mut failed = false;
-        let parts = menu_path_parts(crate::options::bytes(path));
         for (index, part) in parts.iter().enumerate() {
             let last = index + 1 == parts.len();
             let translation = reovim_menutrans_lookup(part);
@@ -212,7 +210,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
                 }
                 link = ptr::addr_of_mut!((*menu).next);
                 if (!parent.is_null() || super::reovim_menu_is_menubar((*menu).name))
-                    && (*menu).priority <= *priorities.add(priority)
+                    && (*menu).priority <= priorities[priority]
                 {
                     lower = link;
                 }
@@ -247,7 +245,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
                     (*menu).english_displayed = reovim_menu_text(english, None, None);
                 }
                 (*menu).set_keys();
-                (*menu).priority = *priorities.add(priority);
+                (*menu).priority = priorities[priority];
                 (*menu).parent = parent;
                 (*menu).next = *lower;
                 *lower = menu;
@@ -261,7 +259,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
             parent = menu;
             reovim_base::allocation::ops::free(displayed.cast());
             displayed = ptr::null_mut();
-            if *priorities.add(priority + 1) != -1 {
+            if priority + 1 < priorities.len() && priorities[priority + 1] != -1 {
                 priority += 1;
             }
         }
@@ -291,21 +289,11 @@ pub(crate) unsafe fn reovim_add_menu_path(
         if !menu.is_null() && modes != 0 {
             // The command owns a stable RHS while slot strings are replaced.
             // Reuse its length for shared duplication and every amenu prefix.
-            let length = if mapping.is_null() {
-                0
-            } else {
-                crate::options::bytes(mapping).len()
+            let shared = match mapping {
+                None => ptr::null_mut(),
+                Some(bytes) => reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast::<u8>(),
             };
-            let shared = if mapping.is_null() {
-                ptr::null_mut()
-            } else {
-                reovim_xmemdupz(mapping.cast(), length).cast::<u8>()
-            };
-            let mapping_bytes = if mapping.is_null() {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(mapping, length)
-            };
+            let mapping_bytes = mapping.unwrap_or(&[]);
             for bit in 0..8 {
                 if modes & (1 << bit) != 0 {
                     reovim_free_menu_string(&mut *menu, bit);
@@ -315,8 +303,8 @@ pub(crate) unsafe fn reovim_add_menu_path(
                     } else {
                         (*menu).strings[bit] = shared;
                     }
-                    (*menu).noremap[bit] = ptr::addr_of!((*argument).noremap).cast::<i32>().read();
-                    (*menu).silent[bit] = ptr::addr_of!((*argument).silent).cast::<bool>().read();
+                    (*menu).noremap[bit] = argument.noremap[0];
+                    (*menu).silent[bit] = argument.silent[0];
                 }
             }
         }
@@ -435,14 +423,16 @@ pub(crate) unsafe fn reovim_ex_menu(
             };
             argument.noremap[0] = remap;
             argument.silent[0] = silent;
-            reovim_add_menu_path(path, &argument, priorities.as_ptr(), mapping);
-            if super::reovim_menu_is_popup(path) {
+            let path_bytes = crate::options::bytes(path);
+            let mapping_bytes = (!mapping.is_null()).then(|| crate::options::bytes(mapping));
+            add_menu_path(path_bytes, &argument, &priorities, mapping_bytes);
+            if path_bytes.starts_with(b"PopUp") {
                 for bit in 0..7usize {
                     if modes & (1 << bit) != 0 {
-                        let popup = reovim_popup_mode_name(crate::options::bytes(path), bit);
+                        let popup =
+                            build_popup_mode_name(path_bytes, retired::MENU_MODE_NAMES[bit]);
                         argument.modes = modes;
-                        reovim_add_menu_path(popup, &argument, priorities.as_ptr(), mapping);
-                        reovim_base::allocation::ops::free(popup.cast());
+                        add_menu_path(&popup, &argument, &priorities, mapping_bytes);
                     }
                 }
             }
