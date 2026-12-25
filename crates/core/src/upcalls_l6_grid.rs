@@ -43,7 +43,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_grid_assign_handle(p0: G);
     pub fn reovim_upcall_l6g_win_grid_alloc(p0: V);
     pub fn reovim_upcall_l6g_get_win_by_grid_handle(p0: i32) -> V;
-    pub fn reovim_upcall_l6g_schar_from_char(p0: i32) -> u32;
+    pub safe fn reovim_upcall_l6g_schar_from_char(p0: i32) -> u32;
     pub fn reovim_upcall_l6g_schar_from_str(p0: *const u8) -> u32;
     pub fn reovim_upcall_l6g_schar_from_buf(p0: *const u8, p1: usize) -> u32;
     pub fn reovim_upcall_l6g_schar_get(p0: *mut u8, p1: u32) -> usize;

@@ -178,7 +178,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_vim_iswordp(a: U) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(a: U, b: V) -> B;
     pub fn reovim_upcall_l4e_t_ptr2cells(a: U) -> N;
-    pub fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
+    pub safe fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
     pub fn reovim_upcall_l4e_t_rem_backslash(a: U) -> B;
     pub fn reovim_upcall_l4e_t_transchar(a: N) -> *mut u8;
     pub fn reovim_upcall_l4e_t_transchar_byte_buf(a: CV, b: N) -> *mut u8;

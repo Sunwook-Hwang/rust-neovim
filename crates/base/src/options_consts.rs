@@ -3,6 +3,8 @@
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
 use core::ffi::c_void;
 
+use crate::char_options::GlyphRun;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptionString {
@@ -37,15 +39,9 @@ pub struct OptionValue {
     pub kind: i32,
     pub data: OptionData,
 }
+/// The characters of 'listchars' that a window draws. 0 stands for a field that is not set.
 #[repr(C)]
-pub struct CharEntry {
-    pub character: *mut u32,
-    pub name: OptionString,
-    pub default: *const u8,
-    pub fallback: *const u8,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ListChars {
     pub eol: u32,
     pub extends: u32,
@@ -60,8 +56,8 @@ pub struct ListChars {
     pub leadtab3: u32,
     pub lead: u32,
     pub trail: u32,
-    pub multispace: *mut u32,
-    pub leadmultispace: *mut u32,
+    pub multispace: Option<&'static GlyphRun>,
+    pub leadmultispace: Option<&'static GlyphRun>,
     pub conceal: u32,
 }
 #[repr(C)]

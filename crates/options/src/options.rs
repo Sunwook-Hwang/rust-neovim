@@ -1,12 +1,16 @@
 //! Option parsing borrows native strings, tables and option storage.
+#[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf};
-use crate::typed_refs::{BufferIter, BufferRef, LiveWindow, WindowIter, WindowRef, buf, win};
-#[cfg(unix)]
+use crate::typed_refs::{
+    BufferIter, BufferRef, FieldOffset, LiveWindow, LiveWindowMut, WindowIter, WindowRef,
+    WindowTag, buf, win,
+};
 use crate::value::TypedPayload;
 use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::char_options::{self, CharsError};
 use reovim_base::editor_globals::{
     BKC_FLAGS, CIA_FLAGS, COT_FLAGS, SPO_FLAGS, SSOP_FLAGS, TC_FLAGS, VE_FLAGS,
 };
@@ -785,30 +789,22 @@ fn parse_encoded_hex_escape(input: &[u8]) -> Option<(Result<i32, ()>, usize)> {
     Some((Ok(number as i32), offset))
 }
 
-export!(reovim_get_encoded_char_adv, (pointer:*mut *const u8) -> u32, {
-    let text = *pointer;
-    if *text == b'\\'
-        && let Some((parsed, consumed)) = parse_encoded_hex_escape(bytes(text))
-    {
-        *pointer = text.add(consumed);
-        let Ok(number) = parsed else { return 0; };
-        if crate::options::host::char_cells(number) > 1 {
-            0
-        } else {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(number)
-        }
-    } else {
-        let length = crate::options::host::cluster_length(text);
-        let mut first = 0;
-        let glyph = crate::value::mbyte::retired::utfc_ptr2schar(text, &mut first);
-        *pointer = text.add(length as usize);
-        if (length == 1 && first > 127) || crate::options::host::char_cells(first) > 1 {
-            0
-        } else {
-            glyph
-        }
+/// The first character of a 'listchars' or 'fillchars' text, maybe written as a `\x`, `\u` or
+/// `\U` escape: its glyph, 0 if it is not one cell wide, and its length in bytes.
+fn encoded_glyph(text: &CStr) -> (u32, usize) {
+    if let Some((parsed, consumed)) = parse_encoded_hex_escape(text.to_bytes()) {
+        let glyph = match parsed {
+            Ok(number) if crate::options::host::char_cells(number) <= 1 => {
+                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(number)
+            }
+            _ => 0,
+        };
+        return (glyph, consumed);
     }
-});
+    let (glyph, length, first) = crate::value::mbyte::retired::first_cluster(text);
+    let one_cell = crate::options::host::char_cells(first) <= 1;
+    (if one_cell { glyph } else { 0 }, length)
+}
 
 // OptionValue moved to reovim_base::options_consts.
 fn duplicate_option_text_with_capacity(text: &[u8], capacity: usize) -> *mut u8 {
@@ -1273,15 +1269,30 @@ option_cb!(reovim_did_set_shada, (args:*mut OptionSet) -> *const u8, {
     if reovim_base::option_values::SHADA.first_byte()!=0 && crate::options::retired::get_shada_parameter(b'\'' as i32)<0 { return c"E528: Must specify a ' value".as_ptr().cast(); }
     ptr::null()
 });
-option_safe!(reovim_check_chars_options, () -> *const u8, {
-    if !reovim_set_chars_option(*crate::value::window::host::current_win(),*LISTCHARS,1,false,ptr::null_mut(),0).is_null() {return LISTCHARS_CONFLICT;}
-    if !reovim_set_chars_option(*crate::value::window::host::current_win(),*FILLCHARS,0,false,ptr::null_mut(),0).is_null() {return FILLCHARS_CONFLICT;}
-    for window in reovim_base::live_state::all_windows() {
-        if !reovim_set_chars_option(window.as_ptr(),window.read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0).is_null(){return LISTCHARS_CONFLICT;}
-        if !reovim_set_chars_option(window.as_ptr(),window.read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0).is_null(){return FILLCHARS_CONFLICT;}
+/// Whether 'listchars' and 'fillchars' of every window still fit after the width of characters
+/// changed. Returns the error, or null.
+pub extern "C" fn reovim_check_chars_options() -> *const u8 {
+    for (option, conflict) in [
+        (CharsOption::List, LISTCHARS_CONFLICT),
+        (CharsOption::Fill, FILLCHARS_CONFLICT),
+    ] {
+        if option.parse(&option.global().read()).is_err() {
+            return conflict;
+        }
     }
-    ptr::null()
-});
+    let mut error = None;
+    reovim_base::live_state::for_each_window_mut(|window| {
+        if error.is_some() {
+            return;
+        }
+        if set_window_chars(window, CharsOption::List).is_err() {
+            error = Some(LISTCHARS_CONFLICT);
+        } else if set_window_chars(window, CharsOption::Fill).is_err() {
+            error = Some(FILLCHARS_CONFLICT);
+        }
+    });
+    error.unwrap_or(ptr::null())
+}
 option_cb!(reovim_did_set_ambiwidth, (args:*mut OptionSet) -> *const u8, {
     let error=reovim_did_set_str_generic(args);
     if !error.is_null(){return error;}
@@ -1346,150 +1357,133 @@ option_cb!(reovim_did_set_virtualedit, (args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 
-// CharEntry, ListChars, FillChars moved to reovim_base::options_consts.
+/// 'listchars' or 'fillchars'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CharsOption {
+    List,
+    Fill,
+}
 
-export!(reovim_set_chars_option, (window:*mut c_void, value:*const u8, what:i32, apply:bool, error:*mut u8, capacity:usize) -> *const u8, {
-    let list = what == 1;
-    let (table, local_offset, global): (&[CharEntry], usize, *mut *mut u8) = if list {
-        (&crate::options::retired::LCS_TAB.0, WINDOW_LISTCHARS, LISTCHARS)
+/// The parsed value of a [`CharsOption`].
+enum ParsedChars {
+    List(ListChars),
+    Fill([Option<u32>; FILL_CHAR_TABLE_COUNT]),
+}
+
+impl CharsOption {
+    fn global(self) -> &'static reovim_base::option_values::StringOption {
+        match self {
+            Self::List => &reovim_base::option_values::LISTCHARS,
+            Self::Fill => &reovim_base::option_values::FILLCHARS,
+        }
+    }
+
+    fn local(self) -> FieldOffset<WindowTag, *mut u8> {
+        match self {
+            Self::List => win::LISTCHARS,
+            Self::Fill => win::FILLCHARS,
+        }
+    }
+
+    fn parse(self, value: &CStr) -> Result<ParsedChars, CharsError> {
+        Ok(match self {
+            Self::List => ParsedChars::List(char_options::parse_list(value, encoded_glyph)?),
+            Self::Fill => ParsedChars::Fill(char_options::parse_fill(value, encoded_glyph)?),
+        })
+    }
+}
+
+/// The character of `field` when the value does not set it.
+fn default_fill_glyph(field: &char_options::FillField) -> u32 {
+    match encoded_glyph(field.default).0 {
+        0 => encoded_glyph(field.fallback).0,
+        glyph => glyph,
+    }
+}
+
+/// Make `window` draw with the characters of `parsed`.
+fn apply_chars(window: &mut LiveWindowMut<'_>, parsed: ParsedChars) {
+    match parsed {
+        ParsedChars::List(chars) => window.write(win::LIST_CHAR_STATE, chars),
+        ParsedChars::Fill(value) => {
+            let mut characters = [0; FILL_CHAR_TABLE_COUNT];
+            for ((character, set), field) in characters
+                .iter_mut()
+                .zip(value)
+                .zip(&char_options::FILL_FIELDS)
+            {
+                *character = set.unwrap_or_else(|| default_fill_glyph(field));
+            }
+            window.write(win::FILL_CHAR_STATE, FillChars { characters });
+        }
+    }
+}
+
+/// Parse the value that `window` uses, its own or the global one, and draw with it.
+fn set_window_chars(window: &mut LiveWindowMut<'_>, option: CharsOption) -> Result<(), CharsError> {
+    let local = window.read_cstr(option.local()).unwrap_or_default();
+    let parsed = if local.is_empty() {
+        option.parse(&option.global().read())
     } else {
-        (&crate::options::retired::FCS_TAB.0, WINDOW_FILLCHARS, FILLCHARS)
-    };
-    let value = if *load::<*const u8>(window, local_offset) == 0 { *global } else { value };
-    let mut last_multi = [ptr::null(); 2];
-    let mut lengths = [0usize; 2];
-    for round in 0..=usize::from(apply) {
-        let mut has_tab = false;
-        let mut has_leadtab = false;
-        if round != 0 {
-            for entry in table {
-                if !entry.character.is_null() {
-                    let default = if !entry.default.is_null() && crate::options::retired::ptr2cells(entry.default) == 1 { entry.default } else { entry.fallback };
-                    *entry.character = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_str(default);
-                }
-            }
-            if list {
-                // Native storage owns these arrays after the window state is copied below.
-                (*LIST_CHAR_STATE).tab1 = 0;
-                (*LIST_CHAR_STATE).tab3 = 0;
-                (*LIST_CHAR_STATE).leadtab1 = 0;
-                (*LIST_CHAR_STATE).leadtab3 = 0;
-                for (index, length) in lengths.iter().copied().enumerate() {
-                    let array = if length == 0 { ptr::null_mut() } else {
-                        let array = crate::allocation::xmalloc((length + 1) * size_of::<u32>()).cast::<u32>();
-                        *array.add(length) = 0;
-                        array
-                    };
-                    if index == 0 { (*LIST_CHAR_STATE).multispace = array; }
-                    else { (*LIST_CHAR_STATE).leadmultispace = array; }
-                }
-            }
-        }
-        let mut position = value;
-        while *position != 0 {
-            let mut matched = false;
-            let pos_bytes = bytes(position);
-            for entry in table {
-                let name = core::slice::from_raw_parts(entry.name.data, entry.name.size);
-                if !pos_bytes.starts_with(name) || pos_bytes.get(name.len()) != Some(&b':') { continue; }
-                let mut next = position.add(name.len() + 1);
-                let multi = if list && name == b"multispace" { Some(0) }
-                    else if list && name == b"leadmultispace" { Some(1) } else { None };
-                if let Some(multi) = multi {
-                    let mut length = 0;
-                    while !matches!(*next, 0 | b',') {
-                        let character = reovim_get_encoded_char_adv(&mut next);
-                        if round == 0 && character == 0 {
-                            return reovim_field_value_err(error, capacity, CHAR_WIDTH_ERROR, entry.name.data);
-                        }
-                        if round != 0 && position == last_multi[multi] {
-                            let output = if multi == 0 { (*LIST_CHAR_STATE).multispace } else { (*LIST_CHAR_STATE).leadmultispace };
-                            *output.add(length) = character;
-                        }
-                        length += 1;
-                    }
-                    if round == 0 {
-                        if length == 0 { return reovim_field_value_err(error, capacity, CHAR_COUNT_ERROR, entry.name.data); }
-                        lengths[multi] = length;
-                        last_multi[multi] = position;
-                    }
-                } else {
-                    if *next == 0 { return reovim_field_value_err(error, capacity, CHAR_COUNT_ERROR, entry.name.data); }
-                    let first = reovim_get_encoded_char_adv(&mut next);
-                    if first == 0 { return reovim_field_value_err(error, capacity, CHAR_WIDTH_ERROR, entry.name.data); }
-                    let is_tab = entry.character == ptr::addr_of_mut!((*LIST_CHAR_STATE).tab2);
-                    let is_leadtab = entry.character == ptr::addr_of_mut!((*LIST_CHAR_STATE).leadtab2);
-                    let mut second = 0;
-                    let mut third = 0;
-                    if is_tab || is_leadtab {
-                        if *next == 0 { return reovim_field_value_err(error, capacity, CHAR_COUNT_ERROR, entry.name.data); }
-                        second = reovim_get_encoded_char_adv(&mut next);
-                        if second == 0 { return reovim_field_value_err(error, capacity, CHAR_WIDTH_ERROR, entry.name.data); }
-                        if !matches!(*next, 0 | b',') {
-                            third = reovim_get_encoded_char_adv(&mut next);
-                            if third == 0 { return reovim_field_value_err(error, capacity, CHAR_WIDTH_ERROR, entry.name.data); }
-                        }
-                        has_tab |= is_tab;
-                        has_leadtab |= is_leadtab;
-                    }
-                    if !matches!(*next, 0 | b',') { return reovim_field_value_err(error, capacity, CHAR_COUNT_ERROR, entry.name.data); }
-                    if round != 0 {
-                        if is_tab {
-                            (*LIST_CHAR_STATE).tab1 = first;
-                            (*LIST_CHAR_STATE).tab2 = second;
-                            (*LIST_CHAR_STATE).tab3 = third;
-                        } else if is_leadtab {
-                            (*LIST_CHAR_STATE).leadtab1 = first;
-                            (*LIST_CHAR_STATE).leadtab2 = second;
-                            (*LIST_CHAR_STATE).leadtab3 = third;
-                        } else if !entry.character.is_null() { *entry.character = first; }
-                    }
-                }
-                position = next;
-                matched = true;
-                break;
-            }
-            if !matched { return crate::options::host::invalid_argument(); }
-            if *position == b',' { position = position.add(1); }
-        }
-        if list && has_leadtab && !has_tab { return crate::options::host::leadtab_error(); }
-    }
-    if apply {
-        if list {
-            let target = WindowRef::from_raw_unchecked(window).field(win::LIST_CHAR_STATE);
-            let free = crate::allocation::xfree;
-            free((*target).multispace.cast());
-            free((*target).leadmultispace.cast());
-            target.write(*LIST_CHAR_STATE);
-        } else {
-            WindowRef::from_raw_unchecked(window).field(win::FILL_CHAR_STATE).write(*FILL_CHAR_STATE);
-        }
-    }
-    ptr::null()
-});
+        option.parse(local)
+    }?;
+    apply_chars(window, parsed);
+    Ok(())
+}
 
-export!(reovim_did_set_global_chars_option, (window:*mut c_void, value:*mut u8, what:i32, flags:i32, error:*mut u8, capacity:usize) -> *const u8, {
-    let offset = if what == 1 { WINDOW_LISTCHARS } else { WINDOW_FILLCHARS };
-    let local = field::<*mut u8>(window, offset);
-    let result = reovim_set_chars_option(window, value, what, **local == 0 || flags & 1 == 0, error, capacity);
-    if !result.is_null() { return result; }
-    if flags & 1 == 0 { reovim_clear_string_option(local); }
-    for window in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
-        let value: *mut u8 = window.read_raw(offset);
-        if *value == 0 { reovim_set_chars_option(window.as_ptr(), value, what, true, error, capacity); }
+/// The global value of `option` was set, with `:set` also for `window`, whose own value the caller
+/// clears.
+fn did_set_global_chars(
+    mut window: LiveWindowMut<'_>,
+    option: CharsOption,
+    set_local: bool,
+) -> Result<(), CharsError> {
+    let parsed = option.parse(&option.global().read())?;
+    if set_local || uses_global(&window, option) {
+        apply_chars(&mut window, parsed);
     }
+    reovim_base::live_state::for_each_window_mut(|window| {
+        if uses_global(window, option) {
+            // The value was checked above.
+            let _ = set_window_chars(window, option);
+        }
+    });
     crate::options::host::all_redraw(40);
-    ptr::null()
-});
+    Ok(())
+}
+
+/// Whether `window` has no value of its own for `option`.
+fn uses_global(window: &LiveWindowMut<'_>, option: CharsOption) -> bool {
+    window
+        .read_cstr(option.local())
+        .unwrap_or_default()
+        .is_empty()
+}
 
 option_cb!(reovim_did_set_chars_option, (args:*mut OptionSet) -> *const u8, {
-    let window = (*args).window;
     let variable = (*args).variable.cast::<*mut u8>();
-    if variable == LISTCHARS || variable == FILLCHARS {
-        reovim_did_set_global_chars_option(window, *variable, i32::from(variable == LISTCHARS), (*args).flags, (*args).error, (*args).error_capacity)
-    } else if variable == WindowRef::from_raw_unchecked(window).field(win::LISTCHARS) || variable == WindowRef::from_raw_unchecked(window).field(win::FILLCHARS) {
-        reovim_set_chars_option(window, *variable, i32::from(variable == WindowRef::from_raw_unchecked(window).field(win::LISTCHARS)), true, (*args).error, (*args).error_capacity)
-    } else { ptr::null() }
+    let mut window = WindowRef::from_raw_unchecked((*args).window).as_live_mut();
+    let options = [CharsOption::List, CharsOption::Fill];
+    let result = if let Some(option) = options.into_iter().find(|option| variable == option.global().as_ptr()) {
+        let set_local = (*args).flags & 1 == 0;
+        let local = window.field_ptr(option.local());
+        let result = did_set_global_chars(window, option, set_local);
+        if set_local && result.is_ok() { reovim_clear_string_option(local); }
+        Some(result)
+    } else {
+        options
+            .into_iter()
+            .find(|option| variable == window.field_ptr(option.local()))
+            .map(|option| set_window_chars(&mut window, option))
+    };
+    let (format, name) = match result {
+        None | Some(Ok(())) => return ptr::null(),
+        Some(Err(CharsError::UnknownField)) => return crate::options::host::invalid_argument(),
+        Some(Err(CharsError::LeadTabWithoutTab)) => return crate::options::host::leadtab_error(),
+        Some(Err(CharsError::Width(name))) => (CHAR_WIDTH_ERROR, name),
+        Some(Err(CharsError::Count(name))) => (CHAR_COUNT_ERROR, name),
+    };
+    reovim_field_value_err((*args).error, (*args).error_capacity, format, name.as_ptr().cast())
 });
 
 export!(reovim_check_buf_options, (buffer:*mut c_void) -> (), {
@@ -2278,7 +2272,7 @@ export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, 
 option_cb!(reovim_expand_set_chars_option, (args:*mut c_void, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let args = args.cast::<OptionExpand>();
     let variable = (*args).variable.cast::<*mut u8>();
-    let list = variable == LISTCHARS || variable == field::<*mut u8>(*crate::value::window::host::current_win(),WINDOW_LISTCHARS);
+    let list = variable == reovim_base::option_values::LISTCHARS.as_ptr() || variable == field::<*mut u8>(*crate::value::window::host::current_win(),WINDOW_LISTCHARS);
     reovim_expand_set_opt_generic(args,if list { crate::options::retired::get_listchars_name } else { crate::options::retired::get_fillchars_name },matches_count,matches)
 });
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2597,8 +2591,9 @@ export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) ->
     let _ = crate::value::window::reovim_check_colorcolumn(core::ptr::null(), window);
     crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(ptr::null_mut(),window);
     reovim_fill_culopt_flags(ptr::null_mut(),window);
-    reovim_set_chars_option(window,WindowRef::from_raw_unchecked(window).read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0);
-    reovim_set_chars_option(window,WindowRef::from_raw_unchecked(window).read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0);
+    // An invalid value cannot be stored, so there is no error to report.
+    let _ = set_window_chars(&mut WindowRef::from_raw_unchecked(window).as_live_mut(), CharsOption::Fill);
+    let _ = set_window_chars(&mut WindowRef::from_raw_unchecked(window).as_live_mut(), CharsOption::List);
     reovim_parse_winhl_opt(ptr::null(),window);
     lifecycle::reovim_check_blending(window);
     crate::value::window::reovim_set_winbar_win(window,false,valid_cursor);
@@ -2607,8 +2602,11 @@ export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) ->
 });
 export!(reovim_didset_options2, () -> (), {
     crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-    reovim_set_chars_option(*crate::value::window::host::current_win(),WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0);
-    reovim_set_chars_option(*crate::value::window::host::current_win(),WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0);
+    // An invalid value cannot be stored, so there is no error to report.
+    if let Some(mut window) = reovim_base::live_state::current_window_mut() {
+        let _ = set_window_chars(&mut window, CharsOption::Fill);
+        let _ = set_window_chars(&mut window, CharsOption::List);
+    }
     crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim();
     let buffer = *crate::value::window::host::current_buf();
     let soft = BufferRef::from_raw_unchecked(buffer).field(buf::SOFT_TABSTOPS);

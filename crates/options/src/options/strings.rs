@@ -63,5 +63,25 @@ pub extern "C" fn reovim_get_fileformat_name(
         .and_then(|index| super::option_retired::table::OPT_FF_VALUES.get(index))
         .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
-option_cb!(extern "C-unwind" reovim_get_fillchars_name,(context:&reovim_base::expand::Expand,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
-option_cb!(extern "C-unwind" reovim_get_listchars_name,(context:&reovim_base::expand::Expand,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});
+/// Name of the `index`th field of 'fillchars' for command-line completion.
+pub(crate) extern "C-unwind" fn reovim_get_fillchars_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| reovim_base::char_options::FILL_FIELDS.get(index))
+        .map_or(ptr::null_mut(), |field| {
+            field.name.as_ptr().cast_mut().cast()
+        })
+}
+/// Name of the `index`th field of 'listchars' for command-line completion.
+pub(crate) extern "C-unwind" fn reovim_get_listchars_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| reovim_base::char_options::LIST_NAMES.get(index))
+        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+}

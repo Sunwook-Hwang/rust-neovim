@@ -4312,9 +4312,6 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         for opt_field in [win::OPTIONS, win::ALL_OPTIONS] {
             super::host::clear_options(live_win.field_ptr(opt_field));
         }
-        for ptr_field in [win::MULTISPACE, win::LEADMULTISPACE] {
-            crate::allocation::xfree(live_win.read(ptr_field));
-        }
         let variables = live_win.read(win::VARS).cast::<Dict>();
         super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));

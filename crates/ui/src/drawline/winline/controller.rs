@@ -214,8 +214,8 @@ pub(crate) fn reovim_win_line(
             c"".as_ptr().cast_mut().cast()
         };
         let mut position = text;
-        let eol = *field::<u32>(w, LIST_OFFSETS[7]);
-        let mut precedes = *field::<u32>(w, LIST_OFFSETS[8]);
+        let eol = win_ref.read(reovim_state::typed_refs::win::LIST_EOL);
+        let mut precedes = win_ref.read(reovim_state::typed_refs::win::LIST_PRECEDES);
         let mut whitespace = Whitespace {
             trailing: i32::MAX,
             leading: 0,
@@ -231,7 +231,6 @@ pub(crate) fn reovim_win_line(
                 0
             },
             position,
-            in_multispace: false,
             multispace_position: 0,
             word_end: 0,
             spell_attribute: 0,
@@ -709,8 +708,6 @@ pub(crate) fn reovim_win_line(
                             length,
                             cell,
                             first_byte: character.first_byte,
-                            in_multispace: viewport.in_multispace,
-                            multispace_position: viewport.multispace_position,
                             has_syntax: preparation.syntax,
                             syntax_flags,
                             syntax_sequence,
@@ -737,8 +734,6 @@ pub(crate) fn reovim_win_line(
                             nextline_ptr,
                             spell_preparation.next_column,
                             spell_preparation.next_index,
-                            whitespace.leading,
-                            whitespace.trailing,
                             width,
                             terminal_attrs_ptr,
                             check_size,
@@ -749,8 +744,6 @@ pub(crate) fn reovim_win_line(
                         code = check.code;
                         length = check.length;
                         cell = check.cell;
-                        viewport.in_multispace = check.in_multispace;
-                        viewport.multispace_position = check.multispace_position;
                         preparation.syntax = check.has_syntax;
                         syntax_flags = check.syntax_flags;
                         syntax_sequence = check.syntax_sequence;
@@ -763,6 +756,46 @@ pub(crate) fn reovim_win_line(
                         area.area = check.area;
                         saved_second = check.saved_attribute;
                         decoration_saved = check.saved_decoration;
+                        let list = win_ref.read(reovim_state::typed_refs::win::LIST) != 0;
+                        let is_blank = code == 32 || code == 160 || code == 0x202f;
+                        if list && !is_blank {
+                            // Any other character ends a run of spaces.
+                            viewport.multispace_position = 0;
+                        } else if list {
+                            let column = position.offset_from(text);
+                            let blank = check::Blank {
+                                is_nbsp: code != 32,
+                                in_run: code == 32
+                                    && (*position == b' '
+                                        || (previous.cast_const() > text
+                                            && *previous.sub(1) == b' ')),
+                                is_leading: column < whitespace.leading as isize,
+                                is_trailing: column > whitespace.trailing as isize,
+                                has_indent: whitespace.leading != 0,
+                            };
+                            if !blank.in_run {
+                                viewport.multispace_position = 0;
+                            }
+                            let is_single = match code {
+                                32 => length == 1,
+                                160 => length == 2,
+                                _ => length == 3,
+                            };
+                            if is_single
+                                && let Some(shown) = check::list_blank(
+                                    win_ref.as_live(),
+                                    &blank,
+                                    cell,
+                                    &mut viewport.multispace_position,
+                                )
+                            {
+                                cell = shown;
+                                code = crate::grid::controller::schar_get_first_codepoint(cell);
+                                saved_second = (*line).character_attribute;
+                                (*line).attribute_count = 1;
+                                (*line).extra_attribute = attribute(win_ref, WHITESPACE_ATTRIBUTE);
+                            }
+                        }
                     }
                     text_attribute = (*line).character_attribute;
                     if has_decor {
@@ -932,7 +965,7 @@ pub(crate) fn reovim_win_line(
                     || (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .field(reovim_state::typed_refs::win::LIST)
                         != 0
-                        && *field::<u32>(w, LIST_OFFSETS[7]) != 0
+                        && win_ref.read(reovim_state::typed_refs::win::LIST_EOL) != 0
                         && eol_pending)
                     || ((*line).extra_count != 0
                         && ((*line).extra_cell != 0 || *(*line).extra_pointer != 0))

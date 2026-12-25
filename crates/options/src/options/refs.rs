@@ -47,10 +47,6 @@ pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VA
 pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
 /// `&Rows`
 pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
-/// `&p_lcs`
-pub(crate) const LISTCHARS: *mut *mut u8 = crate::options::retired::p_lcs.get().cast();
-/// `&p_fcs`
-pub(crate) const FILLCHARS: *mut *mut u8 = crate::options::retired::p_fcs.get().cast();
 /// `&p_mousescroll_vert`
 pub(crate) const MOUSE_VERTICAL: *mut i64 =
     (crate::options::retired::p_mousescroll_vert.get()).cast();
@@ -67,14 +63,6 @@ pub(crate) const FILLCHARS_CONFLICT: *const u8 =
     crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_FILLCHARS
         .as_ptr()
         .cast();
-/// `lcs_tab`
-pub(crate) const LIST_CHAR_TABLE: *const CharEntry = crate::options::retired::LCS_TAB.0.as_ptr();
-/// `fcs_tab`
-pub(crate) const FILL_CHAR_TABLE: *const CharEntry = crate::options::retired::FCS_TAB.0.as_ptr();
-/// `&lcs_chars`
-pub(crate) const LIST_CHAR_STATE: *mut ListChars = crate::options::retired::lcs_chars.get();
-/// `&fcs_chars`
-pub(crate) const FILL_CHAR_STATE: *mut FillChars = crate::options::retired::fcs_chars.get().cast();
 /// `e_wrong_number_of_characters_for_field_str`
 pub(crate) const CHAR_COUNT_ERROR: *const u8 =
     crate::options::retired::E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR

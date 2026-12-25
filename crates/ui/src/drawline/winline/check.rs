@@ -1,11 +1,12 @@
 //! Per-character syntax/spelling application and linebreak/listchar transforms.
 use super::{
-    LINE_DECO_MASK, LIST_OFFSETS, NO_PLAIN_SPELL, SPELL_COUNT, SYNTAX_ERROR, SYNTAX_OPTIONS,
-    SYNTAX_SLOW, WHITESPACE_ATTRIBUTE, attribute, combine, field, spell_attributes,
+    LINE_DECO_MASK, NO_PLAIN_SPELL, SPELL_COUNT, SYNTAX_ERROR, SYNTAX_OPTIONS, SYNTAX_SLOW,
+    WHITESPACE_ATTRIBUTE, attribute, combine, field, spell_attributes,
 };
 use crate::drawline::{BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{LiveWindow, win};
 
 #[repr(C)]
 pub struct State {
@@ -16,8 +17,6 @@ pub struct State {
     pub length: i32,
     pub cell: u32,
     pub first_byte: i32,
-    pub in_multispace: bool,
-    pub multispace_position: i32,
     pub has_syntax: bool,
     pub syntax_flags: i32,
     pub syntax_sequence: i32,
@@ -40,21 +39,59 @@ fn break_at(byte: i32) -> bool {
     // SAFETY: `breakat_flags()` is a 256-byte table indexed by `byte as u8`.
     unsafe { *crate::options::host::breakat_flags().add(byte as u8 as usize) != 0 }
 }
-fn list_cell(w: reovim_state::typed_refs::WindowRef, index: usize) -> u32 {
-    // SAFETY: `w` is a live `WindowRef` and `index` indexes `LIST_OFFSETS`.
-    unsafe { *field::<u32>(w.as_ptr(), LIST_OFFSETS[index]) }
+
+/// A blank character and where it stands in the line.
+pub(super) struct Blank {
+    /// A no-break space; otherwise a space.
+    pub is_nbsp: bool,
+    /// Whether a space is next to it.
+    pub in_run: bool,
+    pub is_leading: bool,
+    pub is_trailing: bool,
+    /// Whether the line has an indent that 'listchars' shows.
+    pub has_indent: bool,
 }
-fn multispace(w: reovim_state::typed_refs::WindowRef, index: usize, state: &mut State) -> u32 {
-    // SAFETY: `w` is a live `WindowRef` and the multispace listchar array is NUL-terminated.
-    unsafe {
-        let chars = *field::<*const u32>(w.as_ptr(), LIST_OFFSETS[index]);
-        let cell = *chars.add(state.multispace_position as usize);
-        state.multispace_position += 1;
-        if *chars.add(state.multispace_position as usize) == 0 {
-            state.multispace_position = 0;
+
+/// The cell 'listchars' shows for `blank`, which is `cell` without it. `None` when the blank is not
+/// highlighted either. `run_position` is the position in the "multispace" characters.
+#[inline(always)]
+pub(super) fn list_blank(
+    window: LiveWindow<'_>,
+    blank: &Blank,
+    cell: u32,
+    run_position: &mut usize,
+) -> Option<u32> {
+    let is_outer = !blank.is_nbsp && (blank.is_leading || blank.is_trailing);
+    if blank.in_run && (blank.is_leading || !blank.is_trailing) {
+        let run = window.read(if blank.is_leading {
+            win::LIST_LEADMULTISPACE
+        } else {
+            win::LIST_MULTISPACE
+        });
+        if let Some(run) = run {
+            return Some(run.next_glyph(run_position));
         }
-        cell
     }
+    if !is_outer {
+        let shown = window.read(if blank.is_nbsp {
+            win::LIST_NBSP
+        } else {
+            win::LIST_SPACE
+        });
+        return (shown != 0).then_some(shown);
+    }
+    let own = [
+        (blank.is_trailing, win::LIST_TRAIL),
+        (blank.is_leading, win::LIST_LEAD),
+        // Like in nvim, only when the line has an indent that is drawn.
+        (blank.has_indent, win::LIST_SPACE),
+    ];
+    let shown = own
+        .into_iter()
+        .filter(|&(applies, _)| applies)
+        .map(|(_, field)| window.read(field))
+        .find(|&shown| shown != 0);
+    Some(shown.unwrap_or(cell))
 }
 
 /// # Safety
@@ -72,8 +109,6 @@ pub(super) unsafe fn kernel_check(
     next_line: *mut u8,
     next_column: i32,
     next_index: i32,
-    leading: i32,
-    trailing: i32,
     width: i32,
     terminal_attrs: *const i32,
     size_context: *mut c_void,
@@ -303,65 +338,6 @@ pub(super) unsafe fn kernel_check(
                     state.cell = super::super::ascii_cell(b' ');
                 }
             }
-        }
-        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::LIST)
-            != 0
-        {
-            state.in_multispace = state.code == 32
-                && (*state.position == b' '
-                    || (state.previous > state.text && *state.previous.sub(1) == b' '));
-            if !state.in_multispace {
-                state.multispace_position = 0;
-            }
-        }
-        let column = state.position.offset_from(state.text);
-        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-        if *win_ref.field(reovim_state::typed_refs::win::LIST) != 0
-            && ((((state.code == 160 && state.length == 2)
-                || (state.code == 0x202f && state.length == 3))
-                && list_cell(win_ref, 5) != 0)
-                || (state.code == 32
-                    && state.length == 1
-                    && (list_cell(win_ref, 0) != 0
-                        || (state.in_multispace
-                            && !(*field::<*const u32>(w, LIST_OFFSETS[1])).is_null()))
-                    && column >= leading as isize
-                    && column <= trailing as isize))
-        {
-            state.cell =
-                if state.in_multispace && !(*field::<*const u32>(w, LIST_OFFSETS[1])).is_null() {
-                    multispace(win_ref, 1, state)
-                } else {
-                    list_cell(win_ref, if state.code == 32 { 0 } else { 5 })
-                };
-            line.attribute_count = 1;
-            line.extra_attribute = attribute(win_ref, WHITESPACE_ATTRIBUTE);
-            state.saved_attribute = line.character_attribute;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
-        }
-        if state.code == 32
-            && state.length == 1
-            && ((trailing != i32::MAX && column > trailing as isize)
-                || (leading != 0 && column < leading as isize))
-        {
-            if leading != 0
-                && state.in_multispace
-                && column < leading as isize
-                && !(*field::<*const u32>(w, LIST_OFFSETS[2])).is_null()
-            {
-                state.cell = multispace(win_ref, 2, state);
-            } else if column > trailing as isize && list_cell(win_ref, 3) != 0 {
-                state.cell = list_cell(win_ref, 3);
-            } else if column < leading as isize && list_cell(win_ref, 4) != 0 {
-                state.cell = list_cell(win_ref, 4);
-            } else if leading != 0 && list_cell(win_ref, 0) != 0 {
-                state.cell = list_cell(win_ref, 0);
-            }
-            line.attribute_count = 1;
-            line.extra_attribute = attribute(win_ref, WHITESPACE_ATTRIBUTE);
-            state.saved_attribute = line.character_attribute;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         }
     }
 }

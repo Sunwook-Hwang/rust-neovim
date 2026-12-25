@@ -135,7 +135,10 @@ mod c6b {
     e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, etr::entry_vim_iswordp(a));
     e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
     e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, etr::entry_ptr2cells(a));
-    e!(reovim_upcall_l4e_t_char2cells, (a: N) -> N, et::reovim_char2cells(a));
+    #[unsafe(export_name = "reovim_upcall_l4e_t_char2cells")]
+    pub extern "C-unwind" fn reovim_upcall_l4e_t_char2cells(c: N) -> N {
+        et::reovim_char2cells(c)
+    }
     e!(reovim_upcall_l4e_t_rem_backslash, (a: U) -> B, etr::entry_rem_backslash(a));
     e!(reovim_upcall_l4e_t_transchar, (a: N) -> *mut u8, etr::entry_transchar(a));
     e!(reovim_upcall_l4e_t_transchar_byte_buf, (a: CV, b: N) -> *mut u8, et::reovim_transchar_byte_buf(a, b));

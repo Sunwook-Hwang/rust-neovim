@@ -151,8 +151,6 @@ pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]))
 pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
-pub static p_fcs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_lcs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_mousescroll_hor: SyncCell<Align8<8>> = SyncCell::new(Align8([6, 0, 0, 0, 0, 0, 0, 0]));
 pub static p_mousescroll_vert: SyncCell<Align8<8>> =
     SyncCell::new(Align8([3, 0, 0, 0, 0, 0, 0, 0]));

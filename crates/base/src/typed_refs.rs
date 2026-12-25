@@ -1825,9 +1825,11 @@ pub mod w_valid {
 
 pub mod win {
     use super::{FieldOffset, FrameId, WindowTag};
+    use crate::char_options::GlyphRun;
     use crate::options_consts as oc;
     use crate::window_consts as window;
     use core::ffi::c_void;
+    use core::mem::offset_of;
 
     pub const NEXT: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_NEXT);
     pub const PREV: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_PREV);
@@ -1929,6 +1931,31 @@ pub mod win {
     pub const LISTCHARS: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_LISTCHARS);
     pub const LIST_CHAR_STATE: FieldOffset<WindowTag, oc::ListChars> =
         FieldOffset::new(oc::WINDOW_LIST_CHAR_STATE);
+    /// The offset of one of the characters of 'listchars'. Code that draws many characters reads the
+    /// one it needs, not all of `LIST_CHAR_STATE`.
+    const fn list_char<T>(offset: usize) -> FieldOffset<WindowTag, T> {
+        FieldOffset::new(oc::WINDOW_LIST_CHAR_STATE + offset)
+    }
+    pub const LIST_EOL: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, eol));
+    pub const LIST_PRECEDES: FieldOffset<WindowTag, u32> =
+        list_char(offset_of!(oc::ListChars, precedes));
+    pub const LIST_NBSP: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, nbsp));
+    pub const LIST_SPACE: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, space));
+    pub const LIST_TAB1: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, tab1));
+    pub const LIST_TAB2: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, tab2));
+    pub const LIST_TAB3: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, tab3));
+    pub const LIST_LEADTAB1: FieldOffset<WindowTag, u32> =
+        list_char(offset_of!(oc::ListChars, leadtab1));
+    pub const LIST_LEADTAB2: FieldOffset<WindowTag, u32> =
+        list_char(offset_of!(oc::ListChars, leadtab2));
+    pub const LIST_LEADTAB3: FieldOffset<WindowTag, u32> =
+        list_char(offset_of!(oc::ListChars, leadtab3));
+    pub const LIST_LEAD: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, lead));
+    pub const LIST_TRAIL: FieldOffset<WindowTag, u32> = list_char(offset_of!(oc::ListChars, trail));
+    pub const LIST_MULTISPACE: FieldOffset<WindowTag, Option<&'static GlyphRun>> =
+        list_char(offset_of!(oc::ListChars, multispace));
+    pub const LIST_LEADMULTISPACE: FieldOffset<WindowTag, Option<&'static GlyphRun>> =
+        list_char(offset_of!(oc::ListChars, leadmultispace));
     pub const MAX_SIGN_WIDTH: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_MAX_SIGN_WIDTH);
     pub const MIN_SIGN_WIDTH: FieldOffset<WindowTag, i32> =
@@ -2034,11 +2061,7 @@ pub mod win {
     pub const LAST_TOPLINE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_LAST_TOPLINE);
     pub const LAST_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LAST_WIDTH);
-    pub const LEADMULTISPACE: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::WIN_LEADMULTISPACE);
     pub const LOCALDIR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALDIR);
-    pub const MULTISPACE: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::WIN_MULTISPACE);
     pub const NORMALNC_ATTR: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_NORMALNC_ATTR);
     pub const NORMAL_ATTR: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NORMAL_ATTR);
@@ -2758,9 +2781,7 @@ mod tests {
         assert_aligned(win::LAST_TOPFILL);
         assert_aligned(win::LAST_TOPLINE);
         assert_aligned(win::LAST_WIDTH);
-        assert_aligned(win::LEADMULTISPACE);
         assert_aligned(win::LOCALDIR);
-        assert_aligned(win::MULTISPACE);
         assert_aligned(win::NORMALNC_ATTR);
         assert_aligned(win::NORMAL_ATTR);
         assert_aligned(win::OUTER_HEIGHT);
@@ -2848,15 +2869,7 @@ mod tests {
             win::LAST_WIDTH.offset(),
             crate::window_consts::WIN_LAST_WIDTH
         );
-        assert_eq!(
-            win::LEADMULTISPACE.offset(),
-            crate::window_consts::WIN_LEADMULTISPACE
-        );
         assert_eq!(win::LOCALDIR.offset(), crate::window_consts::WIN_LOCALDIR);
-        assert_eq!(
-            win::MULTISPACE.offset(),
-            crate::window_consts::WIN_MULTISPACE
-        );
         assert_eq!(
             win::NORMALNC_ATTR.offset(),
             crate::window_consts::WIN_NORMALNC_ATTR

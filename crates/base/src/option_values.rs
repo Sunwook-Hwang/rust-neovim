@@ -524,6 +524,8 @@ pub static FILEFORMAT: StringOption = StringOption::new();
 pub static FILEFORMATS: StringOption = StringOption::new();
 /// Global `'filetype'` (`p_ft`).
 pub static FILETYPE: StringOption = StringOption::new();
+/// Global `'fillchars'` (`p_fcs`).
+pub static FILLCHARS: StringOption = StringOption::new();
 /// Global `'findfunc'` (`p_ffu`).
 pub static FINDFUNC: StringOption = StringOption::new();
 /// Global `'foldclose'` (`p_fcl`).
@@ -590,6 +592,8 @@ pub static LANGMENU: StringOption = StringOption::new();
 pub static LISPOPTIONS: StringOption = StringOption::new();
 /// Global `'lispwords'` (`p_lispwords`).
 pub static LISPWORDS: StringOption = StringOption::new();
+/// Global `'listchars'` (`p_lcs`).
+pub static LISTCHARS: StringOption = StringOption::new();
 /// Global `'makeef'` (`p_mef`).
 pub static MAKEEF: StringOption = StringOption::new();
 /// Global `'makeencoding'` (`p_menc`).

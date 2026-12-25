@@ -1,9 +1,8 @@
 //! Tab expansion, end-of-line markers and visible control-character representations.
-use super::{
-    LIST_OFFSETS, NONTEXT_ATTRIBUTE, TAB_OFFSETS, UHEX_FLAG, WHITESPACE_ATTRIBUTE, attribute, field,
-};
+use super::{NONTEXT_ATTRIBUTE, UHEX_FLAG, WHITESPACE_ATTRIBUTE, attribute, field};
 use crate::drawline::{ATTENTION_HIGHLIGHT, BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host};
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::win;
 
 #[repr(C)]
 pub struct State {
@@ -13,11 +12,6 @@ pub struct State {
     pub search: i32,
     pub eol_pending: bool,
     pub saved_attribute: i32,
-}
-
-fn tab_cell(w: reovim_state::typed_refs::WindowRef, index: usize) -> u32 {
-    // SAFETY: `w` is a live `WindowRef` and `index` indexes `TAB_OFFSETS`.
-    unsafe { *field::<u32>(w.as_ptr(), TAB_OFFSETS[index]) }
 }
 
 /// # Safety
@@ -45,19 +39,21 @@ pub(super) unsafe fn kernel_special(
         }
         if state.code == 9
             && (*win_ref.field(reovim_state::typed_refs::win::LIST) == 0
-                || tab_cell(win_ref, 0) != 0)
+                || win_ref.read(win::LIST_TAB1) != 0)
         {
             let mut virtual_column = line.virtual_column;
-            let mut first = tab_cell(win_ref, 0);
-            let mut middle = tab_cell(win_ref, 1);
-            let mut last = tab_cell(win_ref, 2);
-            if *win_ref.field(reovim_state::typed_refs::win::LIST) != 0
-                && *field::<u32>(w, LIST_OFFSETS[6]) != 0
+            let (mut first, mut middle, mut last) = (
+                win_ref.read(win::LIST_TAB1),
+                win_ref.read(win::LIST_TAB2),
+                win_ref.read(win::LIST_TAB3),
+            );
+            if win_ref.read(win::LIST) != 0
+                && win_ref.read(win::LIST_LEADTAB1) != 0
                 && state.position.offset_from(text) < leading as isize
             {
-                first = *field::<u32>(w, LIST_OFFSETS[6]);
-                middle = tab_cell(win_ref, 3);
-                last = tab_cell(win_ref, 4);
+                first = win_ref.read(win::LIST_LEADTAB1);
+                middle = win_ref.read(win::LIST_LEADTAB2);
+                last = win_ref.read(win::LIST_LEADTAB3);
             }
             let live_win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
             if reovim_base::option_values::has_showbreak(live_win)
@@ -145,7 +141,7 @@ pub(super) unsafe fn kernel_special(
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::LIST)
                     != 0
-                && tab_cell(win_ref, 0) != 0
+                && win_ref.read(win::LIST_TAB1) != 0
             {
                 tab_length += concealed;
             }
@@ -215,9 +211,9 @@ pub(super) unsafe fn kernel_special(
             state.cell = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::LIST)
                 != 0
-                && *field::<u32>(w, LIST_OFFSETS[7]) > 0
+                && win_ref.read(win::LIST_EOL) > 0
             {
-                *field::<u32>(w, LIST_OFFSETS[7])
+                win_ref.read(win::LIST_EOL)
             } else {
                 super::super::ascii_cell(b' ')
             };

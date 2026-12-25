@@ -15,7 +15,6 @@ const WINDOW_OLD_FIRST: usize = 172;
 const WINDOW_OLD_LAST: usize = 176;
 const VISUAL_ATTR: i32 = 24;
 const SEARCH_ATTR: i32 = 7;
-pub(super) const LIST_OFFSETS: [usize; 9] = [216, 256, 264, 248, 244, 212, 232, 200, 208];
 const LEFTCOL_FLAG: i32 = 1;
 const SCROLL_FLAG: i32 = 2;
 const REPLACE_MODE: i32 = 1;
@@ -34,7 +33,6 @@ pub(super) const SYNTAX_ERROR: usize = 592;
 pub(super) const SYNTAX_SLOW: usize = 593;
 pub(super) const NO_PLAIN_SPELL: u32 = 2;
 pub(super) const WHITESPACE_ATTRIBUTE: i32 = 59;
-pub(super) const TAB_OFFSETS: [usize; 5] = [220, 224, 228, 236, 240];
 pub(super) const UHEX_FLAG: u32 = 4;
 const LIST_CONCEAL: usize = 272;
 const SYNTAX_CONCEAL_FLAG: i32 = 131072;
@@ -384,18 +382,19 @@ pub(super) unsafe fn reovim_winline_whitespace(
         let out = &mut *out;
         let live_win = WindowRef::from_raw_unchecked(w).as_live();
         if live_win.read(win_fields::LIST) != 0 && !foldtext && draw {
-            let o = &LIST_OFFSETS;
-            if *field::<u32>(w, o[0]) != 0
-                || !(*field::<*mut u32>(w, o[1])).is_null()
-                || !(*field::<*mut u32>(w, o[2])).is_null()
-                || *field::<u32>(w, o[3]) != 0
-                || *field::<u32>(w, o[4]) != 0
-                || *field::<u32>(w, o[5]) != 0
+            // One by one: this runs for every line, and mostly the first ones decide.
+            let has_glyph = |field| live_win.read(field) != 0;
+            if has_glyph(win_fields::LIST_SPACE)
+                || live_win.read(win_fields::LIST_MULTISPACE).is_some()
+                || live_win.read(win_fields::LIST_LEADMULTISPACE).is_some()
+                || has_glyph(win_fields::LIST_TRAIL)
+                || has_glyph(win_fields::LIST_LEAD)
+                || has_glyph(win_fields::LIST_NBSP)
             {
                 out.extra = true;
             }
             let base_offset = position.offset_from(text) as i32;
-            if *field::<u32>(w, o[3]) != 0 {
+            if has_glyph(win_fields::LIST_TRAIL) {
                 let len = crate::storage::memline::reovim_ml_get_length(
                     live_win.read(win_fields::BUFFER),
                     n,
@@ -403,9 +402,9 @@ pub(super) unsafe fn reovim_winline_whitespace(
                 let slice = core::slice::from_raw_parts(position, len.max(0) as usize);
                 out.trailing = trailing_whitespace_col(slice, base_offset);
             }
-            if *field::<u32>(w, o[4]) != 0
-                || !(*field::<*mut u32>(w, o[2])).is_null()
-                || *field::<u32>(w, o[6]) != 0
+            if has_glyph(win_fields::LIST_LEAD)
+                || live_win.read(win_fields::LIST_LEADMULTISPACE).is_some()
+                || has_glyph(win_fields::LIST_LEADTAB1)
             {
                 let pos_bytes = core::ffi::CStr::from_ptr(position.cast()).to_bytes();
                 out.leading = leading_whitespace_col(pos_bytes, base_offset);
@@ -624,7 +623,7 @@ pub(super) fn reovim_winline_finish_row(
         }
         super::reovim_win_line_start(live_win, line);
         state.draw_columns = true;
-        state.precedes = *field::<u32>(w, LIST_OFFSETS[8]);
+        state.precedes = live_win.read(win_fields::LIST_PRECEDES);
         if line.filler_todo <= 0 {
             line.need_showbreak = true;
         }
@@ -648,8 +647,8 @@ pub struct Viewport {
     pub text: *mut u8,
     pub text_len: usize,
     pub position: *mut u8,
-    pub in_multispace: bool,
-    pub multispace_position: i32,
+    /// The position in the "multispace" characters of 'listchars', 0 outside a run of spaces.
+    pub multispace_position: usize,
     pub word_end: i32,
     pub spell_attribute: i32,
 }
@@ -713,7 +712,6 @@ pub(super) unsafe fn reovim_winline_viewport(
                         size = crate::cursor::CharSize { width: 1, head: 0 };
                         ci = crate::render::char_info(ci.ptr.add(skipped));
                         if list_on {
-                            out.in_multispace = false;
                             out.multispace_position = 0;
                         }
                         if column >= start {
@@ -738,20 +736,18 @@ pub(super) unsafe fn reovim_winline_viewport(
                     )
                 };
                 if list_on {
-                    out.in_multispace = *previous == b' '
+                    let in_run = *previous == b' '
                         && (*ci.ptr == b' ' || (previous > text && *previous.sub(1) == b' '));
-                    if !out.in_multispace {
+                    if !in_run {
                         out.multispace_position = 0;
-                    } else {
-                        let trailing = ci.ptr >= text.offset(leading as isize);
-                        let chars =
-                            *field::<*mut u32>(w, LIST_OFFSETS[if trailing { 1 } else { 2 }]);
-                        if !chars.is_null() {
-                            out.multispace_position += 1;
-                            if *chars.add(out.multispace_position as usize) == 0 {
-                                out.multispace_position = 0;
-                            }
-                        }
+                    } else if let Some(run) =
+                        live_win.read(if ci.ptr >= text.offset(leading as isize) {
+                            win_fields::LIST_MULTISPACE
+                        } else {
+                            win_fields::LIST_LEADMULTISPACE
+                        })
+                    {
+                        run.next_glyph(&mut out.multispace_position);
                     }
                 }
             }

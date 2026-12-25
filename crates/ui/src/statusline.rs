@@ -89,9 +89,6 @@ pub(crate) const BUFFER_FULLNAME: usize = reovim_base::typed_refs::buf::FULL_NAM
 pub(crate) const INVALID_OPTION: i32 = -1;
 /// `MAX_STCWIDTH`
 pub(crate) const MAXIMUM_STATUS_WIDTH: i32 = 47;
-/// `offsetof(win_T, w_p_lcs_chars.tab1)`
-pub(crate) const LIST_TAB_CHARACTER: usize = 220;
-const WIN_LIST_TAB_CHAR: FieldOffset<WindowTag, u32> = FieldOffset::new(LIST_TAB_CHARACTER);
 /// `SID_ERROR`
 pub(crate) const ERROR_SCRIPT_ID: i32 = -5;
 #[allow(unused)]
@@ -1164,7 +1161,7 @@ export!(reovim_redraw_ruler, () -> (), {
     let fill = if part_of_status { reovim_fillchar_status(&mut group, win) } else { u32::from_ne_bytes([b' ', 0, 0, 0]) };
     let attribute = if part_of_status { crate::screen::retired::reovim_screen_window_highlight(win, group) } else { status_hf::global_attribute(group) };
     let mut virtual_column = win_live.read(win::VIRTUAL_COLUMN);
-    if win_live.read(win::LIST) != 0 && win_live.read(WIN_LIST_TAB_CHAR) == 0 {
+    if win_live.read(win::LIST) != 0 && win_live.read(win::LIST_CHAR_STATE).tab1 == 0 {
         let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
         win_mut.write(win::LIST, 0);
         status_hf::virtual_column(WindowRef::from_raw_unchecked(win), &mut virtual_column);

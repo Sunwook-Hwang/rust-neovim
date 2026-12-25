@@ -178,10 +178,6 @@ pub const WIN_SIDESCROLLOFF: usize = 1152;
 pub const WIN_ALL_SIDESCROLLOFF: usize = 2792;
 /// `offsetof(win_T,w_allbuf_opt)`
 pub const WIN_ALLBUF_OPTIONS: usize = 2448;
-/// `offsetof(win_T,w_p_lcs_chars.multispace)`
-pub const WIN_MULTISPACE: usize = 256;
-/// `offsetof(win_T,w_p_lcs_chars.leadmultispace)`
-pub const WIN_LEADMULTISPACE: usize = 264;
 /// `offsetof(WinInfo,wi_win)`
 pub const INFO_WINDOW: usize = 0;
 /// `kWinStyleMinimal`

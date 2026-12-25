@@ -47,6 +47,7 @@ pub mod garray_retired;
 
 pub mod buffer_store;
 pub mod change_list;
+pub mod char_options;
 pub mod globals_retired;
 pub mod grapheme;
 mod handle_index;

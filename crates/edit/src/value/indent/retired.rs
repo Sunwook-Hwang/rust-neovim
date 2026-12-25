@@ -83,7 +83,6 @@ const FO_Q_COMS: i32 = b'q' as i32;
 
 // `win_T`, `buf_T`, `oparg_T` and `exarg_T` field offsets of the original initializers.
 pub(crate) const W_CURSOR: usize = 136;
-pub(super) const W_LCS_TAB: usize = 220;
 pub(super) const W_P_BRIOPT: usize = 816;
 pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_ML_LINE_PTR: usize = 56;

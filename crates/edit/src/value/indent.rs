@@ -674,7 +674,10 @@ fn get_breakindent_win(
             vartabstop,
             listopt,
             no_tabstop: win.read(reovim_state::typed_refs::win::LIST) != 0
-                && load::<u32>(w, retired::W_LCS_TAB) == 0,
+                && win
+                    .read(reovim_state::typed_refs::win::LIST_CHAR_STATE)
+                    .tab1
+                    == 0,
             display_width,
         };
         let line_bytes = line_cstr.to_bytes_with_nul();

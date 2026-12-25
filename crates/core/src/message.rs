@@ -4860,23 +4860,8 @@ impl ListSpaceContext<'_> {
     }
 }
 
-/// Converts a NUL-terminated `schar_T*` array (from `ListChars::{multispace,leadmultispace}`)
-/// into a borrowed slice up to its terminating `0`.
-unsafe fn schar_cslice<'a>(ptr: *const u32) -> Option<&'a [u32]> {
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: Caller passes a valid NUL-terminated `schar_T` array from `ListChars`.
-    unsafe {
-        let mut len = 0usize;
-        while *ptr.add(len) != 0 {
-            len += 1;
-        }
-        (len > 0).then(|| core::slice::from_raw_parts(ptr, len))
-    }
-}
-
 pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
+    use reovim_base::char_options::GlyphRun;
     use reovim_base::typed_refs::{buf, win};
     let Some(curwin) = crate::value::window::host::curwin_live() else {
         return;
@@ -4887,8 +4872,8 @@ pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
     let chars = curwin.read(win::LIST_CHAR_STATE);
     // SAFETY: Main-thread message subsystem state and `ListChars` pointers uphold Neovim invariants.
     unsafe {
-        let leadmultispace = schar_cslice(chars.leadmultispace);
-        let multispace = schar_cslice(chars.multispace);
+        let leadmultispace = chars.leadmultispace.map(GlyphRun::glyphs);
+        let multispace = chars.multispace.map(GlyphRun::glyphs);
         let bounds = if list {
             ListWhitespaceBounds::compute(
                 bytes,

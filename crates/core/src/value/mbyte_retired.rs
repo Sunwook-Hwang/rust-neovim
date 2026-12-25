@@ -40,6 +40,29 @@ pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
 }
 
+/// The glyph of the first grapheme cluster of `text`, the number of bytes of the cluster and its
+/// first character. The glyph is 0 for a byte that is not valid UTF-8.
+pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
+    let (glyph, length, first) = reovim_base::render::decode_cluster_slice(
+        text.to_bytes(),
+        reovim_base::grapheme::utf_iscomposing_first,
+        |first, second, state| {
+            reovim_base::grapheme::composes_with(
+                first,
+                second,
+                state,
+                arabic_shape(),
+                |first, second, state| {
+                    reovim_base::utf8proc::grapheme_break_stateful(first, second, Some(state))
+                },
+            )
+        },
+        // SAFETY: `glyph` is readable for its length.
+        |glyph| unsafe { schar_from_buf(glyph.as_ptr(), glyph.len()) },
+    );
+    (glyph, length as usize, first)
+}
+
 const UTF8PROC_CASEFOLD: i32 = 1024;
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;

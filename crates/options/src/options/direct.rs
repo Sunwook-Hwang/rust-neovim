@@ -182,7 +182,7 @@ pub(super) mod host_fns {
             )
         }
     });
-    host_forward!(char_cells(c: i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells);
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells as char_cells;
     host_forward!(call digits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32 => {
         let slice = core::ffi::CStr::from_ptr((*pp).cast()).to_bytes();
         let (val, consumed) = reovim_base::text::getdigits_i32_bytes(slice, strict, def);
