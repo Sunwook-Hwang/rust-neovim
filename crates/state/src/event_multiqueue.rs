@@ -150,57 +150,71 @@ pub const NIL: Event = Event {
 /// Sealed handle to a live, externally synchronized `Queue` whose intrusive
 /// circular list and parent/child links are well-formed.
 ///
-/// Holds `NonNull<Queue>` rather than `&mut Queue` because `Queue::headtail`
-/// is an intrusive self-referential sentinel and re-entrant `on_put` / event
-/// callbacks may access the same queue while an operation is on the stack.
+/// Holds `&'a Queue` whose fields are all `Cell`-wrapped (`UnsafeCell`),
+/// permitting interior mutation and re-entrant `on_put` / event callbacks
+/// without violating aliasing rules.
 mod sealed {
-    use core::ptr::NonNull;
+    use core::ptr;
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(super) struct LiveQueue(NonNull<super::Queue>);
+    #[derive(Clone, Copy)]
+    pub(super) struct LiveQueue<'a>(&'a super::Queue);
 
-    impl LiveQueue {
+    impl<'a> LiveQueue<'a> {
         /// # Safety
         /// `q` must point to a live, externally synchronized `Queue` with
-        /// well-formed intrusive list and parent/child links.
+        /// well-formed intrusive list and parent/child links for lifetime `'a`.
         #[inline]
         pub(super) unsafe fn from_raw(q: *mut super::Queue) -> Self {
-            Self(NonNull::new(q).expect("multiqueue pointer must not be null"))
+            assert!(!q.is_null(), "multiqueue pointer must not be null");
+            // SAFETY: Caller guarantees `q` is non-null, aligned, and points to a
+            // live `Queue` for `'a`; all fields are `Cell`-wrapped.
+            Self(unsafe { &*q })
+        }
+
+        #[inline]
+        pub(super) fn get(self) -> &'a super::Queue {
+            self.0
         }
 
         #[inline]
         pub(super) fn as_ptr(self) -> *mut super::Queue {
-            self.0.as_ptr()
+            ptr::from_ref(self.0).cast_mut()
         }
     }
+
+    impl PartialEq for LiveQueue<'_> {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool {
+            ptr::eq(self.0, other.0)
+        }
+    }
+
+    impl Eq for LiveQueue<'_> {}
 }
 use sealed::LiveQueue;
 
-impl LiveQueue {
+impl LiveQueue<'_> {
     #[inline]
     fn is_empty(self) -> bool {
-        // SAFETY: `self` points to a live `Queue` with an initialized `headtail` sentinel.
-        unsafe {
-            let head = ptr::addr_of!((*self.as_ptr()).headtail);
-            (*head).next.get().cast_const() == head
-        }
+        ptr::eq(self.get().headtail.next.get(), &self.get().headtail)
     }
 
     #[inline]
     fn len(self) -> usize {
-        // SAFETY: `self` points to a live `Queue`.
-        unsafe { (*self.as_ptr()).size.get() }
+        self.get().size.get()
     }
 
     #[inline]
-    fn replace_parent(self, parent: Option<LiveQueue>) {
+    fn is_root(self) -> bool {
+        self.get().parent.get().is_null()
+    }
+
+    #[inline]
+    fn replace_parent(self, parent: Option<LiveQueue<'_>>) {
         assert!(self.is_empty());
-        // SAFETY: `self` is a live empty `Queue`; `parent` is null or a live `Queue`.
-        unsafe {
-            (*self.as_ptr())
-                .parent
-                .set(parent.map_or(ptr::null_mut(), LiveQueue::as_ptr));
-        }
+        self.get()
+            .parent
+            .set(parent.map_or(ptr::null_mut(), LiveQueue::as_ptr));
     }
 }
 
@@ -256,44 +270,43 @@ pub fn reovim_multiqueue_new(
     alloc_queue(ptr::null_mut(), on_put, data)
 }
 
-fn child(parent: LiveQueue) -> *mut Queue {
-    let parent_ptr = parent.as_ptr();
-    // SAFETY: `parent` is a live root `Queue`.
-    unsafe {
-        assert!((*parent_ptr).parent.get().is_null());
-        (*parent_ptr)
-            .size
-            .set((*parent_ptr).size.get().wrapping_add(1));
-    }
-    alloc_queue(parent_ptr, None, ptr::null_mut())
+fn child(parent: LiveQueue<'_>) -> *mut Queue {
+    let q = parent.get();
+    assert!(q.parent.get().is_null());
+    q.size.set(q.size.get().wrapping_add(1));
+    alloc_queue(parent.as_ptr(), None, ptr::null_mut())
 }
 
 /// # Safety
-/// Caller holds exclusive teardown ownership of `q` (no child queue or other
-/// alias may access `q` afterwards).
-unsafe fn free(q: LiveQueue) {
-    let q = q.as_ptr();
-    // SAFETY: `q` is a live `Queue` exclusively owned for teardown.
+/// `q` must point to a live, externally synchronized `Queue` with exclusive
+/// teardown ownership (no child queue or other alias may access `q` afterwards).
+pub unsafe fn reovim_multiqueue_free(q: *mut Queue) {
+    assert!(!q.is_null(), "multiqueue pointer must not be null");
+    // SAFETY: `q` is a live `Queue` exclusively owned for teardown; the `LiveQueue`
+    // borrow ends before `Box::from_raw(q)` reclaims the allocation.
     unsafe {
-        let head = ptr::addr_of_mut!((*q).headtail);
-        let mut node = (*head).next.get();
-        while node != head {
-            let next = (*node).next.get();
-            let item = node_data(node);
-            if !(*q).parent.get().is_null() {
-                let parent = (*item).data.get().item.parent_item;
-                unlink(ptr::addr_of_mut!((*parent).node));
-                free_item(Box::from_raw(parent));
+        {
+            let lq = LiveQueue::from_raw(q);
+            let head = ptr::from_ref(&lq.get().headtail).cast_mut();
+            let mut node = lq.get().headtail.next.get();
+            while node != head {
+                let next = (*node).next.get();
+                let item = node_data(node);
+                if !lq.is_root() {
+                    let parent = (*item).data.get().item.parent_item;
+                    unlink(ptr::addr_of_mut!((*parent).node));
+                    free_item(Box::from_raw(parent));
+                }
+                unlink(node);
+                free_item(Box::from_raw(item));
+                node = next;
             }
-            unlink(node);
-            free_item(Box::from_raw(item));
-            node = next;
         }
         drop(Box::from_raw(q));
     }
 }
 
-fn get(q: LiveQueue) -> Event {
+fn get(q: LiveQueue<'_>) -> Event {
     if q.is_empty() {
         return NIL;
     }
@@ -335,7 +348,7 @@ fn get(q: LiveQueue) -> Event {
 /// # Safety
 /// Any registered parent `on_put` callback and its `data` pointer must satisfy
 /// their Native lifetime contract.
-unsafe fn put(q: LiveQueue, event: Event) {
+unsafe fn put(q: LiveQueue<'_>, event: Event) {
     let q = q.as_ptr();
     // SAFETY: `q` is a live `Queue` and any parent `on_put` callback is valid.
     unsafe {
@@ -378,7 +391,7 @@ unsafe fn put(q: LiveQueue, event: Event) {
 /// # Safety
 /// Any registered destination parent `on_put` callback and its `data` pointer
 /// must satisfy their Native lifetime contract.
-unsafe fn move_events(destination: LiveQueue, source: LiveQueue) {
+unsafe fn move_events(destination: LiveQueue<'_>, source: LiveQueue<'_>) {
     if source.is_empty() {
         return;
     }
@@ -419,7 +432,7 @@ unsafe fn move_events(destination: LiveQueue, source: LiveQueue) {
 
 // Keep the established root splice path separate from callback-capable moves.
 #[inline(never)]
-unsafe fn move_linked_events(destination: LiveQueue, source: LiveQueue) {
+unsafe fn move_linked_events(destination: LiveQueue<'_>, source: LiveQueue<'_>) {
     let dst = destination.as_ptr();
     let src = source.as_ptr();
     // SAFETY: `destination` and `source` are live `Queue`s; any parent `on_put` is valid.
@@ -485,7 +498,7 @@ unsafe fn move_linked_events(destination: LiveQueue, source: LiveQueue) {
 
 /// # Safety
 /// Every queued event handler and its `argv` must satisfy its Native lifetime contract.
-unsafe fn process(q: LiveQueue) {
+unsafe fn process(q: LiveQueue<'_>) {
     while !q.is_empty() {
         let mut event = get(q);
         if let Some(callback) = event.handler {
@@ -495,7 +508,7 @@ unsafe fn process(q: LiveQueue) {
     }
 }
 
-fn purge(q: LiveQueue) {
+fn purge(q: LiveQueue<'_>) {
     while !q.is_empty() {
         let _ = get(q);
     }
@@ -546,7 +559,6 @@ macro_rules! export {
     };
 }
 export!(reovim_multiqueue_new_child, (parent: *mut Queue) -> *mut Queue, |q| child(q));
-export!(reovim_multiqueue_free, (q: *mut Queue) -> (), |q| free(q));
 export!(reovim_multiqueue_get, (q: *mut Queue) -> Event, |q| get(q));
 export!(reovim_multiqueue_put_event, (q: *mut Queue, event: Event) -> (), |q| put(q, event));
 export!(
