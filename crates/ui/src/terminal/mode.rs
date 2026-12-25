@@ -18,7 +18,7 @@ use crate::{
     value::window::{control::win_valid, frame::direct::may_trigger_win_scrolled_resized},
 };
 use core::ffi::CStr;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveWindow, buf};
 
 // The native state loop sees the VimState prefix. Terminal mode owns the enclosing state.
 #[repr(C)]
@@ -79,9 +79,11 @@ pub(super) struct Layout {
     pub(super) run_cmd: unsafe extern "C" fn(),
 }
 
-unsafe fn redraw_options(s: &Mode, win: Terminal) {
+fn redraw_options(s: &Mode, win: LiveWindow<'_>) {
+    let h = retired::mode_host();
+    let win = win.as_ptr();
+    // SAFETY: `win` is a live `win_T` handle on the main thread and `h.onebuf`/`h.cul`/`h.cuc`/`h.win_flags` are valid offsets.
     unsafe {
-        let h = retired::mode_host();
         let opts = win.byte_add(h.onebuf);
         let cur_cul = read::<i32>(opts, h.cul) != 0;
         if s.cuc != read::<i32>(opts, h.cuc) {
@@ -91,15 +93,20 @@ unsafe fn redraw_options(s: &Mode, win: Terminal) {
         }
     }
 }
-unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
+fn set_terminal_winopts(s: &mut Mode) {
+    let Some(live_win) = crate::value::window::host::curwin_live() else {
+        return;
+    };
+    let h = retired::mode_host();
+    let win = live_win.as_ptr();
+    debug_assert_eq!(s.win_handle, 0);
+    s.culopt = ptr::null_mut();
+    // SAFETY: `live_win` is a live `win_T` from `curwin_live()`, `h.*` are valid field offsets,
+    // and `opts.culopt` is a valid NUL-terminated option string.
     unsafe {
-        let h = retired::mode_host();
-        let win = crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         let opts = win.byte_add(h.onebuf);
-        debug_assert_eq!(s.win_handle, 0);
         s.win_handle = read(win, h.win_handle);
         s.cul = read::<i32>(opts, h.cul) != 0;
-        s.culopt = ptr::null_mut();
         s.flags = read(win, h.win_flags);
         s.cuc = read(opts, h.cuc);
         s.so = read(opts, h.so);
@@ -117,22 +124,21 @@ unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
         write(opts, h.cuc, 0i32);
         write(opts, h.so, 0i64);
         write(opts, h.siso, 0i64);
-        redraw_options(s, win);
     }
+    redraw_options(s, live_win);
 }
 unsafe extern "C" fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
     unsafe {
         let h = retired::mode_host();
-        let win = reovim_base::window_store::by_handle(s.win_handle)
-            .map_or(ptr::null_mut(), |win| win.as_ptr());
         let mut opts: Terminal = ptr::null_mut();
-        if !win.is_null() {
+        if let Some(win_ref) = reovim_base::window_store::by_handle(s.win_handle) {
+            let win = win_ref.as_ptr();
             let b: Terminal = read(win, h.win_buf);
             let handle = reovim_terminal_buf(s.term);
             if read::<i32>(b, h.buf_handle) == handle {
                 opts = win.byte_add(h.onebuf);
                 if win_valid(win) {
-                    redraw_options(s, win)
+                    redraw_options(s, win_ref.as_live())
                 }
                 write(win, h.win_flags, s.flags);
             } else {
@@ -240,7 +246,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
             reovim_base::editor_globals::mapped_ctrl_c() | 0x80,
         );
         reovim_base::editor_globals::set_redrawing_disabled(0);
-        reovim_terminal_set_terminal_winopts(&mut s);
+        set_terminal_winopts(&mut s);
         write(term, h.want_cursor, true);
         refresh::reovim_terminal_adjust_topline_cursor(term, buf, 0);
         showmode();
@@ -302,7 +308,7 @@ unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
                 .map_or(0, |w| w.read(reovim_base::typed_refs::win::HANDLE))
         {
             reovim_terminal_unset_terminal_winopts(s);
-            reovim_terminal_set_terminal_winopts(s);
+            set_terminal_winopts(s);
         }
         if s.term != current() {
             reovim_terminal_focus(s.term, false);

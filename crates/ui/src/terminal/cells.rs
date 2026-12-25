@@ -148,13 +148,14 @@ pub(super) struct Cells {
     pub(super) highlight: [i32; 13],
 }
 
-unsafe fn option(buf: Terminal) -> usize {
+fn option(buf: &mut LiveBufferMut<'_>) -> usize {
     let h = retired::cells();
-    // SAFETY: `buf` is a live buffer pointer and `h.opt` is the offset of its scrollback option.
+    let raw = buf.as_ptr();
+    // SAFETY: `buf` is a live mutable `buf_T` handle and `h.opt` is the offset of its scrollback option.
     unsafe {
-        let value: i64 = read(buf, h.opt);
+        let value: i64 = read(raw, h.opt);
         if value < 1 {
-            write(buf, h.opt, h.max_scrollback);
+            write(raw, h.opt, h.max_scrollback);
             h.max_scrollback as usize
         } else {
             value as usize
@@ -183,11 +184,11 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
         }
         if buf.is_null() {
             buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
-            if buf.is_null() {
-                return false;
-            }
         }
-        sb.ensure_allocated(option(buf));
+        let Some(mut live_buf) = LiveBufferMut::from_raw(buf) else {
+            return false;
+        };
+        sb.ensure_allocated(option(&mut live_buf));
         true
     }
 }
@@ -605,12 +606,12 @@ pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
         }
     });
 }
-unsafe fn adjust_marks(buf: Terminal, count: i32) {
+fn adjust_marks(buf: &mut LiveBufferMut<'_>, count: i32) {
     let h = retired::cells();
-    // SAFETY: `buf` is a live buffer pointer and `mark_adjust_buf` is called on the main thread.
+    // SAFETY: `buf` is a live mutable `buf_T` handle and `mark_adjust_buf` is called on the main thread.
     unsafe {
         mark_adjust_buf(
-            buf,
+            buf.as_ptr(),
             1,
             count,
             i32::MAX,
@@ -636,7 +637,8 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
     let h = retired::cells();
     // SAFETY: `term` and `buf` are live pointers; `Scrollback` is accessed exclusively on the main thread.
     unsafe {
-        let limit = option(buf);
+        let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
+        let limit = option(&mut live_buf);
         if read::<i32>(term, h.pending) > 0 {
             std::process::abort();
         }
@@ -646,7 +648,7 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
             for _ in 0..diff {
                 ml_delete_buf(buf, 1, false);
             }
-            adjust_marks(buf, diff as i32);
+            adjust_marks(&mut live_buf, diff as i32);
             deleted_lines_buf(buf, 1, diff as i32);
         }
     }
@@ -664,10 +666,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Termina
         };
         let lines = || read::<i32>(buf, h.lines);
         pause(true);
+        let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
         let mut deleted = (read::<usize>(term, h.deleted).wrapping_sub(read(term, h.old_deleted))
             as i32)
             .min(lines());
-        adjust_marks(buf, deleted);
+        adjust_marks(&mut live_buf, deleted);
         write(term, h.old_deleted, read::<usize>(term, h.deleted));
         let mut old: i32 = read(term, h.old_height);
         while deleted > 0 && lines() > old {

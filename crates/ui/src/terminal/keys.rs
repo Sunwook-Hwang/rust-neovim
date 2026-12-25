@@ -81,55 +81,53 @@ fn convert_modifiers(key: &mut i32, mask: i32, modifiers: &mut i32) {
         *modifiers |= 2;
     }
 }
-unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> u32 {
-    unsafe {
-        let mut mask = reovim_base::editor_globals::mod_mask();
-        *key = unsimplify_key(*key, &mut mask);
-        convert_modifiers(&mut *key, mask, &mut *modifiers);
-        if *key >= 0 {
-            return match *key {
-                9 => KEY_TAB,
-                13 => KEY_ENTER,
-                27 => KEY_ESCAPE,
-                _ => KEY_NONE,
-            };
-        }
-        match termcap(*key) {
-            (b'k', b'b') => KEY_BACKSPACE,
-            (253, b'6') => KEY_TAB,
-            (b'k', b'u') => KEY_UP,
-            (b'k', b'd') => KEY_DOWN,
-            (b'k', b'l') => KEY_LEFT,
-            (b'k', b'r') => KEY_RIGHT,
-            (b'k', b'I') => KEY_INS,
-            (b'k', b'D') => KEY_DEL,
-            (b'k', b'h') => KEY_HOME,
-            (b'@', b'7') => KEY_END,
-            (b'k', b'P') => KEY_PAGEUP,
-            (b'k', b'N') => KEY_PAGEDOWN,
-            (b'K', b'C') | (253, b'O') => KEY_KP_0,
-            (b'K', b'D') | (b'K', b'4') => KEY_KP_1,
-            (b'K', b'E') | (b'K', b'd') => KEY_KP_2,
-            (b'K', b'F') | (b'K', b'5') => KEY_KP_3,
-            (b'K', b'G') | (b'K', b'l') => KEY_KP_4,
-            (b'K', b'H') | (b'K', b'2') => KEY_KP_5,
-            (b'K', b'I') | (b'K', b'r') => KEY_KP_6,
-            (b'K', b'J') | (b'K', b'1') => KEY_KP_7,
-            (b'K', b'K') | (b'K', b'u') => KEY_KP_8,
-            (b'K', b'L') | (b'K', b'3') => KEY_KP_9,
-            (253, b'P') | (b'K', b'B') => KEY_KP_PERIOD,
-            (b'K', b'A') => KEY_KP_ENTER,
-            (b'K', b'6') => KEY_KP_PLUS,
-            (b'K', b'7') => KEY_KP_MINUS,
-            (b'K', b'9') => KEY_KP_MULT,
-            (b'K', b'8') => KEY_KP_DIVIDE,
-            (b'k', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 1 + u32::from(n - b'1'),
-            (b'F', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 11 + u32::from(n - b'1'),
-            (b'F', n @ b'A'..=b'Z') => KEY_FUNCTION_0 + 20 + u32::from(n - b'A'),
-            (b'F', n @ b'a'..=b'r') => KEY_FUNCTION_0 + 46 + u32::from(n - b'a'),
-            (b'k', b';') => KEY_FUNCTION_0 + 10,
+fn convert_key(key: &mut i32, modifiers: &mut i32) -> u32 {
+    let mut mask = reovim_base::editor_globals::mod_mask();
+    *key = unsimplify_key(*key, &mut mask);
+    convert_modifiers(key, mask, modifiers);
+    if *key >= 0 {
+        return match *key {
+            9 => KEY_TAB,
+            13 => KEY_ENTER,
+            27 => KEY_ESCAPE,
             _ => KEY_NONE,
-        }
+        };
+    }
+    match termcap(*key) {
+        (b'k', b'b') => KEY_BACKSPACE,
+        (253, b'6') => KEY_TAB,
+        (b'k', b'u') => KEY_UP,
+        (b'k', b'd') => KEY_DOWN,
+        (b'k', b'l') => KEY_LEFT,
+        (b'k', b'r') => KEY_RIGHT,
+        (b'k', b'I') => KEY_INS,
+        (b'k', b'D') => KEY_DEL,
+        (b'k', b'h') => KEY_HOME,
+        (b'@', b'7') => KEY_END,
+        (b'k', b'P') => KEY_PAGEUP,
+        (b'k', b'N') => KEY_PAGEDOWN,
+        (b'K', b'C') | (253, b'O') => KEY_KP_0,
+        (b'K', b'D') | (b'K', b'4') => KEY_KP_1,
+        (b'K', b'E') | (b'K', b'd') => KEY_KP_2,
+        (b'K', b'F') | (b'K', b'5') => KEY_KP_3,
+        (b'K', b'G') | (b'K', b'l') => KEY_KP_4,
+        (b'K', b'H') | (b'K', b'2') => KEY_KP_5,
+        (b'K', b'I') | (b'K', b'r') => KEY_KP_6,
+        (b'K', b'J') | (b'K', b'1') => KEY_KP_7,
+        (b'K', b'K') | (b'K', b'u') => KEY_KP_8,
+        (b'K', b'L') | (b'K', b'3') => KEY_KP_9,
+        (253, b'P') | (b'K', b'B') => KEY_KP_PERIOD,
+        (b'K', b'A') => KEY_KP_ENTER,
+        (b'K', b'6') => KEY_KP_PLUS,
+        (b'K', b'7') => KEY_KP_MINUS,
+        (b'K', b'9') => KEY_KP_MULT,
+        (b'K', b'8') => KEY_KP_DIVIDE,
+        (b'k', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 1 + u32::from(n - b'1'),
+        (b'F', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 11 + u32::from(n - b'1'),
+        (b'F', n @ b'A'..=b'Z') => KEY_FUNCTION_0 + 20 + u32::from(n - b'A'),
+        (b'F', n @ b'a'..=b'r') => KEY_FUNCTION_0 + 46 + u32::from(n - b'a'),
+        (b'k', b';') => KEY_FUNCTION_0 + 10,
+        _ => KEY_NONE,
     }
 }
 #[repr(C)]
@@ -149,12 +147,13 @@ pub(super) struct Mouse {
 }
 
 pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: i32) {
+    if c == K_ZERO {
+        c = 0;
+    }
+    let mut modifiers = 0;
+    let key = convert_key(&mut c, &mut modifiers);
+    // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
-        if c == K_ZERO {
-            c = 0;
-        }
-        let mut modifiers = 0;
-        let key = reovim_terminal_convert_key(&raw mut c, &raw mut modifiers);
         emulator::with(term, |vt, host| {
             vt.with_dispatch(host, |st, d| {
                 if key != KEY_NONE {
