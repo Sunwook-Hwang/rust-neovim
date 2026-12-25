@@ -348,13 +348,6 @@ impl File {
     }
 }
 
-/// # Safety
-/// The descriptor's data must be readable for its declared size.
-pub unsafe extern "C" fn reovim_fastforward_buf_to_lnum(file: File, line: i32) -> File {
-    // SAFETY: Caller guarantees `file` is valid for its declared size.
-    unsafe { file.fastforward_buf_to_lnum(line) }
-}
-
 #[derive(Default, Clone, Copy)]
 struct Cell {
     score: i32,
@@ -733,50 +726,6 @@ pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -
     }
     linematch_slices(&slices[..files.len()], lengths, white)
 }
-
-/// # Safety
-/// Up to eight descriptors and their nonnegative line counts must be valid.
-/// The returned decisions belong to the caller, which releases them with xfree.
-pub unsafe extern "C" fn reovim_linematch_nbuffers(
-    files: *const *const File,
-    lengths: *const i32,
-    n: usize,
-    out: *mut *mut i32,
-    white: bool,
-) -> usize {
-    if out.is_null() {
-        return 0;
-    }
-    if n == 0 || n > 8 || files.is_null() || lengths.is_null() {
-        // SAFETY: `out` was checked non-null above and points to caller-owned out-parameter storage.
-        unsafe {
-            *out = core::ptr::null_mut();
-        }
-        return 0;
-    }
-    let mut slices: [Option<&[u8]>; 8] = [None; 8];
-    for (i, dst) in slices[..n].iter_mut().enumerate() {
-        // SAFETY: Caller guarantees `files` has `n <= 8` valid pointers to `File` descriptors.
-        *dst = unsafe { (**files.add(i)).optional_bytes() };
-    }
-    // SAFETY: `lengths` is non-null, `1 <= n <= 8`, and the C caller guarantees `n` valid `i32`s.
-    let lengths = unsafe { slice::from_raw_parts(lengths, n) };
-    let decisions = linematch_slices(&slices[..n], lengths, white);
-    // SAFETY: `out` is non-null; `xmalloc` allocates `decisions.len() * size_of::<i32>()` bytes.
-    unsafe {
-        *out = crate::allocation::xmalloc(core::mem::size_of_val(decisions.as_slice())).cast();
-        core::ptr::copy_nonoverlapping(decisions.as_ptr(), *out, decisions.len());
-    }
-    decisions.len()
-}
-
-/// # Safety
-/// Retains Neovim's `fastforward_buf_to_lnum` C entry point contract.
-pub use self::reovim_fastforward_buf_to_lnum as entry_fastforward_buf_to_lnum;
-
-/// # Safety
-/// Retains Neovim's `linematch_nbuffers` C entry point contract.
-pub use self::reovim_linematch_nbuffers as entry_linematch_nbuffers;
 
 #[cfg(test)]
 mod tests {
