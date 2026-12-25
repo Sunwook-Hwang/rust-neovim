@@ -6,7 +6,7 @@ use super::{
     process::{OutputMode, run_system},
 };
 use crate::{
-    allocation::{xfree, xmalloc},
+    allocation::xfree,
     decoration::NativeVec,
     message,
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
@@ -107,62 +107,64 @@ fn sanitize_cmd_output_nul(buf: &mut [u8], len: usize) {
     buf[len] = 0;
 }
 
-pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
-    // SAFETY: Global editor state and optional C strings `cmd`/`extra` satisfy Neovim's shell call contract.
-    unsafe {
-        let previous = *crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast::<i32>();
-        let mut input = NativeVec::<u8> {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        let plan = plan_shell_io(flags);
-        reovim_signal_reject_deadly();
-        if plan.enter_extern_mode {
-            *crate::startup::globals_retired::State.get().cast::<i32>() = MODE_EXTERNCMD;
-            if plan.read_input {
-                reovim_read_input(&mut input);
-            }
+fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
+    let previous = reovim_base::live_state::mode_state();
+    let mut input = NativeVec::<u8> {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    let plan = plan_shell_io(flags);
+    reovim_signal_reject_deadly();
+    if plan.enter_extern_mode {
+        reovim_base::live_state::replace_mode_state(MODE_EXTERNCMD);
+        if plan.read_input {
+            reovim_read_input(&mut input);
         }
-        let output_mode = if plan.capture_output {
-            OutputMode::Collect
-        } else if plan.forward_output {
-            OutputMode::Forward
-        } else {
-            OutputMode::Ignore
-        };
+    }
+    let output_mode = if plan.capture_output {
+        OutputMode::Collect
+    } else if plan.forward_output {
+        OutputMode::Forward
+    } else {
+        OutputMode::Ignore
+    };
+    let emsg_silent = reovim_base::editor_globals::emsg_silent();
+    // SAFETY: `cmd` and `extra` are `Option<&CStr>` (null or valid NUL-terminated strings),
+    // and `input.items[..input.size]` was initialized locally by `reovim_read_input` and is
+    // neither mutated nor freed until after `run_system` returns.
+    let (code, mut output) = unsafe {
         let input_slice = if input.items.is_null() || input.size == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(input.items, input.size)
         };
-        let emsg_silent = reovim_base::editor_globals::emsg_silent();
-        let (code, mut output) = run_system(
-            reovim_shell_build_argv(cmd, extra),
+        run_system(
+            reovim_shell_build_argv(
+                cmd.map_or(ptr::null(), |s| s.as_ptr().cast()),
+                extra.map_or(ptr::null(), |s| s.as_ptr().cast()),
+            ),
             input_slice,
             output_mode,
             emsg_silent != 0,
-        );
-        free(input.items);
-        if !output.is_empty() {
-            reovim_write_output(&mut output, true);
-        }
-        let silent_after = reovim_base::editor_globals::emsg_silent();
-        if should_report_shell_error(silent_after, code, flags) {
-            message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ShellRet);
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
-                message::reovim_msg_putchar(10);
-            }
-            crate::message::msg_puts_bytes(b"shell returned ");
-            message::reovim_msg_outnum(code);
-        }
-        *crate::startup::globals_retired::State.get().cast::<i32>() = previous;
-        reovim_signal_accept_deadly();
-        code
+        )
+    };
+    free(input.items);
+    if !output.is_empty() {
+        reovim_write_output(&mut output, true);
     }
+    let silent_after = reovim_base::editor_globals::emsg_silent();
+    if should_report_shell_error(silent_after, code, flags) {
+        message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ShellRet);
+        if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
+            message::reovim_msg_putchar(10);
+        }
+        crate::message::msg_puts_bytes(b"shell returned ");
+        message::reovim_msg_outnum(code);
+    }
+    reovim_base::live_state::replace_mode_state(previous);
+    reovim_signal_accept_deadly();
+    code
 }
 
 pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
@@ -192,7 +194,11 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
             -1
         } else {
             crate::upcalls_features::reovim_upcall_feat_tag_freematch();
-            reovim_os_call_shell(cmd, flags, extra)
+            os_call_shell(
+                (!cmd.is_null()).then(|| CStr::from_ptr(cmd.cast())),
+                flags,
+                (!extra.is_null()).then(|| CStr::from_ptr(extra.cast())),
+            )
         };
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SHELL_ERROR, i64::from(code));
         if reovim_base::editor_globals::do_profiling() == PROF_YES {
@@ -203,35 +209,30 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
 }
 fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
     let result = with_path_from_bytes(path.to_bytes(), read_temp_from_path);
-    // SAFETY: `path` is a valid NUL-terminated path and static error format strings are valid.
-    unsafe {
-        let mut data = match result {
-            Some(Ok(data)) => data,
-            Some(Err(ReadTempError::Read)) => {
-                message::semsg_fmt(
-                    reovim_base::errors::E_CANT_READ_FILE_STR,
-                    &[message::FormatArg::Str(path)],
-                );
-                return ptr::null_mut();
-            }
-            Some(Err(ReadTempError::Open)) | None => {
-                message::semsg_fmt(
-                    reovim_base::errors::E_CANNOT_READ_FROM_STR_2,
-                    &[message::FormatArg::Str(path)],
-                );
-                return ptr::null_mut();
-            }
-        };
-        let len = data.len();
-        data.push(0);
-        match ret_len {
-            None => sanitize_cmd_output_nul(&mut data, len),
-            Some(out_len) => *out_len = len,
+    let mut data = match result {
+        Some(Ok(data)) => data,
+        Some(Err(ReadTempError::Read)) => {
+            message::semsg_fmt(
+                reovim_base::errors::E_CANT_READ_FILE_STR,
+                &[message::FormatArg::Str(path)],
+            );
+            return ptr::null_mut();
         }
-        let out = xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(data.as_ptr(), out, len + 1);
-        out
+        Some(Err(ReadTempError::Open)) | None => {
+            message::semsg_fmt(
+                reovim_base::errors::E_CANNOT_READ_FROM_STR_2,
+                &[message::FormatArg::Str(path)],
+            );
+            return ptr::null_mut();
+        }
+    };
+    let len = data.len();
+    data.push(0);
+    match ret_len {
+        None => sanitize_cmd_output_nul(&mut data, len),
+        Some(out_len) => *out_len = len,
     }
+    crate::value::duplicate_bytes(&data[..len])
 }
 pub unsafe extern "C" fn reovim_get_cmd_output(
     cmd: *mut u8,
@@ -270,7 +271,6 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
 
 pub use self::{
     reovim_call_shell as entry_call_shell, reovim_get_cmd_output as entry_get_cmd_output,
-    reovim_os_call_shell as entry_os_call_shell,
 };
 
 #[cfg(test)]
