@@ -363,23 +363,20 @@ pub(crate) fn replace_stack_clear() {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LiteralMode {
-    Decimal,
-    Hex,
-    Octal,
-    Unicode4,
-    Unicode8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LiteralStep {
     Continue,
     Done,
     Unget(i32),
 }
 
+/// Reads the character code of `i_CTRL-V_digit`. The letters that choose a base do not exclude each
+/// other: each stays in effect when another one follows, wherever it comes in the code. `U1F44Dx` is
+/// a finished Unicode code whose last key is used up, and `u6o12` stays a Unicode code.
 struct LiteralDecoder {
-    mode: LiteralMode,
+    hex: bool,
+    octal: bool,
+    /// Digit limit of the last `u` or `U`.
+    unicode: Option<usize>,
     value: i32,
     count: usize,
 }
@@ -387,57 +384,46 @@ struct LiteralDecoder {
 impl LiteralDecoder {
     const fn new() -> Self {
         Self {
-            mode: LiteralMode::Decimal,
+            hex: false,
+            octal: false,
+            unicode: None,
             value: 0,
             count: 0,
         }
     }
 
     fn step(&mut self, nc: i32) -> LiteralStep {
-        match nc {
-            120 | 88 => self.mode = LiteralMode::Hex,
-            111 | 79 => self.mode = LiteralMode::Octal,
-            117 => self.mode = LiteralMode::Unicode4,
-            85 => self.mode = LiteralMode::Unicode8,
+        let key = u8::try_from(nc).unwrap_or(0);
+        match key {
+            b'x' | b'X' => self.hex = true,
+            b'o' | b'O' => self.octal = true,
+            b'u' => self.unicode = Some(4),
+            b'U' => self.unicode = Some(8),
             _ => {
-                let digit = match self.mode {
-                    LiteralMode::Hex | LiteralMode::Unicode4 | LiteralMode::Unicode8 => match nc {
-                        48..=57 => nc - 48,
-                        65..=70 => nc - 65 + 10,
-                        97..=102 => nc - 97 + 10,
-                        _ => return LiteralStep::Unget(nc),
-                    },
-                    LiteralMode::Octal => {
-                        if !(48..=55).contains(&nc) {
-                            return LiteralStep::Unget(nc);
-                        }
-                        nc - 48
-                    }
-                    LiteralMode::Decimal => {
-                        if !(48..=57).contains(&nc) {
-                            return LiteralStep::Unget(nc);
-                        }
-                        nc - 48
-                    }
+                let radix = if self.hex || self.unicode.is_some() {
+                    16
+                } else if self.octal {
+                    8
+                } else {
+                    10
                 };
-                let radix = match self.mode {
-                    LiteralMode::Hex | LiteralMode::Unicode4 | LiteralMode::Unicode8 => 16,
-                    LiteralMode::Octal => 8,
-                    LiteralMode::Decimal => 10,
+                let Some(digit) = char::from(key).to_digit(radix) else {
+                    return LiteralStep::Unget(nc);
                 };
-                self.value = self.value.wrapping_mul(radix).wrapping_add(digit);
+                self.value = self
+                    .value
+                    .wrapping_mul(radix as i32)
+                    .wrapping_add(digit as i32);
                 self.count += 1;
             }
         }
-        let is_unicode = matches!(self.mode, LiteralMode::Unicode4 | LiteralMode::Unicode8);
-        if self.value > 255 && !is_unicode {
-            self.value = 255;
+        if self.unicode.is_none() {
+            self.value = self.value.min(255);
         }
-        let limit = match self.mode {
-            LiteralMode::Hex => 2,
-            LiteralMode::Unicode4 => 4,
-            LiteralMode::Unicode8 => 8,
-            LiteralMode::Decimal | LiteralMode::Octal => 3,
+        let limit = if self.hex {
+            2
+        } else {
+            self.unicode.unwrap_or(3)
         };
         if self.count >= limit {
             LiteralStep::Done
@@ -794,5 +780,34 @@ mod tests {
         assert_eq!(uni.step(i32::from(b'b')), LiteralStep::Continue);
         assert_eq!(uni.step(i32::from(b'1')), LiteralStep::Done);
         assert_eq!(uni.value, 0x03b1);
+    }
+
+    #[test]
+    fn literal_decoder_keeps_every_base_letter_in_effect() {
+        let decode = |keys: &str| {
+            let mut decoder = LiteralDecoder::new();
+            let mut last = LiteralStep::Continue;
+            for key in keys.bytes() {
+                assert_eq!(last, LiteralStep::Continue, "{keys}");
+                last = decoder.step(i32::from(key));
+            }
+            (last, decoder.value)
+        };
+        let unget = |key: u8| LiteralStep::Unget(i32::from(key));
+        // A hexadecimal letter ends a code of two digits, without its limit of 255.
+        assert_eq!(decode("U1F44Dx"), (LiteralStep::Done, 0x1f44d));
+        assert_eq!(decode("u100X"), (LiteralStep::Done, 0x100));
+        assert_eq!(decode("12x"), (LiteralStep::Done, 12));
+        // An octal letter changes nothing in a Unicode code.
+        assert_eq!(decode("u100o"), (LiteralStep::Continue, 0x100));
+        assert_eq!(decode("u6o12f"), (LiteralStep::Done, 0x612f));
+        assert_eq!(decode("ou1F44"), (LiteralStep::Done, 0x1f44));
+        assert_eq!(decode("U1F44Dog"), (unget(b'g'), 0x1f44d));
+        // The last Unicode letter gives the limit.
+        assert_eq!(decode("U1F44Du"), (LiteralStep::Done, 0x1f44d));
+        assert_eq!(decode("u123U45"), (LiteralStep::Continue, 0x12345));
+        // Without one the value stays in a byte.
+        assert_eq!(decode("o777"), (LiteralStep::Done, 255));
+        assert_eq!(decode("xo8"), (LiteralStep::Continue, 8));
     }
 }
