@@ -49,27 +49,6 @@ const fn resolve_ve_flags(win_flags: u32, global_flags: u32) -> u32 {
     raw & !VE_FLAG_NONE_MASK
 }
 
-/// Unwind-safe RAII guard that increments `no_mapping` on entry and decrements it on drop.
-struct NoMappingGuard;
-
-fn add_no_mapping(delta: i32) {
-    let prev = read_global::<i32, _>(&globals::no_mapping);
-    write_global(&globals::no_mapping, prev + delta);
-}
-
-impl NoMappingGuard {
-    fn enter() -> Self {
-        add_no_mapping(1);
-        Self
-    }
-}
-
-impl Drop for NoMappingGuard {
-    fn drop(&mut self) {
-        add_no_mapping(-1);
-    }
-}
-
 /// Pure Safe Rust ASCII langmap lookup for `LANGMAP_ADJUST` when `0 <= reg < 256`.
 fn adjust_langmap_ascii(reg: i32, mapchar: impl Fn(u8) -> u8) -> i32 {
     if (0..256).contains(&reg) {
@@ -719,7 +698,7 @@ pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
     start_redo(count, old_redo)
 }
 pub(in crate::value::normal_mode) fn read_select_register() {
-    let _no_mapping = NoMappingGuard::enter();
+    let _no_mapping = reovim_base::live_state::MappingOff::enter();
     let mut reg = crate::input::buffer::reovim_plain_vgetc();
     let langmap_nonempty = reovim_base::option_values::LANGMAP.first_byte() != 0;
     let vgetc_busy = reovim_base::editor_globals::vgetc_busy() != 0;

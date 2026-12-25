@@ -16,10 +16,6 @@ pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 pub(super) use crate::grapheme::utf8proc_grapheme_break;
 
 #[inline]
-pub(super) fn no_mapping_ptr() -> *mut i32 {
-    crate::startup::globals_retired::no_mapping.get().cast()
-}
-#[inline]
 pub(super) fn e_number_exp_ptr() -> *const u8 {
     reovim_base::errors::E_NUMBER_EXP.as_ptr().cast()
 }
