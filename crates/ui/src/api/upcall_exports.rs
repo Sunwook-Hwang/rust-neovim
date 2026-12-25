@@ -19,10 +19,10 @@ use crate::value::abi_types::VirtChunk;
 use crate::value::expression::evaluator::parser::encoding::Event;
 use core::ffi::c_void;
 macro_rules! upcall_export {
-    ($name:ident, safe, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+    ($name:ident, safe, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
             $body
         }
     };
@@ -58,13 +58,13 @@ upcall_export!(reovim_upcall_l6a_reovim_api_vim_to_object_native, (tv: *mut Valu
 upcall_export!(reovim_upcall_l6a_output, (context: *mut c_void, event: *const Event) -> bool, super::converter::output(&mut *context.cast(), &*event));
 upcall_export!(reovim_upcall_l6a_reovim_api_dispatch_native, (name: *const u8, n: usize, err: *mut Error) -> Handler, super::dispatch::reovim_api_dispatch_native(name, n, err));
 upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, safe, () -> i32, super::extmark::create_anonymous_namespace());
-upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, safe, (name: String) -> i64, super::extmark::create_namespace(name));
-upcall_export!(reovim_upcall_l6a_reovim_api_describe_ns_native, safe, (ns: i32, unknown: *const u8) -> *const u8, super::extmark::describe(ns, unknown));
+upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, (name: String) -> i64, super::extmark::create_namespace(name));
+upcall_export!(reovim_upcall_l6a_reovim_api_describe_ns_native, (ns: i32, unknown: *const u8) -> *const u8, super::extmark::describe(ns, unknown));
 upcall_export!(reovim_upcall_l6a_reovim_api_parse_virt_text, (chunks: Array, err: *mut Error, width: *mut i32) -> NativeVec<VirtChunk>, super::extmark::parse_text(chunks, &mut *err, width.as_mut()));
 upcall_export!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array, super::extmark::virtual_to_array(vt, hl_name, arena.as_mut()));
-upcall_export!(reovim_upcall_l6a_handle_nvim_get_mode, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_get_mode));
-upcall_export!(reovim_upcall_l6a_handle_nvim_paste, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_paste));
-upcall_export!(reovim_upcall_l6a_handle_nvim_ui_try_resize, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_ui_try_resize));
+upcall_export!(reovim_upcall_l6a_handle_nvim_get_mode, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_get_mode));
+upcall_export!(reovim_upcall_l6a_handle_nvim_paste, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_paste));
+upcall_export!(reovim_upcall_l6a_handle_nvim_ui_try_resize, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_ui_try_resize));
 upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_api_clear_error, (err: *mut Error), super::helpers::api_clear_error(err));
@@ -88,7 +88,7 @@ upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_clear_error, (value: *mut
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_array, (value: Array), super::incoming::reovim_api_direct_api_free_array(value));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_object, (value: Object), super::incoming::reovim_api_direct_api_free_object(value));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_string, (value: String), super::incoming::reovim_api_direct_api_free_string(value));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, (id: u64) -> ScriptContext, super::incoming::reovim_api_direct_api_set_sctx(id));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, safe, (id: u64) -> ScriptContext, super::incoming::reovim_api_direct_api_set_sctx(id));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_arena_array, (arena: *mut Arena, size: usize) -> Array, super::incoming::reovim_api_direct_arena_array(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_arena_dict, (arena: *mut Arena, size: usize) -> Dict, super::incoming::reovim_api_direct_arena_dict(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach, (id: u64, detach: bool, error: *mut Error), super::incoming::reovim_api_direct_nvim__chan_set_detach(id, detach, error));
@@ -124,11 +124,13 @@ upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (ret:
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error, (error: *mut Error, kind: i32, text: *const u8), super::incoming::reovim_api_indirect_reovim_rpc_error(error, kind, text));
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
+    safe,
     (),
     super::incoming::reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem()
 );
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,
+    safe,
     (),
     super::incoming::reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem()
 );
@@ -144,12 +146,14 @@ upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave, (s
 upcall_export!(reovim_upcall_l6a_remote_ui_hl_group_set, (ui: *mut c_void, name: String, id: i64), super::ui::remote_ui_hl_group_set(ui.cast(), name, id));
 upcall_export!(
     reovim_upcall_l6a_remote_ui_wait_for_attach,
+    safe,
     (),
     super::ui::remote_ui_wait_for_attach()
 );
 upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (value: *mut u8, e: *mut Error) -> bool, super::win_config::is_winborder(core::ffi::CStr::from_ptr(value.cast()).to_bytes(), &mut *e));
 upcall_export!(
     reovim_upcall_l6a_dump_dispatch_stats,
+    safe,
     (),
     super::native_call::dump_dispatch_stats()
 );

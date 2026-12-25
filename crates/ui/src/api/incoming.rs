@@ -11,10 +11,9 @@ use crate::{
 };
 macro_rules! callback {
     ($name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.
+        /// Safe Native callback with scalar/empty arguments and no caller safety preconditions.
         #[allow(non_snake_case)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
             $body
         }
     };
