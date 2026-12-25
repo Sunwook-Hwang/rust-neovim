@@ -3,7 +3,7 @@ use crate::allocation::xfree;
 use crate::value::mbyte::{utf8_to_utf16, utf16_to_utf8};
 use core::{
     ffi::{CStr, c_void},
-    ptr,
+    ptr::{self, NonNull},
 };
 
 #[repr(C)]
@@ -61,16 +61,6 @@ struct IPersistFileVtbl {
     load: unsafe extern "system" fn(*mut c_void, *const u16, u32) -> i32,
 }
 
-#[repr(C)]
-pub(crate) struct Shortcut {
-    create: unsafe extern "C" fn(*mut *mut c_void) -> i32,
-    query_persist: unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> i32,
-    load: unsafe extern "C" fn(*mut c_void, *const u16) -> i32,
-    target: unsafe extern "C" fn(*mut c_void, *mut u16, i32) -> i32,
-    release_persist: unsafe extern "C" fn(*mut c_void),
-    release_link: unsafe extern "C" fn(*mut c_void),
-}
-
 unsafe extern "system" {
     fn CoInitialize(reserved: *mut c_void) -> i32;
     fn CoUninitialize();
@@ -84,105 +74,161 @@ unsafe extern "system" {
     fn GetFileAttributesW(name: *const u16) -> u32;
 }
 
-unsafe extern "C" fn win_create_link(link: *mut *mut c_void) -> i32 {
-    unsafe {
-        CoCreateInstance(
-            &CLSID_SHELL_LINK,
-            ptr::null_mut(),
-            1,
-            &IID_ISHELL_LINK_W,
-            link,
-        )
+/// Owned COM interface pointer released via `IUnknown::Release` on drop.
+struct ComPtr(NonNull<c_void>);
+
+impl Drop for ComPtr {
+    fn drop(&mut self) {
+        let object = self.0.as_ptr();
+        // SAFETY: `ComPtr` is only constructed from a live COM interface pointer returned by
+        // `CoCreateInstance` or `QueryInterface`; its leading vtable slot is `IUnknownVtbl`.
+        unsafe {
+            let vtbl = *object.cast::<*const IUnknownVtbl>();
+            ((*vtbl).release)(object);
+        }
     }
 }
-unsafe extern "C" fn win_query_persist(object: *mut c_void, file: *mut *mut c_void) -> i32 {
-    unsafe {
-        let vtbl = *object.cast::<*const IShellLinkWVtbl>();
-        ((*vtbl).query_interface)(object, &IID_IPERSIST_FILE, file)
+
+/// Owned `IShellLinkW` COM interface handle.
+struct ShellLink(ComPtr);
+
+impl ShellLink {
+    fn create() -> Option<Self> {
+        let mut raw = ptr::null_mut();
+        // SAFETY: `CLSID_SHELL_LINK` and `IID_ISHELL_LINK_W` are valid static GUIDs;
+        // `CoCreateInstance` writes an owned `IShellLinkW` pointer into `raw` on `S_OK` (0).
+        let hr = unsafe {
+            CoCreateInstance(
+                &CLSID_SHELL_LINK,
+                ptr::null_mut(),
+                1,
+                &IID_ISHELL_LINK_W,
+                &mut raw,
+            )
+        };
+        if hr != 0 {
+            return None;
+        }
+        NonNull::new(raw).map(|ptr| Self(ComPtr(ptr)))
     }
-}
-unsafe extern "C" fn win_load_link(object: *mut c_void, name: *const u16) -> i32 {
-    unsafe {
-        let vtbl = *object.cast::<*const IPersistFileVtbl>();
-        ((*vtbl).load)(object, name, 0) // STGM_READ
+
+    fn query_persist(&self) -> Option<PersistFile> {
+        let object = self.0.0.as_ptr();
+        let mut raw = ptr::null_mut();
+        // SAFETY: `self` holds a live `IShellLinkW` pointer; `QueryInterface` writes an owned
+        // `IPersistFile` pointer into `raw` on `S_OK` (0).
+        let hr = unsafe {
+            let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+            ((*vtbl).query_interface)(object, &IID_IPERSIST_FILE, &mut raw)
+        };
+        if hr != 0 {
+            return None;
+        }
+        NonNull::new(raw).map(|ptr| PersistFile(ComPtr(ptr)))
     }
-}
-unsafe extern "C" fn win_link_target(object: *mut c_void, name: *mut u16, size: i32) -> i32 {
-    unsafe {
-        let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+
+    fn get_path(&self, buf: &mut [u16]) -> bool {
+        let Ok(len) = i32::try_from(buf.len()) else {
+            return false;
+        };
+        let object = self.0.0.as_ptr();
         let mut find_data = [0u8; 592]; // sizeof(WIN32_FIND_DATAW) == 592
-        ((*vtbl).get_path)(object, name, size, find_data.as_mut_ptr().cast(), 0)
+        // SAFETY: `self` holds a live `IShellLinkW` pointer, `buf` is writable for `len` `u16`
+        // elements, and `find_data` has the exact size of `WIN32_FIND_DATAW`.
+        let hr = unsafe {
+            let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+            ((*vtbl).get_path)(
+                object,
+                buf.as_mut_ptr(),
+                len,
+                find_data.as_mut_ptr().cast(),
+                0,
+            )
+        };
+        hr == 0 && !buf.is_empty() && buf[0] != 0
     }
 }
-unsafe extern "C" fn win_release_unknown(object: *mut c_void) {
-    unsafe {
-        let vtbl = *object.cast::<*const IUnknownVtbl>();
-        ((*vtbl).release)(object);
+
+/// Owned `IPersistFile` COM interface handle.
+struct PersistFile(ComPtr);
+
+impl PersistFile {
+    fn load(&self, wide_nul: &[u16]) -> bool {
+        assert!(
+            wide_nul.last() == Some(&0),
+            "PersistFile::load requires a NUL-terminated UTF-16 slice"
+        );
+        let object = self.0.0.as_ptr();
+        // SAFETY: `self` holds a live `IPersistFile` pointer and `wide_nul` is NUL-terminated.
+        let hr = unsafe {
+            let vtbl = *object.cast::<*const IPersistFileVtbl>();
+            ((*vtbl).load)(object, wide_nul.as_ptr(), 0) // STGM_READ
+        };
+        hr == 0
     }
 }
 
-static WIN_SHORTCUT: Shortcut = Shortcut {
-    create: win_create_link,
-    query_persist: win_query_persist,
-    load: win_load_link,
-    target: win_link_target,
-    release_persist: win_release_unknown,
-    release_link: win_release_unknown,
-};
+/// Returns `true` when `path` has a non-empty stem followed by a `.lnk` suffix (ASCII case-insensitive).
+fn has_lnk_extension(path: &[u8]) -> bool {
+    path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".lnk")
+}
 
-pub(crate) unsafe fn reovim_os_resolve_shortcut(
-    path: *const u8,
-    limit: i32,
-    api: &Shortcut,
-) -> *mut u8 {
+fn resolve_shortcut(path: &CStr, limit: usize) -> *mut u8 {
+    if !has_lnk_extension(path.to_bytes()) {
+        return ptr::null_mut();
+    }
+
+    let mut target = ptr::null_mut();
+    // SAFETY: `CoInitialize`/`CoUninitialize` bracket COM usage on this thread, with all
+    // `ShellLink`/`PersistFile` handles dropped inside the inner block before `CoUninitialize`.
+    // `path` is NUL-terminated, and `name` is allocated by `utf8_to_utf16` and freed with `xfree`.
     unsafe {
-        if path.is_null() {
-            return ptr::null_mut();
-        }
-        let bytes = CStr::from_ptr(path.cast()).to_bytes();
-        if bytes.len() <= 4 || !bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".lnk") {
-            return ptr::null_mut();
-        }
-
-        let mut link = ptr::null_mut();
-        let mut file = ptr::null_mut();
-        let mut target = ptr::null_mut();
         CoInitialize(ptr::null_mut());
-        if (api.create)(&mut link) == 0 {
-            let mut name = ptr::null_mut();
-            let result = utf8_to_utf16(path, -1, &mut name);
-            if result != 0 {
-                crate::message::semsg_bytes(format!("utf8_to_utf16 failed: {result}").as_bytes());
-            } else if !name.is_null() {
-                if (api.query_persist)(link, &mut file) == 0 && (api.load)(file, name) == 0 {
-                    let mut wide_target = vec![0u16; limit as usize];
-                    if (api.target)(link, wide_target.as_mut_ptr(), limit) == 0
-                        && wide_target[0] != 0
+        {
+            if let Some(link) = ShellLink::create() {
+                let mut name = ptr::null_mut();
+                let result = utf8_to_utf16(path.as_ptr().cast(), -1, &mut name);
+                if result != 0 {
+                    crate::message::semsg_bytes(
+                        format!("utf8_to_utf16 failed: {result}").as_bytes(),
+                    );
+                } else if !name.is_null() {
+                    let mut name_len = 0;
+                    while *name.add(name_len) != 0 {
+                        name_len += 1;
+                    }
+                    let wide_name = core::slice::from_raw_parts(name, name_len + 1);
+                    if let Some(file) = link.query_persist()
+                        && file.load(wide_name)
                     {
-                        let result = utf16_to_utf8(wide_target.as_ptr(), -1, &mut target);
-                        if result != 0 {
-                            crate::message::semsg_bytes(
-                                format!("utf16_to_utf8 failed: {result}").as_bytes(),
-                            );
+                        let mut wide_target = vec![0u16; limit];
+                        if link.get_path(&mut wide_target) {
+                            let result = utf16_to_utf8(wide_target.as_ptr(), -1, &mut target);
+                            if result != 0 {
+                                crate::message::semsg_bytes(
+                                    format!("utf16_to_utf8 failed: {result}").as_bytes(),
+                                );
+                            }
                         }
                     }
+                    xfree(name.cast());
                 }
-                xfree(name.cast());
             }
         }
-        if !file.is_null() {
-            (api.release_persist)(file);
-        }
-        if !link.is_null() {
-            (api.release_link)(link);
-        }
         CoUninitialize();
-        target
     }
+    target
 }
 
+/// # Safety
+/// `path` must be null or point to a valid NUL-terminated UTF-8 string.
 pub unsafe extern "C" fn os_resolve_shortcut(path: *const u8) -> *mut u8 {
-    unsafe { reovim_os_resolve_shortcut(path, 260, &WIN_SHORTCUT) }
+    if path.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: caller guarantees non-null `path` is NUL-terminated.
+    let cstr = unsafe { CStr::from_ptr(path.cast()) };
+    resolve_shortcut(cstr, 260)
 }
 
 fn separator(c: u16) -> bool {
@@ -221,15 +267,12 @@ fn reparse_prefix_ends(wide: &[u16], limit: usize) -> Vec<usize> {
     ends
 }
 
-pub(crate) unsafe fn reovim_os_is_reparse_point_include(
-    path: *const u8,
-    limit: usize,
-    invalid: u32,
-    reparse: u32,
-) -> bool {
+fn is_reparse_point_include(path: &CStr, limit: usize, invalid: u32, reparse: u32) -> bool {
+    // SAFETY: `path` is NUL-terminated; `utf8_to_utf16` returns a NUL-terminated `xmalloc`
+    // buffer on success which is mutated in place and freed with `xfree` before returning.
     unsafe {
         let mut wide = ptr::null_mut();
-        let result = utf8_to_utf16(path, -1, &mut wide);
+        let result = utf8_to_utf16(path.as_ptr().cast(), -1, &mut wide);
         if result != 0 {
             crate::message::semsg_bytes(format!("utf8_to_utf16 failed: {result}").as_bytes());
             return false;
@@ -257,13 +300,31 @@ pub(crate) unsafe fn reovim_os_is_reparse_point_include(
     }
 }
 
+/// # Safety
+/// `path` must point to a valid NUL-terminated UTF-8 string.
 pub unsafe extern "C" fn os_is_reparse_point_include(path: *const u8) -> bool {
-    unsafe { reovim_os_is_reparse_point_include(path, 260, u32::MAX, 0x0400) }
+    // SAFETY: caller guarantees `path` is a valid NUL-terminated string.
+    let cstr = unsafe { CStr::from_ptr(path.cast()) };
+    is_reparse_point_include(cstr, 260, u32::MAX, 0x0400)
 }
+
+pub(crate) use os_is_reparse_point_include as reovim_os_is_reparse_point_include;
+pub(crate) use os_resolve_shortcut as reovim_os_resolve_shortcut;
 
 #[cfg(test)]
 mod tests {
-    use super::reparse_prefix_ends;
+    use super::{has_lnk_extension, reparse_prefix_ends};
+
+    #[test]
+    fn has_lnk_extension_checks_stem_and_case() {
+        assert!(has_lnk_extension(b"a.lnk"));
+        assert!(has_lnk_extension(br"C:\dir\foo.LNK"));
+        assert!(has_lnk_extension(b"file.LnK"));
+        assert!(!has_lnk_extension(b".lnk"));
+        assert!(!has_lnk_extension(b"lnk"));
+        assert!(!has_lnk_extension(b"a.lnk.txt"));
+        assert!(!has_lnk_extension(b""));
+    }
 
     #[test]
     fn reparse_prefix_ends_skips_roots_and_honors_limit() {
