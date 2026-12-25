@@ -115,12 +115,8 @@ impl ApiArena {
     }
 
     fn string(&mut self, s: &[u8]) -> ApiString {
-        let data = self.alloc::<u8>(s.len() + 1);
-        // SAFETY: `data` has room for the bytes and the NUL.
-        unsafe {
-            ptr::copy_nonoverlapping(s.as_ptr(), data, s.len());
-            *data.add(s.len()) = 0;
-        }
+        // SAFETY: `&mut self.0` is a valid live `Arena` and `s` is readable for `s.len()` bytes.
+        let data = unsafe { allocation::reovim_arena_memdupz(&mut self.0, s.as_ptr(), s.len()) };
         ApiString {
             data,
             size: s.len(),
@@ -285,13 +281,31 @@ pub unsafe fn from_api_with_strings(o: &ApiObject, decode: fn(&[u8]) -> String) 
             INTEGER | BUFFER..=TABPAGE => Object::Int(o.data.integer),
             FLOAT => Object::Float(o.data.floating),
             STRING => Object::Str(decode(api_str(&o.data.string))),
-            ARRAY => Object::Array(api_array_with_strings(o.data.array, decode)),
+            ARRAY => {
+                let a = o.data.array;
+                let items = if a.size == 0 || a.items.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(a.items, a.size)
+                };
+                Object::Array(
+                    items
+                        .iter()
+                        .map(|item| from_api_with_strings(item, decode))
+                        .collect(),
+                )
+            }
             DICT => {
                 let d = o.data.dict;
+                let pairs = if d.size == 0 || d.items.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(d.items, d.size)
+                };
                 Object::Dict(
-                    (0..d.size)
-                        .map(|i| {
-                            let pair = &*d.items.add(i);
+                    pairs
+                        .iter()
+                        .map(|pair| {
                             (
                                 decode(api_str(&pair.key)),
                                 from_api_with_strings(&pair.value, decode),
@@ -312,25 +326,9 @@ pub unsafe fn from_api_with_strings(o: &ApiObject, decode: fn(&[u8]) -> String) 
 }
 
 /// # Safety
-/// `a` holds `size` valid objects.
-pub(crate) unsafe fn api_array(a: ApiArray) -> Vec<Object> {
-    // SAFETY: as documented.
-    unsafe { api_array_with_strings(a, |bytes| String::from_utf8_lossy(bytes).into_owned()) }
-}
-
-/// # Safety
-/// `a` holds `size` valid objects.
-unsafe fn api_array_with_strings(a: ApiArray, decode: fn(&[u8]) -> String) -> Vec<Object> {
-    // SAFETY: as documented.
-    unsafe {
-        (0..a.size)
-            .map(|i| from_api_with_strings(&*a.items.add(i), decode))
-            .collect()
-    }
-}
-
+/// `s` points at `s.size` readable bytes when `s.size > 0` and `s.data` is non-null.
 unsafe fn api_str(s: &ApiString) -> &[u8] {
-    if s.size == 0 {
+    if s.size == 0 || s.data.is_null() {
         return &[];
     }
     // SAFETY: an API string points at `size` readable bytes.
@@ -399,15 +397,14 @@ pub fn empty_dict() -> ApiDict {
     }
 }
 pub unsafe fn borrowed(p: *const u8) -> ApiString {
-    unsafe {
-        if p.is_null() {
-            empty_string()
-        } else {
-            ApiString {
-                data: p.cast_mut(),
-                size: core::ffi::CStr::from_ptr(p.cast()).to_bytes().len(),
-            }
-        }
+    if p.is_null() {
+        return empty_string();
+    }
+    // SAFETY: caller guarantees `p` is a valid NUL-terminated C string.
+    let size = unsafe { core::ffi::CStr::from_ptr(p.cast()) }.count_bytes();
+    ApiString {
+        data: p.cast_mut(),
+        size,
     }
 }
 pub fn integer(n: i64) -> ApiObject {
@@ -435,31 +432,32 @@ pub fn dictionary(d: ApiDict) -> ApiObject {
     }
 }
 pub unsafe fn cstring(p: *const u8) -> ApiString {
-    unsafe {
-        ApiString {
-            data: p.cast_mut(),
-            size: if p.is_null() {
-                0
-            } else {
-                core::ffi::CStr::from_ptr(p.cast()).count_bytes()
-            },
-        }
+    if p.is_null() {
+        return empty_string();
+    }
+    // SAFETY: caller guarantees `p` is a valid NUL-terminated C string.
+    let size = unsafe { core::ffi::CStr::from_ptr(p.cast()) }.count_bytes();
+    ApiString {
+        data: p.cast_mut(),
+        size,
     }
 }
 pub unsafe fn append(a: &mut ApiArray, o: ApiObject) {
-    unsafe {
-        assert!(a.size < a.capacity);
-        a.items.add(a.size).write(o);
-        a.size += 1;
-    }
+    assert!(a.size < a.capacity);
+    // SAFETY: caller guarantees `a.items` has room for `a.capacity` slots.
+    unsafe { a.items.add(a.size).write(o) };
+    a.size += 1;
 }
 pub unsafe fn put(d: &mut ApiDict, key: &'static core::ffi::CStr, o: ApiObject) {
-    unsafe {
-        assert!(d.size < d.capacity);
-        d.items.add(d.size).write(ApiPair {
-            key: cstring(key.as_ptr().cast()),
-            value: o,
-        });
-        d.size += 1;
-    }
+    assert!(d.size < d.capacity);
+    let pair = ApiPair {
+        key: ApiString {
+            data: key.as_ptr().cast_mut().cast(),
+            size: key.count_bytes(),
+        },
+        value: o,
+    };
+    // SAFETY: caller guarantees `d.items` has room for `d.capacity` slots.
+    unsafe { d.items.add(d.size).write(pair) };
+    d.size += 1;
 }
