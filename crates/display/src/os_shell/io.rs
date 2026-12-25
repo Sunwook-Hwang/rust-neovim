@@ -2,7 +2,7 @@
 use crate::{
     decoration::NativeVec, event::stream, message::FormatArg, storage::memline, value::window,
 };
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 
 use crate::runtime_rs::uv::error::UvError;
 
@@ -48,18 +48,15 @@ pub(super) fn reovim_read_input(out: &mut NativeVec<u8>) {
         );
     }
 }
-fn append(line: &mut [u8], explicit_len: bool) -> i32 {
+/// Adds `line`, which ends with its NUL, below the cursor line and moves the cursor to it.
+fn append(line: &[u8]) -> i32 {
     use reovim_state::typed_refs::win;
-    let len = if explicit_len { line.len() as i32 } else { 0 };
     let mut curwin = crate::value::window::host::curwin_live_mut().expect("live curwin");
     let mut pos = curwin.read(win::CURSOR);
     let before = pos.line;
     pos.line = before + 1;
     curwin.write(win::CURSOR, pos);
-    // SAFETY: `line` is valid for `ml_append_current` on the main editor thread.
-    unsafe {
-        memline::reovim_ml_append_current(before, line.as_mut_ptr(), len, 0);
-    }
+    memline::append_current_terminated(before, line);
     pos.line
 }
 pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
@@ -71,14 +68,14 @@ pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
         != 0;
     let (lines, mut start) = split_output_lines(data, binary);
     for (line_start, line_len) in lines {
-        append(&mut data[line_start..line_start + line_len], true);
+        append(&data[line_start..line_start + line_len]);
     }
     let lnum = if eof && start < size {
         let mut tail = Vec::with_capacity(size - start + 1);
         tail.extend_from_slice(&data[start..size]);
         tail.push(0);
         start = size;
-        append(&mut tail, false)
+        append(&tail)
     } else {
         0
     };
