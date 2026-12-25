@@ -4,8 +4,9 @@ use reovim_storage::highlight_init_tables as init_tables;
 pub mod retired;
 use crate::garray::{self, GArray};
 use crate::value::abi_types::ScriptContext;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::{mem, ptr};
+use std::ffi::CString;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Group {
@@ -968,41 +969,22 @@ pub unsafe extern "C" fn reovim_set_hl_group(
     }
 }
 
-pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated colorscheme name and `current_buf()` points to a live buffer.
-    unsafe {
-        if host::loading_colors() {
-            return 1;
-        }
-        host::set_loading_colors(true);
-        let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-        let buffer = *crate::value::window::host::current_buf();
-        let file = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-            .read(reovim_state::typed_refs::buf::FNAME);
-        host::colors_autocmd(true, name, file, buffer);
-        // Preserve snprintf truncation if a callback changes the caller's name bytes.
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let mut pattern = Vec::with_capacity(length + 12);
-        for &byte in b"colors/".iter().chain(name_bytes).chain(b".*") {
-            if pattern.len() == length + 11 {
-                break;
-            }
-            pattern.push(byte);
-        }
-        pattern.push(0);
-        let result = host::source_colors(pattern.as_mut_ptr());
-        if result == 1 {
-            let buffer = *crate::value::window::host::current_buf();
-            let file = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .read(reovim_state::typed_refs::buf::FNAME);
-            host::colors_autocmd(false, name, file, buffer);
-        }
-        host::set_loading_colors(false);
-        result
+/// `:colorscheme`: sources the color scheme `name` with its autocommands; 0 when there is none.
+pub fn load_colors(name: &CStr) -> i32 {
+    if host::loading_colors() {
+        return 1;
     }
+    host::set_loading_colors(true);
+    host::colors_autocmd(true, name);
+    let pattern =
+        CString::new([b"colors/", name.to_bytes(), b".*"].concat()).expect("a CStr holds no NUL");
+    let result = host::source_colors(&pattern);
+    if result == 1 {
+        host::colors_autocmd(false, name);
+    }
+    host::set_loading_colors(false);
+    result
 }
-/// # Safety
-/// Colorscheme name remains a valid native string across synchronous callbacks.
 pub use self::load_colors as reovim_load_colors;
 fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
     let from_bytes = entry.from.to_bytes();
@@ -1300,11 +1282,8 @@ pub extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
             c"g:colors_name".as_ptr().cast(),
         );
         if !name.is_null() {
-            let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-            let mut copy = Vec::with_capacity(name_bytes.len() + 1);
-            copy.extend_from_slice(name_bytes);
-            copy.push(0);
-            if load_colors(copy.as_mut_ptr()) != 0 {
+            let name = CStr::from_ptr(name.cast()).to_owned();
+            if load_colors(&name) != 0 {
                 return;
             }
         }
@@ -2146,10 +2125,12 @@ pub extern "C" fn restore_terminal_colors() {
     reovim_base::editor_globals::set_cterm_normal_fg_color(0);
     reovim_base::editor_globals::set_cterm_normal_bg_color(0);
 }
-pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, init: bool) {
-    // SAFETY: `line` is a valid NUL-terminated command string; editor highlight state is live.
+/// `:highlight` with the argument `line`.
+pub fn highlight_command(line: &CStr, force: bool, init: bool) {
+    let line_bytes = line.to_bytes();
+    let line = line.as_ptr().cast::<u8>();
+    // SAFETY: Every offset into `line` is within its text; editor highlight state is live.
     unsafe {
-        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
         let (default, clear, name_ptr, name_len, rest) =
             match parse_highlight_command_header(line_bytes, init) {
                 HighlightCommandHead::ListAll => {

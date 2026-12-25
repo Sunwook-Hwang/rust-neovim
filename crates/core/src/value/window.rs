@@ -3172,8 +3172,7 @@ pub mod host {
 
     #[inline]
     pub fn is_window_aucmd(w: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
-        // SAFETY: w.as_ptr() is a live window pointer.
-        unsafe { super::eval_retired::reovim_window_aucmd(w.as_ptr()) }
+        super::eval_retired::reovim_window_aucmd(w.as_ptr())
     }
 
     #[inline]

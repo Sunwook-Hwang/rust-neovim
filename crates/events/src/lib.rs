@@ -74,7 +74,7 @@ mod upcall_exports {
         ar::free_all_autocmds,
         ()
     );
-    ac_export!(reovim_upcall_ev_ac_is_aucmd_win, ar::is_aucmd_win, (win: *mut c_void) -> bool);
+    ac_export!(safe reovim_upcall_ev_ac_is_aucmd_win, crate::autocmd::context::is_aucmd_win, (win: *mut c_void) -> bool);
     ac_export!(reovim_upcall_ev_ac_event_name2nr, ar::event_name2nr, (start: *const u8, end: *mut *mut u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_event_name2nr_str, ar::event_name2nr_str, (str: ApiString) -> i32);
     #[unsafe(export_name = "reovim_upcall_ev_ac_event_nr2name")]

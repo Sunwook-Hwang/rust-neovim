@@ -624,10 +624,6 @@ entry_fn!(
     registry::reovim_autocmd_free_all(NO_HOST)
 );
 entry_fn!(
-    is_aucmd_win(win: *mut c_void) -> bool,
-    context::reovim_autocmd_is_window(win)
-);
-entry_fn!(
     safe has_event(event: i32) -> bool,
     dispatch::reovim_autocmd_has_event(event)
 );

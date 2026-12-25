@@ -143,8 +143,7 @@ fn quit_is_blocked() -> bool {
 /// Closes `win`, in tab page `tab` when that is not the current one. A changed buffer that would
 /// be lost is asked about or keeps the window open.
 pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
-    // SAFETY: `win` is live.
-    if unsafe { super::ex_docmd_retired::is_aucmd_win(win.as_ptr()) } {
+    if super::ex_docmd_retired::is_aucmd_win(win.as_ptr()) {
         crate::message::emsg_cstr(c"E813: Cannot close autocmd window");
         return;
     }

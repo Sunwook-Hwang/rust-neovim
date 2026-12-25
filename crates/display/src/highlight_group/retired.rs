@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
-    ffi::{c_long, c_void},
+    ffi::{CStr, c_long, c_void},
     slice,
 };
 use std::collections::HashMap;
@@ -3296,13 +3296,10 @@ pub(crate) fn reovim_highlight_sourcing_named() -> bool {
     top_estack_frame().is_some_and(|frame| !frame.name.is_null())
 }
 
-pub(crate) fn reovim_highlight_colors_autocmd(
-    before: bool,
-    name: *mut u8,
-    file: *mut u8,
-    buffer: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes valid colorscheme name, filename, and buffer pointer.
+/// Triggers `ColorSchemePre` when `before`, `ColorScheme` otherwise, for the scheme `name`.
+pub(crate) fn reovim_highlight_colors_autocmd(before: bool, name: &CStr) -> bool {
+    let buffer = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+    // SAFETY: Both names are NUL-terminated or null, and the current buffer is live.
     unsafe {
         apply_autocmds(
             if before {
@@ -3310,17 +3307,17 @@ pub(crate) fn reovim_highlight_colors_autocmd(
             } else {
                 EVENT_COLORSCHEME
             },
-            name.cast_const(),
-            file.cast_const(),
+            name.as_ptr().cast(),
+            buffer.read(reovim_state::typed_refs::buf::FNAME),
             false,
-            buffer,
+            buffer.as_ptr(),
         )
     }
 }
 
-pub(crate) fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated runtime glob pattern.
-    unsafe { c_source_runtime_vim_lua(pattern.cast(), DIP_START + DIP_OPT) }
+pub(crate) fn reovim_highlight_source_colors(pattern: &CStr) -> i32 {
+    // SAFETY: The pattern is NUL-terminated and only read.
+    unsafe { c_source_runtime_vim_lua(pattern.as_ptr().cast_mut().cast(), DIP_START + DIP_OPT) }
 }
 
 pub(crate) fn reovim_highlight_group_event(name: ApiString, attribute: i32) {

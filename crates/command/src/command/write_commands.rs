@@ -202,10 +202,9 @@ pub(crate) fn reovim_ex_wnext(e: &mut ExCommand<'_>) {
     }
 }
 
-/// # Safety
-/// Name and buffer ownership follow Native setfname/autocommand reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
-    // SAFETY: `name` is a NUL-terminated path pointer and `curbuf`/`curwin` are live.
+/// `:file {name}`: gives the current buffer the name `name`; 0 when that failed.
+pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
+    // SAFETY: `name` is only read, and the names taken from the buffer are freed once.
     unsafe {
         let original = curbuf_live().as_ptr();
         crate::autocmd::apply_autocmds(id(2), ptr::null(), ptr::null(), false, original);
@@ -224,7 +223,7 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
         };
         if crate::value::window::frame::direct::setfname(
             curbuf_live().as_ptr(),
-            name,
+            name.as_ptr().cast_mut().cast(),
             ptr::null_mut(),
             true,
         ) == 0
@@ -274,8 +273,7 @@ pub(crate) fn reovim_ex_file(e: &mut ExCommand<'_>) {
         return;
     }
     if named || e.addr_count == 1 {
-        // SAFETY: The argument is a NUL-terminated name.
-        if unsafe { reovim_write_rename(e.arg) } == 0 {
+        if reovim_write_rename(e.arg_cstr()) == 0 {
             return;
         }
         reovim_base::editor_globals::set_redraw_tabline(true);

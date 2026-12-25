@@ -1092,7 +1092,8 @@ fn set_name(id: i32, name: String, e: &mut Error) {
                 reovim_base::option_values::AUTOCHDIR.set(false);
             }
             aucmd_prepbuf(&mut scratch, b.as_ptr());
-            let ret = write_commands::reovim_write_rename(name.data);
+            let ret =
+                write_commands::reovim_write_rename(core::ffi::CStr::from_ptr(name.data.cast()));
             aucmd_restbuf(&mut scratch);
             if !is_current {
                 reovim_base::editor_globals::adjust_redrawing_disabled(-1);

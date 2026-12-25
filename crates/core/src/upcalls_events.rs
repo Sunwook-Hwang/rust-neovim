@@ -25,7 +25,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_augroup_exists(name: *const u8) -> bool;
     pub fn reovim_upcall_ev_ac_do_augroup(arg: *mut u8, del_group: bool);
     pub safe fn reovim_upcall_ev_ac_free_all_autocmds();
-    pub fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
     pub fn reovim_upcall_ev_ac_event_name2nr(start: *const u8, end: *mut *mut u8) -> i32;
     pub fn reovim_upcall_ev_ac_event_name2nr_str(str: ApiString) -> i32;
     pub safe fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8;
@@ -309,7 +309,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_augroup_find(*const u8) -> i32;
         reovim_upcall_ev_ac_augroup_exists(*const u8) -> bool;
         reovim_upcall_ev_ac_do_augroup(*mut u8, bool);
-        reovim_upcall_ev_ac_is_aucmd_win(*mut c_void) -> bool;
         reovim_upcall_ev_ac_event_name2nr(*const u8, *mut *mut u8) -> i32;
         reovim_upcall_ev_ac_event_name2nr_str(ApiString) -> i32;
         reovim_upcall_ev_ac_event_ignored(i32, *mut u8) -> bool;
@@ -373,6 +372,7 @@ mod test_stubs {
 
     stub_zero! {
         safe:
+        reovim_upcall_ev_ac_is_aucmd_win(*mut c_void) -> bool;
         reovim_upcall_ev_ac_has_event(i32) -> bool;
         reovim_upcall_ev_ch_init();
         reovim_upcall_ev_ch_teardown();

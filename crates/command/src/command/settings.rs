@@ -201,8 +201,7 @@ pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
         crate::message::msg_cstr(name.as_deref().unwrap_or(c"default"), 0);
         return;
     }
-    // SAFETY: The argument is NUL-terminated.
-    if unsafe { super::ex_docmd_retired::load_colors(e.arg) } == 0 {
+    if super::ex_docmd_retired::load_colors(e.arg_cstr()) == 0 {
         super::services::emsg_with_arg(b"E185: Cannot find color scheme '", e.arg(), b"'");
     }
 }
@@ -210,8 +209,7 @@ pub(crate) fn reovim_ex_highlight(e: &mut ExCommand<'_>) {
     if e.arg().is_empty() && e.cmd().get(2) == Some(&b'!') {
         crate::message::msg_cstr(c"Greetings, Vim user!", 0);
     }
-    // SAFETY: `arg` is the NUL-terminated argument of the live command.
-    unsafe { super::ex_docmd_retired::do_highlight(e.arg, e.forceit != 0, false) };
+    super::ex_docmd_retired::do_highlight(e.arg_cstr(), e.forceit != 0, false);
 }
 pub(crate) fn reovim_ex_setfiletype(e: &mut ExCommand<'_>) {
     if super::ranges::live_buffer().read(buf::DID_FILETYPE) {
