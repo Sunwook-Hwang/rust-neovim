@@ -1,6 +1,5 @@
 //! Active iterator and callback payloads preserve vector reallocation and oneshot ordering.
 use super::{
-    field,
     registration::{ActiveCommand, FastPatternKind},
     registry,
 };
@@ -226,15 +225,30 @@ pub(super) fn duplicate_with_size(text: Option<&CStr>) -> (*mut u8, usize) {
         }
     }
 }
-pub(super) fn stack_entry() -> *mut u8 {
+#[repr(C)]
+struct EstackEntry {
+    lnum: i32,
+    _pad: u32,
+    name: *mut u8,
+    etype: i32,
+    _pad2: u32,
+    info: *mut ActiveCommand,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<EstackEntry>() == crate::autocmd::registration::STACK_ITEM);
+    assert!(core::mem::offset_of!(EstackEntry, name) == STACK_NAME);
+    assert!(core::mem::offset_of!(EstackEntry, info) == STACK_INFO);
+};
+
+fn with_stack_entry<R>(f: impl FnOnce(&mut EstackEntry) -> R) -> R {
     // SAFETY: Main-thread autocmd execution always has an active `estack` frame.
-    unsafe {
+    let entry = unsafe {
         let stack = &*crate::autocmd::registration::STACK;
-        debug_assert!(stack.len > 0);
-        stack
-            .data
-            .add((stack.len as usize - 1) * crate::autocmd::registration::STACK_ITEM)
-    }
+        assert!(stack.len > 0);
+        &mut *stack.data.cast::<EstackEntry>().add(stack.len as usize - 1)
+    };
+    f(entry)
 }
 #[inline]
 fn match_pattern(
@@ -277,13 +291,16 @@ fn match_pattern(
 /// Clears the current entry's borrowed name and drops the reference it held
 /// on `(*apc).last_pattern`.
 pub(super) fn release_stack_name(apc: &ActiveCommand) {
-    // SAFETY: Main-thread autocmd `estack` entry owns a reference on `apc.last_pattern` when non-null.
-    unsafe {
-        let name = field::<*mut u8>(stack_entry().cast(), STACK_NAME);
-        if !(*name).is_null() {
-            *name = ptr::null_mut();
-            crate::autocmd::registry::unref_pattern(apc.last_pattern);
+    let had_name = with_stack_entry(|entry| {
+        if entry.name.is_null() {
+            false
+        } else {
+            entry.name = ptr::null_mut();
+            true
         }
+    });
+    if had_name {
+        crate::autocmd::registry::unref_pattern(apc.last_pattern);
     }
 }
 
@@ -294,7 +311,6 @@ pub(crate) static NAME_BUILDS: core::sync::atomic::AtomicU64 =
 pub(super) fn next(apc: &mut ActiveCommand) {
     // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
     unsafe {
-        let entry = stack_entry();
         let fname = super::groups::opt_cstr(apc.filename);
         let short = super::groups::opt_cstr(apc.shortname);
         let tail = super::groups::opt_cstr(apc.tail);
@@ -349,13 +365,16 @@ pub(super) fn next(apc: &mut ActiveCommand) {
                     }
                     // The entry borrows the pattern's name and holds a reference
                     // on it, so deleting the autocmd mid-fire cannot free it.
-                    let old = field::<*mut u8>(entry.cast(), STACK_NAME);
                     (*pat).refs += 1;
-                    if !(*old).is_null() {
+                    let had_old = with_stack_entry(|entry| {
+                        let had_old = !entry.name.is_null();
+                        entry.name = text;
+                        entry.info = apc;
+                        had_old
+                    });
+                    if had_old {
                         crate::autocmd::registry::unref_pattern(apc.last_pattern);
                     }
-                    *old = text;
-                    *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = apc;
                 }
                 apc.last_pattern = pat;
                 apc.index = i;
@@ -368,7 +387,7 @@ pub(super) fn next(apc: &mut ActiveCommand) {
             return;
         }
         release_stack_name(apc);
-        *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = ptr::null_mut();
+        with_stack_entry(|entry| entry.info = ptr::null_mut());
         apc.last_pattern = ptr::null_mut();
         apc.index = usize::MAX;
     }
