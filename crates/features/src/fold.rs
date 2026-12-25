@@ -22,11 +22,8 @@ pub mod host {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn state() -> *const i32 {
-        crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast()
+    pub(crate) fn in_insert_mode() -> bool {
+        crate::startup::globals_retired::State.int(0) & MODE_INSERT != 0
     }
     #[inline(always)]
     pub fn invalid() -> usize {
@@ -154,6 +151,16 @@ impl<'a> FoldListMut<'a> {
     #[inline]
     fn from_mut(ga: &'a mut GArray) -> Self {
         Self(ga)
+    }
+
+    #[inline]
+    fn from_window(window: &'a mut reovim_state::typed_refs::LiveWindowMut<'_>) -> Self {
+        // SAFETY: Exclusive `&'a mut LiveWindowMut` grants exclusive access for `'a` to its initialized `w_folds` growarray.
+        Self(unsafe {
+            &mut *window
+                .field_ptr(reovim_state::typed_refs::win::FOLDS)
+                .cast::<GArray>()
+        })
     }
 
     #[inline]
@@ -664,12 +671,26 @@ macro_rules! export {($internal:ident,$name:ident,($($arg:ident:$ty:ty),*)->$ret
 };}
 safe_query_export!(pub(crate) reovim_fold_clone,(from:*mut GArray,to:*mut GArray)->(),{clone_tree_safe(FoldList::from_ref(&*from),&mut FoldListMut::from_mut(&mut *to))});
 safe_query_export!(pub(crate) reovim_fold_delete_tree,(buffer:*mut c_void,array:*mut GArray)->(),{let _=buffer;delete_tree_safe(&mut FoldListMut::from_mut(&mut *array))});
-export!(fold_adjust_internal,reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);let insert_mode=*host::state()&MODE_INSERT!=0;if insert_mode&&amount==1&&line2==i32::MAX{line1-=1;}let ga=&mut *live_window_mut(window).field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();adjust_safe(&mut FoldListMut::from_mut(ga),line1,line2,amount,after,insert_mode)});
-safe_query_export!(pub(crate) reovim_fold_copy_state,(from:*mut c_void,to:*mut c_void)->(),{let src_win=live_window(from);let mut dst_win=live_window_mut(to);dst_win.write(reovim_state::typed_refs::win::FOLD_MANUAL,src_win.read(reovim_state::typed_refs::win::FOLD_MANUAL));dst_win.write(reovim_state::typed_refs::win::FOLDINVALID,src_win.read(reovim_state::typed_refs::win::FOLDINVALID));let dst=&mut *dst_win.field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();clone_tree_safe(FoldList::from_window(src_win),&mut FoldListMut::from_mut(dst));});
+export!(fold_adjust_internal,reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);let insert_mode=host::in_insert_mode();if insert_mode&&amount==1&&line2==i32::MAX{line1-=1;}let ga=&mut *live_window_mut(window).field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();adjust_safe(&mut FoldListMut::from_mut(ga),line1,line2,amount,after,insert_mode)});
+pub(crate) fn reovim_fold_copy_state(from: *mut c_void, to: *mut c_void) {
+    let src_win = live_window(from);
+    let mut dst_win = live_window_mut(to);
+    dst_win.write(
+        reovim_state::typed_refs::win::FOLD_MANUAL,
+        src_win.read(reovim_state::typed_refs::win::FOLD_MANUAL),
+    );
+    dst_win.write(
+        reovim_state::typed_refs::win::FOLDINVALID,
+        src_win.read(reovim_state::typed_refs::win::FOLDINVALID),
+    );
+    clone_tree_safe(
+        FoldList::from_window(src_win),
+        &mut FoldListMut::from_window(&mut dst_win),
+    );
+}
 export!(fold_clear_internal,reovim_fold_clear,(window:*mut c_void)->(),{let mut w=live_window_mut(window);let ga=&mut *w.field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();delete_tree_safe(&mut FoldListMut::from_mut(ga));w.write(reovim_state::typed_refs::win::FOLDINVALID,false);});
 safe_query_export!(pub(crate) reovim_fold_init,(window:*mut c_void)->(),{live_window_mut(window).field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>().write(new_garray(mem::size_of::<Fold>() as i32,10))});
-pub(crate) fn fold_any_internal(window: *mut c_void) -> i32 {
-    let w = live_window(window);
+pub(super) fn fold_any_live(w: reovim_state::typed_refs::LiveWindow<'_>) -> i32 {
     let Some(buffer) = w.buffer() else {
         return 0;
     };
@@ -680,6 +701,9 @@ pub(crate) fn fold_any_internal(window: *mut c_void) -> i32 {
             && w.read(reovim_state::typed_refs::win::FOLDENABLE) != 0
             && (!window_method(w, 3, b'u') || !FoldList::from_window(w).as_slice().is_empty()),
     )
+}
+pub(crate) fn fold_any_internal(window: *mut c_void) -> i32 {
+    fold_any_live(live_window(window))
 }
 /// # Safety
 /// Actual Native fold/window storage and allocator obey their original contracts.
@@ -865,28 +889,22 @@ fn manual_window(
         next: i32::MAX,
         done: 0,
     };
-    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
-    let found_fold = unsafe {
-        let ga = &mut *w
-            .field_ptr(reovim_state::typed_refs::win::FOLDS)
-            .cast::<GArray>();
-        let (found_fold, _) = manual_tree_safe(
-            FoldListMut::from_mut(ga).as_mut_slice(),
-            line,
-            0,
-            0,
-            ManualCtx {
-                opening,
-                recursive,
-                foldlevel,
-            },
-            &mut state,
-        );
-        if found_fold && state.done & 1 != 0 {
-            retired::changed_window_setting(window);
-        }
-        found_fold
-    };
+    let (found_fold, _) = manual_tree_safe(
+        FoldListMut::from_window(&mut w).as_mut_slice(),
+        line,
+        0,
+        0,
+        ManualCtx {
+            opening,
+            recursive,
+            foldlevel,
+        },
+        &mut state,
+    );
+    if found_fold && state.done & 1 != 0 {
+        // SAFETY: `window` is a live `win_T` on the editor main thread.
+        unsafe { retired::changed_window_setting(window) };
+    }
     if found_fold {
         w.write(reovim_state::typed_refs::win::FOLD_MANUAL, true);
         state.done |= 2;
@@ -901,19 +919,14 @@ fn manual_window(
 fn new_level_window(window: *mut c_void) {
     check_update(window);
     let mut w = live_window_mut(window);
-    // SAFETY: `window` is a live `win_T` on the editor main thread.
-    unsafe {
-        if w.read(reovim_state::typed_refs::win::FOLD_MANUAL) {
-            let ga = &mut *w
-                .field_ptr(reovim_state::typed_refs::win::FOLDS)
-                .cast::<GArray>();
-            for f in FoldListMut::from_mut(ga).as_mut_slice() {
-                f.flags = LEVEL;
-            }
-            w.write(reovim_state::typed_refs::win::FOLD_MANUAL, false);
+    if w.read(reovim_state::typed_refs::win::FOLD_MANUAL) {
+        for f in FoldListMut::from_window(&mut w).as_mut_slice() {
+            f.flags = LEVEL;
         }
-        retired::changed_window_setting(window);
+        w.write(reovim_state::typed_refs::win::FOLD_MANUAL, false);
     }
+    // SAFETY: `window` is a live `win_T` on the editor main thread.
+    unsafe { retired::changed_window_setting(window) };
 }
 pub(super) fn fold_level(line: i32) -> i32 {
     let window = host::current_window();
@@ -941,7 +954,7 @@ pub(crate) fn fold_deepest_window_internal(window: *mut c_void) -> i32 {
 pub unsafe fn reovim_fold_deepest_window(window: *mut c_void) -> i32 {
     fold_deepest_window_internal(window)
 }
-safe_query_export!(pub reovim_fold_check_close,()->(),{if reovim_base::option_values::FOLDCLOSE.first_byte()!=0&& let Some(cw)=crate::value::window::host::curwin_live_mut(){let window=cw.as_ptr();check_update(window);let cursor_line=cw.read(reovim_state::typed_refs::win::CURSOR).line;let foldlevel=cw.read(reovim_state::typed_refs::win::FOLDLEVEL) as i32;let ga=&mut *cw.field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();if close_recursive_safe(FoldListMut::from_mut(ga).as_mut_slice(),cursor_line,foldlevel){retired::changed_window_setting(window);}}});
+safe_query_export!(pub reovim_fold_check_close,()->(),{if reovim_base::option_values::FOLDCLOSE.first_byte()!=0&& let Some(mut cw)=crate::value::window::host::curwin_live_mut(){let window=cw.as_ptr();check_update(window);let cursor_line=cw.read(reovim_state::typed_refs::win::CURSOR).line;let foldlevel=cw.read(reovim_state::typed_refs::win::FOLDLEVEL) as i32;if close_recursive_safe(FoldListMut::from_window(&mut cw).as_mut_slice(),cursor_line,foldlevel){retired::changed_window_setting(window);}}});
 
 use crate::value::mbyte::Position;
 #[repr(C)]
@@ -1072,7 +1085,7 @@ fn find_fold(
         }
         return false;
     }
-    let w = live_window_mut(window);
+    let mut w = live_window_mut(window);
     let foldlevel = w.read(reovim_state::typed_refs::win::FOLDLEVEL);
     let foldminlines = w.read(reovim_state::typed_refs::win::FOLDMINLINES);
     let entries_ptr = w
@@ -1095,11 +1108,8 @@ fn find_fold(
             }
         }
         if first == 0 {
-            let ga = &mut *w
-                .field_ptr(reovim_state::typed_refs::win::FOLDS)
-                .cast::<GArray>();
             let res = find_fold_in_tree_safe(
-                FoldListMut::from_mut(ga).into_mut_slice(),
+                FoldListMut::from_window(&mut w).into_mut_slice(),
                 line,
                 foldlevel,
                 foldminlines,
@@ -1410,21 +1420,20 @@ fn create_fold(window: *mut c_void, mut start: Position, mut end: Position) {
     check_update(window);
     let mut w = live_window_mut(window);
     let foldlevel = w.read(reovim_state::typed_refs::win::FOLDLEVEL);
-    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
-    unsafe {
-        let ga = &mut *w
-            .field_ptr(reovim_state::typed_refs::win::FOLDS)
-            .cast::<GArray>();
-        let (use_level, needs_close) =
-            create_fold_in_list_safe(FoldListMut::from_mut(ga), start.line, end.line, foldlevel);
-        if needs_close {
-            repeat(start, 1, false);
-        }
-        if !use_level {
-            w.write(reovim_state::typed_refs::win::FOLD_MANUAL, true);
-        }
-        retired::changed_window_setting(window);
+    let (use_level, needs_close) = create_fold_in_list_safe(
+        FoldListMut::from_window(&mut w),
+        start.line,
+        end.line,
+        foldlevel,
+    );
+    if needs_close {
+        repeat(start, 1, false);
     }
+    if !use_level {
+        w.write(reovim_state::typed_refs::win::FOLD_MANUAL, true);
+    }
+    // SAFETY: `window` is a live `win_T` on the editor main thread.
+    unsafe { retired::changed_window_setting(window) };
 }
 
 #[derive(Clone, Copy)]
@@ -1785,61 +1794,63 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
     let cw_ptr = cw.as_ptr();
     check_update(cw_ptr);
     let mut result = 0;
-    // SAFETY: `cw` is the live `curwin` on the main thread with an initialized fold tree.
-    unsafe {
-        for _ in 0..count {
-            let foldlevel = cw.read(reovim_state::typed_refs::win::FOLDLEVEL);
-            let foldminlines = cw.read(reovim_state::typed_refs::win::FOLDMINLINES);
-            let mut cursor = cw.read(reovim_state::typed_refs::win::CURSOR);
-            let ga = &mut *cw
-                .field_ptr(reovim_state::typed_refs::win::FOLDS)
-                .cast::<GArray>();
-            let list = FoldListMut::from_mut(ga);
-            if list.is_empty() {
-                break;
+    for _ in 0..count {
+        let foldlevel = cw.read(reovim_state::typed_refs::win::FOLDLEVEL);
+        let foldminlines = cw.read(reovim_state::typed_refs::win::FOLDMINLINES);
+        let mut cursor = cw.read(reovim_state::typed_refs::win::CURSOR);
+        let list = FoldListMut::from_window(&mut cw);
+        if list.is_empty() {
+            break;
+        }
+        let found_line = move_to_step_safe(
+            list.into_mut_slice(),
+            MoveToCtx {
+                cursor: cursor.line,
+                updown,
+                direction,
+                foldlevel,
+                foldminlines,
+            },
+            // SAFETY: `cw_ptr` is the live `curwin` on the main thread.
+            |l| unsafe { retired::plines_win_nofold(cw_ptr, l) },
+        );
+        if found_line != cursor.line {
+            if result == 0 {
+                retired::setpcmark();
             }
-            let found_line = move_to_step_safe(
-                list.into_mut_slice(),
-                MoveToCtx {
-                    cursor: cursor.line,
-                    updown,
-                    direction,
-                    foldlevel,
-                    foldminlines,
-                },
-                |l| retired::plines_win_nofold(cw_ptr, l),
-            );
-            if found_line != cursor.line {
-                if result == 0 {
-                    retired::setpcmark();
-                }
-                cursor.line = found_line;
-                cursor.col = 0;
-                cw.write(reovim_state::typed_refs::win::CURSOR, cursor);
-                result = 1;
-            } else {
-                break;
-            }
+            cursor.line = found_line;
+            cursor.col = 0;
+            cw.write(reovim_state::typed_refs::win::CURSOR, cursor);
+            result = 1;
+        } else {
+            break;
         }
     }
     result
 }
 pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
-    let w = live_window(window);
-    let foldmethod = w.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
-    let method = |index, letter| method_matches(foldmethod, index, letter);
-    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
-    unsafe {
-        if reovim_base::editor_globals::disable_fold_update() != 0
-            || (*host::state() & MODE_INSERT != 0 && !method(0, b'i'))
-            || reovim_base::editor_globals::need_diff_redraw()
-        {
-            return;
-        }
-        let array = &mut *w
-            .field_ptr(reovim_state::typed_refs::win::FOLDS)
-            .cast::<GArray>();
-        let mut list = FoldListMut::from_mut(array);
+    let mut w = live_window_mut(window);
+    let (is_indent, needs_engine) = {
+        let foldmethod = w
+            .as_ref()
+            .read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
+        let is_method = |index, letter| method_matches(foldmethod, index, letter);
+        let is_indent = is_method(0, b'i');
+        let needs_engine = is_indent
+            || is_method(1, b'x')
+            || is_method(2, b'r')
+            || is_method(0, b'd')
+            || is_method(0, b's');
+        (is_indent, needs_engine)
+    };
+    if reovim_base::editor_globals::disable_fold_update() != 0
+        || (host::in_insert_mode() && !is_indent)
+        || reovim_base::editor_globals::need_diff_redraw()
+    {
+        return;
+    }
+    {
+        let mut list = FoldListMut::from_window(&mut w);
         if !list.is_empty() {
             let start = match list.find(top.min(bottom)) {
                 Ok(i) | Err(i) => i,
@@ -1852,19 +1863,12 @@ pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
                 fold.small = NONE;
             }
         }
-        if method(0, b'i')
-            || method(1, b'x')
-            || method(2, b'r')
-            || method(0, b'd')
-            || method(0, b's')
-        {
-            let previous = reovim_base::editor_globals::got_int();
-            reovim_base::editor_globals::set_got_int(false);
-            engine::update(window, top, bottom);
-            reovim_base::editor_globals::set_got_int(
-                reovim_base::editor_globals::got_int() | previous,
-            );
-        }
+    }
+    if needs_engine {
+        let previous = reovim_base::editor_globals::got_int();
+        reovim_base::editor_globals::set_got_int(false);
+        engine::update(w, top, bottom);
+        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | previous);
     }
 }
 pub fn reovim_fold_create(window: *mut c_void, start: Position, end: Position) {
@@ -1873,7 +1877,7 @@ pub fn reovim_fold_create(window: *mut c_void, start: Position, end: Position) {
 pub fn reovim_fold_delete(window: *mut c_void, start: i32, end: i32, recursive: i32, visual: bool) {
     delete_fold(window, start, end, recursive != 0, visual);
 }
-safe_query_export!(pub(crate) reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),{let _=window;if move_range_safe(&mut FoldListMut::from_mut(&mut *array),first,last,destination,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
+safe_query_export!(pub(crate) reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),{let _=window;if move_range_safe(&mut FoldListMut::from_mut(&mut *array),first,last,destination,host::in_insert_mode()){retired::set_fold_changed(true);}});
 pub fn reovim_fold_move_to(updown: bool, direction: i32, count: i32) -> i32 {
     move_to(updown, direction, count)
 }

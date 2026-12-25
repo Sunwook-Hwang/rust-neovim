@@ -3,43 +3,42 @@ use super::*;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_put_line as reovim_put_line;
 use std::fmt::Write as _;
 fn visual() {
-    // SAFETY: Main-thread visual/window globals are initialized.
-    unsafe {
-        let w = *super::host::current();
-        if !reovim_base::editor_globals::visual_active() || reovim_fold_any(w) == 0 {
-            return;
-        }
-        let cursor_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::CURSOR);
-        let mut visual = reovim_base::editor_globals::VISUAL.get();
-        let mut cursor = *cursor_ptr;
-        let end_folded = {
-            let visual_first =
-                (visual.line, visual.col, visual.extra) <= (cursor.line, cursor.col, cursor.extra);
-            let (start, end) = if visual_first {
-                (&mut visual, &mut cursor)
-            } else {
-                (&mut cursor, &mut visual)
-            };
-            if has_fold(w, start.line, Some(&mut start.line), None, true, None) {
-                start.col = 0;
-            }
-            let end_folded = has_fold(w, end.line, None, Some(&mut end.line), true, None);
-            if end_folded {
-                end.col = retired::ml_get_len(end.line);
-                if end.col > 0 && reovim_base::option_values::SELECTION.first_byte() == b'o' {
-                    end.col -= 1;
-                }
-            }
-            end_folded
-        };
-        reovim_base::editor_globals::VISUAL.set(visual);
-        *cursor_ptr = cursor;
-        if !end_folded {
-            return;
-        }
-        retired::mb_adjust_cursor();
+    let Some(mut cw) = crate::value::window::host::curwin_live_mut() else {
+        return;
+    };
+    if !reovim_base::editor_globals::visual_active() || fold_any_live(cw.as_ref()) == 0 {
+        return;
     }
+    let w = cw.as_ptr();
+    let mut visual = reovim_base::editor_globals::VISUAL.get();
+    let mut cursor = cw.read(reovim_state::typed_refs::win::CURSOR);
+    let end_folded = {
+        let visual_first =
+            (visual.line, visual.col, visual.extra) <= (cursor.line, cursor.col, cursor.extra);
+        let (start, end) = if visual_first {
+            (&mut visual, &mut cursor)
+        } else {
+            (&mut cursor, &mut visual)
+        };
+        if has_fold(w, start.line, Some(&mut start.line), None, true, None) {
+            start.col = 0;
+        }
+        let end_folded = has_fold(w, end.line, None, Some(&mut end.line), true, None);
+        if end_folded {
+            end.col = retired::ml_get_len(end.line);
+            if end.col > 0 && reovim_base::option_values::SELECTION.first_byte() == b'o' {
+                end.col -= 1;
+            }
+        }
+        end_folded
+    };
+    reovim_base::editor_globals::VISUAL.set(visual);
+    cw.write(reovim_state::typed_refs::win::CURSOR, cursor);
+    if !end_folded {
+        return;
+    }
+    // SAFETY: Main-thread cursor and buffer state are initialized.
+    unsafe { retired::mb_adjust_cursor() };
 }
 pub(super) fn reovim_fold_script_closed(args: *mut c_void, result: *mut c_void, end: bool) {
     // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
@@ -50,32 +49,30 @@ pub(super) fn reovim_fold_script_closed(args: *mut c_void, result: *mut c_void, 
     }
 }
 /// `foldclosed(line)` and `foldclosedend(line)` in the current window.
-/// # Safety
-/// The fold hosts and the current window are live (editor main thread).
 pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
-    // SAFETY: Main-thread current window and fold tree are initialized.
-    unsafe {
-        let w = *super::host::current();
-        let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::BUFFER);
-        if line < 1
-            || line > reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf).line_count()
-        {
-            return None;
-        }
-        let (mut first, mut last) = (0, 0);
-        has_fold(w, line, Some(&mut first), Some(&mut last), false, None).then_some((first, last))
+    let w = crate::value::window::host::curwin_live()?;
+    let buf = w.buffer()?;
+    if line < 1 || line > buf.line_count() {
+        return None;
     }
+    let (mut first, mut last) = (0, 0);
+    has_fold(
+        w.as_ptr(),
+        line,
+        Some(&mut first),
+        Some(&mut last),
+        false,
+        None,
+    )
+    .then_some((first, last))
 }
 pub(super) fn reovim_fold_script_level(args: *mut c_void, result: *mut c_void) {
-    // SAFETY: `args`, `result`, and the current window/buffer are live on the main thread.
+    // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
-        let w = *super::host::current();
-        let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::BUFFER);
-        if line >= 1
-            && line <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf).line_count()
+        if let Some(buf) = crate::value::window::host::curwin_live().and_then(|w| w.buffer())
+            && line >= 1
+            && line <= buf.line_count()
         {
             field::<i64>(result, retired::TV_NUMBER).write(fold_level(line) as i64);
         }
@@ -156,41 +153,26 @@ fn write_session_lines(file: *mut c_void, lines: &[String]) -> i32 {
 }
 
 pub(super) fn reovim_fold_put(file: *mut c_void, w: *mut c_void) -> i32 {
-    // SAFETY: `file` is a valid session `FILE*` and `w` is a live `win_T*` on the main thread.
-    unsafe {
-        let folds_ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::FOLDS)
-            .cast::<GArray>();
-        if method(w, 3, b'u') {
-            if reovim_put_line(file, c"silent! normal! zE".as_ptr().cast()) == 0 {
-                return 0;
-            }
-            let mut tree_lines = Vec::new();
-            collect_fold_tree_lines(FoldList::from_ref(folds_ga), 0, &mut tree_lines);
-            if write_session_lines(file, &tree_lines) == 0
-                || reovim_put_line(file, c"let &fdl = &fdl".as_ptr().cast()) == 0
-            {
-                return 0;
-            }
+    let Some(win) = reovim_state::typed_refs::LiveWindow::find(w) else {
+        return 1;
+    };
+    let folds = FoldList::from_window(win);
+    if window_method(win, 3, b'u') {
+        let mut tree_lines = vec!["silent! normal! zE\0".to_owned()];
+        collect_fold_tree_lines(folds, 0, &mut tree_lines);
+        tree_lines.push("let &fdl = &fdl\0".to_owned());
+        if write_session_lines(file, &tree_lines) == 0 {
+            return 0;
         }
-        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::FOLD_MANUAL)
-        {
-            let limit = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::FOLDLEVEL);
-            let mut open_lines = Vec::new();
-            let mut level_at = |lnum: i32| fold_level_window(w, lnum);
-            collect_open_tree_lines(
-                FoldList::from_ref(folds_ga),
-                0,
-                limit,
-                &mut level_at,
-                &mut open_lines,
-            );
-            write_session_lines(file, &open_lines)
-        } else {
-            1
-        }
+    }
+    if win.read(reovim_state::typed_refs::win::FOLD_MANUAL) {
+        let limit = win.read(reovim_state::typed_refs::win::FOLDLEVEL);
+        let mut open_lines = Vec::new();
+        let mut level_at = |lnum: i32| level_safe(folds, lnum);
+        collect_open_tree_lines(folds, 0, limit, &mut level_at, &mut open_lines);
+        write_session_lines(file, &open_lines)
+    } else {
+        1
     }
 }
 pub fn reovim_fold_visual() {
