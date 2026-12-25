@@ -487,7 +487,6 @@ pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
 fn create_environment(
-    env: *mut c_void,
     clear_env: bool,
     is_terminal: bool,
     is_rpc: bool,
@@ -495,7 +494,7 @@ fn create_environment(
 ) -> *mut c_void {
     // SAFETY: Main-thread job environment creation with optional dict/pty pointers.
     unsafe {
-        (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(env.cast_const().cast(), clear_env, is_terminal, is_rpc, pty_name)).cast()
+        (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(None, clear_env, is_terminal, is_rpc, pty_name)).cast()
     }
 }
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;
@@ -1095,7 +1094,7 @@ pub(super) fn reovim_command_restart_argv() -> *const List {
 }
 
 pub(super) fn reovim_command_restart_environment() -> *mut c_void {
-    create_environment(ptr::null_mut(), false, false, false, ptr::null())
+    create_environment(false, false, false, ptr::null())
 }
 
 pub(super) extern "C-unwind" fn reovim_command_restart_job(

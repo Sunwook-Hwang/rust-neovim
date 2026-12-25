@@ -4685,7 +4685,9 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
             let mut tried=[0usize; 16];
             crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
             error_kind=8;
-            let ok=crate::value::reovim_tv_dict_get_callback(crate::options::host::cmdline_color_global_dictionary(),c"Nvim_color_cmdline".as_ptr().cast(),18,&mut global);
+            let found=crate::options::host::cmdline_color_global_dictionary().as_mut().map_or(Some(Callback::None),|dictionary| dictionary.callback(b"Nvim_color_cmdline"));
+            let ok=found.is_some();
+            global=found.unwrap_or_default();
             crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
             callback=&raw mut global;
             if error.kind!= -1 || !ok { failed=true;break 'work; }
@@ -5140,7 +5142,8 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
         }
         let Some(text) = dict_ref.find("completion").map_or(Some(ptr::null()), |value| value.to_cstr_ptr(&mut completion_buffer)) else { return; };
         completion=text;
-        if !crate::value::reovim_tv_dict_get_callback(dictionary,c"highlight".as_ptr().cast(),9,&mut callback) { return; }
+        let Some(highlight)=(*dictionary).callback(b"highlight") else { return; };
+        callback=highlight;
     } else {
         let Some(p) = arg0.to_cstr_ptr(&mut prompt_buffer) else { return; };
         prompt = p;

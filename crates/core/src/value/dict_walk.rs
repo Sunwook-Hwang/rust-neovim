@@ -71,7 +71,7 @@ impl Dict {
 
     /// The items in the order of the table, with the hashes of their names.
     #[inline]
-    fn items(&self) -> impl Iterator<Item = (&DictItem, usize)> {
+    pub fn items(&self) -> impl Iterator<Item = (&DictItem, usize)> {
         let item = |slot| Some((self.item_of(slot)?, slot.hash));
         self.slots().iter().filter_map(item).take(self.len())
     }
@@ -107,7 +107,23 @@ impl Dict {
     /// The item with this name.
     #[inline]
     pub fn find_item(&self, name: &[u8]) -> Option<&DictItem> {
-        self.item_of(self.lookup(name, hash_bytes(name)))
+        self.find_hashed(name, hash_bytes(name))
+    }
+
+    /// The item with this name, whose hash [`Self::items`] of another dictionary gave.
+    #[inline]
+    pub fn find_hashed(&self, name: &[u8], hash: usize) -> Option<&DictItem> {
+        self.item_of(self.lookup(name, hash))
+    }
+
+    #[inline]
+    pub fn find_item_mut(&mut self, name: &[u8]) -> Option<&mut DictItem> {
+        self.item_at_mut(self.place_of(name)?)
+    }
+
+    #[inline]
+    pub fn find_value_mut(&mut self, name: &[u8]) -> Option<&mut Value> {
+        self.find_item_mut(name).map(|item| &mut item.value)
     }
 
     /// The place of the item with this name, until the dictionary changes.

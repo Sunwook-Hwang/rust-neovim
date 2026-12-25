@@ -381,7 +381,6 @@ pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: D
 val_entry!("tv_dict_alloc", entry_tv_dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict);
 val_entry!("tv_dict_free", entry_tv_dict_free, reovim_tv_dict_free, (d: *mut Dict) -> ());
 val_entry!("tv_dict_unref", entry_tv_dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> ());
-val_entry!("tv_dict_find", entry_tv_dict_find, reovim_tv_dict_find, (d: *const Dict, key: *const u8, len: isize) -> *mut DictItem);
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
 val_entry!("tv_dict_add_list", entry_tv_dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32);
 val_entry!("tv_dict_add_nr", entry_tv_dict_add_nr, reovim_tv_dict_add_nr, (d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32);

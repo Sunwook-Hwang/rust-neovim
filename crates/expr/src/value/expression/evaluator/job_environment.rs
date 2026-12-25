@@ -2,7 +2,7 @@
 use self::job_environment_funcs_retired::{PTY_IGNORED_ENV_VARS, REQUIRED_ENV_VARS, job_server};
 use super::*;
 use core::ffi::CStr;
-use reovim_features::safe_facade::{DictMut as FacadeDictMut, DictRef as FacadeDictRef};
+use reovim_features::safe_facade::DictMut as FacadeDictMut;
 
 const MICROSOFT: bool = cfg!(windows);
 
@@ -22,15 +22,15 @@ fn remove(dict: &mut Dict, key: &CStr) {
 }
 
 /// # Safety
-/// Caller supplies valid optional `custom` dict item and `term` C string on the editor main thread.
+/// Caller supplies a valid optional `term` C string on the editor main thread.
 pub unsafe fn reovim_job_environment(
-    custom: *const DictItem,
+    custom: Option<&Value>,
     clear: bool,
     pty: bool,
     address: bool,
     term: *const u8,
 ) -> *mut Dict {
-    // SAFETY: Caller supplies valid optional `custom` dict item and `term` C string on main thread.
+    // SAFETY: Caller supplies a valid optional `term` C string on main thread.
     unsafe {
         let env = crate::value::reovim_tv_dict_alloc();
         if !clear {
@@ -60,8 +60,8 @@ pub unsafe fn reovim_job_environment(
                 replace(&mut *env, c"NVIM", CStr::from_ptr(name.cast()));
             }
         }
-        if !custom.is_null()
-            && let Some(custom_dict) = TypvalRef::from_ref(&(*custom).value).as_dict_ptr()
+        if let Some(custom_dict) =
+            custom.and_then(|custom| TypvalRef::from_ref(custom).as_dict_ptr())
         {
             if MICROSOFT {
                 crate::value::each_dict(custom_dict, |_, item| {
@@ -77,18 +77,9 @@ pub unsafe fn reovim_job_environment(
                 add_all(env, custom_dict);
             }
         }
-        if pty && let Some(env_ref) = FacadeDictRef::from_ptr(env) {
+        if pty {
             for key in REQUIRED_ENV_VARS {
-                let missing = match key.to_str() {
-                    Ok(k) => !env_ref.contains(k),
-                    Err(_) => crate::value::reovim_tv_dict_find(
-                        env,
-                        key.as_ptr().cast(),
-                        key.to_bytes().len() as isize,
-                    )
-                    .is_null(),
-                };
-                if missing {
+                if (*env).find_item(key.to_bytes()).is_none() {
                     let key_ptr: *const u8 = key.as_ptr().cast();
                     let text = funcs_retired::native::os_getenv(key_ptr);
                     if !text.is_null() {

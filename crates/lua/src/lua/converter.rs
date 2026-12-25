@@ -1258,12 +1258,9 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                                 current.value,
                                                 props.string_keys as isize,
                                             );
-                                            let item = value::reovim_tv_dict_find(
-                                                (*current.value).data.dict,
-                                                c"_VAL".as_ptr().cast(),
-                                                4,
-                                            );
-                                            current.value = ptr::addr_of_mut!((*item).value);
+                                            current.value = (*(*current.value).dict_ptr())
+                                                .find_value_mut(b"_VAL")
+                                                .expect("a special dictionary has a _VAL");
                                             (*(*current.value).data.list.ptr()).lua_ref = reference;
                                             current.length = props.string_keys;
                                         } else {

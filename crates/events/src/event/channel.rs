@@ -1142,7 +1142,8 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
         if buffered {
             if eof {
                 if !dict.is_null() {
-                    if value::reovim_tv_dict_find(dict, kind, -1).is_null() {
+                    let name = CStr::from_ptr(kind.cast()).to_bytes();
+                    if (*dict).find_item(name).is_none() {
                         let bytes = {
                             let r = (*ch.cast::<ChannelRepr>()).reader_mut(slot);
                             if r.buffer.len > 0 {
@@ -1152,12 +1153,7 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
                             }
                         };
                         let list = buffer_list(bytes);
-                        value::reovim_tv_dict_add_list(
-                            dict,
-                            kind,
-                            CStr::from_ptr(kind.cast()).count_bytes(),
-                            list,
-                        );
+                        value::reovim_tv_dict_add_list(dict, kind, name.len(), list);
                     } else {
                         let kind_cstr = crate::autocmd::opt_cstr(kind);
                         retired::channel_error(retired::ChannelError::DuplicateStreamKey {

@@ -12,7 +12,7 @@ pub(super) use crate::paths::retired::{
 use crate::{
     options::OptionSet,
     startup::globals_retired,
-    value::{Callback, List, typval_retired::reovim_dictionary_number_buffer as dict_num_buf},
+    value::{Callback, List},
 };
 use core::{
     cell::{Cell, RefCell},
@@ -33,11 +33,6 @@ macro_rules! global_ptr {
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
 global_ptr!(cell state_ptr, State, i32);
-
-#[inline]
-pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
-    dict_num_buf.get().cast()
-}
 
 // File-scope statics previously owned by `tag.c`.
 

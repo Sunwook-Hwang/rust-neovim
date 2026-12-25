@@ -287,38 +287,31 @@ pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) 
     }
 }
 
+fn read_job_callbacks(
+    options: &mut Dict,
+    stdout: &mut Callback,
+    stderr: &mut Callback,
+    exit: &mut Callback,
+) -> Option<()> {
+    *stdout = options.callback(b"on_stdout")?;
+    *stderr = options.callback(b"on_stderr")?;
+    *exit = options.callback(b"on_exit")?;
+    Some(())
+}
+
 pub(crate) fn reovim_system_job_callbacks(
     options: &mut Dict,
     stdout: &mut CallbackReader,
     stderr: &mut CallbackReader,
     exit: &mut Callback,
 ) -> bool {
-    // SAFETY: `options`, `stdout`, `stderr`, and `exit` are live references; rolls back partial callbacks on failure.
-    let ok = unsafe {
-        let loaded = crate::value::reovim_tv_dict_get_callback(
-            options,
-            c"on_stdout".as_ptr().cast(),
-            9,
-            &raw mut stdout.callback,
-        ) && crate::value::reovim_tv_dict_get_callback(
-            options,
-            c"on_stderr".as_ptr().cast(),
-            9,
-            &raw mut stderr.callback,
-        ) && crate::value::reovim_tv_dict_get_callback(
-            options,
-            c"on_exit".as_ptr().cast(),
-            7,
-            exit,
-        );
-        if !loaded {
+    if read_job_callbacks(options, &mut stdout.callback, &mut stderr.callback, exit).is_none() {
+        // SAFETY: the readers and `exit` are live; what was read before the error is given back.
+        unsafe {
             hosts::reovim_channel_reader_free_native(stdout);
             hosts::reovim_channel_reader_free_native(stderr);
             crate::value::expression::callback_release(exit);
         }
-        loaded
-    };
-    if !ok {
         return false;
     }
     let dref = DictRef::from_ref(options);

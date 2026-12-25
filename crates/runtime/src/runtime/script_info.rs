@@ -116,21 +116,11 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             ic: retired::ignore_case_pattern(),
             ..Match::default()
         };
-        if args.kind == 5 {
-            let dict = args.dict_ptr();
-            let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);
+        if let Some(dict) = args.as_dict() {
             let mut buffer = [0u8; 65];
-            if sid.is_null() {
-                pat = dict
-                    .as_ref()
-                    .map_or(ptr::null_mut(), |dict| dict.text_copy(b"name"));
-                if !pat.is_null() {
-                    matches.prog = reovim_vim_regcomp(pat, 3);
-                }
-            } else {
+            if let Some(val) = dict.find_value(b"sid") {
                 let mut error = false;
-                let val = &raw const (*sid).value;
-                id = value::reovim_tv_get_number_chk(val, &mut error);
+                id = val.get_number(Some(&mut error));
                 if error {
                     return;
                 }
@@ -138,6 +128,11 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                     let s = value::reovim_tv_get_string_buf_chk(val, buffer.as_mut_ptr());
                     retired::script_id_error((!s.is_null()).then(|| CStr::from_ptr(s.cast())));
                     return;
+                }
+            } else {
+                pat = dict.text_copy(b"name");
+                if !pat.is_null() {
+                    matches.prog = reovim_vim_regcomp(pat, 3);
                 }
             }
         }

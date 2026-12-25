@@ -299,24 +299,20 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     };
     let mut addressbuf = [0u8; 65];
     let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
-    let opts_dict = args.get(2).and_then(safe_tv::dict_ref);
+    let opts = args.get(2).map_or(ptr::null_mut(), Value::dict_ptr);
     let mut reader = empty_callback_reader();
-    let rpc = opts_dict.is_some_and(|dict| DictRef::from_ref(dict).get_number_def(b"rpc", 0) != 0);
-    // SAFETY: `address` is NUL-terminated; `opts_dict` (when `Some`) is a live `Dict` on the main thread.
+    // SAFETY: `address` is NUL-terminated; `opts` is null or a live `Dict` on the main thread.
     let (id, err_msg) = unsafe {
-        if let Some(dict) = opts_dict {
-            let opts_ptr = ptr::from_ref(dict).cast_mut();
-            if !crate::value::reovim_tv_dict_get_callback(
-                opts_ptr,
-                c"on_data".as_ptr().cast(),
-                7,
-                ptr::addr_of_mut!(reader.callback),
-            ) {
+        let mut rpc = false;
+        if let Some(dict) = opts.as_mut() {
+            rpc = dict.number(b"rpc").unwrap_or(0) != 0;
+            let Some(on_data) = dict.callback(b"on_data") else {
                 return;
-            }
-            reader.buffered = DictRef::from_ref(dict).get_number_def(b"data_buffered", 0) != 0;
+            };
+            reader.callback = on_data;
+            reader.buffered = dict.number(b"data_buffered").unwrap_or(0) != 0;
             if reader.buffered && reader.callback.is_none() {
-                reader.dict = opts_ptr;
+                reader.dict = dict;
             }
         }
         let mut error = ptr::null();
@@ -343,31 +339,25 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let mut reader = empty_callback_reader();
-    let opts_dict = safe_tv::dict_ref(arg0);
-    let dref = opts_dict.map(DictRef::from_ref);
-    let rpc = dref.is_some_and(|d| d.get_number_def(b"rpc", 0) != 0);
-    let opts = opts_dict.map_or(ptr::null_mut(), |d| ptr::from_ref(d).cast_mut());
+    let opts = arg0.dict_ptr();
     // SAFETY: `opts` (when non-null) is a live `Dict` on the main thread; `PRINT_CALLBACK` and `reader` are valid.
     let (id, err_msg) = unsafe {
-        if !crate::value::reovim_tv_dict_get_callback(
-            opts,
-            c"on_stdin".as_ptr().cast(),
-            8,
-            ptr::addr_of_mut!(reader.callback),
-        ) {
-            return;
-        }
-        if !crate::value::reovim_tv_dict_get_callback(
-            opts,
-            c"on_print".as_ptr().cast(),
-            8,
-            PRINT_CALLBACK,
-        ) {
-            return;
-        }
-        reader.buffered = dref.is_some_and(|d| d.get_number_def(b"stdin_buffered", 0) != 0);
-        if reader.buffered && reader.callback.is_none() {
-            reader.dict = opts;
+        let mut rpc = false;
+        PRINT_CALLBACK.write(Callback::None);
+        if let Some(dict) = opts.as_mut() {
+            rpc = dict.number(b"rpc").unwrap_or(0) != 0;
+            let Some(on_stdin) = dict.callback(b"on_stdin") else {
+                return;
+            };
+            reader.callback = on_stdin;
+            let Some(print) = dict.callback(b"on_print") else {
+                return;
+            };
+            PRINT_CALLBACK.write(print);
+            reader.buffered = dict.number(b"stdin_buffered").unwrap_or(0) != 0;
+            if reader.buffered && reader.callback.is_none() {
+                reader.dict = dict;
+            }
         }
         let mut error = ptr::null();
         let id = funcs_retired::native::reovim_channel_from_stdio_native(rpc, reader, &mut error);

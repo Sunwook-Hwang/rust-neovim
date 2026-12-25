@@ -107,7 +107,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         let mut stderr = empty_callback_reader();
         let mut exit = Callback::None;
         let mut cwd: *const u8 = ptr::null();
-        let mut environment = ptr::null_mut();
+        let mut environment = None;
         if let Some(arg1) = args.get(1)
             && let Some(dict_ptr) = TypvalRef::from_ref(arg1).as_dict_ptr()
         {
@@ -159,11 +159,8 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                     return;
                 }
             }
-            environment = opts_ref.find_item_ptr("env").unwrap_or(ptr::null_mut());
-            if opts_ref
-                .find("env")
-                .is_some_and(|v| v.kind() != TypvalKind::Dict)
-            {
+            environment = opts_ref.find("env");
+            if environment.is_some_and(|v| v.kind() != TypvalKind::Dict) {
                 job_start_funcs_retired::reovim_job_diagnostic(0, Some(c"env"), 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
@@ -235,7 +232,13 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 term_name = c"ansi".as_ptr().cast();
             }
         }
-        let env = job_environment::reovim_job_environment(environment, clear, pty, true, term_name);
+        let env = job_environment::reovim_job_environment(
+            environment.map(|given| given.as_raw()),
+            clear,
+            pty,
+            true,
+            term_name,
+        );
         let mut status = result.as_number().unwrap_or(0);
         let channel = funcs_retired::native::reovim_channel_job_start_native(
             argv,

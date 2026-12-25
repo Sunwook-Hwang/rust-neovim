@@ -284,26 +284,16 @@ impl<'a> DictRef<'a> {
         self.0.lock
     }
 
-    /// Looks up `key` and returns the raw `*mut DictItem` if present.
-    #[inline]
-    pub fn find_item_ptr(&self, key: &str) -> Option<*mut DictItem> {
-        // SAFETY: `self.0` is a valid `Dict` and `key` has valid length `key.len()`.
-        let item = unsafe { value::reovim_tv_dict_find(self.0, key.as_ptr(), key.len() as isize) };
-        if item.is_null() { None } else { Some(item) }
-    }
-
     /// Looks up `key` and returns a safe `TypvalRef` to its value if present.
     #[inline]
     pub fn find(&self, key: &str) -> Option<TypvalRef<'a>> {
-        let item = self.find_item_ptr(key)?;
-        // SAFETY: Non-null `DictItem` owned by `self.0` has an initialized `value` outliving `'a`.
-        Some(TypvalRef::from_ref(unsafe { &(*item).value }))
+        self.0.find_value(key.as_bytes()).map(TypvalRef::from_ref)
     }
 
     /// Returns `true` if `key` is present in the dictionary.
     #[inline]
     pub fn contains(&self, key: &str) -> bool {
-        self.find_item_ptr(key).is_some()
+        self.0.find_item(key.as_bytes()).is_some()
     }
 
     /// The number under `key`, or `default` without such a key.

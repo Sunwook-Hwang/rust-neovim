@@ -131,22 +131,15 @@ unsafe fn special_dict(
 ) -> Option<bool> {
     // SAFETY: `input` is a live non-null `Dict` with 2 entries owned by Native.
     unsafe {
-        let type_item = value::reovim_tv_dict_find(input, c"_TYPE".as_ptr().cast(), 5);
-        if type_item.is_null() || (*type_item).value.kind != 4 {
-            return None;
-        }
-        let value_item = value::reovim_tv_dict_find(input, c"_VAL".as_ptr().cast(), 4);
-        if value_item.is_null() {
-            return None;
-        }
+        let input = &*input;
+        let type_list = input.find_value(b"_TYPE").filter(|value| value.kind == 4)?;
+        let tv = *input.find_value(b"_VAL")?;
         let mut kind = 0;
         while kind < 8
-            && (*type_item).value.data.list.ptr().cast_const()
-                != value::decode::msgpack_type_list(kind)
+            && type_list.list_ptr().cast_const() != value::decode::msgpack_type_list(kind)
         {
             kind += 1;
         }
-        let tv = (*value_item).value;
         let list_len = |list: *const List| list.as_ref().map_or(0, List::len);
         match kind {
             0 => push_nil(lua, special),

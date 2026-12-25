@@ -428,56 +428,33 @@ pub(super) unsafe fn reovim_testing_fill(
                 && !(*expected).dict_ptr().is_null()
                 && !(*actual).dict_ptr().is_null()
             {
-                let left = (*expected).dict_ptr();
-                let right = (*actual).dict_ptr();
+                let left = &*(*expected).dict_ptr();
+                let right = &*(*actual).dict_ptr();
+                let new = || DictMut::alloc().expect("a new dictionary");
+                let (mut wanted, mut got) = (new(), new());
                 copied = true;
-                (*expected).set_payload(TypedPayload::Dict(reovim_tv_dict_alloc()));
-                (*actual).set_payload(TypedPayload::Dict(reovim_tv_dict_alloc()));
-                let mut todo = (*left).table.used as i32;
-                let mut item = (*left).table.array;
-                while todo > 0 {
-                    let key = (*item).key;
-                    if !key.is_null() && key != crate::value::host::removed() {
-                        let other = reovim_tv_dict_find(right, key, -1);
-                        let value = key
-                            .sub(core::mem::offset_of!(DictItem, key))
-                            .cast_mut()
-                            .cast::<Value>();
-                        if other.is_null()
-                            || !reovim_tv_equal(value, ptr::addr_of_mut!((*other).value), false)
-                        {
-                            let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
-                            reovim_tv_dict_add_tv((*expected).dict_ptr(), key, length, value);
-                            if !other.is_null() {
-                                reovim_tv_dict_add_tv(
-                                    (*actual).dict_ptr(),
-                                    key,
-                                    length,
-                                    ptr::addr_of!((*other).value),
-                                );
-                            }
-                        } else {
-                            omitted = omitted.wrapping_add(1);
-                        }
-                        todo -= 1;
+                (*expected).set_payload(TypedPayload::Dict(wanted.as_ptr()));
+                (*actual).set_payload(TypedPayload::Dict(got.as_ptr()));
+                for (item, hash) in left.items() {
+                    let name = item.name().to_bytes();
+                    let other = right.find_hashed(name, hash).map(|other| &other.value);
+                    if other.is_some_and(|other| {
+                        let pointer = |value| ptr::from_ref::<Value>(value).cast_mut();
+                        reovim_tv_equal(pointer(&item.value), pointer(other), false)
+                    }) {
+                        omitted = omitted.wrapping_add(1);
+                        continue;
                     }
-                    item = item.add(1);
+                    wanted.insert_value(name, item.value.duplicate());
+                    if let Some(other) = other {
+                        got.insert_value(name, other.duplicate());
+                    }
                 }
-                let mut todo = (*right).table.used as i32;
-                let mut item = (*right).table.array;
-                while todo > 0 {
-                    let key = (*item).key;
-                    if !key.is_null() && key != crate::value::host::removed() {
-                        if reovim_tv_dict_find(left, key, -1).is_null() {
-                            let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
-                            let value = key
-                                .sub(core::mem::offset_of!(DictItem, key))
-                                .cast::<Value>();
-                            reovim_tv_dict_add_tv((*actual).dict_ptr(), key, length, value);
-                        }
-                        todo -= 1;
+                for (item, hash) in right.items() {
+                    let name = item.name().to_bytes();
+                    if left.find_hashed(name, hash).is_none() {
+                        got.insert_value(name, item.value.duplicate());
                     }
-                    item = item.add(1);
                 }
             }
             let text = retired::encode_tv2string(expected, ptr::null_mut());

@@ -1164,12 +1164,11 @@ unsafe fn do_fuzzymatch(
             if !crate::value::arg_check::ArgType::NonNullDict.check(&*arguments.add(2), 2) {
                 return;
             }
-            let dictionary = (*arguments.add(2)).dict_ptr();
-            let entry = reovim_tv_dict_find(dictionary, c"key".as_ptr().cast(), -1);
-            if !entry.is_null() {
-                let value = ptr::addr_of!((*entry).value);
-                if (*value).kind != 2 || (*value).text_ptr().is_null() || *(*value).text_ptr() == 0
-                {
+            let Some(dictionary) = (*arguments.add(2)).dict_ptr().as_mut() else {
+                return;
+            };
+            if let Some(value) = dictionary.find_value(b"key") {
+                if value.kind != 2 || value.text_ptr().is_null() || *value.text_ptr() == 0 {
                     let bad = crate::value::typval_retired::reovim_value_string(
                         value,
                         ptr::null_mut(),
@@ -1181,27 +1180,22 @@ unsafe fn do_fuzzymatch(
                     });
                     return;
                 }
-                key = (*value).text_ptr();
-            } else if !reovim_tv_dict_get_callback(
-                dictionary,
-                c"text_cb".as_ptr().cast(),
-                -1,
-                &mut callback,
-            ) {
+                key = value.text_ptr();
+            } else if let Some(found) = dictionary.callback(b"text_cb") {
+                callback = found;
+            } else {
                 retired::report_fuzzy_error(retired::FuzzyError::InvArgVal(c"text_cb"));
                 return;
             }
-            let entry = reovim_tv_dict_find(dictionary, c"limit".as_ptr().cast(), -1);
-            if !entry.is_null() {
-                if (*entry).value.kind != 1 {
+            if let Some(value) = dictionary.find_value(b"limit") {
+                if value.kind != 1 {
                     retired::report_fuzzy_error(retired::FuzzyError::InvArgVal(c"limit"));
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
                     return;
                 }
-                maximum_matches =
-                    reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), ptr::null_mut()) as i32;
+                maximum_matches = value.get_number(None) as i32;
             }
-            sequence = !reovim_tv_dict_find(dictionary, c"matchseq".as_ptr().cast(), -1).is_null();
+            sequence = dictionary.find_value(b"matchseq").is_some();
         }
         let output = reovim_tv_list_alloc_ret(result, if positions { 3 } else { -1 });
         if positions {

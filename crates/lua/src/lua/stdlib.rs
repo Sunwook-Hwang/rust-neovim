@@ -470,19 +470,19 @@ stdlib!(reovim_lua_std_regex,(state:*mut State)->i32,{
 stdlib!(reovim_lua_std_getvar,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let dict = scope(lua);
-    let name_slice = lua.check_lstring(3);
-    let (name, len) = (name_slice.as_ptr(), name_slice.len());
-    let mut item = value::reovim_tv_dict_find(dict, name, len as isize);
-    if item.is_null() && dict == crate::value::expression::evaluator::vars::get_globvar_dict() {
-        if !crate::runtime::retired::c_script_autoload(name, len, false) || (aborting())() {
+    let name = lua.check_lstring(3);
+    let find = || dict.as_ref().and_then(|dict| dict.find_value(name));
+    let mut found = find();
+    if found.is_none() && dict == crate::value::expression::evaluator::vars::get_globvar_dict() {
+        if !crate::runtime::retired::c_script_autoload(name.as_ptr(), name.len(), false) || (aborting())() {
             return 0;
         }
-        item = value::reovim_tv_dict_find(dict, name, len as isize);
+        found = find();
     }
-    if item.is_null() {
+    let Some(value) = found else {
         return 0;
-    }
-    encode::push_value(lua, ptr::addr_of_mut!((*item).value), 0);
+    };
+    encode::push_value(lua, ptr::from_ref(value).cast_mut(), 0);
     1
 });
 stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{

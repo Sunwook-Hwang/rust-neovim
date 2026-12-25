@@ -1944,9 +1944,8 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     let raw=text(b"lhsraw");
     let alternate=text(b"lhsrawalt");
     let mut right=text(b"rhs");let mut lua= LUA_REF_NONE;
-    let callback=crate::value::reovim_tv_dict_find(dictionary,c"callback".as_ptr().cast(),8);
-    if !callback.is_null() && (*callback).value.kind==VAL_FUNC {
-        let function=crate::value::expression::evaluator::userfunc::reovim_user_find_func((*callback).value.text_ptr());
+    if let Some(callback)=entries.and_then(|entries| entries.find_value(b"callback")).filter(|value| value.kind==VAL_FUNC) {
+        let function=crate::value::expression::evaluator::userfunc::reovim_user_find_func(callback.text_ptr());
         if !function.is_null() && *function.cast::<u8>().add(FUNCTION_FLAGS).cast::<i32>() & 0x800!=0 {
             lua=host::retain_lua(*function.cast::<u8>().add(FUNCTION_LUA).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
         }

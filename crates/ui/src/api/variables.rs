@@ -127,8 +127,7 @@ impl Variables<'_> {
     /// The entry of `key`; the borrow keeps scripts from running while it is in use.
     #[inline]
     fn item_mut(&mut self, key: &[u8]) -> Option<&mut DictItem> {
-        let at = self.dict().place_of(key)?;
-        self.dict_mut().item_at_mut(at)
+        self.dict_mut().find_item_mut(key)
     }
 
     #[inline]

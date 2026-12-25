@@ -22,7 +22,7 @@ use crate::{
             parser::direct::{get_v_event, restore_v_event},
             vars::get_globvar_dict,
         },
-        tv_dict_add_nr, tv_dict_find,
+        tv_dict_add_nr,
     },
 };
 use core::ffi::CStr;
@@ -110,12 +110,11 @@ unsafe fn get_config_string(buf: Terminal, key: &[u8]) -> *mut u8 {
     unsafe {
         let h = retired::owner();
         for dict in [read(buf, h.buf_vars), get_globvar_dict()] {
-            let item = tv_dict_find(dict, key.as_ptr(), key.len() as isize);
-            if item.is_null() {
+            let Some(found) = dict.as_mut().and_then(|dict| dict.find_value_mut(key)) else {
                 continue;
-            }
+            };
             // Copy strings so nested values and the selected name have independent ownership.
-            let value = vim_to_object(&mut (*item).value, None, false);
+            let value = vim_to_object(found, None, false);
             if let Some(ApiValue::String(text)) = ApiValue::decode(&value) {
                 return text.data;
             }

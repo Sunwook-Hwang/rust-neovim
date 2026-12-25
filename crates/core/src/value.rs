@@ -1463,14 +1463,35 @@ impl Dict {
         if text.is_null() { host::empty() } else { text }.cast_mut()
     }
 
+    /// What `read` makes of the text under `key`, as [`Self::text_ptr`] finds it.
+    #[inline]
+    pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&core::ffi::CStr) -> R) -> Option<R> {
+        let text = self.text_ptr(key);
+        // SAFETY: a text that is not null ends with a NUL.
+        (!text.is_null()).then(|| read(unsafe { core::ffi::CStr::from_ptr(text.cast()) }))
+    }
+
     /// A copy of the text under `key`, which the caller frees, or null without such a key.
     pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
-        let text = self.text_ptr(key);
-        if text.is_null() {
-            return ptr::null_mut();
+        self.with_text(key, |text| duplicate_bytes(text.to_bytes()))
+            .unwrap_or(ptr::null_mut())
+    }
+
+    /// The callback under `key`, with a reference of its own: no callback without such a key, `None`
+    /// after the error message for a value that is no function. A function that takes the dictionary
+    /// as `self` counts a reference on it.
+    pub fn callback(&mut self, key: &[u8]) -> Option<Callback> {
+        let Some(value) = self.find_value(key) else {
+            return Some(Callback::None);
+        };
+        if !matches!(value.kind, FUNC | PARTIAL | STRING) {
+            crate::message::emsg_cstr(c"E6000: Argument is not a function or function name");
+            return None;
         }
-        // SAFETY: a text that is not null ends with a NUL.
-        duplicate_bytes(unsafe { core::ffi::CStr::from_ptr(text.cast()) }.to_bytes())
+        let mut value = OwnedValue(value.duplicate());
+        // SAFETY: the value and the dictionary are live, and no other reference to them is in use.
+        unsafe { host::set_selfdict(value.as_mut_ptr(), self) };
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value.0)
     }
 
     /// Inserts an owned `Value` under `key` into this dictionary.
@@ -2300,83 +2321,6 @@ kernel_abi!(dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> (), {
     // SAFETY: nullable dictionary; decrement occurs before the free guard is evaluated.
     unsafe { if !d.is_null() { (*d).refs -= 1; if (*d).refs <= 0 { dict_free(d); } } }
 });
-kernel!(dict_find, reovim_tv_dict_find, (d: *const Dict, key: *const u8, len: isize) -> *mut DictItem, {
-    // SAFETY: hash lookup shares the existing Rust kernel; no C bridge per nested lookup.
-    unsafe {
-        let Some(dict) = d.as_ref() else {
-            return ptr::null_mut();
-        };
-        if len >= 0 {
-            let key_bytes = if len == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(key, len as usize)
-            };
-            return dict
-                .find_item(key_bytes)
-                .map_or(ptr::null_mut(), |di| ptr::from_ref(di).cast_mut());
-        }
-        let slot = crate::hashtab::reovim_hash_find(dict.table.array, dict.table.mask, key, host::removed());
-        if (*slot).key.is_null() || (*slot).key == host::removed() { ptr::null_mut() }
-        else { dict_slot_item(slot) }
-    }
-});
-pub unsafe fn dict_find_known(
-    d: *const Dict,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-) -> *mut DictItem {
-    // SAFETY: Caller passes null or a valid `Dict` and `key` readable for `len` bytes.
-    unsafe {
-        if d.is_null() {
-            return ptr::null_mut();
-        }
-        let slot = crate::hashtab::reovim_hash_lookup(
-            (*d).table.array,
-            (*d).table.mask,
-            key,
-            len,
-            hash,
-            host::removed(),
-        );
-        if (*slot).key.is_null() || (*slot).key == host::removed() {
-            ptr::null_mut()
-        } else {
-            dict_slot_item(slot)
-        }
-    }
-}
-// Fixed tag-stack keys reuse canonical conversion and ownership services.
-pub unsafe fn dict_number_known(d: *const Dict, key: *const u8, len: usize, hash: usize) -> i64 {
-    // SAFETY: Caller passes null or a valid `Dict` and `key` readable for `len` bytes.
-    unsafe {
-        let di = dict_find_known(d, key, len, hash);
-        if di.is_null() {
-            return 0;
-        }
-        let mut error = false;
-        (*di).value.get_number(Some(&mut error))
-    }
-}
-pub unsafe fn dict_owned_string_known(
-    d: *const Dict,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-    buf: *mut u8,
-) -> *mut u8 {
-    // SAFETY: Caller passes null or a valid `Dict`, readable `key`, and scratch `buf`.
-    unsafe {
-        let di = dict_find_known(d, key, len, hash);
-        if di.is_null() {
-            return ptr::null_mut();
-        }
-        let s = value_string(ptr::addr_of!((*di).value), buf);
-        let s = if s.is_null() { host::empty() } else { s };
-        duplicate(s, garray::string_len(s))
-    }
-}
 kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
     // SAFETY: scope/function-name validation remains a host service before hash mutation.
     unsafe {
@@ -2878,23 +2822,6 @@ impl Callback {
         }
     }
 }
-kernel!(dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool, {
-    // SAFETY: temporary copied value is cleared after callback conversion, including failure.
-    unsafe {
-        result.write(Callback::None);
-        let di = dict_find(d, key, len); if di.is_null() { return true; }
-        if !matches!((*di).value.kind, FUNC | PARTIAL | STRING) {
-            (crate::value::typval_retired::reovim_value_message)(c"E6000: Argument is not a function or function name".as_ptr().cast()); return false;
-        }
-        let mut value = OwnedValue::default();
-        (*di).value.clone_into(&mut value.0);
-        host::set_selfdict(value.as_mut_ptr(), d);
-        match crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value.0) {
-            Some(callback) => { result.write(callback); true }
-            None => false,
-        }
-    }
-});
 /// Formats a `KEY=VALUE` environment entry (without trailing NUL) in Safe Rust.
 fn format_env_entry(key: &[u8], value: &[u8]) -> Vec<u8> {
     let mut entry = Vec::with_capacity(key.len() + 1 + value.len());
@@ -2954,15 +2881,12 @@ kernel!(dict_equal, reovim_tv_dict_equal, (d1: *mut Dict, d2: *mut Dict, ic: boo
         let len2 = d2.as_ref().map_or(0, Dict::len);
         if len1 != len2 { return false; }
         if len1 == 0 { return true; }
-        if d1.is_null() || d2.is_null() { return false; }
-        let mut equal = true;
-        each_dict(d1, |_, di1| {
-            let di2 = dict_find(d2, dict_key(di1), -1);
-            if di2.is_null() || !value_equal(ptr::addr_of_mut!((*di1).value), ptr::addr_of_mut!((*di2).value), ic) {
-                equal = false; return false;
-            }
-            true
-        }); equal
+        let (Some(left), Some(right)) = (d1.as_ref(), d2.as_ref()) else { return false; };
+        left.items().all(|(item, hash)| {
+            right.find_hashed(item.name().to_bytes(), hash).is_some_and(|other| {
+                value_equal(ptr::from_ref(&item.value).cast_mut(), ptr::from_ref(&other.value).cast_mut(), ic)
+            })
+        })
     }
 });
 /// RAII guard for the recursive `value_equal` depth counter (`host::equal_count()`).
@@ -3089,7 +3013,6 @@ pub mod typval_retired;
 
 pub use reovim_tv_copy as tv_copy;
 pub use reovim_tv_dict_add_nr as tv_dict_add_nr;
-pub use reovim_tv_dict_find as tv_dict_find;
 pub use reovim_tv_list_alloc as tv_list_alloc;
 pub use reovim_tv_list_append_allocated_string as tv_list_append_allocated_string;
 pub use reovim_tv_list_append_list as tv_list_append_list;

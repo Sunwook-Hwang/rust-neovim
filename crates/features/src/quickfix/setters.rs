@@ -3,7 +3,7 @@ use super::{Entry, List, Stack, control, flow, retired};
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
 use crate::value::list_walk::ListWalk;
-use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
+use crate::value::{self, Callback, Dict, List as Values, Value};
 use core::{mem::size_of, ptr};
 
 /// Pure Safe Rust comparison checking whether `e` is closer than `other` to `(file, line, col)`.
@@ -119,12 +119,12 @@ fn resolve_set_index(
     index
 }
 
-fn set_callback(l: &mut List, di: &DictItem) -> i32 {
+fn set_callback(l: &mut List, given: &Value) -> i32 {
     if retired::check_secure() {
         return 0;
     }
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut l.callback);
-    if let Some(callback) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&di.value) {
+    if let Some(callback) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(given) {
         l.callback = callback;
     }
     1
@@ -287,8 +287,8 @@ pub(crate) fn reovim_qf_add_entries(
     }
 }
 
-fn set_title(s: &mut Stack, index: i32, what: DictRef<'_>, di: &DictItem) -> i32 {
-    if TypvalRef::from_ref(&di.value).kind() != TypvalKind::String {
+fn set_title(s: &mut Stack, index: i32, what: DictRef<'_>, given: &Value) -> i32 {
+    if TypvalRef::from_ref(given).kind() != TypvalKind::String {
         return 0;
     }
     // SAFETY: `s` has a valid list at `index` on the editor main thread.
@@ -303,12 +303,12 @@ fn set_title(s: &mut Stack, index: i32, what: DictRef<'_>, di: &DictItem) -> i32
     }
 }
 
-fn set_items(s: &mut Stack, index: i32, di: &DictItem, action: i32) -> i32 {
-    let tv = TypvalRef::from_ref(&di.value);
+fn set_items(s: &mut Stack, index: i32, given: &Value, action: i32) -> i32 {
+    let tv = TypvalRef::from_ref(given);
     if tv.kind() != TypvalKind::List {
         return 0;
     }
-    // SAFETY: `s` has a valid list at `index`; `di.value` holds a `List` pointer.
+    // SAFETY: `s` has a valid list at `index`; `given` holds a `List` pointer.
     unsafe {
         let raw_title = s.lists[index as usize].title;
         let mut saved_title = (!raw_title.is_null()).then(|| {
@@ -331,8 +331,8 @@ fn set_items(s: &mut Stack, index: i32, di: &DictItem, action: i32) -> i32 {
     }
 }
 
-fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, di: &mut DictItem, action: i32) -> i32 {
-    if TypvalRef::from_ref(&di.value).as_list_ptr().is_none() {
+fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, given: &Value, action: i32) -> i32 {
+    if TypvalRef::from_ref(given).as_list_ptr().is_none() {
         return 0;
     }
     let errorformat = reovim_base::option_values::ERRORFORMAT.read();
@@ -354,7 +354,7 @@ fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, di: &mut DictItem, ac
             index,
             ptr::null(),
             ptr::null_mut(),
-            &raw mut di.value,
+            ptr::from_ref(given).cast_mut(),
             format,
             false,
             0,
@@ -365,19 +365,19 @@ fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, di: &mut DictItem, ac
     )
 }
 
-fn set_context(l: &mut List, di: &DictItem) -> i32 {
-    // SAFETY: `l` and `di` are valid main-thread refs; `p` is zero-initialized `Value`.
+fn set_context(l: &mut List, given: &Value) -> i32 {
+    // SAFETY: `l` and `given` are valid main-thread refs; `p` is zero-initialized `Value`.
     unsafe {
         value::reovim_tv_free(l.context);
         let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
-        value::reovim_tv_copy(&raw const di.value, p);
+        value::reovim_tv_copy(given, p);
         l.context = p;
         1
     }
 }
 
-fn set_current(s: &mut Stack, index_slot: i32, di: &DictItem) -> i32 {
-    let v = TypvalRef::from_ref(&di.value);
+fn set_current(s: &mut Stack, index_slot: i32, given: &Value) -> i32 {
+    let v = TypvalRef::from_ref(given);
     let list_count = s.lists[index_slot as usize].count;
     let mut index = if v.is_dollar_string() {
         list_count
@@ -440,17 +440,17 @@ pub(crate) fn reovim_qf_set_properties(
             ("idx", 4),
             ("quickfixtextfunc", 5),
         ] {
-            let Some(di) = what.find_item_ptr(key) else {
+            let Some(given) = what.find(key).map(|given| given.as_raw()) else {
                 continue;
             };
             let stack_mut = &mut *s;
             result = match kind {
-                0 => set_title(stack_mut, idx, what, &*di),
-                1 => set_items(stack_mut, idx, &*di, action),
-                2 => set_lines(stack_mut, idx, what, &mut *di, action),
-                3 => set_context(&mut stack_mut.lists[idx as usize], &*di),
-                4 => set_current(stack_mut, idx, &*di),
-                _ => set_callback(&mut stack_mut.lists[idx as usize], &*di),
+                0 => set_title(stack_mut, idx, what, given),
+                1 => set_items(stack_mut, idx, given, action),
+                2 => set_lines(stack_mut, idx, what, given, action),
+                3 => set_context(&mut stack_mut.lists[idx as usize], given),
+                4 => set_current(stack_mut, idx, given),
+                _ => set_callback(&mut stack_mut.lists[idx as usize], given),
             };
         }
         if new || result == 1 {

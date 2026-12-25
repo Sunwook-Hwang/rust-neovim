@@ -1,7 +1,7 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
 use super::{Entry, List, Stack, control, retired};
-use crate::safe_facade::{DictMut, DictRef};
-use crate::value::{self, DictItem, List as Values, Value, window};
+use crate::safe_facade::{DictMut, DictRef, TypvalRef};
+use crate::value::{self, List as Values, Value, window};
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::LiveWindow;
 
@@ -185,11 +185,10 @@ pub(crate) fn reovim_qf_export_errors(
     1
 }
 
-fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
-    // SAFETY: `di` is a valid `DictItem*` owned by `what`; `p_efm_ptr` is initialized.
+fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut DictMut<'_>) -> i32 {
+    // SAFETY: `given` is a value of `what`; the scratch stack belongs to this function.
     unsafe {
-        let di_ref = crate::safe_facade::TypvalRef::from_ref(&(*di).value);
-        if di_ref.as_list_ptr().is_none() {
+        if given.as_list_ptr().is_none() {
             return 0;
         }
         let errorformat = reovim_base::option_values::ERRORFORMAT.read();
@@ -207,7 +206,7 @@ fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
             0,
             ptr::null(),
             ptr::null_mut(),
-            &raw mut (*di).value,
+            ptr::from_ref(given.as_raw()).cast_mut(),
             format,
             true,
             0,
@@ -369,8 +368,8 @@ pub(crate) fn reovim_qf_query_properties(
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
-        if let Some(di) = what_ref.find_item_ptr("lines") {
-            return lines(what_ref, di, out);
+        if let Some(given) = what_ref.find("lines") {
+            return lines(what_ref, given, out);
         }
         if w.is_some() {
             s = stack_for_window(w);

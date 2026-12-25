@@ -156,14 +156,12 @@ pub(crate) fn expand_tags(names: bool, pattern: &CStr) -> Option<FoundNames> {
         (status != 0).then_some(found)
     }
 }
-fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `d` is valid, `key` is NUL-terminated, and `start..end` is readable.
+fn field(d: *mut Dict, key: &[u8], start: *const u8, end: *const u8) -> i32 {
+    // SAFETY: Caller guarantees `d` is valid and `start..end` is readable.
     unsafe {
-        if !value::reovim_tv_dict_find(d, key, -1).is_null() {
+        if (*d).find_item(key).is_some() {
             if reovim_base::option_values::VERBOSE.get() > 0 {
-                let key_bytes =
-                    (!key.is_null()).then(|| core::ffi::CStr::from_ptr(key.cast()).to_bytes());
-                duplicate(key_bytes);
+                duplicate(Some(key));
             }
             return 0;
         }
@@ -182,7 +180,7 @@ fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 
             buf.extend_from_slice(&slice[..len]);
         }
         buf.push(0);
-        value::reovim_tv_dict_add_str_len(d, key, crate::text::length(key), buf.as_ptr(), -1)
+        value::reovim_tv_dict_add_str_len(d, key.as_ptr(), key.len(), buf.as_ptr(), -1)
     }
 }
 pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *mut u8) -> i32 {
@@ -219,12 +217,12 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
             let d = value::reovim_tv_dict_alloc();
             value::reovim_tv_list_append_dict(list, d);
             let full = super::files::reovim_tag_full_filename(&t);
-            if field(d, c"name".as_ptr().cast(), t.name, t.name_end) == 0
-                || field(d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
-                || field(d, c"cmd".as_ptr().cast(), t.command, t.command_end) == 0
+            if field(d, b"name", t.name, t.name_end) == 0
+                || field(d, b"filename", full, ptr::null()) == 0
+                || field(d, b"cmd", t.command, t.command_end) == 0
                 || field(
                     d,
-                    c"kind".as_ptr().cast(),
+                    b"kind",
                     t.kind,
                     if t.kind.is_null() {
                         ptr::null()
@@ -256,14 +254,10 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
                 let ext_fields = parse_extension_fields(tail, kind_span, |slice| {
                     crate::utf8::reovim_utf_ptr2len(slice.as_ptr()) as usize
                 });
-                let mut key_buf = Vec::new();
                 for ext in ext_fields {
-                    key_buf.clear();
-                    key_buf.extend_from_slice(ext.key);
-                    key_buf.push(0);
                     let val_start = ext.value.as_ptr();
                     let val_end = val_start.add(ext.value.len());
-                    if field(d, key_buf.as_ptr(), val_start, val_end) == 0 {
+                    if field(d, ext.key, val_start, val_end) == 0 {
                         result = 0;
                     }
                 }
