@@ -231,16 +231,49 @@ pub fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
 }
 
 pub fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResult<i32> {
-    // SAFETY: template is NUL-terminated. On success the returned path belongs to the live req.
-    unsafe {
-        with_request(|req| {
-            let status = ffi::uv_fs_mkdtemp(ptr::null_mut(), req, template.as_ptr().cast(), None);
-            if status == 0 {
-                copy_path(CStr::from_ptr(ffi::uv_fs_get_path(req).cast()));
-            }
-            UvError::from_status(status)
-        })
+    const SUFFIX: &[u8] = b"XXXXXX";
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const MAX_ATTEMPTS: usize = 64;
+    let raw = template.to_bytes();
+    let Some(prefix) = raw.strip_suffix(SUFFIX) else {
+        return Err(UvError::INVALID);
+    };
+    let mut candidate = Vec::with_capacity(raw.len() + 1);
+    candidate.extend_from_slice(prefix);
+    candidate.extend_from_slice(SUFFIX);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
     }
+    let mut last_err = None;
+    for attempt in 0..MAX_ATTEMPTS {
+        let rand_bytes = os::random(SUFFIX.len()).unwrap_or_else(|_| {
+            let mut seed = os::hrtime_ns() ^ ((os::getpid() as u64) << 32) ^ (attempt as u64);
+            let mut out = Vec::with_capacity(SUFFIX.len());
+            for _ in 0..SUFFIX.len() {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                out.push((seed >> 33) as u8);
+            }
+            out
+        });
+        for (dst, &byte) in candidate[prefix.len()..].iter_mut().zip(&rand_bytes) {
+            *dst = ALPHABET[usize::from(byte) % ALPHABET.len()];
+        }
+        let cstr = std::ffi::CString::new(candidate.as_slice()).map_err(|_| UvError::INVALID)?;
+        match builder.create(cstr_to_path(cstr.as_c_str())?) {
+            Ok(()) => {
+                copy_path(cstr.as_c_str());
+                return Ok(0);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_err = Some(err);
+            }
+            Err(err) => return Err(io_to_uv_error(err)),
+        }
+    }
+    Err(last_err.map_or(UvError::INVALID, io_to_uv_error))
 }
 
 pub fn realpath<T>(path: &CStr, copy_path: impl FnOnce(&CStr) -> T) -> UvResult<T> {
