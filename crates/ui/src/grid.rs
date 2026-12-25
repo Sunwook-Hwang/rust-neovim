@@ -11,7 +11,7 @@ pub struct GridDelta {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn update_cells(
+pub(crate) fn update_cells(
     chars: &mut [u32],
     attrs: &mut [i32],
     vcols: &mut [i32],

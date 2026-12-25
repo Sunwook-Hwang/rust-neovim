@@ -1545,22 +1545,17 @@ pub unsafe extern "C" fn grid_put_linebuf(
     }
     let force = reovim_base::editor_globals::exmode_active() || (debug_flags & RDB_NODELTA) != 0;
     let delta = with_grid_line(|s| {
-        // SAFETY: `planes` slices cover `off..max` disjoint from `s.linebuf_*`, and `s.linebuf_*`
-        // cover at least `end` elements (`0 <= col <= end <= max - off`).
-        unsafe {
-            super::reovim_grid_update(
-                planes.chars[off..max].as_mut_ptr(),
-                planes.attrs[off..max].as_mut_ptr(),
-                planes.vcols[off..max].as_mut_ptr(),
-                max - off,
-                s.linebuf_chars.as_ptr(),
-                s.linebuf_attrs.as_ptr(),
-                s.linebuf_vcols.as_ptr(),
-                col as usize,
-                end as usize,
-                force,
-            )
-        }
+        super::update_cells(
+            &mut planes.chars[off..max],
+            &mut planes.attrs[off..max],
+            &mut planes.vcols[off..max],
+            &s.linebuf_chars,
+            &s.linebuf_attrs,
+            &s.linebuf_vcols,
+            col as usize,
+            end as usize,
+            force,
+        )
     });
     let combined_clear_attr = combine(bg, clear_attr);
     let plan = planes.finish_linebuf_row(LineBufRowParams {
