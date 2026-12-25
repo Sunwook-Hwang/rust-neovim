@@ -530,7 +530,7 @@ export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), {
         crate::text::reovim_text_strlcpy(status_hf::name_buffer(), spname, NAME_CAPACITY);
     } else {
         let buf_live = BufferRef::from_raw_unchecked(buffer).as_live();
-        retired::reovim_status_home_replace(buffer, buf_live.read(buf::FNAME).cast_const(), status_hf::name_buffer(), NAME_CAPACITY, true);
+        crate::environment::home::home_replace_c(buffer.cast_const(), buf_live.read(buf::FNAME).cast_const(), status_hf::name_buffer(), NAME_CAPACITY, true);
     }
     crate::value::expression::text::reovim_trans_characters(status_hf::name_buffer(), NAME_CAPACITY as i32);
 });
@@ -2327,8 +2327,8 @@ fn stl_basic_value(
                     } else {
                         buf::FNAME
                     });
-                    retired::reovim_status_home_replace(
-                        buffer,
+                    crate::environment::home::home_replace_c(
+                        buffer.cast_const(),
                         name,
                         status_hf::name_buffer(),
                         NAME_CAPACITY,
@@ -2461,7 +2461,7 @@ fn stl_basic_value(
                     v.text = if v.option == b'R' {
                         c",RO".as_ptr().cast_mut().cast()
                     } else {
-                        retired::reovim_status_translate_message(c"[RO]".as_ptr().cast())
+                        c"[RO]".as_ptr().cast_mut().cast()
                     };
                 }
             }
@@ -2471,7 +2471,7 @@ fn stl_basic_value(
                     v.text = if v.option == b'H' {
                         c",HLP".as_ptr().cast_mut().cast()
                     } else {
-                        retired::reovim_status_translate_message(c"[Help]".as_ptr().cast())
+                        c"[Help]".as_ptr().cast_mut().cast()
                     };
                 }
             }
@@ -2492,7 +2492,7 @@ fn stl_basic_value(
                     v.text = if v.option == b'W' {
                         c",PRV".as_ptr().cast_mut().cast()
                     } else {
-                        retired::reovim_status_translate_message(c"[Preview]".as_ptr().cast())
+                        c"[Preview]".as_ptr().cast_mut().cast()
                     };
                 }
             }

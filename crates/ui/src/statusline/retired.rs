@@ -195,21 +195,6 @@ pub(super) static STL_ALL: [u8; 45] = *b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$T
 /// `0 | 1 (UNIX) | 2 (BACKSLASH_IN_FILENAME) | 4 (MSWIN)`.
 pub(super) const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
-// `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
-// this build (`ENABLE_LIBINTL=OFF`).
-/// `(void)home_replace(buf, src, dst, size, one);`
-pub(super) unsafe extern "C" fn reovim_status_home_replace(
-    buf: *mut c_void,
-    src: *const u8,
-    dst: *mut u8,
-    size: usize,
-    one: bool,
-) {
-    // SAFETY: Caller passes valid buffer, NUL-terminated source path, and writable dst buffer.
-    unsafe {
-        crate::environment::home::home_replace_c(buf.cast_const(), src, dst, size, one);
-    }
-}
 /// `HL_ATTR(group)`
 pub(crate) fn reovim_status_global_attribute(group: i32) -> i32 {
     // SAFETY: `hl_attr_active` is initialized with `HLF_COUNT` slots and `group` is a valid HLF index.
@@ -238,10 +223,6 @@ pub(super) fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
         c"[Quickfix List]"
     };
     name.as_ptr().cast_mut().cast()
-}
-/// `_(text)`
-pub(super) fn reovim_status_translate_message(text: *const u8) -> *mut u8 {
-    text.cast_mut()
 }
 
 // C entry points of the retired `statusline.c`, calling the Rust controllers directly.

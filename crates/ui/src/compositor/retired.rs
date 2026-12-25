@@ -14,7 +14,7 @@ use super::{
     reovim_ui_comp_remove_grid, reovim_ui_comp_set_grid, reovim_ui_comp_set_screen_valid,
     reovim_ui_comp_should_draw, reovim_ui_comp_syn_init,
 };
-use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
+use crate::{decoration::ApiString, ui::RemoteUi};
 use core::ptr;
 
 pub(super) use crate::ui::retired::{
@@ -45,14 +45,7 @@ static CHK_HEIGHT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
 pub(super) extern "C" fn reovim_compositor_separator_highlight() -> i32 {
     // HL_ATTR(HLF_MSGSEP)
-    // SAFETY: `hl_attr_active` is the live main-thread highlight attribute table with `HLF_MSGSEP` in bounds.
-    unsafe {
-        *(*globals_retired::hl_attr_active
-            .get()
-            .cast_const()
-            .cast::<*const i32>())
-        .add(HLF_MSGSEP)
-    }
+    crate::statusline::retired::reovim_status_global_attribute(HLF_MSGSEP as i32)
 }
 pub(super) extern "C" fn reovim_compositor_invalid_position(row: bool, value: i64, grid: i64) {
     if cfg!(debug_assertions) {
