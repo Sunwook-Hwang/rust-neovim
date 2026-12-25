@@ -116,42 +116,6 @@ impl Drop for ShadaFile {
     }
 }
 
-/// Unwind-safe RAII owner for an `xmalloc`-allocated NUL-terminated path buffer.
-struct OwnedCPath(*mut u8);
-
-impl OwnedCPath {
-    fn new(ptr: *mut u8) -> Option<Self> {
-        if ptr.is_null() { None } else { Some(Self(ptr)) }
-    }
-
-    fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates a NUL-terminated copy.
-        Self::new(unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() })
-    }
-
-    fn as_cstr(&self) -> &CStr {
-        // SAFETY: `self.0` is non-null and NUL-terminated for the lifetime of this `OwnedCPath`.
-        unsafe { CStr::from_ptr(self.0.cast()) }
-    }
-
-    fn as_ptr(&self) -> *const u8 {
-        self.0
-    }
-
-    fn as_mut_ptr(&mut self) -> *mut u8 {
-        self.0
-    }
-}
-
-impl Drop for OwnedCPath {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was allocated via Vim's `xmalloc` family and is owned by this guard.
-        unsafe {
-            xfree(self.0.cast());
-        }
-    }
-}
-
 pub(super) const fn empty_value() -> crate::value::Value {
     crate::value::Value::from_scalar(crate::value::ScalarSnapshot::Unknown, 0)
 }
@@ -267,8 +231,7 @@ fn msg(id: Message) -> &'static CStr {
 }
 
 fn uv_err_cstr(err: i32) -> &'static CStr {
-    // SAFETY: `UvError::message_ptr` returns a static NUL-terminated error message.
-    unsafe { CStr::from_ptr(UvError(err).message_ptr().cast()) }
+    UvError(err).text()
 }
 
 fn report_semsg(fmt: &CStr, args: &[FormatArg<'_>]) {
@@ -354,28 +317,6 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
     let mut buf = [0u8; 8];
     buf[8 - bytes.len()..].copy_from_slice(bytes);
     u64::from_be_bytes(buf)
-}
-
-fn p_shada_cstr() -> &'static CStr {
-    // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
-    unsafe {
-        let shada = reovim_base::option_values::SHADA.read();
-        let p = shada.as_ptr().cast_mut().cast::<u8>();
-        if p.is_null() {
-            c""
-        } else {
-            CStr::from_ptr(p.cast())
-        }
-    }
-}
-
-fn p_shadafile_cstr() -> Option<&'static CStr> {
-    // SAFETY: Main-thread read of global NUL-terminated `p_shadafile`.
-    unsafe {
-        let shadafile = reovim_base::option_values::SHADAFILE.read();
-        let p = shadafile.as_ptr().cast_mut().cast::<u8>();
-        (!p.is_null() && *p != 0).then(|| CStr::from_ptr(p.cast()))
-    }
 }
 
 fn expand_env_into(src: &CStr, dst: &mut [u8]) -> usize {
@@ -464,14 +405,16 @@ fn find_shada_parameter_cstr(shada: &CStr, kind: u8) -> Option<&CStr> {
 }
 
 pub(crate) fn has_shada_parameter(kind: u8) -> bool {
-    find_shada_parameter_cstr(p_shada_cstr(), kind).is_some()
+    let shada = reovim_base::option_values::SHADA.read();
+    find_shada_parameter_cstr(&shada, kind).is_some()
 }
 
 pub(crate) fn reovim_get_shada_parameter(kind: i32) -> i32 {
     let Ok(kind) = u8::try_from(kind) else {
         return -1;
     };
-    parse_shada_parameter_int(p_shada_cstr().to_bytes(), kind)
+    let shada = reovim_base::option_values::SHADA.read();
+    parse_shada_parameter_int(shada.to_bytes(), kind)
 }
 static DEFAULT_FILE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 fn reovim_shada_get_default_file() -> &'static CStr {
@@ -488,23 +431,29 @@ fn reovim_shada_get_default_file() -> &'static CStr {
         })
         .as_c_str()
 }
-fn reovim_shada_filename(name: Option<&CStr>) -> Option<OwnedCPath> {
+fn reovim_shada_filename(name: Option<&CStr>) -> Option<std::ffi::CString> {
     if let Some(explicit) = name.filter(|c| !c.to_bytes().is_empty()) {
-        return OwnedCPath::from_bytes(explicit.to_bytes());
+        return Some(explicit.to_owned());
     }
-    if let Some(shadafile) = p_shadafile_cstr() {
-        if shadafile == c"NONE" {
-            return None;
+    {
+        let shadafile = reovim_base::option_values::SHADAFILE.read();
+        if !shadafile.is_empty() {
+            if &*shadafile == c"NONE" {
+                return None;
+            }
+            return Some(shadafile.to_owned());
         }
-        return OwnedCPath::from_bytes(shadafile.to_bytes());
     }
-    let raw = find_shada_parameter_cstr(p_shada_cstr(), b'n')
-        .filter(|c| !c.to_bytes().is_empty())
-        .unwrap_or_else(reovim_shada_get_default_file);
+    let shada = reovim_base::option_values::SHADA.read();
+    let raw = match find_shada_parameter_cstr(&shada, b'n') {
+        Some(name) if !name.is_empty() => name,
+        _ => reovim_shada_get_default_file(),
+    };
     let max = retired::io().maxpath;
     let mut tmp = vec![0u8; max.max(1)];
     let len = expand_env_into(raw, &mut tmp);
-    OwnedCPath::from_bytes(&tmp[..len])
+    let prefix = tmp[..len].split(|&b| b == 0).next().unwrap_or(&[]);
+    std::ffi::CString::new(prefix).ok()
 }
 fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
     let max = retired::io().maxpath;
@@ -512,7 +461,8 @@ fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
     if part_len <= 1 {
         return false;
     }
-    let mut rest = p_shada_cstr().to_bytes();
+    let shada = reovim_base::option_values::SHADA.read();
+    let mut rest = shada.to_bytes();
     let mut expanded: Option<Vec<u8>> = None;
     let mut tmp = Vec::new();
     while !rest.is_empty() {
@@ -580,13 +530,13 @@ fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
     let Some(path) = reovim_shada_filename(name) else {
         return 0;
     };
-    let opened = ShadaFile::open(path.as_cstr(), 1, 0);
+    let opened = ShadaFile::open(path.as_c_str(), 1, 0);
     let err = opened.as_ref().err().copied().unwrap_or(0);
     let suffix = |show, id| if show { msg(id) } else { c"" };
     report_verbose(
         msg(Message::ReadFile),
         &[
-            FormatArg::Str(path.as_cstr()),
+            FormatArg::Str(path.as_c_str()),
             FormatArg::Str(suffix(flags & 1 != 0, Message::Info)),
             FormatArg::Str(suffix(flags & 2 != 0, Message::Marks)),
             FormatArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
@@ -597,7 +547,7 @@ fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
         report_semsg(
             msg(Message::OpenError),
             &[
-                FormatArg::Str(path.as_cstr()),
+                FormatArg::Str(path.as_c_str()),
                 FormatArg::Str(uv_err_cstr(err)),
             ],
         );

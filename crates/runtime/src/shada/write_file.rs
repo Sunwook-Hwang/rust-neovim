@@ -113,8 +113,8 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
     }
     true
 }
-fn create_direct(file: &OwnedCPath) -> Option<ShadaFile> {
-    let path = file.as_cstr().to_bytes();
+fn create_direct(file: &CStr) -> Option<ShadaFile> {
+    let path = file.to_bytes();
     let parent = &path[..tail_sep_offset(path)];
     if !parent.is_empty()
         && !is_dir_bytes(parent)
@@ -130,15 +130,12 @@ fn create_direct(file: &OwnedCPath) -> Option<ShadaFile> {
         );
         return None;
     }
-    match ShadaFile::open(file.as_cstr(), 2 | 32, 0o600) {
+    match ShadaFile::open(file, 2 | 32, 0o600) {
         Ok(fp) => Some(fp),
         Err(err) => {
             report_semsg(
                 message(Error::Open),
-                &[
-                    FormatArg::Str(file.as_cstr()),
-                    FormatArg::Str(uv_err_cstr(err)),
-                ],
+                &[FormatArg::Str(file), FormatArg::Str(uv_err_cstr(err))],
             );
             None
         }
@@ -182,20 +179,27 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     let mut reader: Option<ShadaFile> = None;
     let mut temp: Option<Vec<u8>> = None;
     if !force {
-        match ShadaFile::open(file.as_cstr(), 1, 0) {
+        match ShadaFile::open(file.as_c_str(), 1, 0) {
             Ok(fp) => {
                 reader = Some(fp);
-                // SAFETY: `file` is a valid NUL-terminated path on the main thread.
-                let owned_temp = OwnedCPath::new(unsafe {
-                    modname(file.as_ptr(), c".tmp.a".as_ptr().cast(), false)
-                });
-                temp = owned_temp.map(|p| p.as_cstr().to_bytes_with_nul().to_vec());
+                // SAFETY: `file` is a valid NUL-terminated path on the main thread; `modname` returns
+                // null or an `xmalloc`-allocated NUL-terminated path which we copy and free.
+                temp = unsafe {
+                    let raw = modname(file.as_ptr().cast(), c".tmp.a".as_ptr().cast(), false);
+                    if raw.is_null() {
+                        None
+                    } else {
+                        let bytes = CStr::from_ptr(raw.cast()).to_bytes_with_nul().to_vec();
+                        xfree(raw.cast());
+                        Some(bytes)
+                    }
+                };
             }
             Err(err) if err != retired::io().missing => {
                 report_semsg(
                     message(Error::Read),
                     &[
-                        FormatArg::Str(file.as_cstr()),
+                        FormatArg::Str(file.as_c_str()),
                         FormatArg::Str(uv_err_cstr(err)),
                     ],
                 );
@@ -204,13 +208,13 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
         }
     }
     let writer = match temp.as_deref_mut() {
-        Some(temp_path) => create_temp(temp_path, file.as_cstr()),
-        None => create_direct(&file),
+        Some(temp_path) => create_temp(temp_path, file.as_c_str()),
+        None => create_direct(file.as_c_str()),
     };
     let Some(mut writer) = writer else {
         return 0;
     };
-    report_verbose(message(Error::Writing), &[FormatArg::Str(file.as_cstr())]);
+    report_verbose(message(Error::Writing), &[FormatArg::Str(file.as_c_str())]);
     let reader_ref = if temp.is_some() {
         reader.as_mut().map(ShadaFile::as_mut)
     } else {
@@ -221,10 +225,10 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     if let Some(ref temp_bytes) = temp {
         let temp_cstr =
             CStr::from_bytes_with_nul(temp_bytes).expect("temp path stays NUL-terminated");
-        if !publish(writer.as_ref(), temp_cstr, file.as_cstr(), status) {
+        if !publish(writer.as_ref(), temp_cstr, file.as_c_str(), status) {
             report_semsg(
                 message(Error::Retained),
-                &[FormatArg::Str(temp_cstr), FormatArg::Str(file.as_cstr())],
+                &[FormatArg::Str(temp_cstr), FormatArg::Str(file.as_c_str())],
             );
         }
     }
