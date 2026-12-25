@@ -1850,10 +1850,7 @@ pub(crate) fn add_sign(
     };
     if sign_needs_range(sh) {
         if sh.highlight != 0 {
-            // SAFETY: `sh.highlight` is a registered highlight group ID on the main thread.
-            range.attr = unsafe {
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(sh.highlight)
-            };
+            range.attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(sh.highlight);
         }
         insert_range(h, state, &mut range);
     }
@@ -2189,8 +2186,7 @@ pub fn next_virt_chunk<'a>(
     attr: &mut i32,
 ) -> Option<&'a core::ffi::CStr> {
     let chunk = next_virt_text_chunk_slice(native_vec_slice(text), position, attr, |cur, hl| {
-        // SAFETY: Highlight group tables are live on the main editor thread.
-        let hl_attr = unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(hl) };
+        let hl_attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(hl);
         crate::highlight_core::hl_combine_attr_safe(cur, hl_attr)
     })?;
     // SAFETY: Non-null virtual text chunk texts are NUL-terminated strings owned by `text`.
