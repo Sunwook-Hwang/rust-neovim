@@ -65,7 +65,7 @@ const LUA_TSTRING: i32 = 4;
 
 /// `(jit and jit.version) and jit.version or _VERSION`, read as fields of the editor's Lua
 /// state without running Lua code.
-unsafe fn lua_version() -> CString {
+fn lua_version() -> CString {
     use crate::ffi::luajit::{
         lua_gettop, lua_pushstring, lua_rawget, lua_settop, lua_tolstring, lua_type,
     };
@@ -144,14 +144,13 @@ fn do_intro_line(row: i32, mesg: &CStr, colon: bool, is_logo: bool) {
 
 pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
     // SAFETY: Caller guarantees `version_str` is a valid NUL-terminated C string.
-    unsafe {
-        super::reovim_has_nvim_version(
-            version_str,
-            NVIM_VERSION_MAJOR,
-            NVIM_VERSION_MINOR,
-            NVIM_VERSION_PATCH,
-        )
-    }
+    let bytes = unsafe { CStr::from_ptr(version_str) }.to_bytes();
+    super::has_nvim_version(
+        bytes,
+        NVIM_VERSION_MAJOR,
+        NVIM_VERSION_MINOR,
+        NVIM_VERSION_PATCH,
+    )
 }
 
 pub extern "C" fn min_vim_version() -> c_int {
@@ -176,15 +175,12 @@ pub unsafe extern "C-unwind" fn ex_version(eap: *mut crate::value::abi_types::Ex
 
 pub use display::reovim_list_in_columns as list_in_columns;
 
-pub unsafe extern "C-unwind" fn list_lua_version() {
-    // SAFETY: `lua_version()` reads the main-thread Lua state and returns an owned NUL-terminated `CString`.
-    unsafe {
-        let version = lua_version();
-        crate::message::msg_puts_bytes(version.to_bytes());
-    }
+pub extern "C-unwind" fn list_lua_version() {
+    let version = lua_version();
+    crate::message::msg_puts_bytes(version.to_bytes());
 }
 
-pub unsafe extern "C-unwind" fn list_version() {
+pub extern "C-unwind" fn list_version() {
     // SAFETY: Version strings remain live static C strings on the main thread.
     let (long, build_type, versions) = unsafe {
         let ver_ptrs = *Versions.get();

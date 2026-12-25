@@ -1,5 +1,5 @@
 //! Neovim version feature tests and membership in the pinned Vim patch sets.
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::c_int;
 mod display;
 mod patchsets;
 pub mod retired;
@@ -26,19 +26,6 @@ pub(crate) fn has_nvim_version(bytes: &[u8], major: c_int, minor: c_int, patch: 
         *value = parse_c_decimal_prefix(component);
     }
     requested <= [major, minor, patch]
-}
-
-/// # Safety
-/// `version` points to a NUL-terminated feature name suffix.
-pub unsafe extern "C" fn reovim_has_nvim_version(
-    version: *const c_char,
-    major: c_int,
-    minor: c_int,
-    patch: c_int,
-) -> bool {
-    // SAFETY: Caller guarantees `version` points to a valid NUL-terminated C string.
-    let bytes = unsafe { CStr::from_ptr(version) }.to_bytes();
-    has_nvim_version(bytes, major, minor, patch)
 }
 
 pub extern "C" fn reovim_min_vim_version() -> c_int {

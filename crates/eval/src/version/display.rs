@@ -156,13 +156,10 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
 
 pub(super) fn reovim_ex_version(empty_args: bool, messages: i32) {
     if empty_args {
-        // SAFETY: `messages` is `kUIMessages` and message/version output runs on the main thread.
-        unsafe {
-            if !ui_has(messages) {
-                msg_putchar(10);
-            }
-            list_version();
+        if !ui_has(messages) {
+            msg_putchar(10);
         }
+        list_version();
     }
 }
 
@@ -177,52 +174,49 @@ pub(super) struct VersionInfo<'a> {
 }
 
 pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
-    // SAFETY: `info` strings are valid NUL-terminated `&CStr`s and message/option globals are live.
-    unsafe {
-        msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        crate::message::msg_puts_bytes(info.long.to_bytes());
+    msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    crate::message::msg_puts_bytes(info.long.to_bytes());
+    msg_putchar(10);
+    crate::message::msg_puts_bytes(info.build_type.to_bytes());
+    msg_putchar(10);
+    list_lua_version();
+    let verbose = reovim_base::option_values::VERBOSE.get() > 0;
+    if verbose {
         msg_putchar(10);
-        crate::message::msg_puts_bytes(info.build_type.to_bytes());
-        msg_putchar(10);
-        list_lua_version();
-        let verbose = reovim_base::option_values::VERBOSE.get() > 0;
-        if verbose {
+        crate::message::msg_puts_bytes(b"Vim versions: ");
+        for (i, ver) in info.versions.iter().enumerate() {
+            if i != 0 {
+                crate::message::msg_puts_bytes(b", ");
+            }
+            crate::message::msg_puts_bytes(ver.to_bytes());
+        }
+        if let Some(cflags) = info.cflags {
             msg_putchar(10);
-            crate::message::msg_puts_bytes(b"Vim versions: ");
-            for (i, ver) in info.versions.iter().enumerate() {
-                if i != 0 {
-                    crate::message::msg_puts_bytes(b", ");
-                }
-                crate::message::msg_puts_bytes(ver.to_bytes());
-            }
-            if let Some(cflags) = info.cflags {
-                msg_putchar(10);
-                crate::message::msg_puts_bytes(cflags.to_bytes());
-            }
-            version_msg_wrap(c"\n\n", false);
-            for (label, path, unconditional) in [
-                (c"   system vimrc file: \"", info.sys_vimrc, true),
-                (c"  fall-back for $VIM: \"", info.vim_dir, false),
-                (c" f-b for $VIMRUNTIME: \"", info.runtime_dir, false),
-            ] {
-                if let Some(path) = path
-                    && (unconditional || !path.to_bytes().is_empty())
-                {
-                    version_msg_wrap(label, false);
-                    version_msg_wrap(path, false);
-                    version_msg_wrap(c"\"\n", false);
-                }
+            crate::message::msg_puts_bytes(cflags.to_bytes());
+        }
+        version_msg_wrap(c"\n\n", false);
+        for (label, path, unconditional) in [
+            (c"   system vimrc file: \"", info.sys_vimrc, true),
+            (c"  fall-back for $VIM: \"", info.vim_dir, false),
+            (c" f-b for $VIMRUNTIME: \"", info.runtime_dir, false),
+        ] {
+            if let Some(path) = path
+                && (unconditional || !path.to_bytes().is_empty())
+            {
+                version_msg_wrap(label, false);
+                version_msg_wrap(path, false);
+                version_msg_wrap(c"\"\n", false);
             }
         }
-        let hint = if verbose {
-            c"\nRun :checkhealth for more info"
-        } else if reovim_base::editor_globals::starting() != 0 {
-            c"\nRun \"nvim -V1 -v\" for more info"
-        } else {
-            c"\nRun \":verbose version\" for more info"
-        };
-        version_msg_wrap(hint, false);
     }
+    let hint = if verbose {
+        c"\nRun :checkhealth for more info"
+    } else if reovim_base::editor_globals::starting() != 0 {
+        c"\nRun \"nvim -V1 -v\" for more info"
+    } else {
+        c"\nRun \":verbose version\" for more info"
+    };
+    version_msg_wrap(hint, false);
 }
 
 /// Pure Safe Rust predicate for whether the startup intro screen should be shown.
