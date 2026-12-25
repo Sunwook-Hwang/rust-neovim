@@ -428,6 +428,13 @@ struct LineComposeRange {
     skip_end: i64,
 }
 
+impl LineComposeRange {
+    /// Not when all of the columns are before the first one, in a window that starts there.
+    fn has_cells(&self) -> bool {
+        self.start + self.skip_start <= self.end - self.skip_end
+    }
+}
+
 fn compute_line_compose_range(
     start: i64,
     end: i64,
@@ -603,7 +610,10 @@ fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags: i32) 
             compute_line_compose_range(start, end, (*h.default_grid()).cols as i64, flags);
         let start = range.start;
         let end = range.end;
-        let line_len = (end - start).max(0) as usize;
+        if !range.has_cells() || !(0..(*h.default_grid()).rows as i64).contains(&row) {
+            return;
+        }
+        let line_len = (end - start) as usize;
         let mut buf = ComposeLineGuard::acquire(line_len);
         let mut col = start as i32;
         let mut grid: *mut Grid = ptr::null_mut();
@@ -1130,6 +1140,10 @@ mod tests {
                 skip_end: 1
             }
         );
+        for (start, end, flags) in [(-30, -5, 0), (-30, -5, 2), (-30, -1, 2)] {
+            assert!(!compute_line_compose_range(start, end, 20, flags).has_cells());
+        }
+        assert!(expanded.has_cells() && compute_line_compose_range(-4, 1, 20, 2).has_cells());
         let edge = compute_line_compose_range(-3, 20, 20, 2);
         assert_eq!(
             edge,

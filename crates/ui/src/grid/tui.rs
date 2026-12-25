@@ -1,6 +1,7 @@
 //! Flat Safe Rust cell storage for the terminal UI, replacing jagged C `xmalloc` row tables.
 
 use crate::event::grid_row::Cell;
+use core::ops::Range;
 
 #[derive(Default)]
 pub struct Grid {
@@ -11,7 +12,67 @@ pub struct Grid {
     cells: Vec<Cell>,
 }
 
+/// The part of a grid that an event is about. It is never empty and always inside of the grid it was
+/// made for, whatever rows and columns the event has: a server draws a menu that is wider than the
+/// screen from a negative column, and one that has not seen a resize yet draws past the edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    top: usize,
+    bottom: usize,
+    left: usize,
+    right: usize,
+}
+
+impl Area {
+    /// `(top, bottom, left, right)`; the rows and columns end before `bottom` and `right`.
+    pub fn edges(self) -> (i32, i32, i32, i32) {
+        (
+            self.top as i32,
+            self.bottom as i32,
+            self.left as i32,
+            self.right as i32,
+        )
+    }
+}
+
 impl Grid {
+    /// What of `rows` and `columns` is in the grid, if anything is.
+    pub fn area(&self, rows: Range<i32>, columns: Range<i32>) -> Option<Area> {
+        let within = |span: Range<i32>, size: i32| {
+            let (start, end) = (span.start.max(0), span.end.min(size));
+            (start < end).then_some((start as usize, end as usize))
+        };
+        let (top, bottom) = within(rows, self.height)?;
+        let (left, right) = within(columns, self.width)?;
+        Some(Area {
+            top,
+            bottom,
+            left,
+            right,
+        })
+    }
+
+    /// Stores the part of `cells`, drawn from column `start` of `row`, that is in the grid. Half of a
+    /// double-width character at an edge becomes a space.
+    pub fn put_cells(&mut self, row: i32, start: i32, cells: &[Cell]) {
+        let end = start.saturating_add(cells.len() as i32);
+        let Some(area) = self.area(row..row.saturating_add(1), start..end) else {
+            return;
+        };
+        let skipped = (area.left as i32 - start) as usize;
+        let shown = &cells[skipped..skipped + area.right - area.left];
+        let after = cells.get(skipped + shown.len());
+        let line = &mut self.row_slice_mut(area.top)[area.left..area.right];
+        line.copy_from_slice(shown);
+        if skipped > 0 && line[0].data == 0 {
+            line[0] = Cell::blank(line[0].attr);
+        }
+        if after.is_some_and(|cell| cell.data == 0) {
+            let last = &mut line[shown.len() - 1];
+            *last = Cell::blank(last.attr);
+        }
+    }
+
     pub const fn new() -> Self {
         Self {
             row: 0,
@@ -45,7 +106,7 @@ impl Grid {
         &mut self.cells[start..start + w]
     }
 
-    pub fn clear_region(&mut self, rows: core::ops::Range<i32>, left: i32, endcol: i32, attr: i32) {
+    pub fn clear_region(&mut self, rows: Range<i32>, left: i32, endcol: i32, attr: i32) {
         if endcol <= left {
             return;
         }
@@ -72,33 +133,21 @@ impl Grid {
         self.clear_region(row..row + 1, col, endcol, attr);
     }
 
-    /// Scroll `[top..=bot] x [left..=right]` vertically by `count` rows.
+    /// Scroll `area` vertically by `count` rows.
     /// Preserves exposed rows intact, matching `ugrid_scroll`.
-    pub fn scroll(&mut self, top: i32, bot: i32, left: i32, right: i32, count: i32) {
-        if count == 0 || right < left {
-            return;
-        }
-        let w = self.width.max(0) as usize;
-        let col_start = left as usize;
-        let col_end = right as usize + 1;
-        let copy_row = |cells: &mut [Cell], dst_row: i32| {
-            let src_row = dst_row + count;
-            if src_row == dst_row {
-                return;
-            }
-            let src_start = src_row as usize * w + col_start;
-            let src_end = src_row as usize * w + col_end;
-            let dst_start = dst_row as usize * w + col_start;
-            cells.copy_within(src_start..src_end, dst_start);
-        };
-        if count > 0 {
-            for row in top..=bot - count {
-                copy_row(&mut self.cells, row);
-            }
-        } else {
-            for row in (top - count..=bot).rev() {
-                copy_row(&mut self.cells, row);
-            }
+    pub fn scroll(&mut self, area: Area, count: i32) {
+        let width = self.width.max(0) as usize;
+        let distance = count.unsigned_abs() as usize;
+        let kept = (area.bottom - area.top).saturating_sub(distance);
+        for n in 0..kept {
+            let (from, to) = if count > 0 {
+                (area.top + distance + n, area.top + n)
+            } else {
+                let to = area.bottom - 1 - n;
+                (to - distance, to)
+            };
+            let source = from * width + area.left..from * width + area.right;
+            self.cells.copy_within(source, to * width + area.left);
         }
     }
 }
@@ -145,7 +194,7 @@ mod tests {
         g.row_slice_mut(3).fill(make_cell(b'3', 3));
 
         // Scroll up by 1 in columns 1..=2.
-        g.scroll(0, 3, 1, 2, 1);
+        g.scroll(g.area(0..4, 1..3).unwrap(), 1);
         assert_eq!(
             g.row_slice(0),
             [
@@ -160,9 +209,48 @@ mod tests {
         assert_eq!(g.row_slice(3)[1..3], [make_cell(b'3', 3); 2]);
 
         // Scroll down by 1 in columns 1..=2.
-        g.scroll(0, 3, 1, 2, -1);
+        g.scroll(g.area(0..4, 1..3).unwrap(), -1);
         assert_eq!(g.row_slice(1)[1..3], [make_cell(b'1', 1); 2]);
         assert_eq!(g.row_slice(2)[1..3], [make_cell(b'2', 2); 2]);
         assert_eq!(g.row_slice(3)[1..3], [make_cell(b'3', 3); 2]);
+    }
+
+    #[test]
+    fn an_area_is_inside_of_the_grid() {
+        let mut g = Grid::new();
+        g.resize(16, 4);
+        let edges = |rows, columns| g.area(rows, columns).map(|area| area.edges());
+        assert_eq!(edges(1..2, 3..9), Some((1, 2, 3, 9)));
+        assert_eq!(edges(-1..9, -4..20), Some((0, 4, 0, 16)));
+        for (rows, columns) in [(0..1, -4..0), (0..1, 16..20), (4..5, 0..1), (-3..0, 0..1)] {
+            assert_eq!(edges(rows, columns), None);
+        }
+    }
+
+    #[test]
+    fn put_cells_keeps_what_is_in_the_grid() {
+        let text = |g: &Grid, row: usize| -> Vec<u8> {
+            let cells = g.row_slice(row).iter();
+            cells.map(|cell| cell.data.to_ne_bytes()[0]).collect()
+        };
+        let cells: Vec<Cell> = b"abcdefgh".iter().map(|&c| make_cell(c, 3)).collect();
+        let drawn = |row: i32, start: i32, cells: &[Cell]| {
+            let mut g = Grid::new();
+            g.resize(4, 2);
+            g.clear();
+            g.put_cells(row, start, cells);
+            text(&g, 0)
+        };
+        assert_eq!(drawn(0, 0, &cells[..4]), b"abcd");
+        assert_eq!(drawn(0, -2, &cells), b"cdef");
+        assert_eq!(drawn(0, 2, &cells), b"  ab");
+        assert_eq!(drawn(0, -9, &cells), b"    ");
+        assert_eq!(drawn(0, 4, &cells), b"    ");
+        assert_eq!(drawn(-1, 0, &cells), b"    ");
+        assert_eq!(drawn(2, 0, &cells), b"    ");
+        // A character of two cells at either edge.
+        let wide = [b'W', 0, b'x', b'W', 0].map(|c| make_cell(c, 3));
+        assert_eq!(drawn(0, -1, &wide), b" xW\0");
+        assert_eq!(drawn(0, 0, &wide), b"W\0x ");
     }
 }

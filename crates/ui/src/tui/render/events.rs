@@ -215,8 +215,9 @@ impl Tui {
     }
 
     pub(crate) fn grid_cursor_goto(&mut self, row: i64, col: i64) {
-        self.row = row as i32;
-        self.col = col as i32;
+        // Also in a window that starts before the first column.
+        self.row = row.max(0) as i32;
+        self.col = col.max(0) as i32;
     }
 
     pub(crate) fn grid_scroll(
@@ -227,40 +228,35 @@ impl Tui {
         endcol: i64,
         rows: i64,
     ) {
-        let (top, bot, left, right) = (
-            startrow as i32,
-            endrow as i32 - 1,
-            startcol as i32,
-            endcol as i32 - 1,
-        );
-        let fullwidth = left == 0 && right == self.width - 1;
-        let full = fullwidth && top == 0 && bot == self.height - 1;
+        let Some(area) = self.grid.area(
+            startrow as i32..endrow as i32,
+            startcol as i32..endcol as i32,
+        ) else {
+            return;
+        };
+        let (top, bottom, left, right) = area.edges();
+        let fullwidth = left == 0 && right == self.width;
+        let full = fullwidth && top == 0 && bottom == self.height;
         if !self.invalid_regions.is_empty() {
-            if self.region_covered_by_invalid(top, bot + 1, left, right + 1) {
-                self.grid.scroll(top, bot, left, right, rows as i32);
+            if self.region_covered_by_invalid(top, bottom, left, right) {
+                self.grid.scroll(area, rows as i32);
                 return;
             }
             self.flush_invalid_regions();
         }
-        self.grid.scroll(top, bot, left, right, rows as i32);
+        self.grid.scroll(area, rows as i32);
         let lr = self.has_left_and_right_margin_mode && self.can_set_lr_margin;
         if !self.can_scroll || !(full || self.can_change_scroll_region && (fullwidth || lr)) {
+            let exposed = bottom - rows as i32;
             self.invalidate(
-                if rows > 0 {
-                    top
-                } else {
-                    (startrow - rows) as i32
-                },
-                if rows > 0 {
-                    (endrow - rows) as i32
-                } else {
-                    endrow as i32
-                },
+                if rows > 0 { top } else { top - rows as i32 },
+                if rows > 0 { exposed } else { bottom },
                 left,
-                endcol as i32,
+                right,
             );
             return;
         }
+        let (bot, right) = (bottom - 1, right - 1);
         if !full {
             self.set_scroll_region(top, bot, left, right);
         }
@@ -305,8 +301,8 @@ impl Tui {
         wrap: bool,
         cells: &[Cell],
     ) {
-        let end = start + cells.len() as i32;
-        self.grid.row_slice_mut(row as usize)[start as usize..end as usize].copy_from_slice(cells);
+        let end = start.saturating_add(cells.len() as i32);
+        self.grid.put_cells(row, start, cells);
         if clear > end {
             self.grid.clear_chunk(row, end, clear, attr);
         }
