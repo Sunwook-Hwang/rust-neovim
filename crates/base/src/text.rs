@@ -486,23 +486,6 @@ pub fn append_digit(value: &mut i32, digit: i32) -> bool {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn entry_xstrchrnul(p: *const u8, c: std::ffi::c_char) -> *mut u8 {
-    let c = c as u8;
-    // SAFETY: caller supplies a readable NUL-terminated byte string.
-    unsafe {
-        let found = strchr(p, i32::from(c));
-        if found.is_null() {
-            p.add(length(p)).cast_mut()
-        } else {
-            found
-        }
-    }
-}
-pub use entry_xstrchrnul as reovim_text_find_nul;
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: usize) -> *mut u8 {
     let c = c as u8;
@@ -1002,7 +985,14 @@ pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
 /// Text is NUL terminated.
 pub unsafe fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
     // SAFETY: caller guarantees `text` is NUL-terminated.
-    unsafe { reovim_text_find_nul(text, b'\n' as _) }
+    unsafe {
+        let found = strchr(text, i32::from(b'\n'));
+        if found.is_null() {
+            text.add(length(text)).cast_mut()
+        } else {
+            found
+        }
+    }
 }
 
 /// # Safety
