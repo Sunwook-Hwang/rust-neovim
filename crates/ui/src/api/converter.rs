@@ -137,7 +137,10 @@ fn funcref_object(event: &encoding::Event) -> Object {
             Object {
                 kind: 7,
                 data: ApiData {
-                    lua_ref: crate::upcalls::reovim_lua_copy_ref(function.lua_ref),
+                    lua_ref: crate::script::copy_ref(
+                        crate::script::ScriptEngine::Lua,
+                        function.lua_ref,
+                    ),
                 },
             }
         } else if let Some((engine, id)) = function.script_ref() {
@@ -279,11 +282,12 @@ pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
             } else {
                 None
             };
-            // SAFETY: `held` is a live registry reference; the new function owns the one it is given.
-            *tv = unsafe {
-                let reference = taken.unwrap_or_else(|| crate::upcalls::reovim_lua_copy_ref(held));
-                funcref(userfunc::reovim_user_register_luafunc(reference))
-            };
+            let reference = taken
+                .unwrap_or_else(|| crate::script::copy_ref(crate::script::ScriptEngine::Lua, held));
+            *tv = funcref(userfunc::register_script_ref(
+                crate::script::ScriptEngine::Lua,
+                reference,
+            ));
             return;
         }
         Some(ApiValue::ScriptRef(Some((engine, held)))) => {
