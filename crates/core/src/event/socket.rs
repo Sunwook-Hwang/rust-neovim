@@ -1,75 +1,97 @@
 //! Socket controller and callbacks own retries, queues and close waiting.
 use super::{
-    loop_state::{self, read, write},
+    loop_state::{self, read},
     multiqueue as q, socket_host, stream, stream_host,
 };
 use crate::runtime_rs::uv::{error::UvError, fs, legacy};
 use core::{
-    cell::Cell,
+    cell::{Cell, UnsafeCell},
     ffi::{CStr, c_void},
-    marker::PhantomData,
-    ptr::{self, NonNull},
+    mem::{MaybeUninit, offset_of},
+    ptr,
 };
 type Connection = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 type Close = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
-/// Borrowed typed handle over a live native `SocketWatcher`.
-#[derive(Clone, Copy)]
-pub(crate) struct LiveSocketWatcher<'a> {
-    ptr: NonNull<c_void>,
-    _life: PhantomData<&'a mut c_void>,
+#[repr(C)]
+pub(crate) struct NativeSocketWatcher {
+    address: [Cell<u8>; socket_host::ADDRESS_SIZE],
+    uv: UnsafeCell<[MaybeUninit<u8>; 264]>,
+    addrinfo: Cell<*mut c_void>,
+    _pad: [MaybeUninit<u8>; 8],
+    stream: Cell<*mut c_void>,
+    data: Cell<*mut c_void>,
+    callback: Cell<Option<Connection>>,
+    close_callback: Cell<Option<Close>>,
+    events: Cell<*mut q::Queue>,
 }
 
-impl<'a> LiveSocketWatcher<'a> {
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `SocketWatcher` for `'a`.
-    #[inline(always)]
-    pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr).map(|ptr| Self {
-            ptr,
-            _life: PhantomData,
-        })
+const _: () = {
+    assert!(core::mem::size_of::<NativeSocketWatcher>() == 576);
+    assert!(offset_of!(NativeSocketWatcher, address) == socket_host::ADDRESS);
+    assert!(offset_of!(NativeSocketWatcher, uv) == socket_host::UV);
+    assert!(offset_of!(NativeSocketWatcher, addrinfo) == socket_host::ADDRINFO);
+    assert!(offset_of!(NativeSocketWatcher, stream) == socket_host::STREAM);
+    assert!(offset_of!(NativeSocketWatcher, data) == socket_host::DATA);
+    assert!(offset_of!(NativeSocketWatcher, callback) == socket_host::CALLBACK);
+    assert!(offset_of!(NativeSocketWatcher, close_callback) == socket_host::CLOSE_CALLBACK);
+    assert!(offset_of!(NativeSocketWatcher, events) == socket_host::EVENTS);
+};
+
+mod sealed {
+    use super::NativeSocketWatcher;
+    use core::{ffi::c_void, ptr::NonNull};
+
+    /// Borrowed typed handle over a live native `SocketWatcher`.
+    #[derive(Clone, Copy)]
+    pub(crate) struct LiveSocketWatcher<'a> {
+        inner: &'a NativeSocketWatcher,
     }
 
+    impl<'a> LiveSocketWatcher<'a> {
+        /// # Safety
+        /// If non-null, `ptr` must point to a live `NativeSocketWatcher` for `'a`.
+        #[inline(always)]
+        pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+            NonNull::new(ptr.cast::<NativeSocketWatcher>()).map(|p| Self {
+                // SAFETY: Caller guarantees `ptr` points to a live `NativeSocketWatcher` for `'a`.
+                inner: unsafe { &*p.as_ptr() },
+            })
+        }
+
+        #[inline(always)]
+        pub(crate) const fn raw(self) -> &'a NativeSocketWatcher {
+            self.inner
+        }
+    }
+}
+pub(crate) use sealed::LiveSocketWatcher;
+
+impl<'a> LiveSocketWatcher<'a> {
     #[inline(always)]
     fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr()
+        ptr::from_ref(self.raw()).cast_mut().cast()
     }
 
     #[inline(always)]
     fn uv_ptr(self) -> *mut c_void {
-        self.ptr
-            .as_ptr()
-            .cast::<u8>()
-            .wrapping_add(socket_host::UV)
-            .cast()
+        self.raw().uv.get().cast()
     }
 
-    #[inline(always)]
-    fn addr_ptr(self) -> *mut u8 {
-        self.ptr
-            .as_ptr()
-            .cast::<u8>()
-            .wrapping_add(socket_host::ADDRESS)
+    fn copy_address(self) -> [u8; socket_host::ADDRESS_SIZE] {
+        core::array::from_fn(|i| self.raw().address[i].get())
     }
 
-    #[inline(always)]
-    fn address_buf_mut(&mut self) -> &mut [u8; socket_host::ADDRESS_SIZE] {
-        // SAFETY: `LiveSocketWatcher<'a>` guarantees `self.ptr` is a live `SocketWatcher`
-        // owning a writable `ADDRESS_SIZE`-byte address buffer at `socket_host::ADDRESS`.
-        unsafe { &mut *self.addr_ptr().cast::<[u8; socket_host::ADDRESS_SIZE]>() }
+    fn store_address(self, buf: &[u8; socket_host::ADDRESS_SIZE]) {
+        for (dst, &byte) in self.raw().address.iter().zip(buf.iter()) {
+            dst.set(byte);
+        }
     }
 
     #[inline(always)]
     pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveSocketWatcher<'a>` guarantees `self.ptr` is a live `SocketWatcher`.
-        unsafe { read(self.ptr.as_ptr(), offset) }
-    }
-
-    #[inline(always)]
-    fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LiveSocketWatcher<'a>` guarantees `self.ptr` is a live writable `SocketWatcher`.
-        unsafe { write(self.ptr.as_ptr(), offset, value) }
+        // SAFETY: `LiveSocketWatcher<'a>` guarantees `self` is a live `SocketWatcher`.
+        unsafe { read(self.as_ptr(), offset) }
     }
 }
 pub(crate) fn is_tcp_address(bytes: &[u8]) -> bool {
@@ -185,16 +207,18 @@ fn until(ms: i64, mut done: impl FnMut() -> bool) {
         }
     }
 }
-fn init_live(loop_: *mut c_void, mut sw: LiveSocketWatcher<'_>, endpoint: &CStr) -> i32 {
+fn init_live(loop_: *mut c_void, sw: LiveSocketWatcher<'_>, endpoint: &CStr) -> i32 {
     let endpoint_bytes = endpoint.to_bytes();
     let uv = sw.uv_ptr();
+    let mut buf = [0u8; socket_host::ADDRESS_SIZE];
     let (tcp_colon, host_ptr, port_ptr) = {
-        let buf = sw.address_buf_mut();
+        let buf = &mut buf;
         let n = copy_address_into(buf, endpoint_bytes);
         let tcp_colon = find_host_port_colon(&buf[..n]);
         if let Some(colon_idx) = tcp_colon {
             let port_bytes = &buf[colon_idx + 1..n];
             if !is_valid_tcp_port(port_bytes) {
+                sw.store_address(buf);
                 super::libuv_proc::retired::log_socket_event(
                     super::libuv_proc::retired::SocketLogEvent::InvalidPort(port_bytes),
                 );
@@ -211,13 +235,15 @@ fn init_live(loop_: *mut c_void, mut sw: LiveSocketWatcher<'_>, endpoint: &CStr)
             (None, buf.as_ptr(), ptr::null())
         }
     };
+    sw.store_address(&buf);
+    let raw = sw.raw();
     // SAFETY: Caller passes valid `Loop` and live `SocketWatcher`; `buf` holds NUL-terminated host/port.
     let status = unsafe {
         if tcp_colon.is_some() {
             match legacy::resolve_socket(legacy::raw_loop(loop_), host_ptr, port_ptr, false) {
                 Err(status) => status,
                 Ok(ai) => {
-                    sw.write_field(socket_host::ADDRINFO, ai);
+                    raw.addrinfo.set(ai);
                     legacy::init_tcp(legacy::raw_loop(loop_), uv);
                     legacy::set_tcp_nodelay(uv, 1);
                     legacy::set_handle_data(uv, sw.as_ptr());
@@ -236,24 +262,27 @@ fn init_live(loop_: *mut c_void, mut sw: LiveSocketWatcher<'_>, endpoint: &CStr)
         );
         return status;
     }
-    sw.write_field(socket_host::STREAM, uv);
-    sw.write_field(socket_host::CALLBACK, None::<Connection>);
-    sw.write_field(socket_host::CLOSE_CALLBACK, None::<Close>);
-    sw.write_field(socket_host::EVENTS, ptr::null_mut::<q::Queue>());
-    sw.write_field(socket_host::DATA, ptr::null_mut::<c_void>());
+    raw.stream.set(uv);
+    raw.callback.set(None);
+    raw.close_callback.set(None);
+    raw.events.set(ptr::null_mut());
+    raw.data.set(ptr::null_mut());
     0
 }
-fn append_port(mut sw: LiveSocketWatcher<'_>, port: u16) {
-    let buf = sw.address_buf_mut();
+fn append_port(sw: LiveSocketWatcher<'_>, port: u16) {
+    let mut buf = sw.copy_address();
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    let _ = append_port_into(buf, len, port);
+    let _ = append_port_into(&mut buf, len, port);
+    sw.store_address(&buf);
 }
-fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
-    sw.write_field(socket_host::CALLBACK, Some(cb));
+fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
+    let raw = sw.raw();
+    raw.callback.set(Some(cb));
     let uv = sw.uv_ptr();
-    let handle = sw.read_field::<*mut c_void>(socket_host::STREAM);
+    let handle = raw.stream.get();
+    let addr_buf = sw.copy_address();
     let addr_owned = std::ffi::CString::new(
-        CStr::from_bytes_until_nul(sw.address_buf_mut())
+        CStr::from_bytes_until_nul(&addr_buf)
             .unwrap_or(c"")
             .to_bytes(),
     )
@@ -264,7 +293,7 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
     let mut result = unsafe {
         let mut result = socket_host::INVALID;
         if legacy::handle_kind(handle) == socket_host::TCP_TYPE {
-            let head = sw.read_field::<*mut c_void>(socket_host::ADDRINFO);
+            let head = raw.addrinfo.get();
             for addr in legacy::iter_addresses(head) {
                 result = legacy::bind_tcp(uv, addr, 0);
                 if result == 0 {
@@ -300,7 +329,7 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
                         legacy::close_handle(uv, Some(legacy::socket_retry_closed));
                         until(-1, || closed.get());
                         legacy::init_pipe(uv_loop, uv, 0);
-                        sw.write_field(socket_host::STREAM, uv);
+                        raw.stream.set(uv);
                         legacy::set_handle_data(uv, sw.as_ptr());
                         result = legacy::bind_pipe(
                             uv,
@@ -316,23 +345,26 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
                 }
             }
             if result == 0 {
-                result = legacy::listen_stream(
-                    sw.read_field(socket_host::STREAM),
-                    backlog,
-                    legacy::socket_connection,
-                );
+                result =
+                    legacy::listen_stream(raw.stream.get(), backlog, legacy::socket_connection);
             }
         }
         result
     };
     assert!(result <= 0);
-    if result == socket_host::ACCESS && parent_dir_missing(sw.address_buf_mut()) {
-        result = socket_host::NO_ENTRY;
+    if result == socket_host::ACCESS {
+        // The address stays cut to its directory, whether that exists or not.
+        let mut address = sw.copy_address();
+        let missing = parent_dir_missing(&mut address);
+        sw.store_address(&address);
+        if missing {
+            result = socket_host::NO_ENTRY;
+        }
     }
     result
 }
 fn accept_live(sw: LiveSocketWatcher<'_>, st: stream::LiveStream<'_>) -> i32 {
-    let parent = sw.read_field::<*mut c_void>(socket_host::STREAM);
+    let parent = sw.raw().stream.get();
     let client = st.uv_ptr();
     // SAFETY: `sw` is a listening `SocketWatcher` and `st` is live writable `Stream` storage.
     let status = unsafe {
@@ -356,13 +388,11 @@ fn accept_live(sw: LiveSocketWatcher<'_>, st: stream::LiveStream<'_>) -> i32 {
     0
 }
 fn close_live(sw: LiveSocketWatcher<'_>, cb: Option<Close>) {
-    sw.write_field(socket_host::CLOSE_CALLBACK, cb);
+    let raw = sw.raw();
+    raw.close_callback.set(cb);
     // SAFETY: `sw` is an initialized `SocketWatcher` on the event loop thread.
     unsafe {
-        legacy::close_handle(
-            sw.read_field(socket_host::STREAM),
-            Some(legacy::socket_closed),
-        );
+        legacy::close_handle(raw.stream.get(), Some(legacy::socket_closed));
     }
 }
 unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
@@ -371,12 +401,13 @@ unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
         let Some(sw) = LiveSocketWatcher::from_raw(*argv) else {
             return;
         };
-        let cb = sw.read_field::<Connection>(socket_host::CALLBACK);
-        cb(
-            sw.as_ptr(),
-            *argv.add(1) as usize as i32,
-            sw.read_field(socket_host::DATA),
-        );
+        if let Some(cb) = sw.raw().callback.get() {
+            cb(
+                sw.as_ptr(),
+                *argv.add(1) as usize as i32,
+                sw.raw().data.get(),
+            );
+        }
     }
 }
 pub(crate) unsafe fn handle_socket_connection(handle: *mut c_void, status: i32) {
@@ -385,7 +416,7 @@ pub(crate) unsafe fn handle_socket_connection(handle: *mut c_void, status: i32) 
         let Some(sw) = LiveSocketWatcher::from_raw(legacy::handle_data(handle)) else {
             return;
         };
-        let queue = sw.read_field::<*mut q::Queue>(socket_host::EVENTS);
+        let queue = sw.raw().events.get();
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = sw.as_ptr();
         argv[1] = status as usize as *mut c_void;
@@ -408,8 +439,8 @@ pub(crate) unsafe fn handle_socket_closed(handle: *mut c_void) {
         let Some(sw) = LiveSocketWatcher::from_raw(legacy::handle_data(handle)) else {
             return;
         };
-        if let Some(cb) = sw.read_field::<Option<Close>>(socket_host::CLOSE_CALLBACK) {
-            cb(sw.as_ptr(), sw.read_field(socket_host::DATA));
+        if let Some(cb) = sw.raw().close_callback.get() {
+            cb(sw.as_ptr(), sw.raw().data.get());
         }
     }
 }
