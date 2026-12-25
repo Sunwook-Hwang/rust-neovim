@@ -98,7 +98,7 @@ upcall_export!(
     (),
     crate::spell::incoming::reovim_spell_table_init_direct()
 );
-upcall_export!(reovim_upcall_l3_spell_check_msm, () -> i32, crate::spell::retired::entry_spell_check_msm());
+upcall_export!(safe reovim_upcall_l3_spell_check_msm, () -> i32, crate::spell::retired::entry_spell_check_msm());
 #[unsafe(export_name = "reovim_upcall_l3_spell_check_sps")]
 pub(crate) extern "C-unwind" fn reovim_upcall_l3_spell_check_sps() -> i32 {
     crate::spell::retired::entry_spell_check_sps()

@@ -134,9 +134,8 @@ pub fn ex_mkspell(command: LiveExarg<'_>) {
     }
 }
 
-/// # Safety
-/// Live `'mkspellmem'` option string is NUL-terminated.
-pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
+/// Takes the compression limits from 'mkspellmem'; `FAIL` when it does not parse.
+pub extern "C" fn reovim_spell_command_check_msm() -> i32 {
     let Some(limits) = parse_mkspellmem(reovim_base::option_values::MKSPELLMEM.read().to_bytes())
     else {
         return FAIL;

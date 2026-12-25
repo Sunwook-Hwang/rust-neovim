@@ -526,9 +526,13 @@ pub extern "C" fn reovim_did_set_messagesopt(_args: *mut OptionSet) -> *const u8
         ptr::null()
     }
 }
-option_cb!(reovim_did_set_mkspellmem, (_args:*mut OptionSet) -> *const u8, {
-    if crate::upcalls_l3::reovim_upcall_l3_spell_check_msm() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
-});
+pub extern "C" fn reovim_did_set_mkspellmem(_args: *mut OptionSet) -> *const u8 {
+    if crate::upcalls_l3::reovim_upcall_l3_spell_check_msm() == 0 {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
+}
 option_cb!(reovim_did_set_selection, (args:*mut OptionSet) -> *const u8, {
     let error = reovim_did_set_str_generic(args);
     if !error.is_null() { return error; }
