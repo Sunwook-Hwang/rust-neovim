@@ -300,17 +300,6 @@ fn free_callback(cb: Callbacks) {
 pub extern "C-unwind" fn reovim_update_free_callback(cb: Callbacks) {
     free_callback(cb);
 }
-/// Checks whether `b` has any registered update channels or callbacks in pure Safe Rust.
-#[inline]
-pub fn updates_active_live(b: LiveBuffer<'_>) -> bool {
-    b.updates_active()
-}
-/// # Safety
-/// Buffer update vectors are initialized and live.
-pub unsafe extern "C" fn reovim_updates_active(b: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
-    unsafe { LiveBuffer::from_raw(b) }.is_some_and(updates_active_live)
-}
 
 fn send_end_live(buf: LiveBuffer<'_>, channel: u64) {
     let mut items = [api_handle(buf)];
@@ -754,7 +743,6 @@ pub use reovim_update_splice as buf_updates_send_splice;
 pub use reovim_update_tick as buf_updates_changedtick;
 pub use reovim_update_unload as buf_updates_unload;
 pub use reovim_update_unregister as buf_updates_unregister;
-pub use reovim_updates_active as buf_updates_active;
 
 /// # Safety
 /// b is a live buffer.
