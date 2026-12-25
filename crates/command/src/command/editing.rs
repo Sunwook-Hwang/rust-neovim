@@ -412,11 +412,15 @@ pub(crate) fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
 
 /// `:visual` on a line of `:global` in Ex mode: Normal mode runs until `Q` goes back to Ex mode.
 fn visit_in_normal_mode(e: &mut ExCommand<'_>) {
-    if !e.nextcmd.is_null() {
-        // SAFETY: The next command is NUL-terminated text.
-        let next = unsafe { core::ffi::CStr::from_ptr(e.nextcmd.cast()) };
-        reovim_base::key_input::with(|keys| keys.stuffed.append(next.to_bytes()));
-        e.set_next_in_arg(None);
+    let mut first = true;
+    while let Some(line) = e.take_next_line() {
+        reovim_base::key_input::with(|keys| {
+            if !first {
+                keys.stuffed.append(b"\n");
+            }
+            keys.stuffed.append(&line);
+        });
+        first = false;
     }
     let disabled = reovim_base::editor_globals::redrawing_disabled();
     reovim_base::editor_globals::set_redrawing_disabled(0);
@@ -485,20 +489,16 @@ fn edit_argument(e: &mut ExCommand<'_>, old: *mut c_void, previous: *mut c_void,
 
 /// Closes the window a command opened for a file it could not edit.
 fn close_failed_split() {
-    // SAFETY: The current window and buffer are live, and `cleanup` outlives its scope.
-    unsafe {
-        let hide = super::ex_cmds_retired::bufIsChanged(cur_buffer())
-            && live_buffer().read(buf::WINDOWS) <= 1;
-        if !hide || frame::buf_hide(host::curbuf_live()) {
-            let mut cleanup = crate::ex_eval::cleanup::Cleanup::default();
-            super::ex_docmd_retired::enter_cleanup(&mut cleanup);
-            frame::win_close(
-                host::curwin_live(),
-                !hide && !frame::buf_hide(host::curbuf_live()),
-                false,
-            );
-            super::ex_docmd_retired::leave_cleanup(&mut cleanup);
-        }
+    let hide = host::is_buffer_changed(live_buffer()) && live_buffer().read(buf::WINDOWS) <= 1;
+    if !hide || frame::buf_hide(host::curbuf_live()) {
+        let mut cleanup = crate::ex_eval::cleanup::Cleanup::default();
+        super::ex_docmd_retired::enter_cleanup(&mut cleanup);
+        frame::win_close(
+            host::curwin_live(),
+            !hide && !frame::buf_hide(host::curbuf_live()),
+            false,
+        );
+        super::ex_docmd_retired::leave_cleanup(&mut cleanup);
     }
 }
 
