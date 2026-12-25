@@ -157,6 +157,12 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
     0
 }
 
+/// Compares the first `max` bytes of two paths, all of them when `max` is negative. Path separators
+/// are equal to each other, and one at the end does not count.
+pub fn path_compare(a: &CStr, b: &CStr, max: i32, flags: u32) -> i32 {
+    path_compare_inline(a.to_bytes(), b.to_bytes(), max, flags, ignore_case())
+}
+
 pub unsafe extern "C" fn reovim_path_compare(
     a: *const u8,
     b: *const u8,
@@ -165,7 +171,7 @@ pub unsafe extern "C" fn reovim_path_compare(
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated path strings.
     let (a, b) = unsafe { (CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())) };
-    path_compare_inline(a.to_bytes(), b.to_bytes(), max, flags, ignore_case())
+    path_compare(a, b, max, flags)
 }
 
 /// Whether the files `first` and `second` are in the same directory. `second` is a full name;
@@ -251,7 +257,7 @@ pub unsafe extern "C" fn reovim_path_fnamecmp(a: *const u8, b: *const u8, flags:
 }
 
 /// [`reovim_path_fnamecmp`] for two owned path strings.
-pub(crate) fn fnamecmp_cstr(a: &CStr, b: &CStr, flags: u32) -> i32 {
+pub fn fnamecmp_cstr(a: &CStr, b: &CStr, flags: u32) -> i32 {
     // SAFETY: both arguments are NUL-terminated.
     unsafe { reovim_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast(), flags) }
 }

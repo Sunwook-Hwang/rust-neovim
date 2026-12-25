@@ -69,8 +69,4 @@ pub mod upcall_targets_l8 {
 
 pub(crate) use reovim_features::ex_eval;
 
-/// Compares two NUL-terminated paths using Neovim's platform filename comparison rules.
-pub(crate) fn path_fnamecmp_cstr(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
-    // SAFETY: Both `a` and `b` are valid NUL-terminated C strings.
-    unsafe { crate::paths::native::fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) }
-}
+pub(crate) use crate::paths::native::same_name;

@@ -95,7 +95,8 @@ impl Drop for ChangingGuard {
     }
 }
 
-pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool) {
+/// Triggers `DirChangedPre` when `pre`, `DirChanged` otherwise.
+pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool) {
     if CHANGING.load(Relaxed) {
         return;
     }
@@ -171,8 +172,7 @@ pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32)
     let dir = CStr::from_bytes_with_nul(&buf).expect("dir bytes contain no interior NUL");
     let mut cwd_buf = vec![0u8; maxpath];
     let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd_buf).unwrap_or(c"");
-    // SAFETY: `dir` and `cwd` are valid NUL-terminated `CStr`s.
-    if unsafe { super::pathcmp(dir.as_ptr().cast(), cwd.as_ptr().cast(), -1) } == 0 {
+    if crate::paths::native::same_path(dir, cwd) {
         return 1;
     }
     if cause != -1 {
@@ -187,7 +187,8 @@ pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32)
     1
 }
 
-pub(super) fn reovim_file_search_cd(name: &CStr) -> i32 {
+/// Changes to the directory `name`, looked up in `'cdpath'`; 0 when that worked.
+pub fn reovim_file_search_cd(name: &CStr) -> i32 {
     let Some(dir) = super::find_directory_in_path(name, 1) else {
         return -1;
     };

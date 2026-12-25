@@ -756,13 +756,8 @@ pub(crate) fn vim_rename_cstr(
 
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated `from` and `to` pointers.
-    let (from_cstr, to_cstr, same_fname) = unsafe {
-        (
-            CStr::from_ptr(from.cast()),
-            CStr::from_ptr(to.cast()),
-            crate::paths::native::fnamecmp(from, to) == 0,
-        )
-    };
+    let (from_cstr, to_cstr) = unsafe { (CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) };
+    let same_fname = crate::paths::native::same_name(from_cstr, to_cstr);
     vim_rename_cstr(
         from_cstr,
         to_cstr,

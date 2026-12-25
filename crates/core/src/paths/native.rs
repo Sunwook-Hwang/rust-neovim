@@ -131,6 +131,16 @@ pub unsafe fn full_name(name: *const u8, force: bool) -> *mut u8 {
     unsafe { super::resolve::reovim_path_save_full_name(name, force, PLATFORM) }
 }
 
+/// Whether two file names are equal, with the rules of this system for case and separators.
+pub fn same_name(first: &CStr, second: &CStr) -> bool {
+    super::compare::fnamecmp_cstr(first, second, PLATFORM) == 0
+}
+
+/// Whether two paths are equal; the kind of separator and one at the end do not count.
+pub fn same_path(first: &CStr, second: &CStr) -> bool {
+    super::compare::path_compare(first, second, -1, PLATFORM) == 0
+}
+
 pub unsafe fn fnamecmp(first: *const u8, second: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated path strings.
     unsafe { super::compare::reovim_path_fnamecmp(first, second, PLATFORM) }

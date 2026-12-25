@@ -2,6 +2,7 @@
 use super::identity::FileId;
 
 mod cd;
+pub use cd::{reovim_file_search_cd, reovim_file_search_cd_event};
 pub use reovim_storage::paths::file_search::{
     Context, StateCfg, cursor, find, init, iterate, state,
 };
@@ -22,7 +23,7 @@ const PLATFORM_FLAGS: u32 = 2 | 4;
 use crate::autocmd::apply_autocmds;
 use crate::paths::retired::{
     entry_path_fnamecmp as path_fnamecmp, entry_path_fnamencmp as path_fnamencmp,
-    entry_pathcmp as pathcmp, entry_simplify_filename as simplify_filename, isalpha,
+    entry_simplify_filename as simplify_filename, isalpha,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
@@ -454,12 +455,6 @@ pub unsafe extern "C-unwind" fn vim_chdirfile(fname: *const u8, cause: i32) -> i
     // SAFETY: Caller passes a valid NUL-terminated `fname` path on the main thread.
     let file = unsafe { core::ffi::CStr::from_ptr(fname.cast()) };
     cd::reovim_file_search_cd_file(file, cause, PLATFORM_FLAGS)
-}
-
-pub unsafe extern "C-unwind" fn vim_chdir(new_dir: *mut u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `new_dir` path on the main thread.
-    let dir = unsafe { core::ffi::CStr::from_ptr(new_dir.cast()) };
-    cd::reovim_file_search_cd(dir)
 }
 
 pub(crate) fn state_host_ptr() -> *const core::ffi::c_void {

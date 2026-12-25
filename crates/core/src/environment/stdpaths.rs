@@ -3,6 +3,7 @@ use super::{access, expand};
 use crate::allocation::xmemdupz;
 use crate::filesystem::tempdir;
 use core::{ffi::CStr, ptr};
+use std::ffi::CString;
 
 const CONFIG: usize = 0;
 const DATA: usize = 1;
@@ -239,14 +240,8 @@ pub(crate) fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
         && let Some(list) = value
     {
         return dedup_xdg_paths(&list, ENV_SEPSTR, |a, b| {
-            let mut a_z = Vec::with_capacity(a.len() + 1);
-            a_z.extend_from_slice(a);
-            a_z.push(0);
-            let mut b_z = Vec::with_capacity(b.len() + 1);
-            b_z.extend_from_slice(b);
-            b_z.push(0);
-            // SAFETY: Both `a_z` and `b_z` are NUL-terminated byte vectors.
-            unsafe { crate::paths::native::fnamecmp(a_z.as_ptr(), b_z.as_ptr()) == 0 }
+            let [a, b] = [a, b].map(|dir| CString::new(dir).expect("a directory holds no NUL"));
+            crate::paths::native::same_name(&a, &b)
         });
     }
     value

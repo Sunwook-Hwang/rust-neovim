@@ -83,7 +83,7 @@ fn reovim_shada_find_buffer(
     let mut found = BufferNumber::NONE;
     for buf in crate::value::window::host::buffers_live_iter() {
         if let Some(path) = buf.read_cstr(buf::FULL_NAME)
-            && crate::path_fnamecmp_cstr(filename, path) == 0
+            && crate::same_name(filename, path)
         {
             found = BufferNumber::of(buf);
             break;

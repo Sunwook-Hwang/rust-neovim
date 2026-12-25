@@ -393,7 +393,6 @@ use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
-use crate::paths::file_search::vim_chdir;
 pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
 pub(super) use crate::storage::buffer_retired::otherfile;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
@@ -578,7 +577,6 @@ pub(super) use crate::command::ex_cmds_retired::retired_print_line as print_line
 pub(super) use crate::command::ex_cmds_retired::retired_print_line_no_prefix as print_line_no_prefix;
 pub(super) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
 pub(super) use crate::completion::ex_getln_retired::c_text_or_buf_locked as text_or_buf_locked;
-pub(super) use crate::paths::file_search::do_autocmd_dirchanged;
 pub(super) use crate::storage::buffer_retired::setaltfname;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
 pub(super) use crate::value::window::retired::do_window;
@@ -1351,17 +1349,14 @@ pub(crate) mod directory_native {
     pub(crate) const CAPACITY: usize = MAXPATHL;
     pub(crate) const NO_SYMLINKS: u8 = 126; // CPO_NOSYMLINKS
     pub(crate) fn chdir(dir: &CStr) -> i32 {
-        // SAFETY: `vim_chdir` only reads the NUL-terminated path.
-        unsafe { vim_chdir(dir.as_ptr().cast_mut().cast()) }
+        crate::paths::file_search::reovim_file_search_cd(dir)
     }
     /// Triggers `DirChangedPre` or `DirChanged`.
     pub(crate) fn dirchanged(dir: &CStr, scope: i32, pre: bool) {
-        // SAFETY: the event only reads the NUL-terminated path.
-        unsafe { do_autocmd_dirchanged(dir.as_ptr().cast_mut().cast(), scope, id(4), pre) }
+        crate::paths::file_search::reovim_file_search_cd_event(dir, scope, id(4), pre);
     }
     pub(crate) fn paths_differ(a: &CStr, b: &CStr) -> bool {
-        // SAFETY: both paths are NUL-terminated.
-        unsafe { pathcmp(a.as_ptr().cast(), b.as_ptr().cast(), -1) != 0 }
+        !crate::paths::native::same_path(a, b)
     }
     pub(crate) fn shorten(force: i32) {
         shorten_fnames(force)
@@ -1691,10 +1686,8 @@ pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowe
 pub(super) use crate::fold::retired::entry_opFoldRange as opFoldRange;
 pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::paths::file_search::find_file_in_path;
-pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
-pub(super) use crate::paths::retired::entry_pathcmp as pathcmp;
 pub(super) use crate::regex::entry_vim_regcomp as vim_regcomp;
 pub(super) use crate::storage::change::retired::deleted_lines_mark;
 pub(super) use crate::storage::undo::retired::entry_u_clearline as u_clearline;

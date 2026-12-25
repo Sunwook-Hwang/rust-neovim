@@ -120,14 +120,15 @@ fn is_other_file(name: Option<&CStr>) -> bool {
         return false;
     }
     let buf_ref = live_buffer();
-    let short = buf_ref.read(buf::SFNAME);
-    // SAFETY: `name` is NUL-terminated; `short` is null or a live NUL-terminated short name.
-    unsafe {
-        if !buf_ref.read(buf::FILE_ID_VALID) && !short.is_null() && *short != 0 {
-            return super::ex_docmd_retired::path_fnamecmp(name.as_ptr().cast(), short) != 0;
-        }
-        super::ex_docmd_retired::otherfile(name.as_ptr().cast_mut().cast())
+    if !buf_ref.read(buf::FILE_ID_VALID)
+        && let Some(short) = buf_ref
+            .read_cstr(buf::SFNAME)
+            .filter(|short| !short.is_empty())
+    {
+        return !crate::paths::native::same_name(name, short);
     }
+    // SAFETY: `name` is NUL-terminated and only read.
+    unsafe { super::ex_docmd_retired::otherfile(name.as_ptr().cast_mut().cast()) }
 }
 pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
     let filename = (e.cmdidx != id(2) && !e.arg.is_null()).then(|| e.arg_cstr());

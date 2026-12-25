@@ -129,7 +129,7 @@ fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
             let curwin = crate::value::window::host::curwin_live().map(|w| w.raw());
             for buf in crate::value::window::host::buffers_live_iter() {
                 if let Some(path) = buf.read_cstr(buf::FULL_NAME)
-                    && crate::path_fnamecmp_cstr(fname_cstr, path) == 0
+                    && crate::same_name(fname_cstr, path)
                 {
                     let found = mark_get(buf.raw(), curwin, 0, i32::from(m.name));
                     if found.is_some_and(|found| found.timestamp >= entry.timestamp) {

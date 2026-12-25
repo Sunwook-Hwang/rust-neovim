@@ -147,8 +147,8 @@ pub(super) use crate::os_time::entry_os_ctime_r as os_ctime_r;
 pub(crate) use crate::os_time::entry_os_time as os_time;
 pub(crate) use crate::paths::retired::{
     entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
-    entry_path_fnamecmp as path_fnamecmp, entry_path_tail as path_tail,
-    entry_vim_full_name as vim_FullName, entry_vim_ispathsep as vim_ispathsep, same_directory,
+    entry_path_tail as path_tail, entry_vim_full_name as vim_FullName,
+    entry_vim_ispathsep as vim_ispathsep, same_directory,
 };
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
@@ -501,11 +501,7 @@ pub(super) fn attention_error() {
     crate::message::emsg_cstr(c"E325: ATTENTION");
 }
 
-/// Whether two file names are equal, with the rules of this system for case and separators.
-pub(super) fn same_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
-    // SAFETY: both are NUL-terminated.
-    unsafe { path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) == 0 }
-}
+pub(super) use crate::paths::native::same_name;
 /// Whether the last parts of the two names are the same.
 pub(super) fn same_tail(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
     let tail_at = |name: &core::ffi::CStr| {

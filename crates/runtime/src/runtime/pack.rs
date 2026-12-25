@@ -71,7 +71,7 @@ fn reovim_add_pack_plugins(opt: bool, files: &[&CStr], all: bool, mode: PackMode
                     let skip = skip_to_option_part_offset(&rtp[consumed..]);
                     rtp = &rtp[consumed + skip..];
                     if let Ok(entry) = CStr::from_bytes_until_nul(&buf[..=n])
-                        && crate::path_fnamecmp_cstr(entry, file) == 0
+                        && crate::same_name(entry, file)
                     {
                         present = true;
                         break;
