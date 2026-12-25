@@ -172,9 +172,9 @@ pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffe
     // SAFETY: the caller checked that the buffers have all lines of `block`, and a buffer leaves
     // the list before it is freed.
     unsafe {
-        let flags = super::retired::diff_flags();
+        let flags = reovim_base::diff_state::diff_flags();
         let update = diff_update_host();
-        let algorithm = super::retired::diff_algorithm() | 1 << 23;
+        let algorithm = reovim_base::diff_state::diff_algorithm() | 1 << 23;
         let mut maps: Maps = core::array::from_fn(|_| Vec::new());
         let mut original = Vec::new();
         let mut peer = Vec::new();

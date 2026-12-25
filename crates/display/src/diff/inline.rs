@@ -20,7 +20,7 @@ fn diff_find_change_simple(
     first: &mut i32,
     last: &mut i32,
 ) -> bool {
-    let flags = super::retired::diff_flags();
+    let flags = reovim_base::diff_state::diff_flags();
     let offset = line - block.line[slot];
     let mut peers = active_slots(buffers).filter(|&i| i != slot && offset < block.count[i]);
     if flags & 0x2000 != 0 {
@@ -69,7 +69,7 @@ pub fn reovim_diff_find_change(win: LiveWindow<'_>, line: i32) -> DiffLine {
         return DiffLine::default();
     }
     let offset = line - block.line[slot];
-    if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
+    if reovim_base::diff_state::diff_flags() & (0x8000 | 0x10000) == 0 {
         let (mut first, mut last) = (i32::MAX, -1);
         let added = diff_find_change_simple(&buffers, line, &block, slot, &mut first, &mut last);
         let mut change = Change::default();

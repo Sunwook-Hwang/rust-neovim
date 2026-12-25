@@ -15,7 +15,7 @@ use reovim_base::tabpage_store::read_current_diff;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 pub extern "C" fn reovim_diff_update_line(line: i32) {
-    if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
+    if reovim_base::diff_state::diff_flags() & (0x8000 | 0x10000) == 0 {
         return;
     }
     let Some(cur_buf) = crate::value::window::host::curbuf_live() else {
@@ -177,7 +177,7 @@ pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> L
     {
         return LineState::default();
     }
-    let flags = super::retired::diff_flags();
+    let flags = reovim_base::diff_state::diff_flags();
     let filler = flags & 1 != 0;
     // The fold query can evaluate 'foldexpr', so the block is only looked up now.
     let Some(found) = tab.with_diff(|diff| find_block(diff, slot, line, filler)) else {
@@ -193,7 +193,7 @@ pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> L
             &found.span,
             slots,
             flags & 0x1000 != 0,
-            super::retired::linematch_lines(),
+            reovim_base::diff_state::linematch_lines(),
         )
         && reovim_diff_check_sanity(&found.span, slots)
         && let Some(planned) =
@@ -223,7 +223,7 @@ pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> L
 /// The filler lines above the lines `first..=last` of `win` together. Only the line below a block
 /// has filler lines, so the lines between the blocks are not looked at.
 pub(super) fn fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
-    let lines_up = super::retired::diff_flags() & 0x1000 != 0;
+    let lines_up = reovim_base::diff_state::diff_flags() & 0x1000 != 0;
     let mut total = 0;
     let mut line = first.max(1);
     while line <= last {
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
 /// The filler lines above `line` of `win`: 0 without "filler" in 'diffopt'.
 #[inline]
 pub fn reovim_diff_check_fill(win: LiveWindow<'_>, line: i32) -> i32 {
-    if in_no_diff(win) || super::retired::diff_flags() & 1 == 0 {
+    if in_no_diff(win) || reovim_base::diff_state::diff_flags() & 1 == 0 {
         0
     } else {
         diff_fill(win, line)

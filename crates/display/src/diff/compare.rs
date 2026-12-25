@@ -47,7 +47,7 @@ pub(super) fn reovim_diff_equal_entry(
     if block.count[a] != block.count[b] || !reovim_diff_check_sanity(block, buffers) {
         return false;
     }
-    let flags = super::retired::diff_flags();
+    let flags = reovim_base::diff_state::diff_flags();
     let mut scratch = Vec::new();
     (0..block.count[a]).all(|off| {
         scratch.clear();
@@ -74,7 +74,7 @@ pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut BlockSp
     if !reovim_diff_check_sanity(block, buffers) {
         return;
     }
-    let flags = super::retired::diff_flags();
+    let flags = reovim_base::diff_state::diff_flags();
     let mut scratch = Vec::new();
     for at_end in [false, true] {
         while block.count[first] > 0 {

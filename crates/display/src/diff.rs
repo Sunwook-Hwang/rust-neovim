@@ -178,7 +178,7 @@ fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void) {
             (to_buf.raw(), to_buf.line_count())
         };
         to_win.write(win::TOPFILL, 0);
-        let filler = retired::diff_flags() & 1 != 0;
+        let filler = reovim_base::diff_state::diff_flags() & 1 != 0;
         let target = tab.with_diff(|diff| {
             let blocks = &diff.blocks;
             let block = blocks.iter().find(|b| line <= b.line[src] + b.count[src])?;

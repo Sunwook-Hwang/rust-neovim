@@ -15,18 +15,12 @@ use crate::{storage::memfile, value::Value, value::abi_types::Exarg};
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 use reovim_base::arena::TabpageId;
 use reovim_base::typed_refs::{BufferRef, LiveWindow};
 use std::sync::OnceLock;
 
-const DIFF_FILLER: i32 = 0x001;
 const DIFF_INTERNAL: i32 = 0x200;
-const DIFF_CLOSE_OFF: i32 = 0x400;
-const DIFF_LINEMATCH: i32 = 0x1000;
-const DIFF_INLINE_CHAR: i32 = 0x8000;
-const XDF_INDENT_HEURISTIC: i32 = 1 << 23;
 const EVENT_DIFFUPDATED: i32 = 43;
 use crate::options::ids::K_OPT_DIFF;
 const CMD_SPLIT: i32 = 420;
@@ -40,75 +34,6 @@ const HLF_ADD: i32 = 30;
 const HLF_CHD: i32 = 31;
 const HLF_TXD: i32 = 33;
 const HLF_TXA: i32 = 34;
-
-static DIFF_BUSY: AtomicBool = AtomicBool::new(false);
-static DIFF_NEED_UPDATE: AtomicBool = AtomicBool::new(false);
-static DIFF_FLAGS: AtomicI32 = AtomicI32::new(
-    DIFF_INTERNAL | DIFF_FILLER | DIFF_CLOSE_OFF | DIFF_LINEMATCH | DIFF_INLINE_CHAR,
-);
-static DIFF_ALGORITHM: AtomicI32 = AtomicI32::new(XDF_INDENT_HEURISTIC);
-static LINEMATCH_LINES: AtomicI32 = AtomicI32::new(40);
-static DIFF_A_WORKS: AtomicI32 = AtomicI32::new(-1); // kNone
-
-#[inline]
-pub(super) fn diff_flags() -> i32 {
-    DIFF_FLAGS.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(super) fn set_diff_flags(v: i32) {
-    DIFF_FLAGS.store(v, Ordering::Relaxed);
-}
-
-#[inline]
-pub(super) fn diff_busy() -> bool {
-    DIFF_BUSY.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(super) fn set_diff_busy(v: bool) {
-    DIFF_BUSY.store(v, Ordering::Relaxed);
-}
-
-#[inline]
-pub(super) fn diff_pending() -> bool {
-    DIFF_NEED_UPDATE.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(super) fn set_diff_pending(v: bool) {
-    DIFF_NEED_UPDATE.store(v, Ordering::Relaxed);
-}
-
-#[inline]
-pub(super) fn diff_algorithm() -> i32 {
-    DIFF_ALGORITHM.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(super) fn set_diff_algorithm(v: i32) {
-    DIFF_ALGORITHM.store(v, Ordering::Relaxed);
-}
-
-#[inline]
-pub(super) fn linematch_lines() -> i32 {
-    LINEMATCH_LINES.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(super) fn set_linematch_lines(v: i32) {
-    LINEMATCH_LINES.store(v, Ordering::Relaxed);
-}
-
-#[inline]
-pub(super) fn diff_a_works() -> i32 {
-    DIFF_A_WORKS.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(super) fn set_diff_a_works(v: i32) {
-    DIFF_A_WORKS.store(v, Ordering::Relaxed);
-}
 
 unsafe impl Send for Files {}
 unsafe impl Sync for Files {}
@@ -350,24 +275,24 @@ pub extern "C" fn diffopt_changed() -> i32 {
 }
 
 pub extern "C" fn diffopt_horizontal() -> bool {
-    options::reovim_diffopt_horizontal(DIFF_FLAGS.load(Ordering::Relaxed))
+    options::reovim_diffopt_horizontal(reovim_base::diff_state::diff_flags())
 }
 
 pub extern "C" fn diffopt_hiddenoff() -> bool {
-    options::reovim_diffopt_hiddenoff(DIFF_FLAGS.load(Ordering::Relaxed))
+    options::reovim_diffopt_hiddenoff(reovim_base::diff_state::diff_flags())
 }
 
 pub extern "C" fn diffopt_closeoff() -> bool {
-    options::reovim_diffopt_closeoff(DIFF_FLAGS.load(Ordering::Relaxed))
+    options::reovim_diffopt_closeoff(reovim_base::diff_state::diff_flags())
 }
 
 pub extern "C" fn diffopt_filler() -> bool {
-    options::reovim_diffopt_filler(DIFF_FLAGS.load(Ordering::Relaxed))
+    options::reovim_diffopt_filler(reovim_base::diff_state::diff_flags())
 }
 
 pub extern "C" fn diff_internal() -> i32 {
     i32::from(
-        DIFF_FLAGS.load(Ordering::Relaxed) & DIFF_INTERNAL != 0
+        reovim_base::diff_state::diff_flags() & DIFF_INTERNAL != 0
             && reovim_base::option_values::DIFFEXPR.first_byte() == 0,
     )
 }
@@ -413,39 +338,4 @@ pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fp
         added_text: HLF_TXA,
     };
     functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn atomic_diff_state_round_trips() {
-        let saved_flags = diff_flags();
-        let saved_alg = diff_algorithm();
-        let saved_lm = linematch_lines();
-        let saved_busy = diff_busy();
-        let saved_pending = diff_pending();
-        let saved_ascii = diff_a_works();
-
-        set_diff_flags(DIFF_INTERNAL | DIFF_FILLER);
-        assert_eq!(diff_flags(), DIFF_INTERNAL | DIFF_FILLER);
-        set_diff_algorithm(1 << 14);
-        assert_eq!(diff_algorithm(), 1 << 14);
-        set_linematch_lines(80);
-        assert_eq!(linematch_lines(), 80);
-        set_diff_busy(true);
-        assert!(diff_busy());
-        set_diff_pending(true);
-        assert!(diff_pending());
-        set_diff_a_works(1);
-        assert_eq!(diff_a_works(), 1);
-
-        set_diff_flags(saved_flags);
-        set_diff_algorithm(saved_alg);
-        set_linematch_lines(saved_lm);
-        set_diff_busy(saved_busy);
-        set_diff_pending(saved_pending);
-        set_diff_a_works(saved_ascii);
-    }
 }

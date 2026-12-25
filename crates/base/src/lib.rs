@@ -32,6 +32,7 @@ pub mod deleted_text;
 pub mod diff_blocks;
 pub mod diff_external;
 pub mod diff_options;
+pub mod diff_state;
 pub mod diff_store;
 pub mod diff_text;
 pub mod drawn_lines;

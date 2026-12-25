@@ -88,7 +88,7 @@ pub(super) fn reovim_diff_write(
                 &raw mut input.memory,
                 start,
                 end,
-                super::retired::diff_flags() & 4 != 0,
+                reovim_base::diff_state::diff_flags() & 4 != 0,
             );
         }
         if frames_locked() {
@@ -137,13 +137,13 @@ pub(super) fn reovim_diff_file(io: &mut Io, h: &Files) -> bool {
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_diff(a, b, out);
             return true;
         }
-        let flags = super::retired::diff_flags();
+        let flags = reovim_base::diff_state::diff_flags();
         if io.internal != 0 {
             let ok = engine::reovim_diff_file_internal(
                 &raw mut io.original.memory,
                 &raw mut io.new.memory,
                 (&raw mut io.output.hunks).cast(),
-                super::retired::diff_algorithm(),
+                reovim_base::diff_state::diff_algorithm(),
                 flags,
             );
             if !ok {
@@ -161,7 +161,7 @@ pub(super) fn reovim_diff_file(io: &mut Io, h: &Files) -> bool {
             path(out).len(),
             path(*h.redirect).len(),
             flags,
-            super::retired::diff_a_works() != 0,
+            reovim_base::diff_state::diff_a_works() != 0,
         );
         let capacity = cmd.len();
         append_redir(cmd.as_mut_ptr(), capacity, *h.redirect, out);
@@ -217,8 +217,8 @@ pub(super) fn reovim_check_external_diff(io: &mut Io, h: &Files) -> bool {
                 }
                 os_remove(CStr::from_ptr(a.cast()));
             }
-            if **h.expr == 0 && super::retired::diff_a_works() == -1 {
-                super::retired::set_diff_a_works(i32::from(ok));
+            if **h.expr == 0 && reovim_base::diff_state::diff_a_works() == -1 {
+                reovim_base::diff_state::set_diff_a_works(i32::from(ok));
                 if !ok {
                     continue;
                 }
@@ -228,7 +228,7 @@ pub(super) fn reovim_check_external_diff(io: &mut Io, h: &Files) -> bool {
                     (h.error)(1);
                 }
                 (h.error)(2);
-                super::retired::set_diff_a_works(-1);
+                reovim_base::diff_state::set_diff_a_works(-1);
             }
             return ok;
         }

@@ -11,18 +11,18 @@ pub(super) fn reovim_diffopt_changed(option: *const u8) -> bool {
     let Some(values) = parse(unsafe { CStr::from_ptr(option.cast()) }.to_bytes()) else {
         return false;
     };
-    if super::retired::diff_flags() != values.flags
-        || super::retired::diff_algorithm() != values.algorithm
+    if reovim_base::diff_state::diff_flags() != values.flags
+        || reovim_base::diff_state::diff_algorithm() != values.algorithm
     {
         for tab in TabpageId::all() {
             tab.update_diff(|diff| diff.invalid.set(true));
         }
     }
-    super::retired::set_diff_flags(values.flags);
+    reovim_base::diff_state::set_diff_flags(values.flags);
     reovim_base::editor_globals::set_diff_context(values.context);
     reovim_base::editor_globals::set_diff_foldcolumn(values.foldcolumn);
-    super::retired::set_linematch_lines(values.linematch);
-    super::retired::set_diff_algorithm(values.algorithm);
+    reovim_base::diff_state::set_linematch_lines(values.linematch);
+    reovim_base::diff_state::set_diff_algorithm(values.algorithm);
     diff_redraw(true);
     crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
     true

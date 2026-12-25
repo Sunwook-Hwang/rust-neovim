@@ -132,8 +132,8 @@ fn finish() {
     // SAFETY: Main-thread diff update and redraw after `:diffget`/`:diffput`.
     unsafe {
         let update = diff_update_host();
-        super::retired::set_diff_busy(false);
-        if super::retired::diff_pending() {
+        reovim_base::diff_state::set_diff_busy(false);
+        if reovim_base::diff_state::diff_pending() {
             reovim_ex_diffupdate(false);
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
@@ -159,8 +159,8 @@ fn finish() {
                     .map_or(core::ptr::null_mut(), |win| win.as_ptr());
             }
         }
-        if super::retired::diff_pending() {
-            super::retired::set_diff_pending(false);
+        if reovim_base::diff_state::diff_pending() {
+            reovim_base::diff_state::set_diff_pending(false);
         } else {
             diff_redraw(false);
             dispatch::reovim_autocmd_apply(
@@ -185,7 +185,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffgetput(e: *mut Exarg) {
         let Some(other) = select_other(&*e) else {
             return;
         };
-        super::retired::set_diff_busy(true);
+        reovim_base::diff_state::set_diff_busy(true);
         if (*e).addr_count == 0 {
             include_neighbor(&mut *e);
         }

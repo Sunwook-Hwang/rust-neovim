@@ -40,7 +40,7 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
 
 /// The filler lines above `line` in the current window, with the block of the line lined up.
 fn filler_lines(line: i32) -> i32 {
-    if super::retired::diff_flags() & 1 == 0 {
+    if reovim_base::diff_state::diff_flags() & 1 == 0 {
         return 0;
     }
     current_window().map_or(0, |win| line_state(win, line, false).settled_fill)
@@ -60,7 +60,7 @@ pub(super) fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
 pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &Highlights) {
     // SAFETY: Caller passes valid eval `args`, writable `ret`.
     unsafe {
-        let flags = super::retired::diff_flags();
+        let flags = reovim_base::diff_state::diff_flags();
         let cached = flags & (0x8000 | 0x10000) == 0;
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let mut result = DiffLine::default();

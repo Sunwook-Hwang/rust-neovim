@@ -94,7 +94,7 @@ pub(super) fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
     if reovim_parse_diffanchors(true, cur_buf.as_ptr(), None, h).is_none() {
         return 0;
     }
-    if super::retired::diff_flags() & ANCHOR != 0 {
+    if reovim_base::diff_state::diff_flags() & ANCHOR != 0 {
         for tab in reovim_base::arena::TabpageId::all() {
             tab.update_diff(|diff| {
                 if !local || diff.slot(cur_buf.raw()).is_some() {

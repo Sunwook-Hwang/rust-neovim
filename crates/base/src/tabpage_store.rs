@@ -302,11 +302,6 @@ impl TabpageId {
         STORE.with_borrow(|store| store.arena.contains(self))
     }
 
-    /// The live tab page behind a C handle; `None` for null and for a freed tab page.
-    pub fn from_ptr(tab: *const c_void) -> Option<Self> {
-        STORE.with_borrow(|store| store.arena.id_at_addr(tab.addr()))
-    }
-
     /// The C handle of the tab page, null when the ID is stale.
     #[track_caller]
     pub fn as_ptr(self) -> *mut c_void {
@@ -748,21 +743,19 @@ mod tests {
         left.insert_at(0);
         right.insert_at(1);
         super::set_last_used(Some(left));
-        let (handle, address) = (left.handle(), left.as_ptr());
+        let handle = left.handle();
         assert_eq!(super::by_handle(handle), Some(left));
-        assert_eq!(TabpageId::from_ptr(address), Some(left));
 
         left.free();
         assert_eq!(super::first(), Some(right));
         assert_eq!(super::last_used(), None);
         assert_eq!(super::by_handle(handle), None);
-        assert_eq!(TabpageId::from_ptr(address), None);
         assert_eq!(left.in_place(), None);
 
         assert_eq!(left.next(), None);
 
         let reused = TabpageId::alloc(3);
-        assert_eq!(reused.as_ptr(), address);
+        assert_eq!(reused.index(), left.index());
         assert!(reused.handle() > right.handle());
         assert!(!left.is_live());
         assert_eq!(left.in_place(), Some(reused));

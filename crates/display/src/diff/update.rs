@@ -37,7 +37,7 @@ type Lines = [[i32; MAX_ANCHORS]; SLOTS];
 
 impl Update {
     fn anchors(&self, lines: &mut Lines) -> usize {
-        if super::retired::diff_flags() & anchors::ANCHOR == 0 {
+        if reovim_base::diff_state::diff_flags() & anchors::ANCHOR == 0 {
             return 0;
         }
         let mut shortest = None;
@@ -144,8 +144,8 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
     // SAFETY: Main-thread `:diffupdate` on the live current tabpage.
     unsafe {
         let h = diff_update_host();
-        if super::retired::diff_busy() {
-            super::retired::set_diff_pending(true);
+        if reovim_base::diff_state::diff_busy() {
+            reovim_base::diff_state::set_diff_pending(true);
             return;
         }
         let files = h.files;
@@ -159,7 +159,7 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
         let mut active = super::active_slots(&buffers);
         if let (Some(src), Some(_)) = (active.next(), active.next()) {
             let mut io = Io::new(i32::from(reovim_diff_internal(
-                super::retired::diff_flags(),
+                reovim_base::diff_state::diff_flags(),
                 *files.expr,
             )));
             diff_try_update(&mut io, src, force, h);

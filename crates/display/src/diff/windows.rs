@@ -120,7 +120,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
             }
             *field::<i32>(win, current) = 1;
         }
-        if super::retired::diff_flags() & FOLLOW_WRAP == 0 {
+        if reovim_base::diff_state::diff_flags() & FOLLOW_WRAP == 0 {
             if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
                 *field::<i32>(win, h.wrap) = win_ref.read(reovim_state::typed_refs::win::WRAP);
             }
@@ -195,7 +195,7 @@ fn restore_options(win: *mut c_void) {
         let current_wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::WRAP);
         if should_restore_wrap(
-            super::retired::diff_flags(),
+            reovim_base::diff_state::diff_flags(),
             current_wrap,
             load::<i32>(win, h.wrap),
         ) {
@@ -263,7 +263,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
             reovim_diff_buf_clear();
         }
         if !any {
-            super::retired::set_diff_pending(false);
+            reovim_base::diff_state::set_diff_pending(false);
             update_current_diff(|diff| {
                 diff.invalid.set(false);
                 diff.update = false;
@@ -276,7 +276,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
 
 fn split_window() -> bool {
     crate::value::window::host::set_tab_modifier(0);
-    let flags = diff_split_flags(super::retired::diff_flags());
+    let flags = diff_split_flags(reovim_base::diff_state::diff_flags());
     window::reovim_win_split(0, flags) != 0
 }
 

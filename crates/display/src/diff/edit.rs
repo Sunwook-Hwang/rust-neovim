@@ -108,7 +108,7 @@ fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
             || (edit.last == i32::MAX && blocks[idx].line[slot] > edit.first);
         let after_previous =
             idx == 0 || blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot] < edit.first;
-        if before_next && after_previous && !super::retired::diff_busy() {
+        if before_next && after_previous && !reovim_base::diff_state::diff_busy() {
             let mut new = Block::default();
             new.line[slot] = edit.first;
             new.count[slot] = edit.inserted;
@@ -129,7 +129,7 @@ fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
         let start = blocks[idx].line[slot];
         let last = start + blocks[idx].count[slot] - 1;
         if last >= edit.first - 1 {
-            if super::retired::diff_busy() {
+            if reovim_base::diff_state::diff_busy() {
                 if start > edit.last {
                     blocks[idx].line[slot] += edit.after;
                 }
@@ -161,7 +161,7 @@ fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
         }
         if idx > 0
             && !blocks[idx].matched
-            && !super::retired::diff_busy()
+            && !reovim_base::diff_state::diff_busy()
             && blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot] == blocks[idx].line[slot]
         {
             let cur_counts = blocks[idx].count;
