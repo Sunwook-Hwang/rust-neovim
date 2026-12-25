@@ -157,6 +157,10 @@ impl LineEdit {
     /// Removes the backslashes that protect a character from `new_text[at..]` and splits the line
     /// at each CR. Returns the length of the inserted text.
     fn finish_replacement(&mut self, at: usize, mut on_split: impl FnMut(i32)) -> usize {
+        // An overlong NUL in the match is a NUL in its copy, and a line ends there.
+        if let Some(end) = memchr::memchr(0, &self.new_text[at..]) {
+            self.new_text.truncate(at + end);
+        }
         let inserted = &self.new_text[at..];
         if memchr::memchr2(b'\\', b'\r', inserted).is_none() {
             return inserted.len();

@@ -491,13 +491,20 @@ impl<'a> PreparedMatcher<'a> {
         }
     }
 
+    /// Whether other bytes of `text` than those of the pattern can stand for its characters.
+    #[inline]
+    fn needs_engine(&self, text: &[u8]) -> bool {
+        self.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(text)
+            || reovim_base::utf8::find_overlong(text).is_some()
+    }
+
     /// Fast block-level SIMD prefilter over `d.start..d.end`.
     /// Returns `Ok(false)` when the entire block is guaranteed to contain 0 matches,
     /// `Ok(true)` when at least one line in the block may match, or `Err(())` when
     /// a Unicode `ic` fold edge case requires falling back to Vim's regex engine.
     #[inline]
     fn block_may_match(&self, block_text: &[u8]) -> Result<bool, ()> {
-        if self.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(block_text) {
+        if self.needs_engine(block_text) {
             return Err(());
         }
         if let Some(ref f) = self.finder {
@@ -685,7 +692,7 @@ fn scan_lf_units_all(
             SearchUnit::Owned { first_lnum, page } => {
                 for i in 0..page.len() {
                     let line = strip_trailing_nul(page.line_slice(i));
-                    if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
+                    if matcher.needs_engine(line) {
                         fallback.store(true, Ordering::Relaxed);
                         return hits;
                     }
@@ -877,7 +884,7 @@ fn find_large_file_first(
                 SearchUnit::Owned { first_lnum, page } => {
                     let check_line = |i: usize| -> Result<Option<i32>, ()> {
                         let line = strip_trailing_nul(page.line_slice(i));
-                        if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
+                        if matcher.needs_engine(line) {
                             fallback.store(true, Ordering::Relaxed);
                             return Err(());
                         }

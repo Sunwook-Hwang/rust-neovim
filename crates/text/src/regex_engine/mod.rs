@@ -4873,7 +4873,13 @@ fn match_literal_tail_slice(haystack: &[u8], needle: &[u8], ic: bool) -> Option<
     // U+0080 to U+00FF (lead bytes C2 and C3) also match the invalid byte of that value.
     let may_be_invalid_byte = || needle.iter().any(|&b| matches!(b, 0xc2 | 0xc3));
     if !ic && (needle_is_ascii || complete_literal_tail(needle) && !may_be_invalid_byte()) {
-        return (haystack.len() >= len && &haystack[..len] == needle).then_some(len);
+        if haystack.starts_with(needle) {
+            return Some(len);
+        }
+        // Other bytes can still be the same characters, with more bytes than they need.
+        if haystack[..len.min(haystack.len())].is_ascii() {
+            return None;
+        }
     }
     if ic && needle_is_ascii {
         if haystack.len() < len {
@@ -6564,7 +6570,7 @@ impl SearchFastFilter {
         }
         // SAFETY: caller guarantees `line` has at least `len` readable bytes.
         let slice = unsafe { core::slice::from_raw_parts(line.add(col), len - col) };
-        self.line_may_match_slice(slice, &self.tail)
+        self.line_may_match_slice(slice, &self.tail) || utf8::find_overlong(slice).is_some()
     }
 }
 
@@ -7092,6 +7098,14 @@ mod posix_char_class_tests {
             Some(3)
         );
         assert_eq!(super::match_literal_tail_slice(b"fo", b"foo", false), None);
+        assert_eq!(
+            super::match_literal_tail_slice(b"f\xc1\xafo", b"foo", false),
+            Some(4)
+        );
+        assert_eq!(
+            super::match_literal_tail_slice(b"f\xc1\xaf", b"foo", false),
+            None
+        );
         assert_eq!(
             super::match_literal_tail_slice("\u{00E9}x".as_bytes(), "\u{00C9}".as_bytes(), true),
             Some(2)

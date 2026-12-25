@@ -51,6 +51,24 @@ pub fn decode_bounded_slice(bytes: &[u8]) -> Option<(usize, i32)> {
     Some((len, code))
 }
 
+/// The first bytes an encoding of a character with more bytes than it needs can have. What decodes
+/// `text` sees the character: C0 80 is a NUL, the end of a line, and C1 A1 an "a".
+pub const OVERLONG_LEADS: [u8; 6] = [0xc0, 0xc1, 0xe0, 0xf0, 0xf8, 0xfc];
+
+/// The first place in `text` where such an encoding can start. Valid UTF-8 has none.
+#[inline]
+pub fn find_overlong(text: &[u8]) -> Option<usize> {
+    if text.is_ascii() {
+        return None;
+    }
+    let below = |at: usize, limit: u8| text.get(at + 1).is_some_and(|&next| next < limit);
+    let short = memchr::memchr3_iter(0xc0, 0xc1, 0xe0, text)
+        .find(|&at| text[at] != 0xe0 || below(at, 0xa0));
+    memchr::memchr3_iter(0xf0, 0xf8, 0xfc, &text[..short.unwrap_or(text.len())])
+        .find(|&at| below(at, 0x90))
+        .or(short)
+}
+
 /// Safe slice decoding treating end-of-slice like a NUL terminator: invalid or
 /// truncated sequences consume just their lead byte.
 #[inline]

@@ -73,7 +73,8 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             2 => {
-                if *(*r).input != 0 {
+                // The end of the line is the character NUL, which the bytes C0 80 are too.
+                if utf8::reovim_utf_ptr2char((*r).input) != 0 {
                     status = NO;
                 }
             }
@@ -83,7 +84,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             202 => {
-                if (*r).line_number != (*r).maxline || *(*r).input != 0 {
+                if (*r).line_number != (*r).maxline || utf8::reovim_utf_ptr2char((*r).input) != 0 {
                     status = NO;
                 }
             }
@@ -194,7 +195,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             15 => {
-                let empty = *(*r).input == 0;
+                let empty = utf8::reovim_utf_ptr2char((*r).input) == 0;
                 let class = crate::regex_engine::reovim_regex_class((*r).input, (*r).buf);
                 if empty || class <= 1 || reg_prev_class() == class {
                     status = NO;
@@ -552,7 +553,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             18 => {
-                let c = i32::from(*(*r).input);
+                let c = utf8::reovim_utf_ptr2char((*r).input);
                 if (c != 0 || !multi || (*r).line_number > (*r).maxline || (*r).linebreak)
                     && (c != 10 || !(*r).linebreak)
                 {

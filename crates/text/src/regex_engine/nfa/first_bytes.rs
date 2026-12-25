@@ -41,10 +41,12 @@ struct Search {
     few: [u8; 3],
     /// How many bytes besides the NUL are in the set, 4 for more than three.
     count: u8,
+    /// `few` has not the leads of overlong encodings, which `set` has.
+    overlong: bool,
 }
 
 impl Search {
-    fn new(set: ByteSet) -> Self {
+    fn new(mut set: ByteSet) -> Self {
         let mut few = [0; 3];
         let mut count = 0;
         for byte in (1..=255).filter(|&byte| set.contains(byte)) {
@@ -53,21 +55,33 @@ impl Search {
             }
             count += 1;
         }
+        let overlong = (0..128).any(|byte| set.contains(byte));
+        if overlong {
+            utf8::OVERLONG_LEADS
+                .iter()
+                .for_each(|&lead| set.insert(lead));
+        }
         Self {
             set,
             few,
             count: count.min(4) as u8,
+            overlong,
         }
     }
 
     fn find(&self, text: &[u8]) -> Option<usize> {
         let [a, b, c] = self.few;
-        match self.count {
+        let found = match self.count {
             0 => None,
             1 => memchr::memchr(a, text),
             2 => memchr::memchr2(a, b, text),
             3 => memchr::memchr3(a, b, c, text),
-            _ => text.iter().position(|&byte| self.set.contains(byte)),
+            _ => return text.iter().position(|&byte| self.set.contains(byte)),
+        };
+        if self.overlong {
+            utf8::find_overlong(&text[..found.unwrap_or(text.len())]).or(found)
+        } else {
+            found
         }
     }
 }
@@ -340,9 +354,18 @@ mod tests {
     fn sets_of_single_states() {
         let end = set_of(&[NFA_EOL]);
         assert_eq!(end.find(b"abc", false), Some(3));
+        assert_eq!(end.find("a\u{e9}\u{ac00}c".as_bytes(), false), Some(7));
+        for line in [
+            &b"ab\xc0\x80c"[..],
+            b"ab\xe0\x80\x80c",
+            b"ab\xf0\x80\x80\x80c",
+        ] {
+            assert_eq!(end.find(line, false), Some(2));
+        }
         let k = set_of(&[b'k'.into()]);
         assert_eq!(k.find("a\u{212a}K".as_bytes(), true), Some(1));
         assert_eq!(k.find("a\u{212a}Kk".as_bytes(), false), Some(5));
+        assert_eq!(k.find(b"a\xc1\xabk", false), Some(1));
         let kelvin = set_of(&[0x212a]);
         assert_eq!(kelvin.find(b"ak", true), Some(1));
         assert_eq!(kelvin.find(b"ak", false), None);
