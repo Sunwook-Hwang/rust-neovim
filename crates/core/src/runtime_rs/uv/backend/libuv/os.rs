@@ -114,10 +114,22 @@ pub fn chdir(path: &CStr) -> UvResult<()> {
 
 /// The current directory, written to `buf`.
 pub fn current_dir(buf: &mut [u8]) -> UvResult<&CStr> {
-    let mut size = buf.len();
-    // SAFETY: libuv writes at most the `size` bytes of `buf`, the NUL included.
-    UvError::from_status(unsafe { ffi::uv_cwd(buf.as_mut_ptr(), &mut size) })?;
-    CStr::from_bytes_until_nul(buf).map_err(|_| UvError::INVALID)
+    if buf.is_empty() {
+        return Err(UvError::INVALID);
+    }
+    #[cfg(unix)]
+    let path = std::env::current_dir()
+        .map_err(super::io_to_uv_error)?
+        .into_os_string()
+        .into_encoded_bytes();
+    #[cfg(not(unix))]
+    let path = cwd()?;
+    if path.len() >= buf.len() {
+        return Err(UvError::NO_BUFFER_SPACE);
+    }
+    buf[..path.len()].copy_from_slice(&path);
+    buf[path.len()] = 0;
+    CStr::from_bytes_with_nul(&buf[..=path.len()]).map_err(|_| UvError::INVALID)
 }
 
 /// # Safety
