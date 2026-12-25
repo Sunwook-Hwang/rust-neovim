@@ -111,7 +111,7 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_l3_decor_state_push() -> *mut c_void;
     pub fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void);
-    pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
+    pub safe fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
     pub safe fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;

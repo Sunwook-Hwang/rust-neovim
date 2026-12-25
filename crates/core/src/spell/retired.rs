@@ -128,7 +128,7 @@ pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 // Static callbacks ported from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
+pub(crate) extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
     let text = navigation_warning_text(backwards);
     crate::message::give_warning_cstr(text, true, false);
 }

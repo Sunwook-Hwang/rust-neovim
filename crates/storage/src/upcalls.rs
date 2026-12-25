@@ -82,7 +82,7 @@ unsafe extern "C-unwind" {
     /// `read_eintr` callback for `memfile`.
     /// `write_eintr` callback for `memfile`.
     /// `os_fsync` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
+    pub safe fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
     /// `os_remove` callback for `memfile`.
     /// `block_size` callback for `memfile`.
     /// `link_exists` callback for `memfile`.
@@ -142,7 +142,7 @@ unsafe extern "C-unwind" {
         line: u32,
     );
     #[cfg(windows)]
-    pub fn reovim_upcall_l2_fs_replace_stdin_to_conin();
+    pub safe fn reovim_upcall_l2_fs_replace_stdin_to_conin();
     // PR A4i (`memline` core)
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
@@ -262,7 +262,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
-    pub fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
+    pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub fn reovim_upcall_l3_showmatch(c: i32);
     pub fn reovim_upcall_l4d_diff_internal() -> i32;
     pub fn reovim_upcall_l4d_diff_update_line(lnum: i32);

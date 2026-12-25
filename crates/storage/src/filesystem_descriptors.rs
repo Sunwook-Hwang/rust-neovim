@@ -312,10 +312,7 @@ pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32) -> i32 {
     }
     let fd = reovim_os_dup(stdin_);
     #[cfg(windows)]
-    // SAFETY: Replaces console input on Windows when duplicating stdin.
-    unsafe {
-        replace_stdin_to_conin();
-    }
+    replace_stdin_to_conin();
     fd
 }
 

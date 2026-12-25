@@ -409,8 +409,7 @@ impl ActiveDescriptor<'_> {
         if flush != 0 {
             return flush;
         }
-        // SAFETY: `reovim_os_fsync_fd` safely returns a negative libuv status on invalid `fd`.
-        let status = unsafe { reovim_os_fsync_fd(self.desc.fd) };
+        let status = reovim_os_fsync_fd(self.desc.fd);
         if is_ignorable_fsync_error(status) {
             0
         } else {

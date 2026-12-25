@@ -27,8 +27,7 @@ fn barrier_fsync(fd: i32) -> i32 {
             return 0;
         }
     }
-    // SAFETY: `fd` is the memfile's open descriptor.
-    unsafe { os_fsync(fd) }
+    os_fsync(fd)
 }
 #[repr(C)]
 pub struct Block {

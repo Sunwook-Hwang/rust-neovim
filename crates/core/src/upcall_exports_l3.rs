@@ -332,15 +332,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
     }
 }
 
-/// # Safety
 /// Emits the wrap-around navigation warning unless `shortmess` contains `'s'`.
 #[unsafe(export_name = "reovim_upcall_l3_nav_wrap_warn")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
-    // SAFETY: uses global option host and navigation warning handler.
-    unsafe {
-        if !reovim_base::option_values::shortmess(b's') {
-            crate::spell::retired::reovim_spell_navigation_warning(backwards);
-        }
+pub extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
+    if !reovim_base::option_values::shortmess(b's') {
+        crate::spell::retired::reovim_spell_navigation_warning(backwards);
     }
 }
 

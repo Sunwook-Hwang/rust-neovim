@@ -3,10 +3,9 @@
 use core::ffi::{CStr, c_void};
 use reovim_storage::paths::identity::FileId;
 
-/// # Safety
 /// Forwards `os_fsync` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_fsync")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
     crate::filesystem::operations::os_fsync(fd)
 }
 
@@ -129,11 +128,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_log_cloexec_err(
     }
 }
 
-/// # Safety
 /// Forwards `os_win_console::reovim_os_replace_stdin_to_conin` on Windows.
 #[cfg(windows)]
 #[unsafe(export_name = "reovim_upcall_l2_fs_replace_stdin_to_conin")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
+pub extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
     crate::os_win_console::reovim_os_replace_stdin_to_conin()
 }
 
