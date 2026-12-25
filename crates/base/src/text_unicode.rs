@@ -223,7 +223,7 @@ pub unsafe fn reovim_text_utflen(
     codeunits: *mut usize,
 ) {
     // SAFETY: Caller guarantees `p` is readable for `len` bytes and `codepoints`/`codeunits` are writable.
-    let bytes = if len == 0 {
+    let bytes = if len == 0 || p.is_null() {
         &[]
     } else {
         unsafe { core::slice::from_raw_parts(p, len) }
@@ -243,7 +243,7 @@ pub unsafe fn reovim_text_utf_index(p: *const u8, len: usize, index: usize, utf1
         return 0;
     }
     // SAFETY: Caller guarantees `p` is readable for `len` bytes.
-    let bytes = if len == 0 {
+    let bytes = if len == 0 || p.is_null() {
         &[]
     } else {
         unsafe { core::slice::from_raw_parts(p, len) }
@@ -437,6 +437,25 @@ pub unsafe fn reovim_text_fold(a: i32, flags: i32, decompose: Decompose) -> i32 
     })
 }
 
+#[inline]
+fn compare_nul_bounded_bytes(a: &[u8], b: &[u8]) -> i32 {
+    let mut ai = a.iter().copied().take_while(|&x| x != 0);
+    let mut bi = b.iter().copied().take_while(|&x| x != 0);
+    loop {
+        match (ai.next(), bi.next()) {
+            (Some(xa), Some(xb)) => {
+                let diff = i32::from(xa) - i32::from(xb);
+                if diff != 0 {
+                    return diff;
+                }
+            }
+            (None, None) => return 0,
+            (None, Some(_)) => return -1,
+            (Some(_), None) => return 1,
+        }
+    }
+}
+
 /// # Safety
 /// a/b are terminated or readable for na/nb; decompose is the host utf8proc callback.
 pub unsafe fn reovim_text_utf_compare(
@@ -449,12 +468,12 @@ pub unsafe fn reovim_text_utf_compare(
 ) -> i32 {
     // SAFETY: byte traversal uses original bounds and stops at the first invalid byte/NUL.
     unsafe {
-        let mut a_slice = if na == 0 {
+        let mut a_slice = if na == 0 || a.is_null() {
             &[][..]
         } else {
             core::slice::from_raw_parts(a, na)
         };
-        let mut b_slice = if nb == 0 {
+        let mut b_slice = if nb == 0 || b.is_null() {
             &[][..]
         } else {
             core::slice::from_raw_parts(b, nb)
@@ -473,12 +492,6 @@ pub unsafe fn reovim_text_utf_compare(
                 }
             }
         };
-        let (mut a, mut b, mut na, mut nb) = (
-            a_slice.as_ptr(),
-            b_slice.as_ptr(),
-            a_slice.len(),
-            b_slice.len(),
-        );
         if ca == 0 || cb == 0 {
             return if ca == cb {
                 0
@@ -489,36 +502,16 @@ pub unsafe fn reovim_text_utf_compare(
             };
         }
         let mut buffer = [0u8; 6];
-        if ca != -1 && cb == -1 {
-            na = char2bytes_slice(reovim_text_fold(ca, flags, decompose), &mut buffer);
-            a = buffer.as_ptr();
+        let (a_tail, b_tail) = if ca != -1 && cb == -1 {
+            let n = char2bytes_slice(reovim_text_fold(ca, flags, decompose), &mut buffer);
+            (&buffer[..n], b_slice)
         } else if cb != -1 && ca == -1 {
-            nb = char2bytes_slice(reovim_text_fold(cb, flags, decompose), &mut buffer);
-            b = buffer.as_ptr();
-        }
-        while na > 0 && nb > 0 && *a != 0 && *b != 0 {
-            let diff = i32::from(*a) - i32::from(*b);
-            if diff != 0 {
-                return diff;
-            }
-            a = a.add(1);
-            b = b.add(1);
-            na -= 1;
-            nb -= 1;
-        }
-        if na > 0 && *a == 0 {
-            na = 0;
-        }
-        if nb > 0 && *b == 0 {
-            nb = 0;
-        }
-        if na == 0 && nb == 0 {
-            0
-        } else if na == 0 {
-            -1
+            let n = char2bytes_slice(reovim_text_fold(cb, flags, decompose), &mut buffer);
+            (a_slice, &buffer[..n])
         } else {
-            1
-        }
+            (a_slice, b_slice)
+        };
+        compare_nul_bounded_bytes(a_tail, b_tail)
     }
 }
 
@@ -1163,5 +1156,13 @@ mod wrapper_tests {
         assert_eq!(find_char_offset(b"hello", i32::from(b'z')), None);
         assert_eq!(find_char_offset("a\u{1f600}b".as_bytes(), 0x1f600), Some(1));
         assert_eq!(find_char_offset("a\u{1f600}b".as_bytes(), 0x00e9), None);
+
+        assert_eq!(compare_nul_bounded_bytes(b"foo\0bar", b"foo\0baz"), 0);
+        assert_eq!(compare_nul_bounded_bytes(b"foo", b"foo\0bar"), 0);
+        assert_eq!(compare_nul_bounded_bytes(b"", b"x"), -1);
+        assert_eq!(compare_nul_bounded_bytes(b"x", b""), 1);
+        assert_eq!(compare_nul_bounded_bytes(b"\0", b""), 0);
+        assert_eq!(compare_nul_bounded_bytes(b"ab", b"ac"), -1);
+        assert_eq!(compare_nul_bounded_bytes(b"ac", b"ab"), 1);
     }
 }
