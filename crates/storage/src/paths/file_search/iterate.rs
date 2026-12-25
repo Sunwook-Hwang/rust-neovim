@@ -3,8 +3,8 @@ use super::{
     CBytes, Context, PATHSEPSTR, StackFrame, init::needs_separator, isalpha, state::*, state_host,
 };
 use crate::paths::{
-    is_abs_name_bytes, reovim_path_shorten, separator, wildcard::reovim_path_free_wild,
-    with_url_bytes,
+    compare::fnamecmp_cstr, is_abs_name_bytes, reovim_path_shorten, retired::PLATFORM, separator,
+    wildcard::reovim_path_free_wild, with_url_bytes,
 };
 use crate::upcalls::{
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
@@ -316,24 +316,20 @@ fn check_names(
 }
 
 fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
-    // SAFETY: Main-thread directory probing via `state_host()` and `os_isdir`.
-    unsafe {
-        let state = state_host();
-        let Some(names) = stack.names.as_deref() else {
-            return;
-        };
-        for dir in names.iter().skip(stack.index) {
-            if star && (state.compare)(dir.as_ptr(), stack.fixed.as_ptr()) == 0 {
-                continue;
-            }
-            if os_isdir(dir.as_c_str()) {
-                ctx.stack.push(StackFrame::new(
-                    dir.as_bytes(),
-                    wild,
-                    stack.level - 1,
-                    i32::from(star),
-                ));
-            }
+    let Some(names) = stack.names.as_deref() else {
+        return;
+    };
+    for dir in names.iter().skip(stack.index) {
+        if star && fnamecmp_cstr(dir.as_c_str(), stack.fixed.as_c_str(), PLATFORM) == 0 {
+            continue;
+        }
+        if os_isdir(dir.as_c_str()) {
+            ctx.stack.push(StackFrame::new(
+                dir.as_bytes(),
+                wild,
+                stack.level - 1,
+                i32::from(star),
+            ));
         }
     }
 }
@@ -434,7 +430,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
                 break;
             };
             let plen = end + usize::from(end < start.len());
-            if in_stoplist(start, plen, stops, flags, state) {
+            if in_stoplist(start, plen, stops, flags) {
                 break;
             }
             end = parent_dir_end(start.as_bytes(), end, flags);

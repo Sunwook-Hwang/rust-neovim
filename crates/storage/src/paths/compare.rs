@@ -251,6 +251,18 @@ pub unsafe extern "C" fn reovim_path_fnamecmp(a: *const u8, b: *const u8, flags:
     }
 }
 
+/// [`reovim_path_fnamecmp`] for two owned path strings.
+pub(crate) fn fnamecmp_cstr(a: &CStr, b: &CStr, flags: u32) -> i32 {
+    // SAFETY: both arguments are NUL-terminated.
+    unsafe { reovim_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast(), flags) }
+}
+
+/// [`reovim_path_fnamencmp`] for two owned path strings.
+pub(crate) fn fnamencmp_cstr(a: &CStr, b: &CStr, len: usize, flags: u32) -> i32 {
+    // SAFETY: both arguments are NUL-terminated.
+    unsafe { reovim_path_fnamencmp(a.as_ptr().cast(), b.as_ptr().cast(), len, flags) }
+}
+
 fn fnamencmp_backslash_bytes<'a>(
     mut a: &'a [u8],
     mut b: &'a [u8],

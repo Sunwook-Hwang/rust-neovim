@@ -1,5 +1,10 @@
 use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
-use crate::paths::{reovim_path_separator, with_url_bytes};
+use crate::paths::{
+    compare::{fnamecmp_cstr, fnamencmp_cstr},
+    reovim_path_separator,
+    retired::PLATFORM,
+    with_url_bytes,
+};
 use core::{ffi::CStr, ptr};
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::utf8::decode_with_length_slice;
@@ -97,42 +102,39 @@ pub fn visit_entry(
 ) -> bool {
     let name_bytes = name.to_bytes();
     let url = with_url_bytes(name_bytes) != 0;
-    // SAFETY: `h` holds live `StateCfg` callbacks.
-    unsafe {
-        let mut id = FileId::default();
-        let stored_name = if url {
-            if name_bytes.len() >= h.maxpath {
-                return false;
-            }
-            CBytes::from_bytes(name_bytes)
-        } else {
-            let Some(found) = (h.stat)(name) else {
-                return false;
-            };
-            id = found;
-            CBytes::empty()
-        };
-        let wild_cbytes = wild.map(CBytes::from_bytes);
-        let wild_cstr = wild_cbytes.as_ref().map(CBytes::as_c_str);
-        for entry in visited.iter() {
-            let same = if url {
-                (h.compare)(entry.name.as_ptr(), stored_name.as_ptr()) == 0
-            } else {
-                entry.valid && entry.id == id
-            };
-            let entry_wild = entry.wild.as_ref().map(CBytes::as_c_str);
-            if same && wild_equal(entry_wild, wild_cstr, h) {
-                return false;
-            }
+    let mut id = FileId::default();
+    let stored_name = if url {
+        if name_bytes.len() >= h.maxpath {
+            return false;
         }
-        visited.push(VisitedEntry {
-            wild: wild_cbytes,
-            valid: !url,
-            id,
-            name: stored_name,
-        });
-        true
+        CBytes::from_bytes(name_bytes)
+    } else {
+        let Some(found) = (h.stat)(name) else {
+            return false;
+        };
+        id = found;
+        CBytes::empty()
+    };
+    let wild_cbytes = wild.map(CBytes::from_bytes);
+    let wild_cstr = wild_cbytes.as_ref().map(CBytes::as_c_str);
+    for entry in visited.iter() {
+        let same = if url {
+            fnamecmp_cstr(entry.name.as_c_str(), stored_name.as_c_str(), PLATFORM) == 0
+        } else {
+            entry.valid && entry.id == id
+        };
+        let entry_wild = entry.wild.as_ref().map(CBytes::as_c_str);
+        if same && wild_equal(entry_wild, wild_cstr, h) {
+            return false;
+        }
     }
+    visited.push(VisitedEntry {
+        wild: wild_cbytes,
+        valid: !url,
+        id,
+        name: stored_name,
+    });
+    true
 }
 
 fn trim_trailing_separators(path: &[u8], platform: u32) -> usize {
@@ -147,29 +149,16 @@ fn stop_boundary_matches(stop: &[u8], path_len: usize, platform: u32) -> bool {
     stop.len() <= path_len || reovim_path_separator(i32::from(stop[path_len]), platform, false)
 }
 
-pub fn in_stoplist(
-    path: &CBytes,
-    len: usize,
-    stops: &[CBytes],
-    platform: u32,
-    h: &StateCfg,
-) -> bool {
+pub fn in_stoplist(path: &CBytes, len: usize, stops: &[CBytes], platform: u32) -> bool {
     let prefix = &path.as_bytes()[..len.min(path.len())];
     let trimmed = trim_trailing_separators(prefix, platform);
     if trimmed == 0 {
         return true;
     }
-    // SAFETY: `path` and each `s` are valid NUL-terminated `CBytes` and `h` holds a live `compare_n` callback.
-    unsafe {
-        for s in stops {
-            if (h.compare_n)(s.as_ptr(), path.as_ptr(), trimmed) == 0
-                && stop_boundary_matches(s.as_bytes(), trimmed, platform)
-            {
-                return true;
-            }
-        }
-    }
-    false
+    stops.iter().any(|s| {
+        fnamencmp_cstr(s.as_c_str(), path.as_c_str(), trimmed, platform) == 0
+            && stop_boundary_matches(s.as_bytes(), trimmed, platform)
+    })
 }
 /// Splits a `;`-delimited stopdir string in place, unescaping `\;` to `;`.
 ///
