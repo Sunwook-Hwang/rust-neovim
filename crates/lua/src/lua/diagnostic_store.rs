@@ -1,5 +1,4 @@
 //! Native Rust diagnostic store and semantic tokens batch apply bindings (`vim.rvim.*`).
-use super::converter::State;
 use super::diag_async_parse::{
     ParsedJsonDoc, ParsedJsonVal, ParsedPublishDiag, poll_completed_job, poll_completed_json_job,
     submit_json_parse_job, submit_parse_job,
@@ -158,7 +157,7 @@ struct NamespaceStore {
 }
 
 struct DiagnosticStore {
-    owner_state: *mut State,
+    owner_state: Option<usize>,
     bufs: BTreeMap<i32, BTreeMap<i64, NamespaceStore>>,
     live_refs: usize,
 }
@@ -166,19 +165,22 @@ struct DiagnosticStore {
 impl DiagnosticStore {
     fn new() -> Self {
         Self {
-            owner_state: std::ptr::null_mut(),
+            owner_state: None,
             bufs: BTreeMap::new(),
             live_refs: 0,
         }
     }
 
-    fn ensure_state(&mut self, state: *mut State) {
-        if self.owner_state.is_null() {
-            self.owner_state = state;
-        } else if self.owner_state != state {
-            self.bufs.clear();
-            self.live_refs = 0;
-            self.owner_state = state;
+    fn ensure_state(&mut self, lua: LuaStack) {
+        let state = lua.as_ptr() as usize;
+        match self.owner_state {
+            None => self.owner_state = Some(state),
+            Some(prev) if prev == state => {}
+            Some(_) => {
+                self.bufs.clear();
+                self.live_refs = 0;
+                self.owner_state = Some(state);
+            }
         }
     }
 
@@ -262,10 +264,10 @@ fn resolve_lsp_cols(
     Some(cols)
 }
 
-/// Fuzzy-matches a NUL-terminated Lua string slice against `pptr`.
+/// Fuzzy-matches a NUL-terminated Lua string slice against `pattern`.
 /// Returns `None` when `vslice` contains an interior NUL (caller falls back to Lua),
 /// `Some(None)` on no match (`i32::MIN`), or `Some(Some(score))` on match.
-fn fuzzy_score_lua_string(vslice: &[u8], pptr: *const u8) -> Option<Option<i32>> {
+fn fuzzy_score_lua_string(vslice: &[u8], pattern: &std::ffi::CStr) -> Option<Option<i32>> {
     if vslice.contains(&0) {
         return None;
     }
@@ -274,9 +276,13 @@ fn fuzzy_score_lua_string(vslice: &[u8], pptr: *const u8) -> Option<Option<i32>>
     } else {
         vslice.as_ptr()
     };
-    // SAFETY: Lua strings are NUL-terminated (empty uses static NUL) and free of interior NULs.
+    // SAFETY: Lua strings are NUL-terminated (empty uses static NUL) and free of interior NULs;
+    // `pattern` is a valid NUL-terminated `CStr`.
     let score = unsafe {
-        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(vptr.cast_mut(), pptr)
+        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
+            vptr.cast_mut(),
+            pattern.as_ptr().cast(),
+        )
     };
     Some((score != i32::MIN).then_some(score))
 }
@@ -853,7 +859,7 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
 
     let parse_res: Result<(), Declined> = STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        store.ensure_state(lua.as_ptr());
+        store.ensure_state(lua);
         let plain_list = is_plain_table_lua(lua, 4);
         for i in 1..=count {
             table_geti_lua(lua, 4, i as i32, plain_list);
@@ -986,7 +992,7 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
 
     STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        store.ensure_state(lua.as_ptr());
+        store.ensure_state(lua);
         if let Some(ns_map) = store.bufs.get_mut(&bufnr)
             && let Some(mut old) = ns_map.remove(&namespace)
         {
@@ -1081,7 +1087,7 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
 
     let ok = STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        store.ensure_state(lua.as_ptr());
+        store.ensure_state(lua);
         let base = lua.get_top();
         // Fall back to Lua if the diagnostics list or any nested table has a metatable.
         if !is_plain_table_lua(lua, 4) {
@@ -1370,7 +1376,7 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
 
     STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        store.ensure_state(lua.as_ptr());
+        store.ensure_state(lua);
         if let Some(ns_map) = store.bufs.get_mut(&bufnr)
             && let Some(mut old) = ns_map.remove(&namespace)
         {
@@ -3097,7 +3103,7 @@ extern "C-unwind" fn diag_clear(lua: LuaStack) -> i32 {
 
     STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        store.ensure_state(lua.as_ptr());
+        store.ensure_state(lua);
         match (filter_buf, filter_ns) {
             (Some(b), Some(ns)) => {
                 let mut removed = None;
@@ -3685,7 +3691,7 @@ extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
 
     STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        store.ensure_state(lua.as_ptr());
+        store.ensure_state(lua);
         let mut old_diags = store
             .bufs
             .get_mut(&bufnr)
@@ -3918,7 +3924,10 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
         lua.push_nil();
         return 1;
     }
-    let pptr = pslice.as_ptr();
+    let Ok(pattern) = std::ffi::CString::new(pslice) else {
+        lua.push_nil();
+        return 1;
+    };
 
     let n = lua.obj_len(1);
     lua.check_stack(16);
@@ -3958,7 +3967,7 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
                 lua.push_nil();
                 return 1;
             }
-            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), pptr) else {
+            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), &pattern) else {
                 lua.set_top(base);
                 lua.push_nil();
                 return 1;
@@ -4001,7 +4010,7 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
         lua.push_value(k_label);
         lua.raw_get(item_slot);
         if lua.type_at(-1) == LUA_TSTRING {
-            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), pptr) else {
+            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), &pattern) else {
                 lua.set_top(base);
                 lua.push_nil();
                 return 1;
