@@ -294,10 +294,8 @@ fn reovim_terminal_focus(term: requests::LiveTerminal<'_>, focus: bool) {
         });
     });
 }
-unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
-    // SAFETY: `STATE` is a main-thread-owned global `i32` state bitmask.
-    let in_terminal_mode = unsafe { *STATE & 0x80 != 0 };
-    in_terminal_mode && current() == term
+fn reovim_terminal_is_focused(term: Terminal) -> bool {
+    (reovim_base::live_state::mode_state() & 0x80 != 0) && current() == term
 }
 extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
     vim_beep(retired::transport().bell);

@@ -241,14 +241,11 @@ impl ScreenCallbacks for TermCallbacks {
         }
     }
     fn moverect(&mut self, dest: Rect, src: Rect) -> bool {
-        // SAFETY: `self.term` is a live `Terminal` handle for the duration of the callback.
-        unsafe {
-            refresh::reovim_terminal_invalidate_terminal(
-                self.term,
-                dest.start_row.min(src.start_row),
-                dest.end_row.max(src.end_row),
-            );
-        }
+        self.damage(Rect {
+            start_row: dest.start_row.min(src.start_row),
+            end_row: dest.end_row.max(src.end_row),
+            ..dest
+        });
         true
     }
     fn movecursor(&mut self, pos: Pos, _oldpos: Pos, _visible: bool) {
