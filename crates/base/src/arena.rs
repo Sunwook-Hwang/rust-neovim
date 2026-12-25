@@ -330,14 +330,19 @@ impl<Tag, T> SlotArena<Tag, T> {
     /// Removes the value at `id`, bumping its slot generation and returning the owned `T`.
     /// Returns `None` if `id` is out of bounds, vacant, or stale.
     pub fn remove(&mut self, id: SlotId<Tag>) -> Option<T> {
-        let index = id.index();
-        let slot = self.slot_mut(index)?;
+        let value = self.retire(id)?;
+        self.free_list.push(id.index());
+        Some(value)
+    }
+
+    /// [`Self::remove`], but no later value gets the slot.
+    pub fn retire(&mut self, id: SlotId<Tag>) -> Option<T> {
+        let slot = self.slot_mut(id.index())?;
         if slot.generation != id.generation() {
             return None;
         }
         let value = slot.value.take()?;
         slot.generation = next_generation(slot.generation);
-        self.free_list.push(index);
         self.len -= 1;
         Some(value)
     }
@@ -594,6 +599,21 @@ pub(crate) mod tests {
         assert_eq!(arena.get(reused), Some(&"buf2"));
         assert_eq!(arena.get(first), None);
         assert_eq!(arena.capacity(), 1);
+    }
+
+    #[test]
+    fn a_retired_slot_is_not_given_out_again() {
+        let mut arena: SlotArena<BufferTag, i32> = SlotArena::new();
+        let first = arena.insert(1);
+        let second = arena.insert(2);
+        assert_eq!(arena.retire(first), Some(1));
+        assert_eq!((arena.retire(first), arena.remove(first)), (None, None));
+        assert_eq!(arena.len(), 1);
+        assert_eq!(arena.remove(second), Some(2));
+        let reused = arena.insert(3);
+        assert_eq!(reused.index(), second.index());
+        assert_ne!(arena.insert(4).index(), first.index());
+        assert_eq!(arena.id_in_place_of(first), None);
     }
 
     #[test]

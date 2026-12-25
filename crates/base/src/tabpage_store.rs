@@ -232,6 +232,9 @@ pub fn read_current_diff<R>(body: impl FnOnce(TabpageId, &TabDiff) -> R) -> Opti
     STORE.with_borrow(|store| Some(body(id, &store.arena.get(id)?.diff)))
 }
 
+/// The handle of the tab page that the editor starts with.
+const STARTUP_HANDLE: i32 = 1;
+
 impl TabpageId {
     /// Makes a tab page that is not listed yet, with the next free handle.
     pub fn alloc(ch_used: i64) -> Self {
@@ -263,7 +266,11 @@ impl TabpageId {
         }
         let removed = STORE.with_borrow_mut(|store| {
             store.order.remove(self);
-            let tab = store.arena.remove(self)?;
+            let tab = if store.arena.get(self)?.fields.handle == STARTUP_HANDLE {
+                store.arena.retire(self)?
+            } else {
+                store.arena.remove(self)?
+            };
             store.handles.remove(&tab.fields.handle);
             Some(tab)
         });
@@ -279,7 +286,8 @@ impl TabpageId {
     ///
     /// nvim keeps the address of a tab page while autocommands run. When they close it and open
     /// another one, that one gets the same address and nvim goes on with it. Code that keeps an ID
-    /// while autocommands run asks this before it uses or compares the ID.
+    /// while autocommands run asks this before it uses or compares the ID. No tab page gets the
+    /// place of the one the editor starts with: the memory of that one is not handed out again.
     pub fn in_place(self) -> Option<Self> {
         STORE.with_borrow(|store| store.arena.id_in_place_of(self))
     }
@@ -312,9 +320,10 @@ impl TabpageId {
         )
     }
 
-    /// Tab page to the right of this one now; `None` when this one is not listed.
+    /// The tab page to the right of the one that is [`Self::in_place`] now, `None` when that one is
+    /// not listed: a walk goes on from the tab page that an autocommand opened in the place of this one.
     pub fn next(self) -> Option<Self> {
-        STORE.with_borrow(|store| store.order.after(self))
+        STORE.with_borrow(|store| store.order.after(store.arena.id_in_place_of(self)?))
     }
 
     /// Every tab page from left to right. The successor is looked up after the loop body ran.
@@ -732,8 +741,10 @@ mod tests {
 
     #[test]
     fn a_freed_tab_page_leaves_the_list_and_is_not_found_again() {
+        let startup = TabpageId::alloc(1);
         let left = TabpageId::alloc(1);
         let right = TabpageId::alloc(2);
+        startup.free();
         left.insert_at(0);
         right.insert_at(1);
         super::set_last_used(Some(left));
@@ -755,11 +766,13 @@ mod tests {
         assert!(reused.handle() > right.handle());
         assert!(!left.is_live());
         assert_eq!(left.in_place(), Some(reused));
+        assert_eq!(startup.in_place(), None);
         assert_eq!(right.in_place(), Some(right));
         assert_eq!(left.listed_in_place(), None);
-        reused.insert_at(1);
+        reused.insert_at(0);
         assert_eq!(left.listed_in_place(), Some(reused));
-        assert_eq!(left.next(), None);
+        assert_eq!(left.next(), Some(right));
+        assert_eq!(right.next(), None);
         assert_eq!(right.ch_used(), 2);
     }
 
