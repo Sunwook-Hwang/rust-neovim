@@ -9,7 +9,7 @@
 use crate::grapheme;
 
 mod grapheme_break;
-pub use grapheme_break::{grapheme_break, grapheme_break_stateful};
+pub use grapheme_break::{grapheme_break, grapheme_break_after_space, grapheme_break_stateful};
 
 /// Unicode general category constants matching `utf8proc_category_t`.
 #[allow(dead_code)]

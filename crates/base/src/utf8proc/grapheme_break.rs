@@ -147,6 +147,13 @@ pub fn grapheme_break(c1: i32, c2: i32) -> bool {
     grapheme_break_stateful(c1, c2, None)
 }
 
+/// `grapheme_break(' ', c)` without a look at the properties of the space: it is of class Other,
+/// outside every Indic conjunct.
+#[inline]
+pub fn grapheme_break_after_space(c: i32) -> bool {
+    break_simple(OTHER, get_property(c).boundclass() as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +164,17 @@ mod tests {
         (1..cps.len())
             .filter(|&i| grapheme_break_stateful(cps[i - 1], cps[i], Some(&mut state)))
             .collect()
+    }
+
+    #[test]
+    fn break_after_space_is_the_break_of_the_pair() {
+        for c in -2..0x11_0002 {
+            assert_eq!(
+                grapheme_break_after_space(c),
+                grapheme_break(32, c),
+                "{c:#x}"
+            );
+        }
     }
 
     #[test]

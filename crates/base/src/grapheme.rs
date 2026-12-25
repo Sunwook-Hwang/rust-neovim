@@ -330,7 +330,7 @@ pub fn utf_iscomposing_legacy(c: i32) -> bool {
 /// Pure Safe Rust first-composing-character predicate using the bundled utf8proc table.
 #[inline]
 pub fn utf_iscomposing_first(c: i32) -> bool {
-    c >= 128 && !crate::utf8proc::grapheme_break(32, c)
+    c >= 128 && !crate::utf8proc::grapheme_break_after_space(c)
 }
 
 #[cfg(test)]
