@@ -4203,6 +4203,24 @@ fn win_alloc_first() {
 }
 export!(safe reovim_win_alloc_first,win_alloc_first,()->());
 
+/// Takes a window that is about to be freed out of the record of the current tab page.
+///
+/// That record is written when the tab page is left, so until then it can name a window that is no
+/// longer first or last in the list. [`win_close_othertab`] and its callers read it when autocommands
+/// enter the tab page they close. nvim reads the freed window there. [`win_free_mem`] replaces the
+/// current window of the record.
+fn current_tab_forgets(closed: LiveWindow<'_>) {
+    let Some(tab) = reovim_base::live_state::current_tab() else {
+        return;
+    };
+    if tab.first_win() == Some(closed) {
+        tab.set_first_win(super::host::firstwin_live().map(LiveWindow::raw));
+    }
+    if tab.last_win() == Some(closed) {
+        tab.set_last_win(super::host::lastwin_live().map(LiveWindow::raw));
+    }
+}
+
 fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
     use reovim_base::typed_refs::{LiveBufferMut, LiveWinInfoMut, buf, win, wininfo};
 
@@ -4296,6 +4314,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         if win_valid_any_tab(window) {
             win_remove(Some(&mut live_win), live_tab);
         }
+        current_tab_forgets(live_win.as_ref());
         if let Some(id) = WindowId::from_ptr(window) {
             if reovim_base::editor_globals::autocmd_busy() != 0 {
                 // A loop that stands on this window ends here.
@@ -5090,6 +5109,11 @@ fn format_cmd_with_count_into(command: &[u8], out: &mut [u8], count: i64) -> usi
     }
 }
 
+/// Closes `live_win` of `tab` and tells whether it is closed.
+///
+/// `tab` is another tab page than the current one when a command starts to close it. Autocommands
+/// can enter it before its next window is closed or during this call: then the autocommands for the
+/// window run, and it stays open. The window list in the record of `tab` is used until that is known.
 pub fn win_close_othertab(
     live_win: Option<LiveWindow<'_>>,
     free_buffer: i32,
@@ -5106,7 +5130,6 @@ pub fn win_close_othertab(
     let live_tab = || tab.and_then(TabpageId::in_place);
     // SAFETY: `live_win` and `tab` are live editor objects on the main thread.
     unsafe {
-        debug_assert_ne!(tab, reovim_base::live_state::current_tab());
         let mut decremented = false;
         let mut reference = BufferNumber::NONE;
         if window_layout_locked(crate::value::window::COMMAND_SIZE) {
