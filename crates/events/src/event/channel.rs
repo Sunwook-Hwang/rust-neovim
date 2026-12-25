@@ -302,7 +302,7 @@ impl ChannelRepr {
 
     #[inline]
     pub(super) fn is_rpc_open(&self) -> bool {
-        self.is_rpc && !self.rpc.closed
+        self.is_rpc && !self.rpc.closed.get()
     }
 
     #[inline]
@@ -1500,7 +1500,12 @@ pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
         let is_rpc = ch_ref.is_rpc;
         let term = if is_rpc { ptr::null_mut() } else { ch_ref.term };
         if is_rpc {
-            add(&mut d, dict_slots, c"client", dictionary(ch_ref.rpc.info));
+            add(
+                &mut d,
+                dict_slots,
+                c"client",
+                dictionary(ch_ref.rpc.info.get()),
+            );
         } else if !term.is_null() {
             // terminal_buf is a pure handle getter; both aliases describe one snapshot.
             let buffer = retired::terminal_buf(term);
