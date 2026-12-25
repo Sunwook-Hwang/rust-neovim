@@ -15,10 +15,11 @@ pub(super) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
 use crate::value::mbyte::Position;
 pub(super) use crate::value::window::eval_retired::fix_fname;
 use core::{
-    cell::{Cell, UnsafeCell},
+    cell::{Cell, RefCell, UnsafeCell},
     ffi::{CStr, c_void},
     ptr,
 };
+use std::ffi::CString;
 
 pub(crate) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
@@ -158,7 +159,7 @@ pub(super) use crate::value::window::frame::buf_write_entry as buf_write;
 pub(super) struct ExCmdsRuntimeState {
     sort_lc: Cell<bool>,
     sort_ic: Cell<bool>,
-    prevcmd: Cell<*mut u8>,
+    prevcmd: RefCell<Option<CString>>,
     global_need_msg_kind: Cell<bool>,
     append_indent: Cell<Option<i32>>,
     global_need_beginline: Cell<bool>,
@@ -169,7 +170,7 @@ impl ExCmdsRuntimeState {
         Self {
             sort_lc: Cell::new(false),
             sort_ic: Cell::new(false),
-            prevcmd: Cell::new(ptr::null_mut()),
+            prevcmd: RefCell::new(None),
             global_need_msg_kind: Cell::new(false),
             append_indent: Cell::new(Some(0)),
             global_need_beginline: Cell::new(false),
@@ -277,12 +278,17 @@ pub(super) use crate::paths::retired::entry_vim_full_name as reovim_buffer_full_
 /// Former `SubstitutionHost` fields, read directly from the Native globals they named.
 pub(crate) mod substitution_native {
     use super::*;
-    pub(crate) fn previous() -> *mut *mut u8 {
-        EX_CMDS_STATE.with(|s| s.prevcmd.as_ptr())
+    pub(crate) fn with_previous_command<R>(f: impl FnOnce(Option<&CStr>) -> R) -> R {
+        EX_CMDS_STATE.with(|s| f(s.prevcmd.borrow().as_deref()))
+    }
+    pub(crate) fn set_previous_command(command: CString) {
+        EX_CMDS_STATE.with(|s| {
+            *s.prevcmd.borrow_mut() = Some(command);
+        });
     }
     /// Whether a shell command was run before.
     pub(crate) fn has_previous_command() -> bool {
-        EX_CMDS_STATE.with(|s| !s.prevcmd.get().is_null())
+        EX_CMDS_STATE.with(|s| s.prevcmd.borrow().is_some())
     }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_substitution_ids).cast()

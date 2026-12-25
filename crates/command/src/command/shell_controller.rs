@@ -11,11 +11,7 @@ use super::{
     write_commands::reovim_write_secure,
 };
 use crate::command::ex_docmd_retired::normal_native;
-use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz},
-    text::reovim_text_skipwhite,
-    value::mbyte::Position,
-};
+use crate::{allocation::reovim_xfree, text::reovim_text_skipwhite, value::mbyte::Position};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -151,38 +147,54 @@ pub(crate) fn reovim_do_bang(
     input: bool,
     output: bool,
 ) {
-    // SAFETY: `e` is a valid `Exarg` and shell/filter globals are initialized for the call.
+    let first = e.line1;
+    let last = e.line2;
+    let scroll = reovim_base::editor_globals::msg_scroll();
+    if reovim_write_secure() {
+        return;
+    }
+    if addresses == 0 {
+        reovim_base::editor_globals::set_msg_scroll(0);
+        reovim_cmd_autowrite_all();
+        reovim_base::editor_globals::set_msg_scroll(scroll);
+    }
+    let arg_bytes = e.arg();
+    let arg_bytes = &arg_bytes[super::arguments::skipwhite_offset(arg_bytes)..];
+    let Some(expanded) = sub::with_previous_command(|prev| {
+        expand_bang_command(arg_bytes, prev.map(CStr::to_bytes), force)
+    }) else {
+        let _ = reovim_filter_has_previous();
+        return;
+    };
+    if !expanded.is_empty() {
+        sub::set_previous_command(std::ffi::CString::new(expanded.clone()).unwrap_or_default());
+    }
+    let bangredo_prev = if reovim_base::editor_globals::bangredo() {
+        if reovim_filter_has_previous() == 0 {
+            return;
+        }
+        sub::with_previous_command(|prev| prev.map(CStr::to_owned))
+    } else {
+        None
+    };
+    let mut cmd_buf = if reovim_base::option_values::SHELLQUOTE.first_byte() != 0 {
+        let quote = reovim_base::option_values::SHELLQUOTE.read();
+        let quote = quote.to_bytes();
+        sub::with_previous_command(|prev| {
+            wrap_shell_quote_cstr(prev.map_or(b"".as_slice(), CStr::to_bytes), quote)
+        })
+    } else if !expanded.is_empty() {
+        let mut buf = expanded;
+        buf.push(0);
+        buf
+    } else {
+        vec![0]
+    };
+    // SAFETY: `cmd_buf` is NUL-terminated; `bangredo_prev` (if any) is an owned CString; shell/filter globals are live.
     unsafe {
-        let first = e.line1;
-        let last = e.line2;
-        let scroll = reovim_base::editor_globals::msg_scroll();
-        if reovim_write_secure() {
-            return;
-        }
-        if addresses == 0 {
-            reovim_base::editor_globals::set_msg_scroll(0);
-            reovim_cmd_autowrite_all();
-            reovim_base::editor_globals::set_msg_scroll(scroll);
-        }
-        let arg_bytes = e.arg();
-        let arg_bytes = &arg_bytes[super::arguments::skipwhite_offset(arg_bytes)..];
-        let prev_bytes = (!(*sub::previous()).is_null())
-            .then(|| CStr::from_ptr((*sub::previous()).cast()).to_bytes());
-        let Some(expanded) = expand_bang_command(arg_bytes, prev_bytes, force) else {
-            let _ = reovim_filter_has_previous();
-            return;
-        };
-        if !expanded.is_empty() {
-            let owned = reovim_xmemdupz(expanded.as_ptr().cast(), expanded.len()).cast::<u8>();
-            reovim_xfree((*sub::previous()).cast());
-            *sub::previous() = owned;
-        }
-        if reovim_base::editor_globals::bangredo() {
-            if reovim_filter_has_previous() == 0 {
-                return;
-            }
+        if let Some(prev) = bangredo_prev {
             let escaped = super::ex_docmd_retired::vim_strsave_escaped(
-                *sub::previous(),
+                prev.as_ptr().cast_mut().cast(),
                 c"%#".as_ptr().cast(),
             );
             let text = core::ffi::CStr::from_ptr(escaped.cast()).to_bytes();
@@ -191,23 +203,6 @@ pub(crate) fn reovim_do_bang(
             reovim_base::key_input::change_redo(|redo| redo.append(b"\n"));
             reovim_base::editor_globals::set_bangredo(false);
         }
-        let mut local_cmd = Vec::new();
-        let command = if reovim_base::option_values::SHELLQUOTE.first_byte() != 0 {
-            let quote = reovim_base::option_values::SHELLQUOTE.read();
-            let quote = quote.to_bytes();
-            let prev = if (*sub::previous()).is_null() {
-                b"".as_slice()
-            } else {
-                CStr::from_ptr((*sub::previous()).cast()).to_bytes()
-            };
-            local_cmd = wrap_shell_quote_cstr(prev, quote);
-            local_cmd.as_mut_ptr()
-        } else if !expanded.is_empty() {
-            *sub::previous()
-        } else {
-            local_cmd.push(0);
-            local_cmd.as_mut_ptr()
-        };
         if addresses == 0 {
             crate::message::reovim_msg_start();
             crate::message::reovim_msg_ext_set_kind(
@@ -215,26 +210,19 @@ pub(crate) fn reovim_do_bang(
             );
             crate::message::msg_putchar(58);
             crate::message::msg_putchar(33);
-            crate::message::msg_outtrans_bytes(
-                core::ffi::CStr::from_ptr(command.cast()).to_bytes(),
-                0,
-                false,
-            );
+            let cmd_bytes = CStr::from_bytes_until_nul(&cmd_buf)
+                .unwrap_or(c"")
+                .to_bytes();
+            crate::message::msg_outtrans_bytes(cmd_bytes, 0, false);
             crate::message::reovim_msg_clr_eos();
             super::ex_cmds_retired::ui_cursor_goto(
                 reovim_base::editor_globals::msg_row(),
                 reovim_base::editor_globals::msg_col(),
             );
-            reovim_do_shell(command, 0);
+            reovim_do_shell(cmd_buf.as_mut_ptr(), 0);
         } else {
-            reovim_do_filter(
-                first,
-                last,
-                e,
-                CStr::from_ptr(command.cast()),
-                input,
-                output,
-            );
+            let cmd_cstr = CStr::from_bytes_until_nul(&cmd_buf).unwrap_or(c"");
+            reovim_do_filter(first, last, e, cmd_cstr, input, output);
             crate::autocmd::apply_autocmds(
                 id(1),
                 ptr::null(),
