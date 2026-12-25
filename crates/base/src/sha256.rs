@@ -278,12 +278,3 @@ pub unsafe fn reovim_sha256_bytes(
 thread_local! {
     static SHA_HEX: core::cell::UnsafeCell<[u8; 65]> = const { core::cell::UnsafeCell::new([0; 65]) };
 }
-
-crate::foundations::layout!(
-    reovim_foundations_codec_sha256_layout,
-    Context {
-        total,
-        state,
-        buffer
-    }
-);
