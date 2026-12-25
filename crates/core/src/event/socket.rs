@@ -1,5 +1,5 @@
 //! Socket controller and callbacks own retries, queues and close waiting.
-use super::{loop_state, multiqueue as q, socket_host, stream, stream_host};
+use super::{loop_state, multiqueue as q, socket_host, stream};
 use crate::runtime_rs::uv::{error::UvError, fs, legacy};
 use core::{
     cell::{Cell, UnsafeCell},
@@ -530,11 +530,11 @@ fn connect_live(
                 }
                 stream::init_live(ptr::null_mut(), st, -1, uv);
                 let is_closed = Cell::new(false);
-                st.write_field(stream_host::INTERNAL_CLOSE_CB, Some(closed_native as Close));
-                st.write_field(
-                    stream_host::INTERNAL_DATA,
-                    is_closed.as_ptr().cast::<c_void>(),
-                );
+                let st_raw = st.raw();
+                st_raw.internal_close_cb.set(Some(closed_native));
+                st_raw
+                    .internal_data
+                    .set(is_closed.as_ptr().cast::<c_void>());
                 status.set(1);
                 until(timeout as i64, || status.get() != 1);
                 if status.get() == 0 {
@@ -552,8 +552,9 @@ fn connect_live(
         }
         legacy::free_addresses(info);
     }
-    st.write_field(stream_host::INTERNAL_CLOSE_CB, None::<Close>);
-    st.write_field(stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
+    let st_raw = st.raw();
+    st_raw.internal_close_cb.set(None);
+    st_raw.internal_data.set(ptr::null_mut());
     if success {
         Ok(())
     } else {
@@ -570,11 +571,11 @@ fn alive_live(
         return false;
     }
     let is_closed = Cell::new(false);
-    st.write_field(stream_host::INTERNAL_CLOSE_CB, Some(closed_native as Close));
-    st.write_field(
-        stream_host::INTERNAL_DATA,
-        is_closed.as_ptr().cast::<c_void>(),
-    );
+    let st_raw = st.raw();
+    st_raw.internal_close_cb.set(Some(closed_native));
+    st_raw
+        .internal_data
+        .set(is_closed.as_ptr().cast::<c_void>());
     stream::may_close_live(st);
     until(-1, || is_closed.get());
     true

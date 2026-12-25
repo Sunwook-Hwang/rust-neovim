@@ -1,6 +1,5 @@
 //! Stream initialization and close sequencing share one Rust owner.
 use super::{
-    loop_state::{read, write},
     multiqueue as q,
     stream_host::{self, Host},
 };
@@ -131,28 +130,9 @@ impl<'a, T> LiveHandle<'a, T> {
 }
 
 impl<'a> LiveStream<'a> {
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn from_test_storage<T>(storage: &'a mut T) -> Self {
-        // SAFETY: Test-only helper kept until `rstream.rs` migrates to `NativeRStream`.
-        unsafe { Self::from_raw(ptr::from_mut(storage).cast()).unwrap() }
-    }
-
     #[inline(always)]
     pub(crate) fn uv_ptr(self) -> *mut c_void {
         self.raw().uv.get().cast()
-    }
-
-    #[inline(always)]
-    pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveStream<'a>` guarantees `self` is a live `Stream`.
-        unsafe { read(self.as_ptr(), offset) }
-    }
-
-    #[inline(always)]
-    pub(crate) fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LiveStream<'a>` guarantees `self` is a live writable `Stream`.
-        unsafe { write(self.as_ptr(), offset, value) }
     }
 }
 

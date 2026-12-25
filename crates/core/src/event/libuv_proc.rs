@@ -4,7 +4,7 @@ pub mod retired;
 use super::{
     libuv_proc_host,
     proc::{LiveProc, NativeProc},
-    proc_host, stream_host,
+    proc_host,
 };
 use crate::environment::reovim_os_free_fullenv;
 use crate::runtime_rs::uv::legacy;
@@ -116,12 +116,8 @@ fn init_proc_live(lp: LiveProc<'_>, loop_: *mut c_void, data: *mut c_void, kind:
     raw.data.set(data);
     raw.loop_.set(loop_);
     raw.status.set(-1);
-    if let Some(out) = lp.stream(proc_host::OUT) {
-        out.write_field(stream_host::FD, 1i32);
-    }
-    if let Some(err) = lp.stream(proc_host::ERR) {
-        err.write_field(stream_host::FD, 2i32);
-    }
+    lp.out_stream().as_live_stream().raw().fd.set(1);
+    lp.err_stream().as_live_stream().raw().fd.set(2);
 }
 
 pub unsafe fn init_proc_object(

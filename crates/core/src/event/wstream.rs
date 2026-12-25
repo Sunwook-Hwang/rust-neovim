@@ -1,8 +1,5 @@
 //! Write request accounting and WBuffer reference lifetime share the Stream owner.
-use super::{
-    stream::{self, LiveStream},
-    stream_host,
-};
+use super::stream::{self, LiveStream};
 use crate::runtime_rs::uv::legacy;
 use core::{
     ffi::c_void,
@@ -98,7 +95,7 @@ fn can_try_write_fast(
 }
 
 fn init_live(st: LiveStream<'_>, maxmem: usize) {
-    st.write_field(stream_host::MAXMEM, effective_maxmem(maxmem));
+    st.raw().maxmem.set(effective_maxmem(maxmem));
 }
 fn init_fd_live(loop_: *mut c_void, st: LiveStream<'_>, fd: i32, maxmem: usize) {
     stream::init_live(loop_, st, fd, ptr::null_mut());
@@ -109,8 +106,9 @@ fn init_stream_live(st: LiveStream<'_>, uv: *mut c_void, maxmem: usize) {
     init_live(st, maxmem);
 }
 fn set_callback_live(st: LiveStream<'_>, cb: WriteCallback, data: *mut c_void) {
-    st.write_field(stream_host::WRITE_CB, Some(cb));
-    st.write_field(stream_host::CB_DATA, data);
+    let raw = st.raw();
+    raw.write_cb.set(Some(cb));
+    raw.cb_data.set(data);
 }
 fn new_buffer(
     data: *mut c_void,
@@ -137,44 +135,37 @@ pub unsafe fn reovim_event_wstream_wstream_write_try(s: *mut c_void, buffer: *mu
     }
 }
 fn write_buffer_live(st: LiveStream<'_>, buffer: WBufferRef, allow_try_write: bool) -> i32 {
-    assert!(st.read_field::<usize>(stream_host::MAXMEM) != 0);
-    assert!(!st.read_field::<bool>(stream_host::CLOSED));
+    let raw = st.raw();
+    assert!(raw.maxmem.get() != 0);
+    assert!(!raw.closed.get());
     let buf_data = buffer.as_ref().data;
     let buf_size = buffer.as_ref().size;
     // SAFETY: `st` is an open `Stream` and `buf_data[..buf_size]` is valid until `buffer` is released.
     unsafe {
-        let uv = st.read_field::<*mut c_void>(stream_host::UVSTREAM);
+        let uv = raw.uvstream.get();
         if uv.is_null() {
             let (error, result) = legacy::write_file(
                 legacy::handle_loop(st.uv_ptr()),
-                st.read_field(stream_host::FD),
+                raw.fd.get(),
                 buf_data,
                 buf_size,
-                st.read_field(stream_host::FPOS),
+                raw.fpos.get(),
             );
             buffer.release();
-            assert!(
-                st.read_field::<Option<WriteCallback>>(stream_host::WRITE_CB)
-                    .is_none()
-            );
-            st.write_field(
-                stream_host::FPOS,
-                st.read_field::<i64>(stream_host::FPOS)
-                    .wrapping_add(result.max(0) as i64),
-            );
+            assert!(raw.write_cb.get().is_none());
+            raw.fpos
+                .set(raw.fpos.get().wrapping_add(result.max(0) as i64));
             return classify_file_write_result(error, result);
         }
-        if st.read_field::<usize>(stream_host::CURMEM) > st.read_field::<usize>(stream_host::MAXMEM)
-        {
+        if raw.curmem.get() > raw.maxmem.get() {
             buffer.release();
             return NO_MEMORY;
         }
         let mut offset = 0usize;
         if can_try_write_fast(
             allow_try_write,
-            st.read_field::<usize>(stream_host::PENDING_REQS),
-            st.read_field::<Option<WriteCallback>>(stream_host::WRITE_CB)
-                .is_some(),
+            raw.pending_reqs.get(),
+            raw.write_cb.get().is_some(),
             buf_size,
         ) {
             let tried = legacy::try_write_stream(uv, buf_data, buf_size);
@@ -186,11 +177,7 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: WBufferRef, allow_try_write: bo
                 offset = tried as usize;
             }
         }
-        st.write_field(
-            stream_host::CURMEM,
-            st.read_field::<usize>(stream_host::CURMEM)
-                .wrapping_add(buf_size),
-        );
+        raw.curmem.set(raw.curmem.get().wrapping_add(buf_size));
         let request = Box::into_raw(Box::new(WriteRequest {
             stream: st.as_ptr(),
             buffer,
@@ -210,11 +197,7 @@ fn write_buffer_live(st: LiveStream<'_>, buffer: WBufferRef, allow_try_write: bo
             request.buffer.release();
             return error;
         }
-        st.write_field(
-            stream_host::PENDING_REQS,
-            st.read_field::<usize>(stream_host::PENDING_REQS)
-                .wrapping_add(1),
-        );
+        raw.pending_reqs.set(raw.pending_reqs.get().wrapping_add(1));
         0
     }
 }
@@ -226,24 +209,16 @@ pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32)
             request.buffer.release();
             return;
         };
+        let raw = st.raw();
         let buffer = request.buffer;
-        st.write_field(
-            stream_host::CURMEM,
-            st.read_field::<usize>(stream_host::CURMEM)
-                .wrapping_sub(buffer.as_ref().size),
-        );
+        raw.curmem
+            .set(raw.curmem.get().wrapping_sub(buffer.as_ref().size));
         buffer.release();
-        if let Some(cb) = st.read_field::<Option<WriteCallback>>(stream_host::WRITE_CB) {
-            cb(st.as_ptr(), st.read_field(stream_host::CB_DATA), status);
+        if let Some(cb) = raw.write_cb.get() {
+            cb(st.as_ptr(), raw.cb_data.get(), status);
         }
-        st.write_field(
-            stream_host::PENDING_REQS,
-            st.read_field::<usize>(stream_host::PENDING_REQS)
-                .wrapping_sub(1),
-        );
-        if st.read_field::<bool>(stream_host::CLOSED)
-            && st.read_field::<usize>(stream_host::PENDING_REQS) == 0
-        {
+        raw.pending_reqs.set(raw.pending_reqs.get().wrapping_sub(1));
+        if raw.closed.get() && raw.pending_reqs.get() == 0 {
             stream::close_live(st);
         }
     }

@@ -2,12 +2,12 @@
 use super::{
     libuv_proc_host,
     loop_state::{self, LiveEventLoop},
-    multiqueue as q, proc_host, rstream_host, stream, stream_host,
+    multiqueue as q, proc_host, rstream, rstream_host, stream,
 };
 use crate::runtime_rs::uv::legacy;
 use crate::{allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv};
 use core::{
-    cell::{Cell, UnsafeCell},
+    cell::Cell,
     ffi::c_void,
     mem::{self, MaybeUninit, offset_of},
     ptr, slice,
@@ -65,9 +65,9 @@ pub(crate) struct NativeProc {
     pub(crate) argv: Cell<*mut c_void>,
     _exepath: Cell<*mut c_void>,
     _env: Cell<*mut c_void>,
-    _input: UnsafeCell<[MaybeUninit<u8>; 400]>,
-    _out: UnsafeCell<[MaybeUninit<u8>; 464]>,
-    _err: UnsafeCell<[MaybeUninit<u8>; 464]>,
+    pub(crate) input: stream::NativeStream,
+    pub(crate) out: rstream::NativeRStream,
+    pub(crate) err: rstream::NativeRStream,
     pub(crate) cb: Cell<Option<Exit>>,
     _pad2: [MaybeUninit<u8>; 8],
     pub(crate) internal_exit_cb: Cell<Option<Internal>>,
@@ -95,9 +95,9 @@ const _: () = {
     assert!(offset_of!(NativeProc, argv) == proc_host::ARGV);
     assert!(offset_of!(NativeProc, _exepath) == libuv_proc_host::PROC_EXEPATH);
     assert!(offset_of!(NativeProc, _env) == libuv_proc_host::PROC_ENV);
-    assert!(offset_of!(NativeProc, _input) == proc_host::INPUT);
-    assert!(offset_of!(NativeProc, _out) == proc_host::OUT);
-    assert!(offset_of!(NativeProc, _err) == proc_host::ERR);
+    assert!(offset_of!(NativeProc, input) == proc_host::INPUT);
+    assert!(offset_of!(NativeProc, out) == proc_host::OUT);
+    assert!(offset_of!(NativeProc, err) == proc_host::ERR);
     assert!(offset_of!(NativeProc, cb) == proc_host::CB);
     assert!(offset_of!(NativeProc, internal_exit_cb) == proc_host::INTERNAL_EXIT_CB);
     assert!(offset_of!(NativeProc, internal_close_cb) == proc_host::INTERNAL_CLOSE_CB);
@@ -143,11 +143,6 @@ impl<'a> LiveProc<'a> {
     }
 
     #[inline(always)]
-    fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.as_ptr().cast::<u8>().wrapping_add(offset).cast()
-    }
-
-    #[inline(always)]
     fn kind(self) -> Option<ProcKind> {
         ProcKind::from_raw(self.raw().kind.get())
     }
@@ -167,9 +162,18 @@ impl<'a> LiveProc<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn stream(self, offset: usize) -> Option<stream::LiveStream<'a>> {
-        // SAFETY: `LiveProc<'a>` guarantees embedded stdio `Stream` storage at `offset`.
-        unsafe { stream::LiveStream::from_raw(self.field_ptr(offset)) }
+    pub(crate) fn input_stream(self) -> stream::LiveStream<'a> {
+        stream::LiveStream::from_ref(&self.raw().input)
+    }
+
+    #[inline(always)]
+    pub(crate) fn out_stream(self) -> rstream::LiveRStream<'a> {
+        rstream::LiveRStream::from_ref(&self.raw().out)
+    }
+
+    #[inline(always)]
+    pub(crate) fn err_stream(self) -> rstream::LiveRStream<'a> {
+        rstream::LiveRStream::from_ref(&self.raw().err)
     }
 
     #[inline(always)]
@@ -255,10 +259,12 @@ fn until(loop_: LiveEventLoop<'_>, queue: *mut q::Queue, ms: i64, mut done: impl
 }
 use super::watchers::dispatch;
 fn close_streams_live(lp: LiveProc<'_>) {
-    for offset in [proc_host::INPUT, proc_host::OUT, proc_host::ERR] {
-        if let Some(st) = lp.stream(offset) {
-            stream::may_close_live(st);
-        }
+    for st in [
+        lp.input_stream(),
+        lp.out_stream().as_live_stream(),
+        lp.err_stream().as_live_stream(),
+    ] {
+        stream::may_close_live(st);
     }
 }
 fn free_live(lp: LiveProc<'_>) {
@@ -426,19 +432,17 @@ fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
     };
     let kind = lp.kind().expect("unknown proc kind");
     let streams = [
-        (proc_host::INPUT, input),
-        (proc_host::OUT, out),
-        (proc_host::ERR, err),
+        (lp.input_stream(), input),
+        (lp.out_stream().as_live_stream(), out),
+        (lp.err_stream().as_live_stream(), err),
     ];
     // SAFETY: `lp` is a live initialized `Proc` on the event loop thread.
     let status = unsafe {
-        for (offset, enabled) in streams {
-            if let Some(st) = lp.stream(offset) {
-                if enabled {
-                    legacy::init_pipe(legacy::raw_loop(ev_loop.as_ptr()), st.uv_ptr(), 0);
-                } else {
-                    st.write_field(stream_host::CLOSED, true);
-                }
+        for (st, enabled) in streams {
+            if enabled {
+                legacy::init_pipe(legacy::raw_loop(ev_loop.as_ptr()), st.uv_ptr(), 0);
+            } else {
+                st.raw().closed.set(true);
             }
         }
         let status = match kind {
@@ -446,8 +450,8 @@ fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
             ProcKind::Pty => super::libuv_proc::retired::pty_proc_spawn(lp.as_ptr()),
         };
         if status != 0 {
-            for (offset, enabled) in streams {
-                if enabled && let Some(st) = lp.stream(offset) {
+            for (st, enabled) in streams {
+                if enabled {
                     legacy::close_handle(st.uv_ptr(), None);
                 }
             }
@@ -464,14 +468,12 @@ fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
         raw.status.set(-1);
         return status;
     }
-    for (offset, enabled) in streams {
-        if enabled && let Some(st) = lp.stream(offset) {
+    for (st, enabled) in streams {
+        if enabled {
             stream::init_live(ptr::null_mut(), st, -1, st.uv_ptr());
-            st.write_field(stream_host::INTERNAL_DATA, lp.as_ptr());
-            st.write_field(
-                stream_host::INTERNAL_CLOSE_CB,
-                Some(stream_close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
-            );
+            let st_raw = st.raw();
+            st_raw.internal_data.set(lp.as_ptr());
+            st_raw.internal_close_cb.set(Some(stream_close_native));
             lp.inc_ref();
         }
     }
@@ -572,13 +574,16 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
     }
     raw.status.get()
 }
-fn flush_live(lp: LiveProc<'_>, st: stream::LiveStream<'_>) {
-    if st.read_field::<bool>(stream_host::CLOSED) {
+fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
+    let st = rs.as_live_stream();
+    let st_raw = st.raw();
+    let rs_raw = rs.raw();
+    if st_raw.closed.get() {
         return;
     }
     let is_pty = lp.kind() == Some(ProcKind::Pty);
     let mut maximum = usize::MAX;
-    // SAFETY: `lp` is a live `Proc` and `st` is its open stdout/stderr `Stream`.
+    // SAFETY: `lp` is a live `Proc` and `rs` is its open stdout/stderr `RStream`.
     unsafe {
         if proc_host::WINDOWS
             || !is_pty
@@ -588,35 +593,29 @@ fn flush_live(lp: LiveProc<'_>, st: stream::LiveStream<'_>) {
             if legacy::receive_buffer_size(st.uv_ptr(), &mut size) != 0 {
                 size = rstream_host::BLOCK_SIZE as i32;
             }
-            maximum = st
-                .read_field::<usize>(rstream_host::NUM_BYTES)
-                .wrapping_add(size as usize);
+            maximum = rs_raw.num_bytes.get().wrapping_add(size as usize);
         }
-        while !st.read_field::<bool>(stream_host::CLOSED)
-            && st.read_field::<usize>(rstream_host::NUM_BYTES) < maximum
-        {
-            let before = st.read_field::<usize>(rstream_host::NUM_BYTES);
-            if is_pty && !st.read_field::<bool>(rstream_host::DID_EOF) {
+        while !st_raw.closed.get() && rs_raw.num_bytes.get() < maximum {
+            let before = rs_raw.num_bytes.get();
+            if is_pty && !rs_raw.did_eof.get() {
                 super::libuv_proc::retired::pty_proc_flush_master(lp.as_ptr());
             }
             if let Some(ev_loop) = lp.loop_handle() {
                 loop_state::poll_live(ev_loop, 0);
             }
-            let events = st.read_field::<*mut q::Queue>(stream_host::EVENTS);
+            let events = st_raw.events.get();
             if !events.is_null() {
                 q::reovim_multiqueue_process_events(events);
             }
-            if before == st.read_field::<usize>(rstream_host::NUM_BYTES) {
-                type Read =
-                    unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
-                if let Some(cb) = st.read_field::<Option<Read>>(rstream_host::READ_CB)
-                    && !st.read_field::<bool>(rstream_host::DID_EOF)
+            if before == rs_raw.num_bytes.get() {
+                if let Some(cb) = rs_raw.read_cb.get()
+                    && !rs_raw.did_eof.get()
                 {
                     cb(
-                        st.as_ptr(),
-                        st.read_field(rstream_host::BUFFER),
+                        rs.as_ptr(),
+                        rs_raw.buffer.get().cast_const(),
                         0,
-                        st.read_field(stream_host::CB_DATA),
+                        st_raw.cb_data.get(),
                         true,
                     );
                 }
@@ -634,12 +633,8 @@ unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
         return;
     };
     proc_host::proc_hf::exit_delay().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if let Some(out) = lp.stream(proc_host::OUT) {
-        flush_live(lp, out);
-    }
-    if let Some(err) = lp.stream(proc_host::ERR) {
-        flush_live(lp, err);
-    }
+    flush_live(lp, lp.out_stream());
+    flush_live(lp, lp.err_stream());
     close_streams_live(lp);
     close_live(lp);
     proc_host::proc_hf::exit_delay().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
