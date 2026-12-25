@@ -117,7 +117,10 @@ pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *m
         if !sid_out.is_null() {
             sid_out.write(id);
         }
-        ga_grow(script_items.get(), id - (*script_items.get()).len);
+        ga_grow(
+            script_items.get(),
+            (id - (*script_items.get()).len).max(0) as usize,
+        );
         while (*script_items.get()).len < id {
             let item = xcalloc(1, retired::SCRIPTITEM_SIZE);
             (*script_items.get())

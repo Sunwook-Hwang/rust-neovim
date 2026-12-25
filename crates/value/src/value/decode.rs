@@ -76,8 +76,8 @@ pub fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
             && !slice.is_empty()
         {
             b.array.data = duplicate_bytes(slice);
-            b.array.len = slice.len() as i32;
-            b.array.maxlen = slice.len() as i32;
+            b.array.len = crate::allocation::int_length(slice.len());
+            b.array.maxlen = b.array.len;
         }
     } else {
         match bytes {
@@ -98,8 +98,8 @@ pub(crate) fn decode_allocated_bytes(
         let b = result.alloc_blob();
         if let Some(slice) = bytes {
             b.array.data = text;
-            b.array.len = slice.len() as i32;
-            b.array.maxlen = slice.len() as i32;
+            b.array.len = crate::allocation::int_length(slice.len());
+            b.array.maxlen = b.array.len;
         }
     } else {
         result.set_owned_string(text);

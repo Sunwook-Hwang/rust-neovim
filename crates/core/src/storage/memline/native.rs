@@ -946,15 +946,15 @@ entry! {
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
         reovim_ml_get_length(buf, lnum);
     // newfile ? ML_APPEND_NEW : 0
-    "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32 =
+    "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: usize, newfile: bool) -> i32 =
         reovim_ml_append_current(lnum, line, len, i32::from(newfile));
-    "ml_append_flags" fn ml_append_flags(lnum: i32, line: *mut u8, len: i32, flags: i32) -> i32 =
+    "ml_append_flags" fn ml_append_flags(lnum: i32, line: *mut u8, len: usize, flags: i32) -> i32 =
         reovim_ml_append_current(lnum, line, len, flags);
     "ml_append_buf" fn ml_append_buf(
         buf: *mut c_void,
         lnum: i32,
         line: *mut u8,
-        len: i32,
+        len: usize,
         newfile: bool
     ) -> i32 = reovim_ml_append_buffer(buf, lnum, line, len, newfile);
     "ml_add_deleted_len" fn ml_add_deleted_len(text: *mut u8, len: isize) =

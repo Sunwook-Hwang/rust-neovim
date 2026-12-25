@@ -267,11 +267,7 @@ fn expand_state(
                         }
                         let pos = &mut sub.positions.multi[idx];
                         pos.start_line = (*rex).line_number + i32::from(off == -1);
-                        pos.start_col = if off == -1 {
-                            0
-                        } else {
-                            (*rex).input.offset_from((*rex).line) as i32 + off
-                        };
+                        pos.start_col = if off == -1 { 0 } else { (*rex).column() + off };
                         pos.end_line = -1;
                     } else {
                         if saved_used == -1 {
@@ -341,11 +337,7 @@ fn expand_state(
                         save_multi = sub.positions.multi[idx];
                         let pos = &mut sub.positions.multi[idx];
                         pos.end_line = (*rex).line_number + i32::from(off == -1);
-                        pos.end_col = if off == -1 {
-                            0
-                        } else {
-                            (*rex).input.offset_from((*rex).line) as i32 + off
-                        };
+                        pos.end_col = if off == -1 { 0 } else { (*rex).column() + off };
                     } else {
                         save_ptr = sub.positions.single[idx].end;
                         sub.positions.single[idx].end = (*rex).input.offset(off as isize);
@@ -433,7 +425,7 @@ fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
                 *length = 0;
                 return 1;
             }
-            len = pos.end.offset_from(pos.start) as i32;
+            len = text_distance(pos.start, pos.end);
             start = pos.start;
         }
         if cstrncmp(start, (*rex()).input, &mut len) == 0 {
@@ -506,7 +498,7 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
             if (*(*rex()).endpos).line < 0 {
                 *(*rex()).endpos = Pos {
                     line: (*rex()).line_number,
-                    col: (*rex()).input.offset_from((*rex()).line) as i32,
+                    col: (*rex()).column(),
                 };
             } else {
                 (*rex()).line_number = (*(*rex()).endpos).line;
@@ -573,7 +565,7 @@ fn recursive_regmatch(
 ) -> i32 {
     // SAFETY: `state`, `pim`, `prog`, `submatch`, `m`, and `ids` belong to the active NFA match frame.
     unsafe {
-        let col = (*rex()).input.offset_from((*rex()).line) as i32;
+        let col = (*rex()).column();
         let line = (*rex()).line_number;
         let matched = matched_get();
         let listid = (*rex()).listid;
@@ -600,7 +592,7 @@ fn recursive_regmatch(
                     Location {
                         pos: Pos {
                             line: (*rex()).line_number,
-                            col: (*rex()).input.offset_from((*rex()).line) as i32,
+                            col: (*rex()).column(),
                         },
                     }
                 } else {
@@ -623,9 +615,7 @@ fn recursive_regmatch(
                 }
                 (*rex()).input = (*rex()).line;
             } else {
-                if (*rex()).single.is_null()
-                    && ((*rex()).input.offset_from((*rex()).line) as i32) < (*state).val
-                {
+                if (*rex()).single.is_null() && (*rex()).column() < (*state).val {
                     (*rex()).line_number -= 1;
                     (*rex()).line = super::line((*rex()).line_number);
                     if (*rex()).line.is_null() {
@@ -637,7 +627,7 @@ fn recursive_regmatch(
                         (*rex()).input = (*rex()).line.offset(len as isize);
                     }
                 }
-                if (*rex()).input.offset_from((*rex()).line) as i32 >= (*state).val {
+                if (*rex()).column() >= (*state).val {
                     (*rex()).input = (*rex()).input.offset(-((*state).val as isize));
                     (*rex()).input = (*rex()).input.offset(
                         -(super::reovim_regex_head_off((*rex()).line, (*rex()).input) as isize),

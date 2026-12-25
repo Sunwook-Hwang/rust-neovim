@@ -1,4 +1,5 @@
 //! Small-buffer-optimized work stack and typed `LuaStack` FFI boundary wrapper.
+use core::cell::Cell;
 use core::ptr;
 
 /// Small-buffer-optimized work stack (up to 8 inline elements before spilling to `Vec<T>`).
@@ -90,6 +91,38 @@ use crate::ffi::luajit::{
     luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable,
     luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
+
+/// `LJ_MAX_STR`: LuaJIT makes no string of this length or above.
+const LONGEST_STRING: usize = 0x7fff_ff00;
+
+thread_local! {
+    /// Whether a Lua error raised now unwinds to a `pcall` through Lua frames only: set while
+    /// Lua runs in `LuaStack::pcall`, and cleared while the editor sets up a call of its own.
+    static ERROR_IS_CAUGHT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The value of `ERROR_IS_CAUGHT` for a scope.
+struct ErrorScope(bool);
+
+impl ErrorScope {
+    fn enter(caught: bool) -> Self {
+        Self(ERROR_IS_CAUGHT.replace(caught))
+    }
+}
+
+impl Drop for ErrorScope {
+    fn drop(&mut self) {
+        ERROR_IS_CAUGHT.set(self.0);
+    }
+}
+
+/// Ends the editor as LuaJIT does for an error with no `pcall` around it. The error itself must
+/// not be raised there: it would unwind into the `extern "C"` frames below, which abort.
+#[cold]
+pub(super) fn unprotected_error(message: &str) -> ! {
+    eprintln!("PANIC: unprotected error in call to Lua API ({message})");
+    std::process::exit(1);
+}
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
 /// Isolates all Lua C API FFI calls to 1-line boundary methods so callers run in Safe Rust.
@@ -229,6 +262,9 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn push_bytes(self, bytes: &[u8]) {
+        if bytes.len() >= LONGEST_STRING && !ERROR_IS_CAUGHT.get() {
+            unprotected_error("string length overflow");
+        }
         // SAFETY: `self.0` is a live `lua_State*` and `bytes` is valid for `bytes.len()`.
         unsafe { lua_pushlstring(self.0, bytes.as_ptr(), bytes.len()) };
     }
@@ -453,8 +489,17 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn pcall(self, nargs: i32, nresults: i32, errfunc: i32) -> i32 {
+        let _caught = ErrorScope::enter(true);
         // SAFETY: `self.0` is a live `lua_State*`.
         unsafe { lua_pcall(self.0, nargs, nresults, errfunc) }
+    }
+
+    /// Pushes what a call by the editor needs, before its `pcall`. The frames of the editor are
+    /// below, also when Lua called the editor: an error raised here has no way out.
+    #[inline]
+    pub(super) fn set_up_call<R>(self, push: impl FnOnce(Self) -> R) -> R {
+        let _not_caught = ErrorScope::enter(false);
+        push(self)
     }
 
     #[inline]

@@ -36,7 +36,7 @@ fn is_direct_swap_extension(name: &[u8]) -> bool {
 fn append(line: &mut i32, text: &CStr) {
     let n = *line;
     *line = n.wrapping_add(1);
-    let len = text.to_bytes_with_nul().len() as i32;
+    let len = text.to_bytes_with_nul().len();
     // SAFETY: `text` is readable for `len` bytes and belongs to nothing the append may free.
     unsafe { reovim_ml_append_current(n, text.as_ptr().cast_mut().cast(), len, 1) };
 }

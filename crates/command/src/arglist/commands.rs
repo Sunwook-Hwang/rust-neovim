@@ -337,7 +337,7 @@ pub(crate) fn reovim_arglist_args(e: &mut ExCommand<'_>) {
         unsafe {
             let src = &*h.global;
             let dst = &mut *dest;
-            crate::garray::grow(&raw mut dst.entries, src.len());
+            crate::garray::grow(&raw mut dst.entries, src.view().len());
             for item in src.view() {
                 if !item.name_ptr().is_null() {
                     let dup = reovim_xstrdup(item.name_ptr());

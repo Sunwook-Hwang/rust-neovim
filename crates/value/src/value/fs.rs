@@ -1032,7 +1032,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                 if len == 0 {
                     return &mut [];
                 }
-                garray::reovim_ga_grow(ptr::addr_of_mut!((*blob_ptr).array), len);
+                garray::reovim_ga_grow(ptr::addr_of_mut!((*blob_ptr).array), len as usize);
                 (*blob_ptr).array.len = len;
                 core::slice::from_raw_parts_mut((*blob_ptr).array.data, len as usize)
             });

@@ -56,7 +56,7 @@ impl Reader {
                 }
                 *s.cursor = 0;
                 let len = s.cursor.offset_from(s.start) + 1;
-                if reovim_ml_append_current(s.line, s.start, len as i32, i32::from(i.newfile()))
+                if reovim_ml_append_current(s.line, s.start, len as usize, i32::from(i.newfile()))
                     == 0
                 {
                     s.error = true;

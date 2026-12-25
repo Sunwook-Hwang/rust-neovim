@@ -115,7 +115,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_append_current(
         lnum: i32,
         line: *mut u8,
-        len: i32,
+        len: usize,
         newfile: i32,
     ) -> i32;
     /// Run one `mbyte.iconv` step and report whether `errno == EINVAL` (incomplete).

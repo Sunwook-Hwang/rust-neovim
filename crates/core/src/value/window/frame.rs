@@ -1580,7 +1580,7 @@ fn win_size_save(array: Option<&mut GArray>) {
     // SAFETY: `array` is a valid writable `GArray` grown to `slots` `i32` elements on the main thread.
     let out = unsafe {
         garray::reovim_ga_init(array_ptr, core::mem::size_of::<i32>() as i32, 1);
-        garray::grow(array_ptr, slots as i32);
+        garray::grow(array_ptr, slots);
         core::slice::from_raw_parts_mut(array.data.cast::<i32>(), slots)
     };
     let dims = super::host::windows_live_iter().map(|w| (w.outer_width(), w.height()));

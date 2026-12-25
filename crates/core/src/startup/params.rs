@@ -48,7 +48,7 @@ impl ArgList {
     }
     /// Reserves capacity for at least `needed` additional entries.
     #[inline]
-    pub(super) fn reserve(&mut self, needed: i32) {
+    pub(super) fn reserve(&mut self, needed: usize) {
         // SAFETY: `&mut self.entries` is a valid `GArray` with exclusive mutable access.
         unsafe {
             crate::garray::ga_grow(ptr::from_mut(&mut self.entries).cast(), needed);

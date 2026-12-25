@@ -31,7 +31,7 @@ unsafe extern "C-unwind" {
         buf: *mut c_void,
         lnum: i32,
         line: *mut u8,
-        len: i32,
+        len: usize,
     ) -> bool;
     pub safe fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
@@ -202,7 +202,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
     pub safe fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
-    pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
+    pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: usize, flags: i32) -> i32;
     pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
     pub safe fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);

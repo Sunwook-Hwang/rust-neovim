@@ -23,7 +23,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
     buf: *mut c_void,
     lnum: i32,
     line: *mut u8,
-    len: i32,
+    len: usize,
 ) -> bool {
     // SAFETY: caller guarantees valid buffer pointer and line slice contract.
     unsafe { crate::spell::retired::reovim_spell_sugtable_append(buf, lnum, line, len) }

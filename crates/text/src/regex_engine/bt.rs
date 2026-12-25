@@ -427,7 +427,7 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
             if (*(*r).endpos).line < 0 {
                 *(*r).endpos = Pos {
                     line: (*r).line_number,
-                    col: (*r).input.offset_from((*r).line) as i32,
+                    col: (*r).column(),
                 };
             } else {
                 (*r).line_number = (*(*r).endpos).line;
@@ -548,7 +548,7 @@ pub(super) fn bt_regexec_both(
                             result = 0;
                             break;
                         }
-                        col = s.offset_from((*r).line) as i32;
+                        col = text_distance((*r).line, s);
                     }
                     if (*r).maxcol > 0 && col >= (*r).maxcol {
                         result = 0;
@@ -565,7 +565,7 @@ pub(super) fn bt_regexec_both(
                     if *(*r).line.offset(col as isize) == 0 {
                         break;
                     }
-                    col += cluster((*r).line.offset(col as isize)) as i32;
+                    col = int_length(col as usize + cluster((*r).line.offset(col as isize)));
                     if !tm.is_null() {
                         time_count += 1;
                         if time_count == 20 {

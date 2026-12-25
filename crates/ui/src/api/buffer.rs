@@ -731,7 +731,7 @@ fn mutate_after_undo(
                 return None;
             }
             lines.write(i, &mut line);
-            let len = line.len() as i32;
+            let len = line.len();
             if memline::reovim_ml_append_buffer(raw_b, n as i32, line.as_mut_ptr(), len, false) == 0
             {
                 error(e, b"Failed to insert line");

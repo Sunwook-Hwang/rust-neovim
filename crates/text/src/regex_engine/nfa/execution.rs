@@ -246,8 +246,7 @@ pub(super) fn nfa_regmatch(
             let ok = if top {
                 if (*rex()).single.is_null() {
                     (*m).normal.positions.multi[0].start_line = (*rex()).line_number;
-                    (*m).normal.positions.multi[0].start_col =
-                        (*rex()).input.offset_from((*rex()).line) as i32;
+                    (*m).normal.positions.multi[0].start_col = (*rex()).column();
                     (*m).normal.original_col = (*m).normal.positions.multi[0].start_col;
                 } else {
                     (*m).normal.positions.single[0].start = (*rex()).input;
@@ -341,8 +340,7 @@ pub(super) fn nfa_regmatch(
                             if !end.is_null()
                                 && if (*rex()).single.is_null() {
                                     (*rex()).line_number != (*end).location.pos.line
-                                        || (*rex()).input.offset_from((*rex()).line) as i32
-                                            != (*end).location.pos.col
+                                        || (*rex()).column() != (*end).location.pos.col
                                 } else {
                                     (*rex()).input != (*end).location.ptr
                                 }
@@ -407,7 +405,7 @@ pub(super) fn nfa_regmatch(
                                     Location {
                                         pos: Pos {
                                             line: (*rex()).line_number,
-                                            col: (*rex()).input.offset_from((*rex()).line) as i32,
+                                            col: (*rex()).column(),
                                         },
                                     }
                                 } else {
@@ -473,8 +471,7 @@ pub(super) fn nfa_regmatch(
                             if result != 0 {
                                 copy_offsets(&mut this.threads[idx as usize].subs, &*m);
                                 let n = if (*rex()).single.is_null() {
-                                    (*m).normal.positions.multi[0].end_col
-                                        - (*rex()).input.offset_from((*rex()).line) as i32
+                                    (*m).normal.positions.multi[0].end_col - (*rex()).column()
                                 } else {
                                     (*m).normal.positions.single[0]
                                         .end
@@ -693,7 +690,7 @@ pub(super) fn nfa_regmatch(
                         }
                         NFA_VCOL..=NFA_VCOL_LT => {
                             let op = c - NFA_VCOL;
-                            let col = (*rex()).input.offset_from((*rex()).line) as i32;
+                            let col = (*rex()).column();
                             if op != 1 && col > (*state).val.wrapping_mul(21) {
                                 idx += 1;
                                 continue;
@@ -761,7 +758,7 @@ pub(super) fn nfa_regmatch(
                                     pos.col
                                 };
                                 let expected = if pos.line == line {
-                                    let current = (*rex()).input.offset_from((*rex()).line) as i32;
+                                    let current = (*rex()).column();
                                     if col == current {
                                         NFA_MARK
                                     } else if col < current {
@@ -785,8 +782,7 @@ pub(super) fn nfa_regmatch(
                                 let cursor =
                                     (*rex()).win.cast::<u8>().add(window_cursor()).cast::<Pos>();
                                 if (*rex()).line_number + (*rex()).first == (*cursor).line
-                                    && (*rex()).input.offset_from((*rex()).line) as i32
-                                        == (*cursor).col
+                                    && (*rex()).column() == (*cursor).col
                                 {
                                     here = true;
                                     add = (*state).out;
@@ -898,7 +894,7 @@ pub(super) fn nfa_regmatch(
                     idx += 1;
                 }
                 if !finished {
-                    let col = (*rex()).input.offset_from((*rex()).line) as i32;
+                    let col = (*rex()).column();
                     let end = end_position_get();
                     let before_end = !end.is_null()
                         && if (*rex()).single.is_null() {
@@ -960,7 +956,7 @@ pub(super) fn nfa_regmatch(
                                 }
                                 if (*rex()).single.is_null() {
                                     (*m).normal.positions.multi[0].start_col =
-                                        (*rex()).input.offset_from((*rex()).line) as i32 + clen;
+                                        (*rex()).column() + clen;
                                     (*m).normal.original_col =
                                         (*m).normal.positions.multi[0].start_col;
                                 } else {

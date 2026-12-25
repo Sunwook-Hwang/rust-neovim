@@ -767,7 +767,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         let output = crate::codec::allocate(core::mem::size_of::<GArray>()).cast::<GArray>();
         crate::garray::reovim_ga_init(output, core::mem::size_of::<u32>() as i32, 10);
         if !positions.is_empty() {
-            crate::garray::reovim_ga_grow(output, positions.len() as i32);
+            crate::garray::reovim_ga_grow(output, positions.len());
             let dst = core::slice::from_raw_parts_mut(
                 (*output).data.cast::<u32>().add((*output).len as usize),
                 positions.len(),

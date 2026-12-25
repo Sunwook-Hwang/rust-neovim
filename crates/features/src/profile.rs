@@ -459,7 +459,7 @@ impl Script {
         }
         let old_len = self.lines.len.max(0) as usize;
         // SAFETY: `self.lines` was initialized with `ScriptLine` itemsize.
-        unsafe { garray::reovim_ga_grow(&mut self.lines, count - self.lines.len) };
+        unsafe { garray::reovim_ga_grow(&mut self.lines, (count - self.lines.len) as usize) };
         let target = count.min(self.lines.maxlen);
         if target > self.lines.len && !self.lines.data.is_null() {
             self.lines.len = target;

@@ -8,7 +8,7 @@ use crate::upcalls::{
 };
 use reovim_base::{
     Position,
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xrealloc},
+    allocation::{int_length, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     garray::string_len,
     text_unicode::utflen_slice,
@@ -491,12 +491,12 @@ impl<'a> LockedDataBlock<'a> {
         new_bytes: &[u8],
         write_nul_byte: bool,
     ) -> Option<(usize, i32)> {
-        let len_with_nul = new_bytes.len() as i32 + i32::from(write_nul_byte);
+        let len_with_nul = new_bytes.len() + usize::from(write_nul_byte);
         let (start, old_len) = self.line_span(index);
-        let extra = len_with_nul - old_len as i32;
-        if (self.free() as i32) < extra {
+        if len_with_nul > old_len + self.free() as usize {
             return None;
         }
+        let extra = len_with_nul as i32 - old_len as i32;
         if extra != 0 && index + 1 < count {
             let src_rel = self.start() as usize - DATA_HEADER_BYTES;
             let end_rel = start - DATA_HEADER_BYTES;
@@ -786,7 +786,7 @@ impl Lines {
             if self.cache_is(CacheFlags::OWNED) {
                 self.free_cached_text();
             }
-            self.take_replaced_line(n, text, new_len as i32 + 1, true);
+            self.take_replaced_line(n, text, int_length(new_len + 1), true);
             return;
         }
         if new_len > len {
@@ -801,7 +801,7 @@ impl Lines {
         // `self` is borrowed for as long as the slice is.
         let line = unsafe { core::slice::from_raw_parts_mut(self.text, len.max(new_len) + 1) };
         splice_in_place(line, len, range, with);
-        self.take_replaced_line(n, self.text, new_len as i32 + 1, true);
+        self.take_replaced_line(n, self.text, int_length(new_len + 1), true);
     }
 
     /// Whether the cache owns the text at `address`: an edited line, freed when it leaves the cache.
@@ -1531,7 +1531,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
             };
             let l = lines_mut(buf);
             l.text = ptr;
-            l.text_length = len_with_nul as i32;
+            l.text_length = int_length(len_with_nul);
             l.number = n;
             l.byte_offset = 0;
             l.clear_cache(CacheFlags::OWNED);
@@ -2130,7 +2130,7 @@ fn ml_replace_in_place_commit(
     };
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
     buf.write(buf::FLUSH_COUNT, flush_count);
-    let new_len = (new_bytes.len() as i32).wrapping_add(1);
+    let new_len = int_length(new_bytes.len() + 1);
     let l = lines_mut(buf);
     l.take_replaced_line(n, dst, new_len, false);
     l.byte_offset = 0;
@@ -2179,7 +2179,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
             }
             text = reovim_xmemdupz(text.cast(), length).cast();
         }
-        ml_replace_finish_owned(&mut buf, n, text, (length as i32).wrapping_add(1), noalloc)
+        ml_replace_finish_owned(&mut buf, n, text, int_length(length + 1), noalloc)
     }
 }
 
@@ -2567,7 +2567,13 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noal
     {
         return 1;
     }
-    ml_replace_finish_owned(buf, n, new_line(&[bytes]), bytes.len() as i32 + 1, noalloc)
+    ml_replace_finish_owned(
+        buf,
+        n,
+        new_line(&[bytes]),
+        int_length(bytes.len() + 1),
+        noalloc,
+    )
 }
 
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -2577,7 +2583,7 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     let Some(mut buf) = current_live_mut() else {
         return false;
     };
-    let expected_len = (new_bytes.len() as i32).wrapping_add(1);
+    let expected_len = int_length(new_bytes.len() + 1);
     {
         let updates_active = buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0;
         let l = lines_mut(&mut buf);
@@ -2645,7 +2651,7 @@ fn append_large_file_lines(
 }
 
 fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) -> i32 {
-    let len = text.len() as i32;
+    let len = int_length(text.len());
     {
         let l = lines_mut(buf);
         if n > l.count() || l.file.is_none() {
@@ -3693,7 +3699,7 @@ pub(crate) fn append_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &CStr) -> b
 pub unsafe extern "C-unwind" fn reovim_ml_append_current(
     n: i32,
     text: *mut u8,
-    mut len: i32,
+    mut len: usize,
     flags: i32,
 ) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
@@ -3705,9 +3711,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_current(
             return 0;
         }
         if len == 0 {
-            len = (string_len(text) as i32).wrapping_add(1);
+            len = string_len(text) + 1;
         }
-        (buf, core::slice::from_raw_parts(text, len.max(1) as usize))
+        (buf, core::slice::from_raw_parts(text, len))
     };
     ml_append_flush_live(&mut buf, n, slice, flags)
 }
@@ -3733,7 +3739,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
     b: *mut c_void,
     n: i32,
     text: *mut u8,
-    mut len: i32,
+    mut len: usize,
     newfile: bool,
 ) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
@@ -3745,9 +3751,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
             return 0;
         }
         if len == 0 {
-            len = (string_len(text) as i32).wrapping_add(1);
+            len = string_len(text) + 1;
         }
-        (buf, core::slice::from_raw_parts(text, len.max(1) as usize))
+        (buf, core::slice::from_raw_parts(text, len))
     };
     ml_append_flush_live(&mut buf, n, slice, i32::from(newfile))
 }

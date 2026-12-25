@@ -525,8 +525,8 @@ impl Value {
             let new_blob = Blob::alloc_new();
             // SAFETY: the source is read from the blob of `self`, which is not null for this range; copy completes before `self.clear()`.
             unsafe {
-                garray::grow(ptr::addr_of_mut!(new_blob.array), count as i32);
-                new_blob.array.len = count as i32;
+                garray::grow(ptr::addr_of_mut!(new_blob.array), count);
+                new_blob.array.len = count as i32; // a part of the blob
                 let src = core::slice::from_raw_parts((*self.blob_ptr()).array.data, len as usize);
                 let dst = core::slice::from_raw_parts_mut(new_blob.array.data, count);
                 dst.copy_from_slice(&src[start..start + count]);
@@ -2557,17 +2557,17 @@ kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, a
                 (*b).array.len -= 1;
             }
             Some(end) => {
-                let count = (end - idx + 1) as i32;
+                let count = end - idx + 1;
                 let copy = Blob::alloc_new();
                 garray::grow(ptr::addr_of_mut!(copy.array), count);
-                copy.array.len = count;
-                core::slice::from_raw_parts_mut(copy.array.data, count as usize)
+                copy.array.len = count as i32; // a part of the blob
+                core::slice::from_raw_parts_mut(copy.array.data, count)
                     .copy_from_slice(&bytes[idx..=end]);
                 (*tv).set_blob(Some(copy));
                 if end + 1 < bytes.len() {
                     bytes.copy_within((end + 1).., idx);
                 }
-                (*b).array.len -= count;
+                (*b).array.len -= count as i32;
             }
         }
     }

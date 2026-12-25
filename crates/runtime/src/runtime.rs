@@ -57,7 +57,7 @@ const CMDMOD: *const [u64; 16] = crate::startup::globals_retired::cmdmod
     .cast_const()
     .cast();
 
-fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
+fn push(kind: i32, name: *mut u8, line: i32, reserve: usize) -> *mut StackEntry {
     // SAFETY: Main-thread mutation of global `exestack`.
     unsafe {
         ga_grow(exestack.get(), reserve);

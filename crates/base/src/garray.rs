@@ -7,7 +7,7 @@ pub use crate::array_host::GArray;
 #[cfg(not(test))]
 mod ops {
     pub use crate::array_host::free as ga_free;
-    pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc, sort as ga_sort};
+    pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc};
 
     #[inline(always)]
     pub(super) fn ga_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
@@ -24,7 +24,7 @@ mod ops {
 #[cfg(test)]
 mod ops {
     pub use crate::array_host::free as ga_free;
-    pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc, sort as ga_sort};
+    pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc};
 
     pub(super) fn compare_bytes(sa: &[u8], sb: &[u8], ignore_case: bool) -> i32 {
         if !ignore_case {
@@ -74,7 +74,6 @@ pub use reovim_ga_concat_len as ga_concat_len;
 pub use reovim_ga_concat_strings as ga_concat_strings;
 pub use reovim_ga_grow as ga_grow;
 pub use reovim_ga_init as ga_init;
-pub use reovim_ga_remove_duplicate_strings as ga_remove_duplicate_strings;
 pub use reovim_ga_set_growsize as ga_set_growsize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,22 +84,36 @@ struct GrowPlan {
     new_bytes: usize,
 }
 
+/// More items than the `int` of a `GArray` counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TooManyItems;
+
 /// Computes the next allocation parameters for a `GArray`, returning `None` when
-/// existing spare capacity already satisfies `needed`.
+/// existing spare capacity already satisfies `needed`. The array counts its items in an `int`: an
+/// array that cannot hold `needed` more of them is out of memory (`Err`), as nvim's is.
 #[inline]
-fn plan_grow(len: i32, maxlen: i32, itemsize: i32, growsize: i32, needed: i32) -> Option<GrowPlan> {
-    if maxlen - len >= needed {
-        return None;
+fn plan_grow(
+    len: i32,
+    maxlen: i32,
+    itemsize: i32,
+    growsize: i32,
+    needed: usize,
+) -> Result<Option<GrowPlan>, TooManyItems> {
+    if needed <= maxlen.saturating_sub(len).max(0) as usize {
+        return Ok(None);
     }
-    let delta = needed.max(growsize).max(len / 2);
-    let new_maxlen = len + delta;
+    let smallest = i32::try_from(needed)
+        .ok()
+        .and_then(|needed| len.checked_add(needed))
+        .ok_or(TooManyItems)?;
+    let new_maxlen = smallest.max(len.saturating_add(growsize.max(len / 2)));
     let item_bytes = itemsize as usize;
-    Some(GrowPlan {
+    Ok(Some(GrowPlan {
         warn_invalid_growsize: growsize < 1,
         new_maxlen,
         old_bytes: item_bytes * maxlen as usize,
         new_bytes: item_bytes * new_maxlen as usize,
-    })
+    }))
 }
 
 /// Clamps `growsize` to at least `1`, returning `(clamped, should_warn)`.
@@ -111,29 +124,6 @@ const fn clamp_growsize(growsize: i32) -> (i32, bool) {
     } else {
         (growsize, false)
     }
-}
-
-/// Compacts a sorted slice in-place, retaining the first item of each equal run
-/// and passing dropped duplicates to `on_duplicate`. Returns the new length.
-fn dedup_sorted_with<T: Copy>(
-    items: &mut [T],
-    mut is_equal: impl FnMut(T, T) -> bool,
-    mut on_duplicate: impl FnMut(T),
-) -> usize {
-    if items.len() <= 1 {
-        return items.len();
-    }
-    let mut write = 1usize;
-    for read in 1..items.len() {
-        let item = items[read];
-        if is_equal(items[write - 1], item) {
-            on_duplicate(item);
-        } else {
-            items[write] = item;
-            write += 1;
-        }
-    }
-    write
 }
 
 /// Computes the total byte length (excluding trailing NUL) of joining `count` parts with `sep_len`.
@@ -174,28 +164,35 @@ const fn append_slot_offset(len: i32, item_size: usize) -> usize {
 }
 
 /// # Safety
-/// valid array metadata, positive item size and representable C allocation sizes.
+/// valid array metadata and positive item size. A size the array cannot count ends the editor with E41.
 #[inline]
-pub unsafe fn reovim_ga_grow(gap: *mut GArray, n: i32) {
-    // SAFETY: gap is live, exclusively mutable and its buffer follows C's growth contract.
-    unsafe {
-        let Some(plan) = plan_grow(
-            (*gap).len,
-            (*gap).maxlen,
-            (*gap).itemsize,
-            (*gap).growsize,
-            n,
-        ) else {
-            return;
-        };
-        if plan.warn_invalid_growsize {
-            ops::ga_warn(1, (*gap).growsize as usize, 0);
-        }
-        let p = ops::ga_realloc((*gap).data.cast(), plan.new_bytes).cast::<u8>();
-        ptr::write_bytes(p.add(plan.old_bytes), 0, plan.new_bytes - plan.old_bytes);
-        (*gap).maxlen = plan.new_maxlen;
-        (*gap).data = p;
+pub unsafe fn reovim_ga_grow(gap: *mut GArray, n: usize) {
+    // SAFETY: gap is live and exclusively mutable.
+    let array = unsafe { &mut *gap };
+    if (array.len as usize).saturating_add(n) > array.maxlen as usize {
+        allocate_room(array, n);
     }
+}
+
+/// Moves the items of `array` to an allocation with room for `n` more of them.
+#[cold]
+#[inline(never)]
+fn allocate_room(array: &mut GArray, n: usize) {
+    let plan = match plan_grow(array.len, array.maxlen, array.itemsize, array.growsize, n) {
+        Ok(None) => return,
+        Ok(Some(plan)) => plan,
+        Err(TooManyItems) => crate::allocation::exit_out_of_memory(),
+    };
+    if plan.warn_invalid_growsize {
+        ops::ga_warn(1, array.growsize as usize, 0);
+    }
+    // SAFETY: the buffer of `array` is its own allocation, and `plan` has the sizes before and after.
+    unsafe {
+        let p = ops::ga_realloc(array.data.cast(), plan.new_bytes).cast::<u8>();
+        ptr::write_bytes(p.add(plan.old_bytes), 0, plan.new_bytes - plan.old_bytes);
+        array.data = p;
+    }
+    array.maxlen = plan.new_maxlen;
 }
 pub use reovim_ga_grow as grow;
 
@@ -254,30 +251,6 @@ pub unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
     }
 }
 /// # Safety
-/// gap contains independently owned terminated file names; host comparison is transitive.
-pub unsafe fn reovim_ga_remove_duplicate_strings(gap: *mut GArray) {
-    // SAFETY: sorting and compaction only touch active pointer slots.
-    unsafe {
-        let len = (*gap).len;
-        ops::ga_sort((*gap).data.cast::<*mut u8>(), len);
-        if len <= 1 {
-            return;
-        }
-        let names = core::slice::from_raw_parts_mut((*gap).data.cast::<*mut u8>(), len as usize);
-        let new_len = dedup_sorted_with(
-            names,
-            |prev, curr| {
-                ops::ga_compare(
-                    core::ffi::CStr::from_ptr(prev.cast()),
-                    core::ffi::CStr::from_ptr(curr.cast()),
-                ) == 0
-            },
-            |dup| ops::ga_free(dup.cast()),
-        );
-        (*gap).len = new_len as i32;
-    }
-}
-/// # Safety
 /// gap contains live terminated strings; sep is terminated, host allocation never returns NULL.
 pub unsafe fn reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8 {
     // SAFETY: length calculation reserves all copies and one terminator.
@@ -315,7 +288,7 @@ pub unsafe fn reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *m
     }
 }
 /// # Safety
-/// s is readable for len bytes and disjoint; all lengths fit C's int metadata.
+/// s is readable for len bytes and disjoint.
 #[inline]
 pub unsafe fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
     // SAFETY: s is readable for len bytes, disjoint from the array's allocation.
@@ -323,9 +296,9 @@ pub unsafe fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
         if len == 0 {
             return;
         }
-        grow(gap, len as i32);
+        grow(gap, len);
         ptr::copy_nonoverlapping(s, (*gap).data.add((*gap).len as usize), len);
-        (*gap).len += len as i32;
+        (*gap).len += len as i32; // `grow` made room for them
     }
 }
 pub use reovim_ga_concat_len as concat;
@@ -391,7 +364,7 @@ mod tests {
                 match next_random() % 4 {
                     0 => {
                         let byte = next_random() as u8;
-                        if let Some(plan) = plan_grow(len, maxlen, 1, growsize, 1) {
+                        if let Some(plan) = plan_grow(len, maxlen, 1, growsize, 1).unwrap() {
                             assert!(!plan.warn_invalid_growsize);
                             assert_eq!(plan.old_bytes, maxlen as usize);
                             buf.resize(plan.new_bytes, 0);
@@ -403,7 +376,7 @@ mod tests {
                     1 => {
                         let n = (next_random() % 33) as usize;
                         if n > 0 {
-                            if let Some(plan) = plan_grow(len, maxlen, 1, growsize, n as i32) {
+                            if let Some(plan) = plan_grow(len, maxlen, 1, growsize, n).unwrap() {
                                 buf.resize(plan.new_bytes, 0);
                                 maxlen = plan.new_maxlen;
                             }
@@ -414,12 +387,12 @@ mod tests {
                         }
                     }
                     2 => {
-                        let n = (next_random() % 40) as i32;
-                        if let Some(plan) = plan_grow(len, maxlen, 1, growsize, n) {
+                        let n = (next_random() % 40) as usize;
+                        if let Some(plan) = plan_grow(len, maxlen, 1, growsize, n).unwrap() {
                             buf.resize(plan.new_bytes, 0);
                             maxlen = plan.new_maxlen;
                         }
-                        assert!(maxlen - len >= n);
+                        assert!((maxlen - len) as usize >= n);
                     }
                     _ => {
                         let g = (next_random() % 13) as i32 - 3;
@@ -441,17 +414,16 @@ mod tests {
     }
 
     #[test]
-    fn safe_dedup_and_join_randomized_invariants() {
+    fn safe_join_randomized_invariants() {
         let mut rng: u32 = 0x2718_2818;
         let mut next_random = || {
             rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             rng
         };
 
-        for trial in 0..300 {
+        for _ in 0..300 {
             let n = (next_random() % 64) as usize;
-            let ic = trial % 2 == 1;
-            let mut texts: Vec<Vec<u8>> = (0..n)
+            let texts: Vec<Vec<u8>> = (0..n)
                 .map(|_| {
                     let prefix = if next_random() % 2 == 1 { b'A' } else { b'a' };
                     format!("{}_file_{}", prefix as char, next_random() % 13).into_bytes()
@@ -465,63 +437,47 @@ mod tests {
             let expected_joined: Vec<u8> = texts.join(&sep[..]);
             assert_eq!(&out[..total], expected_joined.as_slice());
             assert_eq!(out[total], 0);
-
-            texts.sort();
-            let mut expected_dedup = texts.clone();
-            expected_dedup.dedup_by(|b, a| {
-                if ic {
-                    a.eq_ignore_ascii_case(b)
-                } else {
-                    a == b
-                }
-            });
-
-            let mut indices: Vec<usize> = (0..texts.len()).collect();
-            let mut dropped = 0usize;
-            let new_len = dedup_sorted_with(
-                &mut indices,
-                |prev, curr| ops::compare_bytes(&texts[prev], &texts[curr], ic) == 0,
-                |_| dropped += 1,
-            );
-            assert_eq!(new_len, expected_dedup.len());
-            assert_eq!(dropped, n - expected_dedup.len());
-            for (i, exp) in expected_dedup.iter().enumerate() {
-                assert_eq!(&texts[indices[i]], exp);
-            }
         }
     }
 
     #[test]
-    fn safe_helpers_plan_grow_clamp_dedup_join_and_compare() {
-        assert_eq!(plan_grow(4, 8, 1, 4, 4), None);
+    fn safe_helpers_plan_grow_clamp_and_join() {
+        assert_eq!(plan_grow(4, 8, 1, 4, 4), Ok(None));
         assert_eq!(
             plan_grow(4, 8, 2, 4, 5),
-            Some(GrowPlan {
+            Ok(Some(GrowPlan {
                 warn_invalid_growsize: false,
                 new_maxlen: 9,
                 old_bytes: 16,
                 new_bytes: 18,
-            })
+            }))
         );
         assert_eq!(
             plan_grow(20, 20, 4, 0, 1),
-            Some(GrowPlan {
+            Ok(Some(GrowPlan {
                 warn_invalid_growsize: true,
                 new_maxlen: 30,
                 old_bytes: 80,
                 new_bytes: 120,
-            })
+            }))
         );
+        let big = i32::MAX;
+        for (len, maxlen, needed) in [
+            (0, 0, 1 << 31),
+            (0, 0, (1 << 32) + 1),
+            (1, 80, big as usize),
+            (big, big, 1),
+        ] {
+            assert_eq!(plan_grow(len, maxlen, 1, 80, needed), Err(TooManyItems));
+        }
+        for (len, needed) in [(big - 1, 1), (1 << 30, (1 << 30) - 1), (big / 4 * 3, 1)] {
+            let plan = plan_grow(len, len, 1, 80, needed).unwrap().unwrap();
+            assert!(plan.new_bytes >= len as usize + needed);
+        }
         assert_eq!(clamp_growsize(0), (1, true));
         assert_eq!(clamp_growsize(-5), (1, true));
         assert_eq!(clamp_growsize(8), (8, false));
         assert_eq!(append_slot_offset(5, 8), 40);
-
-        let mut items = [1, 1, 2, 3, 3, 3, 4];
-        let mut dropped = Vec::new();
-        let new_len = dedup_sorted_with(&mut items, |a, b| a == b, |d| dropped.push(d));
-        assert_eq!(&items[..new_len], &[1, 2, 3, 4]);
-        assert_eq!(dropped, vec![1, 3, 3]);
 
         let parts: [&[u8]; 3] = [b"alpha", b"beta", b"gamma"];
         let total = joined_byte_len(parts.len(), parts.iter().map(|p| p.len()), 2);

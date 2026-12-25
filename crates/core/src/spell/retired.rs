@@ -200,7 +200,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
     buf: *mut c_void,
     lnum: i32,
     line: *mut u8,
-    len: i32,
+    len: usize,
 ) -> bool {
     // SAFETY: Caller passes a valid `buf_T` and readable `line` pointer.
     unsafe { crate::storage::memline::ml_append_buf(buf, lnum, line, len, true) == FAIL }

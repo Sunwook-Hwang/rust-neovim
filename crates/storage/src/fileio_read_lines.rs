@@ -153,7 +153,7 @@ impl LineBlock {
             return ScanResult::Continue;
         }
         buf[self.cursor] = 0;
-        let mut len = (self.cursor - self.start) as i32 + 1;
+        let mut len = self.cursor - self.start + 1;
         // SAFETY: `buf[self.start..=self.cursor]` is NUL-terminated at `self.cursor`, and `input.hash`/editor state are valid.
         unsafe {
             if self.format == DOS {
@@ -176,7 +176,7 @@ impl LineBlock {
                 return ScanResult::Stop;
             }
             if !input.hash.is_null() {
-                reovim_sha256_update(input.hash, line_ptr, len as usize);
+                reovim_sha256_update(input.hash, line_ptr, len);
             }
         }
         self.line += 1;

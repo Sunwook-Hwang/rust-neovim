@@ -82,8 +82,7 @@ fn get_error_bytes(lua: &LuaStack) -> Option<&[u8]> {
                 } else {
                     String::from("error object is not a string")
                 };
-                eprintln!("PANIC: unprotected error in call to Lua API ({msg})");
-                std::process::exit(1);
+                crate::lua::stack::unprotected_error(&msg);
             }
             lua.replace(-2);
         } else {
@@ -321,7 +320,7 @@ fn exec_values(
         report(lua, c"E5107: Lua: %.*s");
         return None;
     }
-    let count = push_args(lua);
+    let count = lua.set_up_call(push_args);
     if pcall_lua(lua, count, i32::from(want_result)) != 0 {
         report(lua, c"E5108: Lua: %.*s");
         return None;
@@ -720,7 +719,7 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
     } else {
         core::slice::from_raw_parts_mut(args, count as usize)
     };
-    push_values(lua, args_slice, false);
+    lua.set_up_call(|lua| push_values(lua, args_slice, false));
     if pcall_lua(lua, count, 1) != 0 {
         report(lua, c"Lua callback: %.*s");
         return crate::lua::converter::executor::retired::FCERR_OTHER;
@@ -751,9 +750,11 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
         reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_VALIDATION, err.len(), err.as_ptr());
         return nil_object();
     }
-    for index in 0..args.size {
-        push_object(lua, args.items.add(index), 0);
-    }
+    lua.set_up_call(|lua| {
+        for index in 0..args.size {
+            push_object(lua, args.items.add(index), 0);
+        }
+    });
     if pcall_lua(lua, args.size as i32, 1) != 0 {
         let err = lua.bytes_at(-1);
         reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_EXCEPTION, err.len(), err.as_ptr());
@@ -773,9 +774,11 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
         lua.push_cstr(name_cstr);
         nargs += 1;
     }
-    for index in 0..args.size {
-        push_object(lua, args.items.add(index), 0);
-    }
+    lua.set_up_call(|lua| {
+        for index in 0..args.size {
+            push_object(lua, args.items.add(index), 0);
+        }
+    });
     let _diag_hook_guard = if args.size == 1
         && name.is_null()
         && (*args.items).kind == 6
@@ -1452,12 +1455,14 @@ pub fn reovim_lua_user_expand(xp: &Expand, result: &mut Value) {
     lua.raw_geti(REGISTRY, xp.lua_ref.get());
     let (pattern, line) = (xp.pattern(), xp.text());
     let line = line.as_deref().map(std::ffi::CString::as_c_str);
-    for text in [pattern.as_deref(), line] {
-        match text {
-            Some(text) => lua.push_cstr(text),
-            None => lua.push_nil(),
+    lua.set_up_call(|lua| {
+        for text in [pattern.as_deref(), line] {
+            match text {
+                Some(text) => lua.push_cstr(text),
+                None => lua.push_nil(),
+            }
         }
-    }
+    });
     lua.push_integer(xp.column.get() as isize);
     if pcall_lua(lua, 3, 1) != 0 {
         report(lua, c"E5108: Lua function: %.*s");
@@ -1505,7 +1510,8 @@ fn expanded_pattern(lua: LuaStack, xp: &Expand) -> Option<FoundNames> {
     lua.check_type(-1, LUA_FUNCTION);
     let pattern = xp.pattern()?;
     let length = xp.column.get() as usize - xp.start().unwrap_or(0);
-    lua.push_bytes(&pattern.to_bytes()[..length.min(pattern.count_bytes())]);
+    let text = &pattern.to_bytes()[..length.min(pattern.count_bytes())];
+    lua.set_up_call(|lua| lua.push_bytes(text));
     if pcall_lua(lua, 1, 2) != 0 {
         report(lua, c"vim._expand_pat: %.*s");
         return None;
@@ -2450,7 +2456,8 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->()
         lua.push_value(-1);
         let old = retired::ml_get_buf(buffer, line);
         let old_length = retired::ml_get_buf_len(buffer, line);
-        lua.push_cstr(core::ffi::CStr::from_ptr(old.cast()));
+        let text = core::ffi::CStr::from_ptr(old.cast());
+        lua.set_up_call(|lua| lua.push_cstr(text));
         lua.push_number(f64::from(line));
         if pcall_lua(lua, 2, 1) != 0 {
             reovim_lua_error(state, retired::reovim_lua_translate(c"E5111: Lua: %.*s".as_ptr().cast()));
@@ -2556,7 +2563,8 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
     lua.push_integer((*command).line2 as isize);
     lua.set_field(-2, c"line2");
     lua.create_table(0, 0);
-    lua.push_cstr(core::ffi::CStr::from_ptr((*command).arg.cast()));
+    let text = core::ffi::CStr::from_ptr((*command).arg.cast());
+    lua.set_up_call(|lua| lua.push_cstr(text));
     lua.push_value(-1);
     lua.set_field(-4, c"args");
     let flags = *user.byte_add(crate::lua::converter::executor::retired::UCMD_OFFSETS[1]).cast::<u32>();
@@ -2577,7 +2585,7 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
         while !done {
             done = retired::uc_split_args_iter((*command).arg, length, &mut end, buffer.as_mut_ptr(), &mut size);
             if size > 0 {
-                lua.push_bytes(&buffer[..size]);
+                lua.set_up_call(|lua| lua.push_bytes(&buffer[..size]));
                 lua.raw_seti(-2, index);
                 index += 1;
             }
@@ -2592,7 +2600,7 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
             } else {
                 core::slice::from_raw_parts(arg_ptr, arg_len)
             };
-            lua.push_bytes(slice);
+            lua.set_up_call(|lua| lua.push_bytes(slice));
             lua.raw_seti(-2, index as i32 + 1);
         }
     }

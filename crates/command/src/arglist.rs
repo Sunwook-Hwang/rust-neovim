@@ -439,7 +439,7 @@ fn reovim_arglist_add_list(files: &FoundNames, after: i32, will_edit: bool, h: &
     let flags = arg_add_flags(will_edit);
     // SAFETY: main-thread window/arglist state is live, and the list owns the copy of each name.
     let clamped_after = unsafe {
-        grow(&raw mut (*list).entries, count);
+        grow(&raw mut (*list).entries, files.len());
         let current = &mut *current_list(h);
         let len = current.len();
         let after = after.clamp(0, len);
@@ -659,7 +659,7 @@ pub mod retired {
         alist_clear(al);
         // SAFETY: `al` and `fnum_list` obey the `alist_set` main-thread contract.
         unsafe {
-            grow(&raw mut (*al).entries, files.len() as i32);
+            grow(&raw mut (*al).entries, files.len());
             let fnum_slice = if !fnum_list.is_null() && fnum_len > 0 {
                 core::slice::from_raw_parts(fnum_list, fnum_len as usize)
             } else {

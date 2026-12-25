@@ -67,7 +67,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_increment_skip(p: *mut Position) -> i32;
     pub fn reovim_upcall_l2s_ml_decrement_skip(p: *mut Position) -> i32;
-    pub fn reovim_upcall_l2s_ml_append_current(n: i32, text: *mut u8, len: i32, flags: i32) -> i32;
+    pub fn reovim_upcall_l2s_ml_append_current(
+        n: i32,
+        text: *mut u8,
+        len: usize,
+        flags: i32,
+    ) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_current(n: i32, text: *mut u8, copy: bool) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_buf(
         b: *mut c_void,

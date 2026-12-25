@@ -49,7 +49,9 @@ impl CompiledRegex {
         let mut tail = 0;
         let mut empty_at = None;
         let mut found = false;
-        while !self.m.prog.is_null() && vim_regexec_string(&mut self.m, base, tail as i32, true) {
+        while !self.m.prog.is_null()
+            && vim_regexec_string(&mut self.m, base, super::int_length(tail), true)
+        {
             let start = self.m.start[0].addr() - base.addr();
             let end = self.m.end[0].addr() - base.addr();
             if start == end {

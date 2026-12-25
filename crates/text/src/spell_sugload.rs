@@ -87,12 +87,7 @@ fn read(
         line.extend_from_slice(list);
         // SAFETY: `sugbuf` is a live suggestion buffer opened above and `line` is NUL-terminated.
         if unsafe {
-            reovim_spell_sugtable_append(
-                sugbuf.as_ptr(),
-                wordnr,
-                line.as_mut_ptr(),
-                line.len() as i32,
-            )
+            reovim_spell_sugtable_append(sugbuf.as_ptr(), wordnr, line.as_mut_ptr(), line.len())
         } {
             return Err(M_READ_ERROR);
         }

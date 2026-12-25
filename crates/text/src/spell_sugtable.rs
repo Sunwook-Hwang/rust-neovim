@@ -199,7 +199,7 @@ fn fill(
             line.push(0);
             // SAFETY: `spellbuf` is an open spell suggestion buffer owned by `make_table` on the main thread.
             let append_failed = unsafe {
-                reovim_spell_sugtable_append(spellbuf, wordnr, line.as_mut_ptr(), line.len() as i32)
+                reovim_spell_sugtable_append(spellbuf, wordnr, line.as_mut_ptr(), line.len())
             };
             if append_failed {
                 return -1;

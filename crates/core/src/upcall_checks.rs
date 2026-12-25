@@ -439,9 +439,9 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_spell_wordtree_compressing;
     let _: unsafe extern "C-unwind" fn() =
         crate::upcall_exports_l3::reovim_upcall_l3_spell_wordtree_compressing;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, i32) -> bool =
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, usize) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_spell_sugtable_append;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, i32) -> bool =
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, usize) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_spell_sugtable_append;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_mb_isupper;
@@ -668,7 +668,7 @@ const _: () = {
         *mut reovim_text::regex_types::Match,
     ) -> *mut u8 = reovim_expr::upcall_exports::reovim_upcall_l3_regex_sub_eval_expr;
     // PR A3r (`spell_output`)
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32 =
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, usize, i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l2s_ml_append_current;
     let _: unsafe extern "C-unwind" fn(i32, i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l2s_ml_delete_current;

@@ -479,8 +479,8 @@ pub(crate) fn suggest_list_of(
         find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
 
         // Make room in "gap".
-        let count = sug.ga.len() as i32;
-        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, count + 1);
+        let count = sug.ga.len();
+        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, count as i32 + 1);
         garray::ga_grow(gap, count);
         for stp in &sug.ga {
             // The suggested word may replace only part of "word", add the not replaced part.

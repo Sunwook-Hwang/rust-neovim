@@ -256,7 +256,7 @@ pub(super) fn reovim_qf_render_line(
                 b.as_ptr(),
                 n,
                 buf.as_mut_ptr(),
-                buf.len() as i32,
+                buf.len(),
                 false,
             ) != 0,
         )

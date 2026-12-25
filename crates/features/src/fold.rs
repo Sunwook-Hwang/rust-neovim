@@ -210,7 +210,7 @@ impl<'a> FoldListMut<'a> {
             return;
         }
         // SAFETY: `self.0` is a valid `GArray` header initialized for `Fold` items.
-        unsafe { garray::grow(self.0, extra as i32) };
+        unsafe { garray::grow(self.0, extra) };
     }
 
     #[inline]

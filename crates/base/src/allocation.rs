@@ -561,12 +561,22 @@ pub fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
     }
     result
 }
+/// Ends the editor as a failed allocation does: E41, the files preserved, exit code 1.
+#[cold]
+pub fn exit_out_of_memory() -> ! {
+    ops::exit(ops::out_of_memory())
+}
+/// `n` as the `int` nvim keeps a length in. A greater one is out of memory.
+#[inline]
+pub fn int_length(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or_else(|_| exit_out_of_memory())
+}
 /// Allocates `size` bytes (normalized to at least 1), exiting cleanly on OOM.
 #[inline]
 fn alloc_or_exit(size: usize) -> *mut c_void {
     let result = reovim_try_malloc(size);
     if result.is_null() {
-        ops::exit(ops::out_of_memory());
+        exit_out_of_memory();
     }
     result
 }
@@ -591,7 +601,7 @@ pub fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
         result = ops::calloc(count, size);
     }
     if result.is_null() {
-        ops::exit(ops::out_of_memory());
+        exit_out_of_memory();
     }
     result
 }
@@ -609,7 +619,7 @@ pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_vo
         result
     };
     if result.is_null() {
-        ops::exit(ops::out_of_memory());
+        exit_out_of_memory();
     }
     result
 }
@@ -1253,7 +1263,7 @@ std::thread_local! {
 
 fn exit_if_editor_thread() {
     if ON_FAILURE.get() == OnFailure::PreserveExit {
-        ops::exit(ops::out_of_memory());
+        exit_out_of_memory();
     }
 }
 

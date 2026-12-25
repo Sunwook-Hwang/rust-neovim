@@ -4159,8 +4159,9 @@ pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         if blob {
             let b = ret.alloc_blob();
             b.array.data = data;
-            b.array.len = len as i32;
-            b.array.maxlen = packer.end.offset_from(packer.start) as i32;
+            b.array.len = crate::allocation::int_length(len);
+            b.array.maxlen =
+                crate::allocation::int_length(packer.end.offset_from(packer.start) as usize);
         } else if let Some(mut list) = ValueMut::from_value(ret).alloc_list(-3) {
             crate::value::expression::evaluator::retired::hosts::encode_list_write(
                 list.as_ptr().cast(),

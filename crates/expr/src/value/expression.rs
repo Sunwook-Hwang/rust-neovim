@@ -603,16 +603,13 @@ pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
     let dest = Blob::alloc_new();
     let s1 = blob_bytes(a);
     let s2 = blob_bytes(b);
-    if let Some(total) = s1.len().checked_add(s2.len())
-        && let Ok(n) = i32::try_from(total)
-    {
-        // SAFETY: `dest.array` is the byte `garray_T` of the blob allocated above.
-        unsafe { garray::grow(ptr::addr_of_mut!(dest.array), n) };
-        dest.array.len = n;
-        let dst = blob_bytes_mut(dest);
-        dst[..s1.len()].copy_from_slice(s1);
-        dst[s1.len()..].copy_from_slice(s2);
-    }
+    let n = s1.len() + s2.len();
+    // SAFETY: `dest.array` is the byte `garray_T` of the blob allocated above.
+    unsafe { garray::grow(ptr::addr_of_mut!(dest.array), n) };
+    dest.array.len = crate::allocation::int_length(n);
+    let dst = blob_bytes_mut(dest);
+    dst[..s1.len()].copy_from_slice(s1);
+    dst[s1.len()..].copy_from_slice(s2);
     clear_val(a);
     a.set_blob(Some(dest));
 }
@@ -1477,7 +1474,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             };
             // SAFETY: `args[0].kind == BLOB`; `dest` is freshly allocated and populated within `len`.
             unsafe {
-                garray::grow(ptr::addr_of_mut!(dest.array), len);
+                garray::grow(ptr::addr_of_mut!(dest.array), len as usize);
                 dest.array.len = len;
                 if src.iter().all(|&b| b == 0) {
                     return;
@@ -2091,6 +2088,17 @@ fn collect_join_parts(list_val: &Value, sep_len: usize) -> Option<(JoinParts, us
     for item_val in list_values(list_val) {
         if reovim_base::editor_globals::got_int() {
             break;
+        }
+        // A String is joined as it is; other values are as `:echo` shows them.
+        if let Some(text) =
+            reovim_features::safe_facade::TypvalRef::from_ref(item_val).as_str_bytes()
+        {
+            let start = parts.buf.len();
+            parts.buf.extend_from_slice(text);
+            parts.spans.push((start, parts.buf.len()));
+            sum = sum.wrapping_add(text.len());
+            safe_tv::fast_breakcheck();
+            continue;
         }
         let mut len = 0;
         // SAFETY: `item_val` is a live `Value`; `encode_tv2echo` allocates `len` bytes freed immediately after copy.

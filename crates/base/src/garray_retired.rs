@@ -6,7 +6,7 @@
 use crate::garray::{
     GArray, reovim_ga_append, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_clear_strings,
     reovim_ga_concat, reovim_ga_concat_len, reovim_ga_concat_strings, reovim_ga_grow,
-    reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
+    reovim_ga_init, reovim_ga_set_growsize,
 };
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
@@ -26,8 +26,7 @@ entry! {
     ga_clear_strings => reovim_ga_clear_strings(gap: *mut GArray) -> ();
     ga_init => reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) -> ();
     ga_set_growsize => reovim_ga_set_growsize(gap: *mut GArray, growsize: i32) -> ();
-    ga_grow => reovim_ga_grow(gap: *mut GArray, n: i32) -> ();
-    ga_remove_duplicate_strings => reovim_ga_remove_duplicate_strings(gap: *mut GArray) -> ();
+    ga_grow => reovim_ga_grow(gap: *mut GArray, n: usize) -> ();
     ga_concat_strings => reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8;
     ga_concat => reovim_ga_concat(gap: *mut GArray, s: *const u8) -> ();
     ga_concat_len => reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) -> ();

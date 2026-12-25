@@ -31,7 +31,8 @@ use core::{
     },
 };
 use reovim_base::{
-    allocation, garray, grapheme,
+    allocation::{self, exit_out_of_memory, int_length},
+    garray, grapheme,
     libc_ext::{malloc, strchr, strnlen},
     text::stored_text,
     text_scan::LiteralScan,
@@ -400,7 +401,19 @@ pub struct Rex {
     /// less for a long text without a known length.
     pub first_length: i32,
 }
+/// The number of bytes from `from` up to `to` in one text. nvim counts them with an `int`.
+#[inline(always)]
+fn text_distance(from: *const u8, to: *const u8) -> i32 {
+    let distance = to.addr().wrapping_sub(from.addr()).cast_signed();
+    i32::try_from(distance).unwrap_or_else(|_| exit_out_of_memory())
+}
+
 impl Rex {
+    /// The column of the input in its line.
+    #[inline(always)]
+    fn column(&self) -> i32 {
+        text_distance(self.line, self.input)
+    }
     const UNMEASURED: i32 = -1;
     const fn zeroed() -> Self {
         Self {
@@ -2866,7 +2879,7 @@ kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
             p = p.add(cluster(p));
             count -= 1;
         }
-        let bytes = p.offset_from(b) as i32;
+        let bytes = text_distance(b, p);
         let a_slice = core::slice::from_raw_parts(a, strnlen(a.cast(), *n as usize));
         let b_slice = core::slice::from_raw_parts(b, strnlen(b.cast(), bytes as usize));
         result = compare(a_slice, b_slice);
@@ -2893,7 +2906,7 @@ kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
         }
         result = c2 - c1;
         if result == 0 {
-            *n = q.offset_from(b) as i32
+            *n = text_distance(b, q)
         }
     }
     result
@@ -3305,7 +3318,7 @@ safe_kernel!(reg_save,(s:&mut Saved)->(), {
         Location {
             pos: Pos {
                 line: (*rex()).line_number,
-                col: (*rex()).input.offset_from((*rex()).line) as i32,
+                col: (*rex()).column(),
             },
         }
     } else {
@@ -3341,7 +3354,7 @@ safe_kernel!(save_se_multi,(s:&mut Location,p:&mut Pos)->(), {
     s.pos = *p;
     *p = Pos {
         line: (*rex()).line_number,
-        col: (*rex()).input.offset_from((*rex()).line) as i32,
+        col: (*rex()).column(),
     };
 });
 safe_kernel!(save_se_one,(s:&mut Location,p:&mut *mut u8)->(), {
@@ -4776,7 +4789,7 @@ safe_kernel!(skip_to_start,(c:i32,col:&mut i32)->i32, {
     if p.is_null() {
         0
     } else {
-        *col = p.offset_from((*r).line) as i32;
+        *col = text_distance((*r).line, p);
         1
     }
 });
@@ -4952,7 +4965,7 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
             // The length of a long text would take a walk to its end for every match in it.
             const MOST: usize = 256;
             let seen = terminated::prefix(from_text, MOST).len();
-            if seen < MOST { from + seen as i32 } else { Rex::UNMEASURED - 1 }
+            if seen < MOST { int_length(from as usize + seen) } else { Rex::UNMEASURED - 1 }
         };
     }
     let found = if let Ok(len) = usize::try_from((*r).first_length - from) {
@@ -4989,7 +5002,7 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
             }
         }
     }
-    Some(from + found as i32)
+    Some(int_length(from as usize + found))
 });
 safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i32, {
     let r = rex();
@@ -5009,13 +5022,13 @@ safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i
     cleanup_subexpr();
     if (*r).single.is_null() {
         let line = (*r).line_number;
-        *(*r).startpos = Pos { line, col: *start + match_start as i32 };
-        *(*r).endpos = Pos { line, col: *start + match_end as i32 };
+        *(*r).startpos = Pos { line, col: int_length(*start as usize + match_start) };
+        *(*r).endpos = Pos { line, col: int_length(*start as usize + match_end) };
     } else {
         *(*r).startp = from.add(match_start);
         *(*r).endp = from.add(match_end);
     }
-    *start += match_start as i32;
+    *start = int_length(*start as usize + match_start);
     1
 });
 static NFA_REGTRY_NO_FIRST_COUNT: std::sync::atomic::AtomicU64 =
@@ -5318,7 +5331,7 @@ fn reg_match_visual() -> bool {
         if line < top.line || line > bottom.line {
             return false;
         }
-        let col = (*rex).input.offset_from((*rex).line) as i32;
+        let col = (*rex).column();
         if mode == 118 {
             if line == top.line && col < top.col
                 || line == bottom.line

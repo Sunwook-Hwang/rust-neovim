@@ -1601,13 +1601,13 @@ pub(super) fn append_garray(array: &mut GArray, bytes: &[u8]) {
     }
     // SAFETY: `array` is a live byte `GArray` and `bytes` is a valid slice.
     unsafe {
-        garray::grow(array, bytes.len() as i32);
+        garray::grow(array, bytes.len());
         ptr::copy_nonoverlapping(
             bytes.as_ptr(),
             array.data.add(array.len as usize),
             bytes.len(),
         );
-        array.len += bytes.len() as i32;
+        array.len += bytes.len() as i32; // `grow` made room for them
     }
 }
 #[inline]

@@ -231,7 +231,7 @@ pub(super) mod host_fns {
     host_forward!(completion_current_line(line: i32) -> *mut u8 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get);
     host_forward!(cmdline_position_increase(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_increment_skip);
     host_forward!(cmdline_position_decrease(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_decrement_skip);
-    host_forward!(call cmdwin_append_line(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current( lnum, line, len, i32::from(newfile), ));
+    host_forward!(call cmdwin_append_line(lnum: i32, line: *mut u8, len: usize, newfile: bool) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current( lnum, line, len, i32::from(newfile), ));
     host_forward!(cmdwin_replace_line(lnum: i32, line: *mut u8, copy: bool) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current);
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as cmdwin_normal_enter;
     host_forward!(cmdpreview_clear_marks(buf: *mut c_void, ns: u32, lr: i32, lc: i32, ur: i32, uc: i32) -> bool => crate::upcalls_l2::reovim_upcall_l2_extmark_clear);

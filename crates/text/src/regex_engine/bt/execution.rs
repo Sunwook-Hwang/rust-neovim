@@ -14,7 +14,7 @@ fn save_capture(item: &mut RegItem, z: bool, end: bool, n: usize) {
             if z {
                 let cur = Pos {
                     line: (*r).line_number,
-                    col: (*r).input.offset_from((*r).line) as i32,
+                    col: (*r).column(),
                 };
                 item.saved.location.pos = super::super::zsub_swap_pos(end, n, cur);
             } else {
@@ -103,9 +103,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                             .add(super::super::window_cursor())
                             .cast::<crate::regex_engine::Position>(),
                     );
-                    if p.line != (*r).line_number + (*r).first
-                        || p.col != (*r).input.offset_from((*r).line) as i32
-                    {
+                    if p.line != (*r).line_number + (*r).first || p.col != (*r).column() {
                         status = NO;
                     }
                 }
@@ -130,7 +128,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                     };
                     let cmp = *operand.add(1);
                     let ordering = if p.line == lnum {
-                        mark_col.cmp(&((*r).input.offset_from((*r).line) as i32))
+                        mark_col.cmp(&(*r).column())
                     } else {
                         p.line.cmp(&lnum)
                     };
@@ -192,7 +190,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                     win,
                     n,
                     (*r).line,
-                    (*r).input.offset_from((*r).line) as i32,
+                    (*r).column(),
                 );
                 let bytes = core::slice::from_raw_parts(scan, 8);
                 if re_num_cmp(v as u32 + 1, bytes) == 0 {
@@ -389,7 +387,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                     let a = *(*r).startp.add(n);
                     let b = *(*r).endp.add(n);
                     if !a.is_null() && !b.is_null() {
-                        bytes = b.offset_from(a) as i32;
+                        bytes = text_distance(a, b);
                         if cstrncmp(a, (*r).input, &mut bytes) != 0 {
                             status = NO;
                         }

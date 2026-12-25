@@ -163,7 +163,7 @@ pub(super) fn native_replace(line: i32, text: &core::ffi::CStr, copy: bool) -> i
         )
     }
 }
-pub(super) fn native_append(line: i32, text: &core::ffi::CStr, length: i32, file: bool) -> i32 {
+pub(super) fn native_append(line: i32, text: &core::ffi::CStr, length: usize, file: bool) -> i32 {
     // SAFETY: `text` is a valid NUL-terminated string on the editor main thread.
     unsafe {
         crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(

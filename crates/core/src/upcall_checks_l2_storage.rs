@@ -147,7 +147,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_append_current,
-    unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32
+    unsafe extern "C-unwind" fn(i32, *mut u8, usize, i32) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_replace_current,
