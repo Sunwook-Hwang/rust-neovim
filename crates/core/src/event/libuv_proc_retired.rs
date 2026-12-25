@@ -230,27 +230,21 @@ pub fn format_server_init_error(
     pos
 }
 
-pub(crate) unsafe extern "C" fn reovim_server_init_error(
+pub(crate) fn reovim_server_init_error(
     supplied: bool,
     status: i32,
-    address: *const u8,
+    address: Option<&core::ffi::CStr>,
 ) {
-    // SAFETY: `IObuff` is a valid global buffer of size `IOSIZE`; `address` is a NUL-terminated string.
-    unsafe {
-        let reason_ptr: *const u8 = if status < 0 {
-            UvError(status).message_ptr()
-        } else {
-            server_init_non_uv_reason(status).as_ptr().cast()
-        };
-        let reason = core::ffi::CStr::from_ptr(reason_ptr.cast()).to_bytes();
-        let addr = if address.is_null() {
-            b""
-        } else {
-            core::ffi::CStr::from_ptr(address.cast()).to_bytes()
-        };
-        let io_buf = core::slice::from_raw_parts_mut(globals::IObuff.get().cast::<u8>(), IOSIZE);
-        format_server_init_error(supplied, reason, addr, io_buf);
-    }
+    let reason = if status < 0 {
+        UvError(status).text()
+    } else {
+        server_init_non_uv_reason(status)
+    };
+    let addr = address.map_or(b"".as_slice(), core::ffi::CStr::to_bytes);
+    // SAFETY: `IObuff` is the main-thread `IOSIZE`-byte diagnostic buffer.
+    let io_buf =
+        unsafe { core::slice::from_raw_parts_mut(globals::IObuff.get().cast::<u8>(), IOSIZE) };
+    format_server_init_error(supplied, reason.to_bytes(), addr, io_buf);
 }
 
 #[cfg(test)]

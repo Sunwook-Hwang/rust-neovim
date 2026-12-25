@@ -306,21 +306,17 @@ fn init(endpoint: Option<&CStr>) -> bool {
         );
     }
     let ok = source.is_start_ok(result);
-    let unset_env = env_exists(c"NVIM_LISTEN_ADDRESS", false);
-    if !ok || unset_env {
-        // SAFETY: `effective` is null or a valid NUL-terminated string; static env key is valid.
+    if !ok {
+        super::libuv_proc::retired::reovim_server_init_error(
+            source.is_cli_arg(),
+            result,
+            effective,
+        );
+    }
+    if env_exists(c"NVIM_LISTEN_ADDRESS", false) {
+        // SAFETY: Static NUL-terminated env key on the main thread.
         unsafe {
-            if !ok {
-                let err_ptr = effective.map_or(ptr::null(), |s| s.as_ptr().cast());
-                super::libuv_proc::retired::reovim_server_init_error(
-                    source.is_cli_arg(),
-                    result,
-                    err_ptr,
-                );
-            }
-            if unset_env {
-                os_unsetenv(c"NVIM_LISTEN_ADDRESS".as_ptr().cast());
-            }
+            os_unsetenv(c"NVIM_LISTEN_ADDRESS".as_ptr().cast());
         }
     }
     ok
