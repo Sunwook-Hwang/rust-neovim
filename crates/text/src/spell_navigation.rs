@@ -10,7 +10,6 @@ use crate::{
         reovim_upcall_l3_decor_state_push as decor_state_push,
         reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn,
         reovim_upcall_l3_syn_can_spell as syn_can_spell,
-        reovim_upcall_l3_utf_head_off as utf_head_off,
         reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
         reovim_upcall_l6u_syn_present as syntax_present,
     },
@@ -36,19 +35,10 @@ fn line(w: LiveWindow<'_>, n: i32) -> *mut u8 {
     // SAFETY: `buffer(w)` is a live buffer and `n` is a valid 1-based line number.
     unsafe { ml_get_buf(buffer(w).as_ptr(), n) }
 }
-pub(crate) fn back(base: *const u8, p: *mut u8) -> *mut u8 {
-    // SAFETY: `p > base` points within the NUL-terminated UTF-8 line starting at `base`.
-    unsafe { p.sub(utf_head_off(base, p.sub(1)) as usize + 1) }
-}
 /// Where the character in front of `at` starts, its composing characters included.
 pub(crate) fn char_before(line: &core::ffi::CStr, at: usize) -> usize {
-    let Some(last) = at.min(line.count_bytes()).checked_sub(1) else {
-        return 0;
-    };
-    let base = line.as_ptr().cast::<u8>();
-    // SAFETY: `last` is inside the NUL-terminated line.
-    let offset = unsafe { utf_head_off(base, base.add(last)) };
-    last - offset as usize
+    let bytes = line.to_bytes();
+    characters::char_before(bytes, at.min(bytes.len()))
 }
 use decor_spell_col as decor_column;
 use syn_can_spell as can_syntax;
@@ -90,10 +80,12 @@ pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
         if end > 0 {
             let mut prog = block.cap_program();
             let endpoint = input.add(end as usize);
-            let mut p = endpoint;
+            let line_bytes = core::slice::from_raw_parts(input, end as usize);
+            let mut pos = end as usize;
             loop {
-                p = back(input, p);
-                if p == input || characters::reovim_spell_isword_nmw(p, w.as_ptr()) {
+                pos = characters::char_before(line_bytes, pos);
+                let p = input.add(pos);
+                if pos == 0 || characters::reovim_spell_isword_nmw(p, w.as_ptr()) {
                     break;
                 }
                 let mut matched = crate::regex_types::Match::for_prog(prog, false);
@@ -309,18 +301,19 @@ fn word_start(start: i32) -> i32 {
         }
         let w = window.as_ptr();
         let input = line(window, window.read(win::CURSOR).line);
-        let mut p = input.add(start as usize);
-        while p > input {
-            p = back(input, p);
-            if characters::reovim_spell_isword_nmw(p, w) {
+        let line_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+        let mut pos = (start.max(0) as usize).min(line_bytes.len());
+        while pos > 0 {
+            pos = characters::char_before(line_bytes, pos);
+            if characters::reovim_spell_isword_nmw(input.add(pos), w) {
                 break;
             }
         }
         let mut col = 0;
-        while p > input {
-            col = p.offset_from(input) as i32;
-            p = back(input, p);
-            if !characters::reovim_spell_isword(p, w) {
+        while pos > 0 {
+            col = pos as i32;
+            pos = characters::char_before(line_bytes, pos);
+            if !characters::reovim_spell_isword(input.add(pos), w) {
                 break;
             }
             col = 0;

@@ -39,14 +39,14 @@ pub struct MatchInfo<'a> {
     pub mi_compextra: i32,
     pub mi_result: i32,
     pub mi_capflags: i32,
-    pub mi_win: *mut c_void,
+    pub mi_win: LiveWindow<'a>,
     pub mi_result2: i32,
     pub mi_end2: *mut u8,
 }
 
 impl<'a> MatchInfo<'a> {
     /// `None` when `window` has no languages.
-    fn new(window: *mut c_void, languages: &'a [Language]) -> Option<Self> {
+    fn new(window: LiveWindow<'a>, languages: &'a [Language]) -> Option<Self> {
         Some(Self {
             languages,
             mi_lp: languages.first()?,
@@ -82,7 +82,6 @@ const RARE: i32 = 0;
 const OK: i32 = 1;
 const LOCAL: i32 = 2;
 const BAD: i32 = 3;
-use crate::spell_navigation::back;
 use characters::{reovim_spell_isword as word, reovim_spell_isword_nmw as word_nmw};
 /// Pure Safe Rust C `strncmp(a, b, n) == 0` on NUL-trimmed byte slices.
 pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
@@ -123,15 +122,15 @@ fn word_text<'a>(word: *const u8) -> &'a [u8] {
     terminated::prefix(word, WORD_TEXT_LEN)
 }
 
-fn more(m: &mut MatchInfo) -> i32 {
+fn more(m: &mut MatchInfo<'_>) -> i32 {
     let arabic = characters::arabic_shaping();
-    // SAFETY: Caller ensures `m.mi_fend` and `m.mi_win` point to live line/window state.
+    // SAFETY: Caller ensures `m.mi_fend` points to live NUL-terminated line state.
     unsafe {
         let advance = |p: *mut u8| p.add(characters::cluster_len_at(p, arabic));
         let start = m.mi_fend;
         loop {
             m.mi_fend = advance(m.mi_fend);
-            if *m.mi_fend == 0 || !word(m.mi_fend, m.mi_win) {
+            if *m.mi_fend == 0 || !word(m.mi_fend, m.mi_win.as_ptr()) {
                 break;
             }
         }
@@ -140,7 +139,7 @@ fn more(m: &mut MatchInfo) -> i32 {
         }
         let out = m.mi_fword.as_mut_ptr().add(m.mi_fwordlen as usize);
         characters::reovim_spell_casefold(
-            m.mi_win,
+            m.mi_win.as_ptr(),
             start,
             m.mi_fend.offset_from(start) as i32,
             out,
@@ -306,7 +305,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
             if utf_head_off(input, input.add(length as usize)) > 0 {
                 continue;
             }
-            let ends_word = if word(input.add(length as usize), m.mi_win) {
+            let ends_word = if word(input.add(length as usize), m.mi_win.as_ptr()) {
                 if (*p).sl_compprog.is_null() && !(*p).sl_nobreak {
                     continue;
                 }
@@ -422,8 +421,10 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                             continue;
                         }
                         if caps != 4 {
-                            original = back(m.mi_word, original);
-                            if if word_nmw(original, m.mi_win) {
+                            let prev =
+                                characters::char_before(word_bytes, off.min(word_bytes.len()));
+                            original = m.mi_word.add(prev);
+                            if if word_nmw(original, m.mi_win.as_ptr()) {
                                 caps == 2
                             } else {
                                 flags & 2 != 0 && caps != 2
@@ -440,7 +441,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                         if (*p).sl_compsylmax < 254 {
                             if input == m.mi_word {
                                 characters::reovim_spell_casefold(
-                                    m.mi_win,
+                                    m.mi_win.as_ptr(),
                                     input,
                                     length,
                                     folded.as_mut_ptr(),
@@ -567,7 +568,15 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
         }
     }
 }
-fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: bool) -> usize {
+/// # Safety
+/// The Native caller supplies valid tree records, live windows and original buffer bounds.
+pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
+    w: *mut c_void,
+    input: *mut u8,
+    attr: *mut i32,
+    cap: *mut i32,
+    count: bool,
+) -> usize {
     let arabic = characters::arabic_shaping();
     // SAFETY: Caller passes a live window `w`, NUL-terminated `input`, and valid optional `attr`/`cap`.
     unsafe {
@@ -578,7 +587,7 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
         let window = LiveWindow::from_raw(w).expect("window is not null");
         let mut block = SpellBlock::of_window(window);
         let list = SpellBlock::of_window(window);
-        let Some(mut state) = MatchInfo::new(w, list.languages()) else {
+        let Some(mut state) = MatchInfo::new(window, list.languages()) else {
             return 1;
         };
         let mut number = 0usize;
@@ -723,12 +732,6 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
         m.mi_end.offset_from(input) as usize
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// The Native caller supplies valid tree records,live windows and original buffer bounds.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{$inner($($a),*)}
-};}
-export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize);
 
 #[cfg(test)]
 mod spell_lookup_safe_tests {
