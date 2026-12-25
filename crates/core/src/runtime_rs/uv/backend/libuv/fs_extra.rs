@@ -330,25 +330,6 @@ unsafe extern "C" fn complete(req: *mut c_void) {
     });
 }
 
-type Decode<K, T> = fn(CompletedReq<'_, K>) -> UvResult<T>;
-
-/// # Safety
-/// `call` submits the request it is given, and the operation it submits matches `K`.
-unsafe fn queue<K: 'static, T: 'static>(
-    call: impl FnOnce(*mut c_void, *mut c_void, Call) -> i32,
-    decode: Decode<K, T>,
-    callback: impl FnOnce(UvResult<T>) + 'static,
-) -> UvResult<FsRequest> {
-    submit(call, move |cleanup| {
-        if can_dispatch() {
-            // SAFETY: the caller pairs `call` with `K`; `cleanup` keeps the completed request live until dropped below.
-            let value = decode(unsafe { CompletedReq::from_raw(cleanup.0) });
-            drop(cleanup);
-            callback(value);
-        }
-    })
-}
-
 pub fn open_async(
     path: &CStr,
     flags: i32,
@@ -442,8 +423,15 @@ macro_rules! fs_request {
                 // SAFETY: the request and supplied C strings remain live through submission.
                 unsafe { $native(loop_, req, $($value,)+ Some(done)) }
             };
-            // SAFETY: `$decode` takes the kind of request that `$native` completes.
-            unsafe { queue(call, $decode, callback) }
+            submit(call, move |cleanup| {
+                if can_dispatch() {
+                    // SAFETY: `$decode` takes the kind of request that `$native` completes;
+                    // `cleanup` keeps the completed request live until dropped below.
+                    let value = $decode(unsafe { CompletedReq::from_raw(cleanup.0) });
+                    drop(cleanup);
+                    callback(value);
+                }
+            })
         }
     };
 }
