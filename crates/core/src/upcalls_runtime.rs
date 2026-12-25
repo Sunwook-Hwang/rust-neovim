@@ -93,10 +93,8 @@ unsafe extern "Rust" {
 }
 
 // Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs:
-pub unsafe extern "C" fn did_set_runtimepackpath(
-    args: &mut crate::options::OptionSet<'_>,
-) -> *const u8 {
-    // SAFETY: Caller obeys `options_table.rs` callback ABI.
+pub extern "C" fn did_set_runtimepackpath(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
+    // SAFETY: `args` is a live `&mut OptionSet<'_>` obeying the `options_table.rs` callback ABI.
     unsafe { reovim_upcall_rt_did_set_runtimepackpath(core::ptr::from_mut(args).cast()) }
 }
 
