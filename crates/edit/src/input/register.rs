@@ -631,6 +631,8 @@ export!(reovim_yank_register_mline,(name:i32,register:*mut *mut YankRegister)->b
 export!(safe reovim_copy_register,(name:i32)->*mut YankRegister,h,{
     let source=reovim_get_yank_register(name,0);
     let result=crate::input::allocate(core::mem::size_of::<YankRegister>()).cast::<YankRegister>();*result= *source;
+    // The ShaDa data stays with the register: the copy is freed on its own.
+    (*result).additional=ptr::null_mut();
     if (*result).count==0 {(*result).lines=ptr::null_mut();}
     else {
         (*result).lines=crate::input::allocate((*result).count*core::mem::size_of::<ApiString>()).cast();
