@@ -236,9 +236,12 @@ fn child(parent: LiveQueue) -> *mut Queue {
     alloc_queue(parent_ptr, None, ptr::null_mut())
 }
 
-unsafe fn free(q: *mut Queue) {
-    assert!(!q.is_null());
-    // SAFETY: `q` is a live `Queue` exclusively owned for teardown under `h`.
+/// # Safety
+/// Caller holds exclusive teardown ownership of `q` (no child queue or other
+/// alias may access `q` afterwards).
+unsafe fn free(q: LiveQueue) {
+    let q = q.as_ptr();
+    // SAFETY: `q` is a live `Queue` exclusively owned for teardown.
     unsafe {
         let head = ptr::addr_of_mut!((*q).headtail);
         let mut node = (*head).next;
@@ -292,9 +295,12 @@ fn get(q: LiveQueue) -> Event {
     }
 }
 
-unsafe fn put(q: *mut Queue, event: Event) {
-    assert!(!q.is_null());
-    // SAFETY: Caller supplies a live `Queue`.
+/// # Safety
+/// Any registered parent `on_put` callback and its `data` pointer must satisfy
+/// their Native lifetime contract.
+unsafe fn put(q: LiveQueue, event: Event) {
+    let q = q.as_ptr();
+    // SAFETY: `q` is a live `Queue` and any parent `on_put` callback is valid.
     unsafe {
         let item = Box::into_raw(alloc_item(
             Data {
@@ -327,16 +333,21 @@ unsafe fn put(q: *mut Queue, event: Event) {
     }
 }
 
-unsafe fn move_events(destination: *mut Queue, source: *mut Queue) {
-    // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
+/// # Safety
+/// Any registered destination parent `on_put` callback and its `data` pointer
+/// must satisfy their Native lifetime contract.
+unsafe fn move_events(destination: LiveQueue, source: LiveQueue) {
+    if source.is_empty() {
+        return;
+    }
+    let dst = destination.as_ptr();
+    let src = source.as_ptr();
+    // SAFETY: `destination` and `source` are live `Queue`s; any parent `on_put` is valid.
     unsafe {
-        if LiveQueue::from_raw(source).is_empty() {
-            return;
-        }
         // Root-only nodes need neither parent notification nor a new allocation.
         // Roots containing child links retain the original path.
-        if source != destination && (*source).parent.is_null() && (*destination).parent.is_null() {
-            let head = ptr::addr_of_mut!((*source).headtail);
+        if source != destination && (*src).parent.is_null() && (*dst).parent.is_null() {
+            let head = ptr::addr_of_mut!((*src).headtail);
             let mut node = (*head).next;
             let mut count = 0usize;
             while node != head && !(*node_data(node)).link {
@@ -345,7 +356,7 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue) {
             }
             if node == head {
                 if count != 0 {
-                    let target = ptr::addr_of_mut!((*destination).headtail);
+                    let target = ptr::addr_of_mut!((*dst).headtail);
                     let first = (*head).next;
                     let last = (*head).previous;
                     (*(*target).previous).next = first;
@@ -354,8 +365,8 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue) {
                     (*target).previous = last;
                     (*head).next = head;
                     (*head).previous = head;
-                    (*source).size = (*source).size.wrapping_sub(count);
-                    (*destination).size = (*destination).size.wrapping_add(count);
+                    (*src).size = (*src).size.wrapping_sub(count);
+                    (*dst).size = (*dst).size.wrapping_add(count);
                 }
                 return;
             }
@@ -366,18 +377,20 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue) {
 
 // Keep the established root splice path separate from callback-capable moves.
 #[inline(never)]
-unsafe fn move_linked_events(destination: *mut Queue, source: *mut Queue) {
-    // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
+unsafe fn move_linked_events(destination: LiveQueue, source: LiveQueue) {
+    let dst = destination.as_ptr();
+    let src = source.as_ptr();
+    // SAFETY: `destination` and `source` are live `Queue`s; any parent `on_put` is valid.
     unsafe {
-        while !LiveQueue::from_raw(source).is_empty() {
-            let source_node = (*source).headtail.next;
+        while !source.is_empty() {
+            let source_node = (*src).headtail.next;
             let source_item = node_data(source_node);
             let (item, node, mut link) = if (*source_item).link {
                 // Root extraction consumes the child's head without changing its
                 // registered size, exactly as `get`. Reuse both nodes.
-                let child = (*source_item).data.queue;
-                assert!(!LiveQueue::from_raw(child).is_empty());
-                let node = (*child).headtail.next;
+                let child = LiveQueue::from_raw((*source_item).data.queue);
+                assert!(!child.is_empty());
+                let node = (*child.as_ptr()).headtail.next;
                 let item = node_data(node);
                 unlink(source_node);
                 unlink(node);
@@ -390,8 +403,8 @@ unsafe fn move_linked_events(destination: *mut Queue, source: *mut Queue) {
                 }
                 (source_item, source_node, link)
             };
-            (*source).size = (*source).size.wrapping_sub(1);
-            let parent = (*destination).parent;
+            (*src).size = (*src).size.wrapping_sub(1);
+            let parent = (*dst).parent;
             if parent.is_null() {
                 if !link.is_null() {
                     free_item(Box::from_raw(link));
@@ -399,9 +412,9 @@ unsafe fn move_linked_events(destination: *mut Queue, source: *mut Queue) {
                 }
             } else {
                 if link.is_null() {
-                    link = Box::into_raw(alloc_item(Data { queue: destination }, true));
+                    link = Box::into_raw(alloc_item(Data { queue: dst }, true));
                 } else {
-                    ptr::addr_of_mut!((*link).data).write(Data { queue: destination });
+                    ptr::addr_of_mut!((*link).data).write(Data { queue: dst });
                 }
                 append(
                     ptr::addr_of_mut!((*parent).headtail),
@@ -409,8 +422,8 @@ unsafe fn move_linked_events(destination: *mut Queue, source: *mut Queue) {
                 );
             }
             ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
-            append(ptr::addr_of_mut!((*destination).headtail), node);
-            (*destination).size = (*destination).size.wrapping_add(1);
+            append(ptr::addr_of_mut!((*dst).headtail), node);
+            (*dst).size = (*dst).size.wrapping_add(1);
             if !parent.is_null()
                 && let Some(callback) = (*parent).on_put
             {
@@ -422,16 +435,14 @@ unsafe fn move_linked_events(destination: *mut Queue, source: *mut Queue) {
     }
 }
 
-unsafe fn process(q: *mut Queue) {
-    assert!(!q.is_null());
-    // SAFETY: Caller supplies a live `Queue` and valid `AllocationHost`.
-    unsafe {
-        let q = LiveQueue::from_raw(q);
-        while !q.is_empty() {
-            let mut event = get(q);
-            if let Some(callback) = event.handler {
-                callback(event.argv.as_mut_ptr());
-            }
+/// # Safety
+/// Every queued event handler and its `argv` must satisfy its Native lifetime contract.
+unsafe fn process(q: LiveQueue) {
+    while !q.is_empty() {
+        let mut event = get(q);
+        if let Some(callback) = event.handler {
+            // SAFETY: Caller upholds the event callback and `argv` lifetime contract.
+            unsafe { callback(event.argv.as_mut_ptr()) };
         }
     }
 }
@@ -487,15 +498,15 @@ macro_rules! export {
     };
 }
 export!(reovim_multiqueue_new_child, (parent: *mut Queue) -> *mut Queue, |q| child(q));
-export!(reovim_multiqueue_free, (q: *mut Queue) -> (), |q| free(q.as_ptr()));
+export!(reovim_multiqueue_free, (q: *mut Queue) -> (), |q| free(q));
 export!(reovim_multiqueue_get, (q: *mut Queue) -> Event, |q| get(q));
-export!(reovim_multiqueue_put_event, (q: *mut Queue, event: Event) -> (), |q| put(q.as_ptr(), event));
+export!(reovim_multiqueue_put_event, (q: *mut Queue, event: Event) -> (), |q| put(q, event));
 export!(
     reovim_multiqueue_move_events,
     (destination: *mut Queue, source: *mut Queue) -> (),
-    |dst| move_events(dst.as_ptr(), source)
+    |dst| move_events(dst, LiveQueue::from_raw(source))
 );
-export!(reovim_multiqueue_process_events, (q: *mut Queue) -> (), |q| process(q.as_ptr()));
+export!(reovim_multiqueue_process_events, (q: *mut Queue) -> (), |q| process(q));
 export!(reovim_multiqueue_purge_events, (q: *mut Queue) -> (), |q| purge(q));
 export!(reovim_multiqueue_empty, (q: *mut Queue) -> bool, |q| q.is_empty());
 export!(reovim_multiqueue_size, (q: *mut Queue) -> usize, |q| q.len());
