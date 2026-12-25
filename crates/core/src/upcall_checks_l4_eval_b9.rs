@@ -42,7 +42,7 @@ c!(reovim_upcall_l4e_x_user_get_funccal_local_ht, () -> *mut HashTable);
 c!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable);
 c!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
 c!(reovim_upcall_l4e_x_do_return, (V, B, B, V) -> B);
-c!(reovim_upcall_l4e_x_get_return_cmd, (V) -> *mut u8);
+r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
 c!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
 c!(reovim_upcall_l4e_x_get_user_var_name, (&reovim_base::expand::Expand, N) -> *mut u8);

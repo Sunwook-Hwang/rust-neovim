@@ -18,7 +18,7 @@ use crate::{
         cleanup::{ConditionalStack, reovim_cleanup_conditionals},
         has_loop_cmd,
         lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
-        pending::{Held, reovim_report_make_pending},
+        pending::report_make_pending_flags,
         reovim_aborting, rewind_conditionals,
     },
     garray::string_len,
@@ -476,16 +476,7 @@ pub unsafe fn reovim_do_cmdline(
             if stack.loop_flags & 8 != 0 {
                 stack.loop_flags &= !8;
                 let pending = stack.pending[stack.index as usize] as i32 & 7;
-                reovim_report_make_pending(if pending & 4 != 0 {
-                    Held::Exception(core::ffi::CStr::from_ptr(
-                        (*(*ex_exc::current())
-                            .cast::<reovim_features::ex_eval::lifecycle::Exception>())
-                        .value
-                        .cast(),
-                    ))
-                } else {
-                    Held::without_value(pending)
-                });
+                report_make_pending_flags(pending);
                 reovim_base::editor_globals::set_did_emsg(0);
                 reovim_base::editor_globals::set_got_int(false);
                 reovim_base::editor_globals::set_did_throw(false);

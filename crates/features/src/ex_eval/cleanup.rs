@@ -4,7 +4,7 @@ use super::{
     lifecycle::{Exception, reovim_discard_exception, reovim_finish_exception},
     pending::{
         Held, reovim_report_discard_pending, reovim_report_make_pending,
-        reovim_report_resume_pending,
+        report_resume_pending_flags,
     },
     reovim_aborting, reovim_discard_pending_return, reovim_free_global_msglist,
 };
@@ -215,13 +215,7 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
             if pending & 4 != 0 {
                 reovim_base::editor_globals::set_need_rethrow(true);
             }
-            reovim_report_resume_pending(if pending & 4 != 0 {
-                Held::Exception(core::ffi::CStr::from_ptr(
-                    (*(*exc::current()).cast::<Exception>()).value.cast(),
-                ))
-            } else {
-                Held::without_value(pending)
-            });
+            report_resume_pending_flags(pending);
         }
     }
 }

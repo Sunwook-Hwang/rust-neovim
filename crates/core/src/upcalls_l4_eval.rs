@@ -387,7 +387,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
-    pub fn reovim_upcall_l4e_x_get_return_cmd(value: V) -> *mut u8;
     pub fn reovim_upcall_l4e_x_get_user_func_name(
         ctx: &reovim_base::expand::Expand,
         idx: N,
@@ -424,6 +423,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
+    pub safe fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&Tv>) -> Vec<u8>;
     pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr);
@@ -447,6 +447,10 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {
         None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_x_get_return_cmd(_: Option<&Tv>) -> Vec<u8> {
+        Vec::new()
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_copy(_: &Cb) -> Cb {
@@ -532,7 +536,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
-        reovim_upcall_l4e_x_get_return_cmd(V) -> *mut u8;
         reovim_upcall_l4e_x_get_user_func_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_x_get_user_var_name(&reovim_base::expand::Expand, N) -> *mut u8;

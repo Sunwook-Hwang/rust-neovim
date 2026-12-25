@@ -1393,9 +1393,13 @@ fn flush_external() {
         host::clear_kind();
         return;
     }
-    if reovim_base::editor_globals::msg_ext_skip_flush() {
-        return;
+    if !reovim_base::editor_globals::msg_ext_skip_flush() {
+        show_external();
     }
+}
+/// Gives the collected message to the UIs that draw messages themselves.
+#[inline(never)]
+fn show_external() {
     emit_chunk();
     let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
     if !chunks.is_empty() {

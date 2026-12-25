@@ -2458,26 +2458,13 @@ reovim_features::ex_eval::pending::Held::Return(value.as_ref()),
         index < 0
     }
 });
-function!(get_return_cmd,reovim_user_get_return_cmd,(value:*mut core::ffi::c_void)->*mut u8,{
-    // SAFETY: `value` is null or a valid `Value*`; returned string is `xmalloc`-allocated.
-    unsafe {
-        let encoded = OwnedXString::from_raw(if value.is_null() {
-            ptr::null_mut()
-        } else {
-            parser::reovim_encode_tv2echo(value.cast(), ptr::null_mut())
-        });
-        let encoded_bytes = if encoded.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(encoded.as_ptr().cast()).to_bytes())
-        };
-        let formatted = format_return_cmd_bytes(
-            encoded_bytes,
-            crate::value::expression::evaluator::userfunc::retired::IOSIZE,
-        );
-        OwnedXString::from_bytes(&formatted).into_raw()
-    }
-});
+/// The `:return` command that gives `value`, shortened as in a message.
+pub fn reovim_user_get_return_cmd(value: Option<&Value>) -> Vec<u8> {
+    let command = |text: Option<&[u8]>| format_return_cmd_bytes(text, retired::IOSIZE);
+    value
+        .and_then(|value| super::with_encoded_echo(value, |text| command(Some(text.to_bytes()))))
+        .unwrap_or_else(|| command(None))
+}
 function!(callback_call_retnr,reovim_user_callback_call_retnr,(callback:*mut Callback,count:i32,args:*mut Value)->i64,{
     let mut result = empty_value();
     // SAFETY: `callback` and `args` satisfy the callback ABI contract.

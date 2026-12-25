@@ -52,7 +52,6 @@ e!(reovim_upcall_l4e_x_user_get_funccal_local_ht, () -> *mut HashTable, eu::reov
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
-e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eu::reovim_user_get_return_cmd(value));
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::reovim_vars_set_char(c));
 e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evv::reovim_vars_complete(expand, idx));
@@ -218,6 +217,10 @@ mod c6b {
     e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));
     e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(a, b));
     use crate::value::expression::{self as ex, evaluator as ee};
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&crate::value::Value>) -> Vec<u8> {
+        ee::userfunc::reovim_user_get_return_cmd(value)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb {
         ex::callback_duplicate(from)

@@ -8,7 +8,10 @@ use super::{
     lifecycle::{
         Exception, reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow,
     },
-    pending::{Held, reovim_report_discard_pending, reovim_report_resume_pending},
+    pending::{
+        Held, reovim_report_discard_pending, reovim_report_resume_pending,
+        report_resume_pending_flags,
+    },
     reovim_discard_pending_return, retired, rewind_conditionals,
 };
 use crate::ex_command::ExCommand;
@@ -262,15 +265,13 @@ pub fn reovim_ex_endtry(e: &mut ExCommand<'_>) {
         }
         (*s).try_level -= 1;
         if !skipped {
-            reovim_report_resume_pending(if pending == 24 {
-                Held::Return(value.cast::<crate::value::Value>().as_ref())
-            } else if pending & 4 != 0 {
-                Held::Exception(core::ffi::CStr::from_ptr(
-                    (*(*exc::current()).cast::<Exception>()).value.cast(),
-                ))
+            if pending == 24 {
+                reovim_report_resume_pending(Held::Return(
+                    value.cast::<crate::value::Value>().as_ref(),
+                ));
             } else {
-                Held::without_value(i32::from(pending))
-            });
+                report_resume_pending_flags(i32::from(pending));
+            }
             match pending {
                 0 => {}
                 16 => reovim_ex_continue(e),

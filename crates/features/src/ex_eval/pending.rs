@@ -128,25 +128,36 @@ impl Held<'_> {
         }
     }
 }
-/// The `:return` command that gives `value`, shortened as in a message.
-fn return_command(value: Option<&Value>) -> CString {
-    let value = value.map_or(ptr::null(), ptr::from_ref);
-    // SAFETY: `value` is null or borrowed, and the callee only reads it. The text it returns is
-    // NUL-terminated and ours to free.
-    unsafe {
-        let text = get_return_cmd(value.cast_mut().cast());
-        let owned = CStr::from_ptr(text.cast()).to_owned();
-        reovim_base::allocation::ops::free(text.cast());
-        owned
+/// Says under 'verbose' or in the debugger what happens to `held`.
+#[inline]
+fn report(action: &'static CStr, held: Held<'_>) {
+    let debugging = reovim_base::editor_globals::debug_break_level() > 0;
+    if debugging || reovim_base::option_values::VERBOSE.get() >= 14 {
+        say(action, held, debugging);
     }
 }
-/// Says under 'verbose' or in the debugger what happens to `held`.
-fn report(action: &'static CStr, held: Held<'_>) {
-    use crate::message::{FormatArg, smsg_fmt};
-    let debugging = reovim_base::editor_globals::debug_break_level() > 0;
-    if reovim_base::option_values::VERBOSE.get() < 14 && !debugging {
-        return;
+/// As `report`, for the flags of a conditional whose exception, if it holds one, is the current one.
+#[cold]
+fn report_flags(action: &'static CStr, pending: i32) {
+    if pending & 4 == 0 {
+        return report(action, Held::without_value(pending));
     }
+    // SAFETY: the current exception is null or live, and so is its NUL-terminated value; reporting it
+    // does not end it.
+    let value = unsafe {
+        (*exc::current())
+            .cast::<Exception>()
+            .as_ref()
+            .map(|exception| CStr::from_ptr(exception.value.cast()))
+    };
+    report(
+        action,
+        Held::Exception(value.expect("a pending exception is the current one")),
+    );
+}
+#[cold]
+fn say(action: &'static CStr, held: Held<'_>, debugging: bool) {
+    use crate::message::{FormatArg, smsg_fmt};
     if !debugging {
         crate::message::reovim_verbose_enter();
     }
@@ -157,7 +168,7 @@ fn report(action: &'static CStr, held: Held<'_>) {
         Held::Continue => Some(c":continue"),
         Held::Finish => Some(c":finish"),
         Held::Return(value) => {
-            returned = return_command(value);
+            returned = CString::new(get_return_cmd(value)).unwrap_or_default();
             Some(&*returned)
         }
         Held::Exception(value) => Some(value),
@@ -191,6 +202,12 @@ fn report(action: &'static CStr, held: Held<'_>) {
 }
 pub fn reovim_report_make_pending(held: Held<'_>) {
     report(c"made pending", held);
+}
+pub fn report_make_pending_flags(pending: i32) {
+    report_flags(c"made pending", pending);
+}
+pub(crate) fn report_resume_pending_flags(pending: i32) {
+    report_flags(c"resumed", pending);
 }
 pub(crate) fn reovim_report_resume_pending(held: Held<'_>) {
     report(c"resumed", held);
