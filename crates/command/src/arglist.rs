@@ -319,7 +319,7 @@ struct Host {
     global: *mut ArgList,
     lock_error: fn(),
     adjust_slashes: Option<fn(*mut u8)>,
-    no_match: fn(*const u8),
+    no_match: fn(Option<&[u8]>),
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }
 
@@ -508,17 +508,15 @@ pub mod retired {
         total
     }
 
-    fn no_match(pattern: *const u8) {
-        if pattern.is_null() {
+    fn no_match(pattern: Option<&[u8]>) {
+        let Some(bytes) = pattern else {
             emit_emsg(c"E479: No match");
-        } else {
-            // SAFETY: `pattern` is a valid NUL-terminated string on the editor main thread.
-            let bytes = unsafe { core::ffi::CStr::from_ptr(pattern.cast()) }.to_bytes();
-            let mut buf = [0u8; 1025];
-            format_no_match_message(&mut buf, bytes);
-            if let Ok(msg) = core::ffi::CStr::from_bytes_until_nul(&buf) {
-                crate::message::emsg_cstr(msg);
-            }
+            return;
+        };
+        let mut buf = [0u8; 1025];
+        format_no_match_message(&mut buf, bytes);
+        if let Ok(msg) = core::ffi::CStr::from_bytes_until_nul(&buf) {
+            crate::message::emsg_cstr(msg);
         }
     }
 

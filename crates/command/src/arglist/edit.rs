@@ -164,7 +164,7 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
             crate::options::host::completion_free_regex(m.prog);
             reovim_xfree(pat.cast());
             if !found {
-                (h.no_match)(name);
+                (h.no_match)(Some(core::ffi::CStr::from_ptr(name.cast()).to_bytes()));
             }
         }
     }
@@ -215,7 +215,7 @@ pub(super) fn reovim_arglist_edit(
                 1 | FILE | NOTFOUND | 8,
             );
             if ok == 0 || count == 0 {
-                (h.no_match)(ptr::null());
+                (h.no_match)(None);
                 return 0;
             }
             if action == ArglistAction::Add {
