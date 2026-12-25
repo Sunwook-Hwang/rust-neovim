@@ -7,5 +7,5 @@
 pub use super::{
     extmark_adjust, extmark_apply_undo, extmark_clear, extmark_del_id, extmark_free_all,
     extmark_from_id, extmark_move_region, extmark_set, extmark_splice, extmark_splice_cols,
-    extmark_splice_delete, extmark_splice_impl,
+    extmark_splice_delete,
 };

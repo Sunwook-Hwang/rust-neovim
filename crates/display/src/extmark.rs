@@ -776,17 +776,20 @@ pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
         let apply_splice = |s: Splice| {
             let (old_row, old_col, old_byte, new_row, new_col, new_byte) =
                 resolve_undo_splice(s, undoing);
+            let mut buf = LiveBufferMut::from_raw(*current_buf()).expect("non-null buffer");
             extmark_splice_impl(
-                *current_buf(),
-                s.start_row,
-                s.start_col,
-                s.start_byte,
-                old_row,
-                old_col,
-                old_byte,
-                new_row,
-                new_col,
-                new_byte,
+                &mut buf,
+                Splice {
+                    start_row: s.start_row,
+                    start_col: s.start_col,
+                    old_row,
+                    old_col,
+                    new_row,
+                    new_col,
+                    start_byte: s.start_byte,
+                    old_byte,
+                    new_byte,
+                },
                 2,
             );
         };
@@ -860,11 +863,11 @@ pub unsafe extern "C" fn extmark_adjust(
         if reovim_base::editor_globals::curbuf_splice_pending() != 0 {
             return;
         }
-        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
+        let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
         let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true) as isize;
         let rows = compute_adjust_rows(line1, line2, amount, after);
         let (old_byte, uncounted) = if rows.uses_deleted_bytes {
-            memline::deleted_bytes(buf, DeletedText::Extmarks)
+            memline::deleted_bytes(buf.as_ref(), DeletedText::Extmarks)
         } else {
             (0, Replacements::default())
         };
@@ -875,21 +878,23 @@ pub unsafe extern "C" fn extmark_adjust(
             0
         };
         extmark_splice_impl(
-            b,
-            line1 - 1,
-            0,
-            start,
-            rows.old_row,
-            0,
-            old_byte as isize,
-            rows.new_row,
-            0,
-            new_byte,
+            &mut buf,
+            Splice {
+                start_row: line1 - 1,
+                start_col: 0,
+                old_row: rows.old_row,
+                old_col: 0,
+                new_row: rows.new_row,
+                new_col: 0,
+                start_byte: start,
+                old_byte: old_byte as isize,
+                new_byte,
+            },
             op,
         );
         if op == 1
             && !uncounted.is_empty()
-            && let Some(splice) = undo_objects(buf).and_then(|objects| objects.last_mut())
+            && let Some(splice) = undo_objects(buf.as_ref()).and_then(|objects| objects.last_mut())
         {
             splice.leave_open(uncounted);
         }
@@ -911,22 +916,24 @@ pub unsafe extern "C" fn extmark_splice(
 ) {
     // SAFETY: b is a live loaded buffer per the caller contract, so memline offset lookup and the splice fields it reads are valid.
     unsafe {
-        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
+        let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
         let mut offset = memline::reovim_ml_find_offset(b, row + 1, ptr::null_mut(), true);
-        if offset < 0 && (*lines(buf)).chunks.is_none() {
+        if offset < 0 && (*lines(buf.as_ref())).chunks.is_none() {
             offset = 0;
         }
         extmark_splice_impl(
-            b,
-            row,
-            col,
-            (offset + col) as isize,
-            old_row,
-            old_col,
-            old_byte,
-            new_row,
-            new_col,
-            new_byte,
+            &mut buf,
+            Splice {
+                start_row: row,
+                start_col: col,
+                old_row,
+                old_col,
+                new_row,
+                new_col,
+                start_byte: (offset + col) as isize,
+                old_byte,
+                new_byte,
+            },
             op,
         );
     }
@@ -963,27 +970,24 @@ fn try_merge_single_line_splice(
     }
 }
 
-/// # Safety
-/// Buffer's text state already reflects the splice; callbacks obey Native lifetimes.
-pub unsafe extern "C" fn extmark_splice_impl(
-    b: *mut c_void,
-    row: i32,
-    col: i32,
-    byte: isize,
-    old_row: i32,
-    old_col: i32,
-    old_byte: isize,
-    new_row: i32,
-    new_col: i32,
-    new_byte: isize,
-    op: i32,
-) {
-    // SAFETY: b is a live buffer per the caller contract.
+fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
+    let b = buf.as_ptr();
+    let Splice {
+        start_row: row,
+        start_col: col,
+        old_row,
+        old_col,
+        new_row,
+        new_col,
+        start_byte: byte,
+        old_byte,
+        new_byte,
+    } = splice;
+    buf.update(buf_fields::DELETED, |deleted| {
+        deleted.restart(DeletedText::Extmarks)
+    });
+    // SAFETY: `LiveBufferMut` guarantees `buf` is a live buffer with initialized marktree storage.
     unsafe {
-        let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
-        buf.update(buf_fields::DELETED, |deleted| {
-            deleted.restart(DeletedText::Extmarks)
-        });
         crate::storage::updates::reovim_update_splice(
             b, row, col, byte, old_row, old_col, old_byte, new_row, new_col, new_byte,
         );
@@ -1002,7 +1006,7 @@ pub unsafe extern "C" fn extmark_splice_impl(
                 let end_col = if old_row != 0 { 0 } else { col } + old_col;
                 extmark_splice_delete(b, row, col, end_row, end_col, kept, false, op);
             }
-            let splice = || {
+            let do_splice = || {
                 marktree_splice(&mut *t, row, col, old_row, old_col, new_row, new_col);
             };
             if old_row > 0 || new_row > 0 {
@@ -1014,40 +1018,28 @@ pub unsafe extern "C" fn extmark_splice_impl(
                 buf.write(buf_fields::PREV_LINE_COUNT, 0);
                 let before = row..=(previous - 1).min(row + old_row);
                 let after = row..=(count - 1).min(row + new_row);
-                move_signs(&mut buf, before, after, splice);
+                move_signs(buf, before, after, do_splice);
             } else {
-                splice();
+                do_splice();
             }
         } else if old_row > 0 || new_row > 0 {
             buf.write(buf_fields::PREV_LINE_COUNT, 0);
         }
-        if op != 1 {
-            return;
-        }
-        let Some(objects) = undo_objects(buf.as_ref()) else {
-            return;
-        };
-        if old_row == 0
-            && new_row == 0
-            && let Some(UndoObject::Splice(last)) = objects.last_mut()
-            && try_merge_single_line_splice(
-                last, row, col, byte, old_col, old_byte, new_col, new_byte,
-            )
-        {
-            return;
-        }
-        objects.push(UndoObject::Splice(Splice {
-            start_row: row,
-            start_col: col,
-            old_row,
-            old_col,
-            new_row,
-            new_col,
-            start_byte: byte,
-            old_byte,
-            new_byte,
-        }));
     }
+    if op != 1 {
+        return;
+    }
+    let Some(objects) = undo_objects(buf.as_ref()) else {
+        return;
+    };
+    if old_row == 0
+        && new_row == 0
+        && let Some(UndoObject::Splice(last)) = objects.last_mut()
+        && try_merge_single_line_splice(last, row, col, byte, old_col, old_byte, new_col, new_byte)
+    {
+        return;
+    }
+    objects.push(UndoObject::Splice(splice));
 }
 /// # Safety
 /// Buffer and columns obey the Native column-splice contract.
