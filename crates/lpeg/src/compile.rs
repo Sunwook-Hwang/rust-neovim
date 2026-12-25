@@ -220,6 +220,8 @@ pub(crate) fn compile(lua: &Lua, p: &Node) -> Result<Program, LpErr> {
     optimize(&mut code);
     g.rules.sort_unstable();
     copy_leaves(&mut code, &g.rules);
+    // Every pass from here on may look at the instruction after another one.
+    code.extend([Inst::NoMatch, Inst::Fail]);
     let mut switches = join_tests(&mut code, &g.sets);
     join_consumption(&mut code, &mut switches);
     let (switches, arms) = build_switches(&mut code, &g.sets, &switches);
@@ -233,8 +235,7 @@ pub(crate) fn compile(lua: &Lua, p: &Node) -> Result<Program, LpErr> {
             }
         }
     }
-    let no_match = code.len() as u32;
-    code.extend([Inst::NoMatch, Inst::Fail]);
+    let no_match = code.len() as u32 - 2;
     Ok(Program {
         code,
         sets: g.sets,
