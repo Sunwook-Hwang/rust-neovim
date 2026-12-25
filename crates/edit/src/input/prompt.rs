@@ -43,7 +43,9 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+mod keystroke;
 pub(crate) mod retired;
+use keystroke::{Keystroke, KeystrokeBuffer};
 
 pub mod prompt_hf {
     use crate::startup::globals_retired as globals;
@@ -69,12 +71,6 @@ pub(crate) use crate::message::reovim_msg_putchar as put_character;
 const HLF_R: i32 = 18;
 /// `EXPAND_NOTHING`.
 const EXPAND_NOTHING: i32 = 0;
-/// `K_IGNORE` = `TERMCAP2KEY(KS_EXTRA, KE_IGNORE)`.
-const K_IGNORE: i32 = -13821;
-/// `K_LEFTMOUSE` = `TERMCAP2KEY(KS_EXTRA, KE_LEFTMOUSE)`.
-const K_LEFTMOUSE: i32 = -11517;
-/// `K_ZERO` = `TERMCAP2KEY(KS_ZERO, KE_FILLER)`.
-const K_ZERO: i32 = -22783;
 
 /// # Safety
 /// Native global state and prompt services are live; prompt callbacks may reenter.
@@ -120,106 +116,35 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
         answer
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PromptSpecialKey {
-    Modifier(i32),
-    Skip,
-    Key(i32),
-}
-
-/// Decodes a 3-byte K_SPECIAL sequence (`[128, second, third]`) for `reovim_get_keystroke`.
-fn decode_prompt_special_key(
-    second: u8,
-    third: u8,
-    is_mouse: impl Fn(i32) -> bool,
-) -> PromptSpecialKey {
-    if second == 252 {
-        return PromptSpecialKey::Modifier(i32::from(third));
-    }
-    let key = match second {
-        254 => 128,
-        255 => K_ZERO,
-        _ => -(i32::from(second) + (i32::from(third) << 8)),
+/// `get_keystroke()`: the next key of the user, without mappings; `events` is null or a live queue.
+pub extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
+    let saved = reovim_base::editor_globals::mapped_ctrl_c();
+    reovim_base::editor_globals::set_mod_mask(0);
+    reovim_base::editor_globals::set_mapped_ctrl_c(0);
+    let mut typed = KeystrokeBuffer::new();
+    let mut read = Vec::new();
+    let character = loop {
+        flush();
+        let maximum = typed.make_room();
+        // Escaping makes up to three bytes of each, and a NUL follows them.
+        read.resize(3 * maximum + 1, 0);
+        let wait = if typed.is_empty() { -1 } else { 100 };
+        let count = buffer::host::read_input(Some(&mut read[..maximum]), wait, 0, events, None);
+        if count > 0 {
+            let count = buffer::fix_input_buffer_slice(&mut read, count);
+            typed.append(&read[..count as usize]);
+        }
+        match typed.next(crate::cursor::mouse::reovim_is_mouse_key) {
+            Keystroke::Incomplete => {}
+            Keystroke::Modifier(mask) => reovim_base::editor_globals::set_mod_mask(mask),
+            Keystroke::Key(key) => break key,
+        }
     };
-    if key == K_IGNORE || (is_mouse(key) && key != K_LEFTMOUSE) {
-        PromptSpecialKey::Skip
-    } else {
-        PromptSpecialKey::Key(key)
-    }
-}
-
-/// # Safety
-/// Buffer and event services obey Native input_get/fix-input contracts, including its length update order.
-pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds native input_get/fix-input contracts and global editor state is initialized.
-    unsafe {
-        let saved = reovim_base::editor_globals::mapped_ctrl_c();
-        reovim_base::editor_globals::set_mod_mask(0);
-        reovim_base::editor_globals::set_mapped_ctrl_c(0);
-        let mut bytes = vec![0u8; 150];
-        let mut length = 0i32;
-        let character = loop {
-            flush();
-            let mut maximum = (bytes.len() as i32 - 6 - length) / 3;
-            if maximum < 10 {
-                bytes.resize(bytes.len() + 100, 0);
-                maximum = (bytes.len() as i32 - 6 - length) / 3;
-            }
-            let mut count = os::reovim_input_get(
-                bytes.as_mut_ptr().add(length as usize),
-                maximum,
-                if length == 0 { -1 } else { 100 },
-                0,
-                events,
-                None,
-            );
-            if count > 0 {
-                count = buffer::fix_input_buffer_slice(&mut bytes[length as usize..], count);
-                length += count;
-            }
-            // Preserve the original controller's second assignment, including partial-input behavior.
-            if count > 0 {
-                length = count;
-            }
-            if length == 0 {
-                continue;
-            }
-            let first = i32::from(bytes[0]);
-            if first == 128 {
-                match decode_prompt_special_key(bytes[1], bytes[2], |k| {
-                    crate::cursor::mouse::reovim_is_mouse_key(k)
-                }) {
-                    PromptSpecialKey::Modifier(mask) => {
-                        reovim_base::editor_globals::set_mod_mask(mask);
-                        length -= 3;
-                        if length > 0 {
-                            bytes.copy_within(3..3 + length as usize, 0);
-                        }
-                        continue;
-                    }
-                    PromptSpecialKey::Skip => {
-                        length -= 3;
-                        if length > 0 {
-                            bytes.copy_within(3..3 + length as usize, 0);
-                        }
-                        continue;
-                    }
-                    PromptSpecialKey::Key(key) => break key,
-                }
-            }
-            if crate::utf8::lead_length(first as u8) as i32 > length {
-                continue;
-            }
-            let nul_pos = (length as usize).min(bytes.len() - 1);
-            bytes[nul_pos] = 0;
-            break crate::utf8::reovim_utf_ptr2char(bytes.as_ptr());
-        };
-        reovim_base::editor_globals::set_mapped_ctrl_c(saved);
-        let mut m = reovim_base::editor_globals::mod_mask();
-        let merged = reovim_base::key_text::merge_ctrl_modifiers(character, &mut m);
-        reovim_base::editor_globals::set_mod_mask(m);
-        merged
-    }
+    reovim_base::editor_globals::set_mapped_ctrl_c(saved);
+    let mut modifiers = reovim_base::editor_globals::mod_mask();
+    let merged = reovim_base::key_text::merge_ctrl_modifiers(character, &mut modifiers);
+    reovim_base::editor_globals::set_mod_mask(modifiers);
+    merged
 }
 /// # Safety
 /// Command-line and keep-message storage have Native ownership; callbacks retain Native ordering.
@@ -280,10 +205,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
 
 #[cfg(test)]
 mod prompt_safe_tests {
-    use super::{
-        K_IGNORE, K_LEFTMOUSE, K_ZERO, PromptSpecialKey, decode_prompt_special_key,
-        format_single_str_template_into,
-    };
+    use super::format_single_str_template_into;
 
     #[test]
     fn formats_translated_yesno_template_preserving_raw_bytes_and_truncating() {
@@ -300,37 +222,5 @@ mod prompt_safe_tests {
         let n3 = format_single_str_template_into(&mut tiny, b"%s (y/n)?", b"abcdef");
         assert_eq!(n3, 5);
         assert_eq!(&tiny[..6], b"abcde\0");
-    }
-
-    #[test]
-    fn decode_prompt_special_key_handles_modifiers_mouse_and_specials() {
-        assert_eq!(
-            decode_prompt_special_key(252, 4, |_| false),
-            PromptSpecialKey::Modifier(4)
-        );
-        assert_eq!(
-            decode_prompt_special_key(254, 88, |_| false),
-            PromptSpecialKey::Key(128)
-        );
-        assert_eq!(
-            decode_prompt_special_key(255, 88, |_| false),
-            PromptSpecialKey::Key(K_ZERO)
-        );
-        let ignore_lo = ((-K_IGNORE) & 0xff) as u8;
-        let ignore_hi = (((-K_IGNORE) >> 8) & 0xff) as u8;
-        assert_eq!(
-            decode_prompt_special_key(ignore_lo, ignore_hi, |_| false),
-            PromptSpecialKey::Skip
-        );
-        let mouse_lo = ((-K_LEFTMOUSE) & 0xff) as u8;
-        let mouse_hi = (((-K_LEFTMOUSE) >> 8) & 0xff) as u8;
-        assert_eq!(
-            decode_prompt_special_key(mouse_lo, mouse_hi, |k| k == K_LEFTMOUSE),
-            PromptSpecialKey::Key(K_LEFTMOUSE)
-        );
-        assert_eq!(
-            decode_prompt_special_key(b'k', b'u', |_| true),
-            PromptSpecialKey::Skip
-        );
     }
 }

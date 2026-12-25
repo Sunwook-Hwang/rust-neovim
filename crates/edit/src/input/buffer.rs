@@ -520,8 +520,7 @@ pub fn reovim_ungetchars(length: i32) {
 fn safe_get(polled: Option<NothingDue>) -> i32 {
     let character = get(polled);
     if character == 0 {
-        // SAFETY: Single-threaded editor runtime; passing null events uses the default wait loop.
-        unsafe { super::prompt::reovim_get_keystroke(ptr::null_mut()) }
+        super::prompt::reovim_get_keystroke(ptr::null_mut())
     } else {
         character
     }
