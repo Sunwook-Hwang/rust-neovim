@@ -262,16 +262,16 @@ fn check_signcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>)
     }
     true
 }
-export!(reovim_check_stl_option, (value:*const u8) -> *const u8, {
-    match parse::validate_statusline(bytes(value), bytes(crate::options::host::status_keys())) {
+/// Checks the `%` items of a status line `format`; null when they are valid, else the message,
+/// which stays in `error` when it names the character.
+pub fn check_stl_option(format: &[u8], error: ErrorRoom<'_>) -> *const u8 {
+    match parse::validate_statusline(format, crate::options::host::STATUS_KEYS) {
         Ok(()) => ptr::null(),
-        Err(parse::StatuslineError::IllegalChar(ch)) => {
-            illegal_char_error(ErrorRoom::new(core::slice::from_raw_parts(STATUS_ERROR.cast(), STATUS_ERROR_CAPACITY)), ch)
-        }
+        Err(parse::StatuslineError::IllegalChar(character)) => illegal_char_error(error, character),
         Err(parse::StatuslineError::UnclosedExpression) => UNCLOSED_EXPRESSION,
         Err(parse::StatuslineError::UnbalancedGroups) => UNBALANCED_GROUPS,
     }
-});
+}
 
 // OptionString, OptionData, OptionSet moved to reovim_base::options_consts.
 /// Whether the callback runs for the local value of the current buffer or window.
@@ -912,13 +912,28 @@ option_cb!(reovim_did_set_varsofttabstop, (args:&mut OptionSet<'_>) -> *const u8
 option_cb!(reovim_did_set_vartabstop, (args:&mut OptionSet<'_>) -> *const u8, {
     set_variable_tabstops(args,BUFFER_TABSTOPS,true)
 });
-export!(reovim_did_set_titleiconstring, (args:&mut OptionSet<'_>, flag:i32) -> *const u8, {
-    let value = args.text().read();
-    if value.to_bytes().contains(&b'%') && reovim_check_stl_option(value.as_ptr().cast_mut().cast()).is_null() { reovim_base::editor_globals::set_stl_syntax(reovim_base::editor_globals::stl_syntax() | flag); }
-    else { reovim_base::editor_globals::set_stl_syntax(reovim_base::editor_globals::stl_syntax() & !flag); }
-    lifecycle::reovim_did_set_title();
+/// `STL_IN_ICON`
+const ICON_FLAG: i32 = 1;
+/// `STL_IN_TITLE`
+const TITLE_FLAG: i32 = 2;
+fn did_set_title_format(args: &mut OptionSet<'_>, flag: i32) -> *const u8 {
+    let has_items = {
+        let value = args.text().read();
+        let format = value.to_bytes();
+        format.contains(&b'%')
+            && parse::validate_statusline(format, crate::options::host::STATUS_KEYS).is_ok()
+    };
+    let others = reovim_base::editor_globals::stl_syntax() & !flag;
+    reovim_base::editor_globals::set_stl_syntax(if has_items { others | flag } else { others });
+    lifecycle::did_set_title();
     ptr::null()
-});
+}
+pub extern "C" fn reovim_did_set_iconstring(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_title_format(args, ICON_FLAG)
+}
+pub extern "C" fn reovim_did_set_titlestring(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_title_format(args, TITLE_FLAG)
+}
 fn parse_hex_byte(pair: &[u8]) -> Option<u8> {
     if pair.len() < 2 {
         return None;
@@ -2515,34 +2530,65 @@ fn parse_rulerformat_width(text: &[u8]) -> Option<i32> {
     (width != 0 && rest.get(consumed) == Some(&b'(')).then_some(width)
 }
 
-export!(reovim_did_set_statustabline_rulerformat, (args:&mut OptionSet<'_>, ruler:bool, column:bool) -> *const u8, {
-    let window = args.window.as_ptr();
-    let option = args.text();
-    if ruler { reovim_base::editor_globals::set_ru_wid(0); }
-    else if column { *WindowRef::from_raw_unchecked(window).field(win::NRWIDTH_LINES) = 0; }
-    let mut result = ptr::null();
-    let statusline = args.index == STATUSLINE_INDEX;
-    if statusline && (args.flags & 1 != 0 || args.flags & 2 == 0) && option.is_empty() {
-        let default = reovim_get_option_default(args.index,args.flags);
-        option.set(bytes(default.data.string.data));
+/// The options that hold the format of a status line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormatOption {
+    Ruler,
+    StatusColumn,
+    StatusLine,
+    /// 'tabline' and 'winbar'
+    Other,
+}
+fn did_set_format(args: &mut OptionSet<'_>, option: FormatOption) -> *const u8 {
+    match option {
+        FormatOption::Ruler => reovim_base::editor_globals::set_ru_wid(0),
+        FormatOption::StatusColumn => args.window.write(win::NRWIDTH_LINES, 0),
+        FormatOption::StatusLine => {
+            let global = args.flags & 1 != 0 || args.flags & 2 == 0;
+            if global && args.text().is_empty() {
+                let row = lifecycle::reovim_get_option(args.index);
+                row.default
+                    .read_text(|default| args.text().set(default.to_bytes()));
+            }
+            if args.window.read(win::FLOATING_WIN) {
+                crate::value::window::win_place_float_again(&mut args.window);
+            }
+        }
+        FormatOption::Other => {}
     }
-    if statusline
-        && let Some(mut win) = reovim_base::typed_refs::LiveWindowMut::from_raw(window).filter(|win| win.read(win::FLOATING_WIN))
-    {
-        crate::value::window::win_place_float_again(&mut win);
+    let value = args.text().read();
+    let format = value.to_bytes();
+    let width = (option == FormatOption::Ruler && format.starts_with(b"%"))
+        .then(|| parse_rulerformat_width(format))
+        .flatten();
+    let result = if width.is_none() && format.starts_with(b"%!") {
+        ptr::null()
+    } else {
+        check_stl_option(format, args.error)
+    };
+    if option == FormatOption::Ruler && result.is_null() {
+        if let Some(width) = width {
+            reovim_base::editor_globals::set_ru_wid(width);
+        }
+        crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     }
-    let value = option.read();
-    let val_bytes = value.to_bytes();
-    if ruler && val_bytes.starts_with(b"%") {
-        if let Some(width) = parse_rulerformat_width(val_bytes) {
-            result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast());
-            if result.is_null() { reovim_base::editor_globals::set_ru_wid(width); }
-            else if !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
-        } else if !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
-    } else if ruler || !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(value.as_ptr().cast()); }
-    if ruler && result.is_null() { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col(); }
     result
-});
+}
+pub extern "C" fn reovim_did_set_rulerformat(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_format(args, FormatOption::Ruler)
+}
+pub extern "C" fn reovim_did_set_statuscolumn(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_format(args, FormatOption::StatusColumn)
+}
+pub extern "C" fn reovim_did_set_statusline(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_format(args, FormatOption::StatusLine)
+}
+pub extern "C" fn reovim_did_set_tabline(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_format(args, FormatOption::Other)
+}
+pub extern "C" fn reovim_did_set_winbar(args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_format(args, FormatOption::Other)
+}
 export!(reovim_parse_border_opt, (value:*mut u8) -> bool, {
     let mut error = crate::script::api_object::ApiError{kind:-1,message:ptr::null_mut()};
     let result = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_win_config_winborder(value,&mut error);

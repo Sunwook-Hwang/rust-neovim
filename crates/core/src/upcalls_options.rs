@@ -6,6 +6,7 @@
 
 use crate::options_facade::*;
 use core::ffi::c_void;
+use reovim_base::options_consts::{ErrorRoom, SharedSlice};
 use reovim_base::typed_refs::LiveWindowMut;
 
 #[allow(clashing_extern_declarations)]
@@ -79,7 +80,10 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
     pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
     pub safe fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8;
-    pub fn reovim_upcall_opt_reovim_check_stl_option(value: *const u8) -> *const u8;
+    pub safe fn reovim_upcall_opt_check_stl_option(
+        format: SharedSlice<'_, u8>,
+        error: ErrorRoom<'_>,
+    ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8);
     pub fn reovim_upcall_opt_reovim_clear_winopt(options: *mut c_void);
     pub fn reovim_upcall_opt_reovim_copy_winopt(from: *mut c_void, o: *mut c_void);

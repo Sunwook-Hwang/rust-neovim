@@ -834,7 +834,7 @@ pub use startup::reovim_set_init_2 as c_set_init_2;
 pub use startup::reovim_set_init_3 as c_set_init_3;
 
 pub use super::ex_set;
-pub use lifecycle::reovim_did_set_title as did_set_title;
+pub use lifecycle::did_set_title;
 pub use lifecycle::reovim_redraw_titles as c_redraw_titles;
 
 pub use super::reovim_did_set_arabic as did_set_arabic;

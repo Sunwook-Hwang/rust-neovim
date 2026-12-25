@@ -2201,7 +2201,12 @@ fn eval_statusline(
     unsafe {
         let text_bytes = helpers::string_bytes(&text);
         if !text_bytes.starts_with(b"%!") {
-            let error = crate::options::reovim_check_stl_option(text.data);
+            let room = [const { core::cell::Cell::new(0) };
+                reovim_base::options_consts::STATUS_ERROR_CAPACITY];
+            let error = crate::options::check_stl_option(
+                reovim_base::options_consts::SharedSlice::new(text_bytes),
+                reovim_base::options_consts::ErrorRoom::new(&room),
+            );
             if !error.is_null() {
                 validation(err, helpers::bytes(error));
                 return helpers::empty_dict();

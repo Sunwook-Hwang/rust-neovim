@@ -151,6 +151,7 @@ pub fn dump_set_option_copy_stats() {
     up::reovim_upcall_opt_dump_set_option_copy_stats()
 }
 pub use reovim_base::text::copy_option_part_cstr as reovim_copy_option_part;
+pub use up::reovim_upcall_opt_check_stl_option as check_stl_option;
 pub use up::reovim_upcall_opt_free_option as free_option;
 pub use up::reovim_upcall_opt_reovim_ExpandOldSetting as reovim_ExpandOldSetting;
 pub use up::reovim_upcall_opt_reovim_ExpandSettingSubtract as reovim_ExpandSettingSubtract;
@@ -159,7 +160,6 @@ pub use up::reovim_upcall_opt_reovim_buf_copy_options as reovim_buf_copy_options
 pub use up::reovim_upcall_opt_reovim_can_bs as reovim_can_bs;
 pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_options;
 pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
-pub use up::reovim_upcall_opt_reovim_check_stl_option as reovim_check_stl_option;
 pub use up::reovim_upcall_opt_reovim_clear_string_option as reovim_clear_string_option;
 pub use up::reovim_upcall_opt_reovim_clear_winopt as reovim_clear_winopt;
 pub use up::reovim_upcall_opt_reovim_copy_winopt as reovim_copy_winopt;

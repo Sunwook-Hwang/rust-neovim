@@ -122,9 +122,6 @@ pub(crate) static set_opt_callback_func: SyncCell<Option<OptionGetter>> = SyncCe
 pub(crate) static expand_eiw: SyncCell<bool> = SyncCell::new(false);
 /// `static int reovim_option_syntax_recursion;`
 pub(crate) static reovim_option_syntax_recursion: SyncCell<i32> = SyncCell::new(0);
-/// `static char reovim_status_option_error[ERR_BUFLEN];`
-pub(crate) static STATUS_OPTION_ERROR: SyncCell<[u8; STATUS_ERROR_CAPACITY]> =
-    SyncCell::new([0; STATUS_ERROR_CAPACITY]);
 /// `static char reovim_option_set_value_error[IOSIZE], reovim_option_set_direct_error[IOSIZE],
 /// reovim_option_set_tty_error[IOSIZE];`
 pub(crate) static SET_VALUE_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
@@ -746,6 +743,7 @@ pub(crate) use super::reovim_did_set_guicursor as did_set_guicursor;
 pub(crate) use super::reovim_did_set_helpfile as did_set_helpfile;
 pub(crate) use super::reovim_did_set_helplang as did_set_helplang;
 pub(crate) use super::reovim_did_set_highlight as did_set_highlight;
+pub(crate) use super::reovim_did_set_iconstring as did_set_iconstring;
 pub(crate) use super::reovim_did_set_inccommand as did_set_inccommand;
 pub(crate) use super::reovim_did_set_iskeyword as did_set_iskeyword;
 pub(crate) use super::reovim_did_set_isopt as did_set_isopt;
@@ -758,6 +756,7 @@ pub(crate) use super::reovim_did_set_mkspellmem as did_set_mkspellmem;
 pub(crate) use super::reovim_did_set_mousescroll as did_set_mousescroll;
 pub(crate) use super::reovim_did_set_optexpr as did_set_optexpr;
 pub(crate) use super::reovim_did_set_pumborder as did_set_pumborder;
+pub(crate) use super::reovim_did_set_rulerformat as did_set_rulerformat;
 pub(crate) use super::reovim_did_set_selection as did_set_selection;
 pub(crate) use super::reovim_did_set_sessionoptions as did_set_sessionoptions;
 pub(crate) use super::reovim_did_set_shada as did_set_shada;
@@ -769,13 +768,18 @@ pub(crate) use super::reovim_did_set_spellfile as did_set_spellfile;
 pub(crate) use super::reovim_did_set_spelllang as did_set_spelllang;
 pub(crate) use super::reovim_did_set_spelloptions as did_set_spelloptions;
 pub(crate) use super::reovim_did_set_spellsuggest as did_set_spellsuggest;
+pub(crate) use super::reovim_did_set_statuscolumn as did_set_statuscolumn;
+pub(crate) use super::reovim_did_set_statusline as did_set_statusline;
 pub(crate) use super::reovim_did_set_str_generic as did_set_str_generic;
+pub(crate) use super::reovim_did_set_tabline as did_set_tabline;
 pub(crate) use super::reovim_did_set_tagcase as did_set_tagcase;
+pub(crate) use super::reovim_did_set_titlestring as did_set_titlestring;
 pub(crate) use super::reovim_did_set_varsofttabstop as did_set_varsofttabstop;
 pub(crate) use super::reovim_did_set_vartabstop as did_set_vartabstop;
 pub(crate) use super::reovim_did_set_verbosefile as did_set_verbosefile;
 pub(crate) use super::reovim_did_set_virtualedit as did_set_virtualedit;
 pub(crate) use super::reovim_did_set_wildmode as did_set_wildmode;
+pub(crate) use super::reovim_did_set_winbar as did_set_winbar;
 pub(crate) use super::reovim_did_set_winborder as did_set_winborder;
 pub(crate) use super::reovim_did_set_winhighlight as did_set_winhighlight;
 pub(crate) use super::reovim_expand_set_chars_option as expand_set_chars_option;
@@ -791,17 +795,10 @@ pub(crate) use super::strings::reovim_did_set_concealcursor as did_set_concealcu
 pub(crate) use super::strings::reovim_did_set_cpoptions as did_set_cpoptions;
 pub(crate) use super::strings::reovim_did_set_diffopt as did_set_diffopt;
 pub(crate) use super::strings::reovim_did_set_formatoptions as did_set_formatoptions;
-pub(crate) use super::strings::reovim_did_set_iconstring as did_set_iconstring;
 pub(crate) use super::strings::reovim_did_set_mouse as did_set_mouse;
-pub(crate) use super::strings::reovim_did_set_rulerformat as did_set_rulerformat;
 pub(crate) use super::strings::reovim_did_set_shortmess as did_set_shortmess;
 pub(crate) use super::strings::reovim_did_set_spellcapcheck as did_set_spellcapcheck;
-pub(crate) use super::strings::reovim_did_set_statuscolumn as did_set_statuscolumn;
-pub(crate) use super::strings::reovim_did_set_statusline as did_set_statusline;
-pub(crate) use super::strings::reovim_did_set_tabline as did_set_tabline;
-pub(crate) use super::strings::reovim_did_set_titlestring as did_set_titlestring;
 pub(crate) use super::strings::reovim_did_set_whichwrap as did_set_whichwrap;
-pub(crate) use super::strings::reovim_did_set_winbar as did_set_winbar;
 pub(crate) use super::strings::reovim_expand_set_concealcursor as expand_set_concealcursor;
 pub(crate) use super::strings::reovim_expand_set_cpoptions as expand_set_cpoptions;
 pub(crate) use super::strings::reovim_expand_set_encoding as expand_set_encoding;
@@ -830,12 +827,8 @@ pub(super) mod host_fns {
     pub fn invalid_argument() -> *const u8 {
         c"E474: Invalid argument".as_ptr().cast()
     }
-    #[inline(always)]
-    pub(crate) fn status_keys() -> *const u8 {
-        c"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@"
-            .as_ptr()
-            .cast()
-    }
+    /// The characters that may follow `%` in the format of a status line.
+    pub(crate) const STATUS_KEYS: &[u8] = b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@";
     #[inline(always)]
     pub fn preview_active() -> *const bool {
         cmdpreview.get().cast_const().cast()

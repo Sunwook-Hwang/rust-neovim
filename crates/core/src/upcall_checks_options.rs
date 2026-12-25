@@ -1,6 +1,7 @@
 //! Compile-time signature verification for `reovim-options` link-time downcalls.
 
 use core::ffi::c_void;
+use reovim_base::options_consts::{ErrorRoom, SharedSlice};
 use reovim_options::upcall_exports as defs;
 use reovim_state::options_facade::*;
 use reovim_state::upcalls_options as decls;
@@ -71,7 +72,7 @@ check_upcall_opt!(
 check_upcall_opt!(reovim_upcall_opt_reovim_can_bs, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_check_buf_options, (*mut c_void));
 check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8);
-check_upcall_opt!(reovim_upcall_opt_reovim_check_stl_option, (*const u8) -> *const u8);
+check_upcall_opt!(reovim_upcall_opt_check_stl_option, (SharedSlice<'_, u8>, ErrorRoom<'_>) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_string_option, (*mut *mut u8));
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_winopt, (*mut c_void));
 check_upcall_opt!(

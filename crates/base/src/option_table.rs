@@ -110,6 +110,15 @@ impl OptionDefault {
         }
     }
 
+    /// Gives `read` the default text; `None` for an option that has no text.
+    pub fn read_text<R>(&self, read: impl FnOnce(&CStr) -> R) -> Option<R> {
+        match self {
+            Self::Boolean(_) | Self::Number(_) => None,
+            Self::Text { own, .. } if own.is_initialized() => Some(read(&own.read())),
+            Self::Text { built_in, .. } => Some(read(built_in)),
+        }
+    }
+
     pub const fn kind(&self) -> OptionKind {
         match self {
             Self::Boolean(_) => OptionKind::Boolean,

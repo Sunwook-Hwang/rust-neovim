@@ -62,16 +62,14 @@ upcall_export!(reovim_upcall_l2s_buflist_add, (filename: *mut u8, flags: i32) ->
 upcall_export!(reovim_upcall_l2s_buflist_findlnum, (buffer: *mut c_void) -> i32, super::buffer_retired::buflist_findlnum(buffer));
 upcall_export!(reovim_upcall_l2s_buflist_findname_exp, (filename: *mut u8) -> *mut c_void, super::buffer_retired::buflist_findname_exp(filename));
 upcall_export!(reovim_upcall_l2s_buflist_new, (full: *mut u8, short: *mut u8, line: i32, flags: i32) -> *mut c_void, super::buffer_retired::buflist_new(full, short, line, flags));
-upcall_export!(
-    reovim_upcall_l2s_maketitle,
-    (),
-    super::buffer_retired::maketitle()
-);
-upcall_export!(
-    reovim_upcall_l2s_do_autochdir,
-    (),
-    super::buffer_retired::do_autochdir()
-);
+#[unsafe(no_mangle)]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_maketitle() {
+    super::buffer_retired::maketitle();
+}
+#[unsafe(no_mangle)]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_do_autochdir() {
+    super::buffer_retired::do_autochdir();
+}
 
 // --- change ---
 #[unsafe(no_mangle)]

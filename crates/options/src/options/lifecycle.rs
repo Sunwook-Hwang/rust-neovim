@@ -62,8 +62,16 @@ pub fn check_blending(window: &mut LiveWindowMut<'_>) {
 }
 option_cb!(reovim_check_win_options,(window:*mut c_void)->(),{let win=WindowRef::from_raw_unchecked(window);reovim_check_winopt(win.field(win::OPTIONS));reovim_check_winopt(win.field(win::ALL_OPTIONS))});
 option_cb!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),{let (from,to)=(WindowRef::from_raw_unchecked(from),WindowRef::from_raw_unchecked(to));reovim_copy_winopt(from.field(win::OPTIONS),to.field(win::OPTIONS));reovim_copy_winopt(from.field(win::ALL_OPTIONS),to.field(win::ALL_OPTIONS));reovim_didset_window_options(to.as_ptr(),true)});
-option_cb!(reovim_did_set_title,()->(),{if reovim_base::editor_globals::starting()!=NO_SCREEN {crate::upcalls_l2_storage::reovim_upcall_l2s_maketitle()}});
-option_cb!(reovim_did_set_title_icon,(args:&mut OptionSet<'_>)->*const u8,{let _=args;reovim_did_set_title();ptr::null()});
+/// Makes the title and the icon text again, but not before the screen is up.
+pub fn did_set_title() {
+    if reovim_base::editor_globals::starting() != NO_SCREEN {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_maketitle();
+    }
+}
+pub extern "C" fn reovim_did_set_title_icon(_args: &mut OptionSet<'_>) -> *const u8 {
+    did_set_title();
+    ptr::null()
+}
 pub extern "C" fn reovim_did_set_modifiable(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_redraw_titles();
     ptr::null()
@@ -72,7 +80,10 @@ pub extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: &mut OptionSet<'_>) 
     reovim_redraw_titles();
     ptr::null()
 }
-option_cb!(reovim_did_set_autochdir,(args:&mut OptionSet<'_>)->*const u8,{let _=args;crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
+pub extern "C" fn reovim_did_set_autochdir(_args: &mut OptionSet<'_>) -> *const u8 {
+    crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();
+    ptr::null()
+}
 pub extern "C" fn reovim_did_set_hlsearch(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
     ptr::null()

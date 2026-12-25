@@ -12,8 +12,6 @@ pub(crate) const UNCLOSED_EXPRESSION: *const u8 =
 /// `e_unbalanced_groups`
 pub(crate) const UNBALANCED_GROUPS: *const u8 =
     crate::options::retired::E_UNBALANCED_GROUPS.as_ptr().cast();
-/// `reovim_status_option_error`
-pub(crate) const STATUS_ERROR: *mut u8 = crate::options::retired::STATUS_OPTION_ERROR.get().cast();
 /// `opt_scl_values`
 pub(crate) const SIGN_VALUES: &[&CStr] = crate::options::retired::OPT_SCL_VALUES;
 /// `reovim_string_option_indices`

@@ -6,10 +6,6 @@ use crate::typed_refs::{BufferRef, WindowRef, buf, win};
 pub(crate) const COLORCOLUMN_OFFSET: usize = win::COLORCOLUMN.offset();
 /// `offsetof(buf_T,b_p_csl)` (BACKSLASH_IN_FILENAME only; 0 otherwise)
 pub(crate) const SLASH_OFFSET: usize = 0;
-/// `STL_IN_ICON`
-pub(crate) const ICON_FLAG: i32 = 1;
-/// `STL_IN_TITLE`
-pub(crate) const TITLE_FLAG: i32 = 2;
 option_cb!(reovim_check_ff_value,(value:*mut u8)->i32,{i32::from(string_flags(bytes(value),super::option_retired::table::OPT_FF_VALUES,false).is_some())});
 option_cb!(reovim_check_string_option,(slot:*mut *mut u8)->(),{if (*slot).is_null() {*slot=crate::options::host::empty()}});
 option_cb!(reovim_free_string_option,(value:*mut u8)->(),{free_option(value)});
@@ -43,8 +39,6 @@ pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 
     }
 }
 option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{super::retired::reovim_spell_compile_cap_direct(args.window.read(win::SYNTAX))});
-option_cb!(reovim_did_set_iconstring,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_titleiconstring(args,ICON_FLAG)});
-option_cb!(reovim_did_set_titlestring,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_titleiconstring(args,TITLE_FLAG)});
 
 pub extern "C" fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"nvic")
@@ -76,11 +70,6 @@ pub extern "C" fn reovim_did_set_whichwrap(args: &mut OptionSet<'_>) -> *const u
 }
 // `whichwrap` has `P_COMMA`, so `,` is valid in values (`WW_ALL`) but omitted from flag completion.
 option_cb!(reovim_expand_set_whichwrap,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"bshl<>[]~".as_ptr().cast_mut().cast(),count,matches)});
-option_cb!(reovim_did_set_rulerformat,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_statustabline_rulerformat(args,true,false)});
-option_cb!(reovim_did_set_statuscolumn,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_statustabline_rulerformat(args,false,true)});
-option_cb!(reovim_did_set_statusline,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_statustabline_rulerformat(args,false,false)});
-option_cb!(reovim_did_set_tabline,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_statustabline_rulerformat(args,false,false)});
-option_cb!(reovim_did_set_winbar,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_statustabline_rulerformat(args,false,false)});
 
 option_cb!(reovim_expand_set_encoding,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::value::mbyte::retired::get_encoding_name,count,matches)});
 option_cb!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name,count,matches)});

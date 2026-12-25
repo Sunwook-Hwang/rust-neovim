@@ -124,7 +124,13 @@ upcall_opt_host!(drop_host reovim_upcall_opt_reovim_check_buf_options, (buffer: 
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8 {
     crate::options::reovim_check_chars_options()
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_check_stl_option, (value: *const u8) -> *const u8, crate::options::reovim_check_stl_option);
+#[unsafe(export_name = "reovim_upcall_opt_check_stl_option")]
+pub extern "C-unwind" fn reovim_upcall_opt_check_stl_option(
+    format: SharedSlice<'_, u8>,
+    error: ErrorRoom<'_>,
+) -> *const u8 {
+    crate::options::check_stl_option(format.get(), error)
+}
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_string_option, (value: *mut *mut u8), crate::options::reovim_clear_string_option);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_winopt, (options: *mut c_void), crate::options::reovim_clear_winopt);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_copy_winopt, (from: *mut c_void, o: *mut c_void), crate::options::reovim_copy_winopt);

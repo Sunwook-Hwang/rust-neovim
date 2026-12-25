@@ -35,8 +35,8 @@ unsafe extern "C-unwind" {
         line: i32,
         flags: i32,
     ) -> *mut c_void;
-    pub fn reovim_upcall_l2s_maketitle();
-    pub fn reovim_upcall_l2s_do_autochdir();
+    pub safe fn reovim_upcall_l2s_maketitle();
+    pub safe fn reovim_upcall_l2s_do_autochdir();
 
     // --- change ---
     pub safe fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>);

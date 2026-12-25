@@ -101,7 +101,7 @@ impl<'a> OldValue<'a> {
 }
 /// `&'a [T]` in the form that `OptionSet` can pass between the crates.
 #[repr(C)]
-struct SharedSlice<'a, T> {
+pub struct SharedSlice<'a, T> {
     start: *const T,
     size: usize,
     items: PhantomData<&'a [T]>,
@@ -113,7 +113,7 @@ impl<T> Clone for SharedSlice<'_, T> {
 }
 impl<T> Copy for SharedSlice<'_, T> {}
 impl<'a, T> SharedSlice<'a, T> {
-    const fn new(items: &'a [T]) -> Self {
+    pub const fn new(items: &'a [T]) -> Self {
         Self {
             start: items.as_ptr(),
             size: items.len(),
@@ -121,7 +121,7 @@ impl<'a, T> SharedSlice<'a, T> {
         }
     }
 
-    const fn get(self) -> &'a [T] {
+    pub const fn get(self) -> &'a [T] {
         // SAFETY: `new` took the two from a slice that is borrowed for `'a`.
         unsafe { core::slice::from_raw_parts(self.start, self.size) }
     }

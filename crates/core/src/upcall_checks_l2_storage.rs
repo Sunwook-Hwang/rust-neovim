@@ -85,11 +85,8 @@ check_upcall_l2s!(
     reovim_upcall_l2s_buflist_new,
     unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, i32) -> *mut c_void
 );
-check_upcall_l2s!(reovim_upcall_l2s_maketitle, unsafe extern "C-unwind" fn());
-check_upcall_l2s!(
-    reovim_upcall_l2s_do_autochdir,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l2s!(reovim_upcall_l2s_maketitle, extern "C-unwind" fn());
+check_upcall_l2s!(reovim_upcall_l2s_do_autochdir, extern "C-unwind" fn());
 
 check_upcall_l2s!(
     reovim_upcall_l2s_change_save_format,
