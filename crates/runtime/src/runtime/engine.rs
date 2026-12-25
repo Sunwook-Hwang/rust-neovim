@@ -2,7 +2,7 @@
 use super::{ScriptContext, reovim_estack_pop, reovim_estack_push, retired, scripts};
 use crate::{
     allocation::{xfree, xstrdup},
-    environment::expand::expand_env_save,
+    environment::expand::expand_env_owned,
     filesystem::os_isdir,
     garray::{GArray, ga_clear_strings},
     options::{field, load, vimrc_found},
@@ -82,34 +82,6 @@ impl Cookie {
 impl Drop for Cookie {
     fn drop(&mut self) {
         self.cleanup();
-    }
-}
-
-/// RAII owner for an `xmalloc`/`xstrdup`-allocated NUL-terminated C string.
-struct OwnedCString(*mut u8);
-
-impl OwnedCString {
-    fn from_raw(ptr: *mut u8) -> Option<Self> {
-        (!ptr.is_null()).then_some(Self(ptr))
-    }
-
-    fn as_mut_ptr(&self) -> *mut u8 {
-        self.0
-    }
-
-    fn into_raw(self) -> *mut u8 {
-        let ptr = self.0;
-        core::mem::forget(self);
-        ptr
-    }
-}
-
-impl Drop for OwnedCString {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was allocated via `xmalloc`/`xstrdup` and is still owned by `self`.
-        unsafe {
-            xfree(self.0.cast());
-        }
     }
 }
 
@@ -256,13 +228,18 @@ fn alternate_rc_tail(tail: &mut [u8]) -> bool {
     false
 }
 
-fn alternate_rc(name: &mut OwnedCString) -> bool {
-    // SAFETY: `name` owns a valid mutable NUL-terminated path buffer.
-    unsafe {
-        let tail = crate::paths::native::tail(name.as_mut_ptr());
-        let len = CStr::from_ptr(tail.cast()).to_bytes().len();
-        alternate_rc_tail(core::slice::from_raw_parts_mut(tail, len))
-    }
+fn name_cstr(name: &[u8]) -> &CStr {
+    CStr::from_bytes_until_nul(name).unwrap_or(c"")
+}
+
+fn alternate_rc(name: &mut [u8]) -> bool {
+    let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let tail = reovim_base::paths::tail_start_offset(
+        &name[..len],
+        reovim_base::paths::HOST_PATH_FLAGS,
+        |b| b.is_ascii_alphabetic(),
+    );
+    alternate_rc_tail(&mut name[tail..len])
 }
 
 pub(crate) fn reovim_do_source_ext(
@@ -281,31 +258,25 @@ pub(crate) fn reovim_do_source_ext(
         let Some(mut name) = (if let Some(fname) = fname {
             if let Some(text) = text {
                 super::lines::reovim_do_source_str_init(&mut cookie, text);
-                OwnedCString::from_raw(xstrdup(fname.as_ptr().cast()))
+                Some(fname.to_bytes_with_nul().to_vec())
             } else {
-                let Some(expanded) =
-                    OwnedCString::from_raw(expand_env_save(fname.as_ptr().cast_mut().cast()))
-                else {
+                let mut expanded = expand_env_owned(fname);
+                expanded.push(0);
+                let raw = crate::paths::native::fix_name(expanded.as_ptr());
+                if raw.is_null() {
                     return 0;
-                };
-                let name =
-                    OwnedCString::from_raw(crate::paths::native::fix_name(expanded.as_mut_ptr()));
-                drop(expanded);
-                if let Some(ref resolved) = name
-                    && os_isdir(CStr::from_ptr(resolved.as_mut_ptr().cast()))
-                {
+                }
+                let resolved = CStr::from_ptr(raw.cast()).to_bytes_with_nul().to_vec();
+                xfree(raw.cast());
+                if os_isdir(name_cstr(&resolved)) {
                     retired::source_message(0, Some(fname));
                     return 0;
                 }
-                name
+                Some(resolved)
             }
         } else {
             debug_assert!(text.is_none());
-            OwnedCString::from_raw(super::commands::reovim_do_source_buffer_init(
-                &mut cookie,
-                eap,
-                ex_lua,
-            ))
+            super::commands::reovim_do_source_buffer_init(&mut cookie, eap, ex_lua)
         }) else {
             return 0;
         };
@@ -325,31 +296,21 @@ pub(crate) fn reovim_do_source_ext(
                 retired::EVENT_SOURCECMD,
                 name.as_mut_ptr(),
                 ptr::null_mut(),
-            ) && autocmd(
-                retired::EVENT_SOURCECMD,
-                CStr::from_ptr(name.as_mut_ptr().cast()),
-            ) {
+            ) && autocmd(retired::EVENT_SOURCECMD, name_cstr(&name))
+            {
                 let ok = !crate::upcalls_features::reovim_upcall_feat_ex_aborting();
                 if ok {
-                    autocmd(
-                        retired::EVENT_SOURCEPOST,
-                        CStr::from_ptr(name.as_mut_ptr().cast()),
-                    );
+                    autocmd(retired::EVENT_SOURCEPOST, name_cstr(&name));
                 }
                 return i32::from(ok);
             }
-            autocmd(
-                retired::EVENT_SOURCEPRE,
-                CStr::from_ptr(name.as_mut_ptr().cast()),
-            );
+            autocmd(retired::EVENT_SOURCEPRE, name_cstr(&name));
         }
         if !cookie.from_memory {
-            cookie.file =
-                super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
+            cookie.file = super::commands::reovim_open_script(name_cstr(&name));
         }
         if cookie.file.is_none() && check_other && alternate_rc(&mut name) {
-            cookie.file =
-                super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
+            cookie.file = super::commands::reovim_open_script(name_cstr(&name));
         }
         if cookie.file.is_none() && !cookie.from_memory {
             verbose(1, fname);
@@ -396,7 +357,7 @@ pub(crate) fn reovim_do_source_ext(
         if sid > 0 {
             item = scripts::script(sid);
         } else if text.is_none() {
-            item = scripts::reovim_new_script_item(name.into_raw(), &mut sid);
+            item = scripts::reovim_new_script_item(xstrdup(name.as_ptr()), &mut sid);
             let owned_script_name = scripts::name(sid);
             field::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF).write(
                 crate::paths::native::path_with_extension(
@@ -404,8 +365,6 @@ pub(crate) fn reovim_do_source_ext(
                     c"lua".as_ptr().cast(),
                 ),
             );
-            // The script now owns the original name. SourcePost needs a private copy.
-            name = OwnedCString(xstrdup(owned_script_name));
             if let Some(out) = ret_sid {
                 *out = sid;
             }
@@ -466,13 +425,13 @@ pub(crate) fn reovim_do_source_ext(
             && !ex_lua
             && !buffer_is_lua()
             && eap.is_some_and(retired::source_range_is_lua);
-        let mut firstline = None;
+        let mut firstline = ptr::null_mut();
         if fname.is_none() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name.as_mut_ptr());
         } else if !item.is_null() && load::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF) {
             nlua_exec_file(name.as_mut_ptr());
         } else {
-            firstline = OwnedCString::from_raw(source_vim(&mut cookie));
+            firstline = source_vim(&mut cookie);
         }
         source_cleanup.armed = false;
 
@@ -504,12 +463,11 @@ pub(crate) fn reovim_do_source_ext(
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);
         }
         cookie.cleanup();
-        drop(firstline);
+        if !firstline.is_null() {
+            xfree(firstline.cast());
+        }
         if text.is_none() && post {
-            autocmd(
-                retired::EVENT_SOURCEPOST,
-                CStr::from_ptr(name.as_mut_ptr().cast()),
-            );
+            autocmd(retired::EVENT_SOURCEPOST, name_cstr(&name));
         }
         1
     }
@@ -522,7 +480,7 @@ fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
 
 #[cfg(test)]
 mod tests {
-    use super::{alternate_rc_tail, has_lua_extension_bytes};
+    use super::{alternate_rc, alternate_rc_tail, has_lua_extension_bytes};
 
     #[test]
     fn has_lua_extension_bytes_matches_exact_and_case_folded() {
@@ -554,5 +512,18 @@ mod tests {
 
         let mut empty = [];
         assert!(!alternate_rc_tail(&mut empty));
+    }
+
+    #[test]
+    fn alternate_rc_flips_leading_dot_and_underscore_in_place() {
+        let mut buf = b"/home/user/.nvimrc\0".to_vec();
+        assert!(alternate_rc(&mut buf));
+        assert_eq!(buf, b"/home/user/_nvimrc\0");
+        assert!(alternate_rc(&mut buf));
+        assert_eq!(buf, b"/home/user/.nvimrc\0");
+
+        let mut other = b"/home/user/init.vim\0".to_vec();
+        assert!(!alternate_rc(&mut other));
+        assert_eq!(other, b"/home/user/init.vim\0");
     }
 }

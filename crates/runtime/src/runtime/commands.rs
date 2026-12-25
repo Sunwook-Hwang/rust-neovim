@@ -7,7 +7,7 @@ use crate::{
     value::abi_types::Exarg,
     value::mbyte::{reovim_convert_setup_ext, reovim_enc_canonize},
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 
 const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 
@@ -165,25 +165,23 @@ pub(super) fn reovim_do_source_buffer_init(
     cookie: &mut super::engine::Cookie,
     e: Option<&Exarg>,
     lua: bool,
-) -> *mut u8 {
-    let Some(e) = e else {
-        return ptr::null_mut();
+) -> Option<Vec<u8>> {
+    let e = e?;
+    let curbuf = crate::value::window::host::curbuf_live()?;
+    let result = if let Some(name) = curbuf.read_cstr(reovim_base::typed_refs::buf::FULL_NAME) {
+        name.to_bytes_with_nul().to_vec()
+    } else {
+        let mut fallback = [0u8; 64];
+        let buf_id = curbuf.read(reovim_base::typed_refs::buf::NUMBER);
+        format_source_buffer_name(&mut fallback, lua, buf_id);
+        let len = fallback
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(fallback.len() - 1);
+        fallback[..=len].to_vec()
     };
     // SAFETY: `curbuf` and `reovim_ml_get` are valid on the main editor thread.
     unsafe {
-        let Some(curbuf) = crate::value::window::host::curbuf_live() else {
-            return ptr::null_mut();
-        };
-        let name = curbuf.read(reovim_base::typed_refs::buf::FULL_NAME);
-        let mut fallback = [0u8; 64];
-        let name_ptr = if name.is_null() {
-            let buf_id = curbuf.read(reovim_base::typed_refs::buf::NUMBER);
-            format_source_buffer_name(&mut fallback, lua, buf_id);
-            fallback.as_mut_ptr()
-        } else {
-            name
-        };
-        let result = xstrdup(name_ptr);
         let arr = lines::buffer_lines(cookie);
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
         for n in e.line1..=e.line2 {
@@ -192,8 +190,8 @@ pub(super) fn reovim_do_source_buffer_init(
             slot.write(xstrdup(line));
         }
         lines::start_buffer(cookie, e.line1 - 1);
-        result
     }
+    Some(result)
 }
 
 pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
