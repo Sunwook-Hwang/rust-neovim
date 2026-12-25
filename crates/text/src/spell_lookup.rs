@@ -137,15 +137,15 @@ fn more(m: &mut MatchInfo<'_>) -> i32 {
         if *m.mi_fend != 0 {
             m.mi_fend = advance(m.mi_fend);
         }
-        let out = m.mi_fword.as_mut_ptr().add(m.mi_fwordlen as usize);
-        characters::reovim_spell_casefold(
-            m.mi_win.as_ptr(),
-            start,
-            m.mi_fend.offset_from(start) as i32,
-            out,
-            254 - m.mi_fwordlen,
-        );
-        let len = text::length(out) as i32;
+        let fword_off = m.mi_fwordlen.max(0) as usize;
+        if let Some(dst) = m.mi_fword.get_mut(fword_off..254) {
+            characters::casefold_window(
+                m.mi_win,
+                core::slice::from_raw_parts(start, m.mi_fend.offset_from(start).max(0) as usize),
+                dst,
+            );
+        }
+        let len = text::length(m.mi_fword.as_ptr().add(fword_off)) as i32;
         m.mi_fwordlen += len;
         len
     }
@@ -440,12 +440,10 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                         let mut folded = [0u8; 254];
                         if (*p).sl_compsylmax < 254 {
                             if input == m.mi_word {
-                                characters::reovim_spell_casefold(
-                                    m.mi_win.as_ptr(),
-                                    input,
-                                    length,
-                                    folded.as_mut_ptr(),
-                                    254,
+                                characters::casefold_window(
+                                    m.mi_win,
+                                    core::slice::from_raw_parts(input, length.max(0) as usize),
+                                    &mut folded,
                                 );
                             } else {
                                 let len = endings[ends] as usize;
@@ -611,7 +609,13 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
         m.mi_fend = input;
         if word(m.mi_fend, w) {
             if camel {
-                m.mi_fend = characters::reovim_spell_camel(input, w, &mut is_camel);
+                let (offset, split) = terminated::settle(input, |text| {
+                    let (offset, split) = characters::camel_split(text, &block);
+                    Some((offset, (offset, split)))
+                })
+                .unwrap_or((0, false));
+                is_camel = split;
+                m.mi_fend = input.add(offset);
             } else {
                 loop {
                     m.mi_fend = advance(m.mi_fend);
@@ -637,12 +641,10 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
         if *m.mi_fend != 0 {
             m.mi_fend = advance(m.mi_fend);
         }
-        characters::reovim_spell_casefold(
-            w,
-            input,
-            m.mi_fend.offset_from(input) as i32,
-            m.mi_fword.as_mut_ptr(),
-            255,
+        characters::casefold_window(
+            window,
+            core::slice::from_raw_parts(input, m.mi_fend.offset_from(input).max(0) as usize),
+            &mut m.mi_fword,
         );
         m.mi_fwordlen = text::length(m.mi_fword.as_ptr()) as i32;
         if is_camel && m.mi_fwordlen > 0 {

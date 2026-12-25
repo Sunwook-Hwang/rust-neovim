@@ -366,20 +366,14 @@ pub(crate) fn find_suggest(
         let len = su.badlen as usize;
         ptr::copy_nonoverlapping(badptr, su.badword.as_mut_ptr(), len);
         su.badword[len] = 0;
-        characters::reovim_spell_casefold(
-            reovim_base::live_state::current_window_ptr(),
-            badptr,
-            su.badlen,
-            su.fbadword.as_mut_ptr(),
-            MAXWLEN as i32,
-        );
+        let text = bad.to_bytes();
+        characters::casefold_curwin(&text[..len], &mut su.fbadword);
         // TODO(vim): make sure su_badword and su_fbadword always end with NUL.
         su.fbadword[len] = 0;
 
         // get caps flags for bad word
         let su_ref = &mut *su;
         // Visual mode can end inside a character: its case is the one of the whole character.
-        let text = bad.to_bytes();
         su_ref.badflags = suggest_score::badword_captype(&text[..characters::char_end(text, len)]);
         if need_cap {
             su_ref.badflags |= WF_ONECAP;

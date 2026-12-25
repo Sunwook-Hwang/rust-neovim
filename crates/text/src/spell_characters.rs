@@ -285,6 +285,25 @@ pub(crate) fn is_word_wide_curwin(slice: &[i32]) -> bool {
     WindowWordTable::with_curwin(|wt| wt.is_word_wide(slice))
 }
 
+/// Safe main-thread casefold of `input` into NUL-terminated `out` using `window`.
+pub(crate) fn casefold_window(window: LiveWindow<'_>, input: &[u8], out: &mut [u8]) -> i32 {
+    if out.is_empty() {
+        return 0;
+    }
+    let block = SpellBlock::of_window(window);
+    let wt = WindowWordTable::new(&block);
+    let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
+        wt.is_word(rest)
+    });
+    i32::from(ok)
+}
+
+/// Safe main-thread camelCase split offset and flag for `text`.
+pub(crate) fn camel_split(text: &[u8], block: &SpellBlock<'_>) -> (usize, bool) {
+    let wt = WindowWordTable::new(block);
+    camel_split_offset(text, wt.arabic, |slice| wt.is_word(slice), upper)
+}
+
 /// Safe main-thread casefold of `input` into NUL-terminated `out` using the current window.
 pub(crate) fn casefold_curwin(input: &[u8], out: &mut [u8]) -> i32 {
     if out.is_empty() {
@@ -705,28 +724,6 @@ pub extern "C-unwind" fn reovim_spell_character_type(c: i32) -> i32 {
 }
 
 /// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_camel(
-    start: *mut u8,
-    w: *mut c_void,
-    result: *mut bool,
-) -> *mut u8 {
-    // SAFETY: Caller passes NUL-terminated `start`, live window `w`, and writable `result`.
-    unsafe {
-        let block = SpellBlock::of_window(LiveWindow::from_raw(w).expect("window is not null"));
-        let wt = WindowWordTable::new(&block);
-        let (offset, split) = terminated::settle(start, |text| {
-            let (offset, split) =
-                camel_split_offset(text, wt.arabic, |slice| wt.is_word(slice), upper);
-            Some((offset, (offset, split)))
-        })
-        .unwrap_or((0, false));
-        *result = split;
-        start.add(offset)
-    }
-}
-
-/// # Safety
 /// Flags obey the Native spelling bit layout.
 pub extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
     valid_case(word, tree)
@@ -830,33 +827,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword_nmw(p: *const u8, w: *const 
         let wt = WindowWordTable::new(&block);
         is_word_codepoint(c, wt.table, wt.cjk, class)
     }
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_casefold(
-    w: *const c_void,
-    str: *const u8,
-    len: i32,
-    buf: *mut u8,
-    capacity: i32,
-) -> i32 {
-    if capacity <= 0 {
-        return 0;
-    }
-    // SAFETY: Caller provides `len` readable bytes at `str`, `capacity` writable bytes at `buf`, and live window `w`.
-    let (input, out, block) = unsafe {
-        (
-            core::slice::from_raw_parts(str, len.max(0) as usize),
-            core::slice::from_raw_parts_mut(buf, capacity as usize),
-            SpellBlock::of_window(LiveWindow::from_raw(w.cast_mut()).expect("window is not null")),
-        )
-    };
-    let wt = WindowWordTable::new(&block);
-    let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
-        wt.is_word(rest)
-    });
-    i32::from(ok)
 }
 
 /// # Safety
