@@ -4,6 +4,7 @@ use super::{
     retired::{diff_update_host, diff_window_host},
     update_current_diff,
 };
+use crate::value::ex_command::ExCommand;
 use crate::{
     allocation::xstrdup as copy_text,
     fold,
@@ -173,7 +174,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
     }
 }
 
-pub(super) fn reovim_ex_diffthis() {
+pub fn reovim_ex_diffthis() {
     // SAFETY: Main-thread `:diffthis` on `curwin`.
     unsafe {
         reovim_diff_win_options(*crate::value::window::host::current_win(), true);
@@ -277,8 +278,8 @@ fn split_window() -> bool {
     window::reovim_win_split(0, flags) != 0
 }
 
-pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
-    // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
+pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
+    // SAFETY: The current window is live on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();
         let old_buffer = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
@@ -289,7 +290,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
         if !split_window() {
             return;
         }
-        (*e).cmdidx = diff_window_host().split_command;
+        e.set_cmdidx(diff_window_host().split_command);
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
         )
@@ -319,15 +320,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
     }
 }
 
-pub(super) fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) -> bool {
-    // SAFETY: Caller passes live `Exarg`, `old` window, and NUL-terminated `path`.
+pub(super) fn open_patch(e: &mut ExCommand<'_>, old: *mut c_void, path: &CStr) -> bool {
+    // SAFETY: Caller passes the live window `old`.
     unsafe {
         if !split_window() {
             return false;
         }
-        (*e).cmdidx = diff_window_host().split_command;
-        (*e).arg = path;
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
+        e.set_cmdidx(diff_window_host().split_command);
+        e.with_arg(&mut path.to_bytes_with_nul().to_vec(), |e| {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
+        });
         if *crate::value::window::host::current_win() == old
             || !window::control::reovim_win_valid(old)
         {

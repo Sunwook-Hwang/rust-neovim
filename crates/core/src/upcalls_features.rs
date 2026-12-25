@@ -374,8 +374,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_ex_discard_current_exception();
     pub safe fn reovim_upcall_feat_ex_aborted_in_try() -> bool;
     pub safe fn reovim_upcall_feat_ex_update_force_abort();
-    pub fn reovim_upcall_feat_ex_cstack_index(stack: *const core::ffi::c_void) -> i32;
-    pub fn reovim_upcall_feat_ex_finish_cstack(stack: *mut core::ffi::c_void) -> bool;
     pub fn reovim_upcall_feat_prof_time_msg(mesg: *const u8, start: *const core::ffi::c_void);
     pub fn reovim_upcall_feat_prof_startup_message(
         mesg: *const u8,

@@ -319,18 +319,9 @@ pub(crate) fn reovim_ex_preview_edit(e: &mut ExCommand<'_>) {
     reovim_ex_back_window(win);
 }
 
-/// [`edit_command`] for callers that hold the C record.
-///
-/// # Safety
-/// `e` is the running command as `ExCommand::new` wants it, and `old` is null or a window pointer.
-pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void) {
-    // SAFETY: The caller contract is the one of `ExCommand::new`.
-    edit_command(&mut unsafe { ExCommand::new(&mut *e) }, old);
-}
-
 /// Runs `:edit`, `:visual`, `:view` and the commands that split first. `old` is the window that was
 /// current before such a split, or null.
-pub(crate) fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
+pub fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
     if reovim_base::editor_globals::exmode_active() && matches_command(e.cmdidx, &[11, 12]) {
         reovim_base::editor_globals::set_exmode_active(false);
         super::ex_docmd_retired::set_ex_pressedreturn(false);

@@ -413,7 +413,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
             } else if reovim_base::editor_globals::check_cstack() {
                 let body = source.and_then(LineSource::body);
                 if body.is_some_and(|body| body.is_script() && body.state.finished.get()) {
-                    super::ex_docmd_retired::do_finish(&mut e, true);
+                    super::ex_docmd_retired::do_finish(&mut ExCommand::new(&mut e), true);
                 } else if body.is_some_and(|body| body.is_function())
                     && super::ex_docmd_retired::current_func_returned()
                 {

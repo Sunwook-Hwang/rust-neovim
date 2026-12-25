@@ -12,7 +12,7 @@ use crate::{
     },
     upcalls_l4_eval::reovim_upcall_l4e_do_exedit as reovim_do_exedit,
     upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
-    value::abi_types::Exarg,
+    value::ex_command::ExCommand,
     value::{self, Dict, List, Value, abi_types::ScriptContext, arg_check::ArgType},
 };
 use core::{
@@ -20,22 +20,24 @@ use core::{
     ptr,
 };
 
-pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` on the main thread.
+/// `:scriptnames`.
+pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
+    // SAFETY: The names of the scripts and the name buffer end in a NUL, on the main thread.
     unsafe {
-        if (*e).addr_count > 0 || *(*e).arg != 0 {
-            if (*e).addr_count > 0 {
-                let id = (*e).line2;
+        if e.addr_count > 0 || !e.arg().is_empty() {
+            let name = if e.addr_count > 0 {
+                let id = e.line2;
                 if !(1..=(*script_items.get()).len).contains(&id) {
                     retired::script_id_error(None);
                     return;
                 }
-                (*e).arg = scripts::name(id);
+                scripts::name(id)
             } else {
-                retired::expand_script_name(CStr::from_ptr((*e).arg.cast()));
-                (*e).arg = NAMEBUFF;
-            }
-            reovim_do_exedit(e, ptr::null_mut());
+                retired::expand_script_name(e.arg_cstr());
+                NAMEBUFF
+            };
+            let mut name = CStr::from_ptr(name.cast()).to_bytes_with_nul().to_vec();
+            e.with_arg(&mut name, |e| reovim_do_exedit(e, ptr::null_mut()));
             return;
         }
         message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);

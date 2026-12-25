@@ -1028,7 +1028,7 @@ pub(in crate::value::normal_mode) fn keyword_terminal_map() {
 }
 pub(in crate::value::normal_mode) fn update_diffs() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { ex_diffupdate(ptr::null_mut()) }
+    reovim_display::diff::retired::update_diffs(false);
 }
 pub(in crate::value::normal_mode) fn finish_startup_timing() {
     let has_timer = !read_global::<*mut c_void, _>(&globals::time_fd).is_null();

@@ -106,7 +106,7 @@ fn the_argument_returns_to_its_start_and_the_name_can_change() {
 }
 
 #[test]
-#[should_panic(expected = "at < self.text_at(text).len()")]
+#[should_panic(expected = "byte 0 is past the text")]
 fn a_missing_command_name_cannot_change() {
     let mut raw = exarg();
     ExCommand::with_line(&mut raw, &mut [0], 0)

@@ -11,7 +11,7 @@ use reovim_edit::{
 };
 use reovim_eval::{ex_session::retired as session, version::retired as version};
 use reovim_lua::lua::converter::{executor, secure};
-use reovim_runtime::upcall_exports as runtime;
+use reovim_runtime::runtime;
 use reovim_ui::{
     matches::retired as matches, menu::retired as menu, signs::commands as signs, syntax,
 };
@@ -25,7 +25,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     display: register::entry_ex_display,
     doautoall: reovim_events::autocmd::context::reovim_autocmd_all_buffers,
     emenu: menu::ex_emenu,
-    finish: runtime::reovim_upcall_rt_ex_finish,
+    finish: runtime::commands::reovim_ex_finish,
     history: cmdhist::entry_ex_history,
     intro: version::ex_intro,
     jumps: |_| reovim_edit::value::marks::reovim_ex_jumps(),
@@ -41,17 +41,17 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     menu: menu::ex_menu,
     menutranslate: menu::ex_menutranslate,
     mkrc: session::c_ex_mkrc,
-    options: runtime::reovim_upcall_rt_ex_options,
+    options: |_| runtime::commands::reovim_ex_options(),
     ownsyntax: syntax::entry_ex_ownsyntax,
-    packadd: runtime::reovim_upcall_rt_ex_packadd,
-    packloadall: runtime::reovim_upcall_rt_ex_packloadall,
+    packadd: |command| runtime::pack::reovim_ex_packadd(command),
+    packloadall: |command| runtime::pack::reovim_ex_packloadall(command),
     retab: indent::entry_ex_retab,
-    runtime: runtime::reovim_upcall_rt_ex_runtime,
-    scriptencoding: runtime::reovim_upcall_rt_ex_scriptencoding,
-    scriptnames: runtime::reovim_upcall_rt_ex_scriptnames,
+    runtime: |command| runtime::source::reovim_ex_runtime(command),
+    scriptencoding: |command| runtime::commands::reovim_ex_scriptencoding(command),
+    scriptnames: runtime::script_info::reovim_ex_scriptnames,
     set: reovim_options::options::ex_set,
     sign: signs::ex_sign,
-    source: runtime::reovim_upcall_rt_ex_source,
+    source: runtime::commands::reovim_ex_source,
     syntax: syntax::entry_ex_syntax,
     syntime: syntax::entry_ex_syntime,
     trust: secure::entry_ex_trust,

@@ -140,7 +140,7 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
     }
 }
 
-pub(super) fn reovim_ex_diffupdate(force: bool) {
+pub fn reovim_ex_diffupdate(force: bool) {
     // SAFETY: Main-thread `:diffupdate` on the live current tabpage.
     unsafe {
         let h = diff_update_host();

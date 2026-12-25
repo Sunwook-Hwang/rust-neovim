@@ -3,6 +3,7 @@ use super::{retired::diff_update_host, windows};
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(unix)]
 use crate::filesystem::{executable::os_chdir, tempdir::get as vim_gettempdir};
+use crate::value::ex_command::ExCommand;
 use crate::{
     allocation::xfree,
     autocmd::{dispatch, groups},
@@ -125,7 +126,7 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
     }
 }
 
-pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
+pub fn reovim_ex_diffpatch(e: &mut ExCommand<'_>) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();
@@ -151,12 +152,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
         {
             return;
         }
-        let arg = if (*e).arg.is_null() {
-            c""
-        } else {
-            CStr::from_ptr((*e).arg.cast())
-        };
-        apply(arg, &orig, &new);
+        apply(e.arg_cstr(), &orig, &new);
         if !has_nonempty_file(new.as_cstr()) {
             error(6);
             return;
@@ -168,11 +164,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
         .cast_const();
         let name = (!fname.is_null())
             .then(|| [CStr::from_ptr(fname.cast()).to_bytes(), b".new\0"].concat());
-        if windows::open_patch(e, old, new.as_ptr())
+        if windows::open_patch(e, old, new.as_cstr())
             && let Some(mut name) = name
         {
-            (*e).arg = name.as_mut_ptr();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file(e);
+            e.with_arg(&mut name, crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file);
             if groups::reovim_autocmd_group_exists(
                 c"filetypedetect".as_ptr().cast(),
                 core::ptr::null(),

@@ -6,6 +6,7 @@ use super::{
     transfer::reovim_diffgetput,
     update::reovim_ex_diffupdate,
 };
+use crate::value::ex_command::ExCommand;
 use crate::{
     autocmd::{context, dispatch},
     fold,
@@ -99,7 +100,7 @@ fn select_other(e: &Exarg) -> Option<usize> {
     }
 }
 
-fn include_neighbor(e: &mut Exarg) {
+fn include_neighbor(e: &mut ExCommand<'_>) {
     let check = |line| {
         reovim_base::live_state::current_window()
             .map_or_else(LineState::default, |win| line_state(win, line, true))
@@ -115,12 +116,12 @@ fn include_neighbor(e: &mut Exarg) {
                 prev.fill >= 0 && prev.status == 0
             })
         {
-            e.line2 += 1;
+            e.set_line2(e.line2 + 1);
             return;
         }
     }
     if e.line1 > 0 {
-        e.line1 -= 1;
+        e.set_line1(e.line1 - 1);
     }
 }
 
@@ -171,7 +172,8 @@ fn finish() {
     }
 }
 
-pub unsafe extern "C-unwind" fn reovim_ex_diffgetput(e: *mut Exarg) {
+/// `:diffget` and `:diffput`.
+pub fn reovim_ex_diffgetput(e: &mut ExCommand<'_>) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let commands = diff_command_host();
@@ -179,20 +181,20 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffgetput(e: *mut Exarg) {
             (commands.error)(99, b"");
             return;
         };
-        let Some(other) = select_other(&*e) else {
+        let Some(other) = select_other(e) else {
             return;
         };
         reovim_base::diff_state::set_diff_busy(true);
-        if (*e).addr_count == 0 {
-            include_neighbor(&mut *e);
+        if e.addr_count == 0 {
+            include_neighbor(e);
         }
         let mut save = MaybeUninit::<AutoCommandSave>::uninit();
-        if (*e).cmdidx != commands.get {
+        if e.cmdidx != commands.get {
             let target = current_diff(|diff| diff.buffers[other])
                 .map_or(core::ptr::null_mut(), |buffer| buffer.as_ptr());
             context::reovim_autocmd_prepare(save.as_mut_ptr(), target);
         }
-        let (from, to) = if (*e).cmdidx == commands.get {
+        let (from, to) = if e.cmdidx == commands.get {
             (other, current)
         } else {
             (current, other)
@@ -210,8 +212,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffgetput(e: *mut Exarg) {
                 return;
             }
         }
-        reovim_diffgetput((*e).addr_count, current, from, to, (*e).line1, (*e).line2);
-        if (*e).cmdidx != commands.get {
+        reovim_diffgetput(e.addr_count, current, from, to, e.line1, e.line2);
+        if e.cmdidx != commands.get {
             if reovim_base::editor_globals::key_typed() {
                 undo::reovim_undo_sync(false);
             }
@@ -236,13 +238,14 @@ pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
         };
         arg.push(0);
         let mut e = Exarg::new();
-        e.arg = arg.as_mut_ptr();
         e.cmdidx = if put { h.put } else { h.get };
         e.line1 = load(
             *crate::value::window::host::current_win(),
             crate::value::window::host::win_cursor(),
         );
         e.line2 = e.line1;
-        reovim_ex_diffgetput(&mut e);
+        let mut command =
+            ExCommand::with_line(&mut e, &mut arg, 0).expect("the count ends in a NUL");
+        reovim_ex_diffgetput(&mut command);
     }
 }

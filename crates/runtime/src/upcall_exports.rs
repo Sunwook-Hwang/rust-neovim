@@ -72,19 +72,17 @@ e!(
 );
 
 // Facade & table shims (upcalls_runtime.rs):
-e!(reovim_upcall_rt_ex_finish, (eap: *mut Exarg), rt::commands::reovim_ex_finish(eap));
-e!(reovim_upcall_rt_ex_options, (_eap: *mut Exarg), rt::commands::reovim_ex_options());
-e!(reovim_upcall_rt_ex_packadd, (eap: *mut Exarg), rt::pack::reovim_ex_packadd(eap));
-e!(reovim_upcall_rt_ex_packloadall, (eap: *mut Exarg), rt::pack::reovim_ex_packloadall(eap));
-e!(reovim_upcall_rt_ex_runtime, (eap: *mut Exarg), rt::source::reovim_ex_runtime(eap));
-e!(reovim_upcall_rt_ex_scriptencoding, (eap: *mut Exarg), rt::commands::reovim_ex_scriptencoding(eap));
-e!(reovim_upcall_rt_ex_scriptnames, (eap: *mut Exarg), rt::script_info::reovim_ex_scriptnames(eap));
-e!(reovim_upcall_rt_ex_source, (eap: *mut Exarg), rt::commands::reovim_ex_source(eap));
 #[unsafe(export_name = "reovim_upcall_rt_visit_directories")]
 pub fn reovim_upcall_rt_visit_directories(name: &CStr, visit: &mut dyn FnMut(&CStr)) {
     rt::search::visit_directories(name, visit);
 }
-e!(reovim_upcall_rt_do_finish, (eap: *mut Exarg, reanimate: bool), rt::commands::reovim_do_finish(eap, reanimate));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_do_finish(
+    command: &mut reovim_features::ex_command::ExCommand<'_>,
+    reanimate: bool,
+) {
+    rt::commands::reovim_do_finish(command, reanimate);
+}
 e!(reovim_upcall_rt_do_source, (fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32, rt::commands::reovim_do_source(fname, check_other, is_vimrc, ret_sid));
 e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));
 e!(reovim_upcall_rt_estack_push, (kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry, rt::reovim_estack_push(kind, name, lnum));
@@ -98,7 +96,6 @@ e!(reovim_upcall_rt_script_autoload, (name: *const u8, name_len: usize, reload: 
 e!(safe reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));
 e!(reovim_upcall_rt_source_runtime, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime(name, flags));
 e!(reovim_upcall_rt_source_runtime_vim_lua, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime_vim_lua(name, flags));
-e!(reovim_upcall_rt_sourcing_a_script, (eap: *mut Exarg) -> i32, rt::lines::reovim_sourcing_a_script(eap));
 e!("Rust" reovim_upcall_rt_stacktrace_create, () -> *mut List, rt::reovim_stacktrace_create());
 e!(reovim_upcall_rt_autoload_name, (name: *const u8, len: usize) -> *mut u8, rt::reovim_autoload_name(name, len));
 e!(
@@ -121,5 +118,8 @@ e!(reovim_upcall_rt_runtime_inspect, (arena: *mut Arena) -> Array, rt::named::re
 e!(reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: Array, all: bool, arena: *mut Arena) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
 e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
 e!(reovim_upcall_rt_did_set_runtimepackpath, (_args: *mut c_void) -> *const u8, rt::cache::reovim_did_set_runtimepackpath());
-e!(reovim_upcall_rt_cmd_source_buffer, (eap: *const Exarg, ex_lua: bool), rt::commands::reovim_cmd_source_buffer(eap, ex_lua));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_cmd_source_buffer(command: &Exarg, ex_lua: bool) {
+    rt::commands::reovim_cmd_source_buffer(command, ex_lua);
+}
 e!(reovim_upcall_rt_find_script_by_name, (name: *const u8) -> i32, rt::scripts::reovim_find_script_by_name(name));

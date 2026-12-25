@@ -72,8 +72,6 @@ unsafe extern "C-unwind" {
         h: *mut U,
     ) -> N;
     pub fn reovim_upcall_l4e_append_redir(a: *mut u8, b: usize, c: U, d: U);
-    pub fn reovim_upcall_l4e_ex_file(a: *mut Exarg);
-    pub fn reovim_upcall_l4e_do_exedit(a: *mut Exarg, b: V);
     pub fn reovim_upcall_l4e_ex_errmsg(a: U, b: U) -> *mut u8;
     pub fn reovim_upcall_l4e_cmd_find_nextcmd(a: U) -> *mut u8;
     pub fn reovim_upcall_l4e_cmd_check_nextcmd(a: *mut u8) -> *mut u8;
@@ -103,7 +101,6 @@ unsafe extern "C-unwind" {
         g: B,
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
-    pub fn reovim_upcall_l4e_ex_cd(a: *mut Exarg);
     pub fn reovim_upcall_l4e_cmd_can_abandon(a: V, b: B) -> B;
     pub fn reovim_upcall_l4e_do_ecmd(
         a: N,
@@ -318,8 +315,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
-    pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut Exarg);
-    pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut Exarg) -> B;
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
@@ -336,6 +331,19 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// Runs `:edit` or a command like it; `old_window` was current before it split, or is null.
+    pub safe fn reovim_upcall_l4e_do_exedit(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+        old_window: V,
+    );
+    pub safe fn reovim_upcall_l4e_ex_file(command: &mut crate::value::ex_command::ExCommand<'_>);
+    pub safe fn reovim_upcall_l4e_ex_cd(command: &mut crate::value::ex_command::ExCommand<'_>);
+    pub safe fn reovim_upcall_l4e_x_ex_breakadd(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    );
+    pub safe fn reovim_upcall_l4e_x_dbg_check_skipped(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    ) -> B;
     pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
     /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
     pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
@@ -633,8 +641,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_x_ex_breakadd(*mut Exarg);
-        reovim_upcall_l4e_x_dbg_check_skipped(*mut Exarg) -> B;
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);

@@ -69,15 +69,10 @@ fn reovim_get_runtime_cmd_flags(arg: &mut &[u8], len: usize) -> i32 {
     0
 }
 
-pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
-    let (arg_bytes, forceit) = unsafe {
-        (
-            CStr::from_ptr((*e).arg.cast()).to_bytes_with_nul(),
-            (*e).forceit != 0,
-        )
-    };
-    let mut arg = arg_bytes;
+/// `:runtime`.
+pub fn reovim_ex_runtime(e: &Exarg) {
+    let forceit = e.forceit != 0;
+    let mut arg = e.argument().to_bytes_with_nul();
     let len = skip_to_white_len(&arg[..arg.len() - 1]);
     let flags = reovim_get_runtime_cmd_flags(&mut arg, len) | i32::from(forceit);
     do_in_runtimepath(

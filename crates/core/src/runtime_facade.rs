@@ -49,7 +49,6 @@ pub mod retired {
         reovim_upcall_rt_script_is_lua as c_script_is_lua,
         reovim_upcall_rt_source_runtime as c_source_runtime,
         reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
-        reovim_upcall_rt_sourcing_a_script as c_sourcing_a_script,
         reovim_upcall_rt_stacktrace_create as c_stacktrace_create,
     };
     pub use crate::value::abi_types::{exestack, script_items};

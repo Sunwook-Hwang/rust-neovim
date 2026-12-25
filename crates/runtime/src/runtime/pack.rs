@@ -131,13 +131,11 @@ pub(super) fn reovim_load_start_packages() {
     }
     reovim_update_runtime_search_path_thread(false);
 }
-pub(crate) fn reovim_ex_packloadall(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` on the main thread.
-    unsafe {
-        if !reovim_base::editor_globals::did_source_packages() || (*e).forceit != 0 {
-            reovim_add_pack_start_dirs();
-            reovim_load_start_packages();
-        }
+/// `:packloadall`.
+pub fn reovim_ex_packloadall(e: &Exarg) {
+    if !reovim_base::editor_globals::did_source_packages() || e.forceit != 0 {
+        reovim_add_pack_start_dirs();
+        reovim_load_start_packages();
     }
 }
 fn prof_startup_message(msg: &CStr) {
@@ -176,14 +174,9 @@ pub(crate) fn reovim_load_plugins() {
     source_runtime_vim_lua(pattern, ALL | AFTER);
     prof_startup_message(c"loading after plugins");
 }
-pub(crate) fn reovim_ex_packadd(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
-    let (forceit, arg) = unsafe {
-        (
-            (*e).forceit != 0,
-            CStr::from_ptr((*e).arg.cast()).to_bytes(),
-        )
-    };
+/// `:packadd`.
+pub fn reovim_ex_packadd(e: &Exarg) {
+    let (forceit, arg) = (e.forceit != 0, e.argument().to_bytes());
     let mode = if forceit {
         PackMode::AddOnly
     } else {

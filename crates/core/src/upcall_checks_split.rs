@@ -323,19 +323,9 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_ex_aborting
 );
 check_upcall_same!(
-    reovim_upcall_feat_ex_cstack_index,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_cstack_index,
-    reovim_features::reovim_upcall_feat_ex_cstack_index
-);
-check_upcall_same!(
     reovim_upcall_feat_ex_discard_current_exception,
     reovim_state::upcalls_features::reovim_upcall_feat_ex_discard_current_exception,
     reovim_features::reovim_upcall_feat_ex_discard_current_exception
-);
-check_upcall_same!(
-    reovim_upcall_feat_ex_finish_cstack,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_finish_cstack,
-    reovim_features::reovim_upcall_feat_ex_finish_cstack
 );
 check_upcall_same!(
     reovim_upcall_feat_ex_update_force_abort,
@@ -795,19 +785,9 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_autoload_name
 );
 check_upcall_same!(
-    reovim_upcall_rt_cmd_source_buffer,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_cmd_source_buffer,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_cmd_source_buffer
-);
-check_upcall_same!(
     reovim_upcall_rt_did_set_runtimepackpath,
     reovim_state::upcalls_runtime::reovim_upcall_rt_did_set_runtimepackpath,
     reovim_runtime::upcall_exports::reovim_upcall_rt_did_set_runtimepackpath
-);
-check_upcall_same!(
-    reovim_upcall_rt_do_finish,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_do_finish,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_do_finish
 );
 check_upcall_same!(
     reovim_upcall_rt_visit_directories,
@@ -843,46 +823,6 @@ check_upcall_same!(
     reovim_upcall_rt_estack_sfile,
     reovim_state::upcalls_runtime::reovim_upcall_rt_estack_sfile,
     reovim_runtime::upcall_exports::reovim_upcall_rt_estack_sfile
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_finish,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_finish,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_finish
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_options,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_options,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_options
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_packadd,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_packadd,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_packadd
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_packloadall,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_packloadall,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_packloadall
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_runtime,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_runtime,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_runtime
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_scriptencoding,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_scriptencoding,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_scriptencoding
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_scriptnames,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_scriptnames,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_scriptnames
-);
-check_upcall_same!(
-    reovim_upcall_rt_ex_source,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_source,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_source
 );
 check_upcall_same!(
     reovim_upcall_rt_find_script_by_name,
@@ -958,11 +898,6 @@ check_upcall_same!(
     reovim_upcall_rt_source_runtime_vim_lua,
     reovim_state::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua,
     reovim_runtime::upcall_exports::reovim_upcall_rt_source_runtime_vim_lua
-);
-check_upcall_same!(
-    reovim_upcall_rt_sourcing_a_script,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_sourcing_a_script,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_sourcing_a_script
 );
 check_upcall_same!(
     reovim_upcall_rt_stacktrace_create,

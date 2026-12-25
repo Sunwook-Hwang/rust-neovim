@@ -9,7 +9,7 @@ use super::{
     retired, rewind_conditionals,
 };
 use crate::{
-    ex_command::ExCommand,
+    ex_command::{ExCommand, InCommandLoop},
     upcalls_l4_eval as l4e,
     value::{TypedPayload, Value, expr_types::EvalArg},
 };
@@ -351,6 +351,6 @@ pub fn reovim_ex_try(command: &mut ExCommand<'_>) {
     }
 }
 
-pub extern "C-unwind" fn reovim_ex_endfunction(_e: *mut c_void) {
+pub fn reovim_ex_endfunction() {
     retired::reovim_ex_command_endfunction();
 }

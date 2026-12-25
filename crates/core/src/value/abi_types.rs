@@ -5,7 +5,10 @@
 use crate::value::Callback;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
-use reovim_base::{SyncCell, line_source::LineSource};
+use reovim_base::{
+    SyncCell,
+    line_source::{LineSource, SourceKind},
+};
 
 // --- L3 (`regex`, `search::patterns`) ---
 
@@ -290,6 +293,14 @@ impl Exarg {
         // SAFETY: A command's text is null or points into its NUL-terminated line, which lives as
         // long as the record is used.
         unsafe { CStr::from_ptr(self.arg.cast()) }
+    }
+
+    /// Whether the command is read from a script that is being sourced.
+    #[must_use]
+    pub fn reads_script(&self) -> bool {
+        self.source
+            .get()
+            .is_some_and(|source| source.kind() == SourceKind::Script)
     }
 
     /// The line from the command name on, up to its NUL; empty when there is none.

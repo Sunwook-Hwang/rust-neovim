@@ -62,12 +62,6 @@ c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
 c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);
 c!(reovim_upcall_l4d_diff_lnum_win, (N, V) -> N);
-c!(reovim_upcall_l4d_ex_diffupdate, (V));
-c!(reovim_upcall_l4d_ex_diffpatch, (V));
-c!(reovim_upcall_l4d_ex_diffsplit, (V));
-c!(reovim_upcall_l4d_ex_diffthis, (V));
-c!(reovim_upcall_l4d_ex_diffoff, (V));
-c!(reovim_upcall_l4d_ex_diffgetput, (V));
 
 // L4 display (`fuzzy`) upcalls.
 c!(reovim_upcall_l4d_fuzzy_match, (*mut u8, *const u8, B, *mut N, *mut u32, N) -> B);

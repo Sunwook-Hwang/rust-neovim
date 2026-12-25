@@ -102,7 +102,10 @@ e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
 e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
 e!(reovim_upcall_l4e_get_address, (a: *mut Exarg, b: *mut *mut u8, c: N, d: B, e: B, f: N, g: N, h: *mut U) -> N, cp::reovim_get_address(a, b, c, d, e, f, g, h));
 e!(reovim_upcall_l4e_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::append_redir(a, b, c, d));
-e!(reovim_upcall_l4e_ex_file, (a: *mut Exarg), cwr::reovim_ex_file(&mut ExCommand::new(&mut *a)));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_ex_file(command: &mut ExCommand<'_>) {
+    cwr::reovim_ex_file(command);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N {
     csv::run_command(command)
@@ -115,7 +118,10 @@ pub fn reovim_upcall_l4e_run_lines(
 ) -> N {
     ccl::run_lines(line, source, flags)
 }
-e!(reovim_upcall_l4e_do_exedit, (a: *mut Exarg, b: V), ce::reovim_do_exedit(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_exedit(command: &mut ExCommand<'_>, old_window: *mut c_void) {
+    ce::edit_command(command, old_window);
+}
 e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b));
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
 e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_check_nextcmd(a));
@@ -151,7 +157,10 @@ e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
 e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));
 e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
-e!(reovim_upcall_l4e_ex_cd, (a: *mut Exarg), crate::command::directories::reovim_ex_cd(&mut ExCommand::new(&mut *a)));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {
+    crate::command::directories::reovim_ex_cd(command);
+}
 e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
 e!(reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
 e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));

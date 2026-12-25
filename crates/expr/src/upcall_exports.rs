@@ -1,7 +1,6 @@
 //! L4 downcalls from reovim-state into `reovim-expr` (B9).
 #![allow(clippy::too_many_arguments, unused_unsafe)]
 use crate::hashtab::HashTable;
-use crate::value::abi_types::{Exarg, SavedEvent};
 use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial, SavedCall};
 use crate::value::expression::evaluator::{
     self as ee,
@@ -12,6 +11,10 @@ use crate::value::expression::evaluator::{
 };
 use crate::value::expression::{self as ex, text as et};
 use crate::value::{Callback as Cb, Dict, List, Value as Tv};
+use crate::value::{
+    abi_types::{Exarg, SavedEvent},
+    ex_command::ExCommand,
+};
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -74,9 +77,14 @@ pub fn reovim_upcall_l4e_x_get_user_var_name(
 ) -> *mut u8 {
     evv::variable_completion(expand, idx)
 }
-e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut Exarg),
-    ee::debugger::ex_breakadd(reovim_features::ex_command::ExCommand::new(&mut *eap)));
-e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut Exarg) -> B, ee::debugger::reovim_debug_check_skipped(&mut *eap));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_ex_breakadd(command: &mut ExCommand<'_>) {
+    ee::debugger::ex_breakadd(command.reborrow());
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_dbg_check_skipped(command: &mut ExCommand<'_>) -> bool {
+    ee::debugger::reovim_debug_check_skipped(command)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_get_expr_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
     ee::funcs_retired::get_expr_name(xp, idx)

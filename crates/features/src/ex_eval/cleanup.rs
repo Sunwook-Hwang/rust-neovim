@@ -200,6 +200,17 @@ pub fn reovim_do_throw(stack: &mut ConditionalStack) {
     reovim_base::editor_globals::set_did_throw(true);
 }
 
+/// Whether a `:finish` waits for the `:finally` clause of an open `:try`, which then resumes it.
+pub fn finish_waits_for_finally(stack: &mut ConditionalStack) -> bool {
+    let stopped = cleanup_conditionals(stack, 0, true);
+    let Some(level) = stopped.and_then(|at| stack.level_mut(at)) else {
+        return false;
+    };
+    level.pending = pending::FINISH;
+    reovim_report_make_pending(Held::Finish);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Cleanup, ConditionalStack};

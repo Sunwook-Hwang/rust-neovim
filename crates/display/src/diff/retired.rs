@@ -232,14 +232,10 @@ pub extern "C" fn diff_invalidate(buf: *mut c_void) {
     }
 }
 
-pub unsafe extern "C-unwind" fn ex_diffupdate(eap: *mut Exarg) {
-    // SAFETY: Caller passes null or a valid `Exarg` pointer on the main thread.
-    unsafe {
-        let force = !eap.is_null() && (*eap).forceit != 0;
-        update::reovim_ex_diffupdate(force);
-    }
+/// `:diffupdate`.
+pub fn ex_diffupdate(command: &Exarg) {
+    update_diffs(command.forceit != 0);
 }
-
 pub use super::{
     commands::{reovim_ex_diffgetput as ex_diffgetput, reovim_nv_diffgetput as nv_diffgetput},
     inline::reovim_diff_find_change as diff_find_change,
@@ -249,16 +245,15 @@ pub use super::{
         reovim_diff_check_with_linestatus as diff_check_with_linestatus,
         reovim_diff_redraw as diff_redraw, reovim_diff_update_line as diff_update_line,
     },
+    update::reovim_ex_diffupdate as update_diffs,
     windows::{reovim_diff_win_options as diff_win_options, reovim_ex_diffsplit as ex_diffsplit},
 };
 
-pub extern "C-unwind" fn ex_diffthis(_eap: *mut Exarg) {
-    windows::reovim_ex_diffthis()
-}
+pub use windows::reovim_ex_diffthis as ex_diffthis;
 
-pub unsafe extern "C-unwind" fn ex_diffoff(eap: *mut Exarg) {
-    // SAFETY: Caller passes a valid `Exarg` pointer on the main thread.
-    unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
+/// `:diffoff`.
+pub fn ex_diffoff(command: &Exarg) {
+    windows::reovim_ex_diffoff(command.forceit != 0);
 }
 
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {

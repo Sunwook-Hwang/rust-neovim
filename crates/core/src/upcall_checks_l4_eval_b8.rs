@@ -52,12 +52,18 @@ c!(reovim_upcall_l4e_get_pressedreturn, () -> B);
 c!(reovim_upcall_l4e_set_pressedreturn, (B));
 c!(reovim_upcall_l4e_get_address, (*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N);
 c!(reovim_upcall_l4e_append_redir, (*mut u8, usize, U, U));
-c!(reovim_upcall_l4e_ex_file, (*mut Exarg));
+r!(
+    reovim_upcall_l4e_ex_file,
+    (&mut reovim_state::value::ex_command::ExCommand<'_>)
+);
 r!(reovim_upcall_l4e_do_cmdline_cmd, (&core::ffi::CStr) -> N);
 r!(reovim_upcall_l4e_run_lines, (Option<&core::ffi::CStr>, Option<&dyn reovim_base::line_source::LineSource>, N) -> N);
 // `reovim-text` lies below the crate of `upcalls_l4_eval` and declares it itself.
 const _: fn(&core::ffi::CStr) -> N = reovim_text::upcalls::reovim_upcall_l4e_do_cmdline_cmd;
-c!(reovim_upcall_l4e_do_exedit, (*mut Exarg, V));
+r!(
+    reovim_upcall_l4e_do_exedit,
+    (&mut reovim_state::value::ex_command::ExCommand<'_>, V)
+);
 c!(reovim_upcall_l4e_ex_errmsg, (U, U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_check_nextcmd, (*mut u8) -> *mut u8);
@@ -81,7 +87,10 @@ c!(reovim_upcall_l4e_filter_command, (*mut u8, *mut u8, *mut u8, B) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_autowrite_all, ());
 c!(reovim_upcall_l4e_eval_filename, (*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_is_loclist, (N) -> B);
-c!(reovim_upcall_l4e_ex_cd, (*mut Exarg));
+r!(
+    reovim_upcall_l4e_ex_cd,
+    (&mut reovim_state::value::ex_command::ExCommand<'_>)
+);
 c!(reovim_upcall_l4e_cmd_can_abandon, (V, B) -> B);
 c!(reovim_upcall_l4e_do_ecmd, (N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N);
 c!(

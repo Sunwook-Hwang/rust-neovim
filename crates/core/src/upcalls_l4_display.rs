@@ -16,12 +16,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: V) -> N;
-    pub fn reovim_upcall_l4d_ex_diffupdate(eap: V);
-    pub fn reovim_upcall_l4d_ex_diffpatch(eap: V);
-    pub fn reovim_upcall_l4d_ex_diffsplit(eap: V);
-    pub fn reovim_upcall_l4d_ex_diffthis(eap: V);
-    pub fn reovim_upcall_l4d_ex_diffoff(eap: V);
-    pub fn reovim_upcall_l4d_ex_diffgetput(eap: V);
     pub fn reovim_upcall_l4d_fuzzy_match(
         text: *mut u8,
         pattern: *const u8,
@@ -165,12 +159,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_diff_update_line(N);
         reovim_upcall_l4d_diff_infold(V, N) -> B;
         reovim_upcall_l4d_diff_lnum_win(N, V) -> N;
-        reovim_upcall_l4d_ex_diffupdate(V);
-        reovim_upcall_l4d_ex_diffpatch(V);
-        reovim_upcall_l4d_ex_diffsplit(V);
-        reovim_upcall_l4d_ex_diffthis(V);
-        reovim_upcall_l4d_ex_diffoff(V);
-        reovim_upcall_l4d_ex_diffgetput(V);
         reovim_upcall_l4d_fuzzy_match(*mut u8, *const u8, B, *mut N, *mut u32, N) -> B;
         reovim_upcall_l4d_fuzzy_match_str(*mut u8, *const u8) -> N;
         reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(V, *mut *mut *mut u8, N, B);

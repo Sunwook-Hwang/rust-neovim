@@ -501,11 +501,9 @@ fn jump_match(
         && let Some(dir_buf) = dir
     {
         let mut e = crate::value::abi_types::Exarg::new();
-        e.arg = dir_buf.as_mut_ptr();
         e.cmdidx = dummy::IDS[1];
-        // SAFETY: `dir_buf` is NUL-terminated and `e` is a valid `:lcd` Exarg on the main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
+        if let Some(mut command) = ExCommand::with_line(&mut e, dir_buf, 0) {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&mut command);
         }
     }
 }

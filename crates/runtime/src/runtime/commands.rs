@@ -8,7 +8,8 @@ use crate::{
     value::mbyte::{reovim_convert_setup_ext, reovim_enc_canonize},
 };
 use core::ffi::CStr;
-
+use reovim_base::line_source::LineSource;
+use reovim_features::ex_command::{ExCommand, InCommandLoop as _};
 const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 
 fn write_truncated_cstr(buf: &mut [u8], parts: &[&[u8]]) {
@@ -62,11 +63,8 @@ pub(crate) fn reovim_do_source(name: *mut u8, check_other: bool, vimrc: i32, sid
     }
 }
 
-pub(crate) fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
-    // SAFETY: `e` points to a valid `Exarg` on the main thread.
-    unsafe {
-        super::engine::reovim_do_source_ext(None, false, 0, None, e.as_ref(), lua, None);
-    }
+pub(crate) fn reovim_cmd_source_buffer(e: &Exarg, lua: bool) {
+    super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), lua, None);
 }
 
 pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
@@ -93,8 +91,8 @@ pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
     }
 }
 
-fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
-    if let Some(e) = e {
+fn reovim_cmd_source(name: &CStr, command: Option<&mut ExCommand<'_>>) {
+    if let Some(e) = command {
         if !name.is_empty() && e.addr_count > 0 {
             retired::source_command_error(0, None);
             return;
@@ -111,11 +109,8 @@ fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
             let busy = reovim_base::editor_globals::global_busy() != 0
                 || reovim_base::editor_globals::listcmd_busy()
                 || !e.nextcmd.is_null();
-            // SAFETY: `e.cstack` is the active Ex cstack on the main thread.
-            let nested = unsafe {
-                crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
-            };
-            reovim_edit::input::buffer::reovim_openscript(name, busy || nested >= 0);
+            let nested = !e.conditionals().is_empty();
+            reovim_edit::input::buffer::reovim_openscript(name, busy || nested);
             return;
         }
     }
@@ -124,14 +119,13 @@ fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
     }
 }
 
-pub(crate) fn reovim_ex_source(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
-    unsafe {
-        reovim_cmd_source(CStr::from_ptr((*e).arg.cast()), e.as_ref());
-    }
+/// `:source`.
+pub fn reovim_ex_source(e: &mut ExCommand<'_>) {
+    let name = e.arg_cstr().to_owned();
+    reovim_cmd_source(&name, Some(e));
 }
 
-pub(crate) fn reovim_ex_options() {
+pub fn reovim_ex_options() {
     let mut modifiers = [0u8; 500];
     // SAFETY: `modifiers` is a 500-byte zeroed buffer and `CMDMOD` points to global `cmdmod` on the main thread.
     unsafe {
@@ -194,14 +188,15 @@ pub(super) fn reovim_do_source_buffer_init(
     Some(result)
 }
 
-pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` on the main thread.
+/// `:scriptencoding`.
+pub fn reovim_ex_scriptencoding(e: &Exarg) {
+    let Some(raw_cookie) = lines::source_cookie(e) else {
+        retired::source_command_error(3, None);
+        return;
+    };
+    let arg = e.argument().as_ptr().cast_mut().cast::<u8>();
+    // SAFETY: `arg` ends in a NUL, and the running script owns the cookie.
     unsafe {
-        let Some(raw_cookie) = lines::source_cookie(&*e) else {
-            retired::source_command_error(3, None);
-            return;
-        };
-        let arg = (*e).arg;
         let name = if *arg != 0 {
             reovim_enc_canonize(arg)
         } else {
@@ -225,24 +220,26 @@ pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
     }
 }
 
-pub(crate) fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
-    // SAFETY: `e` points to a valid `Exarg` on the main thread.
-    unsafe {
-        let Some(raw_cookie) = lines::source_cookie(&*e) else {
-            return;
-        };
-        let cookie = &mut *raw_cookie.cast::<super::engine::Cookie>();
-        if reanimate {
-            lines::set_finished(cookie, false);
-        }
-        if !crate::upcalls_features::reovim_upcall_feat_ex_finish_cstack((*e).cstack.cast()) {
-            lines::set_finished(cookie, true);
-        }
+/// Marks the script that `e` is read from as finished or not.
+fn set_script_finished(e: &Exarg, finished: bool) {
+    if let Some(body) = e.source.get().and_then(LineSource::body) {
+        body.state.finished.set(finished);
     }
 }
-
-pub(crate) fn reovim_ex_finish(e: *mut Exarg) {
-    if lines::reovim_sourcing_a_script(e) != 0 {
+pub(crate) fn reovim_do_finish(e: &mut ExCommand<'_>, reanimate: bool) {
+    if !e.reads_script() {
+        return;
+    }
+    if reanimate {
+        set_script_finished(e, false);
+    }
+    if !reovim_features::ex_eval::cleanup::finish_waits_for_finally(e.conditionals()) {
+        set_script_finished(e, true);
+    }
+}
+/// `:finish`.
+pub fn reovim_ex_finish(e: &mut ExCommand<'_>) {
+    if e.reads_script() {
         reovim_do_finish(e, false);
     } else {
         retired::source_command_error(4, None);

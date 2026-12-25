@@ -1584,7 +1584,6 @@ use crate::command::dispatch::reovim_execute_cmd;
 use crate::command::dispatch::reovim_undo_cmdmod;
 use crate::command::display::reovim_not_exiting;
 use crate::command::display::reovim_update_topline_cursor;
-use crate::command::editing::reovim_do_exedit;
 use crate::command::editing::reovim_do_exmode;
 use crate::command::filename::reovim_cmdline_variable;
 use crate::command::filename::reovim_eval_filename;
@@ -1704,7 +1703,7 @@ pub use crate::command::dispatch::{
     reovim_undo_cmdmod as undo_cmdmod,
 };
 pub use crate::command::display::reovim_update_topline_cursor as update_topline_cursor;
-pub use crate::command::editing::{reovim_do_exedit as do_exedit, reovim_do_exmode as do_exmode};
+pub use crate::command::editing::reovim_do_exmode as do_exmode;
 pub use crate::command::filename::{
     reovim_cmdline_variable as find_cmdline_var, reovim_eval_filename as eval_vars,
     reovim_expand_argopt as expand_argopt, reovim_expand_filename as expand_filename,

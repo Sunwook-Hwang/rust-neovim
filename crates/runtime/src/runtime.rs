@@ -16,12 +16,12 @@ pub use defaults::reovim_get_lib_dir;
 mod insert;
 pub mod named;
 pub mod pack;
-pub(crate) mod script_info;
+pub mod script_info;
 pub(crate) mod scripts;
 pub use scripts::reovim_free_scriptnames;
 pub mod retired;
 pub(crate) mod search;
-pub(crate) mod source;
+pub mod source;
 use crate::{
     allocation::{xmemdupz, xstrdup},
     garray::ga_grow,

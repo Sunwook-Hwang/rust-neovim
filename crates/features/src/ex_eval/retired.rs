@@ -176,8 +176,7 @@ extern "C" fn reovim_pending_errors_throw() -> bool {
 }
 
 pub(super) fn reovim_ex_command_debug(e: &mut ExCommand<'_>) -> bool {
-    // SAFETY: `e` is the live command record.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e.as_mut_ptr()) }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e)
 }
 
 fn emit_semsg(format: &core::ffi::CStr, args: &[crate::message::FormatArg]) {
@@ -271,8 +270,7 @@ pub(super) fn resume_return(command: &mut ExCommand<'_>, value: *mut Value) {
 
 /// Goes on with the `:finish` that waited for a `:finally` clause.
 pub(super) fn resume_finish(command: &mut ExCommand<'_>) {
-    // SAFETY: The command record is live.
-    unsafe { crate::runtime::retired::c_do_finish(command.as_mut_ptr().cast(), false) }
+    crate::runtime::retired::c_do_finish(command, false);
 }
 
 pub mod exc {
@@ -356,9 +354,3 @@ pub mod clean {
 }
 
 // Exported C entry points of the retired `ex_eval.c`.
-
-/// `void ex_endfunction(exarg_T *eap)`
-#[unsafe(export_name = "ex_endfunction")]
-pub extern "C-unwind" fn c_ex_endfunction(eap: *mut crate::value::abi_types::Exarg) {
-    reovim_ex_endfunction(eap.cast());
-}

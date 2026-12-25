@@ -2,11 +2,7 @@
 
 use crate::allocation::Arena;
 use crate::script::api_object::ApiArray as Array;
-use crate::value::{
-    List,
-    abi_types::{Exarg, ScriptContext},
-    expr_types::StackEntry,
-};
+use crate::value::{List, abi_types::ScriptContext, expr_types::StackEntry};
 use core::ffi::c_void;
 
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
@@ -18,20 +14,21 @@ unsafe extern "Rust" {
         name: &core::ffi::CStr,
         visit: &mut dyn FnMut(&core::ffi::CStr),
     );
+    /// Ends the script that runs `command`, or lets it wait for a `:finally`.
+    pub safe fn reovim_upcall_rt_do_finish(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+        reanimate: bool,
+    );
+    /// Sources the lines of the current buffer in the range of `command`.
+    pub safe fn reovim_upcall_rt_cmd_source_buffer(
+        command: &crate::value::abi_types::Exarg,
+        ex_lua: bool,
+    );
 }
 
 #[cfg(not(test))]
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_rt_ex_finish(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_options(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_packadd(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_packloadall(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_runtime(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_scriptencoding(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_scriptnames(eap: *mut Exarg);
-    pub fn reovim_upcall_rt_ex_source(eap: *mut Exarg);
 
-    pub fn reovim_upcall_rt_do_finish(eap: *mut Exarg, reanimate: bool);
     pub fn reovim_upcall_rt_do_source(
         fname: *mut u8,
         check_other: bool,
@@ -54,7 +51,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_rt_script_is_lua(sid: i32) -> bool;
     pub fn reovim_upcall_rt_source_runtime(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
-    pub fn reovim_upcall_rt_sourcing_a_script(eap: *mut Exarg) -> i32;
     pub fn reovim_upcall_rt_autoload_name(name: *const u8, len: usize) -> *mut u8;
     pub safe fn reovim_upcall_rt_free_scriptnames();
     pub safe fn reovim_upcall_rt_free_autoload_scriptnames();
@@ -73,7 +69,6 @@ unsafe extern "C-unwind" {
         all: bool,
     ) -> Array;
     pub fn reovim_upcall_rt_did_set_runtimepackpath(args: *mut c_void) -> *const u8;
-    pub fn reovim_upcall_rt_cmd_source_buffer(eap: *const Exarg, ex_lua: bool);
     pub fn reovim_upcall_rt_find_script_by_name(name: *const u8) -> i32;
 }
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
@@ -106,6 +101,12 @@ mod test_stubs {
     pub extern "C-unwind" fn reovim_upcall_rt_estack_pop() {}
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_do_finish(_: &mut crate::value::ex_command::ExCommand<'_>, _: bool) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_cmd_source_buffer(_: &crate::value::abi_types::Exarg, _: bool) {}
+
+    #[unsafe(no_mangle)]
     pub extern "C-unwind" fn reovim_upcall_rt_rtp_generation() -> u64 {
         0
     }
@@ -121,15 +122,6 @@ mod test_stubs {
     }
 
     stub_zero! {
-        reovim_upcall_rt_ex_finish(*mut Exarg);
-        reovim_upcall_rt_ex_options(*mut Exarg);
-        reovim_upcall_rt_ex_packadd(*mut Exarg);
-        reovim_upcall_rt_ex_packloadall(*mut Exarg);
-        reovim_upcall_rt_ex_runtime(*mut Exarg);
-        reovim_upcall_rt_ex_scriptencoding(*mut Exarg);
-        reovim_upcall_rt_ex_scriptnames(*mut Exarg);
-        reovim_upcall_rt_ex_source(*mut Exarg);
-        reovim_upcall_rt_do_finish(*mut Exarg, bool);
         reovim_upcall_rt_do_source(*mut u8, bool, i32, *mut i32) -> i32;
         reovim_upcall_rt_do_source_str(*const u8, *mut u8) -> i32;
         reovim_upcall_rt_estack_push(i32, *mut u8, i32) -> *mut StackEntry;
@@ -142,7 +134,6 @@ mod test_stubs {
         reovim_upcall_rt_script_is_lua(i32) -> bool;
         reovim_upcall_rt_source_runtime(*mut u8, i32) -> i32;
         reovim_upcall_rt_source_runtime_vim_lua(*mut u8, i32) -> i32;
-        reovim_upcall_rt_sourcing_a_script(*mut Exarg) -> i32;
         reovim_upcall_rt_stacktrace_create() -> *mut List;
         reovim_upcall_rt_autoload_name(*const u8, usize) -> *mut u8;
         reovim_upcall_rt_free_scriptnames();
@@ -152,7 +143,6 @@ mod test_stubs {
         reovim_upcall_rt_runtime_get_named(bool, Array, bool, *mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named_thread(bool, Array, bool) -> Array;
         reovim_upcall_rt_did_set_runtimepackpath(*mut c_void) -> *const u8;
-        reovim_upcall_rt_cmd_source_buffer(*const Exarg, bool);
         reovim_upcall_rt_find_script_by_name(*const u8) -> i32;
     }
 }

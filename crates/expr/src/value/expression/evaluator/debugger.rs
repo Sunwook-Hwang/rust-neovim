@@ -331,16 +331,16 @@ pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
     reovim_debug_loop(cmd_cstr);
 }
 
-pub fn reovim_debug_check_skipped(command: &mut CommandRecord) -> bool {
+pub fn reovim_debug_check_skipped(command: &mut ExCommand<'_>) -> bool {
     if !retired::debug_skipped_get() {
         return false;
     }
     let interrupted = reovim_base::editor_globals::got_int();
     reovim_base::editor_globals::set_got_int(false);
     retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
-    command.skip = 0;
+    command.set_skip(0);
     reovim_debug_check_breakpoint(command);
-    command.skip = 1;
+    command.set_skip(1);
     if interrupted {
         reovim_base::editor_globals::set_got_int(true);
     }

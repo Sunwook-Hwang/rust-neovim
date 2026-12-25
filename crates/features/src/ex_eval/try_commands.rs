@@ -12,7 +12,7 @@ use super::{
     retired::{self, CatchPattern},
     rewind_conditionals, set_current_exception, with_current_exception,
 };
-use crate::ex_command::ExCommand;
+use crate::ex_command::{ExCommand, InCommandLoop};
 use core::ptr;
 use std::ffi::CString;
 

@@ -247,7 +247,6 @@ use crate::storage::undo::retired::entry_undo_time as undo_time;
 use crate::text_unicode::entry_vim_strchr as vim_strchr;
 use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
 use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
-use crate::upcalls_l4_display::reovim_upcall_l4d_ex_diffupdate as ex_diffupdate;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_refresh as terminal_check_refresh;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_check_cursor_line as conceal_check_cursor_line;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;

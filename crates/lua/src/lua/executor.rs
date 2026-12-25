@@ -1408,7 +1408,7 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
     }
     if *(*command).arg == 0 {
         if (*command).addr_count > 0 {
-            retired::cmd_source_buffer(command.cast(), true);
+            retired::cmd_source_buffer(&*command, true);
         } else {
             crate::message::emsg_cstr(reovim_base::errors::E_ARGREQ);
         }

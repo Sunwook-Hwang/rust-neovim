@@ -25,7 +25,6 @@ pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_h
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::runtime::retired::c_new_script_item as new_script_item;
-use crate::runtime::retired::c_sourcing_a_script as sourcing_a_script;
 use crate::runtime::retired::script_items;
 
 #[repr(transparent)]

@@ -2893,6 +2893,8 @@ pub mod abi_types;
 
 pub mod arg_check;
 
+pub mod ex_command;
+
 pub mod expr_types;
 
 pub mod mbyte;

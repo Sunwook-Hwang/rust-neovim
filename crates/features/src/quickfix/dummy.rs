@@ -39,7 +39,6 @@ fn restore(start: *mut u8) {
         if CStr::from_ptr(start.cast()).to_bytes() != CStr::from_ptr(now.as_ptr().cast()).to_bytes()
         {
             let mut e = Exarg::new();
-            e.arg = start;
             e.cmdidx = IDS[usize::from(
                 !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
@@ -47,7 +46,11 @@ fn restore(start: *mut u8) {
                 .field(reovim_state::typed_refs::win::LOCALDIR))
                 .is_null(),
             )];
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
+            let mut path = CStr::from_ptr(start.cast()).to_bytes_with_nul().to_vec();
+            if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut e, &mut path, 0)
+            {
+                crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&mut command);
+            }
         }
     }
 }

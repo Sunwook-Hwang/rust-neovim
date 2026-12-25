@@ -15,11 +15,6 @@ pub(super) fn source_cookie(e: &Exarg) -> Option<*mut c_void> {
     let cookie = e.source.get()?.cookie();
     (cookie.kind() == SourceKind::Script).then(|| cookie.as_ptr())
 }
-pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
-    // SAFETY: `e` is the record of a running command.
-    let source = unsafe { &*e }.source.get();
-    i32::from(source.is_some_and(|source| source.kind() == SourceKind::Script))
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LineContinuation<'a> {
     Comment,

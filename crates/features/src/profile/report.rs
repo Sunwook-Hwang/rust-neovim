@@ -379,50 +379,46 @@ pub extern "C" fn reovim_profile_dump() {
     append_profile_report_functions(&mut out);
     let _ = file.write_all(&out);
 }
-/// # Safety
-/// Command and pause timer follow Native Ex and profiling-state layouts.
-pub unsafe extern "C" fn reovim_profile_command(command: *mut Exarg, pause: *mut u64) {
-    if command.is_null() || pause.is_null() {
-        return;
-    }
-    // SAFETY: `command` is a valid `Exarg` and `pause` is writable on the editor thread.
-    unsafe {
-        let arg = CStr::from_ptr((*command).arg.cast());
-        let arg_bytes = arg.to_bytes();
-        let parsed = ProfileCommand::parse(arg_bytes);
-        if let ProfileCommand::Start(tail) = parsed {
-            let tail_offset = tail.as_ptr().offset_from(arg_bytes.as_ptr()) as usize;
-            let name = crate::environment::expand::expand_env_file_name(&arg[tail_offset..]);
-            set_profile_fname(std::ffi::CString::new(name).ok());
-            reovim_base::editor_globals::set_do_profiling(1);
-            set_profile_wait_time(0);
-            reovim_profile_set_flag(1);
-        } else if reovim_base::editor_globals::do_profiling() == 0 {
-            reovim_profile_error(c"E750: First use \":profile start {fname}\"");
-        } else {
-            match parsed {
-                ProfileCommand::Stop => {
-                    reovim_profile_dump();
-                    reovim_base::editor_globals::set_do_profiling(0);
-                    reovim_profile_set_flag(0);
-                    reovim_profile_reset();
-                }
-                ProfileCommand::Pause => {
-                    if reovim_base::editor_globals::do_profiling() == 1 {
-                        *pause = os_hrtime();
-                    }
-                    reovim_base::editor_globals::set_do_profiling(2);
-                }
-                ProfileCommand::Continue => {
-                    if reovim_base::editor_globals::do_profiling() == 2 {
-                        *pause = os_hrtime().wrapping_sub(*pause);
-                        add_profile_wait_time(*pause);
-                    }
-                    reovim_base::editor_globals::set_do_profiling(1);
-                }
-                ProfileCommand::Dump => reovim_profile_dump(),
-                ProfileCommand::Start(_) | ProfileCommand::BreakAdd => ex_breakadd(command),
+/// Runs `:profile`; `pause` holds when the profiling was paused.
+pub(crate) fn reovim_profile_command(
+    command: &mut crate::ex_command::ExCommand<'_>,
+    pause: &mut u64,
+) {
+    let arg = command.arg_cstr();
+    let arg_bytes = arg.to_bytes();
+    let parsed = ProfileCommand::parse(arg_bytes);
+    if let ProfileCommand::Start(tail) = parsed {
+        let tail_offset = arg_bytes.len() - tail.len();
+        let name = crate::environment::expand::expand_env_file_name(&arg[tail_offset..]);
+        set_profile_fname(std::ffi::CString::new(name).ok());
+        reovim_base::editor_globals::set_do_profiling(1);
+        set_profile_wait_time(0);
+        reovim_profile_set_flag(1);
+    } else if reovim_base::editor_globals::do_profiling() == 0 {
+        reovim_profile_error(c"E750: First use \":profile start {fname}\"");
+    } else {
+        match parsed {
+            ProfileCommand::Stop => {
+                reovim_profile_dump();
+                reovim_base::editor_globals::set_do_profiling(0);
+                reovim_profile_set_flag(0);
+                reovim_profile_reset();
             }
+            ProfileCommand::Pause => {
+                if reovim_base::editor_globals::do_profiling() == 1 {
+                    *pause = os_hrtime();
+                }
+                reovim_base::editor_globals::set_do_profiling(2);
+            }
+            ProfileCommand::Continue => {
+                if reovim_base::editor_globals::do_profiling() == 2 {
+                    *pause = os_hrtime().wrapping_sub(*pause);
+                    add_profile_wait_time(*pause);
+                }
+                reovim_base::editor_globals::set_do_profiling(1);
+            }
+            ProfileCommand::Dump => reovim_profile_dump(),
+            ProfileCommand::Start(_) | ProfileCommand::BreakAdd => ex_breakadd(command),
         }
     }
 }

@@ -595,31 +595,6 @@ pub extern "C-unwind" fn reovim_upcall_feat_ex_aborted_in_try() -> bool {
 pub extern "C-unwind" fn reovim_upcall_feat_ex_update_force_abort() {
     crate::ex_eval::retired::c_update_force_abort()
 }
-#[unsafe(export_name = "reovim_upcall_feat_ex_cstack_index")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_cstack_index(
-    stack: *const core::ffi::c_void,
-) -> i32 {
-    // SAFETY: Caller passes a valid `cstack_T` pointer on the editor main thread.
-    unsafe { (*stack.cast::<crate::ex_eval::conditionals::ConditionalStack>()).len() as i32 - 1 }
-}
-#[unsafe(export_name = "reovim_upcall_feat_ex_finish_cstack")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
-    stack: *mut core::ffi::c_void,
-) -> bool {
-    // SAFETY: Caller passes a valid `cstack_T` pointer on the editor main thread.
-    let stack = unsafe { &mut *stack.cast::<crate::ex_eval::conditionals::ConditionalStack>() };
-    let stopped = crate::ex_eval::cleanup::cleanup_conditionals(stack, 0, true);
-    match stopped.and_then(|at| stack.level_mut(at)) {
-        Some(level) => {
-            level.pending = crate::ex_eval::conditionals::pending::FINISH;
-            crate::ex_eval::pending::reovim_report_make_pending(
-                crate::ex_eval::pending::Held::Finish,
-            );
-            true
-        }
-        None => false,
-    }
-}
 
 #[unsafe(export_name = "reovim_upcall_l4e_profile_dump")]
 pub extern "C-unwind" fn reovim_upcall_l4e_profile_dump() {

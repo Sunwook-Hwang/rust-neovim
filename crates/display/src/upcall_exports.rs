@@ -58,12 +58,6 @@ e!(safe reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_int
 e!(safe reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
 e!(reovim_upcall_l4d_diff_infold, (wp: V, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));
 e!(reovim_upcall_l4d_diff_lnum_win, (lnum: N, wp: V) -> N, crate::diff::retired::diff_lnum_win(lnum, wp));
-e!(reovim_upcall_l4d_ex_diffupdate, (eap: V), crate::diff::retired::ex_diffupdate(eap.cast()));
-e!(reovim_upcall_l4d_ex_diffpatch, (eap: V), crate::diff::retired::ex_diffpatch(eap.cast()));
-e!(reovim_upcall_l4d_ex_diffsplit, (eap: V), crate::diff::retired::ex_diffsplit(eap.cast()));
-e!(safe reovim_upcall_l4d_ex_diffthis, (eap: V), crate::diff::retired::ex_diffthis(eap.cast()));
-e!(reovim_upcall_l4d_ex_diffoff, (eap: V), crate::diff::retired::ex_diffoff(eap.cast()));
-e!(reovim_upcall_l4d_ex_diffgetput, (eap: V), crate::diff::retired::ex_diffgetput(eap.cast()));
 
 // L4 display (`fuzzy`) upcall exports.
 e!(reovim_upcall_l4d_fuzzy_match, (text: *mut u8, pattern: *const u8, sequence: B, score: *mut N, matches: *mut u32, maximum_matches: N) -> B, crate::fuzzy::reovim_fuzzy_match(text, pattern, sequence, score, matches, maximum_matches));
