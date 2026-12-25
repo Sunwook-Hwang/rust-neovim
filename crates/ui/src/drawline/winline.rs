@@ -412,6 +412,23 @@ pub(super) unsafe fn reovim_winline_whitespace(
         }
     }
 }
+/// The bytes of the line whose spaces are drawn as they are: all, or without the ones that
+/// 'listchars' shows otherwise (see `check::list_blank`).
+pub(super) fn plain_blanks(
+    win: reovim_state::typed_refs::LiveWindow<'_>,
+    whitespace: &Whitespace,
+) -> core::ops::Range<usize> {
+    if win.read(win_fields::LIST) == 0 {
+        0..usize::MAX
+    } else if win.read(win_fields::LIST_SPACE) != 0
+        || win.read(win_fields::LIST_MULTISPACE).is_some()
+    {
+        0..0
+    } else {
+        let index = |column: i32| usize::try_from(column).unwrap_or(0);
+        index(whitespace.leading - 1)..index(whitespace.trailing)
+    }
+}
 #[repr(C)]
 pub struct SpellPreparation {
     pub checked: i32,
@@ -1627,18 +1644,21 @@ pub(super) fn kernel_conceal(
     unsafe {
         let live_win = win.as_live();
         let level = live_win.read(win_fields::CONCEAL);
-        let (decor_conceal_char, decor_conceal_attr) =
-            crate::decoration::with_decor_state(|state| (state.conceal_char, state.conceal_attr));
-        if level > 0
+        // Most characters ask for no concealing: that is known without a look at the window.
+        if (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
+            && level > 0
             && (w != *crate::value::window::host::current_win()
                 || line.line != live_win.read(win_fields::CURSOR).line
                 || crate::screen::reovim_conceal_cursor_line(win))
-            && (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
             && !(in_visual_area
                 && !live_win
                     .read_cstr_bytes(win_fields::CONCEALCURSOR)
                     .contains(&b'v'))
         {
+            let (decor_conceal_char, decor_conceal_attr) =
+                crate::decoration::with_decor_state(|state| {
+                    (state.conceal_char, state.conceal_attr)
+                });
             let syntax = syntax_flags & SYNTAX_CONCEAL_FLAG != 0;
             line.character_attribute = conceal_attribute;
             if ((out.previous_syntax != syntax_sequence && syntax)

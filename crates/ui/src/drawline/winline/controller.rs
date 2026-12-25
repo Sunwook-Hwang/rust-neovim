@@ -216,6 +216,9 @@ pub(crate) fn reovim_win_line(
         let mut position = text;
         let eol = win_ref.read(reovim_state::typed_refs::win::LIST_EOL);
         let mut precedes = win_ref.read(reovim_state::typed_refs::win::LIST_PRECEDES);
+        // `extra` without the shares of 'listchars' and of the decorations: the ASCII run below may
+        // still apply between the blanks that are shown otherwise, and where no decoration covers it.
+        let mut plain_extra = preparation.extra;
         let mut whitespace = Whitespace {
             trailing: i32::MAX,
             leading: 0,
@@ -223,6 +226,7 @@ pub(crate) fn reovim_win_line(
         };
         reovim_winline_whitespace(w, n, text, position, foldtext, draw_text, &mut whitespace);
         preparation.extra = whitespace.extra;
+        let blanks = plain_blanks(win_ref.as_live(), &whitespace);
         let mut viewport = Viewport {
             text,
             text_len: if draw_text {
@@ -268,9 +272,6 @@ pub(crate) fn reovim_win_line(
         }
         crate::decoration::decor_redraw_line(win_ref.as_live(), n - 1);
         let mut has_decor = crate::decoration::decor_has_more_decorations(n - 1);
-        // `extra` without the decoration share: the ASCII run below may still
-        // apply on a decorated line where no decoration covers the run.
-        let mut plain_extra = preparation.extra;
         if has_decor {
             preparation.extra = true;
         }
@@ -282,9 +283,10 @@ pub(crate) fn reovim_win_line(
             &mut previous_start,
         );
         let mut area = AreaState::default();
+        let mut has_search = false;
         if column_rows == 0 && draw_text && !foldtext {
             let offset = position.offset_from(text) as i32;
-            visual.area |= crate::matches::prepare_search_hl_line(
+            has_search = crate::matches::prepare_search_hl_line(
                 win_ref.as_live(),
                 n,
                 offset,
@@ -296,9 +298,8 @@ pub(crate) fn reovim_win_line(
             );
             position = text.offset(offset as isize);
         }
-        if completion(win_ref, n, current) {
-            visual.area = true;
-        }
+        let completing = completion(win_ref, n, current);
+        visual.area |= has_search || completing;
         crate::drawline::reovim_win_line_start(win_ref.as_live(), &mut *line);
         let mut draw_columns = true;
         let mut left_width = 0;
@@ -360,7 +361,8 @@ pub(crate) fn reovim_win_line(
         let mut previous_syntax = 0;
         let conceal_attribute = attribute(win_ref, CONCEAL_ATTRIBUTE);
         let mut concealing = false;
-        let mut cursor_done = false;
+        // Only a concealed cursor line moves the cursor on the screen: its column is found below.
+        let mut cursor_done = !(current && crate::screen::reovim_conceal_cursor_line(win_ref));
         let mut match_character = 0;
         let mut last_column = false;
         let mut eol_pending = true;
@@ -435,6 +437,7 @@ pub(crate) fn reovim_win_line(
             if !end_check
                 && !draw_columns
                 && !plain_extra
+                && (b' '..=b'~').contains(&*position)
                 && decor_idle
                 && !preparation.providers
                 && !visual.area
@@ -444,7 +447,6 @@ pub(crate) fn reovim_win_line(
                 && !foldtext
                 && !highlights.cursorline_screen
                 && reovim_base::editor_globals::dollar_vcol() < 0
-                && (!current || cursor_done)
                 && !concealing
                 && syntax_flags == 0
                 && (*line).extra_count == 0
@@ -457,52 +459,48 @@ pub(crate) fn reovim_win_line(
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::CURSORCOLUMN)
                     == 0
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::LIST)
-                    == 0
                 && multi_attribute == 0
                 && next_count == 0
                 && third_count == 0
-                && precedes == 0
+                && (precedes == 0 || !paint::shows_precedes(win_ref.as_live(), &*line))
                 && (*line).column < width - 1
             {
-                let start_col = (*line).column;
-                let mut col = start_col;
-                let mut off = (*line).offset;
-                let mut vcol = (*line).virtual_column;
-                let char_attr = text_attribute;
+                let from = position.offset_from(text) as usize;
                 // Every byte of the run takes one column.
-                let fast_limit = if has_decor {
-                    let run = decor_run_end - position.offset_from(text) as i32;
-                    (width - 1).min(col.saturating_add(run).saturating_add(1))
-                } else {
-                    width - 1
+                let mut room = width - 1 - (*line).column;
+                if has_decor {
+                    room = room.min(decor_run_end - from as i32 + 1);
+                }
+                if !cursor_done {
+                    // The character of the cursor is drawn by itself, its column is kept.
+                    let cursor_column = win_ref.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
+                    room = room
+                        .min(cursor_column - (*line).virtual_column - (*line).skip_cells)
+                        .max(0);
+                }
+                let run = crate::grid::controller::AsciiRun {
+                    line: core::slice::from_raw_parts(text, viewport.text_len + 1),
+                    from,
+                    blanks: blanks.clone(),
                 };
-                crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
-                    while col < fast_limit {
-                        let b = *position;
-                        if !(0x20..=0x7e).contains(&b) {
-                            break;
-                        }
-                        // Next byte >= 0x80 could be a combining mark on this ASCII base.
-                        if *position.add(1) >= 0x80 {
-                            break;
-                        }
-                        let idx = off as usize;
-                        chars[idx] = super::super::ascii_cell(b);
-                        attrs[idx] = char_attr;
-                        vcols[idx] = vcol;
-                        position = position.add(1);
-                        off += 1;
-                        col += 1;
-                        vcol += 1;
-                    }
+                let mut count = 0;
+                crate::grid::controller::with_line_cells(|row| {
+                    count = row.draw_ascii(
+                        (*line).offset as usize,
+                        room as usize,
+                        &run,
+                        text_attribute,
+                        (*line).virtual_column,
+                    );
                 });
-                if col != start_col {
-                    previous_column = vcol - 1;
-                    (*line).column = col;
-                    (*line).offset = off;
-                    (*line).virtual_column = vcol;
+                if count != 0 {
+                    let columns = count as i32;
+                    position = position.add(count);
+                    viewport.multispace_position = 0;
+                    previous_column = (*line).virtual_column + columns - 1;
+                    (*line).column += columns;
+                    (*line).offset += columns;
+                    (*line).virtual_column += columns;
                     continue;
                 }
             }
@@ -576,24 +574,29 @@ pub(crate) fn reovim_win_line(
                     );
                     if !foldtext && (*line).extra_count == 0 {
                         let offset = position.offset_from(text) as i32;
-                        area.search = crate::matches::update_search_hl(
-                            win_ref.as_live(),
-                            n,
-                            offset,
-                            &mut text,
-                            &mut *screen_search(),
-                            &mut shared.matches,
-                            &mut match_conceal,
-                            &mut match_character,
-                            eol_pending,
-                            &mut last_column,
-                            &mut area.search_from_match,
-                        );
-                        position = text.offset(offset as isize);
-                        if *position == 0 {
-                            match_conceal = 0;
+                        if has_search {
+                            area.search = crate::matches::update_search_hl(
+                                win_ref.as_live(),
+                                n,
+                                offset,
+                                &mut text,
+                                &mut *screen_search(),
+                                &mut shared.matches,
+                                &mut match_conceal,
+                                &mut match_character,
+                                eol_pending,
+                                &mut last_column,
+                                &mut area.search_from_match,
+                            );
+                            position = text.offset(offset as isize);
+                            if *position == 0 {
+                                match_conceal = 0;
+                            }
+                        } else {
+                            area.search = 0;
+                            area.search_from_match = false;
                         }
-                        if completion(win_ref, n, current) {
+                        if completing {
                             let attr = crate::input::complete::reovim_ins_compl_col_range_attr(
                                 n,
                                 position.offset_from(text) as i32,
@@ -872,7 +875,7 @@ pub(crate) fn reovim_win_line(
                     third_count,
                     saved_third,
                 };
-                paint::kernel_prefix(win_ref, &mut *line, current, &mut prefix);
+                paint::kernel_prefix(win_ref, &mut *line, &mut prefix);
                 cursor_done = prefix.cursor_done;
                 area.search_from_match = prefix.search_from_match;
                 area.saved_search_from_match = prefix.saved_search_from_match;

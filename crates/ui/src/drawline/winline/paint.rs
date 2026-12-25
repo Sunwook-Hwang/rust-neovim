@@ -184,18 +184,18 @@ pub(super) unsafe fn kernel_paint(
             } else {
                 line.character_attribute
             };
+            let (offset, cell, vcol) = (line.offset, out.cell, line.virtual_column);
             crate::grid::controller::with_line_cells(|row| {
-                row.draw(line.offset, out.cell, cell_attr, line.virtual_column);
-                if wide {
-                    line.offset += 1;
-                    line.column += 1;
-                    line.virtual_column += 1;
-                    row.draw(line.offset, 0, cell_attr, line.virtual_column);
-                    if line.to_column == line.virtual_column {
-                        line.to_column += 1;
-                    }
-                }
+                row.draw_character(offset, cell, cell_attr, vcol, wide);
             });
+            if wide {
+                line.offset += 1;
+                line.column += 1;
+                line.virtual_column += 1;
+                if line.to_column == line.virtual_column {
+                    line.to_column += 1;
+                }
+            }
             line.offset += 1;
             line.column += 1;
         } else if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -295,12 +295,25 @@ pub struct Prefix {
     pub saved_third: i32,
 }
 
-/// # Safety
+/// Whether 'listchars' "precedes" has a place in this row: there is text left of its first column.
+#[inline(always)]
+pub(super) fn shows_precedes(
+    window: reovim_state::typed_refs::LiveWindow<'_>,
+    line: &LineVars,
+) -> bool {
+    use reovim_state::typed_refs::win;
+    window.read(win::LIST) != 0
+        && if window.read(win::WRAP) != 0 {
+            window.read(win::SKIPCOL) > 0 && line.row == 0
+        } else {
+            window.read(win::LEFTCOL) > 0
+        }
+}
+
 #[inline(always)]
 pub(super) fn kernel_prefix(
     w: reovim_state::typed_refs::WindowRef,
     line: &mut LineVars,
-    in_current: bool,
     out: &mut Prefix,
 ) {
     // SAFETY: `w` is a live `WindowRef` on the main editor thread; cursor/extra fields follow Neovim invariants.
@@ -308,8 +321,6 @@ pub(super) fn kernel_prefix(
         let cursor_column = *w.field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         if !out.cursor_done
             && line.filler_todo <= 0
-            && in_current
-            && crate::screen::reovim_conceal_cursor_line(w)
             && (line.virtual_column + line.skip_cells >= cursor_column || out.cell == 0)
         {
             let mut column = line.column - line.bogus_columns;
@@ -334,14 +345,8 @@ pub(super) fn kernel_prefix(
                 }
             }
         }
-        let scrolled = if *w.field(reovim_state::typed_refs::win::WRAP) != 0 {
-            *w.field(reovim_state::typed_refs::win::SKIPCOL) > 0 && line.row == 0
-        } else {
-            *w.field(reovim_state::typed_refs::win::LEFTCOL) > 0
-        };
         if out.precedes != 0
-            && *w.field(reovim_state::typed_refs::win::LIST) != 0
-            && scrolled
+            && shows_precedes(w.as_live(), line)
             && line.filler_todo <= 0
             && line.skip_cells <= 0
             && out.cell != 0

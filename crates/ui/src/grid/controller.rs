@@ -198,6 +198,15 @@ impl<'a> GridPlanesMut<'a> {
     }
 }
 
+/// Text of a line that may be drawn as it is.
+pub(crate) struct AsciiRun<'a> {
+    /// The line with its NUL, which is not drawn.
+    pub(crate) line: &'a [u8],
+    pub(crate) from: usize,
+    /// The bytes where a space is drawn as a space.
+    pub(crate) blanks: core::ops::Range<usize>,
+}
+
 /// Safe Rust mutable view over the active `linebuf_*` scratch planes.
 pub(crate) struct LineBufPlanesMut<'a> {
     chars: &'a mut [u32],
@@ -215,6 +224,55 @@ impl<'a> LineBufPlanesMut<'a> {
             *shown = cell;
             self.recolor(offset, attr, vcol);
         }
+    }
+
+    /// Draws a character with `draw`; one that is `wide` also takes the next column.
+    #[inline(always)]
+    pub(crate) fn draw_character(
+        &mut self,
+        offset: i32,
+        cell: u32,
+        attr: i32,
+        vcol: i32,
+        wide: bool,
+    ) {
+        self.draw(offset, cell, attr, vcol);
+        if wide {
+            self.draw(offset + 1, 0, attr, vcol + 1);
+        }
+    }
+
+    /// Draws the characters of `run`, one column each, in the `room` columns at `offset`. Ends at
+    /// the first byte that is not printable ASCII, or is the base of a composing character, or is
+    /// a space outside `run.blanks`: those need a look of their own. Returns the number of columns.
+    pub(crate) fn draw_ascii(
+        &mut self,
+        offset: usize,
+        room: usize,
+        run: &AsciiRun<'_>,
+        attr: i32,
+        vcol: i32,
+    ) -> usize {
+        let mut count = 0;
+        let cells = self.chars[offset..offset + room].iter_mut();
+        for (shown, bytes) in cells.zip(run.line[run.from..].windows(2)) {
+            let byte = bytes[0];
+            let plain = match byte {
+                0x21..=0x7e => true,
+                b' ' => run.blanks.contains(&(run.from + count)),
+                _ => false,
+            };
+            if !plain || bytes[1] >= 0x80 {
+                break;
+            }
+            *shown = ascii(byte);
+            count += 1;
+        }
+        self.attrs[offset..offset + count].fill(attr);
+        for (column, shown) in (vcol..).zip(&mut self.vcols[offset..offset + count]) {
+            *shown = column;
+        }
+        count
     }
 
     /// Like `draw`, for a cell that keeps its character.
@@ -2406,6 +2464,45 @@ mod tests {
         assert_eq!(lb.vcols[1..4], [12, 11, 10]);
         assert_eq!(mirrored_bounds(0, 3, 4, 4), (0, 1, 4));
         assert_eq!(mirrored_bounds(0, 2, 1, 1), (0, 0, 1));
+    }
+
+    #[test]
+    fn an_ascii_run_ends_before_what_needs_a_look() {
+        let run = |text: &[u8], from, room, blanks: &core::ops::Range<usize>| {
+            let (mut chars, mut attrs, mut vcols) = ([0; 9], [0; 9], [0; 9]);
+            let mut row = LineBufPlanesMut {
+                chars: &mut chars,
+                attrs: &mut attrs,
+                vcols: &mut vcols,
+            };
+            let run = AsciiRun {
+                line: text,
+                from,
+                blanks: blanks.clone(),
+            };
+            let count = row.draw_ascii(1, room, &run, 5, 40);
+            let drawn: Vec<u8> = chars[1..=count]
+                .iter()
+                .map(|c| c.to_ne_bytes()[0])
+                .collect();
+            assert_eq!(drawn, text[from..from + count]);
+            assert!(chars[count + 1..].iter().all(|&c| c == 0));
+            assert!(attrs[1..=count].iter().all(|&a| a == 5));
+            assert!(attrs[count + 1..].iter().all(|&a| a == 0));
+            assert!((40..).zip(&vcols[1..=count]).all(|(v, &shown)| v == shown));
+            count
+        };
+        let all = 0..usize::MAX;
+        assert_eq!(run(b"ab c\0", 0, 8, &all), 4);
+        assert_eq!(run(b"ab c\0", 1, 2, &all), 2);
+        assert_eq!(run(b"ab\tc\0", 0, 8, &all), 2);
+        assert_eq!(run(b"\0", 0, 8, &all), 0);
+        // The base of a composing character is not drawn without it.
+        assert_eq!(run("abe\u{301}\0".as_bytes(), 0, 8, &all), 2);
+        // Leading and trailing spaces that 'listchars' shows otherwise.
+        assert_eq!(run(b" a b  \0", 0, 8, &(1..4)), 0);
+        assert_eq!(run(b" a b  \0", 1, 8, &(1..4)), 3);
+        assert_eq!(run(b"a b\0", 0, 8, &(0..0)), 1);
     }
 
     #[test]
