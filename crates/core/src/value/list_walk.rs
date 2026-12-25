@@ -150,7 +150,7 @@ mod tests {
 
     /// A list that this test holds one reference to.
     fn list_of(numbers: &[i64]) -> (&'static mut List, Value) {
-        let list = List::alloc_new(0).expect("a new list");
+        let list = List::alloc_new(0);
         list.refs = 1;
         // Copy IDs are 0 in this test binary, and a list with the current ID counts as visited.
         list.copy_id = -1;

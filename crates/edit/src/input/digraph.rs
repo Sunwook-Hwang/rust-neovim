@@ -510,47 +510,39 @@ fn encode_digraph_pair_strings(entry: &Digraph) -> ([u8; 3], [u8; 8]) {
 
 fn append_pair(entry: &Digraph, list: &mut List) {
     let (key_buf, char_buf) = encode_digraph_pair_strings(entry);
-    // SAFETY: `list` is a valid allocated `List` and editor list API is live on the main thread.
-    unsafe {
-        let pair = crate::value::reovim_tv_list_alloc(2);
-        crate::value::reovim_tv_list_append_list(list, pair);
-        crate::value::reovim_tv_list_append_string(pair, key_buf.as_ptr(), -1);
-        crate::value::reovim_tv_list_append_string(pair, char_buf.as_ptr(), -1);
-    }
+    let pair = list.append_new_list(2);
+    pair.append_text(CStr::from_bytes_until_nul(&key_buf).ok());
+    pair.append_text(CStr::from_bytes_until_nul(&char_buf).ok());
 }
 pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
-    let result_ptr = &raw mut *result;
     let user_entries = DIGRAPH_STATE.with_borrow(|s| s.user.clone());
-    // SAFETY: `result` is a valid caller-owned `&mut Value` and editor list API is live.
-    unsafe {
-        crate::value::reovim_tv_list_alloc_ret(
-            result_ptr,
-            size_of::<[Digraph; retired::DEFAULT_COUNT]>() as isize + user_entries.len() as isize,
-        );
-        if all {
-            for entry in retired::DIGRAPHDEFAULT.iter().take_while(|e| e.first != 0) {
-                if is_interrupted() {
-                    break;
-                }
-                let mut temporary = *entry;
-                temporary.result = find_digraph_exact(
-                    i32::from(temporary.first),
-                    i32::from(temporary.second),
-                    false,
-                    &user_entries,
-                    &retired::DIGRAPHDEFAULT,
-                );
-                if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
-                    append_pair(&temporary, &mut *result.list_ptr());
-                }
-            }
-        }
-        for entry in &user_entries {
+    let length = size_of::<[Digraph; retired::DEFAULT_COUNT]>() + user_entries.len();
+    let Some(mut list) = result.alloc_list(length as isize) else {
+        return;
+    };
+    if all {
+        for entry in retired::DIGRAPHDEFAULT.iter().take_while(|e| e.first != 0) {
             if is_interrupted() {
                 break;
             }
-            append_pair(entry, &mut *result.data.list.ptr());
+            let mut temporary = *entry;
+            temporary.result = find_digraph_exact(
+                i32::from(temporary.first),
+                i32::from(temporary.second),
+                false,
+                &user_entries,
+                &retired::DIGRAPHDEFAULT,
+            );
+            if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
+                append_pair(&temporary, &mut list);
+            }
         }
+    }
+    for entry in &user_entries {
+        if is_interrupted() {
+            break;
+        }
+        append_pair(entry, &mut list);
     }
 }
 

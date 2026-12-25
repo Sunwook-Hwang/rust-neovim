@@ -251,12 +251,19 @@ impl ListItems {
     }
 
     /// Adds a value behind the last one and gives its place.
-    #[inline]
+    #[inline(always)]
     pub fn push(&mut self, value: Value) -> &mut Value {
         self.join();
         self.values.push_back(value);
         let last = self.values.len() - 1;
         &mut self.values[last]
+    }
+
+    /// Adds `values` behind the last one.
+    #[inline]
+    pub fn extend(&mut self, values: impl IntoIterator<Item = Value>) {
+        self.join();
+        self.values.extend(values);
     }
 
     /// Takes the last value, for a list that is given up. A walk that stood on it is over.

@@ -1822,7 +1822,7 @@ export!(reovim_f_maparg,(arguments:*mut Value,result:*mut Value,_data:super::His
 export!(reovim_f_mapcheck,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,0)});
 export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
     let abbreviation=(*arguments).kind!=VAL_UNKNOWN && host::boolean(arguments)!=0;
-    crate::value::reovim_tv_list_alloc_ret(result,-1);
+    let Some(mut list)=(*result).alloc_list(-1) else {return;};
     let cur_buf = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
     for local in 0..=1 {
         for hash in 0..bucket_count(abbreviation) {
@@ -1835,7 +1835,7 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
                     crate::keycodes::reovim_replace_termcodes(left,CStr::from_ptr(left.cast()).count_bytes(),&mut allocation,0,3,&mut simplified,reovim_base::option_values::CPOPTIONS.read().as_ptr().cast());
                     let dict=reovim_mapblock_fill_dict(entry,if simplified {allocation} else {ptr::null_mut()},local,abbreviation,true,&mut arena);
                     let mut value=Value::new(TypedPayload::Unknown);host::dict_to_value(dict,&mut value);assert_eq!(value.kind,VAL_DICT);
-                    crate::value::reovim_tv_list_append_dict((*result).list_ptr(),value.dict_ptr());
+                    if let Some(dict)=value.dict_ptr().as_mut() {list.append_dict(dict.into());}
                     let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);crate::input::free(allocation.cast());
                 }
                 entry=(*entry).next;

@@ -540,30 +540,30 @@ pub extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -
     crate::value::mbyte::retired::reovim_input_unicode_property(c)
 }
 
-/// Forwards `reovim_tv_list_alloc` and increments `refs` for `reovim-text::regex_engine`.
+/// Allocates a list with one reference for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_alloc")]
 pub extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {
-    // SAFETY: allocates a VimScript list via `reovim_value_host` and bumps its refcount.
-    unsafe {
-        let list = crate::value::reovim_tv_list_alloc(len as isize);
-        if !list.is_null() {
-            (*list).refs += 1;
-        }
-        list.cast()
-    }
+    let list = crate::value::List::alloc_new(len as isize);
+    list.refs = 1;
+    core::ptr::from_mut(list).cast()
 }
 
 /// # Safety
-/// Forwards `reovim_tv_list_append_string` for `reovim-text::regex_engine`.
+/// Appends `len` bytes at `s`, or all of the text there for -1, for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_append_string")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
     list: *mut c_void,
     s: *const u8,
     len: isize,
 ) {
-    // SAFETY: caller guarantees `list` came from `tv_list_alloc` and `s` is valid.
+    // SAFETY: caller guarantees `list` came from the function above and `s` is null or valid.
     unsafe {
-        crate::value::reovim_tv_list_append_string(list.cast(), s, len);
+        let list = &mut *list.cast::<crate::value::List>();
+        if s.is_null() || len < 0 {
+            list.append_text((!s.is_null()).then(|| core::ffi::CStr::from_ptr(s.cast())));
+        } else {
+            list.append_bytes(core::slice::from_raw_parts(s, len as usize));
+        }
     }
 }
 

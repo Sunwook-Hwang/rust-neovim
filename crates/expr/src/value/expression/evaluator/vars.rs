@@ -833,9 +833,7 @@ pub(super) fn init() {
 fn init_msgpack_types(index: i32) {
     let types = Dict::alloc_with_lock(2);
     let lists = retired::msgpack_type_names.map(|name| {
-        let Some(list) = List::alloc_new(0) else {
-            std::process::abort();
-        };
+        let list = List::alloc_new(0);
         list.lock = 2;
         list.refs += 1;
         let list: *mut List = list;

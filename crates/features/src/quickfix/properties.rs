@@ -172,41 +172,38 @@ pub(crate) fn reovim_qf_export_errors(
 }
 
 fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
-    // SAFETY: `given` is a value of `what`; the scratch stack belongs to this function.
-    unsafe {
-        if given.as_list_ptr().is_none() {
-            return 0;
-        }
-        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
-        let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
-        if let Some(efm) = what.find("efm") {
-            let Some(ptr) = efm.as_str_ptr() else {
-                return 0;
-            };
-            format = ptr.cast_mut();
-        }
-        let list = value::reovim_tv_list_alloc(-3);
-        let mut s = Stack::new_scratch();
-        if control::reovim_qf_initialize(
-            &mut s,
-            0,
-            ptr::null(),
-            ptr::null_mut(),
-            ptr::from_ref(given.as_raw()).cast_mut(),
-            format,
-            true,
-            0,
-            0,
-            ptr::null(),
-            ptr::null_mut(),
-        ) > 0
-        {
-            reovim_qf_export_errors(&s, 0, 0, &mut *list);
-        }
-        s.clear_lists();
-        out.add_list(b"items", &mut *list);
-        1
+    if given.as_list_ptr().is_none() {
+        return 0;
     }
+    let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+    let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
+    if let Some(efm) = what.find("efm") {
+        let Some(ptr) = efm.as_str_ptr() else {
+            return 0;
+        };
+        format = ptr.cast_mut();
+    }
+    let list = value::List::alloc_new(-3);
+    let mut s = Stack::new_scratch();
+    if control::reovim_qf_initialize(
+        &mut s,
+        0,
+        ptr::null(),
+        ptr::null_mut(),
+        ptr::from_ref(given.as_raw()).cast_mut(),
+        format,
+        true,
+        0,
+        0,
+        ptr::null(),
+        ptr::null_mut(),
+    ) > 0
+    {
+        reovim_qf_export_errors(&s, 0, 0, list);
+    }
+    s.clear_lists();
+    out.add_list(b"items", list);
+    1
 }
 
 const KEYS: [(&str, i32); 12] = [
@@ -302,7 +299,7 @@ fn write_defaults(
         if ok && (flags & bit) != 0 && (bit != 512 || local) {
             ok = match bit {
                 1 | 16 | 2048 => out.add_bytes(key, b""),
-                2 => Values::alloc_new(-3).is_some_and(|list| out.add_list(key, list)),
+                2 => out.add_list(key, Values::alloc_new(-3)),
                 8 => out.add_number(key, get_winid() as i64),
                 1024 => out.add_number(key, get_bufnr() as i64),
                 _ => out.add_number(key, 0),
@@ -395,9 +392,9 @@ pub(crate) fn reovim_qf_query_properties(
                     4 => i32::from(out.add_number(b"nr", selected.wrapping_add(1) as i64)),
                     8 => i32::from(out.add_number(b"winid", winid(Some(stack_mut)) as i64)),
                     2 => {
-                        let list = value::reovim_tv_list_alloc(-3);
-                        reovim_qf_export_errors(stack_mut, selected, eidx, &mut *list);
-                        out.add_list(b"items", &mut *list);
+                        let list = value::List::alloc_new(-3);
+                        reovim_qf_export_errors(stack_mut, selected, eidx, list);
+                        out.add_list(b"items", list);
                         1
                     }
                     512 => {

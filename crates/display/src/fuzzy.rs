@@ -985,7 +985,7 @@ struct ListMatchItem {
     value: crate::value::Value,
     score: i32,
     exact: bool,
-    positions: *mut crate::value::List,
+    positions: Option<&'static mut crate::value::List>,
 }
 
 struct ListMatchOptions {
@@ -1001,7 +1001,7 @@ unsafe fn fuzzy_match_in_list(
     pattern: *mut u8,
     key: *const u8,
     callback: *mut crate::value::Callback,
-    result: *mut crate::value::List,
+    result: &mut crate::value::List,
     options: ListMatchOptions,
 ) {
     let ListMatchOptions {
@@ -1079,13 +1079,13 @@ unsafe fn fuzzy_match_in_list(
                     let exact = text_bytes
                         .get(matches[0] as usize..)
                         .is_some_and(|tail| tail.starts_with(pattern_bytes));
-                    let mut matched_positions = ptr::null_mut();
-                    if positions {
-                        matched_positions = reovim_tv_list_alloc(-3);
+                    let matched_positions = positions.then(|| {
+                        let found = List::alloc_new(-3);
                         for &pos in &matches[..matched] {
-                            reovim_tv_list_append_number(matched_positions, pos as i64);
+                            found.append_number(pos as i64);
                         }
-                    }
+                        found
+                    });
                     items.push(ListMatchItem {
                         index: items.len() as i32,
                         value,
@@ -1102,28 +1102,22 @@ unsafe fn fuzzy_match_in_list(
             items.sort_unstable_by(|a, b| {
                 compare_fuzzy_items(a.score, a.index, a.exact, b.score, b.index, b.exact)
             });
-            let output = if positions {
-                (*result).find(0).map_or(ptr::null_mut(), Value::list_ptr)
-            } else {
-                result
-            };
-            for entry in &items {
-                reovim_tv_list_append_owned_tv(output, entry.value);
-            }
-            if positions {
-                let output = (*result).find(-2).map_or(ptr::null_mut(), Value::list_ptr);
-                for entry in &mut items {
-                    reovim_tv_list_append_list(output, entry.positions);
-                    entry.positions = ptr::null_mut();
-                }
-                let output = (*result).find(-1).map_or(ptr::null_mut(), Value::list_ptr);
-                for entry in &items {
-                    reovim_tv_list_append_number(output, entry.score as i64);
+            let values = items.iter().map(|entry| entry.value);
+            if !positions {
+                result.extend(values);
+            } else if let [texts, places, scores] =
+                [0, 1, 2].map(|at| result.find(at).map_or(ptr::null_mut(), Value::list_ptr))
+                && let (Some(texts), Some(places), Some(scores)) =
+                    (texts.as_mut(), places.as_mut(), scores.as_mut())
+            {
+                texts.extend(values);
+                for entry in items {
+                    if let Some(found) = entry.positions {
+                        places.append_list(found);
+                    }
+                    scores.append_number(entry.score as i64);
                 }
             }
-        }
-        for entry in &items {
-            debug_assert!(entry.positions.is_null());
         }
     }
 }
@@ -1197,10 +1191,12 @@ unsafe fn do_fuzzymatch(
             }
             sequence = dictionary.find_value(b"matchseq").is_some();
         }
-        let output = reovim_tv_list_alloc_ret(result, if positions { 3 } else { -1 });
+        let Some(mut output) = (*result).alloc_list(if positions { 3 } else { -1 }) else {
+            return;
+        };
         if positions {
             for _ in 0..3 {
-                reovim_tv_list_append_list(output, reovim_tv_list_alloc(-1));
+                output.append_new_list(-1);
             }
         }
         fuzzy_match_in_list(
@@ -1208,7 +1204,7 @@ unsafe fn do_fuzzymatch(
             (*arguments.add(1)).text_ptr(),
             key,
             &mut callback,
-            output,
+            &mut output,
             ListMatchOptions {
                 sequence,
                 positions,

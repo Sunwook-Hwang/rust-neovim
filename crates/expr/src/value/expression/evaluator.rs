@@ -4308,7 +4308,7 @@ fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
                     &mut tv,
                 );
             if s == 0 {
-                list_append_owned(output.as_ptr(), tv);
+                output.append_owned(tv);
             }
             s
         };
@@ -4364,7 +4364,7 @@ fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
                     &mut size,
                 );
                 if status == 0 {
-                    list_append_owned(output.as_ptr(), current);
+                    output.append_owned(current);
                     current.kind = UNKNOWN;
                 } else {
                     break;
@@ -4521,7 +4521,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                                     (*partial).argc as usize,
                                 );
                                 for arg in argv {
-                                    safe_tv::list_append_val(&mut list, arg);
+                                    list.append_clone(arg);
                                 }
                             }
                         }

@@ -17,8 +17,8 @@ use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
     SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val, clear_val,
     copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
-    is_null_container, list_append_val, list_index_err_fmt, list_insert_at, list_lock_val,
-    list_values, list_values_from, values_equal, with_blob_mut,
+    is_null_container, list_index_err_fmt, list_insert_at, list_lock_val, list_values,
+    list_values_from, values_equal, with_blob_mut,
 };
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
@@ -663,7 +663,7 @@ fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
     }
 }
 expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize, keep: bool) -> *mut List, {
-    let list = List::alloc_new(-1).map_or(ptr::null_mut(), |l| l as *mut List);
+    let list = ptr::from_mut(List::alloc_new(-1));
     // SAFETY: caller supplies a readable slice of `len` bytes.
     unsafe {
         let trimmed = if len == 0 {
@@ -1247,11 +1247,11 @@ fn dict2list_entries<const WHAT: i32>(dict_val: &Value, list: &mut crate::value:
     for_each_dict(dict_val, |key, value| {
         match WHAT {
             0 => list.append_bytes(key.to_bytes()),
-            1 => list_append_val(list, value),
+            1 => list.append_clone(value),
             2 => {
                 if let Some(mut inner) = list.append_new_list(2) {
                     inner.append_bytes(key.to_bytes());
-                    list_append_val(&mut inner, value);
+                    inner.append_clone(value);
                 }
             }
             _ => unreachable!(),
@@ -1293,7 +1293,7 @@ fn tv_list2items(list_val: &Value, ret: &mut Value) {
     for (index, val) in list_values(list_val).enumerate() {
         if let Some(mut pair) = list.append_new_list(2) {
             pair.append_number(index as i64);
-            list_append_val(&mut pair, val);
+            pair.append_clone(val);
         }
     }
 }
@@ -1465,7 +1465,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             };
             for _ in 0..n.max(0) {
                 for item in list_values(&args[0]) {
-                    list_append_val(&mut list, item);
+                    list.append_clone(item);
                 }
             }
         }
@@ -1563,7 +1563,9 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
             safe_tv::emit_error(c"E16: Invalid range");
         } else {
             let taken = items.remove_range(first, last - first + 1);
-            (*list_alloc_ret(ret, 0)).items = taken;
+            if let Some(mut list) = ret.alloc_list(0) {
+                list.items = taken;
+            }
         }
     }
 }

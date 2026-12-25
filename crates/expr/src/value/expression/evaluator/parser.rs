@@ -2505,11 +2505,11 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
                 }
                 out
             };
-            list_append_allocated(list, out);
+            (*list).append_allocated_string(out);
             offset += 1;
         }
         if offset == len {
-            list_append_allocated(list, ptr::null_mut());
+            (*list).append_allocated_string(ptr::null_mut());
         }
     }
 });

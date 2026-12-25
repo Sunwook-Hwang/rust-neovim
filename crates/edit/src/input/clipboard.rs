@@ -143,9 +143,9 @@ pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> 
 fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
     // SAFETY: the lists are the editor's own values; `result` keeps those of the answer alive.
     unsafe {
-        let args = value::reovim_tv_list_alloc(1);
-        value::reovim_tv_list_append_string(args, &name, 1);
-        let result = clipboard_provider(false, &mut *args);
+        let args = value::List::alloc_new(1);
+        args.append_bytes(&[name]);
+        let result = clipboard_provider(false, args);
         let mut show_error = true;
         let register = 'convert: {
             if result.kind != 4 {
@@ -231,9 +231,7 @@ pub(crate) fn clipboard_set(mut name: i32, register: &YankRegister) {
     if register.motion != MOTION_CHAR {
         lines.append_allocated_string(ptr::null_mut());
     }
-    let Some(args) = List::alloc_new(3) else {
-        std::process::abort();
-    };
+    let args = List::alloc_new(3);
     args.append_list(lines);
     args.append_bytes(kind);
     args.append_bytes(&[name as u8]);

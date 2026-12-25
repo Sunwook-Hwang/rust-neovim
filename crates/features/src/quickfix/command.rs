@@ -129,12 +129,13 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Val
     unsafe {
         let what_ref = TypvalRef::from_ref(&*what);
         if what_ref.is_unknown() {
-            let list = value::reovim_tv_list_alloc_ret(ret, -3);
+            let list = (*ret).alloc_list(-3);
             if (quick || w.is_some())
+                && let Some(mut list) = list
                 && let Some(handle) = StackHandle::new(properties::stack_for_window(w))
             {
                 handle.with(|stack| {
-                    properties::reovim_qf_export_errors(stack, -1, 0, &mut *list);
+                    properties::reovim_qf_export_errors(stack, -1, 0, &mut list);
                 });
             }
         } else {

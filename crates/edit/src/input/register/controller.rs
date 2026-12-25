@@ -298,9 +298,7 @@ fn finish_yank(o: &OperatorArguments, message: bool, motion: i32, line_count: us
 /// The lines of `register` as a new list.
 pub(crate) fn list_of_lines(register: &YankRegister) -> &'static mut List {
     let lines = register.lines();
-    let Some(list) = List::alloc_new(lines.len() as isize) else {
-        std::process::abort();
-    };
+    let list = List::alloc_new(lines.len() as isize);
     for line in lines {
         list.append_bytes(line.as_bytes());
     }

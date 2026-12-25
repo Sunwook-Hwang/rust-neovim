@@ -631,7 +631,7 @@ fn init_oldfiles_list() {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
             VV_OLDFILES,
-            crate::value::tv_list_alloc(0),
+            crate::value::List::alloc_new(0),
         )
     }
 }

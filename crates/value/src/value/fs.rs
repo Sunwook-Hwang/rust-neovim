@@ -498,7 +498,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
         }
     }
     if count < 0 {
-        list_alloc_ret(result, -1);
+        (*result).alloc_list(-1);
     }
     if *name != 0 && !error {
         let mut file = ptr::null_mut();
@@ -528,8 +528,11 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
                 &mut context,
             );
             first = false;
-            if !found.is_null() && (*result).kind == LIST {
-                list_append_string((*result).list_ptr(), found, -1);
+            if !found.is_null()
+                && (*result).kind == LIST
+                && let Some(list) = (*result).list_ptr().as_mut()
+            {
+                list.append_text(Some(core::ffi::CStr::from_ptr(found.cast())));
             }
             let more = if (*result).kind == LIST {
                 true
@@ -1010,7 +1013,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     if blob {
         blob_alloc_ret(result);
     } else {
-        list_alloc_ret(result, -1);
+        (*result).alloc_list(-1);
     }
     let name = control::reovim_value_get_string(args);
     let name_cstr = core::ffi::CStr::from_ptr(name.cast());
@@ -1078,9 +1081,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                             previous.clear();
                             out
                         };
-                        list_append_owned(list,
-                            Value::new(TypedPayload::Text(text)),
-                        );
+                        (*list).append_allocated_string(text);
                         start = cursor + 1;
                         if maxline < 0 {
                             if i64::from((*list).len()) > maxline.wrapping_neg()
@@ -1184,7 +1185,9 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
     number
 });
 filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
-    list_alloc_ret(result, -1);
+    let Some(mut list) = (*result).alloc_list(-1) else {
+        return;
+    };
     let path = control::reovim_value_get_string(args);
     let path_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
     let filter_ctx = args.add(1).cast::<c_void>();
@@ -1193,11 +1196,7 @@ filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
     }) {
         Ok(entries) => {
             for entry in &entries {
-                list_append_string(
-                    (*result).list_ptr(),
-                    entry.as_ptr(),
-                    entry.len() as isize,
-                );
+                list.append_bytes(entry);
             }
         }
         Err(_) => crate::fileio::retired::directory_error(path),
@@ -1238,9 +1237,10 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
         }
     } else {
         crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(files, pattern, options, &mut |matches| {
-            list_alloc_ret(result, matches.len() as isize);
-            for file in matches {
-                list_append_string((*result).list_ptr(), file.as_ptr(), file.len() as isize);
+            if let Some(mut list) = (*result).alloc_list(matches.len() as isize) {
+                for file in matches {
+                    list.append_bytes(file);
+                }
             }
         });
     }
@@ -1280,10 +1280,9 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
     );
     if (*result).kind == STRING {
         (*result).set_bytes(&found.joined(b"\n"));
-    } else {
-        list_alloc_ret(result, found.len() as isize);
+    } else if let Some(mut list) = (*result).alloc_list(found.len() as isize) {
         for name in found.names() {
-            list_append_string((*result).list_ptr(), name.as_ptr().cast(), -1);
+            list.append_bytes(name.to_bytes());
         }
     }
 });

@@ -56,7 +56,8 @@ pub(crate) fn reovim_menu_get_recursive(
             }
         }
         dict.add_dict_ptr(b"mappings", commands);
-    } else if let Some(children) = List::alloc_new(-3) {
+    } else {
+        let children = List::alloc_new(-3);
         for child in menu.children() {
             if let Some(item) = reovim_menu_get_recursive(Some(child), modes)
                 && item.table.used != 0
@@ -94,13 +95,12 @@ pub(crate) fn reovim_menuitem_getinfo(
     dict: &mut Dict,
 ) {
     if name.to_bytes().is_empty() {
-        if let Some(list) = List::alloc_new(-3) {
-            dict.add_list(b"submenus", list);
-            for top in Siblings::from_first(menu) {
-                let displayed = top.displayed_cstr().map_or(&[][..], CStr::to_bytes);
-                if !super::menu_is_hidden_bytes(displayed) {
-                    list.append_bytes(displayed);
-                }
+        let list = List::alloc_new(-3);
+        dict.add_list(b"submenus", list);
+        for top in Siblings::from_first(menu) {
+            let displayed = top.displayed_cstr().map_or(&[][..], CStr::to_bytes);
+            if !super::menu_is_hidden_bytes(displayed) {
+                list.append_bytes(displayed);
             }
         }
         return;
@@ -141,7 +141,8 @@ pub(crate) fn reovim_menuitem_getinfo(
             dict.add_bool(b"silent", menu.silent[bit]);
             dict.add_bool(b"enabled", menu.enabled & (1 << bit) != 0);
         }
-    } else if let Some(list) = List::alloc_new(-3) {
+    } else {
+        let list = List::alloc_new(-3);
         dict.add_list(b"submenus", list);
         for child in menu.children() {
             let child_displayed = child.displayed_cstr().map_or(&[][..], CStr::to_bytes);

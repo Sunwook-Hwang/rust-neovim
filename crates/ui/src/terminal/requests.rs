@@ -6,9 +6,8 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
     highlight::core::abi::direct::hl_add_url,
     screen::status_redraw_buf,
-    value::{
-        expression::evaluator::{direct::set_vim_var_string, provider::direct::eval_call_provider},
-        tv_list_alloc, tv_list_append_list, tv_list_append_string,
+    value::expression::evaluator::{
+        direct::set_vim_var_string, provider::direct::eval_call_provider,
     },
 };
 use core::ffi::CStr;
@@ -369,16 +368,16 @@ unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
             b'+'
         };
         let data = Box::from_raw((*argv.add(1)).cast::<Vec<u8>>());
-        let lines = tv_list_alloc(-3);
+        let lines = crate::value::List::alloc_new(-3);
         let bytes = data.split(|&b| b == 0).next().unwrap_or(&[]);
         for line in bytes.split(|&b| b == b'\n') {
-            tv_list_append_string(lines, line.as_ptr(), line.len() as isize);
+            lines.append_bytes(line);
         }
         drop(data);
-        let args = tv_list_alloc(3);
-        tv_list_append_list(args, lines);
-        tv_list_append_string(args, b"v".as_ptr(), 1);
-        tv_list_append_string(args, &raw const reg, 1);
+        let args = crate::value::List::alloc_new(3);
+        args.append_list(lines);
+        args.append_bytes(b"v");
+        args.append_bytes(&[reg]);
         eval_call_provider(
             c"clipboard".as_ptr().cast_mut().cast(),
             c"set".as_ptr().cast_mut().cast(),

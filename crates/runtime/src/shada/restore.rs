@@ -20,7 +20,6 @@ use crate::{
         List,
         abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
         mbyte::Position,
-        reovim_tv_list_alloc, tv_list_append_allocated_string,
         window::{frame::direct::buflist_setfpos, reovim_buflist_new},
     },
 };
@@ -269,7 +268,7 @@ impl Restore {
                     m_ref.filename = ptr::null_mut();
                     name
                 };
-                tv_list_append_allocated_string(self.oldfiles, saved);
+                (*self.oldfiles).append_allocated_string(saved);
             }
             if !self.marks {
                 return;
@@ -409,7 +408,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
             }
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {
-            state.oldfiles = reovim_tv_list_alloc(-1);
+            state.oldfiles = List::alloc_new(-1);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
                 h.oldfiles,
                 state.oldfiles,

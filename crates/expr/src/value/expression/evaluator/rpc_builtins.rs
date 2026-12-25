@@ -252,7 +252,7 @@ pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
         }
         for &address in address_slice {
             if let Some(list_mut) = list.as_mut() {
-                crate::value::reovim_tv_list_append_allocated_string(list_mut.as_ptr(), address);
+                list_mut.append_allocated_string(address);
                 if include_peers {
                     let size = if address.is_null() {
                         0

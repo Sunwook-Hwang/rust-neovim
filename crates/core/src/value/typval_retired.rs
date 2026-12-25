@@ -360,12 +360,7 @@ macro_rules! val_entry {
     };
 }
 
-val_entry!("tv_list_alloc", entry_tv_list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List);
 val_entry!("tv_list_unref", entry_tv_list_unref, reovim_tv_list_unref, (l: *mut List) -> ());
-val_entry!("tv_list_append_list", entry_tv_list_append_list, reovim_tv_list_append_list, (l: *mut List, inner: *mut List) -> ());
-val_entry!("tv_list_append_string", entry_tv_list_append_string, reovim_tv_list_append_string, (l: *mut List, s: *const u8, len: isize) -> ());
-val_entry!("tv_list_append_allocated_string", entry_tv_list_append_allocated_string, reovim_tv_list_append_allocated_string, (l: *mut List, string: *mut u8) -> ());
-val_entry!("tv_list_append_number", entry_tv_list_append_number, reovim_tv_list_append_number, (l: *mut List, number: i64) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_sort(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
@@ -396,7 +391,6 @@ pub unsafe extern "C" fn f_list2blob(argvars: *mut Value, rettv: *mut Value, _fp
     // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe { super::reovim_f_list2blob(argvars, rettv) }
 }
-val_entry!("tv_list_alloc_ret", entry_tv_list_alloc_ret, reovim_tv_list_alloc_ret, (tv: *mut Value, len: isize) -> *mut List);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_keys(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {

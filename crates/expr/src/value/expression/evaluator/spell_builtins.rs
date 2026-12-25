@@ -170,7 +170,7 @@ pub fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
                 core::slice::from_raw_parts(ga.data.cast::<*mut u8>(), ga.len as usize)
             };
             for &item in items {
-                crate::value::reovim_tv_list_append_allocated_string(list.as_ptr(), item);
+                list.append_allocated_string(item);
             }
         }
         garray::reovim_ga_clear(&mut ga);

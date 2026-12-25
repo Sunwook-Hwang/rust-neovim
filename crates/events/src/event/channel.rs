@@ -1023,11 +1023,11 @@ pub(crate) fn send(
 fn buffer_list(bytes: &[u8]) -> *mut List {
     // SAFETY: Allocates a Vim `List` on the main thread and encodes `bytes` into it.
     unsafe {
-        let list = value::reovim_tv_list_alloc(LIST_LEN);
-        value::reovim_tv_list_append_string(list, c"".as_ptr().cast(), 0);
+        let list = List::alloc_new(LIST_LEN);
+        list.append_bytes(b"");
         if !bytes.is_empty() {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(
-                list.cast(),
+                ptr::from_mut(list).cast(),
                 bytes.as_ptr(),
                 bytes.len(),
             );

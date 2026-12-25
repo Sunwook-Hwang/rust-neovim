@@ -1169,18 +1169,13 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                         let bytes = lua.bytes_at(-2);
                         let (text, length) = (bytes.as_ptr(), bytes.len());
                         if current.special {
-                            let pair = value::reovim_tv_list_alloc(2);
+                            let pair = value::List::alloc_new(2);
                             let key = decode::reovim_decode_string(text, length, true, false);
-                            value::reovim_tv_list_append_owned_tv(pair, key);
-                            let slot = value::reovim_tv_list_append_owned_tv(
-                                pair,
-                                Value::new(TypedPayload::Unknown),
-                            );
+                            pair.append_owned(key);
+                            let slot =
+                                ptr::from_mut(pair.append_owned(Value::new(TypedPayload::Unknown)));
                             stack.push(current);
-                            value::reovim_tv_list_append_list(
-                                (*current.value).data.list.ptr(),
-                                pair,
-                            );
+                            (*(*current.value).data.list.ptr()).append_list(pair);
                             current = ValueItem::leaf(slot);
                         } else {
                             let item = value::reovim_tv_dict_item_alloc_len(text, length);
@@ -1201,10 +1196,8 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                         continue;
                     }
                     lua.raw_geti(-1, (*list).len() + 1);
-                    let slot = value::reovim_tv_list_append_owned_tv(
-                        list,
-                        Value::new(TypedPayload::Unknown),
-                    );
+                    let slot =
+                        ptr::from_mut((*list).append_owned(Value::new(TypedPayload::Unknown)));
                     stack.push(current);
                     current = ValueItem::leaf(slot);
                 }
@@ -1233,10 +1226,9 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                         } else {
                             match props.kind {
                                 ARRAY_OBJECT => {
-                                    let list =
-                                        value::reovim_tv_list_alloc(props.max_index as isize);
-                                    (*list).lua_ref = reference;
-                                    (*list).refs += 1;
+                                    let list = value::List::alloc_new(props.max_index as isize);
+                                    list.lua_ref = reference;
+                                    list.refs = 1;
                                     *current.value = Value::new(TypedPayload::List(list));
                                     current.length = props.max_index;
                                     if props.max_index != 0 {

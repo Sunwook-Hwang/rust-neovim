@@ -410,7 +410,7 @@ impl Value {
     /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
     #[inline]
     pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
-        let l = List::alloc_new(len)?;
+        let l = List::alloc_new(len);
         l.refs += 1;
         *self = Self::new(TypedPayload::List(l));
         Some(ListMut(l))
@@ -833,7 +833,7 @@ impl<'a> ListMut<'a> {
     /// Allocates a new empty list with capacity hint `len` (`tv_list_alloc`).
     #[inline]
     pub fn alloc(len: isize) -> Option<ListMut<'static>> {
-        List::alloc_new(len).map(ListMut)
+        Some(ListMut(List::alloc_new(len)))
     }
 
     /// Returns the raw `*mut List` pointer for interop.
@@ -842,34 +842,52 @@ impl<'a> ListMut<'a> {
         self.0 as *mut List
     }
 
-    /// Appends an `i64` number to the list.
-    #[inline]
-    pub fn append_number(&mut self, n: i64) {
-        self.0.append_number(n);
-    }
-
     /// Moves `value` to the end of the list.
     #[inline]
     pub fn append_value(&mut self, value: Value) {
         self.0.append_owned(value);
     }
 
-    /// Appends a byte string to the list.
-    #[inline]
-    pub fn append_bytes(&mut self, bytes: &[u8]) {
-        self.0.append_bytes(bytes);
-    }
-
     /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns a mutable handle.
     #[inline]
     pub fn append_new_list(&mut self, len: isize) -> Option<ListMut<'_>> {
-        self.0.append_new_list(len).map(ListMut)
+        Some(ListMut(self.0.append_new_list(len)))
     }
 
     /// Appends an existing dictionary to the list (incrementing its refcount).
     #[inline]
     pub fn append_dict(&mut self, dict: DictMut<'_>) {
         self.0.append_dict(dict.0);
+    }
+}
+
+impl<'a> From<&'a mut List> for ListMut<'a> {
+    #[inline]
+    fn from(list: &'a mut List) -> Self {
+        Self(list)
+    }
+}
+
+impl core::ops::Deref for ListMut<'_> {
+    type Target = List;
+
+    #[inline]
+    fn deref(&self) -> &List {
+        self.0
+    }
+}
+
+impl core::ops::DerefMut for ListMut<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut List {
+        self.0
+    }
+}
+
+impl Extend<Value> for List {
+    #[inline]
+    fn extend<I: IntoIterator<Item = Value>>(&mut self, values: I) {
+        self.items.extend(values);
     }
 }
 
@@ -1029,9 +1047,7 @@ impl<'a> DictMut<'a> {
         len: isize,
         fill: impl FnOnce(&mut ListMut<'_>),
     ) -> bool {
-        let Some(mut list) = List::alloc_new(len).map(ListMut) else {
-            return false;
-        };
+        let mut list = ListMut(List::alloc_new(len));
         fill(&mut list);
         self.add_list(key, list)
     }
@@ -1196,7 +1212,7 @@ pub struct Blob {
 impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
     #[inline]
-    pub fn alloc_new(len: isize) -> Option<&'static mut Self> {
+    pub fn alloc_new(len: isize) -> &'static mut Self {
         let head = GC_FIRST_LIST.load(Ordering::Relaxed);
         let l = Box::into_raw(Box::new(Self {
             items: ListItems::with_capacity(len),
@@ -1210,7 +1226,7 @@ impl List {
             if let Some(head) = head.as_mut() {
                 head.used_prev = l;
             }
-            l.as_mut()
+            &mut *l
         }
     }
 
@@ -1297,6 +1313,13 @@ impl List {
         self.append_owned(Value::new(TypedPayload::Text(string)));
     }
 
+    /// Appends a copy of `text`: an empty string without one.
+    #[inline]
+    pub fn append_text(&mut self, text: Option<&core::ffi::CStr>) {
+        let copy = text.map_or(ptr::null_mut(), |text| duplicate_bytes(text.to_bytes()));
+        self.append_allocated_string(copy);
+    }
+
     /// Appends a child list to this list, incrementing its reference count.
     #[inline]
     pub fn append_list(&mut self, inner: &mut List) {
@@ -1306,10 +1329,10 @@ impl List {
 
     /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns it.
     #[inline]
-    pub fn append_new_list(&mut self, len: isize) -> Option<&mut List> {
-        let inner = List::alloc_new(len)?;
+    pub fn append_new_list(&mut self, len: isize) -> &mut List {
+        let inner = List::alloc_new(len);
         self.append_list(inner);
-        Some(inner)
+        inner
     }
 
     /// Appends a dictionary to this list, incrementing its reference count.
@@ -1321,9 +1344,7 @@ impl List {
 
     #[inline]
     fn copy_mode<const DEEP: bool>(&mut self, conv: *const c_void, copy_id: i32) -> *mut Self {
-        let Some(copy) = Self::alloc_new(self.items.len() as isize) else {
-            return ptr::null_mut();
-        };
+        let copy = Self::alloc_new(self.items.len() as isize);
         copy.refs += 1;
         if copy_id != 0 {
             self.copy_id = copy_id;
@@ -1356,11 +1377,11 @@ impl List {
     /// Returns a newly allocated shallow slice of `src` covering normalized inclusive bounds
     /// `[n1..=n2]`. A NULL list (`None`, e.g. `v:_null_list`) is empty: every normalized range
     /// over it is empty and the result is a new empty list, as in nvim.
-    fn slice(src: Option<&Self>, n1: i64, n2: i64) -> Option<&'static mut Self> {
-        let l = Self::alloc_new((n2 - n1 + 1) as isize)?;
+    fn slice(src: Option<&Self>, n1: i64, n2: i64) -> &'static mut Self {
+        let l = Self::alloc_new((n2 - n1 + 1) as isize);
         let Some(src) = src else {
             debug_assert!(n2 < n1, "non-empty slice of a NULL list");
-            return Some(l);
+            return l;
         };
         let mut values = src.items.iter_from(n1 as usize);
         while l.items.len() as i64 <= n2 - n1
@@ -1368,7 +1389,7 @@ impl List {
         {
             l.append_clone(value);
         }
-        Some(l)
+        l
     }
 }
 
@@ -1757,9 +1778,6 @@ pub unsafe fn clear_value(tv: *mut Value) {
         value.clear();
     }
 }
-kernel!(list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List, {
-    List::alloc_new(len).map_or(ptr::null_mut(), ptr::from_mut)
-});
 kernel!(list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> (), {
     // SAFETY: `l` is a live list that is given up. Each value leaves it before the value is
     // released, so a release that looks at the list finds only live values.
@@ -1813,73 +1831,6 @@ kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), 
             (*from).clone_into(&mut *to);
         }
     }
-});
-kernel!(list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const Value) -> (), {
-    // SAFETY: the copy owns its value before the list gets it.
-    unsafe {
-        if let (Some(list), Some(val)) = (l.as_mut(), value.as_ref()) {
-            list.append_clone(val);
-        }
-    }
-});
-kernel!(list_append_owned, reovim_tv_list_append_owned_tv, (l: *mut List, value: Value) -> *mut Value, {
-    // SAFETY: ownership moves into `l`, a live `List`.
-    unsafe { (*l).append_owned(value) }
-});
-kernel!(list_append_list, reovim_tv_list_append_list, (l: *mut List, inner: *mut List) -> (), {
-    // SAFETY: nullable nested list (possibly aliasing `l`), reference increment follows insertion as in C.
-    unsafe {
-        if let Some(list) = l.as_mut() {
-            list.append_owned(Value::new(TypedPayload::List(inner)));
-            if ptr::eq(l, inner) {
-                list.refs += 1;
-            } else if !inner.is_null() {
-                (*inner).refs += 1;
-            }
-        }
-    }
-});
-kernel!(list_append_dict, reovim_tv_list_append_dict, (l: *mut List, dict: *mut Dict) -> (), {
-    // SAFETY: nullable nested dictionary, exactly one additional reference.
-    unsafe {
-        if let Some(list) = l.as_mut() {
-            list.append_owned(Value::new(TypedPayload::Dict(dict)));
-        }
-        if !dict.is_null() { (*dict).refs += 1; }
-    }
-});
-kernel!(list_append_string, reovim_tv_list_append_string, (l: *mut List, s: *const u8, len: isize) -> (), {
-    // SAFETY: explicit lengths may include NUL; -1 uses terminated length; NULL remains NULL.
-    unsafe {
-        if let Some(list) = l.as_mut() {
-            if s.is_null() {
-                list.append_allocated_string(ptr::null_mut());
-            } else {
-                let bytes = if len >= 0 {
-                    if len == 0 { &[] } else { core::slice::from_raw_parts(s, len as usize) }
-                } else {
-                    core::ffi::CStr::from_ptr(s.cast()).to_bytes()
-                };
-                list.append_bytes(bytes);
-            }
-        }
-    }
-});
-kernel!(list_append_allocated, reovim_tv_list_append_allocated_string, (l: *mut List, string: *mut u8) -> (), {
-    // SAFETY: nullable string ownership transfers without allocation/copying.
-    if let Some(list) = unsafe { l.as_mut() } {
-        list.append_allocated_string(string);
-    }
-});
-kernel!(list_append_number, reovim_tv_list_append_number, (l: *mut List, number: i64) -> (), {
-    // SAFETY: `l` is null or a live `List`.
-    if let Some(list) = unsafe { l.as_mut() } {
-        list.append_number(number);
-    }
-});
-kernel!(list_alloc_ret, reovim_tv_list_alloc_ret, (tv: *mut Value, len: isize) -> *mut List, {
-    // SAFETY: newly allocated list acquires its return-value reference.
-    unsafe { (*tv).alloc_list(len).map_or(ptr::null_mut(), |mut h| h.as_ptr()) }
 });
 kernel!(value_number, reovim_tv_get_number_chk, (tv: *const Value, error: *mut bool) -> i64, {
     // SAFETY: caller passes a valid `Value` and null or writable `error` flag.
@@ -2121,9 +2072,7 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
                 return 0;
             }
             Some(ListSliceOp::Range(n1, n2)) => {
-                let Some(l) = List::slice((*tv).as_list(), n1, n2) else {
-                    return 0;
-                };
+                let l = List::slice((*tv).as_list(), n1, n2);
                 (*tv).clear();
                 l.refs += 1;
                 (*tv).set_payload(TypedPayload::List(l));
@@ -2964,10 +2913,6 @@ pub mod refusal;
 pub mod typval_retired;
 
 pub use reovim_tv_copy as tv_copy;
-pub use reovim_tv_list_alloc as tv_list_alloc;
-pub use reovim_tv_list_append_allocated_string as tv_list_append_allocated_string;
-pub use reovim_tv_list_append_list as tv_list_append_list;
-pub use reovim_tv_list_append_string as tv_list_append_string;
 
 #[cfg(test)]
 mod layout_tests {

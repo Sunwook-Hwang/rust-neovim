@@ -36,22 +36,20 @@ pub(crate) fn decode_special_list_with(
     if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
         dict.add_list(b"_TYPE", type_list);
     }
-    if let Some(list) = List::alloc_new(len) {
-        fill(list);
-        dict.add_list(b"_VAL", list);
-    }
+    let list = List::alloc_new(len);
+    fill(list);
+    dict.add_list(b"_VAL", list);
     *out = Value::new(TypedPayload::Dict(dict));
 }
 
-pub(crate) fn decode_map_parts(length: isize) -> Option<(Value, &'static mut List)> {
+pub(crate) fn decode_map_parts(length: isize) -> (Value, &'static mut List) {
     let dict = Dict::alloc_new(1);
     if let Some(type_list) = msgpack_type_list_mut(MP_MAP as usize) {
         dict.add_list(b"_TYPE", type_list);
     }
-    let list = List::alloc_new(length)?;
+    let list = List::alloc_new(length);
     dict.add_list(b"_VAL", list);
-    let value = Value::new(TypedPayload::Dict(dict));
-    Some((value, list))
+    (Value::new(TypedPayload::Dict(dict)), list)
 }
 
 /// # Safety
@@ -61,9 +59,7 @@ pub unsafe extern "C" fn reovim_decode_map(output: *mut Value, length: isize) ->
     let Some(out) = (unsafe { output.as_mut() }) else {
         return ptr::null_mut();
     };
-    let Some((value, list)) = decode_map_parts(length) else {
-        return ptr::null_mut();
-    };
+    let (value, list) = decode_map_parts(length);
     *out = value;
     ptr::from_mut(list)
 }

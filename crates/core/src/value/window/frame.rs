@@ -4893,16 +4893,9 @@ fn may_trigger_win_scrolled_resized() {
         if !resize && !scroll {
             return;
         }
-        let mut windows = ptr::null_mut();
-        if resize {
-            windows = reovim_tv_list_alloc(count as isize);
-            check_window_scroll_resize(
-                None,
-                None,
-                None,
-                crate::value::ListMut::from_raw(windows),
-                None,
-            );
+        let mut windows = resize.then(|| crate::value::List::alloc_new(count as isize));
+        if let Some(windows) = windows.as_deref_mut() {
+            check_window_scroll_resize(None, None, None, Some(windows.into()), None);
         }
         let mut scroll_dict = ptr::null_mut();
         if scroll {
@@ -4927,10 +4920,10 @@ fn may_trigger_win_scrolled_resized() {
         } else {
             WindowDecimal::new(0)
         };
-        if resize {
+        if let Some(windows) = windows {
             let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
-            if (*event).add_list(b"windows", &mut *windows) {
+            if (*event).add_list(b"windows", windows) {
                 (*event).set_keys_readonly();
                 super::host::autocmd_named(
                     super::EVENT_WINRESIZED,

@@ -215,14 +215,14 @@ fn reovim_stacktrace_push_item(
     list.append_clone(&tv);
 }
 
-fn build_stacktrace() -> Option<&'static mut List> {
+fn build_stacktrace() -> &'static mut List {
     // SAFETY: `exestack` is valid on the main thread.
     unsafe {
         let entries = core::slice::from_raw_parts(
             (*exestack.get()).data.cast::<StackEntry>(),
             (*exestack.get()).len as usize,
         );
-        let list = List::alloc_new(entries.len() as isize)?;
+        let list = List::alloc_new(entries.len() as isize);
         for &entry in entries {
             match entry.kind {
                 1 => reovim_stacktrace_push_item(
@@ -266,17 +266,16 @@ fn build_stacktrace() -> Option<&'static mut List> {
                 _ => {}
             }
         }
-        Some(list)
+        list
     }
 }
 
 pub(crate) fn reovim_stacktrace_create() -> *mut List {
-    build_stacktrace().map_or(ptr::null_mut(), |list| list)
+    build_stacktrace()
 }
 
 pub fn reovim_f_getstacktrace(result: &mut Value) {
-    if let Some(list) = build_stacktrace() {
-        list.refs = list.refs.wrapping_add(1);
-        result.set_payload(TypedPayload::List(list));
-    }
+    let list = build_stacktrace();
+    list.refs += 1;
+    result.set_payload(TypedPayload::List(list));
 }

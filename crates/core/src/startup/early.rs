@@ -30,10 +30,7 @@ use crate::{
         reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
         reovim_upcall_l4e_v_set_str as set_vim_var_string,
     },
-    value::{
-        headers::reovim_header_list_lock, tv_list_alloc, tv_list_append_string,
-        window::frame::direct::win_alloc_first,
-    },
+    value::{headers::reovim_header_list_lock, window::frame::direct::win_alloc_first},
 };
 use core::ffi::{c_char, c_int};
 
@@ -124,18 +121,18 @@ pub(super) fn set_argf_var() {
     // SAFETY: `global_alist` and `NameBuff` are valid main-thread globals during startup.
     unsafe {
         let namebuf = globals_retired::NameBuff.get().cast::<c_char>();
-        let list = tv_list_alloc(-3);
+        let list = crate::value::List::alloc_new(-3);
         with_global_alist(|alist| {
             for entry in alist.entries() {
                 let name =
                     alist_name(core::ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>();
                 if !name.is_null() {
                     entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
-                    tv_list_append_string(list, namebuf.cast(), -1);
+                    list.append_text(Some(core::ffi::CStr::from_ptr(namebuf)));
                 }
             }
         });
-        reovim_header_list_lock(list.cast(), 2, false);
+        reovim_header_list_lock(core::ptr::from_mut(list).cast(), 2, false);
         set_vim_var_list(host::VV_ARGF, list);
     }
 }

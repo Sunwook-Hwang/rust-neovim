@@ -75,13 +75,13 @@ pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
     }
 }
 
-fn reovim_get_script_local_funcs(id: i32) -> *mut List {
+fn reovim_get_script_local_funcs(id: i32) -> &'static mut List {
     // SAFETY: Main-thread read of the global function hash table.
     unsafe {
         let table = crate::upcalls_l4_eval::reovim_upcall_l4e_x_func_tbl_get();
         let mut left = (*table).used;
         let mut item = (*table).array;
-        let list = value::reovim_tv_list_alloc(left as isize);
+        let list = List::alloc_new(left as isize);
         while left > 0 {
             let key = (*item).key;
             if !key.is_null() && !ptr::eq(key, &raw const hash_removed) {
@@ -90,11 +90,8 @@ fn reovim_get_script_local_funcs(id: i32) -> *mut List {
                 let f = key.sub(layout.name).cast_mut().cast::<c_void>();
                 if load::<ScriptContext>(f, layout.function_context).id == id {
                     let expanded = load::<*const u8>(f, layout.expanded);
-                    value::reovim_tv_list_append_string(
-                        list,
-                        if expanded.is_null() { key } else { expanded },
-                        -1,
-                    );
+                    let name = if expanded.is_null() { key } else { expanded };
+                    list.append_text(Some(CStr::from_ptr(name.cast())));
                 }
             }
             item = item.add(1);
@@ -106,7 +103,9 @@ fn reovim_get_script_local_funcs(id: i32) -> *mut List {
 pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
     // SAFETY: `args` and `ret` are valid builtin function value references on the main thread.
     unsafe {
-        let list = value::reovim_tv_list_alloc_ret(ret, (*script_items.get()).len as isize);
+        let Some(mut list) = ret.alloc_list((*script_items.get()).len as isize) else {
+            return;
+        };
         if !ArgType::Dict.check_optional(args, 0) {
             return;
         }
@@ -159,9 +158,9 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id(),
                 );
                 d.add_dict_ptr(b"variables", copied);
-                d.add_list(b"functions", &mut *reovim_get_script_local_funcs(n));
+                d.add_list(b"functions", reovim_get_script_local_funcs(n));
             }
-            (*list).append_dict(d);
+            list.append_dict(d.into());
         }
         reovim_regex_free_program(matches.prog);
         xfree(pat.cast());

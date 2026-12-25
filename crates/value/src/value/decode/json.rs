@@ -209,10 +209,9 @@ impl<'a> JsonDecoder<'a> {
                 let Some(StackEntry::Value(key)) = self.stack.pop() else {
                     unreachable!();
                 };
-                if let Some(pair) = list.append_new_list(2) {
-                    pair.append_owned(key.value);
-                    pair.append_owned(object.value);
-                }
+                let pair = list.append_new_list(2);
+                pair.append_owned(key.value);
+                pair.append_owned(object.value);
             }
             ContainerKind::Dict(dict) => {
                 if !object.special && object.value.kind != STRING {
@@ -880,11 +879,8 @@ fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
                     }
                 }
                 b'[' => {
-                    let Some(list) = List::alloc_new(-3) else {
-                        status = 0;
-                        break 'decode;
-                    };
-                    list.refs += 1;
+                    let list = List::alloc_new(-3);
+                    list.refs = 1;
                     dec.containers.push(DecoderContainer {
                         index: dec.stack.len(),
                         start_pos: dec.pos,
@@ -898,10 +894,7 @@ fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
                 b'{' => {
                     let kind = if dec.next {
                         dec.next = false;
-                        let Some((outer, list)) = decode_map_parts(-3) else {
-                            status = 0;
-                            break 'decode;
-                        };
+                        let (outer, list) = decode_map_parts(-3);
                         ContainerKind::SpecialMap { outer, list }
                     } else {
                         let dict = Dict::alloc_new(1);

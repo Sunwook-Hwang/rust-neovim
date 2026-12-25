@@ -862,10 +862,9 @@ fn wrap_one_line(text: Option<RegisterLine>, as_list: bool) -> *mut c_void {
     if !as_list {
         return text.cast();
     }
-    List::alloc_new(1).map_or(ptr::null_mut(), |list| {
-        list.append_allocated_string(text);
-        ptr::from_mut(list).cast()
-    })
+    let list = List::alloc_new(1);
+    list.append_allocated_string(text);
+    ptr::from_mut(list).cast()
 }
 
 /// What the register `name` holds, as a string or (`flags` 4) a list that the caller owns.

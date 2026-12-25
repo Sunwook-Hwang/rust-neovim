@@ -607,10 +607,10 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
                 if script.is_null() {
                     return;
                 }
-                let args = crate::value::tv_list_alloc(3);
-                crate::value::tv_list_append_allocated_string(args, script);
-                crate::value::reovim_tv_list_append_number(args, i64::from(e.line1));
-                crate::value::reovim_tv_list_append_number(args, i64::from(e.line2));
+                let args = crate::value::List::alloc_new(3);
+                args.append_allocated_string(script);
+                args.append_number(i64::from(e.line1));
+                args.append_number(i64::from(e.line2));
                 (c"execute", args)
             }
             ScriptHostOp::File => {
@@ -622,17 +622,17 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
                     id(15) as usize,
                     false,
                 );
-                let args = crate::value::tv_list_alloc(3);
-                crate::value::tv_list_append_string(args, path.as_ptr(), -1);
-                crate::value::reovim_tv_list_append_number(args, i64::from(e.line1));
-                crate::value::reovim_tv_list_append_number(args, i64::from(e.line2));
+                let args = crate::value::List::alloc_new(3);
+                args.append_text(CStr::from_bytes_until_nul(&path).ok());
+                args.append_number(i64::from(e.line1));
+                args.append_number(i64::from(e.line2));
                 (c"execute_file", args)
             }
             ScriptHostOp::Range => {
-                let args = crate::value::tv_list_alloc(3);
-                crate::value::reovim_tv_list_append_number(args, i64::from(e.line1));
-                crate::value::reovim_tv_list_append_number(args, i64::from(e.line2));
-                crate::value::tv_list_append_string(args, e.arg, -1);
+                let args = crate::value::List::alloc_new(3);
+                args.append_number(i64::from(e.line1));
+                args.append_number(i64::from(e.line2));
+                args.append_text((!e.arg.is_null()).then(|| CStr::from_ptr(e.arg.cast())));
                 (c"do_range", args)
             }
         };

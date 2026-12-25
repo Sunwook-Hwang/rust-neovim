@@ -681,13 +681,6 @@ pub(crate) fn blob_remove_val(args: &[Value], ret: &mut Value, msg: &CStr) {
     unsafe { blob_remove(raw_args.as_mut_ptr(), ret, msg.as_ptr().cast()) };
 }
 
-/// Appends a borrowed `Value` onto a mutable `ListMut`.
-#[inline]
-pub(crate) fn list_append_val(list: &mut ListMut<'_>, val: &Value) {
-    // SAFETY: `list.as_ptr()` is a live `List` and `val` is a borrowed `Value`.
-    unsafe { list_append_tv(list.as_ptr(), val) };
-}
-
 /// Inserts `item` into `list_val` before `before` (or at the end when `None`).
 #[inline]
 pub(crate) fn list_insert_at(list_val: &Value, item: &Value, before: Option<i64>) -> bool {

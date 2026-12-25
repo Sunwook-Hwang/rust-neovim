@@ -366,7 +366,7 @@ pub(crate) fn reovim_storage_find_recovery(
                         file.as_ptr().cast(),
                         true,
                     );
-                    value::reovim_tv_list_append_allocated_string(list, name);
+                    list.append_allocated_string(name);
                 }
             } else {
                 total += new;

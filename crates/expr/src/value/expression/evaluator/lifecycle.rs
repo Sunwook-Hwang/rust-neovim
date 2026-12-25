@@ -26,11 +26,11 @@ pub(crate) fn eval_expr(
 pub(crate) fn set_argv_var(argv: &[*mut u8]) {
     // SAFETY: `argv` contains valid NUL-terminated C strings on the editor main thread.
     unsafe {
-        let list = crate::value::reovim_tv_list_alloc(argv.len() as isize);
-        (*list).lock = 2;
+        let list = crate::value::List::alloc_new(argv.len() as isize);
+        list.lock = 2;
         for (at, &arg) in argv.iter().enumerate() {
-            crate::value::reovim_tv_list_append_string(list, arg, -1);
-            if let Some(value) = (*list).items.get_mut(at) {
+            list.append_text((!arg.is_null()).then(|| core::ffi::CStr::from_ptr(arg.cast())));
+            if let Some(value) = list.items.get_mut(at) {
                 value.lock = 2;
             }
         }

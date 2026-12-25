@@ -391,9 +391,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     unsafe {
         let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(single_match));
         let expr = expr.cast::<Value>();
-        let Some(matched) = List::alloc_new(10) else {
-            return core::ptr::null_mut();
-        };
+        let matched = List::alloc_new(10);
         matched.refs = 1;
         matched.lock = 2;
         let mut ret = Value::new(TypedPayload::Text(core::ptr::null_mut()));
