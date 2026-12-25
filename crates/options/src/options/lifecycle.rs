@@ -59,17 +59,11 @@ option_cb!(reovim_check_win_options,(window:*mut c_void)->(),{let win=WindowRef:
 option_cb!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),{let (from,to)=(WindowRef::from_raw_unchecked(from),WindowRef::from_raw_unchecked(to));reovim_copy_winopt(from.field(win::OPTIONS),to.field(win::OPTIONS));reovim_copy_winopt(from.field(win::ALL_OPTIONS),to.field(win::ALL_OPTIONS));reovim_didset_window_options(to.as_ptr(),true)});
 option_cb!(reovim_did_set_title,()->(),{if reovim_base::editor_globals::starting()!=NO_SCREEN {crate::upcalls_l2_storage::reovim_upcall_l2s_maketitle()}});
 option_cb!(reovim_did_set_title_icon,(args:&mut OptionSet<'_>)->*const u8,{let _=args;reovim_did_set_title();ptr::null()});
-/// # Safety
-/// Option callback arguments follow the Native contract.
-pub unsafe extern "C" fn reovim_did_set_modifiable(_args: &mut OptionSet<'_>) -> *const u8 {
+pub extern "C" fn reovim_did_set_modifiable(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_redraw_titles();
     ptr::null()
 }
-/// # Safety
-/// Option callback arguments follow the Native contract.
-pub unsafe extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(
-    _args: &mut OptionSet<'_>,
-) -> *const u8 {
+pub extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_redraw_titles();
     ptr::null()
 }
@@ -79,18 +73,12 @@ pub extern "C" fn reovim_did_set_hlsearch(_args: &mut OptionSet<'_>) -> *const u
     ptr::null()
 }
 /// `'langremap'` and `'langnoremap'` are each other's negation.
-///
-/// # Safety
-/// None; `unsafe` only matches the callback type of the options table.
-pub unsafe extern "C" fn reovim_did_set_langremap(_args: &mut OptionSet<'_>) -> *const u8 {
+pub extern "C" fn reovim_did_set_langremap(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_base::option_values::LANGNOREMAP.set(!reovim_base::option_values::LANGREMAP.get());
     ptr::null()
 }
 /// `'langnoremap'` and `'langremap'` are each other's negation.
-///
-/// # Safety
-/// None; `unsafe` only matches the callback type of the options table.
-pub unsafe extern "C" fn reovim_did_set_langnoremap(_args: &mut OptionSet<'_>) -> *const u8 {
+pub extern "C" fn reovim_did_set_langnoremap(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_base::option_values::LANGREMAP.set(!reovim_base::option_values::LANGNOREMAP.get());
     ptr::null()
 }
