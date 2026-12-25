@@ -310,88 +310,77 @@ pub(crate) static NAME_BUILDS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 
 pub(super) fn next(apc: &mut ActiveCommand) {
-    // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
-    unsafe {
-        let fname = super::groups::opt_cstr(apc.filename);
-        let short = super::groups::opt_cstr(apc.shortname);
-        let tail = super::groups::opt_cstr(apc.tail);
-        let found = registry::with_event_commands(apc.event, |commands| {
-            debug_assert!(apc.size <= commands.len());
-            let mut i = apc.index;
-            while i < apc.size && !reovim_base::editor_globals::got_int() {
-                let pat = commands[i].pattern;
-                if pat.is_null() {
-                    i += 1;
-                    continue;
-                }
-                if pat != apc.last_pattern {
-                    if apc.group != -3 && apc.group != (*pat).group {
-                        i += 1;
-                        continue;
-                    }
-                    let matches = if (*pat).buffer == 0 {
-                        let pat_bytes =
-                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-                        match_pattern(&mut *pat, pat_bytes, fname, short, tail)
-                    } else {
-                        (*pat).buffer == apc.buffer
-                    };
-                    if !matches {
-                        i += 1;
-                        continue;
-                    }
-                    if (*pat).name.is_null() {
-                        let name_bytes = event_name_bytes(apc.event);
-                        let format = super::retired::reovim_autocmd_translate(
-                            c"%s Autocommands for \"%s\"".as_ptr().cast(),
-                        );
-                        let fmt_bytes = CStr::from_ptr(format.cast()).to_bytes();
-                        let pat_bytes =
-                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-                        let size = fmt_bytes.len() + name_bytes.len() + pat_bytes.len() + 1;
-                        let mut buf = vec![0u8; size];
-                        let written =
-                            format_two_str_template(fmt_bytes, name_bytes, pat_bytes, &mut buf);
-                        NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                        (*pat).name = duplicate_bytes(&buf[..written]);
-                    }
-                    let text = (*pat).name;
-                    if reovim_base::option_values::VERBOSE.get() >= 8 {
-                        super::retired::reovim_autocmd_execution_verbose(0, None);
-                        super::retired::reovim_autocmd_execution_verbose(
-                            1,
-                            super::groups::opt_cstr(text),
-                        );
-                        super::retired::reovim_autocmd_execution_verbose(2, None);
-                    }
-                    // The entry borrows the pattern's name and holds a reference
-                    // on it, so deleting the autocmd mid-fire cannot free it.
-                    (*pat).refs += 1;
-                    let had_old = with_stack_entry(|entry| {
-                        let had_old = !entry.name.is_null();
-                        entry.name = text;
-                        entry.info = apc;
-                        had_old
-                    });
-                    if had_old {
-                        crate::autocmd::registry::unref_pattern(apc.last_pattern);
-                    }
-                }
-                apc.last_pattern = pat;
-                apc.index = i;
-                super::retired::line_breakcheck();
-                return true;
+    let fname = super::groups::opt_cstr(apc.filename);
+    let short = super::groups::opt_cstr(apc.shortname);
+    let tail = super::groups::opt_cstr(apc.tail);
+    let found = registry::visit_live_commands_mut(
+        apc.event,
+        apc.index,
+        Some(apc.size),
+        |i, pat_ptr, pat, pat_bytes| {
+            if reovim_base::editor_globals::got_int() {
+                return ControlFlow::Break(None);
             }
-            false
-        });
-        if found {
-            return;
+            if pat_ptr == apc.last_pattern {
+                return ControlFlow::Break(Some((i, pat_ptr, None)));
+            }
+            if apc.group != -3 && apc.group != pat.group {
+                return ControlFlow::Continue(false);
+            }
+            let matches = if pat.buffer == 0 {
+                match_pattern(pat, pat_bytes, fname, short, tail)
+            } else {
+                pat.buffer == apc.buffer
+            };
+            if !matches {
+                return ControlFlow::Continue(false);
+            }
+            if pat.name.is_null() {
+                let name_bytes = event_name_bytes(apc.event);
+                let format = super::retired::reovim_autocmd_translate(
+                    c"%s Autocommands for \"%s\"".as_ptr().cast(),
+                );
+                let fmt_bytes = super::groups::opt_cstr(format).map_or(&[][..], CStr::to_bytes);
+                let size = fmt_bytes.len() + name_bytes.len() + pat_bytes.len() + 1;
+                let mut buf = vec![0u8; size];
+                let written = format_two_str_template(fmt_bytes, name_bytes, pat_bytes, &mut buf);
+                NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                pat.name = duplicate_bytes(&buf[..written]);
+            }
+            pat.refs += 1;
+            ControlFlow::Break(Some((i, pat_ptr, Some(pat.name))))
+        },
+        |_| ControlFlow::Continue(()),
+    )
+    .flatten();
+    if let Some((i, pat_ptr, new_name)) = found {
+        if let Some(text) = new_name {
+            if reovim_base::option_values::VERBOSE.get() >= 8 {
+                super::retired::reovim_autocmd_execution_verbose(0, None);
+                super::retired::reovim_autocmd_execution_verbose(1, super::groups::opt_cstr(text));
+                super::retired::reovim_autocmd_execution_verbose(2, None);
+            }
+            // The entry borrows the pattern's name and holds a reference
+            // on it, so deleting the autocmd mid-fire cannot free it.
+            let had_old = with_stack_entry(|entry| {
+                let had_old = !entry.name.is_null();
+                entry.name = text;
+                entry.info = apc;
+                had_old
+            });
+            if had_old {
+                crate::autocmd::registry::unref_pattern(apc.last_pattern);
+            }
         }
-        release_stack_name(apc);
-        with_stack_entry(|entry| entry.info = ptr::null_mut());
-        apc.last_pattern = ptr::null_mut();
-        apc.index = usize::MAX;
+        apc.last_pattern = pat_ptr;
+        apc.index = i;
+        super::retired::line_breakcheck();
+        return;
     }
+    release_stack_name(apc);
+    with_stack_entry(|entry| entry.info = ptr::null_mut());
+    apc.last_pattern = ptr::null_mut();
+    apc.index = usize::MAX;
 }
 fn callback(ac: &mut CallbackSnapshot, apc: &ActiveCommand) -> bool {
     // SAFETY: `ac.pattern` and `apc` are live on the main editor thread.

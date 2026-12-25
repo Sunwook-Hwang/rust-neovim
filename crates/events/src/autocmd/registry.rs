@@ -104,10 +104,6 @@ pub(super) fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -
     unsafe { f(&mut *COMMANDS.add(event as usize)) }
 }
 
-pub(super) fn with_event_commands<R>(event: i32, f: impl FnOnce(&[Command]) -> R) -> R {
-    with_commands(event, |commands| f(commands_slice_mut(commands)))
-}
-
 pub(super) fn with_event_commands_mut<R>(event: i32, f: impl FnOnce(&mut [Command]) -> R) -> R {
     with_commands(event, |commands| f(commands_slice_mut(commands)))
 }
