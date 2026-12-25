@@ -1015,6 +1015,8 @@ pub(super) fn reovim_ui_command_error(error: UiCommandError<'_>) {
     }
 }
 
+/// Puts back the 'eventignore' that `:noautocmd` replaced.
+#[cold]
 pub(crate) fn reovim_dispatch_eventignore(value: Option<&CStr>) {
     set_option_direct(
         OPT_EVENTIGNORE,

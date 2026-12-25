@@ -26,6 +26,11 @@ use crate::{
 use core::{ffi::c_void, ptr};
 use reovim_base::line_source::SourceKind;
 use reovim_state::typed_refs::win;
+/// Whether `e` was typed at the `:` prompt of Ex mode.
+#[cold]
+fn reads_from_ex_prompt(e: &Exarg) -> bool {
+    command_source(e).is_some_and(|source| source.kind() == SourceKind::ExPrompt)
+}
 #[repr(C)]
 pub struct ParseInfo {
     pub modifiers: NativeModifiers,
@@ -88,7 +93,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             }
             if *(*e).cmd == 0
                 && reovim_base::editor_globals::exmode_active()
-                && command_source(&*e).is_some_and(|source| source.kind() == SourceKind::ExPrompt)
+                && reads_from_ex_prompt(&*e)
                 && has_next_line()
             {
                 (*e).cmd = dispatch_native::exmode_plus();

@@ -39,6 +39,8 @@ fn commandline_error_text(kind: i32) -> &'static CStr {
         _ => c"End of function",
     }
 }
+/// `do_profiling` while a profile is taken.
+const PROF_YES: i32 = 1;
 /// The line whose commands run now. They write into it, and may put another allocation in its place.
 #[derive(Default)]
 struct WorkingLine {
@@ -242,8 +244,10 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             {
                 reovim_base::editor_globals::set_did_emsg(0);
             }
-            if stack.loop_level > 0 && current_line < in_loop.lines.get_mut().len() {
-                if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
+            // The line that runs next is one that the loop kept.
+            let repeating = stack.loop_level > 0 && current_line < in_loop.lines.get_mut().len();
+            if repeating {
+                if reovim_base::editor_globals::do_profiling() == PROF_YES {
                     if is_function {
                         super::ex_docmd_retired::func_line_end(function_cookie());
                     } else if is_script {
@@ -276,7 +280,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     );
                 }
-                if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
+                if reovim_base::editor_globals::do_profiling() == PROF_YES {
                     if is_function {
                         super::ex_docmd_retired::func_line_start(function_cookie());
                     } else if is_script {
@@ -329,16 +333,15 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 line_end = next.add(string_len(next));
             }
             let mut before = 0;
-            let keeps_lines = stack.loop_level > 0
+            let mut command_source = source;
+            if stack.loop_level > 0
                 || has_loop_cmd(core::slice::from_raw_parts(
                     next,
                     line_end.offset_from(next) as usize,
-                ));
-            if keeps_lines {
-                let kept = in_loop.lines.get_mut();
-                let repeating = current_line < kept.len();
+                ))
+            {
                 if !repeating {
-                    kept.push(StoredLine::new(
+                    in_loop.lines.get_mut().push(StoredLine::new(
                         CStr::from_ptr(next.cast()),
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     ));
@@ -346,6 +349,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 before = current_line as i32;
                 in_loop.current.set(current_line);
                 in_loop.repeating.set(repeating);
+                command_source = Some(&in_loop);
             }
             reovim_base::editor_globals::set_did_endif(false);
             let previous_count = count;
@@ -371,11 +375,6 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             *commandline_native::recursive() += 1;
             let kept = next;
             let mut line = next;
-            let command_source = if keeps_lines {
-                Some(&in_loop as &dyn LineSource)
-            } else {
-                source
-            };
             next = reovim_do_one_cmd(&mut line, &mut line_end, flags, &mut stack, command_source);
             if line != kept && line != copy.start() {
                 // The command put a text of its own in place of the line.
@@ -383,9 +382,8 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 copy.capacity = 0;
             }
             *commandline_native::recursive() -= 1;
-            if keeps_lines {
-                current_line = in_loop.current.get();
-            }
+            // Outside a loop it stays 0.
+            current_line = in_loop.current.get();
             if next.is_null() {
                 line_end = ptr::null_mut();
                 if from_ex_prompt
@@ -442,6 +440,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 if let Some(last) = kept.last() {
                     *super::ex_docmd_retired::reovim_commandline_source_line() = last.number;
                     kept.clear();
+                    in_loop.current.set(0);
                 }
                 current_line = 0;
             }
