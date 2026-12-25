@@ -372,7 +372,7 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_f_cmdcomplete_info, (a: *mut Value, r: *mut Value, d: EvalFuncData), cor::f_cmdcomplete_info(a, r, d));
     cmp_e_safe!(reovim_upcall_feat_cmp_f_getcompletion, (a: *mut Value, r: *mut Value, d: EvalFuncData), cor::f_getcompletion(a, r, d));
     cmp_e_safe!(reovim_upcall_feat_cmp_f_getcompletiontype, (a: *mut Value, r: *mut Value, d: EvalFuncData), cor::f_getcompletiontype(a, r, d));
-    cmp_e!(reovim_upcall_feat_cmp_did_set_cedit, (args: *mut c_void) -> *const u8, cog::did_set_cedit(args.cast()));
+    cmp_e!(reovim_upcall_feat_cmp_did_set_cedit, (args: &mut crate::options::OptionSet<'_>) -> *const u8, cog::did_set_cedit(args));
     cmp_e_safe!(reovim_upcall_feat_cmp_expand_user_command_name, (index: i32) -> *mut u8, crate::completion::registry::reovim_expand_user_command_name(index));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_user_command_name, (index: i32, kind: i32) -> *mut u8, crate::completion::registry::reovim_get_user_command_name(index, kind));
     cmp_e_safe!(reovim_upcall_feat_cmp_free_ucmd, (command: *mut c_void), crate::completion::registry::reovim_free_ucmd(command.cast()));

@@ -84,7 +84,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_compl_find_line_end(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l5i_compl_find_word_start(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l5i_compl_find_word_end(a: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l5i_compl_set_cpt_callbacks(a: V) -> N;
+    pub fn reovim_upcall_l5i_compl_set_cpt_callbacks(flags: N) -> N;
     pub fn reovim_upcall_l5i_compl_set_buflocal_cpt(a: V);
     pub fn reovim_upcall_l5i_compl_set_buflocal_cfu(a: V);
     pub fn reovim_upcall_l5i_compl_set_buflocal_ofu(a: V);
@@ -243,7 +243,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_compl_set_buflocal_cfu(V);
         reovim_upcall_l5i_compl_set_buflocal_cpt(V);
         reovim_upcall_l5i_compl_set_buflocal_ofu(V);
-        reovim_upcall_l5i_compl_set_cpt_callbacks(V) -> N;
+        reovim_upcall_l5i_compl_set_cpt_callbacks(N) -> N;
         reovim_upcall_l5i_compl_set_ref_cpt(V, N, N) -> B;
         reovim_upcall_l5i_compl_set_ref_funcs(N) -> B;
         reovim_upcall_l5i_compl_status_adding() -> B;

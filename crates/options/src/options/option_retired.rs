@@ -20,15 +20,15 @@ pub(crate) mod table {
         #[allow(unused_imports)]
         use super::*;
         crate::upcall_link_test_stubs! {
-            did_set_completefunc(*mut OptionSet) -> *const u8;
-            did_set_findfunc(*mut OptionSet) -> *const u8;
-            did_set_langmap(*mut OptionSet) -> *const u8;
-            did_set_omnifunc(*mut OptionSet) -> *const u8;
-            did_set_operatorfunc(*mut OptionSet) -> *const u8;
-            did_set_quickfixtextfunc(*mut OptionSet) -> *const u8;
-            did_set_runtimepackpath(*mut OptionSet) -> *const u8;
-            did_set_tagfunc(*mut OptionSet) -> *const u8;
-            did_set_thesaurusfunc(*mut OptionSet) -> *const u8;
+            did_set_completefunc(&mut OptionSet<'_>) -> *const u8;
+            did_set_findfunc(&mut OptionSet<'_>) -> *const u8;
+            did_set_langmap(&mut OptionSet<'_>) -> *const u8;
+            did_set_omnifunc(&mut OptionSet<'_>) -> *const u8;
+            did_set_operatorfunc(&mut OptionSet<'_>) -> *const u8;
+            did_set_quickfixtextfunc(&mut OptionSet<'_>) -> *const u8;
+            did_set_runtimepackpath(&mut OptionSet<'_>) -> *const u8;
+            did_set_tagfunc(&mut OptionSet<'_>) -> *const u8;
+            did_set_thesaurusfunc(&mut OptionSet<'_>) -> *const u8;
             reovim_upcall_l5e_i_native_message(*const u8);
             reovim_upcall_l5e_i_native_message_arg(*const u8, *const u8);
         }

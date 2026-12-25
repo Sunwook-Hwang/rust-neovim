@@ -11,7 +11,7 @@ use core::ffi::{CStr, c_void};
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// Called after the option was set; returns an error message or null.
-pub type DidSetOption = unsafe extern "C" fn(*mut OptionSet) -> *const u8;
+pub type DidSetOption = unsafe extern "C" fn(&mut OptionSet<'_>) -> *const u8;
 /// Lists the values that complete the option.
 pub type ExpandOption = unsafe extern "C" fn(*mut c_void, *mut i32, *mut *mut *mut u8) -> i32;
 

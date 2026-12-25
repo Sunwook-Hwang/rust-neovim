@@ -88,7 +88,7 @@ c!(reovim_upcall_l5i_compl_ctrl_x_mode, () -> N);
 c!(reovim_upcall_l5i_compl_find_line_end, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l5i_compl_find_word_start, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l5i_compl_find_word_end, (*mut u8) -> *mut u8);
-c!(reovim_upcall_l5i_compl_set_cpt_callbacks, (V) -> N);
+c!(reovim_upcall_l5i_compl_set_cpt_callbacks, (N) -> N);
 c!(reovim_upcall_l5i_compl_set_buflocal_cpt, (V));
 c!(reovim_upcall_l5i_compl_set_buflocal_cfu, (V));
 c!(reovim_upcall_l5i_compl_set_buflocal_ofu, (V));

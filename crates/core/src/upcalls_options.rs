@@ -84,7 +84,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_reovim_clear_winopt(options: *mut c_void);
     pub fn reovim_upcall_opt_reovim_copy_winopt(from: *mut c_void, o: *mut c_void);
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
-    pub fn reovim_upcall_opt_reovim_did_set_cedit(_arguments: *mut OptionSet) -> *const u8;
+    pub fn reovim_upcall_opt_reovim_did_set_cedit(_arguments: &mut OptionSet<'_>) -> *const u8;
     pub fn reovim_upcall_opt_reovim_do_set(argument: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_opt_reovim_find_option_end(
         argument: *const u8,

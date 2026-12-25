@@ -1454,8 +1454,8 @@ pub use super::{
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-pub extern "C" fn did_set_operatorfunc(args: *mut OptionSet) -> *const u8 {
-    reovim_did_set_operatorfunc(args.cast())
+pub extern "C" fn did_set_operatorfunc(args: &mut OptionSet<'_>) -> *const u8 {
+    reovim_did_set_operatorfunc(core::ptr::from_mut(args).cast())
 }
 
 pub(super) fn encode_ve_state(f: u32) -> u32 {

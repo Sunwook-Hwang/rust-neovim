@@ -505,7 +505,10 @@ fn try_parse_option_cb_reexport(trimmed: &str, mod_path: &str) -> Option<(String
         return None;
     }
     let (params, ret) = if alias.starts_with("did_set_") {
-        (vec!["*mut OptionSet".to_owned()], "*const u8".to_owned())
+        (
+            vec!["&mut OptionSet<'_>".to_owned()],
+            "*const u8".to_owned(),
+        )
     } else if alias.starts_with("expand_set_") {
         (
             vec![

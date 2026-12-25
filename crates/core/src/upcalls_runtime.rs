@@ -100,10 +100,10 @@ unsafe extern "C-unwind" {
 
 // Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs, eval_funcs.rs:
 pub unsafe extern "C" fn did_set_runtimepackpath(
-    args: *mut crate::options::OptionSet,
+    args: &mut crate::options::OptionSet<'_>,
 ) -> *const u8 {
     // SAFETY: Caller obeys `options_table.rs` callback ABI.
-    unsafe { reovim_upcall_rt_did_set_runtimepackpath(args.cast()) }
+    unsafe { reovim_upcall_rt_did_set_runtimepackpath(core::ptr::from_mut(args).cast()) }
 }
 pub unsafe extern "C" fn f_getscriptinfo(
     a: *mut crate::value::Value,

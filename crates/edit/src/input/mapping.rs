@@ -1435,7 +1435,7 @@ fn parse_langmap_bytes<'a>(
     Ok(())
 }
 
-export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*const u8,h,{
+export!(reovim_did_set_langmap,(arguments:&mut crate::options::OptionSet<'_>)->*const u8,h,{
     reovim_langmap_init();
     let langmap = reovim_base::option_values::LANGMAP.read(); let input = langmap.to_bytes();
     let arabic = reovim_base::live_state::arabic_shaping();
@@ -1471,17 +1471,17 @@ export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*cons
         Ok(()) => ptr::null(),
         Err(LangmapError::MissingCharacter(from)) => {
             host::missing_character(
-                core::slice::from_raw_parts_mut((*arguments).error, (*arguments).error_capacity),
+                core::slice::from_raw_parts_mut(arguments.error, arguments.error_capacity),
                 from,
             );
-            (*arguments).error
+            arguments.error
         }
         Err(LangmapError::ExtraCharacters(tail)) => {
             host::extra_characters(
-                core::slice::from_raw_parts_mut((*arguments).error, (*arguments).error_capacity),
+                core::slice::from_raw_parts_mut(arguments.error, arguments.error_capacity),
                 tail,
             );
-            (*arguments).error
+            arguments.error
         }
     }
 });

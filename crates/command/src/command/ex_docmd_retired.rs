@@ -1857,7 +1857,9 @@ pub extern "C-unwind" fn f_fullcommand(
     reovim_cmd_fullcommand(argvars, rettv, (&raw mut ea).cast());
 }
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn did_set_findfunc(args: *mut c_void) -> *const u8 {
+pub extern "C-unwind" fn did_set_findfunc(
+    args: &mut reovim_base::options_consts::OptionSet<'_>,
+) -> *const u8 {
     reovim_set_findfunc(args)
 }
 

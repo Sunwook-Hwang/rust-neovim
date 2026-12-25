@@ -75,12 +75,12 @@ pub fn reovim_window_initial_snapshot() -> &'static AtomicBool {
     &did_initial_scroll_size_snapshot
 }
 /// Option callback ABI symbol for `'winminheight'`; ignores `args`.
-pub extern "C" fn did_set_winminheight(args: *mut OptionSet) -> *const u8 {
-    super::frame::reovim_did_set_winminheight(args.cast())
+pub extern "C" fn did_set_winminheight(args: &mut OptionSet<'_>) -> *const u8 {
+    super::frame::reovim_did_set_winminheight(core::ptr::from_mut(args).cast())
 }
 /// Option callback ABI symbol for `'winminwidth'`; ignores `args`.
-pub extern "C" fn did_set_winminwidth(args: *mut OptionSet) -> *const u8 {
-    super::frame::reovim_did_set_winminwidth(args.cast())
+pub extern "C" fn did_set_winminwidth(args: &mut OptionSet<'_>) -> *const u8 {
+    super::frame::reovim_did_set_winminwidth(core::ptr::from_mut(args).cast())
 }
 
 pub use super::control::{

@@ -190,7 +190,7 @@ entry! {
         fptr: HistoryFunctionData) -> ();
     safe langmap_adjust_mb => reovim_langmap_adjust_mb(c: i32) -> i32;
     safe langmap_init => reovim_langmap_init() -> ();
-    did_set_langmap => reovim_did_set_langmap(args: *mut OptionSet) -> *const u8;
+    did_set_langmap => reovim_did_set_langmap(args: &mut OptionSet<'_>) -> *const u8;
     modify_keymap => reovim_modify_keymap(channel_id: u64, buffer: i32, is_unmap: bool,
         mode: ApiString, lhs: ApiString, rhs: ApiString, opts: *mut super::KeymapOptions,
         err: *mut ApiError) -> ();

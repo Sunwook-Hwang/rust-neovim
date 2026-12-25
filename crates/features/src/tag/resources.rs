@@ -15,14 +15,14 @@ pub(crate) fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
         ));
     }
 }
-pub(crate) fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
+pub(crate) fn reovim_tag_option_set(args: &mut OptionSet<'_>) -> *const u8 {
     // SAFETY: Caller passes a live `OptionSet*` with valid buffer/string fields on the main thread.
     unsafe {
-        let buffer = (*args).buffer;
+        let buffer = args.buffer.as_ptr();
         let result;
-        if (*args).flags & 2 != 0 {
+        if args.flags & 2 != 0 {
             result = crate::options::reovim_option_set_callback_func(
-                (*args).new.string.data,
+                args.new.string.data,
                 buffer
                     .cast::<u8>()
                     .add(super::function::BUFFER_CALLBACK)
@@ -30,10 +30,10 @@ pub(crate) fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
             );
         } else {
             result = crate::options::reovim_option_set_callback_func(
-                (*args).new.string.data,
+                args.new.string.data,
                 super::retired::tfu_cb_ptr(),
             );
-            if result == 1 && (*args).flags & 1 == 0 {
+            if result == 1 && args.flags & 1 == 0 {
                 reovim_tag_option_local(buffer);
             }
         }

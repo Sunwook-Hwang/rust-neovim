@@ -201,7 +201,7 @@ pub(super) fn tfu_cb_ptr() -> *mut Callback {
 
 /// `const char *did_set_tagfunc(optset_T *args)`
 #[unsafe(export_name = "did_set_tagfunc")]
-pub extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const u8 {
+pub extern "C-unwind" fn did_set_tagfunc(args: &mut OptionSet<'_>) -> *const u8 {
     reovim_tag_option_set(args)
 }
 

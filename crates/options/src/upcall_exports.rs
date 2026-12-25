@@ -134,7 +134,7 @@ upcall_opt_host!(drop_host reovim_upcall_opt_reovim_copy_winopt, (from: *mut c_v
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_default_fileformat() -> i32 {
     crate::options::reovim_default_fileformat()
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_did_set_cedit, (_arguments: *mut OptionSet) -> *const u8, crate::options::reovim_did_set_cedit);
+upcall_opt_host!(drop_host reovim_upcall_opt_reovim_did_set_cedit, (_arguments: &mut OptionSet<'_>) -> *const u8, crate::options::reovim_did_set_cedit);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_do_set, (argument: *mut u8, flags: i32) -> i32, crate::options::reovim_do_set);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_find_option_end, (argument: *const u8, index: *mut i32) -> *const u8, crate::options::reovim_find_option_end);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_all_vimoptions, (arena: *mut c_void) -> crate::script::api_object::ApiDict, crate::options::reovim_get_all_vimoptions);

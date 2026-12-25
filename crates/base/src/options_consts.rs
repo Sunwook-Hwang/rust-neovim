@@ -1,7 +1,7 @@
 //! Compile-time values of the former `OptionHost` offset and scalar fields (Phase 3B Wave 2).
 //! Each was filled with the literal below by the `reovim_option_host` initializer; the doc comment
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
-use core::ffi::c_void;
+use crate::typed_refs::{LiveBuffer, LiveWindow};
 
 use crate::char_options::GlyphRun;
 use crate::option_slot::OptionSlot;
@@ -33,8 +33,8 @@ pub struct OptionSet<'a> {
     pub restore_chartab: bool,
     pub error: *mut u8,
     pub error_capacity: usize,
-    pub window: *mut c_void,
-    pub buffer: *mut c_void,
+    pub window: LiveWindow<'a>,
+    pub buffer: LiveBuffer<'a>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

@@ -3648,25 +3648,18 @@ struct OptionSetView<'a> {
     new_string: &'a [u8],
 }
 
-fn option_set_view<'a>(args: *mut crate::options::OptionSet) -> Option<OptionSetView<'a>> {
-    if args.is_null() {
-        return None;
-    }
-    // SAFETY: Caller guarantees non-null `args` is a live `OptionSet` with valid `new.string`.
-    unsafe {
-        let a = &*args;
-        Some(OptionSetView {
-            buffer: BufferRef::from_raw(a.buffer),
-            flags: a.flags,
-            new_string: cstr_bytes_opt(a.new.string.data).unwrap_or(&[]),
-        })
+fn option_set_view<'a>(args: &'a crate::options::OptionSet<'_>) -> OptionSetView<'a> {
+    // SAFETY: the new value of a text option is a NUL-terminated string while its callback runs.
+    let new_string = unsafe { cstr_bytes_opt(args.new.string.data) }.unwrap_or(&[]);
+    OptionSetView {
+        buffer: BufferRef::from_raw(args.buffer.as_ptr()),
+        flags: args.flags,
+        new_string,
     }
 }
 
-fn set_option_callback(args: *mut crate::options::OptionSet, index: usize) -> *const u8 {
-    let Some(view) = option_set_view(args) else {
-        return host::invalid_argument();
-    };
+fn set_option_callback(args: &mut crate::options::OptionSet<'_>, index: usize) -> *const u8 {
+    let view = option_set_view(args);
     let Some(buffer) = view.buffer else {
         return host::invalid_argument();
     };
@@ -3688,22 +3681,20 @@ fn set_option_callback(args: *mut crate::options::OptionSet, index: usize) -> *c
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
-pub unsafe fn reovim_did_set_completefunc(args: *mut crate::options::OptionSet) -> *const u8 {
+pub unsafe fn reovim_did_set_completefunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
     set_option_callback(args, 0)
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
-pub unsafe fn reovim_did_set_omnifunc(args: *mut crate::options::OptionSet) -> *const u8 {
+pub unsafe fn reovim_did_set_omnifunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
     set_option_callback(args, 1)
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
-pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet) -> *const u8 {
-    let Some(view) = option_set_view(args) else {
-        return host::invalid_argument();
-    };
+pub unsafe fn reovim_did_set_thesaurusfunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
+    let view = option_set_view(args);
     let Some(buffer) = view.buffer else {
         return host::invalid_argument();
     };
@@ -3728,8 +3719,8 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet)
 }
 
 /// # Safety
-/// `args` must point to a valid `OptionSet`.
-pub unsafe fn reovim_set_cpt_callbacks(args: *mut crate::options::OptionSet) -> i32 {
+/// Runs on the main thread; the current buffer is live.
+pub unsafe fn reovim_set_cpt_callbacks(opt_flags: i32) -> i32 {
     let Some(mut lb) = crate::value::window::host::curbuf_live_mut() else {
         return 0;
     };
@@ -3765,7 +3756,6 @@ pub unsafe fn reovim_set_cpt_callbacks(args: *mut crate::options::OptionSet) -> 
         }
         index += 1;
     }
-    let opt_flags = option_set_view(args).map_or(0, |v| v.flags);
     if opt_flags & 2 == 0 {
         replace_cached_cpt_callbacks(new_arr);
     }

@@ -848,7 +848,7 @@ pub fn render_options_rs_with_resolver(
     let mut extern_fns = Vec::new();
     for (name, did_set) in functions {
         let matched = if *did_set {
-            resolver.resolve_fn_with_sig(name, "C", &["*mut OptionSet"], "*const u8")
+            resolver.resolve_fn_with_sig(name, "C", &["&mut OptionSet<'_>"], "*const u8")
         } else {
             resolver.resolve_fn_with_sig(
                 name,
@@ -872,7 +872,11 @@ pub fn render_options_rs_with_resolver(
         }
         for (name, did_set) in &extern_fns {
             if *did_set {
-                writeln!(code, "    fn {name}(args: *mut OptionSet) -> *const u8;").unwrap();
+                writeln!(
+                    code,
+                    "    fn {name}(args: &mut OptionSet<'_>) -> *const u8;"
+                )
+                .unwrap();
             } else {
                 writeln!(
                     code,

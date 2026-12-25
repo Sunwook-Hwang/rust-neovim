@@ -58,21 +58,23 @@ option_cb!(reovim_check_blending,(window:*mut c_void)->(),{let win=WindowRef::fr
 option_cb!(reovim_check_win_options,(window:*mut c_void)->(),{let win=WindowRef::from_raw_unchecked(window);reovim_check_winopt(win.field(win::OPTIONS));reovim_check_winopt(win.field(win::ALL_OPTIONS))});
 option_cb!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),{let (from,to)=(WindowRef::from_raw_unchecked(from),WindowRef::from_raw_unchecked(to));reovim_copy_winopt(from.field(win::OPTIONS),to.field(win::OPTIONS));reovim_copy_winopt(from.field(win::ALL_OPTIONS),to.field(win::ALL_OPTIONS));reovim_didset_window_options(to.as_ptr(),true)});
 option_cb!(reovim_did_set_title,()->(),{if reovim_base::editor_globals::starting()!=NO_SCREEN {crate::upcalls_l2_storage::reovim_upcall_l2s_maketitle()}});
-option_cb!(reovim_did_set_title_icon,(args:*mut OptionSet)->*const u8,{let _=args;reovim_did_set_title();ptr::null()});
+option_cb!(reovim_did_set_title_icon,(args:&mut OptionSet<'_>)->*const u8,{let _=args;reovim_did_set_title();ptr::null()});
 /// # Safety
 /// Option callback arguments follow the Native contract.
-pub unsafe extern "C" fn reovim_did_set_modifiable(_args: *mut OptionSet) -> *const u8 {
+pub unsafe extern "C" fn reovim_did_set_modifiable(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_redraw_titles();
     ptr::null()
 }
 /// # Safety
 /// Option callback arguments follow the Native contract.
-pub unsafe extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: *mut OptionSet) -> *const u8 {
+pub unsafe extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(
+    _args: &mut OptionSet<'_>,
+) -> *const u8 {
     reovim_redraw_titles();
     ptr::null()
 }
-option_cb!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
-pub extern "C" fn reovim_did_set_hlsearch(_args: *mut OptionSet) -> *const u8 {
+option_cb!(reovim_did_set_autochdir,(args:&mut OptionSet<'_>)->*const u8,{let _=args;crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
+pub extern "C" fn reovim_did_set_hlsearch(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
     ptr::null()
 }
@@ -80,7 +82,7 @@ pub extern "C" fn reovim_did_set_hlsearch(_args: *mut OptionSet) -> *const u8 {
 ///
 /// # Safety
 /// None; `unsafe` only matches the callback type of the options table.
-pub unsafe extern "C" fn reovim_did_set_langremap(_args: *mut OptionSet) -> *const u8 {
+pub unsafe extern "C" fn reovim_did_set_langremap(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_base::option_values::LANGNOREMAP.set(!reovim_base::option_values::LANGREMAP.get());
     ptr::null()
 }
@@ -88,17 +90,17 @@ pub unsafe extern "C" fn reovim_did_set_langremap(_args: *mut OptionSet) -> *con
 ///
 /// # Safety
 /// None; `unsafe` only matches the callback type of the options table.
-pub unsafe extern "C" fn reovim_did_set_langnoremap(_args: *mut OptionSet) -> *const u8 {
+pub unsafe extern "C" fn reovim_did_set_langnoremap(_args: &mut OptionSet<'_>) -> *const u8 {
     reovim_base::option_values::LANGREMAP.set(!reovim_base::option_values::LANGNOREMAP.get());
     ptr::null()
 }
-pub extern "C" fn reovim_did_set_foldlevel(_args: *mut OptionSet) -> *const u8 {
+pub extern "C" fn reovim_did_set_foldlevel(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::upcalls_l2::reovim_upcall_l2_fold_new_level();
     ptr::null()
 }
-option_cb!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all((*args).window);ptr::null()});
-option_cb!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab((*args).buffer,false);ptr::null()});
-pub extern "C" fn reovim_did_set_showtabline(_args: *mut OptionSet) -> *const u8 {
+option_cb!(reovim_did_set_foldminlines,(args:&mut OptionSet<'_>)->*const u8,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all(args.window.as_ptr());ptr::null()});
+option_cb!(reovim_did_set_lisp,(args:&mut OptionSet<'_>)->*const u8,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(args.buffer.as_ptr(),false);ptr::null()});
+pub extern "C" fn reovim_did_set_showtabline(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::value::window::reovim_win_new_screen_rows();
     ptr::null()
 }

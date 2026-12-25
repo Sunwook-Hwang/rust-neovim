@@ -392,7 +392,9 @@ unsafe extern "C-unwind" {
         d: crate::value::abi_types::EvalFuncData,
     );
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_did_set_cedit(args: *mut c_void) -> *const u8;
+    pub fn reovim_upcall_feat_cmp_did_set_cedit(
+        args: &mut crate::options::OptionSet<'_>,
+    ) -> *const u8;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_expand_user_command_name(index: i32) -> *mut u8;
     #[cfg(not(test))]
@@ -557,9 +559,9 @@ eval_fn_wrap!(f_getcompletion => reovim_upcall_feat_cmp_f_getcompletion);
 eval_fn_wrap!(f_getcompletiontype => reovim_upcall_feat_cmp_f_getcompletiontype);
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn did_set_cedit(args: *mut crate::options::OptionSet) -> *const u8 {
+pub unsafe extern "C" fn did_set_cedit(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
     // SAFETY: Caller obeys `options_table.rs` callback ABI.
-    unsafe { reovim_upcall_feat_cmp_did_set_cedit(args.cast()) }
+    unsafe { reovim_upcall_feat_cmp_did_set_cedit(args) }
 }
 
 #[cfg(test)]
@@ -768,7 +770,7 @@ mod test_stubs {
         reovim_upcall_feat_cmp_f_cmdcomplete_info(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_feat_cmp_f_getcompletion(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_feat_cmp_f_getcompletiontype(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_did_set_cedit(*mut c_void) -> *const u8;
+        reovim_upcall_feat_cmp_did_set_cedit(&mut crate::options::OptionSet<'_>) -> *const u8;
         reovim_upcall_feat_cmp_free_ucmd(*mut c_void);
         reovim_upcall_feat_cmp_uc_add_command(*const u8, usize, *const u8, u32, i64, i32, i32, *mut u8, i32, i32, i32, i32, i32, bool) -> i32;
         reovim_upcall_feat_cmp_parse_addr_type_arg(*mut u8, i32, *mut i32) -> i32;
