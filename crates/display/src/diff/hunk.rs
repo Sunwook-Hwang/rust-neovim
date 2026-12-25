@@ -1,11 +1,9 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
-use crate::{
-    fileio::vim_fgets,
-    filesystem::{operations::os_remove, reovim_os_fopen as os_fopen},
-};
+use crate::filesystem::operations::os_remove;
 use core::ffi::{CStr, c_void};
 pub(super) use reovim_base::diff_external::Hunk;
 use reovim_base::diff_external::{parse_diff_ed, parse_diff_unified};
+use std::io::{self, BufRead};
 
 pub(super) use crate::ffi::libc_ext::fclose;
 
@@ -16,21 +14,48 @@ enum Style {
     Unified,
 }
 
-fn reovim_extract_hunk(file: *mut c_void, style: &mut Style) -> Option<Hunk> {
+fn read_line_prefix<R: BufRead>(reader: &mut R, line: &mut [u8; 50]) -> bool {
+    let mut written = 0usize;
+    let mut saw_any = false;
+    loop {
+        let buf = match reader.fill_buf() {
+            Ok([]) => break,
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        saw_any = true;
+        let nl = buf.iter().position(|&b| b == b'\n');
+        let take = nl.map_or(buf.len(), |i| i + 1);
+        let cap = (line.len() - 1).saturating_sub(written);
+        let copy_len = take.min(cap);
+        if copy_len > 0 {
+            line[written..written + copy_len].copy_from_slice(&buf[..copy_len]);
+            written += copy_len;
+        }
+        reader.consume(take);
+        if nl.is_some() {
+            break;
+        }
+    }
+    if !saw_any {
+        return false;
+    }
+    line[written] = 0;
+    true
+}
+
+fn extract_hunk<R: BufRead>(reader: &mut R, style: &mut Style) -> Option<Hunk> {
     let mut line = [0; 50];
-    let read = |line: &mut [u8; 50]| {
-        // SAFETY: Caller passes an open readable `FILE*` diff output stream.
-        !unsafe { vim_fgets(line.as_mut_ptr(), line.len() as i32, file) }
-    };
-    while read(&mut line) {
+    while read_line_prefix(reader, &mut line) {
         if *style == Style::Unknown {
             if line[0].is_ascii_digit() {
                 *style = Style::Ed;
             } else if line.starts_with(b"@@ ")
                 || (line.starts_with(b"--- ")
-                    && read(&mut line)
+                    && read_line_prefix(reader, &mut line)
                     && line.starts_with(b"+++ ")
-                    && read(&mut line)
+                    && read_line_prefix(reader, &mut line)
                     && line.starts_with(b"@@ "))
             {
                 *style = Style::Unified;
@@ -215,7 +240,7 @@ pub(super) fn reovim_diff_read(
     src: usize,
     dst: usize,
     internal: bool,
-    filename: *const u8,
+    filename: Option<&CStr>,
     hunks: &[Hunk],
 ) -> bool {
     if internal {
@@ -224,18 +249,93 @@ pub(super) fn reovim_diff_read(
         });
         return true;
     }
-    // SAFETY: `filename` is a NUL-terminated path; the file is closed after its last read.
-    let read = unsafe {
-        let file = os_fopen(filename, c"r".as_ptr().cast());
-        if file.is_null() {
-            return false;
-        }
-        let mut style = Style::Unknown;
-        let read: Vec<Hunk> =
-            core::iter::from_fn(|| reovim_extract_hunk(file, &mut style)).collect();
-        fclose(file);
-        read
+    let Some(path_bytes) = filename.map(CStr::to_bytes) else {
+        return false;
     };
+    let file = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            std::fs::File::open(std::path::Path::new(std::ffi::OsStr::from_bytes(
+                path_bytes,
+            )))
+            .ok()
+        }
+        #[cfg(not(unix))]
+        {
+            std::str::from_utf8(path_bytes)
+                .ok()
+                .and_then(|s| std::fs::File::open(std::path::Path::new(s)).ok())
+        }
+    };
+    let Some(file) = file else {
+        return false;
+    };
+    let mut reader = io::BufReader::new(file);
+    let mut style = Style::Unknown;
+    let read: Vec<Hunk> = core::iter::from_fn(|| extract_hunk(&mut reader, &mut style)).collect();
     update_current_diff(|diff| merge_internal(&mut diff.blocks, &diff.buffers, src, dst, &read));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_hunk_parses_ed_and_skips_long_body_lines() {
+        let long_body = format!("< {}\n", "x".repeat(120));
+        let input = format!("2,3c2,4\n{long_body}---\n> a\n> b\n> c\n10a12\n> z\n");
+        let mut cursor = io::Cursor::new(input.as_bytes());
+        let mut style = Style::Unknown;
+        let hunks: Vec<Hunk> =
+            core::iter::from_fn(|| extract_hunk(&mut cursor, &mut style)).collect();
+        assert_eq!(
+            hunks,
+            vec![
+                Hunk {
+                    old_line: 2,
+                    old_count: 2,
+                    new_line: 2,
+                    new_count: 3,
+                },
+                Hunk {
+                    old_line: 11,
+                    old_count: 0,
+                    new_line: 12,
+                    new_count: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn extract_hunk_parses_unified_headers_and_handles_empty() {
+        let input = b"--- a.txt\n+++ b.txt\n@@ -1,2 +1,3 @@\n line\n@@ -10 +11,0 @@\n";
+        let mut cursor = io::Cursor::new(&input[..]);
+        let mut style = Style::Unknown;
+        let hunks: Vec<Hunk> =
+            core::iter::from_fn(|| extract_hunk(&mut cursor, &mut style)).collect();
+        assert_eq!(
+            hunks,
+            vec![
+                Hunk {
+                    old_line: 1,
+                    old_count: 2,
+                    new_line: 1,
+                    new_count: 3,
+                },
+                Hunk {
+                    old_line: 10,
+                    old_count: 1,
+                    new_line: 12,
+                    new_count: 0,
+                },
+            ]
+        );
+
+        let mut empty = io::Cursor::new(&b""[..]);
+        let mut empty_style = Style::Unknown;
+        assert_eq!(extract_hunk(&mut empty, &mut empty_style), None);
+    }
 }

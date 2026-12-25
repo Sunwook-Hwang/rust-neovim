@@ -122,7 +122,7 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
                     src,
                     slot,
                     io.internal != 0,
-                    io.output.filename,
+                    name(io.output.filename),
                     &io.output.hunks,
                 ) {
                     (files.error)(3);
