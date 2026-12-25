@@ -192,6 +192,8 @@ pub fn special_to_buf_slice(c: i32, mods: i32, escape: bool, dest: &mut [u8]) ->
     n
 }
 
+/// Writes the name of key `c` with modifiers `mods` to `out`, a NUL behind it, and returns its
+/// length. A code with a byte that is 0, as -2, has a name that ends in front of that byte.
 pub fn format_special_key_name(
     mut c: i32,
     mut mods: i32,
@@ -262,7 +264,7 @@ pub fn format_special_key_name(
     }
     out[n] = b'>';
     out[n + 1] = 0;
-    n + 1
+    crate::hashtab::cstr_prefix(&out[..n + 2]).0.len()
 }
 
 /// Parse modifier letters between `<` and the final `-` into a modifier bitmask.
@@ -787,6 +789,16 @@ mod tests {
         let mut out = [0u8; 33];
         let len = format_special_key_name(27, 4, &mut out, |c| (32..127).contains(&c), |_, _| 0);
         assert_eq!(&out[..len], b"<C-Esc>");
+
+        let name = |c, mods| {
+            let mut out = [0u8; 33];
+            let len = format_special_key_name(c, mods, &mut out, |_| true, |_, _| 0);
+            out[..len].to_vec()
+        };
+        assert_eq!(name(termcap(2, b'x'), 0), b"<t_\x02x>");
+        assert_eq!(name(termcap(2, 0), 0), b"<t_\x02");
+        assert_eq!(name(termcap(2, 0), 4), b"<C-t_\x02");
+        assert_eq!(name(termcap(0, 2), 0), b"<t_");
 
         let mut dec = [0u8; 10];
         let dlen = format_decimal(12345, &mut dec);
