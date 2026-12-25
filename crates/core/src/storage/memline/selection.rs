@@ -81,7 +81,9 @@ pub fn select_swap(
                             crate::paths::retired::entry_path_tail(full),
                             crate::paths::retired::entry_path_tail(block.filename.as_ptr()),
                         ) != 0
-                            || !super::native::same_directory(name.as_ptr().cast_mut().cast(), full)
+                            || !buf_mut
+                                .read_cstr(buf::FULL_NAME)
+                                .is_some_and(|file| native::same_directory(&name, file))
                     } else {
                         true
                     };

@@ -144,18 +144,10 @@ pub(super) fn reovim_storage_add_encoding(zero: &mut ZeroBlock, buf_ref: LiveBuf
     );
 }
 pub(super) fn reovim_storage_directory_flag(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
-    let mf_name = swap_file_name(buf_ref);
-    let full_name = buf_ref.read(buf::FULL_NAME);
-    // SAFETY: both are null or NUL-terminated paths, `mf_name` a copy and `full_name` of a live buffer.
-    let same_dir = unsafe {
-        super::native::same_directory(
-            mf_name
-                .map_or(ptr::null(), |name| name.as_ptr())
-                .cast_mut()
-                .cast(),
-            full_name,
-        )
-    };
+    let swap = buffer_file(&buf_ref).and_then(MemFile::name);
+    let same_dir = swap
+        .zip(buf_ref.read_cstr(buf::FULL_NAME))
+        .is_some_and(|(swap, file)| super::native::same_directory(swap, file));
     set_directory_flag(&mut zero.filename, same_dir);
 }
 pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut LiveBufferMut<'_>) {

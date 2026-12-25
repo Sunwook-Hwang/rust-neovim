@@ -173,16 +173,14 @@ entry!("path_fix_case", entry_path_fix_case, (name: *mut u8) -> (), {
 });
 entry!("after_pathsep", entry_after_pathsep, (b: *const u8, p: *const u8) -> i32,
     reovim_path_after_separator(b, p, PLATFORM));
-entry!("same_directory", entry_same_directory, (f1: *mut u8, f2: *mut u8) -> bool, {
-    let mut full = [0u8; MAXPATHL];
-    compare::reovim_path_same_directory(
-        f1,
-        f2,
-        full.as_mut_ptr(),
-        MAXPATHL,
-        PLATFORM,
-    )
-});
+entry!("same_directory", entry_same_directory, (f1: *mut u8, f2: *mut u8) -> bool,
+    !f1.is_null() && !f2.is_null()
+        && same_directory(CStr::from_ptr(f1.cast()), CStr::from_ptr(f2.cast())));
+
+/// Whether the file `first` is in the directory of `second`, which is a full name.
+pub(crate) fn same_directory(first: &CStr, second: &CStr) -> bool {
+    compare::same_directory(first, second, &mut [0u8; MAXPATHL], PLATFORM)
+}
 entry!("pathcmp", entry_pathcmp, (p: *const u8, q: *const u8, maxlen: i32) -> i32,
     compare::reovim_path_compare(p, q, maxlen, PLATFORM));
 entry!("path_try_shorten_fname", entry_path_try_shorten_fname, (full_path: *mut u8) -> *mut u8,

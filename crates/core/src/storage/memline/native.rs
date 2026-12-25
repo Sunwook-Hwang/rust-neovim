@@ -148,8 +148,7 @@ pub(crate) use crate::os_time::entry_os_time as os_time;
 pub(crate) use crate::paths::retired::{
     entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
     entry_path_fnamecmp as path_fnamecmp, entry_path_tail as path_tail,
-    entry_same_directory as same_directory, entry_vim_full_name as vim_FullName,
-    entry_vim_ispathsep as vim_ispathsep,
+    entry_vim_full_name as vim_FullName, entry_vim_ispathsep as vim_ispathsep, same_directory,
 };
 pub(super) use crate::paths::retired::{
     entry_expand_wildcards as expand_wildcards, entry_free_wild as FreeWild,

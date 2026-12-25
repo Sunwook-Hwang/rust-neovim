@@ -4,7 +4,7 @@ use super::resolve::full_name_into;
 use super::retired::_getdrive;
 use super::retired::{UTF8PROC_CASEFOLD, utf8proc_decompose_char};
 use super::{BACKSLASH, WINDOWS, separator, tail_bytes, tail_sep_bytes};
-use core::{ffi::CStr, slice};
+use core::ffi::CStr;
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 use reovim_base::text_unicode::fold_with;
@@ -170,28 +170,17 @@ pub unsafe extern "C" fn reovim_path_compare(
     path_compare_inline(a.to_bytes(), b.to_bytes(), max, flags, ignore_case())
 }
 
-pub unsafe extern "C" fn reovim_path_same_directory(
-    first: *mut u8,
-    second: *mut u8,
-    full: *mut u8,
-    cap: usize,
-    flags: u32,
-) -> bool {
-    // SAFETY: Caller passes nullable NUL-terminated paths and writable `full[..cap]`.
-    unsafe {
-        if first.is_null() || second.is_null() {
-            return false;
-        }
-        let full_slice = slice::from_raw_parts_mut(full, cap);
-        full_name_into(CStr::from_ptr(first.cast()), full_slice, false, flags);
-        let full_bytes = CStr::from_bytes_until_nul(full_slice).map_or(&[][..], CStr::to_bytes);
-        let second_bytes = CStr::from_ptr(second.cast()).to_bytes();
-        let a =
-            full_bytes.len() - tail_sep_bytes(full_bytes, flags, |b| b.is_ascii_alphabetic()).len();
-        let b = second_bytes.len()
-            - tail_sep_bytes(second_bytes, flags, |b| b.is_ascii_alphabetic()).len();
-        a == b && path_compare_inline(full_bytes, second_bytes, a as i32, flags, ignore_case()) == 0
-    }
+/// Whether the files `first` and `second` are in the same directory. `second` is a full name;
+/// `full` has room for that of `first`.
+pub fn same_directory(first: &CStr, second: &CStr, full: &mut [u8], flags: u32) -> bool {
+    full_name_into(first, full, false, flags);
+    let first = CStr::from_bytes_until_nul(full).map_or(&[][..], CStr::to_bytes);
+    let second = second.to_bytes();
+    let directory =
+        |name: &[u8]| name.len() - tail_sep_bytes(name, flags, |b| b.is_ascii_alphabetic()).len();
+    let length = directory(first);
+    length == directory(second)
+        && path_compare_inline(first, second, length as i32, flags, ignore_case()) == 0
 }
 
 pub unsafe extern "C" fn reovim_path_with_extension(name: *const u8, extension: *const u8) -> bool {
