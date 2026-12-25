@@ -1788,8 +1788,7 @@ fn resize_grid(id: u64, grid: i64, width: i64, height: i64, e: &mut ApiError) {
     if grid == 1 {
         resize(id, width, height, e);
     } else {
-        // SAFETY: `reovim_ui_grid_resize` runs on the main thread.
-        unsafe { crate::ui::reovim_ui_grid_resize(grid as i32, width as i32, height as i32, e) };
+        crate::ui::reovim_ui_grid_resize(grid as i32, width as i32, height as i32, e);
     }
 }
 

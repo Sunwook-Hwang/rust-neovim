@@ -846,13 +846,7 @@ pub fn reovim_ui_cursor_is_behind_floatwin() -> bool {
         } else {
             wcol
         };
-    // SAFETY: Main-thread `State` global is initialized.
-    let state = unsafe {
-        *crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    };
+    let state = reovim_base::live_state::mode_state();
     if state & 8 != 0 {
         return false;
     }
@@ -1325,14 +1319,8 @@ pub fn reovim_vim_beep(value: u32) {
     }
 }
 
-/// # Safety
-/// Host references live native windows; error follows the native API ownership contract.
-pub unsafe extern "C" fn reovim_ui_grid_resize(
-    handle: i32,
-    width: i32,
-    height: i32,
-    error: *mut ApiError,
-) {
+/// Resizes grid `handle` (screen when `1`, otherwise the window owning `handle`).
+pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut ApiError) {
     if handle == 1 {
         crate::screen::reovim_screen_resize(width, height);
         return;
@@ -1340,10 +1328,7 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
     let Some(win) = crate::value::window::host::windows_live_iter()
         .find(|w| w.read(reovim_state::typed_refs::win::GRID_HANDLE) == handle)
     else {
-        // SAFETY: `error` is a valid `ApiError` pointer supplied by the C API caller.
-        unsafe {
-            crate::api::helpers::set_invalid_num(&mut *error, c"window handle", i64::from(handle));
-        }
+        crate::api::helpers::set_invalid_num(error, c"window handle", i64::from(handle));
         return;
     };
     if win.is_floating() {
