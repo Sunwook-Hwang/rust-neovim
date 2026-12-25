@@ -109,29 +109,35 @@ pub(crate) fn report_text_lock() -> bool {
     locked
 }
 /// Whether `win` is gone after an autocommand, or its buffer may not be left now.
-fn quit_became_impossible(win: WindowRef, buffer_of: impl Fn() -> *mut c_void) -> bool {
+fn quit_became_impossible<'a>(
+    win: WindowRef,
+    buffer_of: impl Fn() -> Option<LiveBuffer<'a>>,
+) -> bool {
     if !crate::command::ex_docmd_retired::win_valid(win.as_ptr()) || curbuf_locked() {
         return true;
     }
-    // SAFETY: A valid window shows a live buffer.
-    unsafe { LiveBuffer::from_raw(buffer_of()) }
-        .is_some_and(|b| b.read(buf::WINDOWS) == 1 && b.read(buf::LOCKED) > 0)
+    buffer_of().is_some_and(|b| b.read(buf::WINDOWS) == 1 && b.read(buf::LOCKED) > 0)
 }
 /// Triggers QuitPre, and ExitPre when the editor is about to exit. Returns whether the quit must
 /// stop, because an autocommand closed `win` or its buffer is locked.
 pub(crate) fn quit_is_vetoed(win: LiveWindow<'_>, all: bool, force: bool) -> bool {
-    let buffer_of_win = || win.read(win::BUFFER);
     // SAFETY: The reason is a static string of 4 bytes, or null to clear it, and the buffers
     // handed to the autocommands are live.
     unsafe {
         if *super::ex_docmd_retired::get_vim_var_str(id(1)) == 0 {
             set_vim_var_string(id(1), c"quit".as_ptr().cast(), 4);
         }
-        apply_autocmds(id(2), ptr::null(), ptr::null(), false, buffer_of_win());
-        let mut vetoed = quit_became_impossible(win.raw(), buffer_of_win);
+        apply_autocmds(
+            id(2),
+            ptr::null(),
+            ptr::null(),
+            false,
+            win.read(win::BUFFER),
+        );
+        let mut vetoed = quit_became_impossible(win.raw(), || win.buffer());
         if !vetoed && (all || (reovim_cmd_check_more(false, force) == 1 && only_one_window())) {
             apply_autocmds(id(3), ptr::null(), ptr::null(), false, buffer());
-            vetoed = quit_became_impossible(win.raw(), buffer);
+            vetoed = quit_became_impossible(win.raw(), crate::value::window::host::curbuf_live);
         }
         if vetoed {
             set_vim_var_string(id(1), ptr::null(), -1);
