@@ -237,9 +237,6 @@ fn place_location_extmarks(
     coords: &[(i32, i32, Option<i32>, Option<i32>)],
     diags: &mut [StoredDiagnostic],
 ) -> bool {
-    if diags.is_empty() {
-        return true;
-    }
     let mut ids = Vec::with_capacity(diags.len());
     if !set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) {
         return false;
@@ -897,11 +894,6 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
     if parse_res.is_err() {
         lua.push_bool(false);
         return 1;
-    }
-    // The marks of the old list go only once the new list is accepted.
-    if lua.type_at(6) == 6 {
-        lua.push_value(6);
-        lua.call(0, 0);
     }
 
     let extmarks_placed = location_ns
@@ -3887,10 +3879,6 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
 
     for i in 1..=n {
         lua.raw_geti(1, i as i32);
-        if lua.type_at(-1) != LUA_TTABLE {
-            lua.set_top(k_label);
-            continue;
-        }
         let item_slot = lua.get_top();
         if !is_plain_table_lua(lua, item_slot) {
             lua.set_top(base);
@@ -3948,19 +3936,20 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
         }
         lua.set_top(item_slot);
 
-        // 3) label (fall back to Lua on embedded NUL)
+        // 3) label (fall back to Lua on non-string or embedded NUL)
         lua.push_value(k_label);
         lua.raw_get(item_slot);
-        if lua.type_at(-1) == LUA_TSTRING {
-            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), &pattern) else {
-                lua.set_top(base);
-                lua.push_nil();
-                return 1;
-            };
-            if let Some(score) = maybe_score {
-                matched_idx.push(i as i32);
-                matched_score.push(Some(score));
-            }
+        let scored = (lua.type_at(-1) == LUA_TSTRING)
+            .then(|| fuzzy_score_lua_string(lua.bytes_at(-1), &pattern))
+            .flatten();
+        let Some(maybe_score) = scored else {
+            lua.set_top(base);
+            lua.push_nil();
+            return 1;
+        };
+        if let Some(score) = maybe_score {
+            matched_idx.push(i as i32);
+            matched_score.push(Some(score));
         }
         lua.set_top(k_label);
     }

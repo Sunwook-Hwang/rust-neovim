@@ -1864,7 +1864,7 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
     ns.user_data.location_ns =
       api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
   end
-  api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
+  -- Declined diagnostics change nothing: the store replaces the extmarks once it accepts the list.
   local ok, extmarks_placed, is_simple_lsp, meta =
     rvim_diag.lsp_diag_set(bufnr, namespace, ns.user_data.location_ns, lsp_diagnostics, encoding)
   if not ok then
@@ -1907,7 +1907,7 @@ function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
     ns.user_data.location_ns =
       api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
   end
-  api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
+  -- Declined diagnostics change nothing: the store replaces the extmarks once it accepts the list.
   local ok, extmarks_placed =
     rvim_diag.diag_commit_parsed(job_id, bufnr, namespace, ns.user_data.location_ns, encoding)
   if not ok then
@@ -1954,10 +1954,7 @@ local function set_native(namespace, bufnr, diagnostics, opts)
     namespace,
     location_ns,
     diagnostics,
-    true,
-    location_ns and function()
-      api.nvim_buf_clear_namespace(bufnr, location_ns, 0, -1)
-    end
+    true
   )
   if not ok then
     return false

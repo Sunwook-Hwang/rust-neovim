@@ -392,12 +392,12 @@ function M._lsp_to_complete_items(
   local function push_candidate(item, score)
     local word = get_completion_word(item, prefix, match_item_by_value)
 
-    if server_start_boundary and line and lnum and encoding and type(item.textEdit) == 'table' then
+    if server_start_boundary and line and lnum and encoding and item.textEdit then
       --- @type integer?
       local item_start_char
-      if type(item.textEdit.range) == 'table' and item.textEdit.range.start.line == lnum then
+      if item.textEdit.range and item.textEdit.range.start.line == lnum then
         item_start_char = item.textEdit.range.start.character
-      elseif type(item.textEdit.insert) == 'table' and item.textEdit.insert.start.line == lnum then
+      elseif item.textEdit.insert and item.textEdit.insert.start.line == lnum then
         item_start_char = item.textEdit.insert.start.character
       end
 
@@ -413,14 +413,8 @@ function M._lsp_to_complete_items(
     local hl_group = ''
     if item.deprecated then
       hl_group = 'DiagnosticDeprecated'
-    elseif type(item.tags) == 'table' then
-      local tags = item.tags
-      for ti = 1, #tags do
-        if tags[ti] == dep_tag then
-          hl_group = 'DiagnosticDeprecated'
-          break
-        end
-      end
+    elseif item.tags and vim.list_contains(item.tags, dep_tag) then
+      hl_group = 'DiagnosticDeprecated'
     end
 
     local kind, kind_hlgroup
@@ -450,11 +444,7 @@ function M._lsp_to_complete_items(
 
     local completion_item = {
       word = word,
-      abbr = ld_det
-          and (type(ld_det) == 'string' and (item.label .. ld_det) or ('%s%s'):format(
-            item.label,
-            ld_det
-          ))
+      abbr = (ld_det or type(item.label) ~= 'string') and ('%s%s'):format(item.label, ld_det or '')
         or item.label,
       kind = kind,
       menu = ld_desc or item.detail or '',
@@ -511,23 +501,16 @@ function M._lsp_to_complete_items(
     for i = 1, #items do
       local item = items[i]
       local match, score
-      if item.filterText then
-        if is_fuzzy then
-          match, score = match_item_by_value(item.filterText, prefix)
-        elseif ignore_case then
-          match = vim.startswith(item.filterText:lower(), prefix_lower)
-        else
-          match = vim.startswith(item.filterText, prefix)
-        end
-      elseif item.textEdit and not item.textEdit.newText then
+      if not item.filterText and item.textEdit and not item.textEdit.newText then
         match = true
       else
-        if is_fuzzy then
-          match, score = match_item_by_value(item.label, prefix)
+        local value = item.filterText or item.label
+        if is_fuzzy or type(value) ~= 'string' then
+          match, score = match_item_by_value(value, prefix)
         elseif ignore_case then
-          match = vim.startswith(item.label:lower(), prefix_lower)
+          match = vim.startswith(value:lower(), prefix_lower)
         else
-          match = vim.startswith(item.label, prefix)
+          match = vim.startswith(value, prefix)
         end
       end
       if match then

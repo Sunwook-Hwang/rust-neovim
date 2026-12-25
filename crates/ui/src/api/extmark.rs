@@ -1914,8 +1914,8 @@ fn resolve_diag_location_coords(
 ///
 /// Mirrors `vim.diagnostic.set()`'s clamping and multiline `end_col == 0` adjustment logic while
 /// querying line lengths directly from memline instead of materializing all lines in Lua.
-/// Returns `false` (leaving no API error leaked) if any coordinate or buffer state requires the
-/// Lua fallback path.
+/// The marks replace those of `ns`, which go only once every coordinate is accepted. Returns `false`
+/// (leaving no API error leaked) if any coordinate or buffer state requires the Lua fallback path.
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn set_diag_location_extmarks(
@@ -1938,7 +1938,8 @@ pub fn set_diag_location_extmarks(
         return false;
     };
 
-    // Pass 2: insert all validated extmarks.
+    // Pass 2: replace the extmarks with the validated ones.
+    buf_extmark_clear(b, ns as u32, 0, 0, i32::MAX, i32::MAX);
     let decor = InlineDecoration {
         ext: false,
         data: InlineData {
