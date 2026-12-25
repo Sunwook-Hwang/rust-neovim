@@ -1,7 +1,9 @@
 //! Unix terminal attributes, process creation and child status dispatch.
 use super::retired::reovim_unix_pty_spawn;
 use super::{close, reovim_unix_pty};
-use crate::ffi::libc_ext::{_exit, dup, execvp, fcntl, kill, setsid, strerror, waitpid};
+use crate::ffi::libc_ext::{
+    _exit, cfsetispeed, cfsetospeed, dup, execvp, fcntl, kill, setsid, strerror, waitpid,
+};
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{
     event::{
@@ -38,16 +40,14 @@ pub struct Config {
     pub(super) cloexec: i32,
     pub(super) error_number: unsafe extern "C" fn() -> *mut i32,
     pub(super) reset_signal: fn(i32),
-    pub(super) speeds: unsafe extern "C" fn(*mut c_void, u32),
     pub(super) fork_pty: unsafe extern "C" fn(*mut i32, *mut c_void, *mut c_void) -> i32,
     pub(super) environment: fn() -> *mut *mut c_void,
-    pub(super) wstopped: fn(i32) -> i32,
-    pub(super) wcontinued: fn(i32) -> i32,
-    pub(super) wexited: fn(i32) -> i32,
-    pub(super) wexitstatus: fn(i32) -> i32,
-    pub(super) wsignaled: fn(i32) -> i32,
-    pub(super) wtermsig: fn(i32) -> i32,
 }
+
+#[cfg(target_os = "macos")]
+type SpeedT = core::ffi::c_ulong;
+#[cfg(not(target_os = "macos"))]
+type SpeedT = u32;
 
 macro_rules! error {
     ($func:expr, $($arg:tt)+) => {
@@ -71,6 +71,15 @@ impl TermiosBuf {
     #[inline(always)]
     fn as_mut_ptr(&mut self) -> *mut c_void {
         self.bytes.as_mut_ptr().cast()
+    }
+
+    fn set_speed(&mut self, speed: u32) {
+        let ptr = self.as_mut_ptr();
+        // SAFETY: `self` is a 72-byte, 8-byte-aligned `TermiosBuf` matching `struct termios`.
+        unsafe {
+            let _ = cfsetispeed(ptr, speed as SpeedT);
+            let _ = cfsetospeed(ptr, speed as SpeedT);
+        }
     }
 
     fn flag(&self, cfg: &Config, index: usize) -> u64 {
@@ -269,15 +278,25 @@ enum ChildStatus {
 }
 
 impl ChildStatus {
-    fn decode(cfg: &Config, raw_status: i32) -> Self {
-        if (cfg.wstopped)(raw_status) != 0 {
+    fn decode(raw_status: i32) -> Self {
+        #[cfg(target_os = "macos")]
+        let is_stopped = (raw_status & 0x7f) == 0x7f && (raw_status >> 8) != 0x13;
+        #[cfg(not(target_os = "macos"))]
+        let is_stopped = (raw_status & 0xff) == 0x7f;
+
+        #[cfg(target_os = "macos")]
+        let is_continued = (raw_status & 0x7f) == 0x7f && (raw_status >> 8) == 0x13;
+        #[cfg(not(target_os = "macos"))]
+        let is_continued = raw_status == 0xffff;
+
+        if is_stopped {
             Self::Stopped
-        } else if (cfg.wcontinued)(raw_status) != 0 {
+        } else if is_continued {
             Self::Continued
-        } else if (cfg.wexited)(raw_status) != 0 {
-            Self::Exited((cfg.wexitstatus)(raw_status))
-        } else if (cfg.wsignaled)(raw_status) != 0 {
-            Self::Signaled(128 + (cfg.wtermsig)(raw_status))
+        } else if (raw_status & 0x7f) == 0 {
+            Self::Exited((raw_status >> 8) & 0xff)
+        } else if (raw_status & 0x7f) != 0x7f && (raw_status & 0x7f) != 0 {
+            Self::Signaled(128 + (raw_status & 0x7f))
         } else {
             Self::Other
         }
@@ -287,10 +306,7 @@ impl ChildStatus {
 fn init_termios(buf: &mut TermiosBuf) {
     let h = &reovim_unix_pty_spawn;
     buf.apply_initial_flags(h);
-    // SAFETY: `buf` is a 72-byte, 8-byte-aligned `TermiosBuf` matching `struct termios`.
-    unsafe {
-        (h.speeds)(buf.as_mut_ptr(), 38400);
-    }
+    buf.set_speed(38400);
     buf.apply_extra_flags(h);
     buf.apply_control_chars(h);
 }
@@ -776,7 +792,7 @@ pub(crate) fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
             if pid <= 0 {
                 continue;
             }
-            let decoded = ChildStatus::decode(h, status);
+            let decoded = ChildStatus::decode(status);
             match decoded {
                 ChildStatus::Stopped | ChildStatus::Continued => {
                     let cb = proc.state_cb();
@@ -828,21 +844,14 @@ mod tests {
 
     #[test]
     fn child_status_decodes_exited_signaled_stopped_and_continued() {
-        let cfg = &reovim_unix_pty_spawn;
-        assert_eq!(ChildStatus::decode(cfg, 0), ChildStatus::Exited(0));
-        assert_eq!(ChildStatus::decode(cfg, 42 << 8), ChildStatus::Exited(42));
-        assert_eq!(ChildStatus::decode(cfg, 9), ChildStatus::Signaled(128 + 9));
-        assert_eq!(
-            ChildStatus::decode(cfg, (5 << 8) | 0x7f),
-            ChildStatus::Stopped
-        );
+        assert_eq!(ChildStatus::decode(0), ChildStatus::Exited(0));
+        assert_eq!(ChildStatus::decode(42 << 8), ChildStatus::Exited(42));
+        assert_eq!(ChildStatus::decode(9), ChildStatus::Signaled(128 + 9));
+        assert_eq!(ChildStatus::decode((5 << 8) | 0x7f), ChildStatus::Stopped);
         #[cfg(target_os = "macos")]
         let continued_raw = (0x13 << 8) | 0x7f;
         #[cfg(not(target_os = "macos"))]
         let continued_raw = 0xffff;
-        assert_eq!(
-            ChildStatus::decode(cfg, continued_raw),
-            ChildStatus::Continued
-        );
+        assert_eq!(ChildStatus::decode(continued_raw), ChildStatus::Continued);
     }
 }

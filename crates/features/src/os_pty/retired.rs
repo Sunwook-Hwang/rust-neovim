@@ -11,19 +11,11 @@ pub(crate) use super::{
     reovim_pty_proc_resume as pty_proc_resume, reovim_pty_proc_teardown as pty_proc_teardown,
     reovim_pty_proc_tty_name as pty_proc_tty_name,
 };
-use core::{
-    ffi::{c_ulong, c_void},
-    ptr,
-};
-
-#[cfg(target_os = "macos")]
-type SpeedT = c_ulong;
-#[cfg(not(target_os = "macos"))]
-type SpeedT = u32;
+use core::{ffi::c_void, ptr};
 
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
-use crate::ffi::libc_ext::{cfsetispeed, cfsetospeed, forkpty, signal};
+use crate::ffi::libc_ext::{forkpty, signal};
 
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::_NSGetEnviron;
@@ -34,14 +26,6 @@ fn reovim_pty_reset_signal(sig: i32) {
     unsafe {
         // SIG_DFL == 0 on macOS and Linux.
         let _ = signal(sig, 0);
-    }
-}
-
-unsafe extern "C" fn reovim_pty_speeds(t: *mut c_void, speed: u32) {
-    // SAFETY: Caller passes a valid `termios` pointer.
-    unsafe {
-        let _ = cfsetispeed(t, speed as SpeedT);
-        let _ = cfsetospeed(t, speed as SpeedT);
     }
 }
 
@@ -61,48 +45,6 @@ fn reovim_pty_environ() -> *mut *mut c_void {
         &raw mut environ
     }
 }
-
-fn reovim_pty_wstopped(s: i32) -> i32 {
-    #[cfg(target_os = "macos")]
-    {
-        i32::from((s & 0x7f) == 0x7f && (s >> 8) != 0x13)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        i32::from((s & 0xff) == 0x7f)
-    }
-}
-
-fn reovim_pty_wcontinued(s: i32) -> i32 {
-    #[cfg(target_os = "macos")]
-    {
-        i32::from((s & 0x7f) == 0x7f && (s >> 8) == 0x13)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        i32::from(s == 0xffff)
-    }
-}
-
-fn reovim_pty_wexited(s: i32) -> i32 {
-    i32::from((s & 0x7f) == 0)
-}
-
-fn reovim_pty_wexitstatus(s: i32) -> i32 {
-    (s >> 8) & 0xff
-}
-
-fn reovim_pty_wsignaled(s: i32) -> i32 {
-    i32::from((s & 0x7f) != 0x7f && (s & 0x7f) != 0)
-}
-
-fn reovim_pty_wtermsig(s: i32) -> i32 {
-    s & 0x7f
-}
-
-// SAFETY: PTY config tables are immutable and point to process-lifetime statics/functions.
-unsafe impl Sync for PtyConfig {}
-unsafe impl Sync for SpawnConfig {}
 
 pub static reovim_unix_pty: PtyConfig = PtyConfig {
     size: 1472,
@@ -170,13 +112,6 @@ pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
     cloexec: 1,
     error_number: reovim_pty_errno,
     reset_signal: reovim_pty_reset_signal,
-    speeds: reovim_pty_speeds,
     fork_pty: reovim_pty_fork,
     environment: reovim_pty_environ,
-    wstopped: reovim_pty_wstopped,
-    wcontinued: reovim_pty_wcontinued,
-    wexited: reovim_pty_wexited,
-    wexitstatus: reovim_pty_wexitstatus,
-    wsignaled: reovim_pty_wsignaled,
-    wtermsig: reovim_pty_wtermsig,
 };
