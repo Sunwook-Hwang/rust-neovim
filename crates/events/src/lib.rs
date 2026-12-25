@@ -146,6 +146,12 @@ mod upcall_exports {
     use crate::value::{Dict, abi_types::CallbackReader as Reader};
 
     macro_rules! safe_export {
+        (safe $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+            #[unsafe(export_name = stringify!($up))]
+            pub extern "C-unwind" fn $up($($arg: $ty),*) $(-> $ret)? {
+                $target($($arg),*)
+            }
+        };
         ($up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
             #[unsafe(export_name = stringify!($up))]
             pub unsafe extern "C-unwind" fn $up($($arg: $ty),*) $(-> $ret)? {
@@ -154,9 +160,9 @@ mod upcall_exports {
         };
     }
 
-    safe_export!(reovim_upcall_ev_ch_init, ch::init, ());
-    safe_export!(reovim_upcall_ev_ch_teardown, ch::teardown, ());
-    safe_export!(reovim_upcall_ev_ch_alloc, ch::alloc, (kind: i32) -> *mut c_void);
+    safe_export!(safe reovim_upcall_ev_ch_init, ch::init, ());
+    safe_export!(safe reovim_upcall_ev_ch_teardown, ch::teardown, ());
+    safe_export!(safe reovim_upcall_ev_ch_alloc, ch::alloc, (kind: i32) -> *mut c_void);
     #[unsafe(export_name = "reovim_upcall_ev_ch_find_native")]
     pub extern "C-unwind" fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void {
         ch::find(id)
@@ -175,7 +181,7 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_ch_reader_free_native, ch::reader_free, (r: *mut Reader));
     safe_export!(reovim_upcall_ev_ch_create_event_native, ch::create_event, (c: *mut c_void, source: *const u8));
     safe_export!(reovim_upcall_ev_ch_terminal_alloc_native, ch::terminal_alloc, (buf: *mut c_void, c: *mut c_void));
-    safe_export!(reovim_upcall_ev_ch_job_running_native, ch::job_running, (id: u64) -> bool);
+    safe_export!(safe reovim_upcall_ev_ch_job_running_native, ch::job_running, (id: u64) -> bool);
     safe_export!(reovim_upcall_ev_ch_send_native, ch::send, (id: u64, data: *mut u8, len: usize, owned: bool, error: *mut *const u8) -> usize);
     safe_export!(reovim_upcall_ev_ch_job_start_native, ch::job_start, (argv: *mut *mut u8, exepath: *const u8, out: Reader, err: Reader, on_exit: Callback, pty: bool, rpc_mode: bool, overlapped: bool, detach: bool, stdin: i32, cwd: *const u8, width: u16, height: u16, env: *mut Dict, status: *mut i64) -> *mut c_void);
     safe_export!(reovim_upcall_ev_ch_from_stdio_native, ch::from_stdio, (rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64);
