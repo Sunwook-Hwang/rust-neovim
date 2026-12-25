@@ -211,17 +211,17 @@ fn selection_is_exclusive() -> bool {
 }
 
 fn measure_visual_chars(first: &Pos, last: &Pos, inclusive_end: bool) -> (i32, i32) {
-    // SAFETY: Single-threaded editor runtime; `first` and `last` lie on the same live buffer line.
-    let (line_cstr, end_offset) = unsafe {
-        let p = crate::value::normal_mode::retired::ml_get_pos(first);
-        let end = crate::value::normal_mode::retired::ml_get_pos(last);
-        if p > end {
-            return (0, 0);
-        }
-        let cstr = core::ffi::CStr::from_ptr(p.cast());
-        (cstr, (end as usize) - (p as usize))
+    if first.col > last.col {
+        return (0, 0);
+    }
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return (0, 0);
     };
-    count_visual_chars(line_cstr.to_bytes(), end_offset, inclusive_end)
+    crate::storage::memline::native::with_buf_line(curbuf, first.line, |line| {
+        let start = (first.col.max(0) as usize).min(line.len());
+        let end = (last.col.max(0) as usize).min(line.len());
+        count_visual_chars(&line[start..], end.saturating_sub(start), inclusive_end)
+    })
 }
 
 fn selection_size() {
@@ -319,17 +319,10 @@ fn is_ignored_showcmd_key(c: i32) -> bool {
     if c >= 0 {
         return false;
     }
-    // SAFETY: Single-threaded editor runtime; `showcmd_ignored` is a static 0-terminated array.
-    unsafe {
-        let mut p = crate::value::normal_mode::host::showcmd_ignored();
-        while *p != 0 {
-            if *p == c {
-                return true;
-            }
-            p = p.add(1);
-        }
-    }
-    false
+    crate::value::normal_mode::retired::showcmd_ignored()
+        .iter()
+        .take_while(|&&k| k != 0)
+        .any(|&k| k == c)
 }
 
 fn chartab_bytes() -> &'static [u8; 256] {
