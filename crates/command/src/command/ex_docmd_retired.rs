@@ -952,37 +952,20 @@ pub(super) extern "C-unwind" fn reovim_ui_command_lua(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UiCommandError {
-    RawMessage,
+pub(super) enum UiCommandError<'a> {
+    RawMessage(&'a CStr),
     InvalidChannel,
     MissingVimruntime,
-    InvalidVimruntime,
+    InvalidVimruntime(&'a CStr),
     InvalidRuntimepath,
-    MultilineEmsg,
-    LuaError,
+    MultilineEmsg(Option<&'a CStr>),
+    LuaError(&'a CStr),
 }
 
-impl UiCommandError {
-    const fn from_raw(kind: i32) -> Self {
-        match kind {
-            0 => Self::RawMessage,
-            1 => Self::InvalidChannel,
-            2 => Self::MissingVimruntime,
-            3 => Self::InvalidVimruntime,
-            4 => Self::InvalidRuntimepath,
-            5 => Self::MultilineEmsg,
-            _ => Self::LuaError,
-        }
-    }
-}
-
-pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *const u8) {
-    match UiCommandError::from_raw(kind) {
-        UiCommandError::RawMessage => {
-            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
-            unsafe {
-                crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast()));
-            }
+pub(super) fn reovim_ui_command_error(error: UiCommandError<'_>) {
+    match error {
+        UiCommandError::RawMessage(message) => {
+            crate::message::emsg_cstr(message);
         }
         UiCommandError::InvalidChannel => {
             crate::message::emsg_cstr(reovim_base::errors::E_INVCHAN);
@@ -990,40 +973,29 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
         UiCommandError::MissingVimruntime => {
             crate::message::emsg_cstr(c"E5009: $VIMRUNTIME is empty or unset");
         }
-        UiCommandError::InvalidVimruntime => {
-            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
-            unsafe {
-                crate::message::semsg_fmt(
-                    c"E5009: Invalid $VIMRUNTIME: %s",
-                    &[crate::message::FormatArg::from_ptr(message)],
-                );
-            }
+        UiCommandError::InvalidVimruntime(message) => {
+            crate::message::semsg_fmt(
+                c"E5009: Invalid $VIMRUNTIME: %s",
+                &[crate::message::FormatArg::Str(message)],
+            );
         }
         UiCommandError::InvalidRuntimepath => {
             crate::message::emsg_cstr(c"E5009: Invalid 'runtimepath'");
         }
-        UiCommandError::MultilineEmsg => {
-            let bytes = if message.is_null() {
-                b""
-            } else {
-                // SAFETY: Caller passes a valid NUL-terminated or null `message`.
-                unsafe { CStr::from_ptr(message.cast()) }.to_bytes()
-            };
+        UiCommandError::MultilineEmsg(message) => {
+            let bytes = message.map_or(b"".as_slice(), CStr::to_bytes);
             crate::message::semsg_multiline_bytes(
                 reovim_base::message_kind::MessageKind::Emsg,
                 bytes,
             );
         }
-        UiCommandError::LuaError => {
-            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
-            unsafe {
-                emsg_multiline(
-                    CStr::from_ptr(message.cast()),
-                    Some(reovim_base::message_kind::MessageKind::LuaError.into()),
-                    HLF_E,
-                    true,
-                );
-            }
+        UiCommandError::LuaError(message) => {
+            emsg_multiline(
+                message,
+                Some(reovim_base::message_kind::MessageKind::LuaError.into()),
+                HLF_E,
+                true,
+            );
         }
     }
 }
@@ -1901,22 +1873,6 @@ mod tests {
             c"require'vim._core.ex_cmd'.ex_lsp(...)"
         );
 
-        assert_eq!(UiCommandError::from_raw(0), UiCommandError::RawMessage);
-        assert_eq!(UiCommandError::from_raw(1), UiCommandError::InvalidChannel);
-        assert_eq!(
-            UiCommandError::from_raw(2),
-            UiCommandError::MissingVimruntime
-        );
-        assert_eq!(
-            UiCommandError::from_raw(3),
-            UiCommandError::InvalidVimruntime
-        );
-        assert_eq!(
-            UiCommandError::from_raw(4),
-            UiCommandError::InvalidRuntimepath
-        );
-        assert_eq!(UiCommandError::from_raw(5), UiCommandError::MultilineEmsg);
-        assert_eq!(UiCommandError::from_raw(6), UiCommandError::LuaError);
         assert_eq!(UiCapability::Cmdline as i32, 0);
     }
 

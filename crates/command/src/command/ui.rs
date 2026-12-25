@@ -1,5 +1,8 @@
 //! Ex UI connection, Lua command dispatch and tab-list controllers.
-use super::{ex_docmd_retired::ui_native as native, ranges::Exarg};
+use super::{
+    ex_docmd_retired::{UiCommandError, ui_native as native},
+    ranges::Exarg,
+};
 use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 use crate::{
@@ -83,10 +86,9 @@ fn empty_error() -> ApiError {
 }
 pub(crate) fn reovim_ex_detach(e: &mut ExCommand<'_>) {
     if e.forceit != 0 {
-        super::ex_docmd_retired::reovim_ui_command_error(
-            0,
-            c"bang (!) not supported yet".as_ptr().cast(),
-        );
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
+            c"bang (!) not supported yet",
+        ));
         return;
     }
     detach_current_ui();
@@ -95,14 +97,16 @@ fn detach_current_ui() {
     // SAFETY: Main-thread UI and channel state are initialized.
     unsafe {
         if reovim_base::editor_globals::current_ui() == 0 {
-            super::ex_docmd_retired::reovim_ui_command_error(0, c"UI not attached".as_ptr().cast());
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
+                c"UI not attached",
+            ));
             return;
         }
         let channel = super::ex_docmd_retired::reovim_channel_find_native(
             reovim_base::editor_globals::current_ui(),
         );
         if channel.is_null() {
-            super::ex_docmd_retired::reovim_ui_command_error(1, ptr::null());
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::InvalidChannel);
             return;
         }
         let channel_id = *channel.cast::<u64>();
@@ -114,7 +118,12 @@ fn detach_current_ui() {
             channel_id, &mut error, true,
         );
         if error.kind != -1 {
-            super::ex_docmd_retired::reovim_ui_command_error(0, error.message);
+            let msg = if error.message.is_null() {
+                c""
+            } else {
+                CStr::from_ptr(error.message.cast())
+            };
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
             api_clear_error((&mut error as *mut ApiError).cast());
             return;
         }
@@ -122,7 +131,9 @@ fn detach_current_ui() {
         let closed =
             super::ex_docmd_retired::reovim_channel_close_native(channel_id, id(0), &mut message);
         if !closed && !message.is_null() {
-            super::ex_docmd_retired::reovim_ui_command_error(0, message);
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
+                CStr::from_ptr(message.cast()),
+            ));
             return;
         }
         if cfg!(windows) {
@@ -143,7 +154,12 @@ pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
         );
         let failed = error.kind != -1;
         if failed {
-            super::ex_docmd_retired::reovim_ui_command_error(0, error.message);
+            let msg = if error.message.is_null() {
+                c""
+            } else {
+                CStr::from_ptr(error.message.cast())
+            };
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
             api_clear_error((&raw mut error).cast());
         }
         failed
@@ -178,32 +194,38 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
         }
         let runtime = os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
         if runtime.is_null() {
-            super::ex_docmd_retired::reovim_ui_command_error(2, ptr::null());
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MissingVimruntime);
         } else {
             let rtp_bytes = reovim_base::option_values::RUNTIMEPATH.read();
             let rtp_bytes = rtp_bytes.to_bytes();
-            let runtime_bytes = CStr::from_ptr(runtime.cast()).to_bytes();
-            super::ex_docmd_retired::reovim_ui_command_error(
-                if bytes_contains(rtp_bytes, runtime_bytes) {
-                    3
-                } else {
-                    4
-                },
-                runtime,
-            );
+            let runtime_cstr = CStr::from_ptr(runtime.cast());
+            let err = if bytes_contains(rtp_bytes, runtime_cstr.to_bytes()) {
+                UiCommandError::InvalidVimruntime(runtime_cstr)
+            } else {
+                UiCommandError::InvalidRuntimepath
+            };
+            super::ex_docmd_retired::reovim_ui_command_error(err);
         }
-        super::ex_docmd_retired::reovim_ui_command_error(5, error.message);
+        let msg = (!error.message.is_null()).then(|| CStr::from_ptr(error.message.cast()));
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MultilineEmsg(msg));
         api_clear_error((&mut error as *mut ApiError).cast());
     }
 }
 pub(crate) fn reovim_ex_lsp(e: &mut ExCommand<'_>) {
     let mut error = empty_error();
     super::ex_docmd_retired::reovim_ui_command_lua(1, ptr::null(), 0, e.arg, &mut error);
-    if error.kind != -1 {
-        super::ex_docmd_retired::reovim_ui_command_error(6, error.message);
+    // SAFETY: `error` was filled by the call above; its message is NUL-terminated when set and freed once.
+    unsafe {
+        if error.kind != -1 {
+            let msg = if error.message.is_null() {
+                c""
+            } else {
+                CStr::from_ptr(error.message.cast())
+            };
+            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::LuaError(msg));
+        }
+        api_clear_error((&raw mut error).cast());
     }
-    // SAFETY: `error` was filled by the call above, and its message is freed once.
-    unsafe { api_clear_error((&raw mut error).cast()) };
 }
 pub(crate) fn reovim_ex_nogui(e: &mut ExCommand<'_>) {
     e.set_error_ptr(super::filename::filename_error_text(16).cast_mut());
