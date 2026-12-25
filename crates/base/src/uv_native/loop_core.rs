@@ -1046,10 +1046,10 @@ mod tests {
             // SAFETY: `h` is a live `NativeAsync`.
             unsafe { uv_close(h, None) };
         }
-        unsafe extern "C" fn on_work(_r: *mut c_void) {
+        extern "C" fn on_work(_r: *mut c_void) {
             WORK_DONE.fetch_add(10, AOrd::SeqCst);
         }
-        unsafe extern "C" fn on_after_work(_r: *mut c_void, status: i32) {
+        extern "C" fn on_after_work(_r: *mut c_void, status: i32) {
             assert_eq!(status, 0);
             WORK_DONE.fetch_add(1, AOrd::SeqCst);
         }
@@ -1117,8 +1117,8 @@ mod tests {
         static FD_READ_HIT: AtomicUsize = AtomicUsize::new(0);
         static WALK_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-        unsafe extern "C" fn noop_timer(_h: *mut c_void) {}
-        unsafe extern "C" fn on_walk(_h: *mut c_void, _arg: *mut c_void) {
+        extern "C" fn noop_timer(_h: *mut c_void) {}
+        extern "C" fn on_walk(_h: *mut c_void, _arg: *mut c_void) {
             WALK_COUNT.fetch_add(1, AOrd::SeqCst);
         }
         unsafe fn on_fd_ready(ctx: *mut c_void, ev: ReadyEvent) {
@@ -1200,7 +1200,7 @@ mod tests {
         static CLOSED_COUNT: AtomicUsize = AtomicUsize::new(0);
         static SURVIVOR_HITS: AtomicUsize = AtomicUsize::new(0);
 
-        unsafe extern "C" fn noop(_h: *mut c_void) {}
+        extern "C" fn noop(_h: *mut c_void) {}
         unsafe extern "C" fn on_survivor(h: *mut c_void) {
             SURVIVOR_HITS.fetch_add(1, AOrd::SeqCst);
             // SAFETY: `h` is a live `NativeTimer`.
@@ -1293,7 +1293,7 @@ mod tests {
                 uv_close(h, None);
             }
         }
-        unsafe extern "C" fn on_sibling(_h: *mut c_void) {
+        extern "C" fn on_sibling(_h: *mut c_void) {
             SIBLING_HITS.fetch_add(1, AOrd::SeqCst);
         }
 
@@ -1331,16 +1331,16 @@ mod tests {
         static AFTER_OK: AtomicUsize = AtomicUsize::new(0);
         static AFTER_CANCELED: AtomicUsize = AtomicUsize::new(0);
 
-        unsafe extern "C" fn blocking_work(_r: *mut c_void) {
+        extern "C" fn blocking_work(_r: *mut c_void) {
             while !RELEASE.load(AOrd::Acquire) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             WORK_RAN.fetch_add(1, AOrd::SeqCst);
         }
-        unsafe extern "C" fn fast_work(_r: *mut c_void) {
+        extern "C" fn fast_work(_r: *mut c_void) {
             WORK_RAN.fetch_add(1, AOrd::SeqCst);
         }
-        unsafe extern "C" fn on_after(_r: *mut c_void, status: i32) {
+        extern "C" fn on_after(_r: *mut c_void, status: i32) {
             if status == 0 {
                 AFTER_OK.fetch_add(1, AOrd::SeqCst);
             } else {
@@ -1408,7 +1408,7 @@ mod tests {
 
     #[test]
     fn repeated_timer_start_stop_compacts_heap() {
-        unsafe extern "C" fn noop(_h: *mut c_void) {}
+        extern "C" fn noop(_h: *mut c_void) {}
 
         let mut lp = NativeLoop::zeroed();
         let mut timer = NativeTimer::zeroed();
@@ -1451,7 +1451,7 @@ mod tests {
                 }
             }
         }
-        unsafe extern "C" fn on_check(_h: *mut c_void) {
+        extern "C" fn on_check(_h: *mut c_void) {
             CHECK_HITS.fetch_add(1, AOrd::SeqCst);
         }
 
@@ -1512,7 +1512,7 @@ mod tests {
         static FREED: AtomicUsize = AtomicUsize::new(0);
         static SURVIVOR_HITS: AtomicUsize = AtomicUsize::new(0);
 
-        unsafe extern "C" fn on_deferred_noop(_h: *mut c_void) {}
+        extern "C" fn on_deferred_noop(_h: *mut c_void) {}
         unsafe extern "C-unwind" fn free_deferred(h: *mut c_void) {
             FREED.fetch_add(1, AOrd::SeqCst);
             // SAFETY: `h` was allocated via `Box::into_raw`.
@@ -1580,8 +1580,8 @@ mod tests {
     #[test]
     fn post_completion_race_with_loop_close_stress() {
         static DONE: AtomicUsize = AtomicUsize::new(0);
-        unsafe extern "C" fn work(_r: *mut c_void) {}
-        unsafe extern "C" fn after(_r: *mut c_void, status: i32) {
+        extern "C" fn work(_r: *mut c_void) {}
+        extern "C" fn after(_r: *mut c_void, status: i32) {
             assert_eq!(status, 0);
             DONE.fetch_add(1, AOrd::SeqCst);
         }
@@ -1621,7 +1621,7 @@ mod tests {
                 unsafe { uv_close(h, Some(on_close)) };
             }
         }
-        unsafe extern "C-unwind" fn on_close(_h: *mut c_void) {
+        extern "C-unwind" fn on_close(_h: *mut c_void) {
             STOP_SENDERS.store(true, AOrd::Release);
         }
 
@@ -1664,8 +1664,8 @@ mod tests {
 
     #[test]
     fn close_removes_fd_watcher_from_poller_without_busy_spin() {
-        unsafe extern "C" fn noop_timer(_h: *mut c_void) {}
-        unsafe fn noop_fd(_ctx: *mut c_void, _ev: ReadyEvent) {}
+        extern "C" fn noop_timer(_h: *mut c_void) {}
+        fn noop_fd(_ctx: *mut c_void, _ev: ReadyEvent) {}
 
         let mut lp = NativeLoop::zeroed();
         let mut h = NativeTimer::zeroed();
@@ -1718,14 +1718,14 @@ mod tests {
     #[test]
     fn uv_queue_work_on_uninit_req_and_preset_data() {
         static SAW_DATA: AtomicUsize = AtomicUsize::new(0);
-        unsafe extern "C" fn work(_r: *mut c_void) {}
+        extern "C" fn work(_r: *mut c_void) {}
         unsafe extern "C" fn after_preset(r: *mut c_void, status: i32) {
             assert_eq!(status, 0);
             // SAFETY: Caller set `data` before `uv_queue_work`.
             let d = unsafe { uv_req_get_data(r) };
             SAW_DATA.store(d.addr(), AOrd::SeqCst);
         }
-        unsafe extern "C" fn after_uninit(_r: *mut c_void, status: i32) {
+        extern "C" fn after_uninit(_r: *mut c_void, status: i32) {
             assert_eq!(status, 0);
         }
 
@@ -1757,7 +1757,7 @@ mod tests {
 
     #[test]
     fn timer_again_propagates_error_on_closing_handle() {
-        unsafe extern "C" fn noop(_h: *mut c_void) {}
+        extern "C" fn noop(_h: *mut c_void) {}
 
         let mut lp = NativeLoop::zeroed();
         let mut timer = NativeTimer::zeroed();
@@ -1779,7 +1779,7 @@ mod tests {
     #[test]
     fn completions_run_after_poll_even_without_wakeup_event() {
         static AFTER_HITS: AtomicUsize = AtomicUsize::new(0);
-        unsafe extern "C" fn on_after(_r: *mut c_void, status: i32) {
+        extern "C" fn on_after(_r: *mut c_void, status: i32) {
             assert_eq!(status, 0);
             AFTER_HITS.fetch_add(1, AOrd::SeqCst);
         }
