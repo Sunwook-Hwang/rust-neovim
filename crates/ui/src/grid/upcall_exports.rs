@@ -11,12 +11,16 @@ use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 use reovim_state::typed_refs::LiveWindow;
 macro_rules! upcall_export {
-    // `$body` is safe code, but the result is a pointer or the address of an object.
+    // Scalar arguments and safe `$body` returning a raw pointer (returning a pointer without
+    // dereferencing it is safe; `assert_scalar` excludes raw pointer return types).
     (raw $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
+        const _: () = {
+            $(reovim_command::assert_scalar::<$ty>();)*
+        };
     };
     // Any caller may call it with any values: the types are plain scalars, and `$body` is safe code.
     (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
