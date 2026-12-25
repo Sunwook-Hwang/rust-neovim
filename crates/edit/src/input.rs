@@ -56,11 +56,14 @@ pub(crate) const fn empty_callback() -> crate::value::Callback {
     crate::value::Callback::None
 }
 
-/// Safe Rust constructor for a zero-initialized `CharacterSizeContext` (`CharsizeArg`) without `mem::zeroed()`.
-pub(crate) fn empty_character_size_context() -> crate::decoration::CharacterSizeContext {
+/// The context that measures characters in `window`; `plines::init` gives it the line.
+#[inline]
+pub fn empty_character_size_context(
+    window: reovim_state::typed_refs::LiveWindow<'_>,
+) -> crate::decoration::CharacterSizeContext<'_> {
     let zero_pos = crate::decoration::MarkPos { row: 0, col: 0 };
     crate::decoration::CharacterSizeContext {
-        window: ptr::null_mut(),
+        window,
         line: ptr::null_mut(),
         tabstop: false,
         wrap_indent: false,
@@ -74,10 +77,12 @@ pub(crate) fn empty_character_size_context() -> crate::decoration::CharacterSize
             level: 0,
             node: ptr::null_mut(),
             index: 0,
-            stack: core::array::from_fn(|_| crate::decoration::MarkStack {
-                oldcol: 0,
-                index: 0,
-            }),
+            stack: [const {
+                crate::decoration::MarkStack {
+                    oldcol: 0,
+                    index: 0,
+                }
+            }; 20],
             intersection_index: 0,
             intersection_position: zero_pos,
             intersection_position_x: zero_pos,
@@ -1444,15 +1449,6 @@ mod input_history_safe_tests {
 
         let cb = super::empty_callback();
         assert!(cb.is_none());
-
-        let ctx = super::empty_character_size_context();
-        assert!(ctx.window.is_null());
-        assert!(ctx.line.is_null());
-        assert!(!ctx.tabstop);
-        assert_eq!(ctx.indent_width, 0);
-        assert_eq!(ctx.iterator[0].level, 0);
-        assert!(ctx.iterator[0].node.is_null());
-        assert_eq!(ctx.iterator[0].stack.len(), 20);
     }
 
     #[test]

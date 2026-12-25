@@ -7,7 +7,6 @@ type N = i32;
 type I = i64;
 type V = *mut c_void;
 type W<'a> = reovim_base::typed_refs::LiveWindow<'a>;
-type CV = *const c_void;
 type U = *const u8;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -27,11 +26,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_plines_m_win_fill(a: W<'_>, b: N, c: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofold(a: W<'_>, b: N) -> N;
     pub fn reovim_upcall_l5c_linetabsize_col(a: N, b: *mut u8) -> N;
+    pub fn reovim_upcall_l5c_text_cells(a: W<'_>, b: N, c: U, d: N) -> N;
     pub safe fn reovim_upcall_l5c_linetabsize_eol(a: W<'_>, b: N) -> N;
     pub fn reovim_upcall_l5c_win_chartabsize(a: V, b: *mut u8, c: N) -> N;
-    pub fn reovim_upcall_l5c_init_charsize_arg(a: V, b: V, c: N, d: *mut u8) -> N;
-    pub fn reovim_upcall_l5c_linesize_fast(a: CV, b: N, c: N) -> N;
-    pub fn reovim_upcall_l5c_linesize_regular(a: V, b: N, c: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win(a: W<'_>, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_col(a: W<'_>, b: N, c: isize) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofill(a: W<'_>, b: N, c: B) -> N;
@@ -112,12 +109,10 @@ mod link_test_stubs {
         reovim_upcall_l5c_getvcol(V, *mut Position, *mut N, *mut N, *mut N);
         reovim_upcall_l5c_getviscol() -> N;
         reovim_upcall_l5c_getvvcol(V, *mut Position, *mut N, *mut N, *mut N);
-        reovim_upcall_l5c_init_charsize_arg(V, V, N, *mut u8) -> N;
         reovim_upcall_l5c_invalidate_botline_win(W<'_>);
         reovim_upcall_l5c_jump_to_mouse(N, *mut B, N) -> N;
-        reovim_upcall_l5c_linesize_fast(CV, N, N) -> N;
-        reovim_upcall_l5c_linesize_regular(V, N, N) -> N;
         reovim_upcall_l5c_linetabsize_col(N, *mut u8) -> N;
+        reovim_upcall_l5c_text_cells(W<'_>, N, U, N) -> N;
         reovim_upcall_l5c_linetabsize_eol(W<'_>, N) -> N;
         reovim_upcall_l5c_mouse_find_win_inner(*mut N, *mut N, *mut N) -> V;
         reovim_upcall_l5c_parse_shape_opt(N) -> U;

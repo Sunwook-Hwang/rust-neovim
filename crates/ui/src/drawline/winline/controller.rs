@@ -108,14 +108,11 @@ pub(crate) fn reovim_win_line(
     concealed: bool,
     shared: &mut SharedByLines,
     info: FoldInfo,
-    viewport_size: &mut [u8; 256],
-    check_size: &mut [u8; 256],
     changes: &mut Option<DiffLine>,
+    break_context: &mut Option<(crate::decoration::CharacterSizeContext<'_>, bool)>,
 ) -> i32 {
     let w = win_ref.as_ptr();
-    let viewport_size = viewport_size.as_mut_ptr().cast::<c_void>();
-    let check_size = check_size.as_mut_ptr().cast::<c_void>();
-    // SAFETY: `win_ref` is a live `WindowRef`, `shared` and both 256-byte CharsizeArg buffers are valid on the main thread.
+    // SAFETY: `win_ref` is a live `WindowRef`, `shared` is valid on the main thread.
     unsafe {
         let width = *win_ref.field(reovim_state::typed_refs::win::VIEW_WIDTH);
         let height = *win_ref.field(reovim_state::typed_refs::win::VIEW_HEIGHT);
@@ -249,7 +246,6 @@ pub(crate) fn reovim_win_line(
             preparation.syntax,
             shared.spell.has_spell && draw_text,
             whitespace.leading,
-            viewport_size,
             &mut viewport,
         );
         text = viewport.text;
@@ -751,7 +747,7 @@ pub(crate) fn reovim_win_line(
                             spell_preparation.next_index,
                             width,
                             terminal_attrs_ptr,
-                            check_size,
+                            break_context,
                             &mut check,
                         );
                         text = check.text;

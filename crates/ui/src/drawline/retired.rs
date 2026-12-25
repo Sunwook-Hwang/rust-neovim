@@ -9,17 +9,6 @@ pub(super) use reovim_display::diff::retired::{diff_check_with_linestatus, diff_
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
 pub static reovim_line_host: super::LineDeps = super::LineDeps {};
 
-/// `CharsizeArg` scratch `win_line()` kept on its stack (`sizeof` 256, `_Alignof` 8).
-#[repr(C, align(8))]
-struct CharsizeScratch([u8; CHARSIZE_ARG_SIZE]);
-const CHARSIZE_ARG_SIZE: usize = 256;
-
-impl CharsizeScratch {
-    const fn new() -> Self {
-        Self([0u8; CHARSIZE_ARG_SIZE])
-    }
-}
-
 /// Pure-Rust line-number formatter matching `left ? "%-*d " : "%*d "` (`RS-004`).
 pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: i32) {
     if out.is_empty() {
@@ -92,8 +81,7 @@ pub(crate) fn draw_line(
         place.concealed,
         shared,
         place.fold,
-        &mut CharsizeScratch::new().0,
-        &mut CharsizeScratch::new().0,
+        &mut None,
         &mut None,
     )
 }

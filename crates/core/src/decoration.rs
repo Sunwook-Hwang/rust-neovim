@@ -115,8 +115,8 @@ pub struct MarkIter {
 }
 
 #[repr(C)]
-pub struct CharacterSizeContext {
-    pub window: *mut core::ffi::c_void,
+pub struct CharacterSizeContext<'w> {
+    pub window: reovim_base::typed_refs::LiveWindow<'w>,
     pub line: *mut u8,
     pub tabstop: bool,
     /// Wrapped rows of the line start with 'showbreak' or 'breakindent' cells.

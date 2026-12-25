@@ -272,8 +272,7 @@ enum BlockScanTarget<'a> {
 }
 
 fn scan_block_columns(
-    win: LiveWindow<'_>,
-    context: &mut crate::decoration::CharacterSizeContext,
+    context: &mut crate::decoration::CharacterSizeContext<'_>,
     target: BlockScanTarget<'_>,
 ) -> BlockWidthScan {
     let (line_num, limit_col) = match target {
@@ -301,7 +300,7 @@ fn scan_block_columns(
         let mut last_increment = 0;
         let mut ran = false;
         if limit_col.is_none_or(|col| col > 0) && *info.ptr != 0 {
-            let typ = crate::cursor::plines::init(context, win, line_num, text);
+            let typ = crate::cursor::plines::init(context, line_num, text);
             let chartab = crate::value::expression::text::chartab();
             while *info.ptr != 0 && limit_col.is_none_or(|col| virtual_col < col) {
                 let col_arg = if limit_col.is_some() { virtual_col } else { 0 };
@@ -753,7 +752,7 @@ fn put_blockwise(
         c.extra = 0;
     });
 
-    let mut context = crate::input::empty_character_size_context();
+    let mut context = crate::input::empty_character_size_context(win);
     let mut built = memline::LineBuffer::new();
     for index in 0..entries.len() {
         let mut appended = 0;
@@ -767,7 +766,6 @@ fn put_blockwise(
         }
         let cur_line = cursor().line;
         let scan = scan_block_columns(
-            win,
             &mut context,
             BlockScanTarget::CurbufLine {
                 line: cur_line,
@@ -781,7 +779,7 @@ fn put_blockwise(
         let short = scan.virtual_col < col || (scan.virtual_col == col && scan.at_end);
         let padding = if flags & 64 == 0 {
             let target = BlockScanTarget::RegisterLine(entries.terminated(index, &mut built));
-            let entry_width = scan_block_columns(win, &mut context, target).virtual_col;
+            let entry_width = scan_block_columns(&mut context, target).virtual_col;
             (width + 1 - entry_width).max(0)
         } else {
             0

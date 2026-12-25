@@ -94,6 +94,26 @@ pub(super) fn list_blank(
     Some(shown.unwrap_or(cell))
 }
 
+/// Cells of `character`, after which 'linebreak' may wrap, at screen column `column` of the drawn
+/// line. The context is built at the first such character of the line. Out of line: most drawn
+/// characters do not come here.
+#[inline(never)]
+fn break_cells<'w>(
+    context: &mut Option<(crate::decoration::CharacterSizeContext<'w>, bool)>,
+    win: reovim_state::typed_refs::LiveWindow<'w>,
+    text: *mut u8,
+    character: crate::render::StrCharInfo,
+    column: i32,
+) -> i32 {
+    let (context, fast) = context.get_or_insert_with(|| {
+        let mut context = crate::input::empty_character_size_context(win);
+        let fast = crate::cursor::plines::init(&mut context, 0, text);
+        (context, fast)
+    });
+    // The text moves when a spelling callback reads another line.
+    context.line = text;
+    crate::cursor::plines::size_decoded(context, *fast, character, column).width
+}
 /// # Safety
 /// State follows the Native per-character contract. Syntax may invalidate line pointers;
 /// the exact original byte offsets are reacquired before subsequent uses. The next-line
@@ -111,7 +131,7 @@ pub(super) unsafe fn kernel_check(
     next_index: i32,
     width: i32,
     terminal_attrs: *const i32,
-    size_context: *mut c_void,
+    size_context: &mut Option<(crate::decoration::CharacterSizeContext<'_>, bool)>,
     state: &mut State,
 ) {
     unsafe {
@@ -289,16 +309,14 @@ pub(super) unsafe fn kernel_check(
             let offset =
                 crate::value::mbyte::reovim_utf_head_off(state.text, state.position.sub(1));
             let character = state.position.sub(offset as usize + 1);
-            let kind = crate::cursor::init_size(size_context, w, 0, state.text);
-            line.extra_count = crate::cursor::char_size(
-                kind,
-                line.virtual_column,
-                character,
-                crate::render::char_info(character).chr.value,
+            let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
+            line.extra_count = break_cells(
                 size_context,
-            )
-            .width
-                - 1;
+                win,
+                state.text,
+                crate::render::char_info(character),
+                line.virtual_column,
+            ) - 1;
             if state.code != 9 {
                 if state.last_column
                     || super::super::reovim_attr_has_line_deco(state.search, LINE_DECO_MASK)

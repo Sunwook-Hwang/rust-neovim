@@ -19,7 +19,6 @@ const LEFTCOL_FLAG: i32 = 1;
 const SCROLL_FLAG: i32 = 2;
 const REPLACE_MODE: i32 = 1;
 const WRAP_FLAG: i32 = 2;
-const SIZE_MAX_HEAD: usize = 36;
 pub(super) const SPELL_COUNT: i32 = 76;
 const FORWARD: i32 = 1;
 const SPELL_ALL: i32 = 0;
@@ -666,8 +665,78 @@ pub struct Viewport {
     pub word_end: i32,
     pub spell_attribute: i32,
 }
+/// Where `skip_to_column` stopped; the offsets are of bytes in the text.
+struct SkippedText {
+    column: i32,
+    /// Cells of the character at `previous`, the last one passed.
+    size: crate::cursor::CharSize,
+    previous: usize,
+    next: usize,
+}
+/// Goes from byte `from` of `text`, the line with its NUL, to the first drawn column `start`.
+/// `multispace` follows the runs of spaces that 'listchars' shows, `leading` is the end of the
+/// leading ones. Out of line: its measuring context would enlarge the frame of every drawn line.
+#[inline(never)]
+fn skip_to_column(
+    win: reovim_state::typed_refs::LiveWindow<'_>,
+    line: &LineVars,
+    text: &[u8],
+    from: usize,
+    start: i32,
+    leading: i32,
+    multispace: &mut usize,
+) -> SkippedText {
+    let list_on = win.read(win_fields::LIST) != 0;
+    let mut walk = crate::cursor::plines::LineCells::new(win, line.line, text, from);
+    let mut column = line.virtual_column;
+    let mut previous = from;
+    let mut size = crate::cursor::CharSize { width: 0, head: 0 };
+    walk.count_heads_from(start);
+    while column < start {
+        if start - column >= 8 {
+            let skipped = walk.skip_printable((start - column) as usize, list_on);
+            if skipped > 0 {
+                column += skipped as i32;
+                previous = walk.offset() - 1;
+                size = crate::cursor::CharSize { width: 1, head: 0 };
+                if list_on {
+                    *multispace = 0;
+                }
+                if column >= start {
+                    break;
+                }
+            }
+        }
+        size = walk.size(column);
+        column += size.width;
+        previous = walk.offset();
+        let passed = walk.byte();
+        if passed == 0 {
+            break;
+        }
+        let after_space = walk.follows_space();
+        walk.advance();
+        if list_on {
+            if passed != b' ' || !(walk.byte() == b' ' || after_space) {
+                *multispace = 0;
+            } else if let Some(run) = win.read(if walk.offset() as i32 >= leading {
+                win_fields::LIST_MULTISPACE
+            } else {
+                win_fields::LIST_LEADMULTISPACE
+            }) {
+                run.next_glyph(multispace);
+            }
+        }
+    }
+    SkippedText {
+        column,
+        size,
+        previous,
+        next: walk.offset(),
+    }
+}
 /// # Safety
-/// Text and character-size context are the live Native win_line buffers. Native spelling
+/// The text is the live Native win_line buffer. Native spelling
 /// callbacks may invalidate text; it is reacquired before any subsequent access.
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn reovim_winline_viewport(
@@ -680,10 +749,9 @@ pub(super) unsafe fn reovim_winline_viewport(
     syntax: bool,
     spell: bool,
     leading: i32,
-    context: *mut c_void,
     out: *mut Viewport,
 ) -> i32 {
-    // SAFETY: Caller guarantees `w`, `line`, `context`, `out`, and text pointers follow Native `win_line` contracts.
+    // SAFETY: Caller guarantees `w`, `line`, `out`, and text pointers follow Native `win_line` contracts.
     unsafe {
         let line = &mut *line;
         let out = &mut *out;
@@ -701,71 +769,22 @@ pub(super) unsafe fn reovim_winline_viewport(
             line.virtual_column = start;
         } else if start > 0 && column_rows == 0 {
             let text = out.text;
-            let mut previous = out.position;
-            let mut size = crate::cursor::CharSize { width: 0, head: 0 };
-            let kind = crate::cursor::init_size(context, w, line.line, text);
-            *field::<i32>(context, SIZE_MAX_HEAD) = start;
-            let mut column = line.virtual_column;
-            let mut ci = crate::render::char_info(out.position);
-            let list_on = live_win.read(win_fields::LIST) != 0;
-            while column < start {
-                if kind && start - column >= 8 {
-                    let cur_off = ci.ptr.offset_from(text) as usize;
-                    let max_scan = out
-                        .text_len
-                        .saturating_sub(cur_off)
-                        .min((start - column) as usize);
-                    let skipped = if list_on {
-                        crate::render::scan_printable_ascii_swar::<true>(ci.ptr, max_scan)
-                    } else {
-                        crate::render::scan_printable_ascii_swar::<false>(ci.ptr, max_scan)
-                    };
-                    if skipped > 0 {
-                        column += skipped as i32;
-                        previous = ci.ptr.add(skipped - 1);
-                        size = crate::cursor::CharSize { width: 1, head: 0 };
-                        ci = crate::render::char_info(ci.ptr.add(skipped));
-                        if list_on {
-                            out.multispace_position = 0;
-                        }
-                        if column >= start {
-                            break;
-                        }
-                    }
-                }
-                size = crate::cursor::char_size(kind, column, ci.ptr, ci.chr.value, context);
-                column += size.width;
-                previous = ci.ptr;
-                if *previous == 0 {
-                    break;
-                }
-                let next = ci.ptr.add(ci.chr.len as usize);
-                ci = if *next < 0x80 {
-                    crate::render::char_info(next)
-                } else {
-                    crate::render::reovim_utfc_next_direct(
-                        ci,
-                        crate::value::mbyte::arabic_shaping(),
-                    )
-                };
-                if list_on {
-                    let in_run = *previous == b' '
-                        && (*ci.ptr == b' ' || (previous > text && *previous.sub(1) == b' '));
-                    if !in_run {
-                        out.multispace_position = 0;
-                    } else if let Some(run) =
-                        live_win.read(if ci.ptr >= text.offset(leading as isize) {
-                            win_fields::LIST_MULTISPACE
-                        } else {
-                            win_fields::LIST_LEADMULTISPACE
-                        })
-                    {
-                        run.next_glyph(&mut out.multispace_position);
-                    }
-                }
-            }
+            let SkippedText {
+                column,
+                size,
+                previous,
+                next,
+            } = skip_to_column(
+                live_win,
+                line,
+                core::slice::from_raw_parts(text, out.text_len + 1),
+                out.position.offset_from(text) as usize,
+                start,
+                leading,
+                &mut out.multispace_position,
+            );
             line.virtual_column = column;
-            out.position = ci.ptr;
+            out.position = text.add(next);
             let current_win =
                 WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live();
             let visual_active = reovim_base::editor_globals::visual_active();
@@ -782,7 +801,7 @@ pub(super) unsafe fn reovim_winline_viewport(
             }
             if line.virtual_column > start {
                 line.virtual_column -= size.width;
-                out.position = previous;
+                out.position = text.add(previous);
             }
             if start > line.virtual_column {
                 line.skip_cells = start - line.virtual_column - size.head;

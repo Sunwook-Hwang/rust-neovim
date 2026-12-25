@@ -568,7 +568,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
 }
 
 /// # Safety
-/// Computes virtual column width at `(win, line, text, col)` via L5 cursor upcalls.
+/// Computes virtual column width of the first `col` bytes of `text`, line `line` of `win`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_virtual_width")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
     win: *mut c_void,
@@ -576,28 +576,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
     text: *const u8,
     col: i32,
 ) -> i32 {
-    // SAFETY: `csarg` is stack-allocated `CharacterSizeContext` passed to L5 cursor upcalls.
+    // SAFETY: the caller gives a live window and the NUL-terminated text of its line.
     unsafe {
-        let mut csarg: crate::decoration::CharacterSizeContext = core::mem::zeroed();
-        let cstype = crate::upcalls_l5_cursor::reovim_upcall_l5c_init_charsize_arg(
-            (&raw mut csarg).cast(),
-            win,
-            line,
-            text.cast_mut(),
-        );
-        if cstype == 1 {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_linesize_fast(
-                (&raw const csarg).cast(),
-                0,
-                col,
-            )
-        } else {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_linesize_regular(
-                (&raw mut csarg).cast(),
-                0,
-                col,
-            )
-        }
+        let win = reovim_base::typed_refs::LiveWindow::from_raw(win).expect("live window pointer");
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_text_cells(win, line, text, col)
     }
 }
 

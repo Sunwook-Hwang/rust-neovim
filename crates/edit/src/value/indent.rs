@@ -1287,9 +1287,9 @@ pub(super) fn get_lisp_indent() -> i32 {
 }
 fn lisp_indent_after_open(open: Position) -> i32 {
     let win = crate::cursor::curwin();
-    let mut context = crate::input::empty_character_size_context();
+    let mut context = crate::input::empty_character_size_context(win);
     with_line_walker(curbuf(), open.line, |walker| {
-        let fast = walker.init_size(&mut context, win, open.line);
+        let fast = walker.init_size(&mut context, open.line);
         compute_lisp_indent_after_open(
             walker.text(),
             open.col,
@@ -1368,9 +1368,9 @@ pub(crate) fn op_reindent<F: FnMut() -> i32>(
 /// before virtual column `end`.
 fn offset_at_vcol(end: i32) -> (i32, i32) {
     let win = crate::cursor::curwin();
-    let mut context = crate::input::empty_character_size_context();
+    let mut context = crate::input::empty_character_size_context(win);
     with_line_walker(curbuf(), cursor().line, |mut walker| {
-        let fast = walker.init_size(&mut context, win, 0);
+        let fast = walker.init_size(&mut context, 0);
         let mut vcol = 0;
         while !walker.is_nul() {
             let next = vcol + walker.char_size(&mut context, fast, vcol).width;

@@ -64,11 +64,9 @@ e!(reovim_upcall_l5c_getvvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e:
 e!(safe reovim_upcall_l5c_plines_m_win_fill, (a: W<'_>, b: N, c: N) -> N, pl::plines_range_fill(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_limited(a, b, None));
 e!(reovim_upcall_l5c_linetabsize_col, (a: N, b: *mut u8) -> N, pr::entry_linetabsize_col(a, b));
+e!(reovim_upcall_l5c_text_cells, (a: W<'_>, b: N, c: U, d: N) -> N, pl::text_cells(a, b, c, d));
 e!(safe reovim_upcall_l5c_linetabsize_eol, (a: W<'_>, b: N) -> N, pl::linetabsize_eol(a, b));
 e!(reovim_upcall_l5c_win_chartabsize, (a: V, b: *mut u8, c: N) -> N, pr::entry_win_chartabsize(a, b, c));
-e!(reovim_upcall_l5c_init_charsize_arg, (a: V, b: V, c: N, d: *mut u8) -> N, pr::entry_init_charsize_arg(a.cast(), b, c, d));
-e!(reovim_upcall_l5c_linesize_fast, (a: CV, b: N, c: N) -> N, pr::entry_linesize_fast(a.cast(), b, c));
-e!(reovim_upcall_l5c_linesize_regular, (a: V, b: N, c: N) -> N, pr::entry_linesize_regular(a.cast(), b, c));
 e!(safe reovim_upcall_l5c_plines_win, (a: W<'_>, b: N, c: B) -> N, pl::plines_win(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_col, (a: W<'_>, b: N, c: isize) -> N, pl::plines_col(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofill, (a: W<'_>, b: N, c: B) -> N, pl::nofill(a, b, c));

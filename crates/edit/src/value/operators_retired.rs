@@ -21,9 +21,7 @@ use reovim_base::registers::{self, Slot};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
 use crate::cursor::CharSize;
-use crate::input::edit::text::CharacterSizeContext as CharsizeArg;
 use crate::render::{CharInfo, StrCharInfo};
-const _: () = assert!(size_of::<CharsizeArg>() == 256);
 
 #[repr(C)]
 union TypvalPayload {
@@ -52,8 +50,6 @@ impl Default for Typval {
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
 use crate::cursor::mouse::retired::entry_setmouse as setmouse;
-use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
-use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;
 use crate::cursor::plines::retired::entry_getvcol as getvcol;
 use crate::cursor::retired::entry_check_cursor as check_cursor;
 use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;

@@ -102,13 +102,13 @@ pub(crate) fn vcol2col(win: LiveWindow<'_>, n: i32, target: i32, add: Option<&mu
     // SAFETY: `win` is a live window; `ci` stays in its NUL-terminated line `n`.
     unsafe {
         let line = crate::storage::memline::reovim_ml_get_buf(win.read(win::BUFFER).cast(), n);
-        let mut scratch = crate::input::empty_character_size_context();
+        let mut scratch = crate::input::empty_character_size_context(win);
         let context = &mut scratch;
-        let typ = plines::init(context, win, n, line);
+        let typ = plines::init(context, n, line);
         let mut ci = crate::render::char_info(line);
         let mut col = 0;
         while col < target && *ci.ptr != 0 {
-            let size = plines::size(context, typ, ci.ptr, col, ci.chr.value);
+            let size = plines::size_decoded(context, typ, ci, col);
             let after = col + size.width;
             if after > target {
                 break;

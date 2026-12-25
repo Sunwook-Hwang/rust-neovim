@@ -434,8 +434,8 @@ pub fn reovim_ins_copychar(line_number: i32) -> i32 {
         .read(win::VIRTUAL_COLUMN);
     let character = with_line_walker(curbuf(), line_number, |mut line| {
         if target > 0 && !line.is_nul() {
-            let mut context = crate::input::empty_character_size_context();
-            let fast = line.init_size(&mut context, curwin(), line_number);
+            let mut context = crate::input::empty_character_size_context(curwin());
+            let fast = line.init_size(&mut context, line_number);
             let plain = if fast {
                 plain_columns(line.text(), target as usize)
             } else {

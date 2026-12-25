@@ -525,6 +525,26 @@ pub fn scan_printable_ascii_bytes<const NO_SPACE: bool>(bytes: &[u8], max_bytes:
     i
 }
 
+/// [`scan_printable_ascii_bytes`] for runs that are mostly long. Blocks of 16 bytes come first,
+/// which the compiler checks with vector instructions; short runs would only pay for them.
+#[inline]
+pub fn scan_long_printable_ascii<const NO_SPACE: bool>(bytes: &[u8], max_bytes: usize) -> usize {
+    let first = if NO_SPACE { b'!' } else { b' ' };
+    let blocks = bytes[..max_bytes]
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .take_while(|block| {
+            block
+                .iter()
+                .fold(true, |all, byte| all & (first..=b'~').contains(byte))
+        })
+        .count();
+    // The last block goes in again: a base character before its composing one is given back.
+    let start = blocks.saturating_sub(1) * 16;
+    start + scan_printable_ascii_bytes::<NO_SPACE>(&bytes[start..], max_bytes - start)
+}
+
 /// Advance across the whole run of printable ASCII bytes (`0x20..=0x7E`, or
 /// `0x21..=0x7E` when `NO_SPACE` is true) using 8-byte SWAR reads, stopping
 /// before any ASCII byte immediately followed by a non-ASCII byte (`>= 0x80`)
@@ -704,6 +724,25 @@ mod tests {
         });
         assert_eq!(overflow_first, 42);
         assert_eq!(stored, b" hello");
+    }
+
+    #[test]
+    fn printable_run_ends_at_every_offset() {
+        for end in 0..50 {
+            for (stop, expected) in [(b'\t', end), (0x7f, end), (0xc3, end.max(1) - 1)] {
+                let mut line = [b'x'; 52];
+                line[end] = stop;
+                assert_eq!(scan_printable_ascii_bytes::<false>(&line, 51), expected);
+                assert_eq!(scan_long_printable_ascii::<false>(&line, 51), expected);
+                assert_eq!(scan_printable_ascii_bytes::<true>(&line, 51), expected);
+            }
+            let mut line = [b'x'; 52];
+            line[end] = b' ';
+            assert_eq!(scan_printable_ascii_bytes::<true>(&line, 51), end);
+            assert_eq!(scan_long_printable_ascii::<true>(&line, 51), end);
+            assert_eq!(scan_printable_ascii_bytes::<false>(&line, end), end);
+            assert_eq!(scan_long_printable_ascii::<false>(&line, end), end);
+        }
     }
 
     #[test]

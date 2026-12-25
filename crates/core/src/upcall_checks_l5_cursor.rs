@@ -8,7 +8,6 @@ type N = i32;
 type I = i64;
 type V = *mut c_void;
 type W<'a> = reovim_base::typed_refs::LiveWindow<'a>;
-type CV = *const c_void;
 type U = *const u8;
 macro_rules! c {
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
@@ -40,11 +39,9 @@ c!(
 c!(reovim_upcall_l5c_plines_m_win_fill, (W<'_>, N, N) -> N);
 c!(reovim_upcall_l5c_plines_win_nofold, (W<'_>, N) -> N);
 c!(reovim_upcall_l5c_linetabsize_col, (N, *mut u8) -> N);
+c!(reovim_upcall_l5c_text_cells, (W<'_>, N, U, N) -> N);
 c!(reovim_upcall_l5c_linetabsize_eol, (W<'_>, N) -> N);
 c!(reovim_upcall_l5c_win_chartabsize, (V, *mut u8, N) -> N);
-c!(reovim_upcall_l5c_init_charsize_arg, (V, V, N, *mut u8) -> N);
-c!(reovim_upcall_l5c_linesize_fast, (CV, N, N) -> N);
-c!(reovim_upcall_l5c_linesize_regular, (V, N, N) -> N);
 c!(reovim_upcall_l5c_plines_win, (W<'_>, N, B) -> N);
 c!(reovim_upcall_l5c_plines_win_col, (W<'_>, N, isize) -> N);
 c!(reovim_upcall_l5c_plines_win_nofill, (W<'_>, N, B) -> N);

@@ -573,13 +573,8 @@ impl LineWalker<'_> {
 
     /// Prepares `ctx` for the characters of this line. The result goes into `char_size`.
     #[inline]
-    pub(crate) fn init_size(
-        &self,
-        ctx: &mut CharacterSizeContext,
-        win: LiveWindow<'_>,
-        line: i32,
-    ) -> bool {
-        plines::init(ctx, win, line, self.base)
+    pub(crate) fn init_size(&self, ctx: &mut CharacterSizeContext<'_>, line: i32) -> bool {
+        plines::init(ctx, line, self.base)
     }
 
     #[inline]
@@ -599,7 +594,7 @@ impl LineWalker<'_> {
     #[inline]
     pub(crate) fn width_at(
         &self,
-        ctx: &mut CharacterSizeContext,
+        ctx: &mut CharacterSizeContext<'_>,
         fast: bool,
         at: usize,
         col: i32,
@@ -638,7 +633,7 @@ impl LineWalker<'_> {
     #[inline]
     pub(crate) fn char_size(
         &self,
-        ctx: &mut CharacterSizeContext,
+        ctx: &mut CharacterSizeContext<'_>,
         fast: bool,
         col: i32,
     ) -> CharSize {
@@ -776,7 +771,7 @@ fn coladvance2(
     addspaces: bool,
     finetune: bool,
     wcol_arg: i32,
-    context: &mut CharacterSizeContext,
+    context: &mut CharacterSizeContext<'_>,
 ) -> i32 {
     let mut wcol = wcol_arg;
     let mut col = 0i32;
@@ -809,7 +804,7 @@ fn coladvance2(
         }
         let virt = crate::input::state::reovim_virtual_active(w);
         let ve_outcome = with_line_walker(b, pos.line, |mut walker| {
-            let typ = plines::init(context, w, pos.line, walker.as_mut_ptr());
+            let typ = plines::init(context, pos.line, walker.as_mut_ptr());
             while col <= wcol && !walker.is_nul() {
                 let size = walker.char_size(context, typ, col);
                 csize = size.width;
@@ -870,8 +865,8 @@ fn coladvance2(
     i32::from(wcol >= 0 && col >= wcol)
 }
 pub fn reovim_coladvance_force(wcol: i32) -> i32 {
-    let mut context = crate::input::empty_character_size_context();
     let w = curwin();
+    let mut context = crate::input::empty_character_size_context(w);
     let rc = with_cursor_mut(w, |pos| {
         coladvance2(w, pos, true, false, wcol, &mut context)
     });
@@ -883,7 +878,7 @@ pub fn reovim_coladvance_force(wcol: i32) -> i32 {
     rc
 }
 pub fn reovim_coladvance(w: LiveWindow<'_>, wcol: i32) -> i32 {
-    let mut context = crate::input::empty_character_size_context();
+    let mut context = crate::input::empty_character_size_context(w);
     let virtual_active = crate::input::state::reovim_virtual_active(w);
     let (rc, pos_line, pos_col) = with_cursor_mut(w, |p| {
         let rc = coladvance2(w, p, false, virtual_active, wcol, &mut context);
@@ -1111,7 +1106,7 @@ pub fn reovim_getviscol2(column: i32, extra: i32) -> i32 {
     result
 }
 pub fn reovim_getvpos(window: LiveWindow<'_>, position: &mut Position, column: i32) -> i32 {
-    let mut context = crate::input::empty_character_size_context();
+    let mut context = crate::input::empty_character_size_context(window);
     let virtual_active = crate::input::state::reovim_virtual_active(window);
     coladvance2(
         window,
@@ -1121,27 +1116,6 @@ pub fn reovim_getvpos(window: LiveWindow<'_>, position: &mut Position, column: i
         column,
         &mut context,
     )
-}
-
-pub unsafe fn init_size(
-    context: *mut c_void,
-    window: *mut c_void,
-    line: i32,
-    text: *mut u8,
-) -> bool {
-    let win = unsafe { LiveWindow::from_raw(window) }.expect("live window pointer");
-    // SAFETY: Caller supplies valid `CharacterSizeContext`, `win_T`, and optional `text` pointer.
-    unsafe { plines::init(&mut *context.cast(), win, line, text) }
-}
-pub unsafe fn char_size(
-    fast: bool,
-    column: i32,
-    text: *mut u8,
-    character: i32,
-    context: *mut c_void,
-) -> CharSize {
-    // SAFETY: Caller supplies valid `CharacterSizeContext` and NUL-terminated line pointers.
-    unsafe { plines::size(&mut *context.cast(), fast, text, column, character) }
 }
 
 #[cfg(test)]

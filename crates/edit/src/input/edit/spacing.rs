@@ -165,16 +165,12 @@ pub fn reovim_ins_tab() -> bool {
                 None,
             );
             let tab = c"\t".as_ptr().cast_mut().cast();
-            let mut context = crate::input::empty_character_size_context();
-            let raw = ptr::addr_of_mut!(context).cast();
-            let mut typ = crate::cursor::init_size(
-                raw,
-                *crate::input::buffer::buffer_hf::current_window(),
-                0,
-                tab,
-            );
+            let mut context = crate::input::empty_character_size_context(crate::cursor::curwin());
+            let tab_char = crate::render::char_info(tab);
+            let mut typ = crate::cursor::plines::init(&mut context, 0, tab);
             while matches!(*p, b' ' | b'\t') {
-                let width = crate::cursor::char_size(typ, vcol, tab, 9, raw).width;
+                let width =
+                    crate::cursor::plines::size_decoded(&mut context, typ, tab_char, vcol).width;
                 if vcol + width > wanted {
                     break;
                 }
@@ -195,14 +191,15 @@ pub fn reovim_ins_tab() -> bool {
             }
             if change_column >= 0 {
                 let mut replace_offset = 0;
-                typ = crate::cursor::init_size(
-                    raw,
-                    *crate::input::buffer::buffer_hf::current_window(),
-                    0,
-                    p,
-                );
+                typ = crate::cursor::plines::init(&mut context, 0, p);
                 while vcol < wanted && *p == 32 {
-                    vcol += crate::cursor::char_size(typ, vcol, p, 32, raw).width;
+                    vcol += crate::cursor::plines::size_decoded(
+                        &mut context,
+                        typ,
+                        crate::render::char_info(p),
+                        vcol,
+                    )
+                    .width;
                     p = p.add(1);
                     replace_offset += 1;
                 }

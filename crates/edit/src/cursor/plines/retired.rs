@@ -47,18 +47,8 @@ entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32
 entry!("linetabsize_col",entry_linetabsize_col,(col:i32,s:*mut u8)->i32,linetabsize_col(col,s));
 entry!("linetabsize",entry_linetabsize,(w:Window,n:i32)->i32,linetabsize(window(w),n));
 entry!("linetabsize_eol",entry_linetabsize_eol,(w:Window,n:i32)->i32,linetabsize_eol(window(w),n));
-// `CSType`: kCharsizeRegular = 0, kCharsizeFast = 1.
-entry!("init_charsize_arg",entry_init_charsize_arg,(ctx:*mut Context,w:Window,n:i32,line:*mut u8)->i32,
-    i32::from(init(&mut *ctx,window(w),n,line)));
-entry!("charsize_regular",entry_charsize_regular,(ctx:*mut Context,cur:*const u8,col:i32,ch:i32)->CharSize,
-    size(&mut *ctx,false,cur,col,ch));
-entry!("charsize_fast",entry_charsize_fast,(ctx:*mut Context,cur:*const u8,col:i32,ch:i32)->CharSize,
-    size(&mut *ctx,true,cur,col,ch));
 entry!("charsize_nowrap",entry_charsize_nowrap,(b:*mut c_void,cur:*const u8,use_tab:bool,col:i32,ch:i32)->i32,
     charsize_nowrap(LiveBuffer::from_raw(b).expect("live buffer pointer"),cur,use_tab,col,ch));
-entry!("linesize_regular",entry_linesize_regular,(ctx:*mut Context,col:i32,len:i32)->i32,linesize(&mut *ctx,false,col,len));
-entry!("linesize_fast",entry_linesize_fast,(ctx:*const Context,col:i32,len:i32)->i32,
-    linesize(&mut *ctx.cast_mut(),true,col,len));
 entry!("getvcol",entry_getvcol,(w:Window,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),
     vcol(window(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut()));
 entry!("getvcol_nolist",entry_getvcol_nolist,(pos:*mut Position)->i32,getvcol_nolist(&mut *pos));
