@@ -2,9 +2,7 @@
 use super::*;
 use crate::value::TypedPayload;
 
-pub use crate::mpack::{
-    Node, NodeData, Parser, Token, TokenData, UnpackerReader as TokenBuffer, Value as Parts,
-};
+use crate::mpack::{Node, NodeData, Parser, Token, UnpackerReader as TokenBuffer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MpackTokenKind {
@@ -540,44 +538,6 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
     }
     status
 }
-crate::foundations::layout!(
-    reovim_msgpack_layout,
-    Parts { lo, hi },
-    TokenData {
-        value,
-        chunk_ptr,
-        ext_type
-    },
-    Token { kind, length, data },
-    NodeData {
-        pointer,
-        unsigned,
-        signed,
-        float
-    },
-    Node {
-        token,
-        position,
-        key_visited,
-        data
-    },
-    TokenBuffer {
-        pending,
-        pending_tok,
-        ppos,
-        plen,
-        passthrough
-    },
-    Parser {
-        data,
-        size,
-        capacity,
-        status,
-        exiting,
-        tokbuf,
-        items
-    }
-);
 
 pub use reovim_mpack_unpack as unpack_typval;
 
