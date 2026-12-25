@@ -45,18 +45,15 @@ std::thread_local! {
 
 #[inline]
 fn alloc_item(data: Data, link: bool) -> Box<Item> {
-    if let Ok(Some(mut item)) = ITEM_FREELIST.try_with(ItemFreelist::pop) {
-        item.data = data;
-        item.link = link;
+    if let Ok(Some(item)) = ITEM_FREELIST.try_with(ItemFreelist::pop) {
+        item.data.set(data);
+        item.link.set(link);
         return item;
     }
     Box::new(Item {
-        data,
-        link,
-        node: Node {
-            next: ptr::null_mut(),
-            previous: ptr::null_mut(),
-        },
+        data: Cell::new(data),
+        link: Cell::new(link),
+        node: Node::new_unlinked(),
     })
 }
 
@@ -79,16 +76,32 @@ pub struct Event {
 }
 #[repr(C)]
 pub struct Node {
-    pub next: *mut Node,
-    previous: *mut Node,
+    pub next: Cell<*mut Node>,
+    previous: Cell<*mut Node>,
+}
+impl Node {
+    #[inline]
+    const fn new_unlinked() -> Self {
+        Self {
+            next: Cell::new(ptr::null_mut()),
+            previous: Cell::new(ptr::null_mut()),
+        }
+    }
+
+    #[inline]
+    fn init_self(&self) {
+        let self_ptr = ptr::from_ref(self).cast_mut();
+        self.next.set(self_ptr);
+        self.previous.set(self_ptr);
+    }
 }
 #[repr(C)]
 pub struct Queue {
-    parent: *mut Queue,
+    parent: Cell<*mut Queue>,
     headtail: Node,
-    on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
-    data: *mut c_void,
-    size: usize,
+    on_put: Cell<Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>>,
+    data: Cell<*mut c_void>,
+    size: Cell<usize>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -101,12 +114,29 @@ union Data {
     queue: *mut Queue,
     item: ItemData,
 }
+impl Copy for Data {}
+impl Clone for Data {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 #[repr(C)]
 pub struct Item {
-    data: Data,
-    link: bool,
+    data: Cell<Data>,
+    link: Cell<bool>,
     node: Node,
 }
+const _: () = {
+    assert!(mem::size_of::<Node>() == mem::size_of::<[*mut Node; 2]>());
+    assert!(mem::align_of::<Node>() == mem::align_of::<*mut Node>());
+    assert!(mem::offset_of!(Node, next) == 0);
+    assert!(mem::offset_of!(Node, previous) == mem::size_of::<*mut Node>());
+    assert!(mem::size_of::<Cell<*mut Queue>>() == mem::size_of::<*mut Queue>());
+    assert!(mem::size_of::<Cell<usize>>() == mem::size_of::<usize>());
+    assert!(mem::size_of::<Cell<Data>>() == mem::size_of::<Data>());
+    assert!(mem::size_of::<Cell<bool>>() == mem::size_of::<bool>());
+};
 #[repr(C)]
 pub struct Multicast {
     event: Event,
@@ -152,14 +182,14 @@ impl LiveQueue {
         // SAFETY: `self` points to a live `Queue` with an initialized `headtail` sentinel.
         unsafe {
             let head = ptr::addr_of!((*self.as_ptr()).headtail);
-            (*head).next.cast_const() == head
+            (*head).next.get().cast_const() == head
         }
     }
 
     #[inline]
     fn len(self) -> usize {
         // SAFETY: `self` points to a live `Queue`.
-        unsafe { (*self.as_ptr()).size }
+        unsafe { (*self.as_ptr()).size.get() }
     }
 
     #[inline]
@@ -167,7 +197,9 @@ impl LiveQueue {
         assert!(self.is_empty());
         // SAFETY: `self` is a live empty `Queue`; `parent` is null or a live `Queue`.
         unsafe {
-            (*self.as_ptr()).parent = parent.map_or(ptr::null_mut(), LiveQueue::as_ptr);
+            (*self.as_ptr())
+                .parent
+                .set(parent.map_or(ptr::null_mut(), LiveQueue::as_ptr));
         }
     }
 }
@@ -180,18 +212,21 @@ fn node_data(node: *mut Node) -> *mut Item {
 unsafe fn unlink(node: *mut Node) {
     // SAFETY: `node` is linked into a well-formed circular doubly-linked list.
     unsafe {
-        (*(*node).previous).next = (*node).next;
-        (*(*node).next).previous = (*node).previous;
+        let next = (*node).next.get();
+        let prev = (*node).previous.get();
+        (*prev).next.set(next);
+        (*next).previous.set(prev);
     }
 }
 
 unsafe fn append(head: *mut Node, node: *mut Node) {
     // SAFETY: `head` is a live circular list sentinel and `node` is a writable unlinked node.
     unsafe {
-        (*node).next = head;
-        (*node).previous = (*head).previous;
-        (*(*head).previous).next = node;
-        (*head).previous = node;
+        let prev = (*head).previous.get();
+        (*node).next.set(head);
+        (*node).previous.set(prev);
+        (*prev).next.set(node);
+        (*head).previous.set(node);
     }
 }
 
@@ -201,20 +236,15 @@ fn alloc_queue(
     data: *mut c_void,
 ) -> *mut Queue {
     let q = Box::into_raw(Box::new(Queue {
-        parent,
-        headtail: Node {
-            next: ptr::null_mut(),
-            previous: ptr::null_mut(),
-        },
-        on_put,
-        data,
-        size: 0,
+        parent: Cell::new(parent),
+        headtail: Node::new_unlinked(),
+        on_put: Cell::new(on_put),
+        data: Cell::new(data),
+        size: Cell::new(0),
     }));
     // SAFETY: `q` was just allocated by `Box::into_raw` and is uniquely owned here.
     unsafe {
-        let head = ptr::addr_of_mut!((*q).headtail);
-        (*head).next = head;
-        (*head).previous = head;
+        (*q).headtail.init_self();
     }
     q
 }
@@ -230,8 +260,10 @@ fn child(parent: LiveQueue) -> *mut Queue {
     let parent_ptr = parent.as_ptr();
     // SAFETY: `parent` is a live root `Queue`.
     unsafe {
-        assert!((*parent_ptr).parent.is_null());
-        (*parent_ptr).size = (*parent_ptr).size.wrapping_add(1);
+        assert!((*parent_ptr).parent.get().is_null());
+        (*parent_ptr)
+            .size
+            .set((*parent_ptr).size.get().wrapping_add(1));
     }
     alloc_queue(parent_ptr, None, ptr::null_mut())
 }
@@ -244,12 +276,12 @@ unsafe fn free(q: LiveQueue) {
     // SAFETY: `q` is a live `Queue` exclusively owned for teardown.
     unsafe {
         let head = ptr::addr_of_mut!((*q).headtail);
-        let mut node = (*head).next;
+        let mut node = (*head).next.get();
         while node != head {
-            let next = (*node).next;
+            let next = (*node).next.get();
             let item = node_data(node);
-            if !(*q).parent.is_null() {
-                let parent = (*item).data.item.parent_item;
+            if !(*q).parent.get().is_null() {
+                let parent = (*item).data.get().item.parent_item;
                 unlink(ptr::addr_of_mut!((*parent).node));
                 free_item(Box::from_raw(parent));
             }
@@ -268,28 +300,33 @@ fn get(q: LiveQueue) -> Event {
     let q = q.as_ptr();
     // SAFETY: `q` is a live non-empty `Queue` with a well-formed intrusive list.
     unsafe {
-        let node = (*q).headtail.next;
+        let node = (*q).headtail.next.get();
         unlink(node);
         let item = node_data(node);
-        assert!(!(*item).link || (*q).parent.is_null());
-        let event = if (*item).link {
-            let linked = LiveQueue::from_raw((*item).data.queue);
+        assert!(!(*item).link.get() || (*q).parent.get().is_null());
+        let event = if (*item).link.get() {
+            let linked = LiveQueue::from_raw((*item).data.get().queue);
             assert!(!linked.is_empty());
-            let child = node_data((*linked.as_ptr()).headtail.next);
-            let ev = (*child).data.item.event;
+            let child = node_data((*linked.as_ptr()).headtail.next.get());
+            let ev = (*child).data.get().item.event;
             unlink(ptr::addr_of_mut!((*child).node));
             free_item(Box::from_raw(child));
             ev
         } else {
-            let parent = (*item).data.item.parent_item;
-            if !parent.is_null() {
-                unlink(ptr::addr_of_mut!((*parent).node));
-                free_item(Box::from_raw(parent));
-                (*item).data.item.parent_item = ptr::null_mut();
+            let data = (*item).data.get().item;
+            if !data.parent_item.is_null() {
+                unlink(ptr::addr_of_mut!((*data.parent_item).node));
+                free_item(Box::from_raw(data.parent_item));
+                (*item).data.set(Data {
+                    item: ItemData {
+                        event: data.event,
+                        parent_item: ptr::null_mut(),
+                    },
+                });
             }
-            (*item).data.item.event
+            data.event
         };
-        (*q).size = (*q).size.wrapping_sub(1);
+        (*q).size.set((*q).size.get().wrapping_sub(1));
         free_item(Box::from_raw(item));
         event
     }
@@ -315,20 +352,25 @@ unsafe fn put(q: LiveQueue, event: Event) {
             ptr::addr_of_mut!((*q).headtail),
             ptr::addr_of_mut!((*item).node),
         );
-        let parent = (*q).parent;
+        let parent = (*q).parent.get();
         if !parent.is_null() {
             let link = Box::into_raw(alloc_item(Data { queue: q }, true));
-            ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
+            (*item).data.set(Data {
+                item: ItemData {
+                    event,
+                    parent_item: link,
+                },
+            });
             append(
                 ptr::addr_of_mut!((*parent).headtail),
                 ptr::addr_of_mut!((*link).node),
             );
         }
-        (*q).size = (*q).size.wrapping_add(1);
+        (*q).size.set((*q).size.get().wrapping_add(1));
         if !parent.is_null()
-            && let Some(callback) = (*parent).on_put
+            && let Some(callback) = (*parent).on_put.get()
         {
-            callback(parent, (*parent).data);
+            callback(parent, (*parent).data.get());
         }
     }
 }
@@ -346,27 +388,27 @@ unsafe fn move_events(destination: LiveQueue, source: LiveQueue) {
     unsafe {
         // Root-only nodes need neither parent notification nor a new allocation.
         // Roots containing child links retain the original path.
-        if source != destination && (*src).parent.is_null() && (*dst).parent.is_null() {
+        if source != destination && (*src).parent.get().is_null() && (*dst).parent.get().is_null() {
             let head = ptr::addr_of_mut!((*src).headtail);
-            let mut node = (*head).next;
+            let mut node = (*head).next.get();
             let mut count = 0usize;
-            while node != head && !(*node_data(node)).link {
+            while node != head && !(*node_data(node)).link.get() {
                 count += 1;
-                node = (*node).next;
+                node = (*node).next.get();
             }
             if node == head {
                 if count != 0 {
                     let target = ptr::addr_of_mut!((*dst).headtail);
-                    let first = (*head).next;
-                    let last = (*head).previous;
-                    (*(*target).previous).next = first;
-                    (*first).previous = (*target).previous;
-                    (*last).next = target;
-                    (*target).previous = last;
-                    (*head).next = head;
-                    (*head).previous = head;
-                    (*src).size = (*src).size.wrapping_sub(count);
-                    (*dst).size = (*dst).size.wrapping_add(count);
+                    let first = (*head).next.get();
+                    let last = (*head).previous.get();
+                    let target_prev = (*target).previous.get();
+                    (*target_prev).next.set(first);
+                    (*first).previous.set(target_prev);
+                    (*last).next.set(target);
+                    (*target).previous.set(last);
+                    (*head).init_self();
+                    (*src).size.set((*src).size.get().wrapping_sub(count));
+                    (*dst).size.set((*dst).size.get().wrapping_add(count));
                 }
                 return;
             }
@@ -383,28 +425,28 @@ unsafe fn move_linked_events(destination: LiveQueue, source: LiveQueue) {
     // SAFETY: `destination` and `source` are live `Queue`s; any parent `on_put` is valid.
     unsafe {
         while !source.is_empty() {
-            let source_node = (*src).headtail.next;
+            let source_node = (*src).headtail.next.get();
             let source_item = node_data(source_node);
-            let (item, node, mut link) = if (*source_item).link {
+            let (item, node, mut link) = if (*source_item).link.get() {
                 // Root extraction consumes the child's head without changing its
                 // registered size, exactly as `get`. Reuse both nodes.
-                let child = LiveQueue::from_raw((*source_item).data.queue);
+                let child = LiveQueue::from_raw((*source_item).data.get().queue);
                 assert!(!child.is_empty());
-                let node = (*child.as_ptr()).headtail.next;
+                let node = (*child.as_ptr()).headtail.next.get();
                 let item = node_data(node);
                 unlink(source_node);
                 unlink(node);
                 (item, node, source_item)
             } else {
-                let link = (*source_item).data.item.parent_item;
+                let link = (*source_item).data.get().item.parent_item;
                 unlink(source_node);
                 if !link.is_null() {
                     unlink(ptr::addr_of_mut!((*link).node));
                 }
                 (source_item, source_node, link)
             };
-            (*src).size = (*src).size.wrapping_sub(1);
-            let parent = (*dst).parent;
+            (*src).size.set((*src).size.get().wrapping_sub(1));
+            let parent = (*dst).parent.get();
             if parent.is_null() {
                 if !link.is_null() {
                     free_item(Box::from_raw(link));
@@ -414,20 +456,26 @@ unsafe fn move_linked_events(destination: LiveQueue, source: LiveQueue) {
                 if link.is_null() {
                     link = Box::into_raw(alloc_item(Data { queue: dst }, true));
                 } else {
-                    ptr::addr_of_mut!((*link).data).write(Data { queue: dst });
+                    (*link).data.set(Data { queue: dst });
                 }
                 append(
                     ptr::addr_of_mut!((*parent).headtail),
                     ptr::addr_of_mut!((*link).node),
                 );
             }
-            ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
+            let event = (*item).data.get().item.event;
+            (*item).data.set(Data {
+                item: ItemData {
+                    event,
+                    parent_item: link,
+                },
+            });
             append(ptr::addr_of_mut!((*dst).headtail), node);
-            (*dst).size = (*dst).size.wrapping_add(1);
+            (*dst).size.set((*dst).size.get().wrapping_add(1));
             if !parent.is_null()
-                && let Some(callback) = (*parent).on_put
+                && let Some(callback) = (*parent).on_put.get()
             {
-                callback(parent, (*parent).data);
+                callback(parent, (*parent).data.get());
             }
             // The callback may consume these nodes or change queue parents.
             // No node/link or mutable queue-state snapshot is used afterwards.
