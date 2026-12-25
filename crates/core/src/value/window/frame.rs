@@ -1751,8 +1751,14 @@ fn scroll_to_fraction_live(live_win: &mut LiveWindowMut<'_>, previous_height: i3
                 row = line_size;
                 let view_height = live_win.read(win::VIEW_HEIGHT);
                 let view_width = live_win.read(win::VIEW_WIDTH);
-                let col_off = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window);
-                let first_width = view_width - col_off;
+                // The column offset is asked for only when the line does not fit: the number column
+                // keeps the width found for its line count, and this window may get its options
+                // (`style=minimal` clears 'statuscolumn') after its size.
+                let first_width = if row >= view_height {
+                    view_width - crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window)
+                } else {
+                    0
+                };
                 let cont_width = if row > view_height && first_width > 0 {
                     first_width + crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off2(window)
                 } else {
