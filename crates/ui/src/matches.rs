@@ -205,11 +205,6 @@ fn group_name(id: i32) -> Vec<u8> {
         .to_vec()
 }
 
-fn redraw_later(win: LiveWindow<'_>, kind: i32) {
-    // SAFETY: `win` is a live window on the main editor thread.
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win.as_ptr(), kind) }
-}
-
 fn redraw_range_later(win: LiveWindow<'_>, top: i32, bottom: i32) {
     crate::screen::reovim_redraw_win_range_later(win.raw(), top, bottom);
 }
@@ -454,7 +449,7 @@ pub(crate) fn match_delete(win: &mut LiveWindowMut<'_>, id: i32, report: bool) -
         return -1;
     };
     let redraw = redraw_positions(win.as_ref(), &item);
-    redraw_later(win.as_ref(), redraw);
+    crate::screen::redraw_later(win.as_ref(), redraw);
     0
 }
 
@@ -462,7 +457,7 @@ pub(crate) fn clear_matches(win: &mut LiveWindowMut<'_>) {
     if let Some(window) = WindowId::from_ptr(win.as_ptr()) {
         drop(MATCHES.with_borrow_mut(|lists| lists.remove(&window)));
     }
-    redraw_later(win.as_ref(), UPD_SOME_VALID)
+    crate::screen::redraw_later(win.as_ref(), UPD_SOME_VALID)
 }
 
 /// Starts the redraw of `win`: the search highlight in `search`, the matches in `matches`, which is
@@ -1270,7 +1265,7 @@ pub(crate) fn match_add(
         let at = list.partition_point(|other| other.priority <= priority);
         list.insert(at, Rc::new(item));
     });
-    redraw_later(win.as_ref(), redraw);
+    crate::screen::redraw_later(win.as_ref(), redraw);
     id
 }
 

@@ -651,10 +651,7 @@ pub(super) fn entry_redraw_window() {
     let Some(curwin) = crate::value::window::host::curwin_live() else {
         return;
     };
-    // SAFETY: `curwin` is a live `win_T*` on the main thread.
-    unsafe {
-        redraw_later(curwin.as_ptr(), UPD_VALID);
-    }
+    redraw_later(curwin, UPD_VALID);
 }
 
 pub(super) fn entry_clear_swap_command() {

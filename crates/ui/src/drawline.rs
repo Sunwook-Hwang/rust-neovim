@@ -734,7 +734,7 @@ pub(crate) fn reovim_draw_sign(
     let column_attr = window_attribute(live_win, kind);
     if text[0] != 0 && line.row == line.start_row + line.filler_lines && line.filler_todo <= 0 {
         let width = if number_column {
-            crate::screen::reovim_number_width(live_win.raw()) + 1
+            crate::screen::number_width(live_win) + 1
         } else {
             2
         };
@@ -870,11 +870,10 @@ pub(crate) fn reovim_get_line_number_str(live_win: LiveWindow<'_>, line: i32, bu
             relative
         }
     };
-    let width = crate::screen::reovim_number_width(live_win.raw());
+    let width = crate::screen::number_width(live_win);
     retired::format_line_number(buffer, left, width, number);
 }
 pub(crate) fn reovim_draw_lnum_col(live_win: LiveWindow<'_>, line: &mut LineVars) {
-    let win = live_win.raw();
     let cpo_number = crate::screen::Screen.cpo_contains(b'n');
     let has_num = live_win.read(win::NUMBER) != 0;
     let has_rel = live_win.read(win::RELATIVENUMBER) != 0;
@@ -892,7 +891,7 @@ pub(crate) fn reovim_draw_lnum_col(live_win: LiveWindow<'_>, line: &mut LineVars
         {
             reovim_draw_sign(true, live_win, line, 0);
         } else {
-            let width = crate::screen::reovim_number_width(win) + 1;
+            let width = crate::screen::number_width(live_win) + 1;
             let attr = number_attribute(live_win, line);
             if line.row == line.start_row + line.filler_lines
                 && (skipcol == 0 || line.row > 0 || (has_num && has_rel))
@@ -1724,7 +1723,7 @@ pub(crate) fn reovim_draw_statuscol(
             live_win.write(win::NRWIDTH_LINES, 0);
             let nrwidth = i32::from(
                 live_win.read(win::NUMBER) != 0 || live_win.read(win::RELATIVENUMBER) != 0,
-            ) * crate::screen::reovim_number_width(win);
+            ) * crate::screen::number_width(live_win.as_ref());
             live_win.write(win::NRWIDTH, nrwidth);
         } else {
             let new_nrwidth = live_win.read(win::NRWIDTH)

@@ -128,7 +128,7 @@ fn autocomplete(s: &mut InsertState, after_delete: bool) {
                 crate::value::expression::text::chartab(),
             ) {
                 crate::input::edit::movement::redraw(
-                    *crate::input::buffer::buffer_hf::current_window(),
+                    crate::cursor::curwin(),
                     crate::input::edit::movement::REDRAW_VALID,
                 );
                 crate::input::edit::redraw::screen();

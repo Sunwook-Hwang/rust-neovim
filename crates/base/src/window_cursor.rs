@@ -30,6 +30,31 @@ impl LiveWindow<'_> {
         };
         flags & !NONE
     }
+
+    /// 'scrolloff' of this window: the global value when the local one is not set, and 0 while
+    /// typing in a terminal.
+    pub fn scrolloff(self) -> i64 {
+        const TERMINAL_MODE: i32 = 0x80;
+        if crate::live_state::mode_state() & TERMINAL_MODE != 0
+            && self
+                .buffer()
+                .is_some_and(|b| !b.read(crate::typed_refs::buf::TERMINAL).is_null())
+        {
+            return 0;
+        }
+        match self.read(win::SCROLLOFF) {
+            local if local < 0 => crate::option_values::SCROLLOFF.get(),
+            local => local,
+        }
+    }
+
+    /// 'sidescrolloff' of this window: the global value when the local one is not set.
+    pub fn side_scrolloff(self) -> i64 {
+        match self.read(win::SIDE_SCROLL) {
+            local if local < 0 => crate::option_values::SIDESCROLLOFF.get(),
+            local => local,
+        }
+    }
 }
 
 impl LiveWindowMut<'_> {

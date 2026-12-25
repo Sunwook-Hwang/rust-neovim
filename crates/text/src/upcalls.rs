@@ -102,7 +102,10 @@ unsafe extern "C-unwind" {
         force: bool,
         buf: *mut c_void,
     ) -> bool;
-    pub fn reovim_upcall_l6s_redraw_later(w: *mut c_void, kind: i32);
+    pub safe fn reovim_upcall_l6s_redraw_later(
+        w: reovim_base::typed_refs::LiveWindow<'_>,
+        kind: i32,
+    );
     pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
     pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_decor_spell_col(

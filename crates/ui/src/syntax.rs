@@ -4058,7 +4058,7 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                 curbuf_live.write(buf::ISKEYWORD, option);
             }
         }
-        reovim_syntax_redraw(syn_hf::curwin(), 40);
+        reovim_syntax_redraw(crate::value::window::host::curwin(), 40);
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -44,10 +44,6 @@ const ICASE: i32 = 4;
 const ONE: i32 = 8;
 const ALL: i32 = 16;
 
-pub(crate) fn window() -> *mut c_void {
-    reovim_base::live_state::current_window_ptr()
-}
-
 pub(crate) fn buffer() -> *mut c_void {
     reovim_base::live_state::current_buffer_ptr()
 }
@@ -597,12 +593,11 @@ fn ex_dump(forceit: bool) {
         return;
     }
     dump_safe(None, false, None, if forceit { COUNT } else { 0 });
-    // SAFETY: Deletes trailing empty line if present and schedules redraw of `window()`.
-    unsafe {
-        if line_count() > 1 {
-            let _ = ml_delete_current(line_count(), 0);
-        }
-        redraw_later(window(), UPD_NOT_VALID);
+    if line_count() > 1 {
+        let _ = ml_delete_current(line_count(), 0);
+    }
+    if let Some(window) = reovim_base::live_state::current_window() {
+        redraw_later(window, UPD_NOT_VALID);
     }
 }
 

@@ -43,7 +43,7 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
             crate::value::window::host::curwin(),
         );
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-            *crate::value::window::host::current_win(),
+            crate::value::window::host::curwin(),
             10,
         );
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -291,7 +291,10 @@ pub(crate) fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
                 < *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::BOTLINE)
         {
-            retired::redraw_buf_later(b, 40);
+            retired::redraw_buf_later(
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),
+                40,
+            );
         }
         super::reovim_qf_decrement_busy();
     }

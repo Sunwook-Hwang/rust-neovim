@@ -102,7 +102,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                     *redraw = views::UPD_VALID;
                 }
                 if extra != 0 && win.read(win::REDRAW_TOP) != 0 {
-                    retired::redraw_later(win_ptr, NOT_VALID);
+                    retired::redraw_later(window, NOT_VALID);
                 }
                 let mut last = end + extra - 1;
                 let top = win.read(win::TOPLINE);

@@ -8,7 +8,7 @@ use reovim_base::{
     Mark, Position,
     allocation::{self},
     garray::string_len,
-    typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, WindowIter, buf, win},
+    typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win},
 };
 
 pub(super) const UPDATE_INVALID: i32 = 40;

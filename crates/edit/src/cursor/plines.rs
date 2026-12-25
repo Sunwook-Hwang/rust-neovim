@@ -1047,32 +1047,15 @@ pub fn vvcol(
     }
 }
 pub fn fill(win: LiveWindow<'_>, n: i32) -> i32 {
-    let w = win.as_ptr();
-    // SAFETY: `win` is a live window; decoration and diff filler state are live.
-    unsafe {
-        let count = reovim_display::decoration::reovim_decor_virt_lines(
-            w,
-            n - 1,
-            n,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            true,
-        );
-        if self::retired::diffopt_filler() {
-            let diff = self::retired::diff_check_fill(w, n);
-            if diff > 0 {
-                return count + diff;
-            }
-        }
+    let count = reovim_display::decoration::decor_virt_lines(win, n - 1, n, None, None, true);
+    if self::retired::diffopt_filler() {
+        count + self::retired::diff_check_fill(win, n)
+    } else {
         count
     }
 }
 pub fn nofill(win: LiveWindow<'_>, n: i32, limit: bool) -> i32 {
-    let w = win.as_ptr();
-    // SAFETY: `win` is a live window; decoration state is live on the main thread.
-    let concealed =
-        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, n - 1, false) };
-    if concealed {
+    if reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false) {
         return 0;
     }
     if win.read(win::WRAP) == 0
@@ -1178,11 +1161,7 @@ pub fn full(
     } else {
         fill(win, n)
     };
-    // SAFETY: `win` is a live window; decoration state is live on the main thread.
-    let concealed = unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(win.as_ptr(), n - 1, false)
-    };
-    if concealed {
+    if reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false) {
         return filler;
     }
     (if is_folded { 1 } else { nofill(win, n, limit) }) + filler
@@ -1332,17 +1311,8 @@ pub fn plines_range(win: LiveWindow<'_>, first: i32, last: i32, maximum: i32) ->
 }
 /// Lines from `first` to `last` with the filler lines among them, folds not looked at.
 pub(crate) fn plines_range_fill(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
-    // SAFETY: `win` is a live window; the null out-pointers ask for the count only.
-    let virtual_lines = unsafe {
-        reovim_display::decoration::reovim_decor_virt_lines(
-            win.as_ptr(),
-            first - 1,
-            last,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            false,
-        )
-    };
+    let virtual_lines =
+        reovim_display::decoration::decor_virt_lines(win, first - 1, last, None, None, false);
     let mut count = last - first + 1 + virtual_lines;
     if self::retired::diffopt_filler() {
         count += self::retired::diff_fill_between(win, first, last);

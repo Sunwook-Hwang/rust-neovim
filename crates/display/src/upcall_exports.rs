@@ -174,7 +174,7 @@ e!(
 );
 e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::next_virt_chunk(&text, &mut *position, &mut *attr).map_or(core::ptr::null_mut(), |chunk| chunk.as_ptr().cast_mut().cast()));
 e!(reovim_upcall_l4d_decor_clear_virttext, (text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>), crate::decoration::reovim_clear_virttext(text));
-e!(reovim_upcall_l4d_decor_conceal_line, (w: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
+e!(safe reovim_upcall_l4d_decor_conceal_line, (w: reovim_base::typed_refs::LiveWindow<'_>, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
 
 // L4 display (`os_shell`) upcall exports.
 e!(reovim_upcall_l2_path_get_cmd_output, (cmd: *mut u8, infile: *mut u8, flags: N, len: *mut usize) -> *mut u8, crate::os_shell::command::entry_get_cmd_output(cmd, infile, flags, len));

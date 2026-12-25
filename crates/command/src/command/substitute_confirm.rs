@@ -128,7 +128,9 @@ impl Question<'_> {
             move_cursor(|cursor| cursor.col = (self.end.col - 1).max(0));
             getvcol(cur_window(), cursor(), none, none, &mut last);
             if numbered {
-                let width = crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(cur_window());
+                let width = crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(
+                    super::ranges::live_window(),
+                );
                 first += width + 1;
                 last += width + 1;
             }
@@ -189,14 +191,11 @@ impl Question<'_> {
         editor_globals::set_highlight_match(1);
         update_topline(super::ranges::live_window());
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(super::ranges::live_window());
-        // SAFETY: The current window is live.
-        unsafe {
-            use crate::upcalls_l6_screen as screen;
-            screen::reovim_upcall_l6s_redraw_later(cur_window(), REDRAW_SOME_VALID);
-            screen::reovim_upcall_l6s_show_cursor_info_later(true);
-            crate::upcalls_ui::reovim_upcall_l6s_update_screen();
-            screen::reovim_upcall_l6s_redraw_later(cur_window(), REDRAW_SOME_VALID);
-        }
+        use crate::upcalls_l6_screen as screen;
+        screen::reovim_upcall_l6s_redraw_later(super::ranges::live_window(), REDRAW_SOME_VALID);
+        screen::reovim_upcall_l6s_show_cursor_info_later(true);
+        crate::upcalls_ui::reovim_upcall_l6s_update_screen();
+        screen::reovim_upcall_l6s_redraw_later(super::ranges::live_window(), REDRAW_SOME_VALID);
         write_fold(fold);
         let prompt = build_replace_confirm_prompt(self.new_text);
         let prompt = CStr::from_bytes_until_nul(&prompt).ok();

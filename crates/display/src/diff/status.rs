@@ -122,17 +122,21 @@ fn at_block(diff: &TabDiff, slot: usize, line: i32) -> bool {
         .is_some_and(|idx| line >= diff.blocks[idx].line[slot])
 }
 
+/// Most windows take part in no diff, and this is asked for every line that is measured or drawn.
+#[inline]
+fn in_no_diff(win: LiveWindow<'_>) -> bool {
+    win.read(reovim_state::typed_refs::win::DIFF) == 0 && !OutOfDate::anywhere()
+}
 /// Asks the diff that `win` takes part in, after its blocks were computed again when they were
 /// out of date. `read` gets the slot of the buffer of `win`, and must not use the tab pages.
 fn window_diff<R>(
     win: LiveWindow<'_>,
     mut read: impl FnMut(&TabDiff, usize) -> Option<R>,
 ) -> Option<(TabpageId, R)> {
-    let in_diff = win.read(reovim_state::typed_refs::win::DIFF) != 0;
-    // Most windows take part in no diff, and this is asked for every line that is drawn.
-    if !in_diff && !OutOfDate::anywhere() {
+    if in_no_diff(win) {
         return None;
     }
+    let in_diff = win.read(reovim_state::typed_refs::win::DIFF) != 0;
     let mut ask = |diff: &TabDiff| {
         if diff.blocks.is_empty() || !in_diff {
             return None;
@@ -168,12 +172,9 @@ pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> L
     if line < 1 || i64::from(line) > i64::from(lines) + 1 {
         return LineState::default();
     }
-    // SAFETY: `win` is a live window, and a fold query takes null for the lines it need not store.
-    let hidden = unsafe {
-        fold::reovim_fold_has(win.as_ptr(), line, ptr::null_mut(), ptr::null_mut())
-            || reovim_decor_conceal_line(win.as_ptr(), line - 1, false)
-    };
-    if hidden {
+    if crate::value::window::eval_retired::has_folding(win, line, None, None)
+        || reovim_decor_conceal_line(win, line - 1, false)
+    {
         return LineState::default();
     }
     let flags = super::retired::diff_flags();
@@ -268,13 +269,18 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
     }
 }
 
-pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
-    if super::retired::diff_flags() & 1 == 0 {
+/// The filler lines above `line` of `win`: 0 without "filler" in 'diffopt'.
+#[inline]
+pub fn reovim_diff_check_fill(win: LiveWindow<'_>, line: i32) -> i32 {
+    if in_no_diff(win) || super::retired::diff_flags() & 1 == 0 {
         0
     } else {
-        // SAFETY: Caller passes a live `win_T` pointer on the main editor thread.
-        unsafe { reovim_diff_check_with_linestatus(win, line, ptr::null_mut()).max(0) }
+        diff_fill(win, line)
     }
+}
+#[inline(never)]
+fn diff_fill(win: LiveWindow<'_>, line: i32) -> i32 {
+    line_state(win, line, false).fill.max(0)
 }
 
 pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: usize) {
@@ -289,72 +295,53 @@ pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: usize) {
     }
 }
 
-pub extern "C" fn reovim_diff_redraw(folds: bool) {
-    // SAFETY: Main-thread diff redraw across live windows of the current tabpage.
-    unsafe {
-        let mut other = ptr::null_mut();
-        let (mut max_current, mut max_other) = (false, false);
-        reovim_base::editor_globals::set_need_diff_redraw(false);
-        let mut win = *crate::value::window::host::first_win();
-        while !win.is_null() {
-            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::DIFF)
-                != 0
-                && reovim_buf_valid(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                        .read(reovim_state::typed_refs::win::BUFFER)
-                        .cast(),
-                )
-            {
-                reovim_upcall_l6s_redraw_later(win, 35);
-                if win != *crate::value::window::host::current_win() {
-                    other = win;
-                }
-                if folds && fold::reovim_fold_method_diff(win) {
-                    fold::update_all(
-                        &mut reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                            .as_live_mut(),
-                    );
-                }
-                let fill = reovim_diff_check_fill(
-                    win,
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                        .read(reovim_state::typed_refs::win::TOPLINE),
-                );
-                let top = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .field(reovim_state::typed_refs::win::TOPFILL);
-                if (win != *crate::value::window::host::current_win() && *top > 0) || fill > 0 {
-                    if *top > fill {
-                        *top = fill.max(0);
-                    } else if fill > 0 && fill > *top {
-                        *top = fill;
-                        if win == *crate::value::window::host::current_win() {
-                            max_current = true;
-                        } else if !other.is_null() {
-                            max_other = true;
-                        }
-                    }
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live(),
-                        false,
-                    );
-                }
-            }
-            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast();
+/// Has every window in diff mode of this tab page drawn again, with its filler lines above the
+/// topline put right; `folds` also has its folds made again.
+pub fn reovim_diff_redraw(folds: bool) {
+    use reovim_state::typed_refs::{LiveWindowMut, win};
+    let current = crate::value::window::host::curwin().raw();
+    let mut other = None;
+    let (mut max_current, mut max_other) = (false, false);
+    reovim_base::editor_globals::set_need_diff_redraw(false);
+    let mut redraw = |window: &mut LiveWindowMut<'_>| {
+        let shown = window.as_ref();
+        if shown.read(win::DIFF) == 0 || !reovim_buf_valid(shown.read(win::BUFFER).cast()) {
+            return;
         }
-        let current = *crate::value::window::host::current_win();
-        if !other.is_null()
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(current)
-                .read(reovim_state::typed_refs::win::SCROLLBIND)
-                != 0
-        {
-            if max_current {
-                reovim_diff_set_topline(other, current);
-            } else if max_other {
-                reovim_diff_set_topline(current, other);
+        reovim_upcall_l6s_redraw_later(shown, 35);
+        let is_current = shown.raw() == current;
+        if !is_current {
+            other = Some(shown.raw());
+        }
+        if folds && fold::reovim_fold_method_diff(shown.as_ptr()) {
+            fold::update_all(window);
+        }
+        let shown = window.as_ref();
+        let fill = reovim_diff_check_fill(shown, shown.read(win::TOPLINE));
+        let top = shown.read(win::TOPFILL);
+        if (!is_current && top > 0) || fill > 0 {
+            if top != fill {
+                window.write(win::TOPFILL, fill);
             }
+            if fill > top {
+                max_current |= is_current;
+                max_other |= !is_current;
+            }
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(window.as_ref(), false);
+        }
+    };
+    let mut next = crate::value::window::host::firstwin_live_mut();
+    while let Some(mut window) = next {
+        redraw(&mut window);
+        next = window.into_next();
+    }
+    if let Some(other) = other
+        && crate::value::window::host::curwin().read(win::SCROLLBIND) != 0
+    {
+        if max_current {
+            reovim_diff_set_topline(other.as_ptr(), current.as_ptr());
+        } else if max_other {
+            reovim_diff_set_topline(current.as_ptr(), other.as_ptr());
         }
     }
 }

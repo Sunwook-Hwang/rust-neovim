@@ -1549,8 +1549,8 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
         }
         if !did_one {
             retired::reovim_fold_native_nofold_error();
-            if visual {
-                retired::redraw_buf_later(buf_ptr, UPD_INVERTED);
+            if visual && let Some(buffer) = live_window(window).buffer() {
+                retired::redraw_buf_later(buffer, UPD_INVERTED);
             }
         } else {
             retired::check_cursor_col(live_window(window));

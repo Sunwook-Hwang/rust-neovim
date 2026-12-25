@@ -3582,9 +3582,10 @@ fn wait_return(redraw: i32) {
             crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
         } else if !reovim_base::editor_globals::skip_redraw()
             && (redraw == 1 || (reovim_base::editor_globals::msg_scrolled() != 0 && redraw != -1))
+            && let Some(window) = crate::value::window::host::curwin_live()
         {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                *crate::value::window::host::current_win(),
+                window,
                 retired::REDRAW_KINDS[0],
             );
         }

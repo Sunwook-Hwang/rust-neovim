@@ -137,8 +137,10 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                         }
                     }
                     // diff_set_topline may update diffs and run editor callbacks.
-                    let current = *crate::value::normal_mode::host::current_win();
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(current, 10);
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                        crate::cursor::curwin(),
+                        10,
+                    );
                     scroll::cursor_correct(crate::cursor::curwin());
                     *crate::cursor::curwin()
                         .field_ptr(reovim_state::typed_refs::win::REDR_STATUS) = true;

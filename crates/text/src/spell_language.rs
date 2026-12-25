@@ -601,13 +601,8 @@ fn parse_languages(window: LiveWindow<'_>) -> Option<&'static CStr> {
         }
     }
     SpellBlock::of_window(window).set_languages(&spell_files::entries(&found.languages));
-    redraw_window(window);
+    redraw_later(window, UPD_NOT_VALID);
     None
-}
-
-fn redraw_window(window: LiveWindow<'_>) {
-    // SAFETY: `window` is live.
-    unsafe { redraw_later(window.as_ptr(), UPD_NOT_VALID) }
 }
 
 /// Loads the languages of `'spelllang'` for `window`; returns the error message when that fails.

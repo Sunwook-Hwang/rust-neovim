@@ -25,7 +25,6 @@ pub(super) fn reovim_diffopt_changed(option: *const u8) -> bool {
     super::retired::set_diff_algorithm(values.algorithm);
     diff_redraw(true);
     crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
-
     true
 }
 

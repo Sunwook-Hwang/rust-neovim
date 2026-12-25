@@ -268,7 +268,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                     .get()
                     .cast::<Terminal>() = save;
                 *CURBUF = read(save, h.buffer);
-                redraw_later(win, h.invalid);
+                redraw_later(found, h.invalid);
                 (h.invalidate)(term, -1, -1);
                 return crate::value::window::host::curwin_live()
                     .is_some_and(|w| w.as_ptr() == win);

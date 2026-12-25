@@ -2460,19 +2460,27 @@ const SIGN_TEXT_FILTER: [u32; 5] = [0, 0, 0, u32::MAX, 0];
 const LINES_FILTER: [u32; 5] = [0, u32::MAX, 0, 0, 0];
 /// Whether an extmark or a provider conceals line `row` (from 0) of `window`. Without
 /// `check_cursor` the cursor line of the current window counts as shown when 'concealcursor' says so.
+#[inline]
 pub fn conceal_line(h: &Decorations, window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
-    let win_ptr = window.as_ptr();
+    // Asked for every line of a window: without 'conceallevel' the walk over the marks is not entered.
+    window.read(win::CONCEAL) >= 2 && row >= 0 && conceal_line_marks(h, window, row, check_cursor)
+}
+#[inline(never)]
+fn conceal_line_marks(
+    h: &Decorations,
+    window: LiveWindow<'_>,
+    row: i32,
+    check_cursor: bool,
+) -> bool {
+    if !check_cursor
+        && window == crate::value::window::host::curwin()
+        && row + 1 == window.read(win::CURSOR).line
+        && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(window)
+    {
+        return false;
+    }
     // SAFETY: `window` is a live `win_T` and its buffer/marktree remain valid during conceal inspection.
     unsafe {
-        if row < 0
-            || window.read(win::CONCEAL) < 2
-            || (!check_cursor
-                && win_ptr == *crate::value::window::host::current_win()
-                && row + 1 == window.read(win::CURSOR).line
-                && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(win_ptr))
-        {
-            return false;
-        }
         let buffer = window.buffer().expect("non-null window buffer");
         if buffer.read(BUF_MARKTREE_META)[4] == 0 {
             return providers_invoke_conceal_line(window, row);
@@ -2524,16 +2532,9 @@ pub fn conceal_line(h: &Decorations, window: LiveWindow<'_>, row: i32, check_cur
         providers_invoke_conceal_line(window, row)
     }
 }
-/// # Safety
-/// Window and host reference live native editor storage.
-pub unsafe extern "C" fn reovim_decor_conceal_line(
-    window: *mut c_void,
-    row: i32,
-    check_cursor: bool,
-) -> bool {
-    // SAFETY: Caller passes a live window pointer.
-    let win = unsafe { LiveWindow::from_raw(window) }.expect("non-null window");
-    conceal_line(&Decorations, win, row, check_cursor)
+#[inline]
+pub fn reovim_decor_conceal_line(window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
+    conceal_line(&Decorations, window, row, check_cursor)
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2857,24 +2858,37 @@ pub fn buf_signcols_count_range(
     buffer.write(BUF_SIGN_COUNT, histogram);
     buffer.write(BUF_SIGN_MAX, maximum);
 }
-/// # Safety
-/// Window, line vector and host reference live native decoration and fold storage.
-pub unsafe extern "C" fn reovim_decor_virt_lines(
-    window: *mut c_void,
+/// How many virtual lines `win` shows at the rows `start..end`. `below` grows by those under their
+/// row, and `lines` takes the lines themselves.
+#[inline]
+pub fn decor_virt_lines(
+    win: LiveWindow<'_>,
     start: i32,
     end: i32,
-    below: *mut i32,
-    lines: *mut NativeVec<VirtLine>,
+    below: Option<&mut i32>,
+    lines: Option<&mut NativeVec<VirtLine>>,
+    apply_folds: bool,
+) -> i32 {
+    let buffer = win.buffer().expect("non-null window buffer");
+    // Asked for every line of a window: a buffer without virtual lines does not enter the walk.
+    if buffer.read(BUF_MARKTREE_META)[1] == 0 {
+        return 0;
+    }
+    virt_lines_of_marks(win, buffer, start, end, below, lines, apply_folds)
+}
+#[inline(never)]
+fn virt_lines_of_marks(
+    win: LiveWindow<'_>,
+    buffer: LiveBuffer<'_>,
+    start: i32,
+    end: i32,
+    mut below: Option<&mut i32>,
+    mut lines: Option<&mut NativeVec<VirtLine>>,
     apply_folds: bool,
 ) -> i32 {
     let h = &Decorations;
-    // SAFETY: Caller passes a live `win_T` and optional writable `below`/`lines` pointers.
+    // SAFETY: The marks belong to the live buffer of `win`, and nothing changes them meanwhile.
     unsafe {
-        let win = LiveWindow::from_raw(window).expect("non-null window");
-        let buffer = win.buffer().expect("non-null window buffer");
-        if buffer.read(BUF_MARKTREE_META)[1] == 0 {
-            return 0;
-        }
         let marks = tree(h, buffer);
         let mut iterator = empty_mark_iter();
         if !crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
@@ -2907,10 +2921,10 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
                                 || conceal_line(h, win, row, false)))
                     {
                         count += vt.data.lines.size as i32;
-                        if !lines.is_null() {
-                            crate::decoration_retired::splice_lines(&mut *lines, vt.data.lines);
+                        if let Some(lines) = lines.as_deref_mut() {
+                            crate::decoration_retired::splice_lines(lines, vt.data.lines);
                         }
-                        if !below.is_null() && !above {
+                        if !above && let Some(below) = below.as_deref_mut() {
                             *below += vt.data.lines.size as i32;
                         }
                     }

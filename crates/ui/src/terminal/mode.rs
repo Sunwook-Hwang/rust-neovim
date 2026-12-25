@@ -81,15 +81,16 @@ pub(super) struct Layout {
 
 fn redraw_options(s: &Mode, win: LiveWindow<'_>) {
     let h = retired::mode_host();
-    let win = win.as_ptr();
+    let window = win;
+    let win = window.as_ptr();
     // SAFETY: `win` is a live `win_T` handle on the main thread and `h.onebuf`/`h.cul`/`h.cuc`/`h.win_flags` are valid offsets.
     unsafe {
         let opts = win.byte_add(h.onebuf);
         let cur_cul = read::<i32>(opts, h.cul) != 0;
         if s.cuc != read::<i32>(opts, h.cuc) {
-            redraw_later(win, h.some_valid)
+            redraw_later(window, h.some_valid)
         } else if s.cul != cur_cul || cur_cul && s.flags != read::<u8>(win, h.win_flags) {
-            redraw_later(win, h.valid)
+            redraw_later(window, h.valid)
         }
     }
 }

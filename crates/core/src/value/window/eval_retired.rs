@@ -25,8 +25,7 @@ use core::{
     ptr,
 };
 use reovim_base::typed_refs::{
-    LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid, win,
-    wininfo,
+    LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, buf, fmark, screen_grid, win, wininfo,
 };
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
@@ -158,9 +157,9 @@ pub extern "C" fn reovim_window_block(block: bool) {
 pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
     // SAFETY: `p` is NULL (redraw all) or a live `win_T*`.
     unsafe {
-        match WindowRef::from_raw(p) {
+        match LiveWindow::from_raw(p) {
             None => redraw_all_later(level),
-            Some(win_ref) => redraw_later(win_ref.as_ptr(), level),
+            Some(win) => redraw_later(win, level),
         }
     }
 }

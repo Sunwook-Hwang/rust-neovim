@@ -466,13 +466,10 @@ fn id(i: usize) -> i32 {
 pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
     let win_ref = curwin_live();
     let show_number = number || win_ref.read(win::NUMBER) != 0;
-    let win_ptr = win_ref.as_ptr();
     let mut text = [0u8; 30];
     if show_number {
-        // SAFETY: `win_ptr` is the live current window.
-        let width = unsafe {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(win_ptr).max(0) as usize
-        };
+        let width =
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(win_ref).max(0) as usize;
         format_line_number(&mut text, line, width);
         crate::message::msg_puts_hl_bytes(
             core::ffi::CStr::from_bytes_until_nul(&text)

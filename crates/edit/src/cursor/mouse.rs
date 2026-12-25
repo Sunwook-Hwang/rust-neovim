@@ -3,13 +3,13 @@ pub mod click;
 pub mod control;
 pub mod jump;
 pub mod retired;
-use super::viewport::{buffer, col_off, col_off2, position};
+use super::viewport::{col_off, col_off2};
 use super::{field, load, plines};
 pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::arena::WindowId;
-use reovim_state::typed_refs::LiveWindow;
+use reovim_state::typed_refs::{LiveWindow, win};
 
 /// Pure Safe Rust decision for the click/drag/release gate in `reovim_do_mouse`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +101,7 @@ use super::plines::next;
 pub(crate) fn vcol2col(win: LiveWindow<'_>, n: i32, target: i32, add: Option<&mut i32>) -> i32 {
     // SAFETY: `win` is a live window; `ci` stays in its NUL-terminated line `n`.
     unsafe {
-        let line = crate::storage::memline::reovim_ml_get_buf(buffer(win), n);
+        let line = crate::storage::memline::reovim_ml_get_buf(win.read(win::BUFFER).cast(), n);
         let mut scratch = crate::input::empty_character_size_context();
         let context = &mut scratch;
         let typ = plines::init(context, win, n, line);
@@ -196,10 +196,7 @@ pub fn reovim_mouse_comp_pos(
 }
 /// Whether decorations hide line `n`.
 fn line_concealed(win: LiveWindow<'_>, n: i32) -> bool {
-    // SAFETY: `win` is a live window.
-    unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(win.as_ptr(), n - 1, false)
-    }
+    reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false)
 }
 fn line_len(n: i32) -> i32 {
     // SAFETY: Single-threaded editor runtime; `curwin` and line `n` are valid.

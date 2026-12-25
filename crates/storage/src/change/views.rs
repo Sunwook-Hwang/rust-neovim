@@ -131,11 +131,11 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 fn diff_redraw(line: i32, end: i32) {
     // SAFETY: Main-thread window chain is live across diff redraw notifications.
     unsafe {
-        for win in WindowIter::from_raw(reovim_base::live_state::first_window_ptr()) {
+        for win in reovim_base::live_state::windows() {
             if win.read(win::DIFF) != 0
                 && win.as_ptr() != reovim_base::live_state::current_window_ptr()
             {
-                retired::redraw_later(win.as_ptr(), UPD_VALID);
+                retired::redraw_later(win, UPD_VALID);
                 let translated = retired::diff_lnum_win(line, win.as_ptr());
                 if translated > 0 {
                     reovim_change_redraw_range(

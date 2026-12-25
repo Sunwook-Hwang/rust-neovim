@@ -818,10 +818,8 @@ pub(in crate::value::normal_mode) fn open(dir: i32) -> bool {
     unsafe { open_line(dir, flags, 0, ptr::null_mut()) }
 }
 pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
-    let standout = crate::value::window::host::curwin_live().is_some_and(|win| {
-        // SAFETY: Single-threaded editor runtime; `win` is a live window reference.
-        unsafe { win_cursorline_standout(win.as_ptr()) }
-    });
+    let standout =
+        crate::value::window::host::curwin_live().is_some_and(|win| win_cursorline_standout(win));
     if standout {
         // force redraw of cursorline
         with_curwin_mut(|w| {

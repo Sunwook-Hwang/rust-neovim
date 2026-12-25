@@ -855,12 +855,12 @@ pub(super) fn reovim_winline_highlights(
         let n = line.line;
         let plan = crate::screen::RenderPlan::of(w);
         if plan.virt_lines {
-            line.virtual_line_count = crate::decoration::reovim_decor_virt_lines(
-                w,
+            line.virtual_line_count = crate::decoration::decor_virt_lines(
+                live_win,
                 n - 1,
                 n,
-                &mut line.virtual_below,
-                virtual_lines,
+                Some(&mut line.virtual_below),
+                Some(virtual_lines),
                 true,
             );
         }
@@ -1646,7 +1646,7 @@ pub(super) fn kernel_conceal(
             && level > 0
             && (w != *crate::value::window::host::current_win()
                 || line.line != live_win.read(win_fields::CURSOR).line
-                || crate::screen::reovim_conceal_cursor_line(win))
+                || crate::screen::conceal_cursor_line(live_win))
             && !(in_visual_area
                 && !live_win
                     .read_cstr_bytes(win_fields::CONCEALCURSOR)

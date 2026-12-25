@@ -476,54 +476,50 @@ pub(crate) fn reovim_ex_wincmd(e: &mut ExCommand<'_>) {
 /// Scrollbind iteration follows live Native window lists and refreshes current-window options across callbacks.
 pub extern "C" fn reovim_ex_syncbind() {
     let old_line = current_cursor_line();
-    // SAFETY: Main-thread `curwin` and `firstwin` lists are initialized.
-    unsafe {
-        crate::command::ex_docmd_retired::setpcmark();
-        let mut top = 1;
-        if let Some(cw) = crate::value::window::host::curwin_live()
-            && cw.read(win::SCROLLBIND) != 0
-        {
-            top = super::ex_docmd_retired::get_vtopline(cw);
-            for w in crate::value::window::host::windows_live_iter() {
-                if w.read(win::SCROLLBIND) != 0
-                    && let Some(b) = w.buffer()
-                {
-                    let y = super::ex_docmd_retired::plines_m_win_fill(w, 1, b.line_count())
-                        - super::ex_docmd_retired::get_scrolloff_value(cw.as_ptr()) as i32;
-                    top = top.min(y);
-                }
+    crate::command::ex_docmd_retired::setpcmark();
+    let mut top = 1;
+    if let Some(cw) = crate::value::window::host::curwin_live()
+        && cw.read(win::SCROLLBIND) != 0
+    {
+        top = super::ex_docmd_retired::get_vtopline(cw);
+        for w in crate::value::window::host::windows_live_iter() {
+            if w.read(win::SCROLLBIND) != 0
+                && let Some(b) = w.buffer()
+            {
+                let y = super::ex_docmd_retired::plines_m_win_fill(w, 1, b.line_count())
+                    - cw.scrolloff() as i32;
+                top = top.min(y);
             }
-            top = top.max(1);
         }
-        let mut next_win = crate::value::window::host::firstwin_live_mut();
-        while let Some(mut w) = next_win {
-            if w.read(win::SCROLLBIND) != 0 {
-                let wp = w.as_ptr();
-                let y = top - super::ex_docmd_retired::get_vtopline(w.as_ref());
-                if y > 0 {
-                    super::ex_docmd_retired::scrollup(w.as_ref(), y, true);
-                } else {
-                    super::ex_docmd_retired::scrolldown(w.as_ref(), -y, true);
-                }
-                w.write(win::SCROLLBIND_POS, top);
-                redraw_later(wp, id(8));
-                super::ex_docmd_retired::cursor_correct(w.as_ref());
-                w.set_redr_status(true);
+        top = top.max(1);
+    }
+    let mut next_win = crate::value::window::host::firstwin_live_mut();
+    while let Some(mut w) = next_win {
+        if w.read(win::SCROLLBIND) != 0 {
+            let y = top - super::ex_docmd_retired::get_vtopline(w.as_ref());
+            if y > 0 {
+                super::ex_docmd_retired::scrollup(w.as_ref(), y, true);
+            } else {
+                super::ex_docmd_retired::scrolldown(w.as_ref(), -y, true);
             }
-            next_win = w.into_next();
+            w.write(win::SCROLLBIND_POS, top);
+            redraw_later(w.as_ref(), id(8));
+            super::ex_docmd_retired::cursor_correct(w.as_ref());
+            w.set_redr_status(true);
         }
-        if crate::value::window::host::curwin_live().is_some_and(|w| w.read(win::SCROLLBIND) != 0) {
-            reovim_base::editor_globals::set_did_syncbind(true);
-            super::ex_docmd_retired::checkpcmark();
-            if old_line != current_cursor_line() {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(
-                    b"\x0f",
-                    id(6),
-                    0,
-                    true,
-                    false,
-                );
-            }
+        next_win = w.into_next();
+    }
+    if crate::value::window::host::curwin_live().is_some_and(|w| w.read(win::SCROLLBIND) != 0) {
+        reovim_base::editor_globals::set_did_syncbind(true);
+        super::ex_docmd_retired::checkpcmark();
+        if old_line != current_cursor_line() {
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(
+                b"\x0f",
+                id(6),
+                0,
+                true,
+                false,
+            );
         }
     }
 }

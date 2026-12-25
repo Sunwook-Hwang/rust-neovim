@@ -208,8 +208,7 @@ fn vertical(start_column: bool, up: bool) {
         advance(column);
     }
     if top != window_top() {
-        // SAFETY: the current window is live.
-        unsafe { redraw(window_cursor::current().as_ptr(), REDRAW_VALID) };
+        redraw(window_cursor::current(), REDRAW_VALID);
     }
     arrow::start_arrow(InsertEnd::At(saved));
     super::with_edit_state(|s| s.can_cindent = true);

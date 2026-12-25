@@ -275,26 +275,20 @@ pub(super) fn prepare_path_window(action: PathPrepareAction) {
         }
         return;
     }
-    // SAFETY: Dispatches main-thread tag-preview / cursor validation upcalls on live `curwin`.
-    unsafe {
-        match action {
-            PathPrepareAction::TagPreview => {
-                let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
+    match action {
+        PathPrepareAction::TagPreview => {
+            let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
+        }
+        PathPrepareAction::ClearScrollCursorBind => unreachable!(),
+        PathPrepareAction::CheckCursor => {
+            if let Some(cw) = crate::value::window::host::curwin_live() {
+                dn_check_cursor(cw);
             }
-            PathPrepareAction::ClearScrollCursorBind => unreachable!(),
-            PathPrepareAction::CheckCursor => {
-                if let Some(cw) = crate::value::window::host::curwin_live() {
-                    dn_check_cursor(cw);
-                }
-            }
-            PathPrepareAction::ValidateAndRedraw => {
-                if let Some(cw) = crate::value::window::host::curwin_live() {
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw);
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                        cw.as_ptr(),
-                        UPD_VALID,
-                    );
-                }
+        }
+        PathPrepareAction::ValidateAndRedraw => {
+            if let Some(cw) = crate::value::window::host::curwin_live() {
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw);
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cw, UPD_VALID);
             }
         }
     }

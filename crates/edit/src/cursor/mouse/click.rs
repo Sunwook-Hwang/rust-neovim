@@ -69,7 +69,7 @@ pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                 if area != 1 {
                     flags = 0x10;
                 } else {
-                    let current = *position(crate::cursor::curwin());
+                    let current = reovim_base::window_cursor::cursor();
                     let mut visual = reovim_base::editor_globals::VISUAL.get();
                     let mode = reovim_base::editor_globals::visual_mode();
                     if mode == i32::from(b'V') {
@@ -386,7 +386,7 @@ pub unsafe fn reovim_do_mouse(
                 }
             } else if button == 2 && mouse_visual {
                 if is_click && reovim_base::editor_globals::visual_active() {
-                    let p = *position(crate::cursor::curwin());
+                    let p = reovim_base::window_cursor::cursor();
                     if less(p, reovim_base::editor_globals::VISUAL.get()) {
                         start = p;
                         end = reovim_base::editor_globals::VISUAL.get();
@@ -411,7 +411,7 @@ pub unsafe fn reovim_do_mouse(
             flags |= 0x20;
         }
         let old_active = reovim_base::editor_globals::visual_active();
-        let saved = *position(crate::cursor::curwin());
+        let saved = reovim_base::window_cursor::cursor();
         if !reovim_base::editor_globals::visual_active() || mouse_visual {
             flags = jump::reovim_jump_to_mouse(
                 flags,
@@ -486,17 +486,16 @@ pub unsafe fn reovim_do_mouse(
             && button == 0
         {
             super::retired::reovim_mouse_fold(
-                *position(crate::cursor::curwin()),
+                reovim_base::window_cursor::cursor(),
                 flags & 0x400 != 0,
             );
             if *crate::value::window::host::current_win() == old {
-                *position(crate::cursor::curwin()) = saved;
+                reovim_base::window_cursor::set_cursor(saved);
             }
         }
         if reovim_base::editor_globals::visual_active()
             && is_drag
-            && crate::options::reovim_get_scrolloff_value(*crate::value::window::host::current_win())
-                != 0
+            && crate::cursor::curwin().scrolloff() != 0
         {
             reovim_base::editor_globals::set_mouse_dragging(
                 if reovim_base::editor_globals::mouse_row() == 0 {
@@ -524,16 +523,16 @@ pub unsafe fn reovim_do_mouse(
                 } else {
                     right
                 };
-                if (*position(crate::cursor::curwin())).line >= (start.line + end.line) / 2 {
+                if reovim_base::window_cursor::cursor().line >= (start.line + end.line) / 2 {
                     end.line = start.line;
                 }
-                start = *position(crate::cursor::curwin());
-                *position(crate::cursor::curwin()) = end;
+                start = reovim_base::window_cursor::cursor();
+                reovim_base::window_cursor::set_cursor(end);
                 jump::advance(crate::cursor::curwin(), end.col);
-                reovim_base::editor_globals::VISUAL.set(*position(crate::cursor::curwin()));
-                *position(crate::cursor::curwin()) = start;
+                reovim_base::editor_globals::VISUAL.set(reovim_base::window_cursor::cursor());
+                reovim_base::window_cursor::set_cursor(start);
             } else {
-                let p = *position(crate::cursor::curwin());
+                let p = reovim_base::window_cursor::cursor();
                 reovim_base::editor_globals::VISUAL.set(if less(p, start) {
                     end
                 } else if less(end, p) {
@@ -584,7 +583,7 @@ pub unsafe fn reovim_do_mouse(
             super::retired::prep_redo(regname, count, 0, c1, 0, c2, 0);
             if reovim_base::editor_globals::restart_edit() != 0 {
                 reovim_base::editor_globals::WHERE_PASTE_STARTED
-                    .set(*position(crate::cursor::curwin()));
+                    .set(reovim_base::window_cursor::cursor());
             }
             let reg = source.as_ref().map(|(reg, _)| &**reg);
             register::put::do_put(regname, reg, dir, count, i32::from(fixindent) | 2);
@@ -633,7 +632,7 @@ pub unsafe fn reovim_do_mouse(
                     let vis = reovim_base::editor_globals::VISUAL.get();
                     with_mouse_state(|s| s.original_cursor = vis);
                 } else {
-                    let vis = *position(crate::cursor::curwin());
+                    let vis = reovim_base::window_cursor::cursor();
                     reovim_base::editor_globals::VISUAL.set(vis);
                     with_mouse_state(|s| s.original_cursor = vis);
                     reovim_base::editor_globals::set_visual_active(true);
@@ -657,7 +656,7 @@ pub unsafe fn reovim_do_mouse(
             if reovim_base::editor_globals::mod_mask() & 0x60 == 0x20 {
                 let mut matched = None;
                 if is_click {
-                    end = *position(crate::cursor::curwin());
+                    end = reovim_base::window_cursor::cursor();
                     while matches!(character(&end), 9 | 32) {
                         crate::storage::memline::reovim_ml_increment(&mut end);
                     }
@@ -668,7 +667,7 @@ pub unsafe fn reovim_do_mouse(
                         && reovim_base::editor_globals::visual_mode() == 118
                         && !word_character(character(&end))
                         && equal(
-                            *position(crate::cursor::curwin()),
+                            reovim_base::window_cursor::cursor(),
                             reovim_base::editor_globals::VISUAL.get(),
                         )
                     {
@@ -676,27 +675,27 @@ pub unsafe fn reovim_do_mouse(
                             crate::search::patterns::find_match_limit(oap.as_deref_mut(), 0, 0, 0);
                     }
                     if let Some(found) = matched {
-                        *position(crate::cursor::curwin()) = found;
+                        reovim_base::window_cursor::set_cursor(found);
                         if oap.as_ref().is_some_and(|oap| oap.motion == 1) {
                             reovim_base::editor_globals::set_visual_mode(86);
                         } else if reovim_base::option_values::SELECTION.first_byte() == b'e' {
                             if less(
-                                *position(crate::cursor::curwin()),
+                                reovim_base::window_cursor::cursor(),
                                 reovim_base::editor_globals::VISUAL.get(),
                             ) {
                                 reovim_base::editor_globals::VISUAL.update(|v| v.col += 1);
                             } else {
-                                (*position(crate::cursor::curwin())).col += 1;
+                                reovim_base::window_cursor::update_cursor(|pos| pos.col += 1);
                             }
                         }
                     }
                 }
                 if matched.is_none() && (is_click || is_drag) {
                     if less(
-                        *position(crate::cursor::curwin()),
+                        reovim_base::window_cursor::cursor(),
                         with_mouse_state(|s| s.original_cursor),
                     ) {
-                        super::word_start(&mut *position(crate::cursor::curwin()));
+                        reovim_base::window_cursor::update_cursor(super::word_start);
                         reovim_base::editor_globals::VISUAL.update(super::word_end);
                     } else {
                         reovim_base::editor_globals::VISUAL.update(super::word_start);
@@ -704,13 +703,13 @@ pub unsafe fn reovim_do_mouse(
                             &reovim_base::window_cursor::cursor(),
                         );
                         if reovim_base::option_values::SELECTION.first_byte() == b'e' && *p != 0 {
-                            (*position(crate::cursor::curwin())).col +=
+                            (reovim_base::window_cursor::cursor()).col +=
                                 crate::grapheme::reovim_utfc_ptr2len(
                                     p,
                                     crate::value::mbyte::retired::utf_composinglike,
                                 );
                         }
-                        super::word_end(&mut *position(crate::cursor::curwin()));
+                        reovim_base::window_cursor::update_cursor(super::word_end);
                     }
                 }
                 *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
@@ -764,7 +763,7 @@ pub fn reovim_ins_mouse(c: i32) {
     unsafe {
         let old = *crate::value::window::host::current_win();
         crate::input::edit::ui::reovim_undisplay_dollar();
-        let pos = *position(crate::cursor::curwin());
+        let pos = reovim_base::window_cursor::cursor();
         if reovim_do_mouse(None, c, -1, 1, false) {
             let new = *crate::value::window::host::current_win();
             if *crate::value::window::host::current_win() != old
@@ -772,7 +771,10 @@ pub fn reovim_ins_mouse(c: i32) {
             {
                 *crate::value::window::host::current_win() = old;
                 *crate::value::window::host::current_buf() =
-                    buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(old).as_live());
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(old)
+                        .as_live()
+                        .read(reovim_state::typed_refs::win::BUFFER)
+                        .cast();
                 if crate::storage::buffer::reovim_buffer_type(
                     *crate::value::window::host::current_buf(),
                     4,
@@ -793,7 +795,10 @@ pub fn reovim_ins_mouse(c: i32) {
             {
                 *crate::value::window::host::current_win() = new;
                 *crate::value::window::host::current_buf() =
-                    buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(new).as_live());
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(new)
+                        .as_live()
+                        .read(reovim_state::typed_refs::win::BUFFER)
+                        .cast();
             }
             crate::input::edit::reovim_set_can_cindent(true);
         }

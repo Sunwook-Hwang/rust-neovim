@@ -173,7 +173,6 @@ pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileform
 pub use up::reovim_upcall_opt_reovim_get_option_default as reovim_get_option_default;
 pub use up::reovim_upcall_opt_reovim_get_option_value as reovim_get_option_value;
 pub use up::reovim_upcall_opt_reovim_get_option_value_for as reovim_get_option_value_for;
-pub use up::reovim_upcall_opt_reovim_get_scrolloff_value as reovim_get_scrolloff_value;
 
 pub use up::reovim_upcall_opt_reovim_get_tty_option as reovim_get_tty_option;
 pub use up::reovim_upcall_opt_reovim_magic_isset as magic_isset;
@@ -221,7 +220,6 @@ pub mod lifecycle {
     pub const COMMAND_HEIGHT_INDEX: i32 = ids::K_OPT_CMDHEIGHT;
     pub use up::reovim_upcall_opt_lc_reovim_check_blending as reovim_check_blending;
     pub use up::reovim_upcall_opt_lc_reovim_get_bkc_flags as reovim_get_bkc_flags;
-    pub use up::reovim_upcall_opt_lc_reovim_get_sidescrolloff_value as reovim_get_sidescrolloff_value;
     pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as reovim_get_ve_flags;
     pub use up::reovim_upcall_opt_lc_reovim_option_was_set as reovim_option_was_set;
     pub use up::reovim_upcall_opt_lc_reovim_reset_option_was_set as reovim_reset_option_was_set;
@@ -241,7 +239,6 @@ pub mod strings {
 pub mod option_retired {
     use super::*;
     pub use reovim_base::text::skip_to_option_part_cstr as c_skip_to_option_part;
-    pub use up::reovim_upcall_opt_lc_reovim_get_sidescrolloff_value as c_get_sidescrolloff_value;
     pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as c_get_ve_flags;
     pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
@@ -263,7 +260,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
     pub use up::reovim_upcall_opt_reovim_get_fileformat as c_get_fileformat;
     pub use up::reovim_upcall_opt_reovim_get_option_value as c_get_option_value;
-    pub use up::reovim_upcall_opt_reovim_get_scrolloff_value as c_get_scrolloff_value;
 
     pub use up::reovim_upcall_opt_reovim_optval_free as c_optval_free;
     pub use up::reovim_upcall_opt_reovim_set_fileformat as c_set_fileformat;

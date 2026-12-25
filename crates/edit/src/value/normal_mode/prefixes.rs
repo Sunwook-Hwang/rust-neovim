@@ -239,9 +239,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             *crate::value::normal_mode::host::current_win(),
             crate::fold::host::foldlevel(),
         ) as i32);
-        let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(
-            *crate::value::normal_mode::host::current_win(),
-        );
+        let siso = curwin().side_scrolloff();
         let mut code = cap.next;
         if (48..=57).contains(&code) && !ex_commands::nv_z_get_count(cap, &mut code) {
             return;
@@ -312,7 +310,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     }
                     _ => viewport::scroll::scroll_cursor_top(curwin(), 0, true),
                 }
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win(), 10);
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin(), 10);
                 crate::value::window::reovim_set_fraction(win());
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
@@ -375,7 +373,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     {
                         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                             .field(reovim_state::typed_refs::win::LEFTCOL) = col;
-                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win(), 40);
+                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin(), 40);
                     }
                 }
             }

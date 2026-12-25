@@ -22,7 +22,6 @@ check_upcall_opt!(
     (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
 );
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_bkc_flags, (*mut c_void) -> u32);
-check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_sidescrolloff_value, (*mut c_void) -> i64);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_get_ve_flags, (*mut c_void) -> u32);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_option_was_set, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_reset_option_was_set, (i32));
@@ -89,7 +88,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat_force, (*const c_void,
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_default, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value_for, (i32, i32, i32, *mut c_void, *mut crate::script::api_object::ApiError) -> OptionValue);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_scrolloff_value, (*mut c_void) -> i64);
 
 check_upcall_opt!(reovim_upcall_opt_reovim_get_tty_option, (*const u8) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_vimoption, (OptionString, i32, *mut c_void, *mut c_void, *mut c_void, *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict);

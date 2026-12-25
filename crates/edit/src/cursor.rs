@@ -701,12 +701,6 @@ fn set_valid_virtcol(w: LiveWindow<'_>, wcol: i32) {
 }
 
 #[inline]
-fn win_sidescrolloff_value(w: LiveWindow<'_>) -> i64 {
-    // SAFETY: `w` is a live window.
-    unsafe { self::retired::get_sidescrolloff_value(w.as_ptr()) }
-}
-
-#[inline]
 fn editor_state() -> i32 {
     crate::input::state::reovim_get_real_state()
 }
@@ -748,10 +742,7 @@ pub(crate) fn win_flags_and_not(w: LiveWindow<'_>, mask: i32) {
 }
 #[inline]
 pub(crate) fn win_redraw(w: LiveWindow<'_>, level: i32) {
-    // SAFETY: `w` is a live window; redraw upcall is live on editor thread.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w.as_ptr(), level);
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, level);
 }
 #[inline]
 pub fn cursor_pos(w: LiveWindow<'_>) -> Position {
@@ -963,7 +954,7 @@ pub fn reovim_set_leftcol(left: i32) -> bool {
     let last = i64::from(left + live.view_width() - viewport::col_off(w) - 1);
     viewport::validate_vcol(w);
     let mut moved = false;
-    let siso = win_sidescrolloff_value(w);
+    let siso = w.side_scrolloff();
     let virtcol = win_read(w, win::VIRTUAL_COLUMN);
     let leftcol = w.leftcol();
     if let Some(target) = compute_leftcol_sidescroll_target(virtcol, leftcol, last, siso) {
@@ -993,7 +984,7 @@ pub fn reovim_set_leftcol(left: i32) -> bool {
     if moved {
         win_write(w, win::SET_CURSWANT, 1);
     }
-    crate::cursor::retired::redraw(w);
+    win_redraw(w, 40);
     moved
 }
 pub fn reovim_char_before_cursor() -> i32 {

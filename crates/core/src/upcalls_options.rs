@@ -15,7 +15,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_free_option(value: *mut u8);
     pub safe fn reovim_upcall_opt_lc_reovim_check_blending(window: &mut LiveWindowMut<'_>);
     pub fn reovim_upcall_opt_lc_reovim_get_bkc_flags(buffer: *mut c_void) -> u32;
-    pub fn reovim_upcall_opt_lc_reovim_get_sidescrolloff_value(window: *mut c_void) -> i64;
     pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(window: *mut c_void) -> u32;
     pub safe fn reovim_upcall_opt_lc_reovim_option_was_set(index: i32) -> bool;
     pub safe fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index: i32);
@@ -111,7 +110,6 @@ unsafe extern "C-unwind" {
         from: *mut c_void,
         error: *mut crate::script::api_object::ApiError,
     ) -> OptionValue;
-    pub fn reovim_upcall_opt_reovim_get_scrolloff_value(window: *mut c_void) -> i64;
 
     pub fn reovim_upcall_opt_reovim_get_tty_option(name: *const u8) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_vimoption(
@@ -217,7 +215,6 @@ mod link_test_stubs_split {
         reovim_upcall_opt_reovim_copy_winopt(*mut c_void, *mut c_void, *const c_void);
         reovim_upcall_opt_reovim_do_set(*mut u8, i32, *const c_void) -> i32;
         reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
-        reovim_upcall_opt_reovim_get_scrolloff_value(*mut c_void, *const c_void) -> i64;
         reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
         reovim_upcall_opt_reovim_set_option_direct(i32, OptionValue, i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_option_value(i32, OptionValue, i32, *const c_void) -> *const u8;

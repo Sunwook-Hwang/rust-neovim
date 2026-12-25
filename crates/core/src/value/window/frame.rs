@@ -1963,7 +1963,7 @@ fn win_fix_cursor(normal: bool) {
         return;
     }
     w.write(win::FIX_CURSOR_PENDING, false);
-    let scrolloff = i64::from(height / 2).min(super::host::scrolloff_live(w.as_ref())) as i32;
+    let scrolloff = i64::from(height / 2).min(w.as_ref().scrolloff()) as i32;
     let saved_cursor = w.read(win::CURSOR);
     let line = saved_cursor.line;
     let mut probe = saved_cursor;

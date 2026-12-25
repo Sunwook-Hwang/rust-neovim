@@ -254,7 +254,7 @@ entry!("decor_range_add_sh",decor_range_add_sh,(state:*mut DecorState,start_row:
 entry!("decor_init_draw_col",decor_init_draw_col,(win_col:i32,hidden:bool,item:*mut DecorRange),decoration::init_range_draw_col(win_col,hidden,&mut *item));
 entry!("decor_recheck_draw_col",decor_recheck_draw_col,(win_col:i32,hidden:bool,state:*mut DecorState),decoration::recheck_draw_col_in(&mut *state,win_col,hidden));
 entry!("decor_redraw_col_impl",decor_redraw_col_impl,(wp:*mut c_void,col:i32,win_col:i32,hidden:bool,state:*mut DecorState,max_col_last:i32)->i32,decoration::redraw_col(&decoration::Decorations,LiveWindow::from_raw(wp).expect("non-null window"),col,win_col,hidden,&mut *state,max_col_last));
-entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(wp,row,check_cursor));
+entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(LiveWindow::from_raw(wp).expect("live window"),row,check_cursor));
 entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::lines_concealed(LiveWindow::from_raw(wp).expect("live window")));
 entry!("sign_item_cmp",sign_item_cmp,(p1:*const c_void,p2:*const c_void)->i32,{
     let a = &*p1.cast::<decoration::SignItem>();
@@ -275,7 +275,7 @@ entry!("buf_signcols_count_range",buf_signcols_count_range,(buf:*mut c_void,row1
 });
 entry!("decor_redraw_end",decor_redraw_end,(state:*mut DecorState),lifecycle::redraw_end(&mut *state));
 entry!("decor_redraw_eol",decor_redraw_eol,(wp:*mut c_void,state:*mut DecorState,eol_attr:*mut i32,eol_col:i32)->bool,decoration::redraw_eol_in(LiveWindow::from_raw(wp).expect("non-null window"),&mut *state,&mut *eol_attr,eol_col));
-entry!("decor_virt_lines",decor_virt_lines,(wp:*mut c_void,start_row:i32,end_row:i32,num_below:*mut i32,lines:*mut NativeVec<VirtLine>,apply_folds:bool)->i32,decoration::reovim_decor_virt_lines(wp,start_row,end_row,num_below,lines,apply_folds));
+entry!("decor_virt_lines",decor_virt_lines,(wp:*mut c_void,start_row:i32,end_row:i32,num_below:*mut i32,lines:*mut NativeVec<VirtLine>,apply_folds:bool)->i32,decoration::decor_virt_lines(LiveWindow::from_raw(wp).expect("live window"),start_row,end_row,num_below.as_mut(),lines.as_mut(),apply_folds));
 entry!("decor_to_dict_legacy",decor_to_dict_legacy,(dict:*mut ApiDict,decor:InlineDecoration,hl_name:bool,arena:*mut c_void),decoration::decor_to_dict_legacy(&mut *dict,decor,hl_name,arena.cast::<reovim_base::allocation::Arena>().as_mut()));
 entry!("decor_type_flags",decor_type_flags,(decor:InlineDecoration)->u16,decoration::reovim_decor_type_flags(decor));
 safe_entry!("hl_group_name",hl_group_name,(hl_id:i32,hl_name:bool)->ApiObject,lifecycle::hl_group_name(hl_id,hl_name));

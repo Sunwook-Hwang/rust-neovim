@@ -706,18 +706,15 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid as check_cursor_grid;
     #[inline]
     pub fn redraw_live(w: Option<reovim_base::typed_refs::LiveWindow<'_>>) {
-        // SAFETY: `w` is `None` (redraw all) or a live `win_T` on the editor main thread.
-        unsafe {
-            if let Some(win) = w {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                    win.as_ptr(),
-                    crate::value::window::UPDATE_INVALID,
-                );
-            } else {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
-                    crate::value::window::UPDATE_INVALID,
-                );
-            }
+        if let Some(win) = w {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                win,
+                crate::value::window::UPDATE_INVALID,
+            );
+        } else {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+                crate::value::window::UPDATE_INVALID,
+            );
         }
     }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_layers_adjust as adjust_layers;
@@ -842,7 +839,6 @@ pub mod host_fns {
     pub(crate) use crate::options::lifecycle::reovim_win_copy_options as copy_win_options;
     pub(crate) use crate::options::reovim_clear_winopt as clear_options;
     pub(crate) use crate::options::reovim_copy_winopt as copy_options_raw;
-    pub(crate) use crate::options::reovim_get_scrolloff_value as scrolloff;
     #[inline]
     pub(crate) fn window_was_set() -> bool {
         crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW)
@@ -1029,11 +1025,6 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn invalidate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(win);
-    }
-    #[inline]
-    pub(crate) fn scrolloff_live(win: reovim_base::typed_refs::LiveWindow<'_>) -> i64 {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe { scrolloff(win.as_ptr()) }
     }
     #[inline]
     pub(crate) fn locked() -> bool {
@@ -1321,10 +1312,7 @@ pub mod host_fns {
     // --- Pass-2 collapsed callbacks ---
     #[inline]
     pub(crate) fn conceal_line(w: reovim_base::typed_refs::LiveWindow<'_>, line: i32) -> bool {
-        // SAFETY: `w` is a live `win_T` on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w.as_ptr(), line, false)
-        }
+        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, line, false)
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
     #[inline]

@@ -111,9 +111,9 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         if !header.is_null() {
             format_time_slice(&mut text, (*header).time);
         }
-        for win in WindowIter::from_raw(reovim_base::live_state::first_window_ptr()) {
+        for win in reovim_base::live_state::windows() {
             if win.read(win::BUFFER) == current() && win.read(win::CONCEAL) > 0 {
-                crate::upcalls::reovim_upcall_l6s_redraw_later(win.as_ptr(), UPDATE_INVALID);
+                crate::upcalls::reovim_upcall_l6s_redraw_later(win, UPDATE_INVALID);
             }
         }
         if reovim_base::editor_globals::visual_active() {

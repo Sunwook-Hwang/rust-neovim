@@ -7,17 +7,17 @@
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
     FoldInfo, Screen, SharedByLines, reovim_comp_col, reovim_compute_foldcolumn,
-    reovim_conceal_check_cursor_line, reovim_conceal_cursor_line, reovim_number_width,
-    reovim_redraw_all_later, reovim_redraw_buf_later, reovim_redraw_buf_line_later,
-    reovim_redraw_buf_range_later, reovim_redraw_buf_status_later, reovim_redraw_curbuf_later,
-    reovim_redraw_custom_title_later, reovim_redraw_later, reovim_redraw_statuslines,
-    reovim_redraw_win_range_later, reovim_redraw_winline, reovim_set_must_redraw,
-    reovim_status_redraw_all, reovim_status_redraw_buf, reovim_win_cursorline_standout,
+    reovim_conceal_check_cursor_line, reovim_redraw_all_later, reovim_redraw_buf_later,
+    reovim_redraw_buf_line_later, reovim_redraw_buf_range_later, reovim_redraw_buf_status_later,
+    reovim_redraw_curbuf_later, reovim_redraw_custom_title_later, reovim_redraw_later,
+    reovim_redraw_statuslines, reovim_redraw_win_range_later, reovim_redraw_winline,
+    reovim_set_must_redraw, reovim_status_redraw_all, reovim_status_redraw_buf,
     reovim_win_redraw_last_status, reovim_win_update_cursorline,
 };
 use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::LiveWindow;
 
 pub(super) use crate::terminal::retired::c_terminal_suspended as terminal_suspended;
 use crate::ui::retired::ui_call_win_extmark;
@@ -181,15 +181,18 @@ entry!(safe showmode => super::reovim_showmode, () -> i32);
 entry!(safe unshowmode => super::reovim_unshowmode, (force: bool));
 entry!(safe clearmode => super::reovim_clearmode, ());
 entry!(safe comp_col => reovim_comp_col, ());
-entry!(win_scroll_lines => super::reovim_win_scroll_lines,
-    (wp: *mut c_void, row: i32, line_count: i32));
+entry!(@emit win_scroll_lines, (wp: Option<LiveWindow<'_>>, row: i32, line_count: i32), {
+    if let Some(win) = wp {
+        super::win_scroll_lines(win, row, line_count);
+    }
+});
 entry!(win_draw_end => super::reovim_win_draw_end,
     (wp: *mut c_void, c1: u32, draw_margin: bool, startrow: i32, endrow: i32, hl: i32));
 entry!(@emit compute_foldcolumn, (wp: *mut c_void, col: i32) -> i32,
     reovim_state::typed_refs::WindowRef::from_raw(wp)
         .map_or(0, |win| reovim_compute_foldcolumn(win, col)));
-entry!(@emit number_width, (wp: *mut c_void) -> i32,
-    reovim_state::typed_refs::WindowRef::from_raw(wp).map_or(0, reovim_number_width));
+entry!(@emit number_width, (wp: Option<LiveWindow<'_>>) -> i32,
+    wp.map_or(0, super::number_width));
 entry!(redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
 entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
 entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
@@ -231,12 +234,10 @@ entry!(@emit status_redraw_buf, (buf: *mut c_void), {
 });
 entry!(safe redraw_statuslines => reovim_redraw_statuslines, ());
 entry!(safe win_redraw_last_status => reovim_win_redraw_last_status, ());
-entry!(@emit conceal_cursor_line, (wp: *const c_void) -> bool,
-    reovim_state::typed_refs::WindowRef::from_raw(wp.cast_mut())
-        .is_some_and(reovim_conceal_cursor_line));
-entry!(@emit win_cursorline_standout, (wp: *const c_void) -> bool,
-    reovim_state::typed_refs::WindowRef::from_raw(wp.cast_mut())
-        .is_some_and(reovim_win_cursorline_standout));
+entry!(@emit conceal_cursor_line, (wp: Option<LiveWindow<'_>>) -> bool,
+    wp.is_some_and(super::conceal_cursor_line));
+entry!(@emit win_cursorline_standout, (wp: Option<LiveWindow<'_>>) -> bool,
+    wp.is_some_and(super::win_cursorline_standout));
 entry!(@emit win_update_cursorline, (wp: *mut c_void, foldinfo: *mut FoldInfo), {
     if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
         // SAFETY: Caller passes a writable `FoldInfo` pointer.

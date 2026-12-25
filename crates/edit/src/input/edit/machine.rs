@@ -303,9 +303,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                         .add(HEIGHT_OFFSET)
                         .cast::<i32>()
                         - 1,
-                ) - crate::options::reovim_get_scrolloff_value(
-                    *crate::input::buffer::buffer_hf::current_window(),
-                )
+                ) - crate::cursor::curwin().scrolloff()
                 && (cursor().line
                     != *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()

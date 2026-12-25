@@ -3,6 +3,7 @@
 use crate::screen::upcall_exports as defs;
 use crate::upcalls_l6_screen as decls;
 use core::ffi::c_void;
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 macro_rules! check_upcall_l6s {
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
@@ -19,20 +20,17 @@ macro_rules! check_upcall_l6s {
     };
 }
 
-check_upcall_l6s!(reovim_upcall_l6s_redraw_later, (*mut c_void, i32));
+check_upcall_l6s!(reovim_upcall_l6s_redraw_later, (LiveWindow<'_>, i32));
 check_upcall_l6s!(reovim_upcall_l6s_set_must_redraw, (i32));
 check_upcall_l6s!(reovim_upcall_l6s_redraw_all_later, (i32));
 check_upcall_l6s!(reovim_upcall_l6s_screen_invalidate_highlights, ());
-check_upcall_l6s!(reovim_upcall_l6s_redraw_buf_later, (*mut c_void, i32));
+check_upcall_l6s!(reovim_upcall_l6s_redraw_buf_later, (LiveBuffer<'_>, i32));
 check_upcall_l6s!(reovim_upcall_l6s_redraw_curbuf_later, (i32));
 check_upcall_l6s!(
     reovim_upcall_l6s_redraw_win_range_later,
     (*mut c_void, i32, i32)
 );
-check_upcall_l6s!(
-    reovim_upcall_l6s_redraw_winline,
-    (reovim_base::typed_refs::LiveWindow<'_>, i32)
-);
+check_upcall_l6s!(reovim_upcall_l6s_redraw_winline, (LiveWindow<'_>, i32));
 check_upcall_l6s!(
     reovim_upcall_l6s_redraw_buf_line_later,
     (*mut c_void, i32, bool)
@@ -47,10 +45,10 @@ check_upcall_l6s!(reovim_upcall_l6s_status_redraw_buf, (*mut c_void));
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_curbuf, ());
 check_upcall_l6s!(reovim_upcall_l6s_redraw_statuslines, ());
 check_upcall_l6s!(reovim_upcall_l6s_win_redraw_last_status, ());
-check_upcall_l6s!(reovim_upcall_l6s_conceal_cursor_line, (*const c_void) -> bool);
-check_upcall_l6s!(reovim_upcall_l6s_win_cursorline_standout, (*const c_void) -> bool);
+check_upcall_l6s!(reovim_upcall_l6s_conceal_cursor_line, (LiveWindow<'_>) -> bool);
+check_upcall_l6s!(reovim_upcall_l6s_win_cursorline_standout, (LiveWindow<'_>) -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_conceal_check_cursor_line, ());
-check_upcall_l6s!(reovim_upcall_l6s_number_width, (*mut c_void) -> i32);
+check_upcall_l6s!(reovim_upcall_l6s_number_width, (LiveWindow<'_>) -> i32);
 check_upcall_l6s!(reovim_upcall_l6s_redraw_custom_title_later, () -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_comp_col, ());
 check_upcall_l6s!(reovim_upcall_l6s_check_screensize, ());
@@ -66,7 +64,10 @@ check_upcall_l6s!(reovim_upcall_l6s_unshowmode, (bool));
 check_upcall_l6s!(reovim_upcall_l6s_clearmode, ());
 check_upcall_l6s!(reovim_upcall_l6s_screen_window_highlight, (*mut c_void, i32) -> i32);
 check_upcall_l6s!(reovim_upcall_l6s_screen_message_highlight, () -> i32);
-check_upcall_l6s!(reovim_upcall_l6s_win_scroll_lines, (*mut c_void, i32, i32));
+check_upcall_l6s!(
+    reovim_upcall_l6s_win_scroll_lines,
+    (LiveWindow<'_>, i32, i32)
+);
 check_upcall_l6s!(reovim_upcall_l6s_default_grid_alloc, () -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_screenclear, ());
 check_upcall_l6s!(reovim_upcall_l6s_clear, ());

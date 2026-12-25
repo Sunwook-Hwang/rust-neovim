@@ -410,10 +410,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
         && cur.raw() != saved_ref
         && super::ex_docmd_retired::win_valid(saved_ref.as_ptr())
     {
-        // SAFETY: `cur` is live `curwin` and `saved_ref` passed `win_valid` on the editor main thread.
+        super::ex_docmd_retired::validate_cursor(cur);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur, id(17));
+        // SAFETY: `saved_ref` passed `win_valid` on the editor main thread.
         unsafe {
-            super::ex_docmd_retired::validate_cursor(cur);
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur.as_ptr(), id(17));
             super::ex_docmd_retired::win_enter(saved_ref.as_ptr(), true);
         }
     }

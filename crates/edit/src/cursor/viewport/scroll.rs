@@ -77,65 +77,51 @@ pub(crate) struct ScreenPos {
     pub(crate) ecol: i32,
 }
 fn backwards(win: LiveWindow<'_>, lp: &mut LineOffset, limit: bool) {
-    let w = win.as_ptr();
-    // SAFETY: `win` is a live `WindowRef`; fold/decor/plines helpers are live on the editor thread.
-    unsafe {
-        if lp.filler < plines::fill(win, lp.line) {
-            lp.filler += 1;
-            lp.height = 1;
-            return;
-        }
-        lp.line -= 1;
-        lp.filler = 0;
-        lp.height = if lp.line < 1 {
-            i32::MAX
-        } else if has_folding(win, lp.line, Some(&mut lp.line), None) {
-            i32::from(
-                !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                    w,
-                    lp.line - 1,
-                    false,
-                ),
-            )
-        } else {
-            plines::nofill(win, lp.line, limit)
-        };
+    if lp.filler < plines::fill(win, lp.line) {
+        lp.filler += 1;
+        lp.height = 1;
+        return;
     }
+    lp.line -= 1;
+    lp.filler = 0;
+    lp.height = if lp.line < 1 {
+        i32::MAX
+    } else if has_folding(win, lp.line, Some(&mut lp.line), None) {
+        i32::from(!reovim_display::decoration::reovim_decor_conceal_line(
+            win,
+            lp.line - 1,
+            false,
+        ))
+    } else {
+        plines::nofill(win, lp.line, limit)
+    };
 }
 fn forwards(win: LiveWindow<'_>, lp: &mut LineOffset) {
-    let w = win.as_ptr();
     let line_count = win_buf_lines(win);
-    // SAFETY: `win` is a live `WindowRef`; fold/decor/plines helpers are live on the editor thread.
-    unsafe {
-        if lp.filler < plines::fill(win, lp.line + 1) {
-            lp.filler += 1;
-            lp.height = 1;
-            return;
-        }
-        lp.line += 1;
-        lp.filler = 0;
-        lp.height = if lp.line > line_count {
-            i32::MAX
-        } else if has_folding(win, lp.line, None, Some(&mut lp.line)) {
-            i32::from(
-                !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                    w,
-                    lp.line - 1,
-                    false,
-                ),
-            )
-        } else {
-            plines::nofill(win, lp.line, true)
-        };
+    if lp.filler < plines::fill(win, lp.line + 1) {
+        lp.filler += 1;
+        lp.height = 1;
+        return;
     }
+    lp.line += 1;
+    lp.filler = 0;
+    lp.height = if lp.line > line_count {
+        i32::MAX
+    } else if has_folding(win, lp.line, None, Some(&mut lp.line)) {
+        i32::from(!reovim_display::decoration::reovim_decor_conceal_line(
+            win,
+            lp.line - 1,
+            false,
+        ))
+    } else {
+        plines::nofill(win, lp.line, true)
+    };
 }
 fn top_offset(win: LiveWindow<'_>) -> bool {
-    let w = win.as_ptr();
     let top = win_read(win, win::TOPLINE);
     let cur_line = cursor_pos(win).line;
-    // SAFETY: `win` is a live `WindowRef`; scrolloff and decor state are live on the editor thread.
-    let (so, needs_scan) = unsafe {
-        let so = crate::options::reovim_get_scrolloff_value(w);
+    let (so, needs_scan) = {
+        let so = win.scrolloff();
         let needs_scan = i64::from(cur_line) < i64::from(top) + so || lines_concealed(win);
         (so, needs_scan)
     };
@@ -239,8 +225,7 @@ fn correct_sms(win: LiveWindow<'_>) {
     {
         return;
     }
-    // SAFETY: `win` is a live `WindowRef`; scrolloff state is live on the editor thread.
-    let so = unsafe { crate::options::reovim_get_scrolloff_value(win.as_ptr()) };
+    let so = win.scrolloff();
     let view_width = win_read(win, win::VIEW_WIDTH);
     let view_height = win_read(win, win::VIEW_HEIGHT);
     let topline = win_read(win, win::TOPLINE);
@@ -448,15 +433,10 @@ pub(crate) fn advance(w: LiveWindow<'_>, col: i32) -> i32 {
     crate::cursor::reovim_coladvance(w, col)
 }
 pub fn cursor_correct(win: LiveWindow<'_>) {
-    let w = win.as_ptr();
     let line_count = win_buf_lines(win);
     let view_height = win_read(win, win::VIEW_HEIGHT);
-    // SAFETY: `win` is a live `WindowRef`; scrolloff, mouse, and viewport state are live.
-    let (top, bot, cln) = unsafe {
-        let (mut above_wanted, mut below_wanted) = (
-            crate::options::reovim_get_scrolloff_value(w),
-            crate::options::reovim_get_scrolloff_value(w),
-        );
+    let (top, bot, cln) = {
+        let (mut above_wanted, mut below_wanted) = (win.scrolloff(), win.scrolloff());
         if reovim_base::editor_globals::mouse_dragging() > 0 {
             above_wanted = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
             below_wanted = above_wanted;
@@ -549,147 +529,138 @@ pub fn scroll_down(win: LiveWindow<'_>, count: i32, byfold: bool) -> bool {
         width2 = width1 + col_off2(win);
     }
     let mut moved = false;
-    // SAFETY: `win` is a live `WindowRef`; buffer, fold, and decor state are live on the editor thread.
-    unsafe {
-        let mut folded_top = win_read(win, win::TOPLINE);
-        if has_folding(win, folded_top, Some(&mut folded_top), None) {
-            win_write(win, win::TOPLINE, folded_top);
+    let mut folded_top = win_read(win, win::TOPLINE);
+    if has_folding(win, folded_top, Some(&mut folded_top), None) {
+        win_write(win, win::TOPLINE, folded_top);
+    }
+    validate_cursor_win(win);
+    let mut todo = count;
+    while todo > 0 {
+        let top = win_read(win, win::TOPLINE);
+        let fill = win_read(win, win::TOPFILL);
+        let can_fill = fill < win_read(win, win::VIEW_HEIGHT) - 1 && fill < plines::fill(win, top);
+        if top == 1 && !can_fill && (!sms || win_read(win, win::SKIPCOL) < width1) {
+            break;
         }
-        validate_cursor_win(win);
-        let mut todo = count;
-        while todo > 0 {
-            let top = win_read(win, win::TOPLINE);
-            let fill = win_read(win, win::TOPFILL);
-            let can_fill =
-                fill < win_read(win, win::VIEW_HEIGHT) - 1 && fill < plines::fill(win, top);
-            if top == 1 && !can_fill && (!sms || win_read(win, win::SKIPCOL) < width1) {
-                break;
-            }
-            let skip = win_read(win, win::SKIPCOL);
-            if sms && skip >= width1 {
-                let amount = if skip >= width1 + width2 {
-                    width2
-                } else {
-                    width1
-                };
-                win_write(win, win::SKIPCOL, skip - amount);
-                win_redraw(win, 40);
-                done += 1;
-            } else if can_fill {
-                win_write(win, win::TOPFILL, fill + 1);
-                done += 1;
+        let skip = win_read(win, win::SKIPCOL);
+        if sms && skip >= width1 {
+            let amount = if skip >= width1 + width2 {
+                width2
             } else {
-                let next_top = top - 1;
-                win_write(win, win::TOPLINE, next_top);
-                win_write(win, win::SKIPCOL, 0);
-                win_write(win, win::TOPFILL, 0);
-                let mut first = 0;
-                if has_folding(win, next_top, Some(&mut first), None) {
-                    done += i32::from(
-                        !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                            w,
-                            first - 1,
-                            false,
-                        ),
-                    );
-                    if !byfold {
-                        todo -= next_top - first - 1;
-                    }
-                    win_write(
-                        win,
-                        win::BOTLINE,
-                        win_read(win, win::BOTLINE) - (next_top - first),
-                    );
-                    win_write(win, win::TOPLINE, first);
-                } else if crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                    w,
-                    next_top - 1,
-                    false,
-                ) {
-                    todo += 1;
-                } else if sms {
-                    let mut size = plines::linetabsize_eol(win, next_top);
-                    if size > width1 {
-                        win_write(win, win::SKIPCOL, width1);
-                        size = size.wrapping_sub(width1);
-                        win_redraw(win, 40);
-                    }
-                    let rows = sms_full_rows(size, width2);
-                    let skip = win_read(win, win::SKIPCOL);
-                    win_write(
-                        win,
-                        win::SKIPCOL,
-                        skip.wrapping_add(width2.wrapping_mul(rows)),
-                    );
-                    done += 1;
-                } else {
-                    done += plines::nofill(win, next_top, true);
-                }
-            }
-            win_write(win, win::BOTLINE, win_read(win, win::BOTLINE) - 1);
-            win_flags_and_not(
-                win,
-                crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
-            );
-            todo -= 1;
-        }
-        while win_read(win, win::TOPLINE) > 1
-            && crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                w,
-                win_read(win, win::TOPLINE) - 2,
-                false,
-            )
-        {
-            let mut next_top = win_read(win, win::TOPLINE) - 1;
+                width1
+            };
+            win_write(win, win::SKIPCOL, skip - amount);
+            win_redraw(win, 40);
+            done += 1;
+        } else if can_fill {
+            win_write(win, win::TOPFILL, fill + 1);
+            done += 1;
+        } else {
+            let next_top = top - 1;
             win_write(win, win::TOPLINE, next_top);
-            if has_folding(win, next_top, Some(&mut next_top), None) {
-                win_write(win, win::TOPLINE, next_top);
-            }
-        }
-        win_write(win, win::WROW, win_read(win, win::WROW) + done);
-        win_write(win, win::CLINE_ROW, win_read(win, win::CLINE_ROW) + done);
-        if cursor_pos(win).line == win_read(win, win::TOPLINE) {
-            win_write(win, win::CLINE_ROW, 0);
-        }
-        check_topfill(win, true);
-        let mut row = win_read(win, win::WROW);
-        let view_width = win_read(win, win::VIEW_WIDTH);
-        if win_read(win, win::WRAP) != 0 && view_width != 0 {
-            validate_vcol(win);
-            validate_height(win);
-            row += win_read(win, win::CLINE_HEIGHT)
-                - 1
-                - win_read(win, win::VIRTUAL_COLUMN) / view_width;
-        }
-        let view_height = win_read(win, win::VIEW_HEIGHT);
-        while row >= view_height && cursor_pos(win).line > 1 {
+            win_write(win, win::SKIPCOL, 0);
+            win_write(win, win::TOPFILL, 0);
             let mut first = 0;
-            let n = cursor_pos(win).line;
-            if has_folding(win, n, Some(&mut first), None) {
-                row -= i32::from(
-                    !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                        w,
-                        n - 1,
-                        false,
-                    ),
+            if has_folding(win, next_top, Some(&mut first), None) {
+                done += i32::from(!reovim_display::decoration::reovim_decor_conceal_line(
+                    win,
+                    first - 1,
+                    false,
+                ));
+                if !byfold {
+                    todo -= next_top - first - 1;
+                }
+                win_write(
+                    win,
+                    win::BOTLINE,
+                    win_read(win, win::BOTLINE) - (next_top - first),
                 );
-                with_cursor_mut(win, |pos| pos.line = (first - 1).max(1));
-            } else {
-                // The cursor leaves the line first: 'concealcursor' keeps its line visible, so a
-                // concealed line has no rows only once the cursor is off it.
-                with_cursor_mut(win, |pos| pos.line -= 1);
-                row -= plines::plines_win(win, n, true);
-            }
-            win_flags_and_not(
+                win_write(win, win::TOPLINE, first);
+            } else if reovim_display::decoration::reovim_decor_conceal_line(
                 win,
-                crate::cursor::VALID_WROW
-                    | crate::cursor::VALID_WCOL
-                    | crate::cursor::VALID_CHEIGHT
-                    | crate::cursor::VALID_CROW
-                    | crate::cursor::VALID_VIRTCOL,
-            );
-            moved = true;
+                next_top - 1,
+                false,
+            ) {
+                todo += 1;
+            } else if sms {
+                let mut size = plines::linetabsize_eol(win, next_top);
+                if size > width1 {
+                    win_write(win, win::SKIPCOL, width1);
+                    size = size.wrapping_sub(width1);
+                    win_redraw(win, 40);
+                }
+                let rows = sms_full_rows(size, width2);
+                let skip = win_read(win, win::SKIPCOL);
+                win_write(
+                    win,
+                    win::SKIPCOL,
+                    skip.wrapping_add(width2.wrapping_mul(rows)),
+                );
+                done += 1;
+            } else {
+                done += plines::nofill(win, next_top, true);
+            }
         }
+        win_write(win, win::BOTLINE, win_read(win, win::BOTLINE) - 1);
+        win_flags_and_not(
+            win,
+            crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
+        );
+        todo -= 1;
+    }
+    while win_read(win, win::TOPLINE) > 1
+        && reovim_display::decoration::reovim_decor_conceal_line(
+            win,
+            win_read(win, win::TOPLINE) - 2,
+            false,
+        )
+    {
+        let mut next_top = win_read(win, win::TOPLINE) - 1;
+        win_write(win, win::TOPLINE, next_top);
+        if has_folding(win, next_top, Some(&mut next_top), None) {
+            win_write(win, win::TOPLINE, next_top);
+        }
+    }
+    win_write(win, win::WROW, win_read(win, win::WROW) + done);
+    win_write(win, win::CLINE_ROW, win_read(win, win::CLINE_ROW) + done);
+    if cursor_pos(win).line == win_read(win, win::TOPLINE) {
+        win_write(win, win::CLINE_ROW, 0);
+    }
+    check_topfill(win, true);
+    let mut row = win_read(win, win::WROW);
+    let view_width = win_read(win, win::VIEW_WIDTH);
+    if win_read(win, win::WRAP) != 0 && view_width != 0 {
+        validate_vcol(win);
+        validate_height(win);
+        row +=
+            win_read(win, win::CLINE_HEIGHT) - 1 - win_read(win, win::VIRTUAL_COLUMN) / view_width;
+    }
+    let view_height = win_read(win, win::VIEW_HEIGHT);
+    while row >= view_height && cursor_pos(win).line > 1 {
+        let mut first = 0;
+        let n = cursor_pos(win).line;
+        if has_folding(win, n, Some(&mut first), None) {
+            row -= i32::from(!reovim_display::decoration::reovim_decor_conceal_line(
+                win,
+                n - 1,
+                false,
+            ));
+            with_cursor_mut(win, |pos| pos.line = (first - 1).max(1));
+        } else {
+            // The cursor leaves the line first: 'concealcursor' keeps its line visible, so a
+            // concealed line has no rows only once the cursor is off it.
+            with_cursor_mut(win, |pos| pos.line -= 1);
+            row -= plines::plines_win(win, n, true);
+        }
+        win_flags_and_not(
+            win,
+            crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_CHEIGHT
+                | crate::cursor::VALID_CROW
+                | crate::cursor::VALID_VIRTCOL,
+        );
+        moved = true;
     }
     if moved {
         super::retired::foldAdjustCursor(w);
@@ -700,13 +671,11 @@ pub fn scroll_down(win: LiveWindow<'_>, count: i32, byfold: bool) -> bool {
     moved
 }
 pub fn scroll_up(win: LiveWindow<'_>, count: i32, byfold: bool) -> bool {
-    let w = win.as_ptr();
     let old_top = win_read(win, win::TOPLINE);
     let old_bot = win_read(win, win::BOTLINE);
     let sms = win_read(win, win::WRAP) != 0 && win_read(win, win::SMOOTHSCROLL) != 0;
     let length = win_buf_lines(win);
-    // SAFETY: `win` is a live `WindowRef`; buffer, fold, and decor state are live on the editor thread.
-    unsafe {
+    {
         if sms || (byfold && lines_concealed(win)) || plines::may_fill(win) {
             let width1 = win_read(win, win::VIEW_WIDTH) - col_off(win);
             let width2 = width1 + col_off2(win);
@@ -718,13 +687,11 @@ pub fn scroll_up(win: LiveWindow<'_>, count: i32, byfold: bool) -> bool {
             };
             let mut todo = count;
             while todo > 0 {
-                todo += i32::from(
-                    crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                        w,
-                        win_read(win, win::TOPLINE) - 1,
-                        false,
-                    ),
-                );
+                todo += i32::from(reovim_display::decoration::reovim_decor_conceal_line(
+                    win,
+                    win_read(win, win::TOPLINE) - 1,
+                    false,
+                ));
                 let topfill = win_read(win, win::TOPFILL);
                 if topfill > 0 {
                     win_write(win, win::TOPFILL, topfill - 1);
@@ -807,87 +774,71 @@ pub fn scroll_up(win: LiveWindow<'_>, count: i32, byfold: bool) -> bool {
 }
 fn down_clamp() {
     let cur = curwin();
-    let w = cur.as_ptr();
     let top = win_read(cur, win::TOPLINE);
-    // SAFETY: Single-threaded editor runtime; `cur` is live.
-    unsafe {
-        let fill = win_read(cur, win::TOPFILL) < plines::fill(cur, top);
-        if top <= 1 && !fill {
-            return;
-        }
-        validate_cursor_win(cur);
-        let mut row = win_read(cur, win::WROW);
-        row += if fill {
-            1
+    let fill = win_read(cur, win::TOPFILL) < plines::fill(cur, top);
+    if top <= 1 && !fill {
+        return;
+    }
+    validate_cursor_win(cur);
+    let mut row = win_read(cur, win::WROW);
+    row += if fill {
+        1
+    } else {
+        plines::nofill(cur, top - 1, true)
+    };
+    let view_width = win_read(cur, win::VIEW_WIDTH);
+    if win_read(cur, win::WRAP) != 0 && view_width != 0 {
+        validate_height(cur);
+        validate_vcol(cur);
+        row +=
+            win_read(cur, win::CLINE_HEIGHT) - 1 - win_read(cur, win::VIRTUAL_COLUMN) / view_width;
+    }
+    if i64::from(row) < i64::from(win_read(cur, win::VIEW_HEIGHT)) - cur.scrolloff() {
+        if fill {
+            win_write(cur, win::TOPFILL, win_read(cur, win::TOPFILL) + 1);
+            check_topfill(cur, true);
         } else {
-            plines::nofill(cur, top - 1, true)
-        };
-        let view_width = win_read(cur, win::VIEW_WIDTH);
-        if win_read(cur, win::WRAP) != 0 && view_width != 0 {
-            validate_height(cur);
-            validate_vcol(cur);
-            row += win_read(cur, win::CLINE_HEIGHT)
-                - 1
-                - win_read(cur, win::VIRTUAL_COLUMN) / view_width;
+            win_write(cur, win::TOPLINE, top - 1);
+            win_write(cur, win::TOPFILL, 0);
         }
-        if i64::from(row)
-            < i64::from(win_read(cur, win::VIEW_HEIGHT))
-                - crate::options::reovim_get_scrolloff_value(w)
-        {
-            if fill {
-                win_write(cur, win::TOPFILL, win_read(cur, win::TOPFILL) + 1);
-                check_topfill(cur, true);
-            } else {
-                win_write(cur, win::TOPLINE, top - 1);
-                win_write(cur, win::TOPFILL, 0);
-            }
-            let mut new_top = win_read(cur, win::TOPLINE);
-            if has_folding(cur, new_top, Some(&mut new_top), None) {
-                win_write(cur, win::TOPLINE, new_top);
-            }
-            win_write(cur, win::BOTLINE, win_read(cur, win::BOTLINE) - 1);
-            win_flags_and_not(
-                cur,
-                crate::cursor::VALID_WROW
-                    | crate::cursor::VALID_CROW
-                    | crate::cursor::VALID_BOTLINE,
-            );
+        let mut new_top = win_read(cur, win::TOPLINE);
+        if has_folding(cur, new_top, Some(&mut new_top), None) {
+            win_write(cur, win::TOPLINE, new_top);
         }
+        win_write(cur, win::BOTLINE, win_read(cur, win::BOTLINE) - 1);
+        win_flags_and_not(
+            cur,
+            crate::cursor::VALID_WROW | crate::cursor::VALID_CROW | crate::cursor::VALID_BOTLINE,
+        );
     }
 }
 fn up_clamp() {
     let cur = curwin();
-    let w = cur.as_ptr();
     let top = win_read(cur, win::TOPLINE);
     let topfill = win_read(cur, win::TOPFILL);
     if top == buf_line_count(curbuf()) && topfill == 0 {
         return;
     }
     validate_cursor_win(cur);
-    // SAFETY: Single-threaded editor runtime; `cur` is live.
-    unsafe {
-        let mut row = win_read(cur, win::WROW) - plines::nofill(cur, top, true) - topfill;
-        let view_width = win_read(cur, win::VIEW_WIDTH);
-        if win_read(cur, win::WRAP) != 0 && view_width != 0 {
-            validate_vcol(cur);
-            row -= win_read(cur, win::VIRTUAL_COLUMN) / view_width;
+    let mut row = win_read(cur, win::WROW) - plines::nofill(cur, top, true) - topfill;
+    let view_width = win_read(cur, win::VIEW_WIDTH);
+    if win_read(cur, win::WRAP) != 0 && view_width != 0 {
+        validate_vcol(cur);
+        row -= win_read(cur, win::VIRTUAL_COLUMN) / view_width;
+    }
+    if i64::from(row) >= cur.scrolloff() {
+        if topfill > 0 {
+            win_write(cur, win::TOPFILL, topfill - 1);
+        } else {
+            let mut next_top = top;
+            has_folding(cur, next_top, None, Some(&mut next_top));
+            win_write(cur, win::TOPLINE, next_top + 1);
         }
-        if i64::from(row) >= crate::options::reovim_get_scrolloff_value(w) {
-            if topfill > 0 {
-                win_write(cur, win::TOPFILL, topfill - 1);
-            } else {
-                let mut next_top = top;
-                has_folding(cur, next_top, None, Some(&mut next_top));
-                win_write(cur, win::TOPLINE, next_top + 1);
-            }
-            win_write(cur, win::BOTLINE, win_read(cur, win::BOTLINE) + 1);
-            win_flags_and_not(
-                cur,
-                crate::cursor::VALID_WROW
-                    | crate::cursor::VALID_CROW
-                    | crate::cursor::VALID_BOTLINE,
-            );
-        }
+        win_write(cur, win::BOTLINE, win_read(cur, win::BOTLINE) + 1);
+        win_flags_and_not(
+            cur,
+            crate::cursor::VALID_WROW | crate::cursor::VALID_CROW | crate::cursor::VALID_BOTLINE,
+        );
     }
 }
 fn cursor_bind() {
@@ -966,8 +917,7 @@ fn scroll_redraw(forward: bool, count: i32) {
     } else {
         scroll_down(cur, count, true)
     };
-    // SAFETY: `cur` is a live `WindowRef`; scrolloff state is live on the editor thread.
-    let so = unsafe { crate::options::reovim_get_scrolloff_value(cur.as_ptr()) };
+    let so = cur.scrolloff();
     if so > 0 {
         cursor_correct(cur);
         check_moved(cur);
@@ -1122,113 +1072,108 @@ pub fn scroll_cursor_halfway(win: LiveWindow<'_>, atend: bool, prefer_above: boo
         filler: 0,
         height: 0,
     };
-    {
-        has_folding(win, lo.line, Some(&mut lo.line), Some(&mut bo.line));
-        let mut used = plines::nofill(win, lo.line, true);
-        let mut top = lo.line;
-        let mut skip = 0;
-        let sms = win_read(win, win::WRAP) != 0 && win_read(win, win::SMOOTHSCROLL) != 0;
-        let mut want = 0;
-        if sms {
-            if atend {
-                want = (view_height - used) / 2;
-                used = 0;
-            } else {
-                want = view_height;
-            }
+    has_folding(win, lo.line, Some(&mut lo.line), Some(&mut bo.line));
+    let mut used = plines::nofill(win, lo.line, true);
+    let mut top = lo.line;
+    let mut skip = 0;
+    let sms = win_read(win, win::WRAP) != 0 && win_read(win, win::SMOOTHSCROLL) != 0;
+    let mut want = 0;
+    if sms {
+        if atend {
+            want = (view_height - used) / 2;
+            used = 0;
+        } else {
+            want = view_height;
         }
-        let mut fill = 0;
-        while top > 1 {
-            if sms {
-                backwards(win, &mut lo, false);
-                if lo.height == i32::MAX {
-                    break;
+    }
+    let mut fill = 0;
+    while top > 1 {
+        if sms {
+            backwards(win, &mut lo, false);
+            if lo.height == i32::MAX {
+                break;
+            }
+            used += lo.height;
+            if !atend && bo.line < line_count {
+                forwards(win, &mut bo);
+                used += bo.height;
+            }
+            if used > want {
+                if used - lo.height < want {
+                    top = lo.line;
+                    fill = lo.filler;
+                    skip = reovim_skipcol_from_plines(win, used - want);
                 }
-                used += lo.height;
-                if !atend && bo.line < line_count {
+                break;
+            }
+            top = lo.line;
+            fill = lo.filler;
+            continue;
+        }
+        let mut done = false;
+        let (mut above, mut below) = (0, 0);
+        for round in 1..=2 {
+            if if prefer_above {
+                round == 2 && below < above
+            } else {
+                round == 1 && below <= above
+            } {
+                if bo.line < line_count {
                     forwards(win, &mut bo);
                     used += bo.height;
-                }
-                if used > want {
-                    if used - lo.height < want {
-                        top = lo.line;
-                        fill = lo.filler;
-                        skip = reovim_skipcol_from_plines(win, used - want);
-                    }
-                    break;
-                }
-                top = lo.line;
-                fill = lo.filler;
-                continue;
-            }
-            let mut done = false;
-            let (mut above, mut below) = (0, 0);
-            for round in 1..=2 {
-                if if prefer_above {
-                    round == 2 && below < above
-                } else {
-                    round == 1 && below <= above
-                } {
-                    if bo.line < line_count {
-                        forwards(win, &mut bo);
-                        used += bo.height;
-                        if used > view_height {
-                            done = true;
-                            break;
-                        }
-                        below += bo.height;
-                    } else {
-                        below += 1;
-                        if atend {
-                            used += 1;
-                        }
-                    }
-                }
-                if if prefer_above {
-                    round == 1 && below >= above
-                } else {
-                    round == 1 && below > above
-                } {
-                    backwards(win, &mut lo, true);
-                    if lo.height == i32::MAX {
-                        used = i32::MAX;
-                    } else {
-                        used += lo.height;
-                    }
                     if used > view_height {
                         done = true;
                         break;
                     }
-                    above += lo.height;
-                    top = lo.line;
-                    fill = lo.filler;
+                    below += bo.height;
+                } else {
+                    below += 1;
+                    if atend {
+                        used += 1;
+                    }
                 }
             }
-            if done {
-                break;
+            if if prefer_above {
+                round == 1 && below >= above
+            } else {
+                round == 1 && below > above
+            } {
+                backwards(win, &mut lo, true);
+                if lo.height == i32::MAX {
+                    used = i32::MAX;
+                } else {
+                    used += lo.height;
+                }
+                if used > view_height {
+                    done = true;
+                    break;
+                }
+                above += lo.height;
+                top = lo.line;
+                fill = lo.filler;
             }
         }
-        let mut folded_top = win_read(win, win::TOPLINE);
-        if has_folding(win, top, Some(&mut folded_top), None) {
-            win_write(win, win::TOPLINE, folded_top);
-        } else if win_read(win, win::TOPLINE) != top
-            || skip != 0
-            || win_read(win, win::SKIPCOL) != 0
-        {
-            win_write(win, win::TOPLINE, top);
-            if skip != 0 {
-                win_write(win, win::SKIPCOL, skip);
-                win_redraw(win, 40);
-            } else if sms {
-                reset_skip(win);
-            }
+        if done {
+            break;
         }
-        win_write(win, win::TOPFILL, fill);
-        if old_top > win_read(win, win::TOPLINE) + view_height {
-            win_write(win, win::BOTFILL, false);
-        }
-        check_topfill(win, false);
     }
+    let mut folded_top = win_read(win, win::TOPLINE);
+    if has_folding(win, top, Some(&mut folded_top), None) {
+        win_write(win, win::TOPLINE, folded_top);
+    } else if win_read(win, win::TOPLINE) != top || skip != 0 || win_read(win, win::SKIPCOL) != 0 {
+        win_write(win, win::TOPLINE, top);
+        if skip != 0 {
+            win_write(win, win::SKIPCOL, skip);
+            win_redraw(win, 40);
+        } else if sms {
+            reset_skip(win);
+        }
+    }
+    win_write(win, win::TOPFILL, fill);
+    if old_top > win_read(win, win::TOPLINE) + view_height {
+        win_write(win, win::BOTFILL, false);
+    }
+    check_topfill(win, false);
     win_flags_and_not(
         win,
         crate::cursor::VALID_WROW
@@ -1239,7 +1184,6 @@ pub fn scroll_cursor_halfway(win: LiveWindow<'_>, atend: bool, prefer_above: boo
     win_flags_or(win, crate::cursor::VALID_TOPLINE);
 }
 pub fn scroll_cursor_top(win: LiveWindow<'_>, min_scroll: i32, always: bool) {
-    let w = win.as_ptr();
     let old_top = win_read(win, win::TOPLINE);
     let old_skip = win_read(win, win::SKIPCOL);
     let old_fill = win_read(win, win::TOPFILL);
@@ -1247,82 +1191,79 @@ pub fn scroll_cursor_top(win: LiveWindow<'_>, min_scroll: i32, always: bool) {
     let view_height = win_read(win, win::VIEW_HEIGHT);
     let line_count = win_buf_lines(win);
     validate_height(win);
-    // SAFETY: `win` is a live `WindowRef`; viewport, scrolloff, and buffer state are live.
-    unsafe {
-        let mut off = crate::options::reovim_get_scrolloff_value(w);
-        if reovim_base::editor_globals::mouse_dragging() > 0 {
-            off = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
+    let mut off = win.scrolloff();
+    if reovim_base::editor_globals::mouse_dragging() > 0 {
+        off = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
+    }
+    let mut used = win_read(win, win::CLINE_HEIGHT);
+    let mut scrolled = if cur_line < old_top { used } else { 0 };
+    let (mut top, mut bot) = (0, 0);
+    if has_folding(win, cur_line, Some(&mut top), Some(&mut bot)) {
+        top -= 1;
+        bot += 1;
+    } else {
+        top = cur_line - 1;
+        bot = cur_line + 1;
+    }
+    let mut new_top = top + 1;
+    let mut extra = plines::fill(win, cur_line);
+    while top > 0 {
+        let n = plines::nofill(win, top, true);
+        has_folding(win, top, Some(&mut top), None);
+        if top < old_top {
+            scrolled += n;
         }
-        let mut used = win_read(win, win::CLINE_HEIGHT);
-        let mut scrolled = if cur_line < old_top { used } else { 0 };
-        let (mut top, mut bot) = (0, 0);
-        if has_folding(win, cur_line, Some(&mut top), Some(&mut bot)) {
-            top -= 1;
-            bot += 1;
-        } else {
-            top = cur_line - 1;
-            bot = cur_line + 1;
+        if (new_top >= old_top || scrolled > min_scroll) && i64::from(extra) >= off {
+            break;
         }
-        let mut new_top = top + 1;
-        let mut extra = plines::fill(win, cur_line);
-        while top > 0 {
-            let n = plines::nofill(win, top, true);
-            has_folding(win, top, Some(&mut top), None);
-            if top < old_top {
-                scrolled += n;
-            }
-            if (new_top >= old_top || scrolled > min_scroll) && i64::from(extra) >= off {
-                break;
-            }
-            used += n;
-            if i64::from(extra + n) <= off && bot < line_count {
-                used += plines::full(win, bot, Some(&mut bot), None, true, true);
-            }
-            if used > view_height {
-                break;
-            }
-            extra += n;
-            new_top = top;
-            top -= 1;
-            bot += 1;
+        used += n;
+        if i64::from(extra + n) <= off && bot < line_count {
+            used += plines::full(win, bot, Some(&mut bot), None, true, true);
         }
         if used > view_height {
-            scroll_cursor_halfway(win, false, false);
-        } else {
-            if new_top < old_top || always {
-                win_write(win, win::TOPLINE, new_top);
-            }
-            let clamped_top = win_read(win, win::TOPLINE).min(cur_line);
-            win_write(win, win::TOPLINE, clamped_top);
-            let mut fill = plines::fill(win, clamped_top);
-            if fill > 0 && i64::from(extra) > off {
-                fill = (fill - (extra - off as i32)).max(0);
-            }
-            win_write(win, win::TOPFILL, fill);
-            check_topfill(win, false);
-            if win_read(win, win::TOPLINE) != old_top {
-                reset_skip(win);
-            } else if win_read(win, win::TOPLINE) == cur_line {
-                validate_vcol(win);
-                if win_read(win, win::SKIPCOL) >= win_read(win, win::VIRTUAL_COLUMN) {
-                    reset_skip(win);
-                }
-            }
-            if win_read(win, win::TOPLINE) != old_top
-                || win_read(win, win::SKIPCOL) != old_skip
-                || win_read(win, win::TOPFILL) != old_fill
-            {
-                win_flags_and_not(
-                    win,
-                    crate::cursor::VALID_WROW
-                        | crate::cursor::VALID_CROW
-                        | crate::cursor::VALID_BOTLINE
-                        | crate::cursor::VALID_BOTLINE_AP,
-                );
-            }
-            win_flags_or(win, crate::cursor::VALID_TOPLINE);
-            win_write(win, win::VIEWPORT_INVALID, true);
+            break;
         }
+        extra += n;
+        new_top = top;
+        top -= 1;
+        bot += 1;
+    }
+    if used > view_height {
+        scroll_cursor_halfway(win, false, false);
+    } else {
+        if new_top < old_top || always {
+            win_write(win, win::TOPLINE, new_top);
+        }
+        let clamped_top = win_read(win, win::TOPLINE).min(cur_line);
+        win_write(win, win::TOPLINE, clamped_top);
+        let mut fill = plines::fill(win, clamped_top);
+        if fill > 0 && i64::from(extra) > off {
+            fill = (fill - (extra - off as i32)).max(0);
+        }
+        win_write(win, win::TOPFILL, fill);
+        check_topfill(win, false);
+        if win_read(win, win::TOPLINE) != old_top {
+            reset_skip(win);
+        } else if win_read(win, win::TOPLINE) == cur_line {
+            validate_vcol(win);
+            if win_read(win, win::SKIPCOL) >= win_read(win, win::VIRTUAL_COLUMN) {
+                reset_skip(win);
+            }
+        }
+        if win_read(win, win::TOPLINE) != old_top
+            || win_read(win, win::SKIPCOL) != old_skip
+            || win_read(win, win::TOPFILL) != old_fill
+        {
+            win_flags_and_not(
+                win,
+                crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_CROW
+                    | crate::cursor::VALID_BOTLINE
+                    | crate::cursor::VALID_BOTLINE_AP,
+            );
+        }
+        win_flags_or(win, crate::cursor::VALID_TOPLINE);
+        win_write(win, win::VIEWPORT_INVALID, true);
     }
 }
 fn page(
@@ -1339,86 +1280,83 @@ fn page(
     let old_col = old_pos.col;
     let old_want = win_read(cur, win::CURSWANT);
     let old_line = old_pos.line;
-    // SAFETY: Caller passes valid `oparg_T`/`cmdarg_T` scratch refs; `cur` is live.
-    unsafe {
-        if half {
-            let view_height = win_read(cur, win::VIEW_HEIGHT);
-            if count != 0 {
-                win_write(cur, win::SCROLL, i64::from(view_height.min(count)));
+    if half {
+        let view_height = win_read(cur, win::VIEW_HEIGHT);
+        if count != 0 {
+            win_write(cur, win::SCROLL, i64::from(view_height.min(count)));
+        }
+        count = view_height.min(win_read(cur, win::SCROLL) as i32);
+        let mut curscount = count;
+        let topline = win_read(cur, win::TOPLINE);
+        if dir == 1 && (topline + view_height + count > length || lines_concealed(cur)) {
+            let mut n = correct_topline(cur, topline, None, false, None);
+            if n - count < view_height && topline < length {
+                n += plines::plines_range(cur, topline + 1, length, view_height + count);
             }
-            count = view_height.min(win_read(cur, win::SCROLL) as i32);
-            let mut curscount = count;
-            let topline = win_read(cur, win::TOPLINE);
-            if dir == 1 && (topline + view_height + count > length || lines_concealed(cur)) {
-                let mut n = correct_topline(cur, topline, None, false, None);
-                if n - count < view_height && topline < length {
-                    n += plines::plines_range(cur, topline + 1, length, view_height + count);
-                }
-                if n < view_height + count {
-                    count = n - view_height;
-                }
+            if n < view_height + count {
+                count = n - view_height;
             }
-            if count > 0 {
-                moved = smooth(dir, count, &mut curscount);
-                with_cursor_mut(cur, |pos| {
-                    pos.line = old_line;
-                    pos.col = old_col;
-                });
-                win_write(cur, win::CURSWANT, old_want);
-            }
-            if win_read(cur, win::WRAP) != 0 {
-                let _ = crate::value::normal_mode::screen_motion::reovim_nv_screengo(
-                    &mut command.operator,
-                    dir,
-                    curscount,
-                    true,
-                );
-            } else {
-                let window = reovim_base::window_cursor::current();
-                let from = window.cursor().line;
-                reovim_base::window_cursor::set_cursor_line(if dir == 1 {
-                    crate::input::edit::motion::line_below(window, from, curscount, true)
-                } else {
-                    crate::input::edit::motion::line_above(window, from, curscount, true)
-                });
-            }
+        }
+        if count > 0 {
+            moved = smooth(dir, count, &mut curscount);
+            with_cursor_mut(cur, |pos| {
+                pos.line = old_line;
+                pos.col = old_col;
+            });
+            win_write(cur, win::CURSWANT, old_want);
+        }
+        if win_read(cur, win::WRAP) != 0 {
+            let _ = crate::value::normal_mode::screen_motion::reovim_nv_screengo(
+                &mut command.operator,
+                dir,
+                curscount,
+                true,
+            );
         } else {
-            let window = crate::value::window::host::window_option_val();
-            let single_win = crate::value::window::host::firstwin_live()
-                == crate::value::window::host::lastwin_live();
-            let page = if single_win
-                && window > 0
-                && window < i64::from(crate::value::window::host::rows_val() - 1)
-            {
-                (window as i32 - 2).max(1)
+            let window = reovim_base::window_cursor::current();
+            let from = window.cursor().line;
+            reovim_base::window_cursor::set_cursor_line(if dir == 1 {
+                crate::input::edit::motion::line_below(window, from, curscount, true)
             } else {
-                overlap(dir)
+                crate::input::edit::motion::line_above(window, from, curscount, true)
+            });
+        }
+    } else {
+        let window = crate::value::window::host::window_option_val();
+        let single_win = crate::value::window::host::firstwin_live()
+            == crate::value::window::host::lastwin_live();
+        let page = if single_win
+            && window > 0
+            && window < i64::from(crate::value::window::host::rows_val() - 1)
+        {
+            (window as i32 - 2).max(1)
+        } else {
+            overlap(dir)
+        };
+        count = count.wrapping_mul(page);
+        moved = smooth(dir, count, &mut count);
+        if moved {
+            validate_botline(cur);
+            let n = if dir == 1 {
+                win_read(cur, win::TOPLINE)
+            } else {
+                win_read(cur, win::BOTLINE) - 1
             };
-            count = count.wrapping_mul(page);
-            moved = smooth(dir, count, &mut count);
-            if moved {
-                validate_botline(cur);
-                let n = if dir == 1 {
-                    win_read(cur, win::TOPLINE)
-                } else {
-                    win_read(cur, win::BOTLINE) - 1
-                };
-                with_cursor_mut(cur, |pos| pos.line = n.max(1));
-            }
+            with_cursor_mut(cur, |pos| pos.line = n.max(1));
         }
-        if crate::options::reovim_get_scrolloff_value(w) > 0 {
-            cursor_correct(cur);
-        }
-        super::retired::foldAdjustCursor(w);
-        let new_pos = cursor_pos(cur);
-        moved = moved || old_col != new_pos.col || old_line != new_pos.line;
-        if !moved {
-            crate::input::reader::reovim_beep_flush();
-        } else if win_read(cur, win::SMOOTHSCROLL) == 0 {
-            crate::input::edit::motion::reovim_beginline(2 | 4);
-        } else if crate::value::window::host::start_of_line_val() {
-            crate::value::normal_mode::screen_motion::reovim_nv_g_home_m_cmd(command);
-        }
+    }
+    if cur.scrolloff() > 0 {
+        cursor_correct(cur);
+    }
+    super::retired::foldAdjustCursor(w);
+    let new_pos = cursor_pos(cur);
+    moved = moved || old_col != new_pos.col || old_line != new_pos.line;
+    if !moved {
+        crate::input::reader::reovim_beep_flush();
+    } else if win_read(cur, win::SMOOTHSCROLL) == 0 {
+        crate::input::edit::motion::reovim_beginline(2 | 4);
+    } else if crate::value::window::host::start_of_line_val() {
+        crate::value::normal_mode::screen_motion::reovim_nv_g_home_m_cmd(command);
     }
     i32::from(moved)
 }
@@ -1431,7 +1369,6 @@ pub(crate) fn pagescroll(dir: i32, count: i32, half: bool) -> i32 {
     )
 }
 pub fn scroll_cursor_bot(win: LiveWindow<'_>, min_scroll: i32, set_topbot: bool) {
-    let w = win.as_ptr();
     let old_top = win_read(win, win::TOPLINE);
     let old_skip = win_read(win, win::SKIPCOL);
     let old_fill = win_read(win, win::TOPFILL);
@@ -1447,168 +1384,164 @@ pub fn scroll_cursor_bot(win: LiveWindow<'_>, min_scroll: i32, set_topbot: bool)
         filler: 0,
         height: 0,
     };
-    // SAFETY: `win` is a live `WindowRef`; viewport, fold, and buffer state are live.
-    unsafe {
-        if set_topbot {
-            let mut used = 0;
-            let mut last = cln;
-            has_folding(win, cln, None, Some(&mut last));
-            win_write(win, win::BOTLINE, last + 1);
-            lo.line = last + 1;
-            loop {
-                backwards(win, &mut lo, false);
-                if lo.height == i32::MAX {
-                    break;
-                }
-                if used + lo.height > view_height {
-                    if sms && used < view_height {
-                        let offset = used + lo.height - view_height;
-                        used = view_height;
-                        win_write(win, win::TOPFILL, lo.filler);
-                        win_write(win, win::TOPLINE, lo.line);
-                        win_write(win, win::SKIPCOL, reovim_skipcol_from_plines(win, offset));
-                    }
-                    break;
-                }
-                win_write(win, win::TOPFILL, lo.filler);
-                win_write(win, win::TOPLINE, lo.line);
-                used += lo.height;
-            }
-            empty_rows(win, used);
-            win_flags_or(
-                win,
-                crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
-            );
-            let cur_skip = win_read(win, win::SKIPCOL);
-            if win_read(win, win::TOPLINE) != old_top
-                || win_read(win, win::TOPFILL) != old_fill
-                || cur_skip != old_skip
-                || cur_skip != 0
-            {
-                win_flags_and_not(win, crate::cursor::VALID_WROW | crate::cursor::VALID_CROW);
-                if cur_skip != old_skip {
-                    win_redraw(win, 40);
-                } else {
-                    reset_skip(win);
-                }
-            }
-        } else {
-            validate_botline(win);
-        }
-        let mut used = plines::nofill(win, cln, true);
-        let mut scrolled = 0;
-        let botline_val = win_read(win, win::BOTLINE);
-        if cln >= botline_val {
-            scrolled = used;
-            if cln == botline_val {
-                scrolled -= win_read(win, win::EMPTY_ROWS);
-            }
-            if sms {
-                let mut top_rows = plines::nofill(win, win_read(win, win::TOPLINE), false);
-                let width1 = win_read(win, win::VIEW_WIDTH) - col_off(win);
-                if width1 > 0 {
-                    let width2 = width1 + col_off2(win);
-                    let skip = win_read(win, win::SKIPCOL);
-                    let skip_rows = if skip > width1 {
-                        (skip - width1) / width2 + 1
-                    } else {
-                        i32::from(skip > 0)
-                    };
-                    top_rows -= skip_rows;
-                    if top_rows > view_height {
-                        scrolled += top_rows - view_height;
-                    }
-                }
-            }
-        }
-        let mut bo = LineOffset {
-            line: 0,
-            filler: 0,
-            height: 0,
-        };
-        if !has_folding(win, cln, Some(&mut lo.line), Some(&mut bo.line)) {
-            lo.line = cln;
-            bo.line = cln;
-        }
-        lo.filler = 0;
-        bo.filler = 0;
-        let fill_below = plines::fill(win, botline_val) - win_read(win, win::FILLER_ROWS);
-        let mut extra = 0;
-        let so = crate::options::reovim_get_scrolloff_value(w);
-        let wanted = || {
-            if reovim_base::editor_globals::mouse_dragging() > 0 {
-                i64::from(reovim_base::editor_globals::mouse_dragging() - 1)
-            } else {
-                so
-            }
-        };
-        while lo.line > 1 {
-            if (((scrolled <= 0 || scrolled >= min_scroll) && i64::from(extra) >= wanted())
-                || bo.line + 1 > line_count_buf)
-                && lo.line <= botline_val
-                && (lo.line < botline_val || lo.filler >= fill_below)
-            {
+    if set_topbot {
+        let mut used = 0;
+        let mut last = cln;
+        has_folding(win, cln, None, Some(&mut last));
+        win_write(win, win::BOTLINE, last + 1);
+        lo.line = last + 1;
+        loop {
+            backwards(win, &mut lo, false);
+            if lo.height == i32::MAX {
                 break;
             }
-            let previous = lo.line;
-            backwards(win, &mut lo, true);
-            if lo.height == i32::MAX {
-                used = i32::MAX;
-            } else {
-                used += lo.height;
+            if used + lo.height > view_height {
+                if sms && used < view_height {
+                    let offset = used + lo.height - view_height;
+                    used = view_height;
+                    win_write(win, win::TOPFILL, lo.filler);
+                    win_write(win, win::TOPLINE, lo.line);
+                    win_write(win, win::SKIPCOL, reovim_skipcol_from_plines(win, offset));
+                }
+                break;
             }
+            win_write(win, win::TOPFILL, lo.filler);
+            win_write(win, win::TOPLINE, lo.line);
+            used += lo.height;
+        }
+        empty_rows(win, used);
+        win_flags_or(
+            win,
+            crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
+        );
+        let cur_skip = win_read(win, win::SKIPCOL);
+        if win_read(win, win::TOPLINE) != old_top
+            || win_read(win, win::TOPFILL) != old_fill
+            || cur_skip != old_skip
+            || cur_skip != 0
+        {
+            win_flags_and_not(win, crate::cursor::VALID_WROW | crate::cursor::VALID_CROW);
+            if cur_skip != old_skip {
+                win_redraw(win, 40);
+            } else {
+                reset_skip(win);
+            }
+        }
+    } else {
+        validate_botline(win);
+    }
+    let mut used = plines::nofill(win, cln, true);
+    let mut scrolled = 0;
+    let botline_val = win_read(win, win::BOTLINE);
+    if cln >= botline_val {
+        scrolled = used;
+        if cln == botline_val {
+            scrolled -= win_read(win, win::EMPTY_ROWS);
+        }
+        if sms {
+            let mut top_rows = plines::nofill(win, win_read(win, win::TOPLINE), false);
+            let width1 = win_read(win, win::VIEW_WIDTH) - col_off(win);
+            if width1 > 0 {
+                let width2 = width1 + col_off2(win);
+                let skip = win_read(win, win::SKIPCOL);
+                let skip_rows = if skip > width1 {
+                    (skip - width1) / width2 + 1
+                } else {
+                    i32::from(skip > 0)
+                };
+                top_rows -= skip_rows;
+                if top_rows > view_height {
+                    scrolled += top_rows - view_height;
+                }
+            }
+        }
+    }
+    let mut bo = LineOffset {
+        line: 0,
+        filler: 0,
+        height: 0,
+    };
+    if !has_folding(win, cln, Some(&mut lo.line), Some(&mut bo.line)) {
+        lo.line = cln;
+        bo.line = cln;
+    }
+    lo.filler = 0;
+    bo.filler = 0;
+    let fill_below = plines::fill(win, botline_val) - win_read(win, win::FILLER_ROWS);
+    let mut extra = 0;
+    let so = win.scrolloff();
+    let wanted = || {
+        if reovim_base::editor_globals::mouse_dragging() > 0 {
+            i64::from(reovim_base::editor_globals::mouse_dragging() - 1)
+        } else {
+            so
+        }
+    };
+    while lo.line > 1 {
+        if (((scrolled <= 0 || scrolled >= min_scroll) && i64::from(extra) >= wanted())
+            || bo.line + 1 > line_count_buf)
+            && lo.line <= botline_val
+            && (lo.line < botline_val || lo.filler >= fill_below)
+        {
+            break;
+        }
+        let previous = lo.line;
+        backwards(win, &mut lo, true);
+        if lo.height == i32::MAX {
+            used = i32::MAX;
+        } else {
+            used += lo.height;
+        }
+        if used > view_height {
+            break;
+        }
+        if lo.line >= botline_val && (lo.line > botline_val || lo.filler <= fill_below) {
+            scrolled += lo.height;
+            if lo.line == botline_val && previous > win_read(curwin(), win::BOTLINE) {
+                scrolled -= win_read(win, win::EMPTY_ROWS);
+            }
+        }
+        if bo.line < line_count_buf {
+            let previous = bo.line;
+            forwards(win, &mut bo);
+            used += bo.height;
             if used > view_height {
                 break;
             }
-            if lo.line >= botline_val && (lo.line > botline_val || lo.filler <= fill_below) {
-                scrolled += lo.height;
-                if lo.line == botline_val && previous > win_read(curwin(), win::BOTLINE) {
-                    scrolled -= win_read(win, win::EMPTY_ROWS);
-                }
-            }
-            if bo.line < line_count_buf {
-                let previous = bo.line;
-                forwards(win, &mut bo);
-                used += bo.height;
-                if used > view_height {
-                    break;
-                }
-                if i64::from(extra) < wanted() || scrolled < min_scroll {
-                    extra += bo.height;
-                    if bo.line >= botline_val
-                        || (bo.line + 1 == botline_val
-                            && bo.filler > win_read(win, win::FILLER_ROWS))
-                    {
-                        scrolled += bo.height;
-                        let cur_botline = win_read(curwin(), win::BOTLINE);
-                        if bo.line >= cur_botline && previous < cur_botline {
-                            scrolled -= win_read(win, win::EMPTY_ROWS);
-                        }
+            if i64::from(extra) < wanted() || scrolled < min_scroll {
+                extra += bo.height;
+                if bo.line >= botline_val
+                    || (bo.line + 1 == botline_val && bo.filler > win_read(win, win::FILLER_ROWS))
+                {
+                    scrolled += bo.height;
+                    let cur_botline = win_read(curwin(), win::BOTLINE);
+                    if bo.line >= cur_botline && previous < cur_botline {
+                        scrolled -= win_read(win, win::EMPTY_ROWS);
                     }
                 }
             }
         }
-        let line_count = if scrolled <= 0 {
-            0
-        } else if used > view_height {
-            used
-        } else {
-            let mut count = 0;
-            bo.filler = win_read(win, win::TOPFILL);
-            bo.line = win_read(win, win::TOPLINE) - 1;
-            let mut n = 0;
-            while n < scrolled && bo.line < botline_val {
-                forwards(win, &mut bo);
-                n += bo.height;
-                count += 1;
-            }
-            if n < scrolled { 9999 } else { count }
-        };
-        if line_count >= view_height && line_count > min_scroll {
-            scroll_cursor_halfway(win, false, true);
-        } else if line_count > 0 {
-            scroll_up(win, if sms { scrolled } else { line_count }, true);
+    }
+    let line_count = if scrolled <= 0 {
+        0
+    } else if used > view_height {
+        used
+    } else {
+        let mut count = 0;
+        bo.filler = win_read(win, win::TOPFILL);
+        bo.line = win_read(win, win::TOPLINE) - 1;
+        let mut n = 0;
+        while n < scrolled && bo.line < botline_val {
+            forwards(win, &mut bo);
+            n += bo.height;
+            count += 1;
         }
+        if n < scrolled { 9999 } else { count }
+    };
+    if line_count >= view_height && line_count > min_scroll {
+        scroll_cursor_halfway(win, false, true);
+    } else if line_count > 0 {
+        scroll_up(win, if sms { scrolled } else { line_count }, true);
     }
     if win_read(win, win::TOPLINE) == old_top
         && win_read(win, win::SKIPCOL) == old_skip
@@ -1628,7 +1561,6 @@ pub fn update_topline(win: LiveWindow<'_>) {
     if reovim_base::editor_globals::skip_update_topline() {
         return;
     }
-    let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; grid, scrolloff, and viewport state are live.
     unsafe {
         let mut check_bot = false;
@@ -1709,11 +1641,9 @@ pub fn update_topline(win: LiveWindow<'_>) {
                         if line >= line_count {
                             break;
                         }
-                        n += i64::from(
-                            !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                                w, line, false,
-                            ),
-                        );
+                        n += i64::from(!reovim_display::decoration::reovim_decor_conceal_line(
+                            win, line, false,
+                        ));
                         if n >= i64::from(half) {
                             break;
                         }
@@ -1779,13 +1709,11 @@ pub fn update_topline(win: LiveWindow<'_>) {
                             if line <= 0 {
                                 break;
                             }
-                            n += i64::from(
-                                !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                                    w,
-                                    line - 1,
-                                    false,
-                                ),
-                            );
+                            n += i64::from(!reovim_display::decoration::reovim_decor_conceal_line(
+                                win,
+                                line - 1,
+                                false,
+                            ));
                             if n > i64::from(view_height + 1) {
                                 break;
                             }
@@ -1822,7 +1750,6 @@ pub fn update_topline(win: LiveWindow<'_>) {
     }
 }
 pub fn curs_columns(win: LiveWindow<'_>, may_scroll: bool) {
-    let w = win.as_ptr();
     update_topline(win);
     if win_flags_get(win) & 16 == 0 {
         cursor_rows(win);
@@ -1893,7 +1820,7 @@ pub fn curs_columns(win: LiveWindow<'_>, may_scroll: bool) {
                 win_write(win, win::WROW, win_read(win, win::WROW) + n);
             }
         } else if may_scroll && !win_read(win, win::CLINE_FOLDED) {
-            let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(w);
+            let siso = win.side_scrolloff();
             let leftcol = win_read(win, win::LEFTCOL);
             let left = i64::from(start - leftcol) - siso;
             let right = i64::from(end - leftcol) - (i64::from(view_width) - siso) + 1;
@@ -1943,7 +1870,7 @@ pub fn curs_columns(win: LiveWindow<'_>, may_scroll: bool) {
         };
         win_write(win, win::WROW, win_read(win, win::WROW) + fill_add);
         let mut plines = 0;
-        let so = crate::options::reovim_get_scrolloff_value(w);
+        let so = win.scrolloff();
         let wrow = win_read(win, win::WROW);
         let past = wrow >= view_height
             || ((previous > 0 || i64::from(wrow) + so >= i64::from(view_height)) && {
@@ -2030,7 +1957,7 @@ pub fn curs_columns(win: LiveWindow<'_>, may_scroll: bool) {
             .target
             .is_null()
             {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_win_scroll_lines(w, 0, extra);
+                crate::upcalls_l6_screen::reovim_upcall_l6s_win_scroll_lines(win, 0, extra);
             }
         } else if win_read(win, win::SMOOTHSCROLL) == 0 {
             win_write(win, win::SKIPCOL, 0);

@@ -298,10 +298,8 @@ pub(crate) fn reovim_diff_buf_delete(buffer: BufferRef, valid: i32) {
         tab.update_diff(|diff| diff.set_slot(slot, None));
         if current_tab() == Some(tab) {
             reovim_base::editor_globals::set_need_diff_redraw(true);
-            let cur_win = curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            // SAFETY: `cur_win` is the live current window for `redraw_later`.
-            unsafe {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur_win, valid);
+            if let Some(window) = curwin_live() {
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, valid);
             }
         }
     }

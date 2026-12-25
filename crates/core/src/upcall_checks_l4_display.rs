@@ -140,7 +140,7 @@ c!(
     reovim_upcall_l4d_decor_clear_virttext,
     (*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>)
 );
-c!(reovim_upcall_l4d_decor_conceal_line, (V, N, B) -> B);
+c!(reovim_upcall_l4d_decor_conceal_line, (reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B);
 
 // L4 display (`os_shell`) upcalls.
 c!(reovim_upcall_l2_path_get_cmd_output, (*mut u8, *mut u8, N, *mut usize) -> *mut u8);

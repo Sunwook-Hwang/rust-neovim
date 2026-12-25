@@ -86,6 +86,8 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                 want
             },
         );
+        // The end of the line with 'virtualedit' on: `col_advance` has set the wanted column.
+        want = window.read(win::CURSWANT);
         if cursor().col > 0 && window.read(win::WRAP) != 0 {
             vp::validate_vcol(window);
             let mut col = window.read(win::VIRTUAL_COLUMN);
@@ -247,85 +249,76 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
 }
 
 pub fn reovim_nv_scroll(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `curwin`/cursor globals are initialized.
-    unsafe {
-        let window = crate::cursor::curwin();
-        cap.operator.motion = 1;
-        crate::value::normal_mode::retired::setpcmark();
-        let top = || window.read(win::TOPLINE);
-        let bottom = || window.read(win::BOTLINE);
-        let concealed = || reovim_display::decoration_lifecycle::lines_concealed(current());
-        let hidden = |row| {
-            crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
-                window.as_ptr(),
-                row,
-                true,
-            )
-        };
-        let count = cap.count_one - 1;
-        if cap.character == i32::from(b'L') {
-            vp::validate_botline_win(window);
-            set_cursor_line(bottom() - 1);
-            if count >= cursor().line {
-                set_cursor_line(1);
-            } else if concealed() {
-                let mut remaining = count;
-                while remaining > 0 && cursor().line > top() {
-                    let mut line = cursor().line;
-                    crate::fold::has_folding(window, line, Some(&mut line), None);
-                    set_cursor_line(line);
-                    remaining += i32::from(hidden(cursor().line)) - 1;
-                    if cursor().line > top() {
-                        update_cursor(|pos| pos.line -= 1);
-                    }
+    let window = crate::cursor::curwin();
+    cap.operator.motion = 1;
+    crate::value::normal_mode::retired::setpcmark();
+    let top = || window.read(win::TOPLINE);
+    let bottom = || window.read(win::BOTLINE);
+    let concealed = || reovim_display::decoration_lifecycle::lines_concealed(current());
+    let hidden = |row| reovim_display::decoration::reovim_decor_conceal_line(window, row, true);
+    let count = cap.count_one - 1;
+    if cap.character == i32::from(b'L') {
+        vp::validate_botline_win(window);
+        set_cursor_line(bottom() - 1);
+        if count >= cursor().line {
+            set_cursor_line(1);
+        } else if concealed() {
+            let mut remaining = count;
+            while remaining > 0 && cursor().line > top() {
+                let mut line = cursor().line;
+                crate::fold::has_folding(window, line, Some(&mut line), None);
+                set_cursor_line(line);
+                remaining += i32::from(hidden(cursor().line)) - 1;
+                if cursor().line > top() {
+                    update_cursor(|pos| pos.line -= 1);
                 }
-            } else {
-                update_cursor(|pos| pos.line -= count);
             }
         } else {
-            let mut n = count;
-            if cap.character == i32::from(b'M') {
-                let height = window.read(win::VIEW_HEIGHT);
-                let mut used = window.read(win::TOPFILL) - plines::fill(window, top());
-                vp::validate_botline_win(window);
-                let half = (height - window.read(win::EMPTY_ROWS) + 1) / 2;
-                n = 0;
-                while top() + n < line_count() {
-                    if n > 0 && used + plines::fill(window, top() + n) / 2 >= half {
-                        n -= 1;
-                        break;
-                    }
-                    used += plines::plines_win(window, top() + n, true);
-                    if used >= half {
-                        break;
-                    }
-                    let mut last = 0;
-                    if crate::fold::has_folding(window, top() + n, None, Some(&mut last)) {
-                        n = last - top();
-                    }
-                    n += 1;
-                }
-                if n > 0 && used > height {
+            update_cursor(|pos| pos.line -= count);
+        }
+    } else {
+        let mut n = count;
+        if cap.character == i32::from(b'M') {
+            let height = window.read(win::VIEW_HEIGHT);
+            let mut used = window.read(win::TOPFILL) - plines::fill(window, top());
+            vp::validate_botline_win(window);
+            let half = (height - window.read(win::EMPTY_ROWS) + 1) / 2;
+            n = 0;
+            while top() + n < line_count() {
+                if n > 0 && used + plines::fill(window, top() + n) / 2 >= half {
                     n -= 1;
+                    break;
                 }
-            } else if concealed() {
-                let mut line = top();
-                while (hidden(line - 1) || {
-                    let old = n;
-                    n -= 1;
-                    old > 0
-                }) && line < bottom() - 1
-                {
-                    crate::fold::has_folding(window, line, None, Some(&mut line));
-                    line += 1;
+                used += plines::plines_win(window, top() + n, true);
+                if used >= half {
+                    break;
                 }
-                n = line - top();
+                let mut last = 0;
+                if crate::fold::has_folding(window, top() + n, None, Some(&mut last)) {
+                    n = last - top();
+                }
+                n += 1;
             }
-            set_cursor_line((top() + n).min(line_count()));
+            if n > 0 && used > height {
+                n -= 1;
+            }
+        } else if concealed() {
+            let mut line = top();
+            while (hidden(line - 1) || {
+                let old = n;
+                n -= 1;
+                old > 0
+            }) && line < bottom() - 1
+            {
+                crate::fold::has_folding(window, line, None, Some(&mut line));
+                line += 1;
+            }
+            n = line - top();
         }
-        if cap.operator.operation == OP_NOP {
-            vp::scroll::cursor_correct(window);
-        }
-        crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
+        set_cursor_line((top() + n).min(line_count()));
     }
+    if cap.operator.operation == OP_NOP {
+        vp::scroll::cursor_correct(window);
+    }
+    crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
 }

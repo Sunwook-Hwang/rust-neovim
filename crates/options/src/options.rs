@@ -776,12 +776,6 @@ option_safe!(reovim_set_fileformat, (style:i32, flags:i32) -> (), {
     reovim_base::editor_globals::set_redraw_tabline(true);
     reovim_base::editor_globals::set_need_maketitle(1);
 });
-export!(reovim_get_scrolloff_value, (window:*mut c_void) -> i64, {
-    let buffer = WindowRef::from_raw_unchecked(window).read(win::BUFFER);
-    if *crate::options::host::state() & 0x80 != 0 && !BufferRef::from_raw_unchecked(buffer).read(buf::TERMINAL).is_null() { return 0; }
-    let local = WindowRef::from_raw_unchecked(window).read(win::SCROLLOFF);
-    if local < 0 { reovim_base::option_values::SCROLLOFF.get() } else { local }
-});
 
 /// 'completeitemalign' was set: keep its parsed form for the popup menu.
 pub extern "C" fn reovim_did_set_completeitemalign(_args: &mut OptionSet<'_>) -> *const u8 {
@@ -1530,7 +1524,7 @@ option_cb!(reovim_did_set_fileformat, (args:&mut OptionSet<'_>) -> *const u8, {
     if !error.is_null(){return error;}
     lifecycle::reovim_redraw_titles();
     crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(buffer);
-    if reovim_get_fileformat(buffer)==2 || old.first()==Some(&b'm'){crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40);}
+    if reovim_get_fileformat(buffer)==2 || old.first()==Some(&b'm'){crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(args.buffer.as_ref(),40);}
     ptr::null()
 });
 pub extern "C" fn reovim_did_set_guicursor(_args: &mut OptionSet<'_>) -> *const u8 {
@@ -2730,7 +2724,7 @@ export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:
         if flags & (1<<22) != 0 { crate::value::window::eval_retired::reovim_window_redraw_level(window,40); }
         else if let Some(window) = LiveWindow::from_raw(window) { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
     }
-    if flags & (1<<9) != 0 { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40); }
+    if flags & (1<<9) != 0 && let Some(buffer) = LiveBuffer::from_raw(buffer) { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40); }
     if all { crate::options::host::all_redraw(40); }
 });
 export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) -> (), {

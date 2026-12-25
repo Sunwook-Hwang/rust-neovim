@@ -7,21 +7,13 @@ use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
 use core::ffi::{c_char, c_void};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef};
 
-pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
 pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
-use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
 
 // Static C callbacks of the retired file whose C signature differs from the host field.
-/// `static void reovim_cursor_redraw(void *w) { redraw_later(w, UPD_NOT_VALID); }`
-pub(crate) fn redraw(window: LiveWindow<'_>) {
-    // UPD_NOT_VALID
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { redraw_later(window.as_ptr(), 40) }
-}
 
 /// `reovim_cursor_host` of the retired `cursor.c`.
 macro_rules! entry {

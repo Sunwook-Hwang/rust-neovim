@@ -203,6 +203,10 @@ pub unsafe extern "C" fn reovim_redraw_later(window: *mut c_void, kind: i32) {
 pub(crate) fn redraw_live_later(win: &mut LiveWindowMut<'_>, kind: i32) {
     schedule(Some(win), kind);
 }
+pub(crate) fn redraw_later(win: LiveWindow<'_>, kind: i32) {
+    // SAFETY: `win` is live, and no other reference to it is used while the redraw is noted.
+    schedule(Some(&mut unsafe { win.raw().as_live_mut() }), kind);
+}
 pub fn reovim_set_must_redraw(kind: i32) {
     must_redraw(kind);
 }
@@ -449,20 +453,16 @@ fn should_cursorline_standout(
     cursorline || (is_current_win && conceallevel > 0 && !conceal_cursor_active)
 }
 
-fn conceal_cursor_live(live_win: LiveWindow<'_>) -> bool {
+/// Whether the cursor line in `live_win` should be concealed in the current mode.
+pub(crate) fn conceal_cursor_line(live_win: LiveWindow<'_>) -> bool {
     let real_state = crate::input::state::reovim_get_real_state();
     let concealcursor = live_win.read_cstr_bytes(win::CONCEALCURSOR);
     // SAFETY: Screen state global is initialized on the main editor thread.
     let state = unsafe { *Screen.state() };
     conceal_cursor_mode_matches(concealcursor, real_state, state)
 }
-/// Reports whether the cursor line in `window` should be concealed.
-pub fn reovim_conceal_cursor_line(window: WindowRef) -> bool {
-    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
-    let live_win = unsafe { window.as_live() };
-    conceal_cursor_live(live_win)
-}
-fn cursorline_standout_live(live_win: LiveWindow<'_>) -> bool {
+/// Whether the cursor line in `live_win` should stand out.
+pub(crate) fn win_cursorline_standout(live_win: LiveWindow<'_>) -> bool {
     let is_current_win = is_current_win(live_win.raw());
     let cursorline = live_win.read(win::CURSORLINE) != 0;
     let conceallevel = live_win.read(win::CONCEAL);
@@ -470,18 +470,12 @@ fn cursorline_standout_live(live_win: LiveWindow<'_>) -> bool {
         cursorline,
         is_current_win,
         conceallevel,
-        conceal_cursor_live(live_win),
+        conceal_cursor_line(live_win),
     )
-}
-/// Reports whether the cursorline in `window` should stand out.
-pub fn reovim_win_cursorline_standout(window: WindowRef) -> bool {
-    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
-    let live_win = unsafe { window.as_live() };
-    cursorline_standout_live(live_win)
 }
 fn win_update_cursorline_live(live_win: &mut LiveWindowMut<'_>, info: &mut FoldInfo) {
     let win_ref = live_win.as_ref().raw();
-    let standout = cursorline_standout_live(live_win.as_ref());
+    let standout = win_cursorline_standout(live_win.as_ref());
     let cursor_line = live_win.read(win::CURSOR).line;
     live_win.write(win::CURSORLINE_ROW, if standout { cursor_line } else { 0 });
     if live_win.read(win::CURSORLINE) != 0 {
@@ -502,7 +496,7 @@ pub fn reovim_conceal_check_cursor_line() {
     let Some(mut curwin) = host::curwin_live_mut() else {
         return;
     };
-    let should = conceal_cursor_live(curwin.as_ref());
+    let should = conceal_cursor_line(curwin.as_ref());
     if curwin.read(win::CONCEAL) <= 0
         || SCREEN_FLAGS.with(|f| f.conceal_cursor_used.get()) == should
     {
@@ -510,13 +504,10 @@ pub fn reovim_conceal_check_cursor_line() {
     }
     let line = curwin.read(win::CURSOR).line;
     schedule_range_live(&mut curwin, line, line);
-    // SAFETY: `curwin` and decoration/cursor globals are live on the main editor thread.
-    unsafe {
-        if crate::decoration::reovim_decor_conceal_line(curwin.as_ptr(), line - 1, true) {
-            crate::cursor::viewport::changed_window_setting(curwin.as_ref());
-        }
-        crate::cursor::viewport::scroll::curs_columns(curwin.as_ref(), true);
+    if crate::decoration::reovim_decor_conceal_line(curwin.as_ref(), line - 1, true) {
+        crate::cursor::viewport::changed_window_setting(curwin.as_ref());
     }
+    crate::cursor::viewport::scroll::curs_columns(curwin.as_ref(), true);
 }
 
 fn decimal_digit_count(mut line: i32) -> i32 {
@@ -568,10 +559,9 @@ fn number_width_live(live_win: &mut LiveWindowMut<'_>) -> i32 {
 }
 
 /// Computes the number-column width for `window`.
-pub fn reovim_number_width(window: WindowRef) -> i32 {
-    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
-    let mut live_win = unsafe { window.as_live_mut() };
-    number_width_live(&mut live_win)
+pub(crate) fn number_width(window: LiveWindow<'_>) -> i32 {
+    // SAFETY: `window` is live, and only the cached width in it is written.
+    number_width_live(&mut unsafe { window.raw().as_live_mut() })
 }
 
 fn trim_trailing_zero_sign_width(mut maximum: i32, counts: &[i32; 9]) -> i32 {
@@ -984,15 +974,12 @@ fn draw_sep_connectors_win(w: LiveWindow<'_>) {
         }
     }
 }
-/// # Safety
-/// `win` must point to a live `win_T` on the main editor thread.
-pub unsafe fn reovim_win_scroll_lines(win: *mut c_void, row: i32, count: i32) {
+pub(crate) fn win_scroll_lines(w: LiveWindow<'_>, row: i32, count: i32) {
     if !reovim_redrawing() || count == 0 {
         return;
     }
-    // SAFETY: Caller supplies a live `win_T` pointer; grid controller is initialized on the main thread.
+    // SAFETY: `w` is live, so its grid is; the grid controller is initialized on the main thread.
     unsafe {
-        let w = LiveWindowMut::from_raw(win).expect("non-null window");
         let mut col = 0;
         let mut row_offset = 0;
         let grid = crate::grid::controller::abi::reovim_grid_grid_adjust(
@@ -1000,8 +987,8 @@ pub unsafe fn reovim_win_scroll_lines(win: *mut c_void, row: i32, count: i32) {
             &mut row_offset,
             &mut col,
         );
-        let width = ((*grid).cols - col).min(w.as_ref().view_width());
-        let height = ((*grid).rows - row_offset).min(w.as_ref().view_height());
+        let width = ((*grid).cols - col).min(w.view_width());
+        let height = ((*grid).rows - row_offset).min(w.view_height());
         if row + count.wrapping_abs() >= height {
             return;
         }
@@ -1062,7 +1049,7 @@ fn win_draw_end_live(
                 );
             }
             if has_num && cpo_no_n {
-                let number = reovim_number_width(w.raw()) + 1;
+                let number = number_width(w) + 1;
                 n = crate::grid::controller::grid_line_fill(
                     n,
                     width.min(n + number),
@@ -2298,7 +2285,7 @@ pub(crate) fn reovim_win_update_top_rows(
     // SAFETY: `win_ptr` is a live `win_T` and decoration/fold queries run on the main thread.
     unsafe {
         while top < line_count
-            && crate::decoration::reovim_decor_conceal_line(win_ptr, top - 1, false)
+            && crate::decoration::reovim_decor_conceal_line(win.as_ref(), top - 1, false)
         {
             top += 1;
             crate::fold::reovim_fold_has(win_ptr, top, ptr::null_mut(), &mut top);
@@ -2344,7 +2331,7 @@ pub(crate) fn reovim_win_update_scroll_cache(
                     let mut line = win.read(win::TOPLINE);
                     while line < first_line.line {
                         count += i32::from(!crate::decoration::reovim_decor_conceal_line(
-                            win_ptr,
+                            win.as_ref(),
                             line - 1,
                             false,
                         ));
@@ -2372,7 +2359,7 @@ pub(crate) fn reovim_win_update_scroll_cache(
                         ) - win.read(win::OLD_TOPFILL);
                     }
                     if scrolled != 0 && scrolled < win.as_ref().view_height() - 2 {
-                        reovim_win_scroll_lines(win_ptr, 0, scrolled);
+                        win_scroll_lines(win.as_ref(), 0, scrolled);
                         *bottom_scroll_start = 0;
                         let known = win.read(win::LINES_VALID);
                         if known > 0 {
@@ -2402,7 +2389,7 @@ pub(crate) fn reovim_win_update_scroll_cache(
                     }
                     row -= win.read(win::TOPFILL);
                     if row > 0 {
-                        reovim_win_scroll_lines(win_ptr, 0, -row);
+                        win_scroll_lines(win.as_ref(), 0, -row);
                         *bottom_start = win.as_ref().view_height() - row;
                         *bottom_scroll_start = *bottom_start;
                     }
@@ -2702,7 +2689,6 @@ pub(crate) fn reovim_win_update_modified_scroll(
     win: &mut LiveWindowMut<'_>,
     state: &mut UpdateRows,
 ) {
-    let win_ptr = win.as_ptr();
     let line = state.line;
     let index = state.index;
     let row = state.row;
@@ -2732,51 +2718,48 @@ pub(crate) fn reovim_win_update_modified_scroll(
     let mut new_rows = 0;
     let mut destination = index;
     let mut current_line = line;
-    // SAFETY: `win_ptr` is live on the main editor thread for `plines` and `win_scroll_lines` FFI calls.
-    unsafe {
-        while current_line < *modified_bottom {
-            if reovim_base::editor_globals::dollar_vcol() >= 0
-                && is_curwin
-                && old_cursor_height > 0
-                && current_line == cursor_line
-            {
-                new_rows += old_cursor_height;
-                destination += 1;
-            } else {
-                let count = crate::cursor::viewport::correct_topline(
-                    win.as_ref(),
-                    current_line,
-                    Some(&mut current_line),
-                    true,
-                    None,
-                );
-                new_rows += count;
-                destination += i32::from(count > 0);
-            }
-            if new_rows > view_height - row - 2 {
-                new_rows = 9999;
-                break;
-            }
-            current_line += 1;
+    while current_line < *modified_bottom {
+        if reovim_base::editor_globals::dollar_vcol() >= 0
+            && is_curwin
+            && old_cursor_height > 0
+            && current_line == cursor_line
+        {
+            new_rows += old_cursor_height;
+            destination += 1;
+        } else {
+            let count = crate::cursor::viewport::correct_topline(
+                win.as_ref(),
+                current_line,
+                Some(&mut current_line),
+                true,
+                None,
+            );
+            new_rows += count;
+            destination += i32::from(count > 0);
         }
-        let extra_rows = new_rows - old_rows;
-        if extra_rows < 0 {
-            if row - extra_rows >= view_height - 2 {
-                *modified_bottom = i32::MAX;
-            } else {
-                reovim_win_scroll_lines(win_ptr, row, extra_rows);
-                *bottom_start = view_height + extra_rows;
-                *bottom_scroll_start = *bottom_start;
-            }
-        } else if extra_rows > 0 {
-            if row + extra_rows >= view_height - 2 {
-                *modified_bottom = i32::MAX;
-            } else {
-                reovim_win_scroll_lines(win_ptr, row + old_rows, extra_rows);
-                *bottom_scroll_start = 0;
-                if *top_end > row + old_rows {
-                    *top_end += extra_rows;
-                }
+        if new_rows > view_height - row - 2 {
+            new_rows = 9999;
+            break;
+        }
+        current_line += 1;
+    }
+    let extra_rows = new_rows - old_rows;
+    if extra_rows < 0 {
+        if row - extra_rows >= view_height - 2 {
+            *modified_bottom = i32::MAX;
+        } else {
+            win_scroll_lines(win.as_ref(), row, extra_rows);
+            *bottom_start = view_height + extra_rows;
+            *bottom_scroll_start = *bottom_start;
+        }
+    } else if extra_rows > 0 {
+        if row + extra_rows >= view_height - 2 {
+            *modified_bottom = i32::MAX;
+        } else {
+            win_scroll_lines(win.as_ref(), row + old_rows, extra_rows);
+            *bottom_scroll_start = 0;
+            if *top_end > row + old_rows {
+                *top_end += extra_rows;
             }
         }
     }
@@ -3037,7 +3020,11 @@ fn win_update_rows(
                 }
                 let plan = RenderPlan::of(win_ptr);
                 let concealed = plan.conceal_lines
-                    && crate::decoration::reovim_decor_conceal_line(win_ptr, state.line - 1, false);
+                    && crate::decoration::reovim_decor_conceal_line(
+                        win.as_ref(),
+                        state.line - 1,
+                        false,
+                    );
                 if concealed && crate::cursor::plines::fill(win.as_ref(), state.line) == 0 {
                     let count = if fold.lines != 0 { fold.lines } else { 1 };
                     if state.line == state.modified_top && state.line < state.modified_bottom {
@@ -3109,18 +3096,22 @@ fn win_update_rows(
                     state.did_update = if fold.lines > 0 { 3 } else { 2 };
                     let plan = RenderPlan::of(win_ptr);
                     let virtual_below = plan.virt_lines
-                        && crate::decoration::reovim_decor_virt_lines(
-                            win_ptr,
+                        && crate::decoration::decor_virt_lines(
+                            win.as_ref(),
                             last_line,
                             last_line + 1,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
+                            None,
+                            None,
                             true,
                         ) > 0;
                     while !virtual_below
                         && plan.conceal_lines
                         && last_line < line_count
-                        && crate::decoration::reovim_decor_conceal_line(win_ptr, last_line, false)
+                        && crate::decoration::reovim_decor_conceal_line(
+                            win.as_ref(),
+                            last_line,
+                            false,
+                        )
                     {
                         last_line += 1;
                         crate::fold::reovim_fold_has(
@@ -3488,7 +3479,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         win_update_cursorline_live(&mut win, &mut cursor_fold);
         let is_curwin = is_current_win(win.as_ref().raw());
         if is_curwin {
-            let used = conceal_cursor_live(win.as_ref());
+            let used = conceal_cursor_line(win.as_ref());
             SCREEN_FLAGS.with(|f| f.conceal_cursor_used.set(used));
         }
         crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win_ptr);
@@ -3644,7 +3635,6 @@ impl Screen {
 
 pub(crate) use reovim_default_grid_alloc as default_grid_alloc;
 pub(crate) use reovim_redraw_buf_line_later as redraw_buf_line_later;
-pub(crate) use reovim_redraw_later as redraw_later;
 pub(crate) use reovim_redraw_statuslines as redraw_statuslines;
 pub(crate) use reovim_screenclear as screenclear;
 pub(crate) use reovim_setcursor as setcursor;

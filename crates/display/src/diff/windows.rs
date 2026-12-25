@@ -169,7 +169,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         {
             (diff_update_host().files.error)(4);
         }
-        reovim_upcall_l6s_redraw_later(win, 40);
+        reovim_upcall_l6s_redraw_later(win_ref.as_live(), 40);
     }
 }
 

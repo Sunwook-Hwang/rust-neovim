@@ -372,7 +372,7 @@ pub(crate) fn reovim_win_line(
         let conceal_attribute = attribute(win_ref, CONCEAL_ATTRIBUTE);
         let mut concealing = false;
         // Only a concealed cursor line moves the cursor on the screen: its column is found below.
-        let mut cursor_done = !(current && crate::screen::reovim_conceal_cursor_line(win_ref));
+        let mut cursor_done = !(current && crate::screen::conceal_cursor_line(win_ref.as_live()));
         let mut match_character = 0;
         let mut last_column = false;
         let mut eol_pending = true;
