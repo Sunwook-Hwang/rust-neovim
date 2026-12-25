@@ -5,9 +5,15 @@ use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::LiveBuffer;
 
 macro_rules! upcall_export {
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub(crate) extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)]
         pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller obeys target L2 ABI contract; static hosts are singletons.
             unsafe { $body }
@@ -15,7 +21,7 @@ macro_rules! upcall_export {
     };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)]
         pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
             // SAFETY: Caller obeys target L2 ABI contract; static hosts are singletons.
             unsafe { $body }
@@ -31,7 +37,7 @@ upcall_export!(
     (list: *mut u8, short: *mut u8, full: *mut u8, scratch: *mut u8, cap: usize) -> bool,
     super::patterns::matches_list(list, short, full, scratch, cap)
 );
-upcall_export!(reovim_upcall_l2_shorten_fnames, (force: i32), super::retired::c_shorten_fnames(force));
+upcall_export!(safe reovim_upcall_l2_shorten_fnames, (force: i32), super::retired::c_shorten_fnames(force));
 upcall_export!(reovim_upcall_l2_readfile, (fname: *mut u8, sfname: *mut u8, from: i32, skip: i32, count: i32, eap: *mut Exarg, flags: i32, silent: bool) -> i32, super::read::readfile(fname, sfname, from, skip, count, eap, flags, silent));
 upcall_export!(reovim_upcall_l2_time_differs, (file_info: *const c_void, mtime: i64, mtime_ns: i64) -> bool, super::retired::c_time_differs(file_info.cast(), mtime, mtime_ns));
 upcall_export!(reovim_upcall_l2_buf_check_timestamp, (buf: *mut c_void) -> i32, super::retired::c_buf_check_timestamp(buf));
@@ -57,11 +63,11 @@ upcall_export!(
         );
     }
 );
-upcall_export!(reovim_upcall_l2_msg_add_lines, (insert_space: i32, lnum: i32, nchars: i64), super::messages::count(insert_space, lnum, nchars));
+upcall_export!(safe reovim_upcall_l2_msg_add_lines, (insert_space: i32, lnum: i32, nchars: i64), super::messages::count(insert_space, lnum, nchars));
 upcall_export!(reovim_upcall_l2_buf_store_file_info, (buf: *mut c_void, file_info: *const c_void), super::retired::c_buf_store_file_info(buf, file_info.cast()));
 upcall_export!(reovim_upcall_l2_get_fio_flags, (name: *const u8) -> i32, super::encoding::reovim_fileio_encoding_flags(name));
 upcall_export!(reovim_upcall_l2_modname, (fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8, super::retired::c_modname(fname, ext, prepend_dot));
-upcall_export!(reovim_upcall_l2_msg_add_fileformat, (eol_type: i32) -> bool, super::messages::format(eol_type));
+upcall_export!(safe reovim_upcall_l2_msg_add_fileformat, (eol_type: i32) -> bool, super::messages::format(eol_type));
 upcall_export!(
     reovim_upcall_l2_set_rw_fname,
     (fname: *const u8, sfname: *const u8) -> i32,
