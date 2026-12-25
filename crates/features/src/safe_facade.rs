@@ -374,19 +374,30 @@ impl<'a> DictMut<'a> {
         unsafe { value::reovim_tv_dict_add_str_len(self.0, key.as_ptr(), key.len(), s, -1) != 0 }
     }
 
+    /// Inserts a byte slice (truncated at the first NUL if any) under `key`, returning `true` on success.
+    #[inline]
+    pub fn add_bytes(&mut self, key: &str, value: &[u8]) -> bool {
+        let Ok(len) = i32::try_from(value.len()) else {
+            return false;
+        };
+        // SAFETY: `self.0` is a valid mutable `Dict`, `key` has `key.len()` readable bytes,
+        // and `value` has `len` readable bytes.
+        unsafe {
+            value::reovim_tv_dict_add_str_len(self.0, key.as_ptr(), key.len(), value.as_ptr(), len)
+                != 0
+        }
+    }
+
     /// Inserts an empty string (`""`) under `key`, returning `true` on success.
     #[inline]
     pub fn add_empty_str(&mut self, key: &str) -> bool {
-        // SAFETY: `c""` is a static NUL-terminated string.
-        unsafe { self.add_cstr_ptr(key, c"".as_ptr().cast()) }
+        self.add_bytes(key, b"")
     }
 
     /// Inserts a single-byte string (e.g. quickfix `type`) under `key`.
     #[inline]
     pub fn add_single_byte_str(&mut self, key: &str, byte: u8) -> bool {
-        let buf = [byte, 0];
-        // SAFETY: `buf` is a 2-byte NUL-terminated stack array valid for the duration of the call.
-        unsafe { self.add_cstr_ptr(key, buf.as_ptr()) }
+        self.add_bytes(key, core::slice::from_ref(&byte))
     }
 
     /// Inserts a copy of `tv` under `key`, returning `true` on success.
