@@ -292,6 +292,10 @@ fn user_subpath_bytes(index: usize, name_bytes: &[u8]) -> Vec<u8> {
     )
 }
 
+pub(crate) fn user_conf_subpath_cstr(name: &CStr) -> Vec<u8> {
+    user_subpath_bytes(CONFIG, name.to_bytes_with_nul())
+}
+
 pub fn stdpaths_user_conf_subpath(name: &CStr) -> *mut u8 {
     let bytes = user_subpath_bytes(CONFIG, name.to_bytes());
     alloc_cstr(&bytes)
@@ -303,7 +307,6 @@ pub(crate) fn user_state_subpath(name: &CStr, trailing: usize, escape_commas: bo
     format_state_subpath(&path, trailing, escape_commas, PATHSEP).unwrap_or(path)
 }
 
-pub(crate) use reovim_get_appname as get_appname;
 pub use reovim_get_appname as entry_get_appname;
 
 pub extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
