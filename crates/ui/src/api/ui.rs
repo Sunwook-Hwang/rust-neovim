@@ -88,6 +88,8 @@ pub struct RemoteUi {
     /// rvi client option `rvi_ascii_runs`: send ASCII runs as one `grid_line` element.
     /// Appended last so `crate::ui::RemoteUi` stays a layout prefix.
     pub ascii_runs: bool,
+    /// Owned `term_name` reported by `nvim_list_uis()`, replacing raw `xmalloc`/`xfree` ownership.
+    pub(crate) term_name_owned: Option<std::ffi::CString>,
 }
 
 impl RemoteUi {
@@ -134,6 +136,7 @@ impl RemoteUi {
             client_col: -1,
             wildmenu_active: false,
             ascii_runs: false,
+            term_name_owned: None,
         }
     }
 
@@ -163,18 +166,14 @@ impl RemoteUi {
 
 impl Drop for RemoteUi {
     fn drop(&mut self) {
-        // SAFETY: Non-null `packer.start` and `term_name` were allocated for `self` via
-        // `reovim_alloc_block` / `reovim_xstrndup` and remain exclusively owned on drop.
+        // SAFETY: Non-null `packer.start` was allocated for `self` via `reovim_alloc_block`
+        // and remains exclusively owned on drop.
         unsafe {
             if !self.packer.start.is_null() {
                 allocation::reovim_free_block(self.packer.start.cast());
                 self.packer.start = ptr::null_mut();
                 self.packer.cursor = ptr::null_mut();
                 self.packer.end = ptr::null_mut();
-            }
-            if !self.term_name.is_null() {
-                allocation::reovim_xfree(self.term_name.cast());
-                self.term_name = ptr::null_mut();
             }
         }
     }
@@ -1641,11 +1640,8 @@ fn set_option(
         // `reovim_set_tty_option` runs on the main thread.
         unsafe {
             crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
-            if !ui.term_name.is_null() {
-                allocation::reovim_xfree(ui.term_name.cast());
-            }
         }
-        ui.term_name = helpers::alloc_nul_bytes(term_bytes);
+        ui.term_name_owned = std::ffi::CString::new(term_bytes).ok();
     }
     match outcome.effect {
         UiOptionEffect::None => false,

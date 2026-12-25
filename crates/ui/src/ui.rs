@@ -1286,16 +1286,12 @@ struct UiInfoSnapshot {
 
 impl UiInfoSnapshot {
     fn from_ui(ui: &FullRemoteUi) -> Self {
-        let term_name = (!ui.term_name.is_null()).then(|| {
-            // SAFETY: A non-null `term_name` is the UI's owned NUL-terminated `xmalloc` copy.
-            unsafe { core::ffi::CStr::from_ptr(ui.term_name.cast()) }.to_owned()
-        });
         Self {
             width: ui.width,
             height: ui.height,
             rgb: ui.rgb,
             override_capabilities: ui.override_capabilities,
-            term_name,
+            term_name: ui.term_name_owned.clone(),
             term_colors: ui.term_colors,
             stdin_tty: ui.stdin_tty,
             stdout_tty: ui.stdout_tty,
@@ -1923,13 +1919,16 @@ mod tests {
         let mut ui = test_ui(100, 40, true, exts);
         ui.channel = 7;
         ui.term_colors = 256;
+        ui.term_name_owned = Some(std::ffi::CString::new("xterm-256color").unwrap());
         let snapshot = UiInfoSnapshot::from_ui(&ui);
 
+        assert_eq!(snapshot.term_name.as_deref(), Some(c"xterm-256color"));
         assert_eq!(ui_info_pairs(&snapshot, EMPTY_API_STRING).len(), 19);
 
         let mut exts_with_debug = exts;
         exts_with_debug[9] = true;
         let snapshot_debug = UiInfoSnapshot::from_ui(&test_ui(100, 40, false, exts_with_debug));
+        assert_eq!(snapshot_debug.term_name, None);
         assert_eq!(ui_info_pairs(&snapshot_debug, EMPTY_API_STRING).len(), 20);
     }
 
