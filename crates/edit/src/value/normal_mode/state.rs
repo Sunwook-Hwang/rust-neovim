@@ -357,8 +357,7 @@ fn normal_check_safe_state() {
 
 fn fold_any_current_win() -> bool {
     crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        // SAFETY: Single-threaded editor runtime; `w` is the live current window.
-        unsafe { crate::fold::reovim_fold_any(w.as_ptr()) != 0 }
+        crate::cursor::retired::any_fold(w.raw())
     })
 }
 
