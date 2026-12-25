@@ -1,5 +1,5 @@
-//! Retired `event/libuv_proc.c` (`REOVIM_RUST_CORE`): exports `libuv_proc_spawn`,
-//! `libuv_proc_close`, typed socket/server diagnostic loggers, and process teardown flags.
+//! Retired `event/libuv_proc.c` (`REOVIM_RUST_CORE`): typed socket/server diagnostic loggers,
+//! process teardown flags, and event/server host shims.
 #![allow(
     non_upper_case_globals,
     non_snake_case,
@@ -7,10 +7,6 @@
     dead_code
 )]
 
-pub use super::{
-    reovim_event_libuv_proc_libuv_proc_close as libuv_proc_close,
-    reovim_event_libuv_proc_libuv_proc_spawn as libuv_proc_spawn,
-};
 use crate::runtime_rs::uv::error::UvError;
 use crate::startup::globals_retired as globals;
 use core::{
@@ -35,7 +31,6 @@ const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
 const IOSIZE: usize = 1025;
-const K_XDG_RUNTIME_DIR: i32 = 4;
 const VV_SEND_SERVER: i32 = 28;
 
 // File-scope statics previously defined in `event/libuv_proc.c`.
@@ -188,10 +183,6 @@ pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
     );
 }
 
-pub(crate) fn reovim_server_runtime_dir() -> *mut u8 {
-    crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR)
-}
-
 pub fn reovim_server_primary() -> *const u8 {
     // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; returns borrowed NUL-terminated string.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER).cast_const() }
@@ -206,15 +197,6 @@ pub(crate) fn reovim_server_primary_set(value: Option<&core::ffi::CStr>) {
 /// Pure Safe Rust truncation of a server address for diagnostic logging (max 40 bytes).
 pub fn truncate_server_address(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes.len().min(40)]
-}
-
-/// Pure Safe Rust format template selector for server initialization errors.
-pub fn server_init_error_fmt(supplied: bool) -> &'static core::ffi::CStr {
-    if supplied {
-        c"Failed to --listen: %s: \"%s\""
-    } else {
-        c"Failed $NVIM_LISTEN_ADDRESS: %s: \"%s\""
-    }
 }
 
 /// Pure Safe Rust fallback reason for non-libuv server initialization errors.
@@ -275,8 +257,8 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
 mod libuv_proc_retired_safe_tests {
     use super::{
         LOGLVL_ERR, LOGLVL_WRN, ServerLogEvent, SocketLogEvent, format_server_init_error,
-        format_server_log_event, format_socket_log_event, server_init_error_fmt,
-        server_init_non_uv_reason, truncate_server_address,
+        format_server_log_event, format_socket_log_event, server_init_non_uv_reason,
+        truncate_server_address,
     };
 
     #[test]
@@ -284,14 +266,6 @@ mod libuv_proc_retired_safe_tests {
         assert_eq!(truncate_server_address(b"short"), b"short");
         let long = [b'x'; 64];
         assert_eq!(truncate_server_address(&long).len(), 40);
-        assert_eq!(
-            server_init_error_fmt(true),
-            c"Failed to --listen: %s: \"%s\""
-        );
-        assert_eq!(
-            server_init_error_fmt(false),
-            c"Failed $NVIM_LISTEN_ADDRESS: %s: \"%s\""
-        );
         assert_eq!(server_init_non_uv_reason(1), c"empty address");
         assert_eq!(server_init_non_uv_reason(0), c"?");
         assert_eq!(server_init_non_uv_reason(2), c"?");
