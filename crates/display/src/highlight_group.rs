@@ -361,9 +361,8 @@ pub unsafe extern "C" fn reovim_syn_ns_id2attr(
         }
     }
 }
-/// # Safety
-/// Host references mutable native groups and normal colors.
-pub unsafe extern "C" fn reovim_highlight_attr_set_all() {
+/// Refreshes cached highlight attributes for every group after Normal colors change.
+pub extern "C" fn reovim_highlight_attr_set_all() {
     let normal_fg = reovim_base::editor_globals::normal_fg();
     let normal_bg = reovim_base::editor_globals::normal_bg();
     let mut index = 0;
@@ -495,6 +494,20 @@ fn classify_color_index(index: i32) -> ColorIndexTarget {
             -4 => ColorIndexTarget::Bg,
             _ => ColorIndexTarget::Invalid,
         }
+    }
+}
+
+fn color_index_to_cstr(index: i32, value: i32, hex: &mut [u8; 8]) -> Option<&core::ffi::CStr> {
+    match classify_color_index(index) {
+        ColorIndexTarget::TableIndex(i) => Some(retired::color_name_table[i].name),
+        ColorIndexTarget::None => None,
+        ColorIndexTarget::Fg => Some(c"fg"),
+        ColorIndexTarget::Bg => Some(c"bg"),
+        ColorIndexTarget::Hex => {
+            *hex = host::format_hex_bytes(value);
+            core::ffi::CStr::from_bytes_with_nul(hex).ok()
+        }
+        ColorIndexTarget::Invalid => std::process::abort(),
     }
 }
 
@@ -1338,9 +1351,8 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
     }
 }
 
-/// # Safety
-/// Host references live built-in group tables, UI attributes and provider caches.
-pub unsafe extern "C" fn reovim_highlight_changed() {
+/// Recomputes built-in UI highlight attributes and invalidates provider caches.
+pub extern "C" fn reovim_highlight_changed() {
     // SAFETY: Highlight globals, built-in name tables, and UI attribute arrays are live on the main thread.
     unsafe {
         let mut status = -1;
@@ -1845,58 +1857,62 @@ fn parse_attr_list(mut input: &[u8]) -> Option<i32> {
     Some(attr)
 }
 
-pub unsafe fn list_argument(
+#[derive(Clone, Copy)]
+enum ListArgValue<'a> {
+    Attrs(i32),
+    Number(i32),
+    Text(&'a core::ffi::CStr),
+}
+
+fn list_argument(
     id: i32,
     did_header: bool,
-    kind: i32,
-    integer: i32,
-    text: *const u8,
+    value: Option<ListArgValue<'_>>,
     name: &core::ffi::CStr,
 ) -> bool {
-    // SAFETY: Optional `text` is a valid NUL-terminated string when `kind == 2`; message globals are live.
-    unsafe {
-        if reovim_base::editor_globals::got_int() {
-            return false;
-        }
-        if (kind == 2 && text.is_null()) || (kind != 2 && integer == 0) {
-            return did_header;
-        }
-        let mut buffer = [0u8; 100];
-        let mut value = buffer.as_ptr();
-        if kind == 3 {
+    if reovim_base::editor_globals::got_int() {
+        return false;
+    }
+    let Some(value) = value else {
+        return did_header;
+    };
+    let mut buffer = [0u8; 100];
+    let text = match value {
+        ListArgValue::Attrs(0) | ListArgValue::Number(0) => return did_header,
+        ListArgValue::Number(integer) => {
             let mut scratch = [0u8; 20];
             let len = host::format_number_bytes(integer.wrapping_sub(1), &mut scratch);
             buffer[..len].copy_from_slice(&scratch[..len]);
-        } else if kind == 2 {
-            value = text;
-        } else {
-            format_attr_list(integer, &mut buffer);
+            core::ffi::CStr::from_bytes_until_nul(&buffer).unwrap_or(c"")
         }
-        let name_bytes = name.to_bytes();
-        let name_length = name_bytes.len() as i32;
+        ListArgValue::Attrs(integer) => {
+            format_attr_list(integer, &mut buffer);
+            core::ffi::CStr::from_bytes_until_nul(&buffer).unwrap_or(c"")
+        }
+        ListArgValue::Text(cstr) => cstr,
+    };
+    let name_bytes = name.to_bytes();
+    let name_length = name_bytes.len() as i32;
+    // SAFETY: `text` is a valid NUL-terminated `CStr` and message globals are live on the main thread.
+    unsafe {
         list_header(
             did_header,
-            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(value) + name_length + 1,
+            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(text.as_ptr().cast())
+                + name_length
+                + 1,
             id,
             false,
         );
-        if !reovim_base::editor_globals::got_int() {
-            if !name_bytes.is_empty() {
-                crate::message::msg_puts_hl_bytes(name_bytes, host::display_highlight(), false);
-                crate::message::msg_puts_hl_bytes(b"=", host::display_highlight(), false);
-            }
-            crate::message::msg_outtrans_bytes(
-                core::ffi::CStr::from_ptr(value.cast()).to_bytes(),
-                0,
-                false,
-            );
-        }
-        true
     }
+    if !reovim_base::editor_globals::got_int() {
+        if !name_bytes.is_empty() {
+            crate::message::msg_puts_hl_bytes(name_bytes, host::display_highlight(), false);
+            crate::message::msg_puts_hl_bytes(b"=", host::display_highlight(), false);
+        }
+        crate::message::msg_outtrans_bytes(text.to_bytes(), 0, false);
+    }
+    true
 }
-/// # Safety
-/// ID and strings follow native highlight listing contracts.
-pub use self::list_argument as reovim_highlight_list_arg;
 /// # Safety
 /// ID names a native highlight group and message services remain live.
 pub use self::list_header as reovim_syn_list_header;
@@ -1911,23 +1927,43 @@ pub extern "C" fn reovim_highlight_list_one(id: i32) {
             return;
         }
         let mut did_header = false;
-        did_header = list_argument(id, did_header, 1, g.cterm, ptr::null(), c"cterm");
-        did_header = list_argument(id, did_header, 3, g.cterm_fg, ptr::null(), c"ctermfg");
-        did_header = list_argument(id, did_header, 3, g.cterm_bg, ptr::null(), c"ctermbg");
-        did_header = list_argument(id, did_header, 1, g.gui, ptr::null(), c"gui");
-        let mut hex = [0u8; 8];
-        let color = reovim_coloridx_to_name(g.rgb_fg_index, g.rgb_fg, hex.as_mut_ptr());
-        did_header = list_argument(id, did_header, 2, 0, color, c"guifg");
-        let color = reovim_coloridx_to_name(g.rgb_bg_index, g.rgb_bg, hex.as_mut_ptr());
-        did_header = list_argument(id, did_header, 2, 0, color, c"guibg");
-        let color = reovim_coloridx_to_name(g.rgb_sp_index, g.rgb_sp, hex.as_mut_ptr());
-        did_header = list_argument(id, did_header, 2, 0, color, c"guisp");
+        did_header = list_argument(id, did_header, Some(ListArgValue::Attrs(g.cterm)), c"cterm");
         did_header = list_argument(
             id,
             did_header,
-            3,
-            g.blend.wrapping_add(1),
-            ptr::null(),
+            Some(ListArgValue::Number(g.cterm_fg)),
+            c"ctermfg",
+        );
+        did_header = list_argument(
+            id,
+            did_header,
+            Some(ListArgValue::Number(g.cterm_bg)),
+            c"ctermbg",
+        );
+        did_header = list_argument(id, did_header, Some(ListArgValue::Attrs(g.gui)), c"gui");
+        let mut hex = [0u8; 8];
+        did_header = list_argument(
+            id,
+            did_header,
+            color_index_to_cstr(g.rgb_fg_index, g.rgb_fg, &mut hex).map(ListArgValue::Text),
+            c"guifg",
+        );
+        did_header = list_argument(
+            id,
+            did_header,
+            color_index_to_cstr(g.rgb_bg_index, g.rgb_bg, &mut hex).map(ListArgValue::Text),
+            c"guibg",
+        );
+        did_header = list_argument(
+            id,
+            did_header,
+            color_index_to_cstr(g.rgb_sp_index, g.rgb_sp, &mut hex).map(ListArgValue::Text),
+            c"guisp",
+        );
+        did_header = list_argument(
+            id,
+            did_header,
+            Some(ListArgValue::Number(g.blend.wrapping_add(1))),
             c"blend",
         );
         if g.link != 0 && !reovim_base::editor_globals::got_int() {
@@ -1943,7 +1979,7 @@ pub extern "C" fn reovim_highlight_list_one(id: i32) {
             );
         }
         if !did_header {
-            list_argument(id, did_header, 2, 0, c"cleared".as_ptr().cast(), c"");
+            list_argument(id, did_header, Some(ListArgValue::Text(c"cleared")), c"");
         }
         if reovim_base::option_values::VERBOSE.get() > 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(g.script_context);
@@ -2991,6 +3027,22 @@ mod tests {
                 name_len: 6,
                 rest_start: 15,
             }
+        );
+    }
+
+    #[test]
+    fn color_index_to_cstr_formats_named_special_and_hex_colors() {
+        let mut hex = [0u8; 8];
+        assert_eq!(color_index_to_cstr(-1, 0, &mut hex), None);
+        assert_eq!(color_index_to_cstr(-3, 0, &mut hex), Some(c"fg"));
+        assert_eq!(color_index_to_cstr(-4, 0, &mut hex), Some(c"bg"));
+        assert_eq!(
+            color_index_to_cstr(-2, 0x12ab34, &mut hex),
+            Some(c"#12ab34")
+        );
+        assert_eq!(
+            color_index_to_cstr(0, 0, &mut hex),
+            Some(retired::color_name_table[0].name)
         );
     }
 

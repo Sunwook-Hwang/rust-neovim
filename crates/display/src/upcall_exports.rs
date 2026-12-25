@@ -97,7 +97,7 @@ e!(reovim_upcall_l4d_hg_syn_name2id_len, (name: *const u8, len: usize) -> N, cra
 e!(reovim_upcall_l4d_hg_syn_id2attr, (id: N) -> N, crate::highlight_group::boundary::reovim_group_syn_id2attr(id));
 e!(reovim_upcall_l4d_hg_syn_ns_id2attr, (ns_id: N, hl_id: N, optional: *mut B) -> N, crate::highlight_group::retired::syn_ns_id2attr(ns_id, hl_id, optional));
 e!(
-    reovim_upcall_l4d_hg_changed,
+    safe reovim_upcall_l4d_hg_changed,
     (),
     crate::highlight_group::retired::highlight_changed()
 );
