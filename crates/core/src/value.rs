@@ -420,41 +420,36 @@ impl Value {
     pub fn get_number(&self, error: Option<&mut bool>) -> i64 {
         match self.payload() {
             TypedPayload::Number(number) => return number,
-            TypedPayload::Text(text) => {
-                let mut n = 0;
-                if !text.is_null() {
-                    // SAFETY: a String value holds a NUL-terminated text, and only `n` is written.
-                    unsafe {
-                        crate::text::reovim_text_str2nr(
-                            text,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
-                            15,
-                            &mut n,
-                            ptr::null_mut(),
-                            0,
-                            false,
-                            ptr::null_mut(),
-                        );
-                    }
-                }
-                return n;
+            TypedPayload::Text(_) => {
+                let Some(text) = self.as_text() else {
+                    return 0;
+                };
+                let Some((_, _, value, negative, _)) =
+                    reovim_base::text::str2nr_bytes(text.to_bytes(), 15, false)
+                else {
+                    return 0;
+                };
+                return if value > i64::MAX as u64 {
+                    if negative { i64::MIN } else { i64::MAX }
+                } else if negative {
+                    -(value as i64)
+                } else {
+                    value as i64
+                };
             }
             TypedPayload::Bool(small) => return i64::from(small == 1),
             TypedPayload::Special(_) => return 0,
-            // SAFETY: both messages are static text.
-            TypedPayload::Unknown => unsafe {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    host::intern_error(),
-                    c"tv_get_number(UNKNOWN)".as_ptr().cast(),
+            TypedPayload::Unknown => {
+                crate::message::semsg_fmt(
+                    c"E685: Internal error: %s",
+                    &[crate::message::FormatArg::Str(c"tv_get_number(UNKNOWN)")],
                 );
-            },
-            // SAFETY: as above.
-            _ => unsafe {
-                (crate::value::typval_retired::reovim_value_message)(host::num_error_for(
-                    self.kind,
-                ));
-            },
+            }
+            _ => {
+                if let Some(msg) = number_conversion_error(self.kind) {
+                    crate::message::emsg_cstr(msg);
+                }
+            }
         }
         match error {
             None => -1,
@@ -1785,6 +1780,20 @@ kernel!(value_number, reovim_tv_get_number_chk, (tv: *const Value, error: *mut b
     // SAFETY: caller passes a valid `Value` and null or writable `error` flag.
     unsafe { (*tv).get_number(error.as_mut()) }
 });
+/// Pure Safe Rust diagnostic message for converting a non-numeric `Value` kind to Number.
+#[inline]
+fn number_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        UNKNOWN => Some(c"E685: using an invalid value as a Number"),
+        FUNC | PARTIAL => Some(c"E703: Using a Funcref as a Number"),
+        LIST => Some(c"E745: Using a List as a Number"),
+        DICT => Some(c"E728: Using a Dictionary as a Number"),
+        FLOAT => Some(c"E805: Using a Float as a Number"),
+        BLOB => Some(c"E974: Using a Blob as a Number"),
+        _ => None,
+    }
+}
+
 /// Pure Safe Rust diagnostic message for converting a non-numeric `Value` kind to Float.
 #[inline]
 pub fn float_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
@@ -3499,5 +3508,57 @@ mod layout_tests {
         );
         src.set_number(-9);
         assert_eq!(src.scalar_snapshot(), Some(ScalarSnapshot::Number(-9)));
+    }
+
+    #[test]
+    fn number_conversion_error_and_scalar_get_number() {
+        assert_eq!(
+            number_conversion_error(LIST),
+            Some(c"E745: Using a List as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(DICT),
+            Some(c"E728: Using a Dictionary as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(FLOAT),
+            Some(c"E805: Using a Float as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(BLOB),
+            Some(c"E974: Using a Blob as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(FUNC),
+            Some(c"E703: Using a Funcref as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(PARTIAL),
+            Some(c"E703: Using a Funcref as a Number")
+        );
+        assert_eq!(number_conversion_error(NUMBER), None);
+        assert_eq!(number_conversion_error(STRING), None);
+        assert_eq!(number_conversion_error(99), None);
+
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Number(-42), 0).get_number(None),
+            -42
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Bool(1), 0).get_number(None),
+            1
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Bool(0), 0).get_number(None),
+            0
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Special(0), 0).get_number(None),
+            0
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0).get_number(None),
+            0
+        );
     }
 }
