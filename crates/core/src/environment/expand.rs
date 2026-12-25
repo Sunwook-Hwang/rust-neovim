@@ -327,6 +327,11 @@ pub fn expand_env_owned(src: &CStr) -> Vec<u8> {
     expand_env_bytes(src, false, MAXPATHL as usize)
 }
 
+/// Like [`expand_env_owned`] for text that is one file name: a `~` after a space is kept.
+pub fn expand_env_file_name(src: &CStr) -> Vec<u8> {
+    expand_env_bytes(src, true, MAXPATHL as usize)
+}
+
 pub use self::reovim_expand_env as expand_env;
 
 pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {

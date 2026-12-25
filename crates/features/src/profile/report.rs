@@ -1,11 +1,11 @@
 //! Profile reports traverse Native script/function objects without C control loops.
 use super::*;
-use crate::ffi::libc_ext::{fclose, fwrite};
+use crate::ffi::libc_ext::fclose;
 use crate::profile_retired::{
-    IOSIZE, add_profile_wait_time, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname,
-    hash_removed, os_fopen, os_hrtime, profile_fname, reovim_profile_error,
-    reovim_profile_not_open, reovim_profile_set_flag, script_items, set_profile_fname,
-    set_profile_wait_time, vim_fgets, xfree,
+    IOSIZE, add_profile_wait_time, ex_breakadd, func_tbl_get, get_scriptname, hash_removed,
+    os_fopen, os_hrtime, profile_fname, reovim_profile_error, reovim_profile_not_open,
+    reovim_profile_set_flag, script_items, set_profile_fname, set_profile_wait_time, vim_fgets,
+    xfree,
 };
 use crate::value::abi_types::ExCommand;
 use core::{ffi::CStr, mem::offset_of};
@@ -200,14 +200,17 @@ pub(crate) fn truncate_utf8_io_line(buf: &mut [u8]) {
     }
 }
 
-#[inline]
-fn write_c_stream(file: *mut c_void, bytes: &[u8]) {
-    if !bytes.is_empty() {
-        // SAFETY: `file` is a valid open `FILE*` and `bytes` is readable for `bytes.len()`.
-        unsafe {
-            let _ = fwrite(bytes.as_ptr().cast(), 1, bytes.len(), file);
-        }
-    }
+fn create_profile_output(path: &CStr) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()))
+    };
+    #[cfg(not(unix))]
+    let owned = String::from_utf8_lossy(path.to_bytes());
+    #[cfg(not(unix))]
+    let path = std::path::Path::new(owned.as_ref());
+    std::fs::File::create(path)
 }
 
 struct FuncSummary<'a> {
@@ -364,23 +367,17 @@ fn append_profile_report_scripts(out: &mut Vec<u8>) {
 
 /// Dumps collected script and function profiling reports to the configured output file.
 pub extern "C" fn reovim_profile_dump() {
-    let fname = profile_fname();
-    if fname.is_null() {
+    let Some(fname) = profile_fname() else {
         return;
-    }
+    };
+    let Ok(mut file) = create_profile_output(&fname) else {
+        reovim_profile_not_open(&fname);
+        return;
+    };
     let mut out = Vec::with_capacity(4096);
-    // SAFETY: `fname` is editor-thread owned and `os_fopen`/`fclose` pair cleanly.
-    unsafe {
-        let file = os_fopen(fname, c"w".as_ptr().cast());
-        if file.is_null() {
-            reovim_profile_not_open(CStr::from_ptr(fname.cast()));
-        } else {
-            append_profile_report_scripts(&mut out);
-            append_profile_report_functions(&mut out);
-            write_c_stream(file, &out);
-            fclose(file);
-        }
-    }
+    append_profile_report_scripts(&mut out);
+    append_profile_report_functions(&mut out);
+    let _ = file.write_all(&out);
 }
 /// # Safety
 /// Command and pause timer follow Native Ex and profiling-state layouts.
@@ -390,13 +387,13 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
     }
     // SAFETY: `command` is a valid `ExCommand` and `pause` is writable on the editor thread.
     unsafe {
-        let arg = (*command).arg;
-        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
+        let arg = CStr::from_ptr((*command).arg.cast());
+        let arg_bytes = arg.to_bytes();
         let parsed = ProfileCommand::parse(arg_bytes);
         if let ProfileCommand::Start(tail) = parsed {
             let tail_offset = tail.as_ptr().offset_from(arg_bytes.as_ptr()) as usize;
-            xfree(profile_fname().cast());
-            set_profile_fname(expand_env_save_opt(arg.add(tail_offset).cast_const(), true));
+            let name = crate::environment::expand::expand_env_file_name(&arg[tail_offset..]);
+            set_profile_fname(std::ffi::CString::new(name).ok());
             reovim_base::editor_globals::set_do_profiling(1);
             set_profile_wait_time(0);
             reovim_profile_set_flag(1);

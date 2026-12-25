@@ -119,8 +119,8 @@ pub fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
 }
 
 use crate::profile_retired::{
-    func_tbl_get, get_current_funccal, hash_removed, profile_fname, profile_wait_time,
-    reovim_profile_source_line, script_items, set_profile_fname, xcalloc, xfree,
+    func_tbl_get, get_current_funccal, hash_removed, profile_wait_time, reovim_profile_source_line,
+    script_items, set_profile_fname, xcalloc,
 };
 use crate::value::expr_types::{Call, Function};
 use core::{ffi::c_void, mem::size_of};
@@ -713,8 +713,7 @@ pub(crate) use startup::startup_message_internal;
 
 /// Resets all script and function profiling counters and clears the profile output filename.
 pub extern "C" fn reovim_profile_reset() {
-    let fname = profile_fname();
-    // SAFETY: Script and function tables and `profile_fname` are live editor-thread globals.
+    // SAFETY: Script and function tables are live editor-thread globals.
     unsafe {
         let items = &*script_items.get();
         if items.len > 0 && !items.data.is_null() {
@@ -760,9 +759,8 @@ pub extern "C" fn reovim_profile_reset() {
                 }
             }
         }
-        xfree(fname.cast());
     }
-    set_profile_fname(core::ptr::null_mut());
+    set_profile_fname(None);
 }
 /// Returns the `:profile` subcommand completion name at `index` when completing subcommands.
 pub(crate) fn reovim_profile_completion_name(

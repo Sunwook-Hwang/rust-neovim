@@ -15,7 +15,6 @@ use reovim_base::SyncCell;
 // C functions and globals the profile owners and entry points call directly.
 pub(crate) use crate::allocation::xcalloc;
 pub(crate) use crate::allocation::xfree;
-pub(crate) use crate::environment::expand::expand_env_save_opt_c as expand_env_save_opt;
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
@@ -75,7 +74,7 @@ pub(crate) fn add_profile_wait_time(delta: u64) {
 /// Editor-thread-local runtime state for `:profile` and `--startuptime`.
 pub(crate) struct ProfileRuntimeState {
     pub message_buffer: [u8; 50],
-    pub profile_fname: *mut u8,
+    pub profile_fname: Option<std::ffi::CString>,
     pub g_start_time: u64,
     pub g_prev_time: u64,
     pub pexpand_what: i32,
@@ -85,7 +84,7 @@ impl ProfileRuntimeState {
     const fn new() -> Self {
         Self {
             message_buffer: [0; 50],
-            profile_fname: ptr::null_mut(),
+            profile_fname: None,
             g_start_time: 0,
             g_prev_time: 0,
             pexpand_what: 0,
@@ -105,13 +104,13 @@ pub(crate) fn with_profile_state<R>(f: impl FnOnce(&mut ProfileRuntimeState) -> 
 }
 
 #[inline]
-pub(crate) fn profile_fname() -> *mut u8 {
-    with_profile_state(|s| s.profile_fname)
+pub(crate) fn profile_fname() -> Option<std::ffi::CString> {
+    with_profile_state(|s| s.profile_fname.clone())
 }
 
 #[inline]
-pub(crate) fn set_profile_fname(ptr: *mut u8) {
-    with_profile_state(|s| s.profile_fname = ptr);
+pub(crate) fn set_profile_fname(name: Option<std::ffi::CString>) {
+    with_profile_state(|s| s.profile_fname = name);
 }
 
 #[inline]
