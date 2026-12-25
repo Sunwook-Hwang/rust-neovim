@@ -471,6 +471,8 @@ pub fn write(spin: &mut SpellInfo, fname: &CStr) -> i32 {
     match write_bytes_to_cfile(fname, &data) {
         Ok(()) => OK,
         Err(SpellFileWriteError::OpenFailed) => {
+            // Nothing was written, so the file needs no memory at run time.
+            spin.memtot = 0;
             crate::spell_affix::semsg_fmt(
                 b"E484: Can't open file %s",
                 &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
