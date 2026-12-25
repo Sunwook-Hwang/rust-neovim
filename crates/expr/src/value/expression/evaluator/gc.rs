@@ -556,7 +556,7 @@ fn gc_collect_inner(testing: bool) -> bool {
     }
 }
 
-pub(crate) fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
     reovim_base::editor_globals::set_want_garbage_collect(true);
     if let Some(arg0) = args.first()
         && TypvalRef::from_ref(arg0).get_number_or_zero() == 1

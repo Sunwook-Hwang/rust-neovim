@@ -180,7 +180,7 @@ pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
+pub fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
     let mut ret_val = ValueMut::from_value(result);
     let Some(mut list) = ret_val.alloc_list(-3) else {
         return;
@@ -212,7 +212,7 @@ pub(crate) fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
+pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
     let silent = !args
         .get(1)
         .and_then(safe_tv::dict_ref)

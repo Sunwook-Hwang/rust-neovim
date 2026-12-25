@@ -76,7 +76,7 @@ fn uppercase_utf8_bytes(source: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn reovim_f_environ(ret: &mut Value) {
+pub fn reovim_f_environ(ret: &mut Value) {
     let entries: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
         .map(|(k, v)| (os_str_bytes(&k), os_str_bytes(&v)))
         .collect();
@@ -102,7 +102,7 @@ pub(crate) fn reovim_f_environ(ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let key = TypvalRef::from_ref(&args[0]).to_cstr_or_empty(&mut buf);
     // SAFETY: `key` is a valid NUL-terminated C string pointer on the editor main thread.
@@ -114,7 +114,7 @@ pub(crate) fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
     let mut namebuf = [0u8; 65];
     let mut valuebuf = [0u8; 65];
     let name = TypvalRef::from_ref(&args[0]).to_cstr_or_empty(&mut namebuf);
@@ -176,7 +176,7 @@ fn xdg_var_list(kind: i32, ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
     crate::value::ValueMut::from_value(ret).set_empty_string();
     let mut buf = [0u8; 65];
     let Some(key) = safe_tv::get_string_buf(&args[0], &mut buf) else {
@@ -200,18 +200,18 @@ pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_hostname(ret: &mut Value) {
+pub fn reovim_f_hostname(ret: &mut Value) {
     let mut buf = [0u8; 256];
     reovim_base::environment_identity::write_hostname(&mut buf);
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     safe_tv::set_string_bytes(ret, &buf[..len]);
 }
 
-pub(crate) fn reovim_f_getpid(ret: &mut Value) {
+pub fn reovim_f_getpid(ret: &mut Value) {
     ret.set_number(funcs_retired::native::os_get_pid());
 }
 
-pub(crate) fn reovim_f_localtime(ret: &mut Value) {
+pub fn reovim_f_localtime(ret: &mut Value) {
     ret.set_number(environment_funcs_retired::environment_time());
 }
 
@@ -250,7 +250,7 @@ fn list_to_proftime(arg: &Value) -> Option<u64> {
     Some(proftime_from_words(high? as i32, low? as i32))
 }
 
-pub(crate) fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
     let result = match args {
         [] => funcs_retired::native::profile_start(),
         [start] => {
@@ -272,7 +272,7 @@ pub(crate) fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
     out.push_number(i64::from(low));
 }
 
-pub(crate) fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
     ret.set_payload(TypedPayload::Text(ptr::null_mut()));
     if let Some(time) = list_to_proftime(&args[0]) {
         let signed = if time <= i64::MAX as u64 {
@@ -289,7 +289,7 @@ pub(crate) fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_reltimefloat(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_reltimefloat(args: &mut [Value], ret: &mut Value) {
     let seconds = list_to_proftime(&args[0]).map_or(0.0, proftime_to_seconds);
     ret.set_payload(TypedPayload::Float(seconds));
 }

@@ -77,7 +77,7 @@ fn resolve_virtcol_bounds(
     }
 }
 
-pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
+pub fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
     let win_id = args.get(2).map(|arg2| safe_tv::number_or_zero(arg2) as i32);
     let window = match win_id {
         Some(id) => find_window_by_id(id),
@@ -107,11 +107,11 @@ fn lookup_highlight_id(arg: &Value) -> i32 {
     unsafe { funcs_retired::native::syn_name2id(name.as_ptr().cast()) }
 }
 
-pub(crate) fn reovim_viewport_highlight_id(args: &mut [Value], result: &mut Value) {
+pub fn reovim_viewport_highlight_id(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(i64::from(lookup_highlight_id(&args[0])));
 }
 
-pub(crate) fn reovim_viewport_highlight_exists(args: &mut [Value], result: &mut Value) {
+pub fn reovim_viewport_highlight_exists(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(i64::from(lookup_highlight_id(&args[0]) > 0));
 }
 

@@ -112,7 +112,7 @@ pub fn provider_feature_alias(name: &[u8], is_unix: bool) -> Option<&'static cor
     }
 }
 
-pub(crate) fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let name = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
     let name_bytes = name.to_bytes();

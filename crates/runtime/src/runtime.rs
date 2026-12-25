@@ -286,7 +286,7 @@ pub(crate) fn reovim_stacktrace_create() -> *mut List {
         list
     }
 }
-pub(super) fn reovim_f_getstacktrace(result: &mut Value) {
+pub fn reovim_f_getstacktrace(result: &mut Value) {
     // SAFETY: `result` points to a valid output `Value`.
     unsafe {
         value::headers::reovim_header_list_result(result, reovim_stacktrace_create());

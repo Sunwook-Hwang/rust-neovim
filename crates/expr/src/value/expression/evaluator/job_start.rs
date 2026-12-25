@@ -76,7 +76,7 @@ unsafe fn live_terminal(channel: *mut u8) -> bool {
     }
 }
 
-pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
+pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(0);
     if safe_tv::is_secure() {
         return;

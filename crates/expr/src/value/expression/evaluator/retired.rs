@@ -85,7 +85,8 @@ pub unsafe extern "C-unwind" fn eval_foldexpr(window: *const c_void, prefix: *mu
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn f_slice(args: *mut Value, ret: *mut Value) {
     // SAFETY: the caller keeps the contract above.
-    unsafe { super::parser::reovim_f_slice(args, ret) }
+    let (args, ret) = unsafe { (argvars_slice_mut(args), &mut *ret) };
+    super::parser::reovim_f_slice(args, ret);
 }
 /// `f_system()` of the retired `eval.c`.
 ///

@@ -32,7 +32,7 @@ pub(crate) fn remaining_after_elapsed(remaining_ms: i64, before_ns: u64, now_ns:
     remaining_ms.wrapping_sub((now_ns.wrapping_sub(before_ns) / 1_000_000) as i64)
 }
 
-pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
+pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(-1);
     let Some(timeout_num) = TypvalRef::from_ref(&args[0]).as_number() else {
         wait_builtin_funcs_retired::wait_invalid(c"1");

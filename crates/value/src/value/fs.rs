@@ -217,7 +217,7 @@ fn arg_path_cstr(args: EvalArgs<'_>) -> Option<std::ffi::CString> {
         .and_then(|bytes| std::ffi::CString::new(bytes).ok())
 }
 
-pub(super) fn f_getfperm(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getfperm(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
     if let Some(cstr) = arg_path_cstr(args)
         && let Some(data) = Fs.stat(&cstr)
@@ -226,7 +226,7 @@ pub(super) fn f_getfperm(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         ret.set_bytes(&formatted[..9]);
     }
 }
-pub(super) fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let size = arg_path_cstr(args)
         .and_then(|cstr| Fs.stat(&cstr))
         .map_or(-1, |data| {
@@ -234,13 +234,13 @@ pub(super) fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         });
     ret.set_number(size);
 }
-pub(super) fn f_getftime(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getftime(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let time = arg_path_cstr(args)
         .and_then(|cstr| Fs.stat(&cstr))
         .map_or(-1, |data| data.time);
     ret.set_number(time);
 }
-pub(super) fn f_getftype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getftype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
     if let Some(cstr) = arg_path_cstr(args)
         && let Some(data) = retired::fs_lstat(&cstr)
@@ -275,7 +275,7 @@ filesystem!(reovim_fs_rename,(h,args:*mut Value,result:*mut Value)->(),{
         (*result).set_number(i64::from(retired::vim_rename(first, second)));
     }
 });
-pub(super) fn f_filereadable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_filereadable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let readable = arg_path_cstr(args)
         .filter(|cstr| !cstr.as_bytes().is_empty())
         .is_some_and(|cstr| {
@@ -284,7 +284,7 @@ pub(super) fn f_filereadable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         });
     ret.set_number(i64::from(readable));
 }
-pub(super) fn f_filewritable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_filewritable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let writable = arg_path_cstr(args).map_or(0, |cstr| {
         if crate::runtime_rs::uv::fs::access(&cstr, 2).is_err() {
             0
@@ -296,7 +296,7 @@ pub(super) fn f_filewritable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     });
     ret.set_number(writable);
 }
-pub(super) fn f_isdirectory(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_isdirectory(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let is_dir = arg_path_cstr(args)
         .is_some_and(|cstr| Fs.stat(&cstr).is_some_and(|data| is_mode(data.mode, 2)));
     ret.set_number(i64::from(is_dir));
@@ -433,7 +433,7 @@ pub fn getcwd_current(buf: &mut [u8]) -> &[u8] {
     dir
 }
 
-pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let h = Fs;
     ret.set_empty_string();
     let Some((scope, tab, window)) = directory_scope(h, args) else {
@@ -462,7 +462,7 @@ pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
     ret.set_bytes(&bytes);
 }
-pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let h = Fs;
     ret.set_number(0);
     let Some((scope, tab, window)) = directory_scope(h, args) else {
@@ -1734,7 +1734,7 @@ filesystem!(reovim_fs_simplify,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_tempname,(h,_args:*mut Value,result:*mut Value)->(),{
     (*result).set_payload(TypedPayload::Text(retired::vim_tempname()));
 });
-pub(super) fn f_isabsolutepath(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_isabsolutepath(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let mut nbuf = [0u8; 65];
     let abs = args
         .get(0)
@@ -1744,10 +1744,10 @@ pub(super) fn f_isabsolutepath(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         });
     ret.set_number(i64::from(abs));
 }
-pub(super) fn f_browse(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_browse(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
 }
-pub(super) fn f_browsedir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_browsedir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     f_browse(args, ret);
 }
 

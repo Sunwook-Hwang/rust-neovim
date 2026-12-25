@@ -438,7 +438,7 @@ fn for_each_region_line(
     }
 }
 
-pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
+pub fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
     let mut out_list = result.alloc_list(-3);
     for_each_region_line(
         args,
@@ -498,7 +498,7 @@ const fn empty_block_def() -> BlockDefinition {
     }
 }
 
-pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
+pub fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
     let mut allow_eol = None;
     safe_tv::ListOut::alloc_ret(result, -3);
     for_each_region_line(

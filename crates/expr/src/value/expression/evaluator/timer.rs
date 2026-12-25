@@ -303,7 +303,7 @@ pub(crate) fn reovim_timer_teardown() {
     reovim_timer_stop_all();
 }
 
-pub(crate) fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
     if args.is_empty() {
         reovim_timer_info_all(ret);
         return;
@@ -322,7 +322,7 @@ pub(crate) fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
     if TypvalRef::from_ref(&args[0]).kind() != TypvalKind::Number {
         safe_tv::emit_error(c"E39: Number expected");
         return;
@@ -342,7 +342,7 @@ pub(crate) fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
     let mut repeat = 1;
     safe_tv::set_number(ret, -1);
     if safe_tv::is_secure() {
@@ -363,7 +363,7 @@ pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, reovim_timer_start(timeout, repeat, cb) as i64);
 }
 
-pub(crate) fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
     if !safe_tv::check_number_arg(args, 0) {
         return;
     }

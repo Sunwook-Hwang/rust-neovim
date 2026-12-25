@@ -23,7 +23,7 @@ pub(crate) fn parse_perm_bits(mode: &[u8]) -> Option<i32> {
     Some(bits)
 }
 
-pub(crate) fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 0);
     let mut namebuf = [0u8; 65];
     let Some(name) = safe_tv::get_string_buf(&args[0], &mut namebuf) else {
@@ -41,7 +41,7 @@ pub(crate) fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(ok));
 }
 
-pub(crate) fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0u8; 65];
     let input = if args[0].kind == BLOB {
         safe_tv::blob_bytes(&args[0])
@@ -56,7 +56,7 @@ pub(crate) fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, hex);
 }
 
-pub(crate) fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
     let special = args.get(1).is_some_and(safe_tv::is_non_zero);
     let mut buffer = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
@@ -71,7 +71,7 @@ pub(crate) fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_owned_string(escaped);
 }
 
-pub(crate) fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     if !safe_tv::check_string_arg(args, 0) {
         return;
@@ -94,7 +94,7 @@ pub(crate) fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_owned_string(special);
 }
 
-pub(crate) fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
     if !safe_tv::check_string_arg(args, 0) {
         return;
     }
@@ -108,7 +108,7 @@ pub(crate) fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, bytes);
 }
 
-pub(crate) fn reovim_f_interrupt(_ret: &mut Value) {
+pub fn reovim_f_interrupt(_ret: &mut Value) {
     reovim_base::editor_globals::set_got_int(true);
 }
 

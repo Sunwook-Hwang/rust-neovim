@@ -24,7 +24,7 @@ pub(crate) fn parse_ctx_flag(name: &[u8]) -> Option<i32> {
     }
 }
 
-pub(crate) fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
     let index = match args.first() {
         Some(arg0) => match TypvalRef::from_ref(arg0).as_number() {
             Some(n) => n as usize,
@@ -75,7 +75,7 @@ pub(crate) fn reovim_f_ctxpop(_args: *mut Value, _ret: *mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_ctxpush(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_ctxpush(args: &mut [Value], _ret: &mut Value) {
     let flags = match args.first() {
         Some(arg0) if TypvalRef::from_ref(arg0).kind() == TypvalKind::List => {
             let mut mask = 0;
@@ -100,7 +100,7 @@ pub(crate) fn reovim_f_ctxpush(args: &mut [Value], _ret: &mut Value) {
     crate::value::context::ctx_push(flags);
 }
 
-pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
     if TypvalRef::from_ref(&args[0]).kind() != TypvalKind::Dict {
         safe_tv::emit_string_error(
             c"E475: Invalid argument: %s",
@@ -176,7 +176,7 @@ pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_ctxsize(ret: &mut Value) {
+pub fn reovim_f_ctxsize(ret: &mut Value) {
     safe_tv::set_number(ret, funcs_retired::native::ctx_size() as i64);
 }
 

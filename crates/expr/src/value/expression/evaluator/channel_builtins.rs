@@ -94,7 +94,7 @@ fn invalid() {
     safe_tv::emit_error(c"E474: Invalid argument");
 }
 
-pub(crate) fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
@@ -136,7 +136,7 @@ pub(crate) fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(i64::from(res));
 }
 
-pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
@@ -184,7 +184,7 @@ pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
@@ -204,7 +204,7 @@ pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(i64::from(pid));
 }
 
-pub(crate) fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
@@ -243,7 +243,7 @@ pub(crate) fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(1);
 }
 
-pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
@@ -277,7 +277,7 @@ pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     let (Some(arg0), Some(arg1)) = (args.first(), args.get(1)) else {
         invalid();
         return;
@@ -337,7 +337,7 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(id as i64);
 }
 
-pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     let Some(arg0) = args.first().filter(|v| v.kind == DICT) else {
         invalid();
         return;
@@ -386,7 +386,7 @@ pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(id as i64);
 }
 
-pub(crate) fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
+pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
     if !init_num_ret(result, safe_tv::is_secure()) {
         return;
     }

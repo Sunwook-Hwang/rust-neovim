@@ -81,7 +81,7 @@ fn read_state_flags() -> StateFlags {
     }
 }
 
-pub(crate) fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     if args
         .first()
@@ -123,7 +123,7 @@ pub(crate) fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
     if TypvalRef::from_ref(&args[0]).kind() != TypvalKind::String {
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
@@ -140,7 +140,7 @@ pub(crate) fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(stopped));
 }
 
-pub(crate) fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
     let include = args
         .first()
         .map(|arg0| safe_tv::get_string(arg0).to_bytes());
@@ -152,7 +152,7 @@ pub(crate) fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_getcharsearch(ret: &mut Value) {
+pub fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
@@ -180,7 +180,7 @@ pub(crate) fn reovim_builtin_getcharsearch(ret: &mut Value) {
     dict.add_number(b"until", until);
 }
 
-pub(crate) fn reovim_builtin_searchdecl(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_searchdecl(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 1);
     let name = safe_tv::get_string_checked(&args[0]);
     let mut local = true;
@@ -211,7 +211,7 @@ pub(crate) fn reovim_builtin_searchdecl(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
     let pattern = safe_tv::get_string(&args[0]);
     safe_tv::set_number(ret, 0);
     if pattern.to_bytes().is_empty() {
@@ -241,7 +241,7 @@ fn mode_bytes(raw: &[u8; 4], full: bool) -> &[u8] {
     &bounded[..len]
 }
 
-pub(crate) fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0u8; 4];
     // SAFETY: `buffer` is a 4-byte writable buffer for `get_mode`.
     unsafe {
@@ -251,7 +251,7 @@ pub(crate) fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, mode_bytes(&buffer, full));
 }
 
-pub(crate) fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 0);
     let pid = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     if pid == 0 {
@@ -278,36 +278,36 @@ pub(crate) fn reovim_builtin_init_srand(output: &mut u32) {
     }
 }
 
-pub(crate) fn reovim_builtin_changenr(ret: &mut Value) {
+pub fn reovim_builtin_changenr(ret: &mut Value) {
     let seq =
         crate::value::window::host::curbuf_live().map_or(0, |buf_ref| buf_ref.read(buf::U_SEQ_CUR));
     safe_tv::set_number(ret, i64::from(seq));
 }
 
-pub(crate) fn reovim_builtin_did_filetype(ret: &mut Value) {
+pub fn reovim_builtin_did_filetype(ret: &mut Value) {
     let did = crate::value::window::host::curbuf_live()
         .is_some_and(|buf_ref| buf_ref.read(buf::DID_FILETYPE));
     safe_tv::set_number(ret, i64::from(did));
 }
 
-pub(crate) fn reovim_builtin_eventhandler(ret: &mut Value) {
+pub fn reovim_builtin_eventhandler(ret: &mut Value) {
     safe_tv::set_number(ret, reovim_base::editor_globals::vgetc_busy() as i64);
 }
 
 pub(crate) fn reovim_builtin_foreground(_args: *mut Value, _ret: *mut Value) {}
 
-pub(crate) fn reovim_builtin_getfontname(ret: &mut Value) {
+pub fn reovim_builtin_getfontname(ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
 }
 
-pub(crate) fn reovim_builtin_pumvisible(ret: &mut Value) {
+pub fn reovim_builtin_pumvisible(ret: &mut Value) {
     // SAFETY: `pum_visible` queries main-thread popup-menu state.
     if unsafe { crate::value::expression::evaluator::funcs_retired::native::pum_visible() } {
         safe_tv::set_number(ret, 1);
     }
 }
 
-pub(crate) fn reovim_builtin_wildmenumode(ret: &mut Value) {
+pub fn reovim_builtin_wildmenumode(ret: &mut Value) {
     let active = reovim_base::editor_globals::wild_menu_showing() != 0
         // SAFETY: `state` and `reovim_cmdline_pum_active` query main-thread editor globals.
         || unsafe {
@@ -318,7 +318,7 @@ pub(crate) fn reovim_builtin_wildmenumode(ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_wordcount(ret: &mut Value) {
+pub fn reovim_builtin_wordcount(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
@@ -331,7 +331,7 @@ pub(crate) fn reovim_builtin_wordcount(ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_pum_getpos(ret: &mut Value) {
+pub fn reovim_builtin_pum_getpos(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
@@ -344,7 +344,7 @@ pub(crate) fn reovim_builtin_pum_getpos(ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_swapfilelist(ret: &mut Value) {
+pub fn reovim_builtin_swapfilelist(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
@@ -352,7 +352,7 @@ pub(crate) fn reovim_builtin_swapfilelist(ret: &mut Value) {
     bfr::reovim_builtin_swap_names(&mut list);
 }
 
-pub(crate) fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
@@ -387,7 +387,7 @@ fn append_mark_dict(
     list.append_dict(dict);
 }
 
-pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut list) = ret_val.alloc_list(-3) else {
         return;
@@ -411,7 +411,7 @@ pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut outer) = ret_val.alloc_list(-3) else {
         return;
@@ -468,7 +468,7 @@ fn find_win_change_index(buf_ref: LiveBuffer<'_>, win_ptr: *mut c_void, default:
     default
 }
 
-pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut outer) = ret_val.alloc_list(2) else {
         return;
@@ -504,7 +504,7 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     outer.append_number(i64::from(change_index));
 }
 
-pub(crate) fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     if let Some(buf_ref) = bfr::reovim_builtin_find_buffer(&mut args[0], false)
         && let Some(mf) = buf_ref.read_linked::<MemfileTag>(buf::MEMFILE)

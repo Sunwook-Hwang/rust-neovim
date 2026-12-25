@@ -1,7 +1,7 @@
 //! Dialog and library builtin argument control leaves platform calls at the host boundary.
 use super::*;
 
-pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
     let mut msgbuf = [0u8; 65];
     let mut buttonbuf = [0u8; 65];
     let mut typebuf = [0u8; 65];
@@ -102,11 +102,11 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
     }
 }
 
-pub(crate) fn reovim_f_libcall(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_libcall(args: &mut [Value], ret: &mut Value) {
     libcall_common(args, ret, LibcallOutput::String);
 }
 
-pub(crate) fn reovim_f_libcallnr(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_libcallnr(args: &mut [Value], ret: &mut Value) {
     libcall_common(args, ret, LibcallOutput::Number);
 }
 

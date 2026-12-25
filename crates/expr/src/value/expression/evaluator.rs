@@ -10,6 +10,7 @@ use source::{Cursor, Name, NameError, command_argument, command_text, with_curso
 use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
+pub mod builtin_table;
 pub mod capture;
 pub mod channel_builtins;
 pub mod completion;
@@ -33,7 +34,7 @@ use option_value::OptionRef;
 pub use option_value::reovim_optval_as_tv;
 pub mod parser;
 pub mod position;
-mod printf;
+pub mod printf;
 pub mod prompt;
 pub mod provider;
 mod redirection;
@@ -42,7 +43,7 @@ pub mod registers;
 pub mod remaining_builtins;
 pub mod retired;
 pub mod rpc_builtins;
-mod scoped_vars;
+pub mod scoped_vars;
 pub mod screen_builtins;
 pub mod search_builtins;
 pub mod services;
@@ -3517,7 +3518,7 @@ pub fn reovim_f_char2nr(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(ch));
 }
 
-pub(crate) fn reovim_f_escape(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_escape(args: &mut [Value], ret: &mut Value) {
     let mut first = [0u8; 65];
     let mut second = [0u8; 65];
     let s = args
@@ -3536,7 +3537,7 @@ pub(crate) fn reovim_f_escape(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_bytes(&out);
 }
 
-pub(crate) fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
     let frame = EvaluatorFrame::new();
     let mut buf = [0u8; 65];
     let s = args
@@ -3607,7 +3608,7 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
     let mut textbuf = [0u8; 65];
     let mut patbuf = [0u8; 65];
     let mut subbuf = [0u8; 65];
@@ -3680,7 +3681,7 @@ fn classify_exists_target(cstr: &CStr) -> ExistsTarget<'_> {
     }
 }
 
-pub(crate) fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let cstr = args
         .first()
@@ -3732,7 +3733,7 @@ pub(crate) fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(i64::from(n));
 }
 
-pub(crate) fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
@@ -3764,7 +3765,7 @@ pub(crate) fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
     tv_dict_watcher_add(dict, key.to_bytes(), callback);
 }
 
-pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
@@ -3796,7 +3797,7 @@ pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     if !check_list_arg(args, 1) || TypvalRef::from_ref(&args[1]).as_list_ptr().is_none() {
         return;
     }
@@ -3870,7 +3871,7 @@ pub(crate) fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_luaeval(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_luaeval(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let (arg0_slice, rest_args) = args.split_at_mut(args.len().min(1));
     let Some(text) = arg0_slice
@@ -4070,7 +4071,7 @@ fn is_valid_rand_seed(arg: &Value) -> bool {
     })
 }
 
-pub(crate) fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
     let seed_arg = args.first().filter(|v| v.kind != UNKNOWN);
     let result = match seed_arg {
         None => {
@@ -4276,7 +4277,7 @@ fn format_scoped_var_name<'a>(
     }
 }
 
-pub(crate) fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let owned_list_bytes: Vec<u8>;
     let text_bytes: &[u8] = if args[0].kind == LIST {
@@ -4326,7 +4327,7 @@ pub struct PackerBuffer {
     pub(crate) number: i64,
     pub(crate) flush: unsafe extern "C" fn(*mut PackerBuffer),
 }
-pub(crate) fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
     if args[0].kind != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"msgpackdump()");
         return;
@@ -4470,7 +4471,7 @@ pub struct ListReader {
     offset: usize,
     len: usize,
 }
-pub(crate) fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
     if !matches!(args[0].kind, LIST | BLOB) {
         safe_tv::emit_string_error(
             c"E899: Argument of %s must be a List or Blob",
@@ -4634,7 +4635,7 @@ impl PartialQuery {
     }
 }
 
-pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
     let frame = EvaluatorFrame::new();
     let mut source: Option<&Value> = None;
     let mut found = false;
@@ -4995,7 +4996,7 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
         }
     }
 }
-pub(crate) fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let mut patbuf = [0u8; 65];
     let text_cstr = args
@@ -5121,7 +5122,7 @@ fn get_matches_in_str(
         }
     }
 }
-pub(crate) fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     // An error leaves an empty list, not -1.
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut output) = ret_val.alloc_list(-1) else {
@@ -5155,7 +5156,7 @@ pub(crate) fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
         index = index.wrapping_add(1);
     }
 }
-pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     // An error leaves an empty list, not -1.
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut output) = ret_val.alloc_list(-1) else {

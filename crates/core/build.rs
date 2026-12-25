@@ -1661,6 +1661,9 @@ fn eval_funcs(
         let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
         let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
+        let code = build_codegen::eval_funcs::render_builtin_definitions_rs(&table);
+        fs::write(out_dir.join("builtin_definitions.rs"), code)
+            .expect("write builtin_definitions.rs");
         return;
     }
 

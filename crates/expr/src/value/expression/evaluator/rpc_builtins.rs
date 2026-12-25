@@ -110,7 +110,7 @@ pub(crate) fn reovim_rpc_api_info(result: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
+pub fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(0);
     if safe_tv::is_secure() {
         return;
@@ -139,7 +139,7 @@ pub(crate) fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(1);
 }
 
-pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
+pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     ValueMut::from_value(result).set_number(0);
     let nesting = reovim_base::editor_globals::provider_call_nesting();
     if safe_tv::is_secure() {
@@ -236,7 +236,7 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
+pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
     let include_peers = should_include_peers(args);
     let mut api_items: Vec<ApiObject> = Vec::new();
     // SAFETY: `addresses`, `list`, and `server_peers` satisfy main-thread FFI contracts.

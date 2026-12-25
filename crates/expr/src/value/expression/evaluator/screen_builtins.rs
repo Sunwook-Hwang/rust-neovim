@@ -90,7 +90,7 @@ fn read_screen_cell<'a>(
     (attr, bytes)
 }
 
-pub(crate) fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
     let attr = screen_grid_at(row, col).map_or(-1, |(grid, r, c)| {
         i64::from(read_screen_cell(grid, r, c, None).0)
@@ -98,7 +98,7 @@ pub(crate) fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, attr);
 }
 
-pub(crate) fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
     let ch = screen_grid_at(row, col).map_or(-1, |(grid, r, c)| {
         let mut buf = [0u8; 33];
@@ -107,7 +107,7 @@ pub(crate) fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, ch);
 }
 
-pub(crate) fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
     let mut out = safe_tv::ListOut::alloc_ret(ret, -3);
     let Some((grid, r, c)) = screen_grid_at(row, col) else {
@@ -119,7 +119,7 @@ pub(crate) fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
     let Some((grid, r, c)) = screen_grid_at(row, col) else {
         ValueMut::from_value(ret).set_empty_string();
@@ -129,12 +129,12 @@ pub(crate) fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, read_screen_cell(grid, r, c, Some(&mut buf)).1);
 }
 
-pub(crate) fn reovim_f_screencol(ret: &mut Value) {
+pub fn reovim_f_screencol(ret: &mut Value) {
     let col = funcs_retired::native::ui_current_col();
     safe_tv::set_number(ret, i64::from(col) + 1);
 }
 
-pub(crate) fn reovim_f_screenrow(ret: &mut Value) {
+pub fn reovim_f_screenrow(ret: &mut Value) {
     let row = funcs_retired::native::ui_current_row();
     safe_tv::set_number(ret, i64::from(row) + 1);
 }

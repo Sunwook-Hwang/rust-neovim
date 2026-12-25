@@ -1105,7 +1105,7 @@ fn add_item(
     }
 }
 
-pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(-1);
     let mut buffer = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");

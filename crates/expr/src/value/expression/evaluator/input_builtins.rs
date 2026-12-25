@@ -37,7 +37,7 @@ pub(crate) unsafe fn reovim_f_inputsecret(args: *mut Value, ret: *mut Value) {
     inputsecret_set(false);
 }
 
-pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     if args[0].kind != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"inputlist()");
         return;
@@ -79,7 +79,7 @@ pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
     USER_INPUT_STACK.with(|stack| stack.borrow_mut().push(saved));
 }
 
-pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
+pub fn reovim_f_inputrestore(ret: &mut Value) {
     let popped = USER_INPUT_STACK.with(|stack| stack.borrow_mut().pop());
     let should_warn = popped.is_none() && reovim_base::option_values::VERBOSE.get() > 1;
     if popped.is_none() && !should_warn {
@@ -95,7 +95,7 @@ pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_feedkeys(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_feedkeys(args: &mut [Value], _ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
@@ -114,7 +114,7 @@ pub(crate) fn reovim_f_feedkeys(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_fnameescape(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_fnameescape(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let path = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
     let escaped = fnameescape_bytes(path.to_bytes(), crate::value::mbyte::arabic_shaping());

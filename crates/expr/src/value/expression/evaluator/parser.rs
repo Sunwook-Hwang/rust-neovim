@@ -3392,19 +3392,13 @@ fn eval_method(
     called
 }
 
-/// # Safety
-/// Caller upholds the Vimscript `slice()` builtin contract.
-pub unsafe extern "C-unwind" fn reovim_f_slice(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {
-        if check_can_index_val(&*args, true, false) != 1 {
-            return;
-        }
-        safe_tv::copy_temporary(&*args, &mut *ret);
-        let second = Some(&*args.add(2)).filter(|v| v.kind != UNKNOWN);
-        let first = Some(&*args.add(1));
-        eval_index_inner(&mut *ret, true, first, second, true, None, false);
+/// `slice()`.
+pub fn reovim_f_slice(args: &[Value], ret: &mut Value) {
+    if check_can_index_val(&args[0], true, false) != 1 {
+        return;
     }
+    safe_tv::copy_temporary(&args[0], ret);
+    eval_index_inner(ret, true, args.get(1), args.get(2), true, None, false);
 }
 
 /// # Safety

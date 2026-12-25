@@ -65,7 +65,7 @@ fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
     }
 }
 
-pub(crate) fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
     let name = getreg_get_regname(args.first());
     if name == 0 {
         return;
@@ -101,7 +101,7 @@ pub(crate) fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_getregtype(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getregtype(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     let name = getreg_get_regname(args.first());
     if name == 0 {
@@ -182,7 +182,7 @@ pub fn format_regtype_bytes(kind: i32, width: i32, out: &mut [u8; 67]) -> Option
     }
 }
 
-pub(crate) fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     let mut name = getreg_get_regname(args.first());
     if name == 0 {
         return;
@@ -218,15 +218,15 @@ fn return_register(name: i32, ret: &mut Value) {
     ValueMut::from_value(ret).set_bytes(slice);
 }
 
-pub(crate) fn reovim_f_reg_executing(ret: &mut Value) {
+pub fn reovim_f_reg_executing(ret: &mut Value) {
     return_register(reovim_base::editor_globals::reg_executing(), ret);
 }
 
-pub(crate) fn reovim_f_reg_recording(ret: &mut Value) {
+pub fn reovim_f_reg_recording(ret: &mut Value) {
     return_register(reovim_base::editor_globals::reg_recording(), ret);
 }
 
-pub(crate) fn reovim_f_reg_recorded(ret: &mut Value) {
+pub fn reovim_f_reg_recorded(ret: &mut Value) {
     return_register(reovim_base::editor_globals::reg_recorded(), ret);
 }
 
@@ -260,7 +260,7 @@ fn parse_setreg_options(bytes: &[u8], kind: &mut i32, width: &mut i32) -> (bool,
     (append, set_unnamed)
 }
 
-pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
     let mut append = false;
     let mut width = -1;
     let mut kind = MAUTO;

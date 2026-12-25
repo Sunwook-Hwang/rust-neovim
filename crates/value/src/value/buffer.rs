@@ -142,7 +142,7 @@ fn eval_value_to_cstring(val: ValueRef<'_>) -> Option<std::ffi::CString> {
 fn list_items(val: ValueRef<'_>) -> Option<std::vec::IntoIter<ValueRef<'_>>> {
     (val.kind() == LIST).then(|| list_values(val).into_iter())
 }
-fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
+pub fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     let Some(arg) = args.get(0) else {
         return;
     };
@@ -153,7 +153,7 @@ fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
         retired::native_ensure_loaded(live_b);
     }
 }
-fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
     let live_buf = match args.get(0) {
         None => crate::value::window::host::curbuf_live(),
@@ -166,7 +166,7 @@ fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         }
     }
 }
-fn f_bufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_bufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
     let mut live_buf = match args.get(0) {
         None => crate::value::window::host::curbuf_live(),
@@ -293,7 +293,7 @@ fn get_buffer_info_windows_live(
     Some(d)
 }
 
-fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(-3) else {
         return;
     };
@@ -413,7 +413,7 @@ fn getbufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, retlist: bool) {
     };
     get_buffer_lines_live(live_buf, start, end, retlist, ret);
 }
-fn f_getline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(arg0) = args.get(0) else {
         return;
     };
@@ -432,7 +432,7 @@ fn f_getline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         ret,
     );
 }
-fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(1);
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
@@ -642,30 +642,30 @@ fn curbuf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append:
         }
     }
 }
-fn f_append(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_append(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     curbuf_set_append_line(args, result, true);
 }
-fn f_setline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_setline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     curbuf_set_append_line(args, result, false);
 }
-fn f_appendbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_appendbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     buf_set_append_line(args, result, true);
 }
-fn f_setbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_setbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     buf_set_append_line(args, result, false);
 }
-fn f_bufexists(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_bufexists(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     result.set_number(i64::from(find_buffer_live(args.get(0)).is_some()));
 }
-fn f_buflisted(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_buflisted(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     let listed = find_buffer_live(args.get(0)).is_some_and(|b| b.read(buf::LISTED) != 0);
     result.set_number(i64::from(listed));
 }
-fn f_bufloaded(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_bufloaded(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     let loaded = find_buffer_live(args.get(0)).is_some_and(LiveBuffer::is_loaded);
     result.set_number(i64::from(loaded));
 }
-fn f_bufadd(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_bufadd(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     let Some(arg0) = args.get(0) else {
         return;
     };
@@ -677,16 +677,16 @@ fn f_bufadd(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     let fnum = retired::native_add(name_cstr.as_deref(), 0);
     result.set_number(i64::from(fnum));
 }
-fn f_getbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_getbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     getbufline(args, result, true);
 }
-fn f_getbufoneline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_getbufoneline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     getbufline(args, result, false);
 }
-fn f_bufwinid(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_bufwinid(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     buf_win_common(args, result, false);
 }
-fn f_bufwinnr(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_bufwinnr(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     buf_win_common(args, result, true);
 }
 fn prompt_callback(
@@ -718,10 +718,10 @@ fn prompt_callback(
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut old);
     }
 }
-fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
+pub fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     prompt_callback(args, buf::PROMPT_CALLBACK);
 }
-fn f_prompt_setinterrupt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
+pub fn f_prompt_setinterrupt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     prompt_callback(args, buf::PROMPT_INTERRUPT);
 }
 fn concatenate_bytes(left: &[u8], right: &[u8]) -> *mut u8 {
@@ -731,7 +731,7 @@ fn concatenate_bytes(left: &[u8], right: &[u8]) -> *mut u8 {
     crate::value::duplicate_bytes(&combined)
 }
 
-fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     result.set_number(1);
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
@@ -828,7 +828,7 @@ fn replace_prompt_buf_line(live_buf: LiveBuffer<'_>, line: i32, bytes: &[u8]) {
     }
 }
 
-fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
+pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
     };

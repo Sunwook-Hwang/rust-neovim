@@ -175,19 +175,19 @@ fn window_value(tab: Option<TabpageId>, window: &Value, rest: &[Value], ret: &mu
     });
 }
 
-pub(crate) fn reovim_f_getwinvar(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getwinvar(args: &mut [Value], ret: &mut Value) {
     if let [window, rest @ ..] = args {
         window_value(reovim_base::live_state::current_tab(), window, rest, ret);
     }
 }
 
-pub(crate) fn reovim_f_gettabwinvar(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_gettabwinvar(args: &mut [Value], ret: &mut Value) {
     if let [tab, window, rest @ ..] = args {
         window_value(tab_argument(tab), window, rest, ret);
     }
 }
 
-pub(crate) fn reovim_f_getbufvar(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getbufvar(args: &mut [Value], ret: &mut Value) {
     let [buffer, name, rest @ ..] = args else {
         return;
     };
@@ -202,7 +202,7 @@ pub(crate) fn reovim_f_getbufvar(args: &mut [Value], ret: &mut Value) {
     });
 }
 
-pub(crate) fn reovim_f_gettabvar(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_gettabvar(args: &mut [Value], ret: &mut Value) {
     let [tab, name, rest @ ..] = args else {
         return;
     };
@@ -247,13 +247,13 @@ fn set_window_value(tab: Option<TabpageId>, args: &mut [Value]) {
     });
 }
 
-pub(crate) fn reovim_f_setwinvar(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_setwinvar(args: &mut [Value], _ret: &mut Value) {
     if !safe_tv::is_secure() {
         set_window_value(reovim_base::live_state::current_tab(), args);
     }
 }
 
-pub(crate) fn reovim_f_settabwinvar(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_settabwinvar(args: &mut [Value], _ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
@@ -262,7 +262,7 @@ pub(crate) fn reovim_f_settabwinvar(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_setbufvar(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_setbufvar(args: &mut [Value], _ret: &mut Value) {
     let [buffer, name, value, ..] = args else {
         return;
     };
@@ -285,7 +285,7 @@ pub(crate) fn reovim_f_setbufvar(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_settabvar(args: &mut [Value], _ret: &mut Value) {
+pub fn reovim_f_settabvar(args: &mut [Value], _ret: &mut Value) {
     let [target, name, value, ..] = args else {
         return;
     };

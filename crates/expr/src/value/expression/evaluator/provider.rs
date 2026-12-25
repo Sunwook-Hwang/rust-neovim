@@ -285,15 +285,15 @@ pub(crate) fn script_host_eval(key: &CStr, arg0: &Value, ret: &mut Value) {
     safe_tv::clear_val(&mut arg_list);
 }
 
-pub(crate) fn reovim_f_py3eval(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_py3eval(args: &mut [Value], ret: &mut Value) {
     script_host_eval(c"python3", &args[0], ret);
 }
 
-pub(crate) fn reovim_f_perleval(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_perleval(args: &mut [Value], ret: &mut Value) {
     script_host_eval(c"perl", &args[0], ret);
 }
 
-pub(crate) fn reovim_f_rubyeval(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_rubyeval(args: &mut [Value], ret: &mut Value) {
     script_host_eval(c"ruby", &args[0], ret);
 }
 

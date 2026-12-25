@@ -1212,7 +1212,7 @@ fn count_string(haystack: &CStr, needle: &CStr, ic: bool) -> i64 {
     }
     count
 }
-fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_count(args: &mut [Value], ret: &mut Value) {
     let mut n = 0;
     let (ic, error) = match args.get(2) {
         Some(arg2) if arg2.kind != UNKNOWN => {
@@ -1746,7 +1746,7 @@ fn reovim_extend(args: &mut [Value], ret: &mut Value, message: &CStr, is_new: bo
         );
     }
 }
-fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 1);
     let message = c"add() argument";
     match args[0].kind {
@@ -1775,7 +1775,7 @@ fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
         _ => safe_tv::emit_error(c"E897: List or Blob required"),
     }
 }
-fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
     let message = c"insert() argument";
     if args[0].kind == BLOB {
         let mut inserted = false;
@@ -1836,7 +1836,7 @@ fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
         copy_temporary(&args[0], ret);
     }
 }
-fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
     if !ArgType::StringOrListOrBlob.check_slot(args, 0) {
         return;
     }
@@ -2169,7 +2169,7 @@ fn tv_dict_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         }
     }
 }
-fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
     let message = c"remove() argument";
     match args[0].kind {
         DICT => tv_dict_remove_impl(args, ret, message),

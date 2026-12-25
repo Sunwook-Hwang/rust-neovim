@@ -94,7 +94,7 @@ fn append_printf(text: &mut Vec<u8>, format: &CStr, values: &mut [Value]) {
     }
 }
 
-pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     let Some((format, values)) = args.split_first_mut() else {
         return;
@@ -110,7 +110,7 @@ pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
     reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved);
 }
 
-pub(crate) fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
     let mut text = Vec::new();
     append_printf(&mut text, c"%p", &mut args[..1]);
     ValueMut::from_value(ret).set_bytes(&text);

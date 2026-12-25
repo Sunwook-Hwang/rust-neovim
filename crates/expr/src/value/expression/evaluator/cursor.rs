@@ -368,27 +368,27 @@ fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
     }
 }
 
-pub(crate) fn reovim_f_getcharpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getcharpos(args: &mut [Value], ret: &mut Value) {
     getpos_both(args, ret, false, true);
 }
 
-pub(crate) fn reovim_f_getcurpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getcurpos(args: &mut [Value], ret: &mut Value) {
     getpos_both(args, ret, true, false);
 }
 
-pub(crate) fn reovim_f_getcursorcharpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getcursorcharpos(args: &mut [Value], ret: &mut Value) {
     getpos_both(args, ret, true, true);
 }
 
-pub(crate) fn reovim_f_getpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_getpos(args: &mut [Value], ret: &mut Value) {
     getpos_both(args, ret, false, false);
 }
 
-pub(crate) fn reovim_f_setcharpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_setcharpos(args: &mut [Value], ret: &mut Value) {
     set_position(args, ret, true);
 }
 
-pub(crate) fn reovim_f_setpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_setpos(args: &mut [Value], ret: &mut Value) {
     set_position(args, ret, false);
 }
 
@@ -457,11 +457,11 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
     safe_tv::set_number(ret, 0);
 }
 
-pub(crate) fn reovim_f_cursor(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_cursor(args: &mut [Value], ret: &mut Value) {
     set_cursorpos(args, ret, false);
 }
 
-pub(crate) fn reovim_f_setcursorcharpos(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_setcursorcharpos(args: &mut [Value], ret: &mut Value) {
     set_cursorpos(args, ret, true);
 }
 
@@ -528,7 +528,7 @@ pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32
     win.as_ptr().cast()
 }
 
-pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
     let curwin = crate::value::window::host::curwin_live();
     let win_id = args.get(1).map(|arg1| safe_tv::number_or_zero(arg1) as i32);
     let mut number = 0;
@@ -556,7 +556,7 @@ pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(line));
 }
 
-pub(crate) fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
     let line = tv_get_lnum(&args[0]);
     let mut byte_off = match crate::value::window::host::curbuf_live() {
         Some(buf) if is_valid_line_for_byte(line, buf.line_count()) => {
@@ -570,7 +570,7 @@ pub(crate) fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, byte_off);
 }
 
-pub(crate) fn reovim_f_byte2line(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_byte2line(args: &mut [Value], ret: &mut Value) {
     let mut offset = (safe_tv::number_or_zero(&args[0]) as i32).wrapping_sub(1);
     let line = if offset < 0 {
         -1
@@ -582,11 +582,11 @@ pub(crate) fn reovim_f_byte2line(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(line));
 }
 
-pub(crate) fn reovim_f_charcol(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_charcol(args: &mut [Value], ret: &mut Value) {
     get_col(args, ret, true);
 }
 
-pub(crate) fn reovim_f_col(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_col(args: &mut [Value], ret: &mut Value) {
     get_col(args, ret, false);
 }
 
@@ -613,15 +613,15 @@ fn scan_nonblank_line(arg: &Value, forward: bool) -> i32 {
     }
 }
 
-pub(crate) fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(scan_nonblank_line(&args[0], true)));
 }
 
-pub(crate) fn reovim_f_prevnonblank(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_prevnonblank(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(scan_nonblank_line(&args[0], false)));
 }
 
-pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
@@ -637,7 +637,7 @@ pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
     unsafe { funcs_retired::native::get_tagstack(win.as_ptr(), dict.as_ptr().cast()) };
 }
 
-pub(crate) fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
     let Some(win) = find_win_by_nr_or_id_live(Some(ValueRef::from_value(&args[0]))) else {
         return;
@@ -672,7 +672,7 @@ pub(crate) fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
     let first_win = match args.first() {
         Some(arg0) => {
             let Some(tp) = find_tab_live(safe_tv::number_or_zero(arg0) as i32) else {
@@ -693,7 +693,7 @@ pub(crate) fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
     let clear = args.first().is_some_and(safe_tv::is_non_zero);
     let mode = crate::value::window::host::curbuf_live_mut().map_or(0, |mut buf| {
         let mode = buf.read(VISUAL_MODE_EVAL) as u8;
@@ -707,7 +707,7 @@ pub(crate) fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, &buf[..len]);
 }
 
-pub(crate) fn reovim_f_shiftwidth(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_shiftwidth(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 0);
     let col = args
         .first()

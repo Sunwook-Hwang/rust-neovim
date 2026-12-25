@@ -951,7 +951,7 @@ fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<DictMut<'static>> 
     Some(d)
 }
 
-fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(if args.is_empty() { 1 } else { -2 }) else {
         return;
     };
@@ -980,7 +980,7 @@ fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 export!(eval reovim_f_gettabinfo, f_gettabinfo);
-fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(-2) else {
         return;
     };
@@ -1008,7 +1008,7 @@ fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 export!(eval reovim_f_getwininfo, f_getwininfo);
-fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = match args.get(0) {
         None => tabpage_index(reovim_base::live_state::current_tab()),
         Some(arg) => {
@@ -1029,19 +1029,19 @@ fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(n));
 }
 export!(eval reovim_f_tabpagenr, f_tabpagenr);
-fn f_tabpagewinnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_tabpagewinnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n =
         find_tabpage(args.number_or_zero(0) as i32).map_or(0, |tp| get_winnr_live(tp, args.get(1)));
     ret.set_number(i64::from(n));
 }
 export!(eval reovim_f_tabpagewinnr, f_tabpagewinnr);
-fn f_win_findbuf(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_findbuf(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     if let Some(mut list) = ret.alloc_list(-2) {
         win_findbuf_live(args.get(0), &mut list);
     }
 }
 export!(eval reovim_f_win_findbuf, f_win_findbuf);
-fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let nr = args.get(0).map(|v| v.number_or_zero() as i32);
     let tab_nr = if nr.is_some_and(|nr| nr > 0) {
         args.get(1).map(|v| v.number_or_zero() as i32)
@@ -1051,11 +1051,11 @@ fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(win_getid_live(nr, tab_nr)));
 }
 export!(eval reovim_f_win_getid, f_win_getid);
-fn f_win_id2win(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_id2win(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(win_id2win_live(args.number_or_zero(0) as i32)));
 }
 export!(eval reovim_f_win_id2win, f_win_id2win);
-fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let (tab, win) = win_get_tabwin_live(args.number_or_zero(0) as i32);
     if let Some(mut l) = ret.alloc_list(2) {
         l.append_number(i64::from(tab));
@@ -1063,7 +1063,7 @@ fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 export!(eval reovim_f_win_id2tabwin, f_win_id2tabwin);
-fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let id = args.number_or_zero(0) as i32;
     if host::curwin_live().is_some_and(|w| w.handle() == id) {
         ret.set_number(1);
@@ -1102,15 +1102,15 @@ fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
     }
     ret.set_number(1);
 }
-fn f_win_move_separator(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_move_separator(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     drag_window(args, ret, false);
 }
 export!(eval reovim_f_win_move_separator, f_win_move_separator);
-fn f_win_move_statusline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_move_statusline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     drag_window(args, ret, true);
 }
 export!(eval reovim_f_win_move_statusline, f_win_move_statusline);
-fn f_win_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(2) else {
         return;
     };
@@ -1157,7 +1157,7 @@ fn classify_window_type(flags: WindowTypeFlags) -> Option<&'static CStr> {
     }
 }
 
-fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
     let wp = match args.get(0) {
         None => host::curwin_live(),
@@ -1196,15 +1196,15 @@ fn window_metric(
         .unwrap_or(-1);
     ret.set_number(i64::from(val));
 }
-fn f_winbufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winbufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| wp.buffer().map(|b| b.number()));
 }
 export!(eval reovim_f_winbufnr, f_winbufnr);
-fn f_winheight(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winheight(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| Some(wp.view_height()));
 }
 export!(eval reovim_f_winheight, f_winheight);
-fn f_winwidth(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winwidth(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| Some(wp.view_width()));
 }
 export!(eval reovim_f_winwidth, f_winwidth);
@@ -1221,20 +1221,20 @@ fn current_win_screen_coord(is_row: bool) -> i64 {
     };
     i64::from(val + 1)
 }
-fn f_wincol(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_wincol(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(current_win_screen_coord(false));
 }
 export!(eval reovim_f_wincol, f_wincol);
-fn f_winline(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winline(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(current_win_screen_coord(true));
 }
 export!(eval reovim_f_winline, f_winline);
-fn f_winnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = reovim_base::live_state::current_tab().map_or(0, |tp| get_winnr_live(tp, args.get(0)));
     ret.set_number(i64::from(n));
 }
 export!(eval reovim_f_winnr, f_winnr);
-fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut l) = ret.alloc_list(2) else {
         return;
     };
@@ -1275,7 +1275,7 @@ fn build_winrestcmd_live() -> String {
     format_winrestcmd(dims)
 }
 
-fn f_winrestcmd(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winrestcmd(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let text = build_winrestcmd_live();
     ret.set_bytes(text.as_bytes());
 }
@@ -1286,7 +1286,7 @@ fn clamp_topline(topline: i32, max_lines: i32) -> i32 {
     clamped.min(max_lines)
 }
 
-fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut d) = ret.alloc_dict() else {
         return;
     };
@@ -1309,7 +1309,7 @@ fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 export!(eval reovim_f_winsaveview, f_winsaveview);
 
-fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
+pub fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     use reovim_base::typed_refs::win;
     let Some(d) = args.check_dict(0) else {
         return;
@@ -1597,7 +1597,7 @@ fn encode_splitmove_flags(vertical: bool, rightbelow: Option<bool>) -> i32 {
     flags
 }
 
-fn f_win_execute(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_execute(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
     let id = args.number_or_zero(0) as i32;
     let Some((wp, tp)) = win_id_to_live(id) else {
@@ -1620,7 +1620,7 @@ fn goto_window_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
     crate::value::window::frame::win_goto(Some(win));
 }
 
-fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let wp = find_win_by_nr_or_id_live(args.get(0));
     let target = find_win_by_nr_or_id_live(args.get(1));
     let old = host::curwin_live();
@@ -1677,23 +1677,23 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 export!(eval reovim_f_win_splitmove, f_win_splitmove);
-fn f_getcmdwintype(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getcmdwintype(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let bytes = [reovim_base::editor_globals::cmdwin_type() as u8];
     ret.set_bytes(&bytes);
 }
 export!(eval reovim_f_getcmdwintype, f_getcmdwintype);
-fn f_getwinpos(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getwinpos(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     if let Some(mut l) = ret.alloc_list(2) {
         l.append_number(-1);
         l.append_number(-1);
     }
 }
 export!(eval reovim_f_getwinpos, f_getwinpos);
-fn f_getwinposx(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getwinposx(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
 }
 export!(eval reovim_f_getwinposx, f_getwinposx);
-fn f_getwinposy(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+pub fn f_getwinposy(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
 }
 export!(eval reovim_f_getwinposy, f_getwinposy);

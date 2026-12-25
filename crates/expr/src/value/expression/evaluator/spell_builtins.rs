@@ -47,7 +47,7 @@ fn prepare_spell_window<'a>() -> Option<(reovim_base::typed_refs::LiveWindowMut<
     Some((cw, saved))
 }
 
-pub(crate) fn reovim_f_soundfold(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_soundfold(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
     // SAFETY: `text` is a valid NUL-terminated `CStr`; `reovim_spell_soundfold_direct` returns an owned NUL-terminated string.
@@ -56,7 +56,7 @@ pub(crate) fn reovim_f_soundfold(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_owned_string(folded);
 }
 
-pub(crate) fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
     let Some((mut cw, saved)) = prepare_spell_window() else {
         return;
     };
@@ -121,7 +121,7 @@ pub(crate) fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
     let Some((mut cw, saved)) = prepare_spell_window() else {
         return;
     };

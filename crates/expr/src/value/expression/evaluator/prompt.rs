@@ -130,7 +130,7 @@ pub extern "C" fn reovim_prompt_interrupt(_host: *const PromptHost) -> bool {
     invoke_prompt_interrupt()
 }
 
-pub(crate) fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     let Some(live_buf) = prompt_buffer_from_arg(args) else {
         return;
@@ -143,7 +143,7 @@ pub(crate) fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, prompt_bytes);
 }
 
-pub(crate) fn reovim_f_prompt_getinput(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_prompt_getinput(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     let Some(live_buf) = prompt_buffer_from_arg(args) else {
         return;

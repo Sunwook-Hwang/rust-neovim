@@ -257,3 +257,71 @@ pub fn render_eval_funcs_rs_with_resolver(
     code.push_str("    r\n};\n");
     code
 }
+
+/// The variant of `Function` for `entry`: `f_win_getid` is `WinGetid`, and a function of the
+/// maths library or of the API is its own variant, not that of the one C function they shared.
+fn variant(entry: &EvalFuncEntry) -> String {
+    let name = match &entry.data {
+        EvalFuncData::Null => entry.function.strip_prefix("f_").expect("f_ function"),
+        EvalFuncData::Float(name) => name,
+        EvalFuncData::Api(index) => return format!("Api({index})"),
+    };
+    name.split('_')
+        .flat_map(|word| {
+            let mut letters = word.chars();
+            letters
+                .next()
+                .map(|first| first.to_ascii_uppercase())
+                .into_iter()
+                .chain(letters)
+        })
+        .collect()
+}
+
+pub fn render_builtin_definitions_rs(table: &EvalFuncsTable) -> String {
+    let variants: Vec<String> = table.entries.iter().map(variant).collect();
+    let mut code = String::from(
+        "/// The function behind a builtin; some names share one.\n\
+         #[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Function {\n    \
+         /// An API function, by its place among the RPC methods.\n    Api(u16),\n",
+    );
+    let names: BTreeSet<&str> = variants
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !name.starts_with("Api("))
+        .collect();
+    for name in names {
+        writeln!(code, "    {name},").unwrap();
+    }
+    writeln!(
+        code,
+        "}}\n/// The number of builtin functions.\npub const COUNT: usize = {};\n\
+         /// The builtin functions, in the order `find` needs.\n\
+         pub static DEFINITIONS: [Definition; COUNT] = [",
+        table.entries.len()
+    )
+    .unwrap();
+    for (entry, variant) in table.entries.iter().zip(&variants) {
+        writeln!(
+            code,
+            "    Definition {{ name: c\"{}\", min: {}, max: {}, base: {}, fast: {}, function: Function::{variant} }},",
+            entry.name, entry.min_args, entry.max_args, entry.base, entry.fast
+        )
+        .unwrap();
+    }
+    code.push_str("];\n");
+    let rows = table.positions.len();
+    writeln!(
+        code,
+        "static POSITIONS: [u8; {rows}] = {:?};",
+        table.positions
+    )
+    .unwrap();
+    writeln!(code, "static RANGES: [[[u16; 2]; 256]; {rows}] = {{").unwrap();
+    writeln!(code, "    let mut r = [[[0; 2]; 256]; {rows}];").unwrap();
+    for &(length, key, low, high) in &table.ranges {
+        writeln!(code, "    r[{length}][{key}] = [{low}, {high}];").unwrap();
+    }
+    code.push_str("    r\n};\n");
+    code
+}

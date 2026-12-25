@@ -727,13 +727,13 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
     )
 }
 
-pub(crate) fn reovim_f_search(args: &mut [Value], result: &mut Value) {
+pub fn reovim_f_search(args: &mut [Value], result: &mut Value) {
     let mut flags = 0;
     let line = reovim_search_common(args, None, &mut flags);
     ValueMut::from_value(result).set_number(i64::from(line));
 }
 
-pub(crate) fn reovim_f_searchpos(args: &mut [Value], result: &mut Value) {
+pub fn reovim_f_searchpos(args: &mut [Value], result: &mut Value) {
     let mut matched = zero();
     let mut flags = 0;
     let n = reovim_search_common(args, Some(&mut matched), &mut flags);
@@ -750,12 +750,12 @@ pub(crate) fn reovim_f_searchpos(args: &mut [Value], result: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_searchpair(args: &mut [Value], result: &mut Value) {
+pub fn reovim_f_searchpair(args: &mut [Value], result: &mut Value) {
     let line = reovim_search_pair_common(args, None);
     ValueMut::from_value(result).set_number(i64::from(line));
 }
 
-pub(crate) fn reovim_f_searchpairpos(args: &mut [Value], result: &mut Value) {
+pub fn reovim_f_searchpairpos(args: &mut [Value], result: &mut Value) {
     let mut matched = zero();
     let mut ret_val = ValueMut::from_value(result);
     let mut list = ret_val.alloc_list(2);

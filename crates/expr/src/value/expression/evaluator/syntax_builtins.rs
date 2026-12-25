@@ -45,7 +45,7 @@ pub(crate) fn resolve_syn_attr_mode(mode_byte: Option<u8>, ui_rgb: bool) -> i32 
     }
 }
 
-pub(crate) fn reovim_f_synID(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_synID(args: &mut [Value], ret: &mut Value) {
     let (line, col) = location(args);
     let id = if let Some(trans) = TypvalRef::from_ref(&args[2]).get_number_checked()
         && in_lines(line)
@@ -160,7 +160,7 @@ fn query_highlight_attr(id: i32, what: &CStr, mode: i32) -> Option<Vec<u8>> {
     }
 }
 
-pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
     let id = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     let mut whatbuf = [0u8; 65];
     let what = safe_tv::get_string_buf(&args[1], &mut whatbuf).unwrap_or(c"");
@@ -185,7 +185,7 @@ pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
     let id = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     let final_id = if id > 0 {
         // SAFETY: `syn_get_final_id` queries highlight table for valid positive `id`.
@@ -196,7 +196,7 @@ pub(crate) fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(final_id));
 }
 
-pub(crate) fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
     let mut flags = 0;
     let mut matchid = 0;
     let mut text = [0u8; 65];
@@ -276,7 +276,7 @@ fn collect_synstack(
     }
 }
 
-pub(crate) fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
+pub fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
     ret.set_payload(TypedPayload::List(ptr::null_mut()));
     let (line, col) = location(args);
     if in_lines(line)

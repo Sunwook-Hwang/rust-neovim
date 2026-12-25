@@ -110,13 +110,13 @@ fn optional_window<'w>(args: &mut [Value], index: i32) -> Option<LiveWindowMut<'
     }
 }
 
-pub(crate) fn f_clearmatches(args: &mut [Value], _ret: &mut Value) {
+pub fn f_clearmatches(args: &mut [Value], _ret: &mut Value) {
     if let Some(mut window) = optional_window(args, 0) {
         clear_matches(&mut window);
     }
 }
 
-pub(crate) fn f_getmatches(args: &mut [Value], ret: &mut Value) {
+pub fn f_getmatches(args: &mut [Value], ret: &mut Value) {
     let window = optional_window(args, 0);
     let Some(mut out) = ret.alloc_list(-3) else {
         return;
@@ -214,7 +214,7 @@ fn saved_matches(list: Option<&List>) -> Option<Vec<SavedMatch<'_>>> {
     Some(saved)
 }
 
-pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
+pub fn f_setmatches(args: &mut [Value], ret: &mut Value) {
     let window = optional_window(args, 1);
     let mut ret = ValueMut::from_value(ret);
     ret.set_number(-1);
@@ -261,7 +261,7 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn f_matchadd(args: &[Value], ret: &mut Value) {
+pub fn f_matchadd(args: &[Value], ret: &mut Value) {
     let mut ret = ValueMut::from_value(ret);
     ret.set_number(-1);
     let [group, pattern, rest @ ..] = args else {
@@ -294,7 +294,7 @@ pub(crate) fn f_matchadd(args: &[Value], ret: &mut Value) {
     ret.set_number(i64::from(added));
 }
 
-pub(crate) fn f_matchaddpos(args: &[Value], ret: &mut Value) {
+pub fn f_matchaddpos(args: &[Value], ret: &mut Value) {
     let mut ret = ValueMut::from_value(ret);
     ret.set_number(-1);
     let [group, positions, rest @ ..] = args else {
@@ -332,7 +332,7 @@ pub(crate) fn f_matchaddpos(args: &[Value], ret: &mut Value) {
     ret.set_number(i64::from(added));
 }
 
-pub(crate) fn f_matcharg(args: &[Value], ret: &mut Value) {
+pub fn f_matcharg(args: &[Value], ret: &mut Value) {
     let Some(arg0) = args.first() else {
         return;
     };
@@ -357,7 +357,7 @@ pub(crate) fn f_matcharg(args: &[Value], ret: &mut Value) {
     out.append_bytes(pattern);
 }
 
-pub(crate) fn f_matchdelete(args: &mut [Value], ret: &mut Value) {
+pub fn f_matchdelete(args: &mut [Value], ret: &mut Value) {
     ret.set_number(match (optional_window(args, 1), args.first()) {
         (Some(mut window), Some(arg0)) => match_delete(&mut window, number(arg0), true) as i64,
         _ => -1,

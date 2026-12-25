@@ -217,7 +217,7 @@ pub(crate) fn reovim_system_argv(
     }
 }
 
-pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) {
+pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) {
     let profiling = reovim_base::editor_globals::do_profiling() == PROFILE_YES;
     ValueMut::from_value(ret).set_empty_string();
     if safe_tv::is_secure() {
