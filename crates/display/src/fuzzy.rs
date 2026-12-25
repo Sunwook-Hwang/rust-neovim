@@ -57,10 +57,6 @@ pub struct StringMatch {
     pub string: *mut u8,
     pub score: i32,
 }
-#[inline(always)]
-fn property() -> crate::unicode::Property {
-    crate::value::mbyte::retired::reovim_unicode_property
-}
 
 /// Host character-classification and case-mapping operations for fuzzy matching.
 trait FuzzyCharOps {
@@ -121,10 +117,7 @@ impl FuzzyCharOps for EditorFuzzyEnv {
         if matches!(ch, 48..=57 | 65..=90 | 97..=122) {
             return true;
         }
-        crate::unicode::isword_with(ch, &self.chartab, |c| {
-            // SAFETY: property() returns the registered utf_class function pointer.
-            unsafe { property()(c) }
-        })
+        crate::unicode::isword_with(ch, &self.chartab, crate::utf8proc::unicode_property_bits)
     }
     #[inline]
     fn is_upper(&self, ch: i32) -> bool {
@@ -664,13 +657,15 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str(text: *mut u8, pattern: *const u
         return 0;
     }
     // SAFETY: Caller passes valid NUL-terminated `text` and `pattern` C strings.
-    unsafe {
-        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let env = EditorFuzzyEnv::capture();
-        let (ok, score, _) = fuzzy_match_bytes(text_bytes, pattern_bytes, true, None, MAX, &env);
-        if ok { score } else { i32::MIN }
-    }
+    let (text_bytes, pattern_bytes) = unsafe {
+        (
+            CStr::from_ptr(text.cast()).to_bytes(),
+            CStr::from_ptr(pattern.cast()).to_bytes(),
+        )
+    };
+    let env = EditorFuzzyEnv::capture();
+    let (ok, score, _) = fuzzy_match_bytes(text_bytes, pattern_bytes, true, None, MAX, &env);
+    if ok { score } else { i32::MIN }
 }
 #[inline]
 fn accumulate_fuzzy_score(total: i32, current: i32) -> i32 {
@@ -735,8 +730,10 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
             *matches = dst;
             let src = core::slice::from_raw_parts_mut(fuzzy, n);
             sort_string_matches(src, functions);
-            for (i, item) in src.iter().enumerate() {
-                *dst.add(i) = item.string;
+            let out =
+                core::slice::from_raw_parts_mut(dst.cast::<core::mem::MaybeUninit<*mut u8>>(), n);
+            for (slot, item) in out.iter_mut().zip(src.iter()) {
+                slot.write(item.string);
             }
         }
         crate::codec::free(fuzzy.cast());
@@ -838,8 +835,10 @@ pub unsafe extern "C" fn reovim_fuzmatch_str_free(matches: *mut StringMatch, cou
         }
         // The C source accidentally indexes count on every iteration. Each owned
         // string must be released exactly once, within the allocation.
-        for i in 0..count.max(0) as usize {
-            crate::codec::free((*matches.add(i)).string.cast());
+        if count > 0 {
+            for item in core::slice::from_raw_parts(matches, count as usize) {
+                crate::codec::free(item.string.cast());
+            }
         }
         crate::codec::free(matches.cast());
     }
@@ -993,18 +992,35 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
         false
     }
 }
+struct ListMatchItem {
+    index: i32,
+    item: *mut crate::value::ListItem,
+    score: i32,
+    exact: bool,
+    positions: *mut crate::value::List,
+}
+
+struct ListMatchOptions {
+    sequence: bool,
+    positions: bool,
+    /// The 'limit' entry, no limit when it is not positive.
+    maximum_matches: i32,
+}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
+unsafe fn fuzzy_match_in_list(
     list: *mut crate::value::List,
     pattern: *mut u8,
-    sequence: bool,
     key: *const u8,
     callback: *mut crate::value::Callback,
-    positions: bool,
     result: *mut crate::value::List,
-    maximum_matches: i32,
+    options: ListMatchOptions,
 ) {
+    let ListMatchOptions {
+        sequence,
+        positions,
+        maximum_matches,
+    } = options;
     // SAFETY: Caller provides valid Vim list/pattern/callback/result pointers.
     unsafe {
         use crate::value::*;
@@ -1016,7 +1032,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
             capacity = capacity.min(maximum_matches as usize);
         }
         let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let mut items: Vec<Item> = Vec::with_capacity(capacity);
+        let mut items: Vec<ListMatchItem> = Vec::with_capacity(capacity);
         let mut item = (*list).first;
         let mut matches = [0u32; MAX];
         while !item.is_null() {
@@ -1026,7 +1042,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
             let value = ptr::addr_of!((*item).value);
             let mut returned = Value::new(TypedPayload::Unknown);
             let mut text = ptr::null_mut();
-            let mut allocated = false;
             if (*value).kind == 2 {
                 text = (*value).text_ptr();
             } else if (*value).kind == 5 && (!key.is_null() || !(*callback).is_none()) {
@@ -1053,7 +1068,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                     ) && returned.kind == 2
                     {
                         text = returned.text_ptr();
-                        allocated = true;
                     }
                     reovim_tv_dict_unref((*value).dict_ptr());
                 }
@@ -1070,11 +1084,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                     &env,
                 );
                 if ok {
-                    let copy = if allocated {
-                        crate::allocation::xstrdup(text)
-                    } else {
-                        text
-                    };
+                    let exact = text_bytes
+                        .get(matches[0] as usize..)
+                        .is_some_and(|tail| tail.starts_with(pattern_bytes));
                     let mut matched_positions = ptr::null_mut();
                     if positions {
                         matched_positions = reovim_tv_list_alloc(-3);
@@ -1082,15 +1094,12 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                             reovim_tv_list_append_number(matched_positions, pos as i64);
                         }
                     }
-                    items.push(Item {
+                    items.push(ListMatchItem {
                         index: items.len() as i32,
                         item,
                         score,
+                        exact,
                         positions: matched_positions,
-                        pattern,
-                        text: copy,
-                        allocated,
-                        start: matches[0] as i32,
                     });
                 }
             }
@@ -1098,8 +1107,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
             item = (*item).next;
         }
         if !items.is_empty() {
-            let length = pattern_bytes.len();
-            items.sort_unstable_by(|a, b| item_order(a, b, length));
+            items.sort_unstable_by(|a, b| {
+                compare_fuzzy_items(a.score, a.index, a.exact, b.score, b.index, b.exact)
+            });
             let output = if positions {
                 (*reovim_tv_list_find(result, 0)).value.list_ptr()
             } else {
@@ -1121,16 +1131,13 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
             }
         }
         for entry in &items {
-            if entry.allocated {
-                crate::codec::free(entry.text.cast());
-            }
             debug_assert!(entry.positions.is_null());
         }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_do_fuzzymatch(
+unsafe fn do_fuzzymatch(
     arguments: *const crate::value::Value,
     result: *mut crate::value::Value,
     positions: bool,
@@ -1215,15 +1222,17 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
                 reovim_tv_list_append_list(output, reovim_tv_list_alloc(-1));
             }
         }
-        reovim_fuzzy_match_in_list(
+        fuzzy_match_in_list(
             (*arguments).list_ptr(),
             (*arguments.add(1)).text_ptr(),
-            sequence,
             key,
             &mut callback,
-            positions,
             output,
-            maximum_matches,
+            ListMatchOptions {
+                sequence,
+                positions,
+                maximum_matches,
+            },
         );
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
     }
@@ -1237,7 +1246,7 @@ pub unsafe extern "C" fn reovim_f_matchfuzzy(
 ) {
     // SAFETY: Caller forwards valid Vimscript builtin `arguments` and `result` pointers.
     unsafe {
-        reovim_do_fuzzymatch(arguments, result, false);
+        do_fuzzymatch(arguments, result, false);
     }
 }
 /// # Safety
@@ -1249,7 +1258,7 @@ pub unsafe extern "C" fn reovim_f_matchfuzzypos(
 ) {
     // SAFETY: Caller forwards valid Vimscript builtin `arguments` and `result` pointers.
     unsafe {
-        reovim_do_fuzzymatch(arguments, result, true);
+        do_fuzzymatch(arguments, result, true);
     }
 }
 
