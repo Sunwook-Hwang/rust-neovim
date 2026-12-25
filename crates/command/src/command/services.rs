@@ -72,27 +72,6 @@ pub(crate) fn format_single_string_into(
     out[written] = 0;
     written
 }
-pub(super) fn format_single_string(
-    out: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    arg: *const u8,
-) {
-    if capacity == 0 {
-        return;
-    }
-    // SAFETY: Caller provides writable `out[..capacity]`, NUL-terminated `format`, and optional NUL-terminated `arg`.
-    unsafe {
-        let out_slice = core::slice::from_raw_parts_mut(out, capacity);
-        let fmt_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
-        let arg_bytes = if arg.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(arg.cast()).to_bytes())
-        };
-        format_single_string_into(out_slice, fmt_bytes, arg_bytes);
-    }
-}
 pub fn reovim_do_cmdline_start() -> i32 {
     let depth = CMDLINE_CALL_DEPTH.get();
     assert!(depth >= 0);
@@ -124,8 +103,14 @@ pub(crate) fn run_command_with(text: &CStr, flags: i32) -> i32 {
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.
 pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) -> *mut u8 {
-    format_single_string(self::error_buffer(), self::error_capacity(), message, arg);
-    self::error_buffer()
+    // SAFETY: Caller provides NUL-terminated `message` and optional NUL-terminated `arg`.
+    let (fmt_bytes, arg_bytes) = unsafe {
+        (
+            CStr::from_ptr(message.cast()).to_bytes(),
+            (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()).to_bytes()),
+        )
+    };
+    format_error_buffer(fmt_bytes, arg_bytes)
 }
 /// Reports `before`, `arg` and `after` as one error message, cut like a formatted one.
 pub(crate) fn emsg_with_arg(before: &[u8], arg: &[u8], after: &[u8]) {

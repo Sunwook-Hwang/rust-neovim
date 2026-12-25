@@ -235,20 +235,15 @@ pub(crate) fn reovim_ex_setfiletype(e: &mut ExCommand<'_>) {
         curbuf.write(buf::DID_FILETYPE, false);
     }
 }
-/// # Safety
-/// Native highlighting globals and Vim variable callback remain live.
 pub extern "C" fn reovim_set_no_hlsearch(flag: bool) {
-    // SAFETY: Main-thread hlsearch globals and Vim variable table are initialized.
-    unsafe {
-        reovim_base::editor_globals::set_no_hlsearch(flag);
-        crate::value::expression::evaluator::vars::set_vim_var_nr(
-            *sn::ids(),
-            i64::from(
-                !reovim_base::editor_globals::no_hlsearch()
-                    && reovim_base::option_values::HLSEARCH.get(),
-            ),
-        );
-    }
+    reovim_base::editor_globals::set_no_hlsearch(flag);
+    crate::value::expression::evaluator::vars::set_vim_var_nr(
+        sn::id(0),
+        i64::from(
+            !reovim_base::editor_globals::no_hlsearch()
+                && reovim_base::option_values::HLSEARCH.get(),
+        ),
+    );
 }
 pub(crate) fn reovim_ex_nohlsearch(_e: &mut ExCommand<'_>) {
     reovim_set_no_hlsearch(true);
