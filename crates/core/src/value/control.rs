@@ -221,6 +221,29 @@ fn stable_result(a: &SortItem, b: &SortItem, result: i32, keep_zero: bool) -> i3
         result
     }
 }
+/// What a value with nothing below it counts as in the mode "n": a Number as itself, a Float as the
+/// digits that `string()` shows, and any other as zero.
+fn numeric_rank(value: &Value) -> f64 {
+    match value.payload() {
+        TypedPayload::Number(number) => number as f64,
+        TypedPayload::Float(float) if float.is_finite() => {
+            let float = crate::message::FormatArg::Float(float);
+            let text = crate::message::format_message(c"%g", &[float]);
+            core::str::from_utf8(&text)
+                .ok()
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(0.0)
+        }
+        _ => 0.0,
+    }
+}
+/// The rank of every value in the mode "n". `None` when one is a container: its text can raise an
+/// error, and does so at every comparison.
+fn numeric_ranks(list: &List) -> Option<Vec<f64>> {
+    list.iter()
+        .map(|value| value.is_leaf().then(|| numeric_rank(value)))
+        .collect()
+}
 pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
     unsafe {
         let info = *crate::value::typval_retired::ctrl_hf::sort_info();
@@ -252,23 +275,18 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
                 -1
             };
         } else if (*info).numeric {
-            // A Number counts as itself and a String as zero; only other kinds are worth a text.
-            let rank = |value: *mut Value| match (*value).payload() {
-                TypedPayload::Number(number) => number as f64,
-                TypedPayload::Text(_) => 0.0,
-                _ => {
-                    let text = crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
-                        value,
-                        ptr::null_mut(),
+            let rank = |value: *mut Value| {
+                if !(*value).is_leaf() {
+                    // The text starts with no digit, but the attempt can raise an error.
+                    crate::allocation::xfree(
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
+                            value,
+                            ptr::null_mut(),
+                        )
+                        .cast(),
                     );
-                    let rank = if text.is_null() {
-                        0.0
-                    } else {
-                        strtod(text, &mut ptr::null_mut())
-                    };
-                    crate::allocation::xfree(text.cast());
-                    rank
                 }
+                numeric_rank(&*value)
             };
             let (first, second) = (rank(av), rank(bv));
             result = if first == second {
@@ -407,46 +425,47 @@ unsafe extern "C" fn compare_function(
 }
 pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
     unsafe {
-        let length = (*list).len as usize;
-        let array = crate::allocation::xmalloc(length * core::mem::size_of::<SortItem>())
-            .cast::<SortItem>();
+        let mut items = Vec::with_capacity((*list).len as usize);
         let mut item = (*list).first;
-        let mut i = 0;
         while !item.is_null() {
-            array.add(i).write(SortItem {
-                item,
-                index: i as i32,
-            });
-            i += 1;
+            let index = items.len() as i32;
+            items.push(SortItem { item, index });
             item = (*item).next;
         }
         (*info).error = false;
-        let callback: SortCallback = if (*info).function.is_null() && (*info).partial.is_null() {
-            compare_plain
+        let plain = (*info).function.is_null() && (*info).partial.is_null();
+        let numeric = plain && (*info).numeric && !(*info).numbers && !(*info).floating;
+        if let Some(ranks) = numeric.then(|| numeric_ranks(&*list)).flatten() {
+            let mut ranked: Vec<_> = ranks.into_iter().zip(items).collect();
+            // No rank is NaN, and the two zeros are equal.
+            ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+            items = ranked.into_iter().map(|(_, entry)| entry).collect();
         } else {
-            compare_function
-        };
-        (crate::value::typval_retired::ctrl_hf::sort_array())(
-            array.cast(),
-            length,
-            core::mem::size_of::<SortItem>(),
-            ptr::null(),
-            callback,
-        );
-        if !(*info).error {
-            (*list).first = ptr::null_mut();
-            (*list).last = ptr::null_mut();
-            (*list).idx_item = ptr::null_mut();
-            (*list).len = 0;
-            for i in 0..length {
-                reovim_tv_list_append(list, (*array.add(i)).item);
-            }
-        } else {
+            (crate::value::typval_retired::ctrl_hf::sort_array())(
+                items.as_mut_ptr().cast(),
+                items.len(),
+                core::mem::size_of::<SortItem>(),
+                ptr::null(),
+                if plain {
+                    compare_plain
+                } else {
+                    compare_function
+                },
+            );
+        }
+        if (*info).error {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E702: Sort compare function failed".as_ptr().cast(),
             );
+            return;
         }
-        crate::allocation::xfree(array.cast());
+        (*list).first = ptr::null_mut();
+        (*list).last = ptr::null_mut();
+        (*list).idx_item = ptr::null_mut();
+        (*list).len = 0;
+        for entry in items {
+            reovim_tv_list_append(list, entry.item);
+        }
     }
 }
 pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
