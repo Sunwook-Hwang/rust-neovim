@@ -444,14 +444,12 @@ pub(super) fn register(lua: LuaStack) {
         (c"diag_set", diag_set),
         (c"lsp_diag_set", lsp_diag_set),
         (c"diag_set_extmark_ids", diag_set_extmark_ids),
-        (c"diag_place_extmarks", diag_place_extmarks),
         (c"diag_show_bulk", diag_show_bulk),
         (c"diag_get", diag_get),
         (c"diag_count", diag_count),
         (c"diag_clear", diag_clear),
         (c"diag_has", diag_has),
         (c"diag_buffers", diag_buffers),
-        (c"diag_namespaces", diag_namespaces),
         (c"diag_count_sources", diag_count_sources),
         (c"diag_ref_count", diag_ref_count),
         (c"exec_diag_changed", exec_diag_changed),
@@ -1445,40 +1443,6 @@ extern "C-unwind" fn diag_set_extmark_ids(lua: LuaStack) -> i32 {
         }
     });
     0
-}
-
-/// `vim.rvim.diag_place_extmarks(bufnr, namespace, location_ns) -> bool`
-extern "C-unwind" fn diag_place_extmarks(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || lua.type_at(3) != LUA_TNUMBER
-    {
-        lua.push_bool(false);
-        return 1;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let namespace = lua.to_integer(2) as i64;
-    let location_ns = lua.to_integer(3) as i64;
-    let ok = STORE.with(|cell| {
-        let mut store = cell.borrow_mut();
-        let Some(ns_map) = store.bufs.get_mut(&bufnr) else {
-            return true;
-        };
-        let Some(ns_store) = ns_map.get_mut(&namespace) else {
-            return true;
-        };
-        if ns_store.diags.is_empty() {
-            return true;
-        }
-        let coords: Vec<(i32, i32, Option<i32>, Option<i32>)> = ns_store
-            .diags
-            .iter()
-            .map(|d| (d.lnum, d.col, Some(d.end_lnum), Some(d.end_col)))
-            .collect();
-        place_location_extmarks(bufnr, location_ns, &coords, &mut ns_store.diags)
-    });
-    lua.push_bool(ok);
-    1
 }
 
 fn parse_hl_name_array(lua: LuaStack, tbl_idx: i32, field: &std::ffi::CStr) -> Option<[i32; 5]> {
@@ -3183,28 +3147,6 @@ extern "C-unwind" fn diag_buffers(lua: LuaStack) -> i32 {
         for (i, &b) in store.bufs.keys().enumerate() {
             lua.push_integer(b as isize);
             lua.raw_seti(-2, (i + 1) as i32);
-        }
-    });
-    1
-}
-
-/// `vim.rvim.diag_namespaces(bufnr) -> integer[]`
-extern "C-unwind" fn diag_namespaces(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER {
-        lua.create_table(0, 0);
-        return 1;
-    }
-    let b = lua.to_integer(1) as i32;
-    STORE.with(|cell| {
-        let store = cell.borrow();
-        if let Some(ns_map) = store.bufs.get(&b) {
-            lua.create_table(ns_map.len() as i32, 0);
-            for (i, &ns) in ns_map.keys().enumerate() {
-                lua.push_integer(ns as isize);
-                lua.raw_seti(-2, (i + 1) as i32);
-            }
-        } else {
-            lua.create_table(0, 0);
         }
     });
     1
