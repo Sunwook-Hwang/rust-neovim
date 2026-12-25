@@ -28,9 +28,13 @@ use reovim_base::{
 const BAD_CHAR: FieldOffset<BufferTag, i32> =
     FieldOffset::new(buf::START_ENCODING.offset() + core::mem::size_of::<*mut c_void>());
 
-fn read_rewind(fd: i32) -> bool {
+fn seek_fd(fd: i32, whence: i32) -> i64 {
     // SAFETY: `lseek` takes no pointers; an invalid `fd` only yields `-1` (`EBADF`).
-    unsafe { reovim_base::libc_ext::lseek(fd, 0, 0) == 0 }
+    unsafe { reovim_base::libc_ext::lseek(fd, 0, whence) }
+}
+
+fn read_rewind(fd: i32) -> bool {
+    seek_fd(fd, 0) == 0
 }
 
 use core::{
@@ -784,109 +788,102 @@ impl<'a> Stream<'a> {
             return false;
         }
 
-        // SAFETY: `self.state.fd` is an open file descriptor owned by `Reader`, the current buffer
-        // and read host are live on the main thread.
-        unsafe {
-            let mut current =
-                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                    .expect("curbuf must be non-null");
-            if current.read(buf::BINARY) != 0 {
-                return false;
-            }
-
-            let file_size = reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_END);
-            if !(MIN_BULK_BYTES..=MAX_BULK_BYTES).contains(&file_size) {
-                if file_size >= 0 {
-                    read_rewind(self.state.fd);
-                }
-                return false;
-            }
-            if !read_rewind(self.state.fd) {
-                return false;
-            }
-
-            // WS-S1: For regular UTF-8 files >= LARGE_FILE_THRESHOLD (default 16 MiB), stream via
-            // `pread` into a sparse 64-line index + CoW piece-table instead of copying the entire
-            // file into 4 KiB `memline` DataBlocks.
-            if !self.state.read_undo && (file_size as u64) >= crate::large_file::threshold_bytes() {
-                if let Some(plan) =
-                    self.try_large_file_fast_path(current.as_ref(), file_size as u64)
-                {
-                    plan.enc.commit(self, &mut current);
-                    if plan.update_fileformat {
-                        reovim_set_fileformat(plan.format, 2);
-                    }
-                    self.apply_fast_path_state(
-                        plan.formats,
-                        plan.format,
-                        plan.file_size as i64,
-                        plan.lines_added,
-                        &plan.tail,
-                    );
-                    return true;
-                }
-                // Reset fd offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
-                if !read_rewind(self.state.fd) {
-                    return false;
-                }
-            }
-
-            let text = read_plain_utf8(self.state.fd, file_size as usize);
-            if !read_rewind(self.state.fd) {
-                return false;
-            }
-            let Some(raw) = text.as_deref() else {
-                return false;
-            };
-            let Some(enc) = self.probe_fast_path_encoding(current.as_ref(), raw) else {
-                return false;
-            };
-            let body = &raw[enc.bom_len..];
-
-            let mut formats_copy = self.input.formats;
-            let was_unknown = self.state.format == read_lines::UNKNOWN;
-            let mut fmt = if was_unknown {
-                formats_copy.detect(&body[..body.len().min(0x10000)], false)
-            } else {
-                self.state.format
-            };
-            let mut switched_to_unix = false;
-            if fmt == read_lines::MAC {
-                return false;
-            }
-            if fmt == read_lines::DOS && has_bare_lf(body) {
-                if formats_copy.unix != 0 {
-                    fmt = read_lines::UNIX;
-                    switched_to_unix = true;
-                } else {
-                    return false;
-                }
-            }
-
-            let hash_opt = if self.state.read_undo {
-                Some(&mut self.state.hash)
-            } else {
-                None
-            };
-            let Some((lines_added, consumed)) =
-                ml_append_bulk_current(body, fmt == read_lines::DOS, hash_opt)
-            else {
-                return false;
-            };
-
-            enc.commit(self, &mut current);
-            if self.input.set_options && (was_unknown || switched_to_unix) {
-                reovim_set_fileformat(fmt, 2);
-            }
-            self.apply_fast_path_state(
-                formats_copy,
-                fmt,
-                raw.len() as i64,
-                lines_added,
-                &body[consumed..],
-            );
-            true
+        let mut current =
+            reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
+        if current.read(buf::BINARY) != 0 {
+            return false;
         }
+
+        let file_size = seek_fd(self.state.fd, SEEK_END);
+        if !(MIN_BULK_BYTES..=MAX_BULK_BYTES).contains(&file_size) {
+            if file_size >= 0 {
+                read_rewind(self.state.fd);
+            }
+            return false;
+        }
+        if !read_rewind(self.state.fd) {
+            return false;
+        }
+
+        // WS-S1: For regular UTF-8 files >= LARGE_FILE_THRESHOLD (default 16 MiB), stream via
+        // `pread` into a sparse 64-line index + CoW piece-table instead of copying the entire
+        // file into 4 KiB `memline` DataBlocks.
+        if !self.state.read_undo && (file_size as u64) >= crate::large_file::threshold_bytes() {
+            if let Some(plan) = self.try_large_file_fast_path(current.as_ref(), file_size as u64) {
+                plan.enc.commit(self, &mut current);
+                if plan.update_fileformat {
+                    reovim_set_fileformat(plan.format, 2);
+                }
+                self.apply_fast_path_state(
+                    plan.formats,
+                    plan.format,
+                    plan.file_size as i64,
+                    plan.lines_added,
+                    &plan.tail,
+                );
+                return true;
+            }
+            // Reset fd offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
+            if !read_rewind(self.state.fd) {
+                return false;
+            }
+        }
+
+        let text = read_plain_utf8(self.state.fd, file_size as usize);
+        if !read_rewind(self.state.fd) {
+            return false;
+        }
+        let Some(raw) = text.as_deref() else {
+            return false;
+        };
+        let Some(enc) = self.probe_fast_path_encoding(current.as_ref(), raw) else {
+            return false;
+        };
+        let body = &raw[enc.bom_len..];
+
+        let mut formats_copy = self.input.formats;
+        let was_unknown = self.state.format == read_lines::UNKNOWN;
+        let mut fmt = if was_unknown {
+            formats_copy.detect(&body[..body.len().min(0x10000)], false)
+        } else {
+            self.state.format
+        };
+        let mut switched_to_unix = false;
+        if fmt == read_lines::MAC {
+            return false;
+        }
+        if fmt == read_lines::DOS && has_bare_lf(body) {
+            if formats_copy.unix != 0 {
+                fmt = read_lines::UNIX;
+                switched_to_unix = true;
+            } else {
+                return false;
+            }
+        }
+
+        let hash_opt = if self.state.read_undo {
+            Some(&mut self.state.hash)
+        } else {
+            None
+        };
+        let Some((lines_added, consumed)) =
+            ml_append_bulk_current(body, fmt == read_lines::DOS, hash_opt)
+        else {
+            return false;
+        };
+
+        enc.commit(self, &mut current);
+        if self.input.set_options && (was_unknown || switched_to_unix) {
+            reovim_set_fileformat(fmt, 2);
+        }
+        self.apply_fast_path_state(
+            formats_copy,
+            fmt,
+            raw.len() as i64,
+            lines_added,
+            &body[consumed..],
+        );
+        true
     }
 
     #[cfg(unix)]
