@@ -54,7 +54,8 @@ use crate::compositor::retired::{
 };
 
 // `remote_ui_*` safe `&mut RemoteUi` kernels called by `UI_CALL`.
-use crate::api::ui as remote_ui;
+use crate::api::{helpers, ui as remote_ui};
+use crate::highlight::core::hl_inspect_safe;
 
 // File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
 thread_local! {
@@ -672,14 +673,19 @@ pub fn ui_call_default_colors_set(
     );
 }
 
-/// Whether any attached UI asked for `ext_hlstate`, the only consumer of `hl_attr_define` info.
-pub(crate) fn any_ui_has_hlstate() -> bool {
-    super::any_attached_ui(|ui| ui.extensions[7])
-}
-
-pub fn ui_call_hl_attr_define(id: i64, rgb_attrs: HlAttrs, cterm_attrs: HlAttrs, info: ApiArray) {
+/// Tells the attached UIs about a new highlight id. Runs for every one, attached UI or not: the UIs
+/// are walked once, and where the id comes from is only built for a UI that asked for `ext_hlstate`.
+pub fn ui_call_hl_attr_define(id: i32, attrs: HlAttrs) {
     broadcast_remote_ui(UiBroadcastTarget::All, c"hl_attr_define", |ui| {
-        remote_ui::attr_define(ui, id, rgb_attrs, cterm_attrs, info);
+        let number = i64::from(id);
+        if ui.extensions[7] {
+            helpers::with_scratch_arena(|arena| {
+                let info = hl_inspect_safe(id, Some(arena));
+                remote_ui::attr_define(ui, number, attrs, attrs, info);
+            });
+        } else {
+            remote_ui::attr_define(ui, number, attrs, attrs, helpers::empty_array());
+        }
     });
 }
 

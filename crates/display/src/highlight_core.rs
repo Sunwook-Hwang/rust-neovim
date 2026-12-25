@@ -702,31 +702,8 @@ pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
                 retried = true;
             }
             InsertOutcome::Inserted(id) => {
-                let mut arena = Arena {
-                    block: ptr::null_mut(),
-                    position: 0,
-                    size: 0,
-                };
-                let inspect = if crate::upcalls_l6_ui::reovim_upcall_l6u_any_ui_has_hlstate() {
-                    hl_inspect_safe(id, Some(&mut arena))
-                } else {
-                    ApiArray {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
-                    }
-                };
-                // SAFETY: Main-thread UI attribute publication with temporary arena storage.
-                unsafe {
-                    crate::highlight::core::retired::reovim_hl_define(
-                        i64::from(id),
-                        value.attr,
-                        value.attr,
-                        inspect,
-                    );
-                    let memory = allocation::reovim_arena_finish(&mut arena);
-                    allocation::reovim_arena_mem_free(memory);
-                }
+                // SAFETY: Main-thread UI attribute publication; `value.attr` was just stored as `id`.
+                unsafe { crate::highlight::core::retired::reovim_hl_define(id, value.attr) };
                 return id;
             }
         }

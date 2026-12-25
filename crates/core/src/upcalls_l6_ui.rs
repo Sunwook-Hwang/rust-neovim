@@ -64,7 +64,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_gui_attached() -> B;
     pub safe fn reovim_upcall_l6u_active() -> usize;
     pub safe fn reovim_upcall_l6u_vim_beep(a: u32);
-    pub safe fn reovim_upcall_l6u_any_ui_has_hlstate() -> B;
     pub fn reovim_upcall_l6u_remote_ui_has_hlstate(a: CV) -> B;
     pub fn reovim_upcall_l6u_line(a: G, b: N, c: B, d: N, e: N, f: N, g: N, h: B);
     pub fn reovim_upcall_l6u_c_chdir(a: S);
@@ -76,7 +75,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_grid_destroy(a: I);
     pub safe fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
     pub safe fn reovim_upcall_l6u_c_grid_scroll(a: I, b: I, c: I, d: I, e: I, f: I, g: I);
-    pub fn reovim_upcall_l6u_c_hl_attr_define(a: I, b: HlAttrs, c: HlAttrs, d: A);
+    pub fn reovim_upcall_l6u_c_hl_attr_define(a: N, b: HlAttrs);
     pub fn reovim_upcall_l6u_c_msg_showcmd(a: A);
     pub fn reovim_upcall_l6u_c_option_set(a: S, b: O);
     pub fn reovim_upcall_l6u_c_restart(a: S);
@@ -235,7 +234,6 @@ mod link_test_stubs {
     }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6u_active() -> usize;
-        reovim_upcall_l6u_any_ui_has_hlstate() -> B;
         reovim_upcall_l6u_busy_start();
         reovim_upcall_l6u_busy_stop();
         reovim_upcall_l6u_c_chdir(S);
@@ -250,7 +248,7 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_grid_destroy(I);
         reovim_upcall_l6u_c_grid_resize(I, I, I);
         reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
-        reovim_upcall_l6u_c_hl_attr_define(I, HlAttrs, HlAttrs, A);
+        reovim_upcall_l6u_c_hl_attr_define(N, HlAttrs);
         reovim_upcall_l6u_c_msg_history_show(A, B);
         reovim_upcall_l6u_c_msg_set_pos(I, I, B, S, I, I);
         reovim_upcall_l6u_c_msg_show(S, A, B, B, B, O, S);

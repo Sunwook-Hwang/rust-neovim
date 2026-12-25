@@ -254,6 +254,17 @@ impl UiRuntimeState {
         self.attached_uis.get(index)
     }
 
+    /// Starts a mutable walk: the first attached UI and how many there are, or `None` without a UI.
+    fn begin_iterating_mut(&mut self) -> Option<(AttachedUi, usize)> {
+        let first = self.attached_handle_at(0)?;
+        assert!(
+            !self.iterating_mut,
+            "re-entrant mutable iteration over attached UIs"
+        );
+        self.iterating_mut = true;
+        Some((first, self.attached_count()))
+    }
+
     fn with_clients<R>(&self, f: impl FnOnce(&[&FullRemoteUi]) -> R) -> R {
         assert!(
             !self.iterating_mut,
@@ -511,40 +522,12 @@ fn with_ui_clients<R>(f: impl FnOnce(&[&FullRemoteUi]) -> R) -> R {
     UI_STATE.with(|state| state.borrow().with_clients(f))
 }
 
-/// Whether `f` holds for an attached UI. Runs for every new highlight id, so it builds no list.
-pub(crate) fn any_attached_ui(f: impl Fn(&FullRemoteUi) -> bool) -> bool {
-    UI_STATE.with(|state| {
-        let state = state.borrow();
-        assert!(
-            !state.iterating_mut,
-            "cannot read attached UIs while mutably iterating attached UIs"
-        );
-        state
-            .attached_uis
-            .as_slice()
-            .iter()
-            .any(|ui| f(ui.as_ref()))
-    })
-}
+/// Ends the mutable walk that `UiRuntimeState::begin_iterating_mut` started.
+struct AttachedUiIterMutGuard<'a>(&'a RefCell<UiRuntimeState>);
 
-struct AttachedUiIterMutGuard;
-
-impl AttachedUiIterMutGuard {
-    fn enter() -> Self {
-        with_ui_state(|s| {
-            assert!(
-                !s.iterating_mut,
-                "re-entrant mutable iteration over attached UIs"
-            );
-            s.iterating_mut = true;
-        });
-        Self
-    }
-}
-
-impl Drop for AttachedUiIterMutGuard {
+impl Drop for AttachedUiIterMutGuard<'_> {
     fn drop(&mut self) {
-        with_ui_state(|s| s.iterating_mut = false);
+        self.0.borrow_mut().iterating_mut = false;
     }
 }
 
@@ -558,19 +541,29 @@ pub(crate) fn assert_not_iterating_mut() {
 }
 
 /// Visits every attached remote UI mutably, returning `true` if at least one UI was visited.
+/// Runs for every new highlight id and screen line: the state is looked up once for the walk.
+#[inline]
 pub(crate) fn for_each_attached_ui_mut(mut f: impl FnMut(&mut FullRemoteUi)) -> bool {
-    let _guard = AttachedUiIterMutGuard::enter();
-    let mut any = false;
-    let mut i = 0usize;
-    while let Some(mut attached) = with_ui_state(|s| s.attached_handle_at(i)) {
-        // SAFETY: `AttachedUi` points to a live main-thread `FullRemoteUi` that cannot be
-        // detached or aliased while `AttachedUiIterMutGuard` holds `iterating_mut = true`.
-        let ui = unsafe { attached.0.as_mut() };
-        f(ui);
-        any = true;
-        i += 1;
-    }
-    any
+    UI_STATE.with(|state| {
+        let Some((mut attached, count)) = state.borrow_mut().begin_iterating_mut() else {
+            return false;
+        };
+        let _guard = AttachedUiIterMutGuard(state);
+        let mut visited = 0usize;
+        loop {
+            // SAFETY: `AttachedUi` points to a live main-thread `FullRemoteUi` that cannot be
+            // detached or aliased while `AttachedUiIterMutGuard` holds `iterating_mut = true`.
+            f(unsafe { attached.0.as_mut() });
+            visited += 1;
+            if visited == count {
+                return true;
+            }
+            let Some(next) = state.borrow().attached_handle_at(visited) else {
+                return true;
+            };
+            attached = next;
+        }
+    })
 }
 
 #[inline]
@@ -1710,6 +1703,28 @@ mod tests {
         assert!(!s.has_extension(EXT_COUNT));
         assert!(s.set_extensions([false; EXT_COUNT]));
         assert!(!s.has_extension(4));
+    }
+
+    #[test]
+    fn attached_uis_are_lent_to_one_mutable_walk() {
+        let refused = |f: &mut dyn FnMut()| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err()
+        };
+        let mut ui = test_ui(80, 24, false, [false; EXT_COUNT]);
+        let mut s = UiRuntimeState::new();
+        assert!(s.begin_iterating_mut().is_none());
+        assert!(!s.iterating_mut);
+        s.attach_ui(AttachedUi(core::ptr::NonNull::from(&mut ui)));
+        assert_eq!(s.begin_iterating_mut().map(|(_, count)| count), Some(1));
+        assert!(refused(&mut || {
+            let _ = s.begin_iterating_mut();
+        }));
+        assert!(refused(&mut || {
+            let _ = s.detach_ui_by_channel(1);
+        }));
+        assert!(refused(&mut || s.with_clients(|_| ())));
+        s.iterating_mut = false;
+        assert!(s.detach_ui_by_channel(1).is_some());
     }
 
     #[test]
