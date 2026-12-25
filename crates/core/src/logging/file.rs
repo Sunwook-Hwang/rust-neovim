@@ -1,5 +1,5 @@
 //! The file the editor logs to: finding one at startup, and writing records to it.
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI16, Ordering};
 use std::ffi::CString;
@@ -190,18 +190,18 @@ pub(super) fn log(record: &Record<'_>) -> bool {
 }
 
 /// Writes the handles that are left in an event loop to the log.
-///
-/// # Safety
-/// `event_loop` points to a live `uv_loop_t`.
-pub unsafe fn log_uv_handles(event_loop: *mut c_void) {
+pub(crate) fn log_uv_handles(lp: crate::event::loop_state::LiveEventLoop<'_>) {
     let _lock = LogLock::new();
     let path = open_log().and(LOG_FILE.get().and_then(Option::as_deref));
-    // SAFETY: libuv prints the live loop to a stream that is open until the end of this block.
+    // SAFETY: `lp` is a live `EventLoop`; libuv prints its handles to a stream open until the end of this block.
     unsafe {
         let file = path.map_or(ptr::null_mut(), |path| {
             fopen(path.as_ptr().cast(), c"a".as_ptr().cast())
         });
-        legacy::print_all_handles(event_loop, if file.is_null() { stderr } else { file });
+        legacy::print_all_handles(
+            legacy::raw_loop(lp.as_ptr()),
+            if file.is_null() { stderr } else { file },
+        );
         if !file.is_null() {
             fclose(file);
         }

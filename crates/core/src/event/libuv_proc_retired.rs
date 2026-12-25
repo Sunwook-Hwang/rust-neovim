@@ -15,7 +15,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicI32},
 };
 
-pub use crate::logging::file::log_uv_handles;
+pub(crate) use crate::logging::file::log_uv_handles;
 pub use crate::upcalls_features::{
     reovim_upcall_feat_pty_proc_close as pty_proc_close,
     reovim_upcall_feat_pty_proc_close_master as pty_proc_close_master,
@@ -159,18 +159,15 @@ pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.
-pub(crate) unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
-    // SAFETY: `uv` is a live `uv_loop_t*` during event loop teardown on the main thread.
-    unsafe {
-        crate::logging::log_line(
-            LOGLVL_ERR,
-            c"reovim_event_loop_report_hang",
-            336,
-            true,
-            format_args!("uv_loop_close() hang?"),
-        );
-        log_uv_handles(uv);
-    }
+pub(crate) fn reovim_event_loop_report_hang(lp: crate::event::loop_state::LiveEventLoop<'_>) {
+    crate::logging::log_line(
+        LOGLVL_ERR,
+        c"reovim_event_loop_report_hang",
+        336,
+        true,
+        format_args!("uv_loop_close() hang?"),
+    );
+    log_uv_handles(lp);
 }
 
 pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {

@@ -397,7 +397,7 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
             }
             if close_timed_out(os::hrtime_ns(), start) {
                 result = false;
-                super::libuv_proc::retired::reovim_event_loop_report_hang(uv);
+                super::libuv_proc::retired::reovim_event_loop_report_hang(lp);
                 break;
             }
             if !didstop {
