@@ -8,7 +8,6 @@
 //! error messages come from there.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use mlua::{AnyUserData, Lua, MultiValue, Table, UserData, Value};
@@ -18,7 +17,9 @@ use super::capture::{ENV_CONSTANTS, ENV_EQUAL, ENV_INDEX, ENV_PROGRAM, Eval, Fra
 use super::compile::{self, Program};
 use super::constant::Constant;
 use super::stack::{MatchError, Stack};
-use super::tree::{self, Cap, CharSet, Grammar, GrammarErr, MAX_BEHIND, MAX_RULES, Node, P, Rule};
+use super::tree::{
+    self, Cap, CharSet, Grammar, GrammarErr, MAX_BEHIND, MAX_RULES, Node, P, Resolver, Rule,
+};
 use super::vm::{self, MatchInput};
 use super::{LpErr, StackScope, State, rule_name};
 
@@ -356,9 +357,9 @@ fn grammar(lua: &Lua, st: &State, t: &Table, argn: u32) -> Result<P, LpErr> {
         };
         keys.push(k);
         bodies.push(body);
-        if keys.len() > MAX_RULES {
-            return Err(LpErr::Arg(argn, "grammar has too many rules".into()));
-        }
+    }
+    if keys.len() > MAX_RULES {
+        return Err(LpErr::Arg(argn, "grammar has too many rules".into()));
     }
     let err = |e: GrammarErr, keys: &[Value]| match e {
         GrammarErr::Undefined(k) => LpErr::Msg(format!(
@@ -369,16 +370,17 @@ fn grammar(lua: &Lua, st: &State, t: &Table, argn: u32) -> Result<P, LpErr> {
             "rule '{}' may be left recursive",
             rule_name(lua, &keys[i as usize])
         )),
+        GrammarErr::TooManyLeftCalls => LpErr::Msg("too many left calls in grammar".into()),
         GrammarErr::EmptyLoop(i) => LpErr::Msg(format!(
             "empty loop in rule '{}'",
             rule_name(lua, &keys[i as usize])
         )),
         GrammarErr::Other(e) => e,
     };
-    let mut memo = HashMap::new();
+    let mut resolver = Resolver::new(lua, &keys);
     let mut rules = Vec::with_capacity(keys.len());
     for body in &bodies {
-        let body = tree::resolve(lua, body, &keys, &mut memo, 0).map_err(|e| err(e, &keys))?;
+        let body = resolver.resolve(body, 0).map_err(|e| err(e, &keys))?;
         rules.push(Rule { body });
     }
     let nullable = tree::rules_nullable(&rules)?;
@@ -391,8 +393,8 @@ fn grammar(lua: &Lua, st: &State, t: &Table, argn: u32) -> Result<P, LpErr> {
         nullable,
         keys: keys_in_lua,
     };
-    tree::check_left_recursion(&g).map_err(|e| err(e, &keys))?;
-    tree::check_loops(&g).map_err(|e| err(e, &keys))?;
+    tree::check_left_recursion(&g, &resolver.called).map_err(|e| err(e, &keys))?;
+    tree::check_loops(&g, &resolver.called).map_err(|e| err(e, &keys))?;
     Ok(Rc::new(Node::Grammar(Rc::new(g))))
 }
 
@@ -534,7 +536,7 @@ fn binop(lua: &Lua, st: &State, a: MultiValue, f: fn(P, P) -> P) -> Result<Multi
 
 fn lp_pow(lua: &Lua, st: &State, a: MultiValue) -> Result<MultiValue, LpErr> {
     let p = to_tree(lua, st, a.front(), 1)?;
-    let n = check_integer(lua, st, a.get(1), 2)?;
+    let n = check_integer(lua, st, a.get(1), 2)? as i32 as i64;
     new_pattern(lua, tree::repeat(p, n)?)
 }
 

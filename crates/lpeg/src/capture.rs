@@ -29,6 +29,9 @@ use super::constant::Constant;
 use super::stack::{MatchError, Stack, Type};
 use super::tree::Cap;
 
+/// A longer capture is never a full one in LPeg (`UCHAR_MAX`).
+const MAX_FULL: usize = 255;
+
 /// Maximum nesting of captures during evaluation.
 const MAX_NEST: u32 = 201;
 
@@ -66,7 +69,8 @@ pub(crate) struct Eval<'a, S> {
     pub subject: &'a [u8],
     pub prog: &'a Program,
     pub depth: u32,
-    /// Top of the stack when the evaluation started.
+    /// Top of the stack below the first value that an accumulator capture may
+    /// replace.
     pub base: i32,
     /// Whether an accumulator capture has replaced a value.
     pub accumulated: bool,
@@ -565,7 +569,14 @@ impl<'a, S: Stack> Eval<'a, S> {
         let e = self.caps[*i];
         *i += 1;
         let no_init = || "no initial value for fold capture".into();
-        if e.kind != Kind::Open || self.caps[*i].kind == Kind::Close {
+        // LPeg takes the entry after the one of the fold. When that is a full
+        // capture, it is the next one at the same level.
+        if e.kind != Kind::Open && e.len >= MAX_FULL
+            || self
+                .caps
+                .get(*i)
+                .is_none_or(|next| next.kind == Kind::Close)
+        {
             return Err(no_init());
         }
         let accumulator = self.stack.top() + 1;
@@ -574,6 +585,10 @@ impl<'a, S: Stack> Eval<'a, S> {
             return Err(no_init());
         }
         self.stack.set_top(accumulator);
+        if e.kind != Kind::Open {
+            self.end = e.pos + e.len;
+            return Ok(1);
+        }
         while self.caps[*i].kind != Kind::Close {
             self.push_constant(function);
             self.stack.insert(accumulator);

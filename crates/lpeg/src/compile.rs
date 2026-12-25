@@ -294,7 +294,7 @@ fn set_target(i: &mut Inst, t: u32) {
 
 /// Where a chain of jumps starting at `t` ends.
 fn final_target(code: &[Inst], mut t: u32) -> u32 {
-    for _ in 0..100 {
+    for _ in 0..code.len() {
         match code[t as usize] {
             Inst::Jmp(u) if u != t => t = u,
             _ => break,
@@ -690,10 +690,13 @@ impl Gen<'_> {
     }
 
     /// Emits a test that jumps (to a target patched later) unless the next
-    /// character is in `s`.
+    /// character is in `s`. The one of the empty set is a jump: a call before
+    /// it may be a tail call.
     fn emit_test(&mut self, s: CharSet) -> Result<usize, LpErr> {
         let i = if s.is_full() {
             Inst::TestAny(0)
+        } else if s == CharSet::EMPTY {
+            Inst::Jmp(0)
         } else if let Some(c) = s.single_char() {
             Inst::TestChar(c, 0)
         } else {
@@ -738,8 +741,6 @@ impl Gen<'_> {
     fn gen_set(&mut self, s: CharSet, tested: Option<CharSet>) -> Result<(), LpErr> {
         let i = if s.is_full() || tested.is_some_and(|known| known.minus(&s) == CharSet::EMPTY) {
             Inst::Any
-        } else if s == CharSet::EMPTY {
-            Inst::Fail
         } else if let Some(c) = s.single_char() {
             Inst::Char(c)
         } else {
@@ -977,8 +978,10 @@ impl Gen<'_> {
     /// `b^0`.
     fn gen_rep(&mut self, b: &Node, place: Place, depth: u32) -> Result<(), LpErr> {
         if let Some(s) = tree::as_charset(b) {
-            let i = self.set_index(s);
-            self.emit(Inst::Span(i))?;
+            if s != CharSet::EMPTY {
+                let i = self.set_index(s);
+                self.emit(Inst::Span(i))?;
+            }
             return Ok(());
         }
         let (f, empty) = self.first(&[b], CharSet::FULL)?;
@@ -1021,9 +1024,17 @@ impl Gen<'_> {
         }
         let (f, empty) = self.first(&[b], CharSet::FULL)?;
         if self.headfail(b) || (!empty && f.disjoint(&place.follow)) {
-            // `b` needs a character, so what follows it (`b` again or what
-            // follows the repetition) is the same for all but the last.
-            let more = f.union(&place.follow);
+            // What may follow a `b`, by the number of `b`s after it as far as
+            // that makes a difference.
+            let mut follows = vec![place.follow];
+            while follows.len() < n as usize {
+                let last = follows[follows.len() - 1];
+                let next = self.first(&[b], last)?.0.union(&place.follow);
+                if next == last {
+                    break;
+                }
+                follows.push(next);
+            }
             let mut tests = Vec::new();
             for k in 0..n {
                 if one_choice && k + 1 == n {
@@ -1033,7 +1044,7 @@ impl Gen<'_> {
                 }
                 let t = self.emit_test(f)?;
                 tests.push(t);
-                let follow = if k + 1 < n { more } else { place.follow };
+                let follow = follows[follows.len().min((n - k) as usize) - 1];
                 self.emit_node(b, Place::after_test(Some(f), follow), depth + 1)?;
             }
             for t in tests {

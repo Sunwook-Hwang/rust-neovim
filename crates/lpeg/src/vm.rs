@@ -548,7 +548,8 @@ fn run_time<S: Stack>(
         subject: inp.bytes,
         prog,
         depth: 0,
-        base: function + 2,
+        // LPeg lets it replace the position (it does not set the limit here).
+        base: 0,
         accumulated: false,
         end: 0,
     };
