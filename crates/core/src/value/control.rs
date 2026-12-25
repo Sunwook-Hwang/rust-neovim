@@ -208,8 +208,8 @@ pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *cons
 #[cfg(unix)]
 pub use crate::ffi::libc_ext::readlink;
 pub use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
-fn stable_result(a: usize, b: usize, result: i32, keep_zero: bool) -> i32 {
-    if result == 0 && !keep_zero {
+fn stable_result(a: usize, b: usize, result: i32) -> i32 {
+    if result == 0 {
         if a > b { 1 } else { -1 }
     } else {
         result
@@ -238,18 +238,18 @@ fn numeric_ranks(list: &List) -> Option<Vec<f64>> {
         .map(|value| value.is_leaf().then(|| numeric_rank(value)))
         .collect()
 }
-pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
+/// Compares two values without a function of the script: no script code runs.
+#[inline(always)]
+fn compare_values(info: &SortInfo, first: &Value, second: &Value) -> i32 {
+    let (av, bv) = (
+        ptr::from_ref(first).cast_mut(),
+        ptr::from_ref(second).cast_mut(),
+    );
+    // SAFETY: both are live values, which the conversions only read; a text they allocate is
+    // released here.
     unsafe {
-        let info = *crate::value::typval_retired::ctrl_hf::sort_info();
-        let (a, b) = (*a.cast::<usize>(), *b.cast::<usize>());
-        let items = &(*(*info).list).items;
-        let (Some(av), Some(bv)) = (items.get(a), items.get(b)) else {
-            (*info).error = true;
-            return 0;
-        };
-        let (av, bv) = (ptr::from_ref(av).cast_mut(), ptr::from_ref(bv).cast_mut());
         let result;
-        if (*info).numbers {
+        if info.numbers {
             let mut error = false;
             let first = reovim_tv_get_number_chk(av, &mut error);
             error = false;
@@ -261,7 +261,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             } else {
                 -1
             };
-        } else if (*info).floating {
+        } else if info.floating {
             let first = reovim_tv_get_float(av);
             let second = reovim_tv_get_float(bv);
             result = if first == second {
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             } else {
                 -1
             };
-        } else if (*info).numeric {
+        } else if info.numeric {
             let rank = |value: *mut Value| {
                 if !(*value).is_leaf() {
                     // The text starts with no digit, but the attempt can raise an error.
@@ -330,9 +330,9 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             if second.is_null() {
                 second = c"".as_ptr().cast();
             }
-            result = if (*info).locale {
+            result = if info.locale {
                 strcoll(first, second)
-            } else if (*info).ignorecase != 0 {
+            } else if info.ignorecase != 0 {
                 // C uses STRICMP here, not the UTF-8 aware mb_strcmp_ic.
                 crate::text::case_compare::strcasecmp(first, second)
             } else {
@@ -341,7 +341,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             crate::allocation::xfree(owned_a.cast());
             crate::allocation::xfree(owned_b.cast());
         }
-        stable_result(a, b, result, keep_zero)
+        result
     }
 }
 /// What the function of the script says about the two values that `fill` puts into its arguments,
@@ -384,12 +384,19 @@ unsafe fn call_compare(info: *mut SortInfo, fill: impl FnOnce(&mut [Value; 3])) 
         result
     }
 }
+/// Compares two values of the slice that `context` refers to.
 unsafe extern "C" fn compare_plain(
-    _context: *const c_void,
+    context: *const c_void,
     a: *const c_void,
     b: *const c_void,
 ) -> i32 {
-    unsafe { item_compare(a, b, false) }
+    unsafe {
+        let info = &**crate::value::typval_retired::ctrl_hf::sort_info();
+        let values = *context.cast::<&[Value]>();
+        let (a, b) = (*a.cast::<usize>(), *b.cast::<usize>());
+        let result = compare_values(info, &values[a], &values[b]);
+        stable_result(a, b, result)
+    }
 }
 /// Compares two values that `context` holds, by the places they had when the sort began.
 unsafe extern "C" fn compare_function(
@@ -410,7 +417,7 @@ unsafe extern "C" fn compare_function(
                 items.held(held, at, |value| value.clone_into(arg));
             }
         });
-        stable_result(a, b, result, false)
+        stable_result(a, b, result)
     }
 }
 pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
@@ -430,11 +437,12 @@ pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
         } else if plain {
+            let values = (*list).items.as_slice();
             (crate::value::typval_retired::ctrl_hf::sort_array())(
                 order.as_mut_ptr().cast(),
                 length,
                 core::mem::size_of::<usize>(),
-                ptr::null(),
+                ptr::from_ref(&values).cast(),
                 compare_plain,
             );
         } else {
@@ -467,14 +475,47 @@ pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
         (*list).items.reorder(&order);
     }
 }
+/// Whether two values compare as the same. On its own, so that a list of Numbers does not pay for it.
+#[inline(never)]
+fn are_same(info: &SortInfo, first: &Value, second: &Value) -> bool {
+    compare_values(info, first, second) == 0
+}
+/// uniq() without a function of the script. The list stays as it is while the values are compared.
+fn uniq_plain(items: &mut ListItems, info: &SortInfo) {
+    let as_text = !info.locale && !info.numeric && !info.numbers && !info.floating;
+    let mut same = Vec::new();
+    let mut values = items.iter();
+    let Some(mut last) = values.next() else {
+        return;
+    };
+    let mut at = 0;
+    values.for_each(|value| {
+        at += 1;
+        // Two Numbers have the same text only when they are the same.
+        let is_same = if as_text && last.kind == NUMBER && value.kind == NUMBER {
+            last.as_number() == value.as_number()
+        } else {
+            are_same(info, last, value)
+        };
+        if is_same {
+            same.push(at);
+        } else {
+            last = value;
+        }
+    });
+    if !same.is_empty() {
+        let mut gone = items.remove_all(&same);
+        while let Some(mut value) = gone.pop() {
+            value.clear();
+        }
+    }
+}
 pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
     unsafe {
         (*info).error = false;
-        let user = !(*info).function.is_null() || !(*info).partial.is_null();
-        // Parsed mode fields are immutable for this invocation; callbacks may
-        // change error state, so only the comparison policy is read once.
-        let integer_equality =
-            !(*info).locale && !(*info).numeric && !(*info).numbers && !(*info).floating;
+        if (*info).function.is_null() && (*info).partial.is_null() {
+            return uniq_plain(&mut (*list).items, &*info);
+        }
         (*info).list = list;
         let Some(mut walk) = ListWalk::starting_at(&Value::new(TypedPayload::List(list)), 1) else {
             return;
@@ -486,29 +527,13 @@ pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
                 .and_then(|at| Some((at.checked_sub(1)?, at)));
             let items = &raw const (*list).items;
             let result = places.map_or(1, |(previous, at)| {
-                let number = |at| {
-                    let value = (*items).get(at).filter(|value| value.kind == NUMBER);
-                    value.map(Value::as_number)
-                };
-                if user {
-                    call_compare(info, |argv| {
-                        for (arg, at) in argv.iter_mut().zip([previous, at]) {
-                            if let Some(value) = (*items).get(at) {
-                                value.clone_into(arg);
-                            }
+                call_compare(info, |argv| {
+                    for (arg, at) in argv.iter_mut().zip([previous, at]) {
+                        if let Some(value) = (*items).get(at) {
+                            value.clone_into(arg);
                         }
-                    })
-                } else if integer_equality
-                    && let (Some(first), Some(second)) = (number(previous), number(at))
-                {
-                    // Integer string representations are unique, and uniq only needs
-                    // equality. Keep callbacks and non-default comparison modes intact.
-                    i32::from(first != second)
-                } else {
-                    let first = ptr::from_ref(&previous).cast();
-                    let second = ptr::from_ref(&at).cast();
-                    item_compare(first, second, true)
-                }
+                    }
+                })
             });
             if result == 0 {
                 if let Some(mut same) = walk.take() {

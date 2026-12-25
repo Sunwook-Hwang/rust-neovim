@@ -14,9 +14,20 @@ use std::rc::Rc;
 /// What a place is when the list has no such value: no list is that long.
 const NOWHERE: usize = usize::MAX;
 
+/// What [`Watcher::on`] is while no walk has the watcher.
+const FREE: usize = NOWHERE - 1;
+
 /// A walk that survives changes of the list: it stays on its value when others move around it. The
-/// loop has it in its hand, and the list has it to move it.
-pub struct Watch(Rc<Watcher>);
+/// list has the place of the walk, to move it; this names which of the list's watchers that is.
+pub struct Watch(WatcherAt);
+
+#[derive(Clone, Copy)]
+enum WatcherAt {
+    /// [`ListItems::watcher`].
+    List,
+    /// The one at this index of [`Walks::watchers`].
+    Walks(usize),
+}
 
 struct Watcher {
     /// The value that the last step gave, while the list has it.
@@ -24,6 +35,35 @@ struct Watcher {
     /// The value that the next step gives; [`NOWHERE`] when the walk is over. A value that is added
     /// behind the last one does not revive a walk.
     at: Cell<usize>,
+}
+
+impl Default for Watcher {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            on: Cell::new(FREE),
+            at: Cell::new(NOWHERE),
+        }
+    }
+}
+
+impl Watcher {
+    #[inline]
+    fn is_free(&self) -> bool {
+        self.on.get() == FREE
+    }
+
+    #[inline]
+    fn set(&self, on: usize, at: usize) {
+        self.on.set(on);
+        self.at.set(at);
+    }
+
+    /// The index of the value that the last step gave, while the list has it.
+    #[inline]
+    fn stands_on(&self) -> Option<usize> {
+        Some(self.on.get()).filter(|&on| on < FREE)
+    }
 }
 
 /// The values that a list had at one time, for a sort whose compare function may change the list.
@@ -53,8 +93,9 @@ impl Drop for HeldValues {
 /// What a list seldom has. Most lists never do, and do not pay for it.
 #[derive(Default)]
 struct Walks {
-    /// The walks that began while the list had [`ListItems::watcher`].
-    watchers: Vec<Rc<Watcher>>,
+    /// Those of the walks that began while another had [`ListItems::watcher`]. One in the middle may
+    /// be free, the last one never is.
+    watchers: Vec<Watcher>,
     held: Vec<Rc<HeldValues>>,
     /// The values that follow [`ListItems::values`]. Empty but for the time of a walk that takes
     /// values out as it goes ([`ListItems::remove_in_walk`]): each value taken there would move the
@@ -72,8 +113,8 @@ impl Walks {
 #[derive(Default)]
 pub struct ListItems {
     values: VecDeque<Value>,
-    /// The walk under way, if any: a loop costs one allocation.
-    watcher: Option<Rc<Watcher>>,
+    /// The place of the first walk under way: a loop allocates nothing.
+    watcher: Watcher,
     walks: Option<Box<Walks>>,
 }
 
@@ -230,7 +271,36 @@ impl ListItems {
     /// Takes the first value.
     #[inline]
     pub fn pop_front(&mut self) -> Option<Value> {
-        self.remove(0)
+        self.join();
+        if !self.values.is_empty() {
+            self.leaves(0, 1);
+        }
+        self.values.pop_front()
+    }
+
+    /// Takes the values at `places`, which ascend. Each of the others moves once at most.
+    pub fn remove_all(&mut self, places: &[usize]) -> Self {
+        let mut taken = VecDeque::with_capacity(places.len());
+        let mut from = places.first().copied().unwrap_or(0);
+        for &place in places {
+            for at in from..place {
+                self.keep_in_walk(at - taken.len());
+            }
+            taken.extend(self.remove_in_walk(place - taken.len()));
+            from = place + 1;
+        }
+        self.join();
+        self.drop_idle();
+        Self {
+            values: taken,
+            ..Self::default()
+        }
+    }
+
+    /// The values as one slice.
+    pub fn as_slice(&mut self) -> &[Value] {
+        self.join();
+        self.values.make_contiguous()
     }
 
     /// Puts a value before the one at `at`, or behind the last one when `at` is the length.
@@ -447,29 +517,59 @@ impl ListItems {
     }
 
     /// Registers a walk that starts at `at`. It must be ended with [`Self::unwatch`].
+    #[inline]
     pub fn watch_from(&mut self, at: usize) -> Watch {
         let at = if at < self.len() { at } else { NOWHERE };
-        let watcher = Rc::new(Watcher {
-            on: Cell::new(NOWHERE),
-            at: Cell::new(at),
-        });
-        if self.watcher.is_none() {
-            self.watcher = Some(Rc::clone(&watcher));
-        } else {
-            let walks = self.walks.get_or_insert_default();
-            walks.watchers.push(Rc::clone(&watcher));
+        if self.watcher.is_free() {
+            self.watcher.set(NOWHERE, at);
+            return Watch(WatcherAt::List);
         }
-        Watch(watcher)
+        self.watch_in_walks(at)
+    }
+
+    /// [`Self::watch_from`] for a walk that begins during another one.
+    #[cold]
+    fn watch_in_walks(&mut self, at: usize) -> Watch {
+        let watchers = &mut self.walks.get_or_insert_default().watchers;
+        let watcher = Watcher::default();
+        watcher.set(NOWHERE, at);
+        watchers.push(watcher);
+        Watch(WatcherAt::Walks(watchers.len() - 1))
+    }
+
+    #[inline]
+    fn watcher(&self, watch: &Watch) -> Option<&Watcher> {
+        match watch.0 {
+            WatcherAt::List => Some(&self.watcher),
+            WatcherAt::Walks(n) => self.walks.as_ref()?.watchers.get(n),
+        }
     }
 
     /// The value the walk stands on; the walk goes on to the next one.
     #[inline]
-    pub fn step(&self, Watch(watcher): &Watch) -> Option<&Value> {
-        let at = watcher.at.get();
-        watcher.on.set(at);
-        let value = self.get(at)?;
-        watcher.at.set(self.behind(at));
-        Some(value)
+    pub fn step(&self, watch: &Watch) -> Option<&Value> {
+        let watcher = self.watcher(watch)?;
+        self.step_onto(watcher, watcher.at.get())
+    }
+
+    /// As [`Self::step`], but gives what now follows the value of the last step, also when that was
+    /// added behind the last value meanwhile.
+    #[inline]
+    pub fn step_to_new(&self, watch: &Watch) -> Option<&Value> {
+        let watcher = self.watcher(watch)?;
+        let at = watcher.stands_on().map_or(watcher.at.get(), |on| on + 1);
+        self.step_onto(watcher, at)
+    }
+
+    #[inline]
+    fn step_onto(&self, watcher: &Watcher, at: usize) -> Option<&Value> {
+        let value = self.get(at);
+        if value.is_some() {
+            watcher.set(at, self.behind(at));
+        } else {
+            watcher.set(NOWHERE, NOWHERE);
+        }
+        value
     }
 
     /// The index that follows `at`, or nowhere behind the last value.
@@ -485,26 +585,41 @@ impl ListItems {
 
     /// The index of the value that the last step gave; `None` when the list no longer has it.
     #[inline]
-    pub fn stands_on(&self, Watch(watcher): &Watch) -> Option<usize> {
-        Some(watcher.on.get()).filter(|&on| on != NOWHERE)
+    pub fn stands_on(&self, watch: &Watch) -> Option<usize> {
+        self.watcher(watch)?.stands_on()
     }
 
     /// Lets the next step give what now follows the value of the last step, also when that was
     /// added behind the last value meanwhile.
     #[inline]
     pub fn look_ahead(&self, watch: &Watch) {
-        if let Some(on) = self.stands_on(watch) {
-            watch.0.at.set(self.behind(on));
+        if let Some(watcher) = self.watcher(watch)
+            && let Some(on) = watcher.stands_on()
+        {
+            watcher.at.set(self.behind(on));
         }
     }
 
-    /// Ends a walk.
-    pub fn unwatch(&mut self, Watch(watcher): &Watch) {
-        let is_it = |other: &Rc<Watcher>| Rc::ptr_eq(other, watcher);
-        if self.watcher.as_ref().is_some_and(is_it) {
-            self.watcher = None;
-        } else if let Some(walks) = &mut self.walks {
-            walks.watchers.retain(|other| !is_it(other));
+    /// Ends a walk, also one with [`Self::remove_in_walk`].
+    #[inline]
+    pub fn unwatch(&mut self, watch: &Watch) {
+        if self.walks.is_none() {
+            // Then no walk but this one is under way.
+            self.watcher = Watcher::default();
+        } else {
+            self.unwatch_in_walks(watch);
+        }
+    }
+
+    #[cold]
+    fn unwatch_in_walks(&mut self, watch: &Watch) {
+        self.join();
+        if let Some(watcher) = self.watcher(watch) {
+            watcher.set(FREE, NOWHERE);
+        }
+        if let Some(walks) = &mut self.walks {
+            let used = walks.watchers.iter().rposition(|w| !w.is_free());
+            walks.watchers.truncate(used.map_or(0, |last| last + 1));
         }
         self.drop_idle();
     }
@@ -524,12 +639,13 @@ impl ListItems {
 
     #[inline]
     fn is_walked(&self) -> bool {
-        self.watcher.is_some() || self.walks.is_some()
+        !self.watcher.is_free() || self.walks.is_some()
     }
 
-    fn watchers(&self) -> impl Iterator<Item = &Rc<Watcher>> {
+    fn watchers(&self) -> impl Iterator<Item = &Watcher> {
         let more = self.walks.iter().flat_map(|walks| &walks.watchers);
-        self.watcher.iter().chain(more)
+        let all = std::iter::once(&self.watcher).chain(more);
+        all.filter(|watcher| !watcher.is_free())
     }
 
     /// The value at index `n` goes to `to(n)`, and a walk that would go on with it goes on at
@@ -683,6 +799,30 @@ mod tests {
             }
             items.join();
             assert_eq!(numbers(&items), model);
+        }
+    }
+
+    #[test]
+    fn several_values_leave_at_once() {
+        for mask in 0usize..64 {
+            let goes = |n: &usize| mask & (1 << n) != 0;
+            let (gone, stay): (Vec<usize>, Vec<usize>) = (0..6).partition(goes);
+            let mut items = list(0..6);
+            let walks: Vec<_> = (0..6).map(|at| items.watch_from(at)).collect();
+            let taken = items.remove_all(&gone);
+            let as_i64 = |places: &[usize]| places.iter().map(|&n| n as i64).collect::<Vec<_>>();
+            assert_eq!(numbers(&taken), as_i64(&gone));
+            assert_eq!(numbers(&items), as_i64(&stay));
+            for (at, walk) in walks.iter().enumerate() {
+                let next = stay.iter().find(|&&n| n >= at);
+                assert_eq!(step(&items, walk), next.map(|&n| n as i64));
+            }
+            // The walks do not end in the order in which they began.
+            for at in [3, 0, 5, 1, 2, 4] {
+                assert!(items.is_watched());
+                items.unwatch(&walks[at]);
+            }
+            assert!(!items.is_watched());
         }
     }
 

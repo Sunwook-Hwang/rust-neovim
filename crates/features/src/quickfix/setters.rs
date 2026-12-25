@@ -248,13 +248,15 @@ pub(crate) fn reovim_qf_add_entries(
         // An entry can make a buffer, and the autocommands of that can change the list.
         let mut walk = ListWalk::new(&Value::new(TypedPayload::List(items)));
         while let Some(walk) = &mut walk
-            && let Some(mut entry) = walk.step_to_new(Value::duplicate)
+            && let Some(entry) = walk.step_to_new(Value::dict_ptr)
         {
-            if let Some(d_ptr) = TypvalRef::from_ref(&entry).as_dict_ptr() {
-                result = add_dict(l, d_ptr, walk.position() == Some(0), &mut valid);
+            let added = !entry.is_null();
+            if added {
+                // The list may lose the entry meanwhile.
+                (*entry).refs += 1;
+                result = add_dict(l, entry, walk.position() == Some(0), &mut valid);
+                crate::value::reovim_tv_dict_unref(entry);
             }
-            let added = entry.as_dict().is_some();
-            entry.clear();
             if result == 0 {
                 break;
             }

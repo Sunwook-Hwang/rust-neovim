@@ -1,7 +1,7 @@
 //! A walk of a list whose body can run script code, which may change the list.
 
 use super::list_items::Watch;
-use super::{List, Value, ValueRef};
+use super::{List, TypedPayload, Value, ValueRef};
 
 /// Goes from value to value like a pointer to a linked item would: it stays on its value when others
 /// come or go around it, and goes on with the next one when its own value is taken out. It keeps the
@@ -37,11 +37,12 @@ impl ListWalk {
     }
 
     /// Starts at the value at `at` of `list`, which is a list with such a value.
+    #[inline]
     fn registered(list: &Value, at: usize) -> Self {
-        let mut list = list.duplicate();
+        let mut list = Value::new(TypedPayload::List(list.list_ptr()));
         let of_walk = list_of(&mut list);
-        // One of the references is the one that was counted just now.
-        let freed_by_maker = of_walk.refs == 1;
+        let freed_by_maker = of_walk.refs == 0;
+        of_walk.refs += 1;
         let watch = of_walk.items.watch_from(at);
         Self {
             list,
@@ -67,15 +68,8 @@ impl ListWalk {
     /// As [`Self::step`], but also goes to a value that came behind the last one meanwhile.
     #[inline]
     pub fn step_to_new<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        self.look_ahead();
-        self.step(read)
-    }
-
-    #[inline]
-    fn look_ahead(&self) {
-        if let Some(list) = self.list.as_list() {
-            list.items.look_ahead(&self.watch);
-        }
+        let list = self.list.as_list()?;
+        list.items.step_to_new(&self.watch).map(read)
     }
 
     /// The index of the value that the walk stands on, while the list has it.
@@ -110,9 +104,10 @@ impl ListWalk {
     /// walk when each step ends with this or with [`Self::keep`].
     #[inline]
     pub fn take(&mut self) -> Option<Value> {
-        self.look_ahead();
-        let at = self.position()?;
-        list_of(&mut self.list).items.remove_in_walk(at)
+        let items = &mut list_of(&mut self.list).items;
+        items.look_ahead(&self.watch);
+        let at = items.stands_on(&self.watch)?;
+        items.remove_in_walk(at)
     }
 
     /// Leaves the value that the walk stands on where it is; see [`Self::take`].
@@ -132,11 +127,11 @@ impl ValueRef<'_> {
 }
 
 impl Drop for ListWalk {
+    #[inline]
     fn drop(&mut self) {
         let list = list_of(&mut self.list);
-        list.items.join();
         list.items.unwatch(&self.watch);
-        if self.freed_by_maker {
+        if list.refs > 1 || self.freed_by_maker {
             list.refs -= 1;
         } else {
             self.list.clear();
@@ -147,7 +142,7 @@ impl Drop for ListWalk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{ScalarSnapshot, TypedPayload};
+    use crate::value::ScalarSnapshot;
 
     fn number(n: i64) -> Value {
         Value::from_scalar(ScalarSnapshot::Number(n), 0)
