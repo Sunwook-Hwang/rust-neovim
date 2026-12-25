@@ -1,15 +1,17 @@
 //! Ex command depth accounting and uncredited thin service entry points.
-use super::{lines::Getter, ranges::Exarg};
 use core::{
-    ffi::{CStr, c_void},
+    cell::{Cell, RefCell},
+    ffi::CStr,
     ptr,
 };
 use reovim_features::ex_command::ExCommand;
 
-#[inline(always)]
-pub(crate) fn depth() -> *mut i32 {
-    super::ex_docmd_retired::cmdline_call_depth_ptr()
+std::thread_local! {
+    static CMDLINE_CALL_DEPTH: Cell<i32> = const { Cell::new(0) };
+    static EX_ERROR_BUF: RefCell<[u8; super::ex_docmd_retired::MSG_BUF_LEN]> =
+        const { RefCell::new([0; super::ex_docmd_retired::MSG_BUF_LEN]) };
 }
+
 pub(crate) use super::ex_docmd_retired::do_cmdline as command;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end;
 #[inline(always)]
@@ -18,11 +20,17 @@ pub(crate) fn command_flags() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn error_buffer() -> *mut u8 {
-    super::ex_docmd_retired::ex_error_buf_ptr()
+    EX_ERROR_BUF.with(|buf| buf.as_ptr().cast::<u8>())
 }
 #[inline(always)]
 pub(crate) fn error_capacity() -> usize {
     super::ex_docmd_retired::MSG_BUF_LEN
+}
+pub(crate) fn format_error_buffer(format: &[u8], arg: Option<&[u8]>) -> *mut u8 {
+    EX_ERROR_BUF.with(|buf| {
+        format_single_string_into(buf.borrow_mut().as_mut_slice(), format, arg);
+        buf.as_ptr().cast::<u8>()
+    })
 }
 pub(crate) fn format_single_string_into(
     out: &mut [u8],
@@ -85,32 +93,23 @@ pub(super) fn format_single_string(
         format_single_string_into(out_slice, fmt_bytes, arg_bytes);
     }
 }
-/// # Safety
-/// Depth and maximum-depth globals retain Native command nesting contracts.
 pub fn reovim_do_cmdline_start() -> i32 {
-    // SAFETY: Main-thread command depth globals are initialized.
-    unsafe {
-        assert!(*self::depth() >= 0);
-        if reovim_base::main_stack::is_exhausted()
-            || *self::depth() >= 200
-                && i64::from(*self::depth()) >= reovim_base::option_values::MAXFUNCDEPTH.get()
-        {
-            return 0;
-        }
-        *self::depth() += 1;
-        super::ex_docmd_retired::start_batch_changes();
-        1
+    let depth = CMDLINE_CALL_DEPTH.get();
+    assert!(depth >= 0);
+    if reovim_base::main_stack::is_exhausted()
+        || depth >= 200 && i64::from(depth) >= reovim_base::option_values::MAXFUNCDEPTH.get()
+    {
+        return 0;
     }
+    CMDLINE_CALL_DEPTH.set(depth + 1);
+    super::ex_docmd_retired::start_batch_changes();
+    1
 }
-/// # Safety
-/// Matching command start has incremented the depth counter.
 pub fn reovim_do_cmdline_end() {
-    // SAFETY: Main-thread command depth global is initialized and matched with start.
-    unsafe {
-        *self::depth() -= 1;
-        assert!(*self::depth() >= 0);
-        self::end();
-    }
+    let depth = CMDLINE_CALL_DEPTH.get() - 1;
+    CMDLINE_CALL_DEPTH.set(depth);
+    assert!(depth >= 0);
+    self::end();
 }
 /// Runs the Ex commands in `text`; the result is 0 if there was an error.
 pub fn run_command(text: &CStr) -> i32 {

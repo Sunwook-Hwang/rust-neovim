@@ -176,9 +176,7 @@ pub(super) use crate::ex_cmds_table::{CMDIDXS1, CMDIDXS2, CMDNAMES, COMMAND_COUN
 struct ExDocmdRuntimeState {
     quitmore: Cell<i32>,
     ex_pressedreturn: Cell<bool>,
-    cmdline_call_depth: Cell<i32>,
     dollar_command: UnsafeCell<[u8; 2]>,
-    ex_error_buf: UnsafeCell<[u8; MSG_BUF_LEN]>,
     exmode_plus: UnsafeCell<[u8; 2]>,
     ffu_cb: Cell<Callback>,
     filetype_detect: Cell<i32>,
@@ -192,9 +190,7 @@ impl ExDocmdRuntimeState {
         Self {
             quitmore: Cell::new(0),
             ex_pressedreturn: Cell::new(false),
-            cmdline_call_depth: Cell::new(0),
             dollar_command: UnsafeCell::new([b'$', 0]),
-            ex_error_buf: UnsafeCell::new([0; MSG_BUF_LEN]),
             exmode_plus: UnsafeCell::new([b'+', 0]),
             ffu_cb: Cell::new(empty_callback()),
             filetype_detect: Cell::new(-1), // kNone
@@ -223,18 +219,8 @@ pub(super) fn set_ex_pressedreturn(pressed: bool) {
 }
 
 #[inline]
-pub(super) fn cmdline_call_depth_ptr() -> *mut i32 {
-    EX_DOCMD_STATE.with(|s| s.cmdline_call_depth.as_ptr())
-}
-
-#[inline]
 pub(super) fn dollar_command_ptr() -> *mut u8 {
     EX_DOCMD_STATE.with(|s| s.dollar_command.get().cast())
-}
-
-#[inline]
-pub(super) fn ex_error_buf_ptr() -> *mut u8 {
-    EX_DOCMD_STATE.with(|s| s.ex_error_buf.get().cast())
 }
 
 #[inline]
