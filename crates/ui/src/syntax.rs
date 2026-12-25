@@ -4430,28 +4430,26 @@ fn find_endpos(
     drop(chartab_guard);
     crate::regex::set_ext_in(None);
 }
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+/// What the keywords on the current line of `:syntax list` have in common.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 struct KeywordListState {
     contained: i32,
-    next: Option<IdList>,
-    containedin: Option<IdList>,
     skipnl: i32,
     skipwhite: i32,
     skipempty: i32,
+    /// The line shows "nextgroup" or "containedin". Every keyword owns its lists, also those
+    /// of one `:syntax keyword`, so another keyword never goes on such a line.
+    lists: bool,
 }
 
 impl KeywordListState {
-    fn needs_newline(&self, flags: i32, cont_in: Option<&IdList>, next: Option<&IdList>) -> bool {
+    fn needs_newline(self, flags: i32, lists: bool) -> bool {
         self.contained != flags & 1
             || self.skipnl != flags & 0x80
             || self.skipwhite != flags & 0x100
             || self.skipempty != flags & 0x200
-            || !id_list_opt_ptr_eq(self.containedin.as_ref(), cont_in)
-            || !id_list_opt_ptr_eq(self.next.as_ref(), next)
-    }
-
-    fn reset(&mut self) {
-        *self = Self::default();
+            || self.lists
+            || lists
     }
 }
 
@@ -4461,42 +4459,32 @@ fn syn_list_keywords(entries: &[KeywordEntry], id: i32, mut did_header: bool, hl
         if reovim_base::editor_globals::got_int() {
             break;
         }
-        let force_newline = prev.needs_newline(
-            entry.flags,
-            entry.syn.cont_in_list.as_ref(),
-            entry.next_list.as_ref(),
-        );
+        let cont_in = entry.syn.cont_in_list.as_deref();
+        let next = entry.next_list.as_deref();
+        let lists = cont_in.is_some() || next.is_some();
+        let force_newline = prev.needs_newline(entry.flags, lists);
         let outlen = if force_newline {
             0
         } else {
             entry.name.as_bytes().len() as i32
         };
         if list_header(did_header, outlen, id, force_newline) {
-            prev.reset();
+            prev = KeywordListState::default();
         }
         did_header = true;
+        prev.lists = lists;
         if prev.contained != entry.flags & 1 {
             syn_hf::puts_hl(c"contained", hl_id, false);
             syn_hf::putchar(32);
             prev.contained = entry.flags & 1;
         }
-        if !id_list_opt_ptr_eq(entry.syn.cont_in_list.as_ref(), prev.containedin.as_ref()) {
-            put_id_list(
-                c"containedin",
-                entry.syn.cont_in_list.as_deref().unwrap_or(&[]),
-                hl_id,
-            );
+        if let Some(cont_in) = cont_in {
+            put_id_list(c"containedin", cont_in, hl_id);
             syn_hf::putchar(32);
-            prev.containedin = entry.syn.cont_in_list.clone();
         }
-        if !id_list_opt_ptr_eq(entry.next_list.as_ref(), prev.next.as_ref()) {
-            put_id_list(
-                c"nextgroup",
-                entry.next_list.as_deref().unwrap_or(&[]),
-                hl_id,
-            );
+        if let Some(next) = next {
+            put_id_list(c"nextgroup", next, hl_id);
             syn_hf::putchar(32);
-            prev.next = entry.next_list.clone();
             if entry.flags & 0x80 != 0 {
                 syn_hf::puts_hl(c"skipnl", hl_id, false);
                 syn_hf::putchar(32);
@@ -7965,19 +7953,16 @@ mod tests {
         assert_eq!(pool.free_count(), 10);
 
         let mut st = KeywordListState::default();
-        assert!(!st.needs_newline(0, None, None));
-        assert!(st.needs_newline(1, None, None));
-        assert!(st.needs_newline(0x80, None, None));
+        assert!(!st.needs_newline(0, false));
+        assert!(st.needs_newline(1, false));
+        assert!(st.needs_newline(0x80, false));
+        assert!(st.needs_newline(0, true));
         st.contained = 1;
         st.skipwhite = 0x100;
-        assert!(!st.needs_newline(0x101, None, None));
-        let next_a: IdList = Arc::from([10i16]);
-        let next_b: IdList = Arc::from([10i16]);
-        st.next = Some(Arc::clone(&next_a));
-        assert!(!st.needs_newline(0x101, None, Some(&next_a)));
-        assert!(st.needs_newline(0x101, None, Some(&next_b)));
-        st.reset();
-        assert_eq!(st, KeywordListState::default());
+        assert!(!st.needs_newline(0x101, false));
+        st.lists = true;
+        assert!(st.needs_newline(0x101, false));
+        assert!(st.needs_newline(0x101, true));
     }
 
     #[test]
