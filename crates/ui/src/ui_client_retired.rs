@@ -269,71 +269,53 @@ pub(super) unsafe fn reovim_ui_client_enqueue_connect(
     }
 }
 
-pub(super) unsafe fn reovim_ui_client_log(
-    kind: i32,
-    text: *const u8,
-    err: *const u8,
-    channel: u64,
-) {
+pub(super) fn reovim_ui_client_log(kind: i32, text: Option<&str>, err: Option<&str>, channel: u64) {
     let _ = channel;
     let Some(log_kind) = UiLogKind::from_raw(kind) else {
         return;
     };
     let func = c"reovim_ui_client_log";
-    // SAFETY: Caller supplies valid NUL-terminated `text` and `err` C strings for `log_kind`.
-    unsafe {
-        match log_kind {
-            UiLogKind::UiEventError => {
-                let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_line(
-                    LOGLVL_ERR,
-                    func,
-                    0,
-                    true,
-                    format_args!("Error handling ui event '{text_s}'"),
-                );
-            }
-            UiLogKind::ConnectFatal => {
-                let text_s = crate::logging::cstr_lossy(text);
-                let err_s = crate::logging::cstr_lossy(err);
-                crate::logging::log_line(
-                    LOGLVL_ERR,
-                    func,
-                    0,
-                    true,
-                    format_args!("Cannot connect to server {text_s}: {err_s}"),
-                );
-            }
-            UiLogKind::ConnectRetry => {
-                let text_s = crate::logging::cstr_lossy(text);
-                let err_s = crate::logging::cstr_lossy(err);
-                crate::logging::log_line(
-                    LOGLVL_ERR,
-                    func,
-                    0,
-                    true,
-                    format_args!("cannot connect to server {text_s}: {err_s}"),
-                );
-            }
-            UiLogKind::TestLog => {
-                crate::logging::log_line(
-                    LOGLVL_ERR,
-                    func,
-                    0,
-                    true,
-                    format_args!("test log message"),
-                );
-            }
-            UiLogKind::ConnectEventError => {
-                let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_line(
-                    LOGLVL_ERR,
-                    func,
-                    0,
-                    true,
-                    format_args!("Error handling UI event '{text_s}'"),
-                );
-            }
+    let text_s = text.unwrap_or("(null)");
+    let err_s = err.unwrap_or("(null)");
+    match log_kind {
+        UiLogKind::UiEventError => {
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                func,
+                0,
+                true,
+                format_args!("Error handling ui event '{text_s}'"),
+            );
+        }
+        UiLogKind::ConnectFatal => {
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                func,
+                0,
+                true,
+                format_args!("Cannot connect to server {text_s}: {err_s}"),
+            );
+        }
+        UiLogKind::ConnectRetry => {
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                func,
+                0,
+                true,
+                format_args!("cannot connect to server {text_s}: {err_s}"),
+            );
+        }
+        UiLogKind::TestLog => {
+            crate::logging::log_line(LOGLVL_ERR, func, 0, true, format_args!("test log message"));
+        }
+        UiLogKind::ConnectEventError => {
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                func,
+                0,
+                true,
+                format_args!("Error handling UI event '{text_s}'"),
+            );
         }
     }
 }
@@ -455,15 +437,6 @@ pub(crate) fn ui_client_handler_hash_bytes(s: &[u8]) -> i32 {
     low
 }
 
-pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32 {
-    if len == 0 || s.is_null() {
-        return -1;
-    }
-    // SAFETY: Caller guarantees `s` is valid for `len` bytes.
-    let bytes = unsafe { core::slice::from_raw_parts(s, len) };
-    ui_client_handler_hash_bytes(bytes)
-}
-
 // Generated `ui_client_event_*` handlers from `ui_events_client.generated.h` (22).
 
 /// Report event handler `func` as called with arguments of the wrong shape.
@@ -479,7 +452,7 @@ fn log_event_error(func: &core::ffi::CStr) {
     );
 }
 
-pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
+pub extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
     if let Some([Arg::Bool(enabled), Arg::Array(modes)]) = leading(&args) {
         with_active(|tui| tui.mode_info_set(enabled, modes));
     } else {
@@ -487,25 +460,25 @@ pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_update_menu(_args: ApiArray) {}
+pub extern "C" fn ui_client_event_update_menu(_args: ApiArray) {}
 
-pub unsafe extern "C" fn ui_client_event_busy_start(_args: ApiArray) {
+pub extern "C" fn ui_client_event_busy_start(_args: ApiArray) {
     with_active(|tui| tui.set_busy(true));
 }
 
-pub unsafe extern "C" fn ui_client_event_busy_stop(_args: ApiArray) {
+pub extern "C" fn ui_client_event_busy_stop(_args: ApiArray) {
     with_active(|tui| tui.set_busy(false));
 }
 
-pub unsafe extern "C" fn ui_client_event_mouse_on(_args: ApiArray) {
+pub extern "C" fn ui_client_event_mouse_on(_args: ApiArray) {
     with_active(|tui| tui.mouse_on());
 }
 
-pub unsafe extern "C" fn ui_client_event_mouse_off(_args: ApiArray) {
+pub extern "C" fn ui_client_event_mouse_off(_args: ApiArray) {
     with_active(|tui| tui.mouse_off());
 }
 
-pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
+pub extern "C" fn ui_client_event_mode_change(args: ApiArray) {
     if let Some([Arg::Str(_), Arg::Int(mode)]) = leading(&args) {
         with_active(|tui| tui.mode_change(mode as i32));
     } else {
@@ -513,23 +486,23 @@ pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_bell(_args: ApiArray) {
+pub extern "C" fn ui_client_event_bell(_args: ApiArray) {
     with_active(|tui| tui.bell());
 }
 
-pub unsafe extern "C" fn ui_client_event_visual_bell(_args: ApiArray) {
+pub extern "C" fn ui_client_event_visual_bell(_args: ApiArray) {
     with_active(|tui| tui.visual_bell());
 }
 
-pub unsafe extern "C" fn ui_client_event_flush(_args: ApiArray) {
+pub extern "C" fn ui_client_event_flush(_args: ApiArray) {
     with_active(|tui| tui.flush());
 }
 
-pub unsafe extern "C" fn ui_client_event_suspend(_args: ApiArray) {
+pub extern "C" fn ui_client_event_suspend(_args: ApiArray) {
     with_active(|tui| tui.suspend());
 }
 
-pub unsafe extern "C" fn ui_client_event_set_title(args: ApiArray) {
+pub extern "C" fn ui_client_event_set_title(args: ApiArray) {
     if let Some([Arg::Str(title)]) = leading(&args) {
         with_active(|tui| tui.set_title(title));
     } else {
@@ -537,14 +510,14 @@ pub unsafe extern "C" fn ui_client_event_set_title(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_set_icon(args: ApiArray) {
+pub extern "C" fn ui_client_event_set_icon(args: ApiArray) {
     // Terminals have no icon to set.
     if !matches!(leading(&args), Some([Arg::Str(_)])) {
         log_event_error(c"ui_client_event_set_icon");
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_screenshot(args: ApiArray) {
+pub extern "C" fn ui_client_event_screenshot(args: ApiArray) {
     if let Some([Arg::Str(path)]) = leading(&args) {
         with_active(|tui| tui.screenshot(path));
     } else {
@@ -552,7 +525,7 @@ pub unsafe extern "C" fn ui_client_event_screenshot(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_option_set(args: ApiArray) {
+pub extern "C" fn ui_client_event_option_set(args: ApiArray) {
     if let Some([Arg::Str(name), value]) = leading(&args) {
         with_active(|tui| tui.option_set(name, &value));
     } else {
@@ -560,7 +533,7 @@ pub unsafe extern "C" fn ui_client_event_option_set(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_chdir(args: ApiArray) {
+pub extern "C" fn ui_client_event_chdir(args: ApiArray) {
     if let Some([Arg::Str(path)]) = leading(&args) {
         crate::tui::chdir(path);
     } else {
@@ -568,7 +541,7 @@ pub unsafe extern "C" fn ui_client_event_chdir(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_ui_send(args: ApiArray) {
+pub extern "C" fn ui_client_event_ui_send(args: ApiArray) {
     if let Some([Arg::Str(content)]) = leading(&args) {
         with_active(|tui| tui.ui_send(content));
     } else {
@@ -576,7 +549,7 @@ pub unsafe extern "C" fn ui_client_event_ui_send(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
+pub extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
     if let Some(
         [
             Arg::Int(fg),
@@ -593,7 +566,7 @@ pub unsafe extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
+pub extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
     if let Some(
         [
             Arg::Int(id),
@@ -618,7 +591,7 @@ pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
+pub extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
     if let Some([Arg::Int(_)]) = leading(&args) {
         with_active(|tui| tui.grid_clear());
     } else {
@@ -626,7 +599,7 @@ pub unsafe extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
+pub extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
     if let Some([Arg::Int(_), Arg::Int(row), Arg::Int(col)]) = leading(&args) {
         with_active(|tui| tui.grid_cursor_goto(row, col));
     } else {
@@ -634,7 +607,7 @@ pub unsafe extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_grid_scroll(args: ApiArray) {
+pub extern "C" fn ui_client_event_grid_scroll(args: ApiArray) {
     if let Some(
         [
             Arg::Int(_),
