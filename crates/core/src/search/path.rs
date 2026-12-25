@@ -778,8 +778,7 @@ fn split_window() -> bool {
 pub(crate) use crate::value::window::control::valid_window;
 #[inline]
 fn enter_window(win: LiveWindow<'_>) {
-    // SAFETY: `win` is a verified live window pointer on the main thread.
-    unsafe { crate::value::window::reovim_win_enter_ext(win.as_ptr(), 1 | 8 | 16) }
+    crate::value::window::frame::win_enter_ext(Some(win), 1 | 8 | 16);
 }
 
 #[cfg(test)]
