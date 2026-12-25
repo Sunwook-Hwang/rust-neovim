@@ -757,16 +757,6 @@ expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f6
         used
     }
 });
-expression!(float_op_wrapper, reovim_float_op_wrapper, (_e, args: *mut Value, ret: *mut Value, op: unsafe extern "C" fn(f64) -> f64) -> (), {
-    // SAFETY: `args` and `ret` are valid `Value` pointers and `op` is a valid C math function pointer.
-    let (arg0, ret_ref) = unsafe { (&*args, &mut *ret) };
-    let val = match safe_tv::get_float_checked(arg0) {
-        // SAFETY: `op` is a pure C `f64 -> f64` math function pointer from the builtin table.
-        Some(f) => unsafe { op(f) },
-        None => 0.0,
-    };
-    safe_tv::set_float(ret_ref, val);
-});
 #[inline]
 fn vim_abs_i64(n: i64, error: bool) -> i64 {
     if error {
@@ -2934,26 +2924,6 @@ pub unsafe extern "C" fn f_foreach(args: *mut Value, ret: *mut Value, _data: Eva
     reovim_filter_map(args, ret, 3);
 }
 
-/// `add()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_add(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_f_add(args, ret);
-}
-
-/// `count()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_count(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_f_count(args, ret);
-}
-
 /// `extend()`.
 /// # Safety
 /// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
@@ -2972,36 +2942,6 @@ pub unsafe extern "C" fn f_extendnew(args: *mut Value, ret: *mut Value, _data: E
     // SAFETY: as above, and the table's caller keeps both for the call.
     let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
     reovim_extend(args, ret, c"extendnew() argument", true);
-}
-
-/// `insert()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_insert(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_f_insert(args, ret);
-}
-
-/// `remove()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_remove(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_f_remove(args, ret);
-}
-
-/// `reverse()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_reverse(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_f_reverse(args, ret);
 }
 
 #[cfg(test)]

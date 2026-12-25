@@ -5,6 +5,7 @@ use super::userfunc::{OwnedXString, empty_value};
 use super::vars::LetMode;
 use super::vars::retired::var_host_fns as var_host;
 use super::*;
+use crate::builtin_definitions::{DEFINITIONS, find};
 pub use crate::value::abi_types::SavedEvent;
 pub use crate::value::expr_types::{
     ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
@@ -2236,13 +2237,11 @@ parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut 
 parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32, {
     // SAFETY: `name` is a NUL-terminated function name; output pointers are writable.
     unsafe {
-        let builtin = crate::value::expression::evaluator::vars::retired::builtin_lookup(name);
-        let (min, opt, has_varargs) = if !builtin.is_null() {
-            (
-                i32::from((*builtin).min),
-                i32::from((*builtin).max) - i32::from((*builtin).min),
-                false,
-            )
+        let builtin = find(CStr::from_ptr(name.cast()).to_bytes());
+        let (min, opt, has_varargs) = if let Some(place) = builtin {
+            let definition = &DEFINITIONS[place];
+            let min = i32::from(definition.min);
+            (min, i32::from(definition.max) - min, false)
         } else {
             let mut buffer = [0u8; 41];
             let mut owned = OwnedXString::null();

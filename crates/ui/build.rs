@@ -85,10 +85,8 @@ fn main() {
 /// Functions of the layers above this crate whose address is in one of its static tables. The macOS
 /// loader wants an address for them when the test binary starts; every other missing function is
 /// looked up at its first call.
-const TABLE_UPCALLS: [&str; 5] = [
+const TABLE_UPCALLS: [&str; 3] = [
     "did_set_runtimepackpath",
-    "f_getscriptinfo",
-    "f_getstacktrace",
     "reovim_upcall_ev_ac_getnextac",
     "reovim_upcall_rt_getsourceline",
 ];

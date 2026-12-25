@@ -9,12 +9,7 @@ use core::ffi::{CStr, c_void};
 /// `EvalFuncData`: a union of pointers, passed by value to every builtin.
 pub use crate::value::abi_types::EvalFuncData as Data;
 
-pub use crate::eval_funcs_table::{
-    Def, Function, Functions, MAX_FUNC_ARGS, NULL_DATA, SENTINEL, table,
-};
-
-/// `functions`, the builtin table `reovim_remaining_builtin_host` names.
-pub(crate) const BUILTIN_FUNCTIONS: *const Builtin = table::functions().cast();
+pub use crate::builtin_definitions::MAX_FUNC_ARGS;
 
 /// `kRetObject`, `kRetNilBool` (`LuaRetMode`), `kObjectTypeBoolean`.
 pub(crate) const K_RET_OBJECT: i32 = 0;
@@ -23,12 +18,11 @@ pub(crate) const K_OBJECT_TYPE_BOOLEAN: i32 = 1;
 
 /// The constants the ported `eval/funcs.c` callbacks and wrappers use, in the order the
 /// verification test names them.
-pub static reovim_funcs_native_constants: [i64; 18] = [
+pub static reovim_funcs_native_constants: [i64; 17] = [
     K_RET_OBJECT as i64,
     K_RET_NIL_BOOL as i64,
     K_OBJECT_TYPE_BOOLEAN as i64,
     MAX_FUNC_ARGS as i64,
-    size_of::<Def>() as i64,
     search_builtins::search_builtins_funcs_retired::K_OPT_CPOPTIONS as i64,
     search_builtins::search_builtins_funcs_retired::K_OPT_VAL_TYPE_STRING as i64,
     job_environment::job_environment_funcs_retired::VV_SEND_SERVER as i64,
@@ -391,39 +385,6 @@ macro_rules! builtin_wrappers {
             unsafe { $target(args, ret) }
         }
     )*};
-    (@typed; $($c:ident => $target:path),* $(,)?) => {$(
-        /// # Safety
-        /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin (`UNKNOWN`-terminated).
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $c(
-            args: *mut $crate::value::Value,
-            ret: *mut $crate::value::Value,
-            _: $crate::value::expression::evaluator::funcs_retired::Data,
-        ) {
-            // SAFETY: Builtin dispatcher guarantees `args` is `UNKNOWN`-terminated (<= 20 args) and `ret` is writable.
-            let (args_slice, ret_ref) = unsafe {
-                (
-                    $crate::value::expression::safe_tv::argvars_slice_mut(args),
-                    &mut *ret,
-                )
-            };
-            $target(args_slice, ret_ref)
-        }
-    )*};
-    (@ret; $($c:ident => $target:path),* $(,)?) => {$(
-        /// # Safety
-        /// The retired `eval/funcs.c` table wrapper for 0-arg builtins; `ret` is writable.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $c(
-            _args: *mut $crate::value::Value,
-            ret: *mut $crate::value::Value,
-            _: $crate::value::expression::evaluator::funcs_retired::Data,
-        ) {
-            // SAFETY: Builtin dispatcher guarantees `ret` is a valid writable `Value`.
-            let ret_ref = unsafe { &mut *ret };
-            $target(ret_ref)
-        }
-    )*};
 }
 
 pub(crate) use builtin_wrappers;
@@ -432,40 +393,7 @@ pub(crate) use super::reovim_get_list_line as get_list_line;
 
 // Exported entry points (funcs.c's non-static functions).
 
-/// # Safety
-/// As the C function: `name` is NUL terminated.
-pub unsafe extern "C" fn find_internal_func(name: *const u8) -> *const Def {
-    let positions = table::positions();
-    // SAFETY: Caller supplies a NUL-terminated `name` and `BUILTIN_FUNCTIONS`/`positions` are static tables.
-    unsafe {
-        remaining_builtins::reovim_remaining_find_internal(
-            name,
-            BUILTIN_FUNCTIONS,
-            positions.as_ptr(),
-            positions.len(),
-            table::ranges(),
-        )
-        .cast()
-    }
-}
-
-/// # Safety
-/// As the C function: `fdef` is an entry of the builtin table.
-pub use super::reovim_check_internal_func as check_internal_func;
-
-pub use super::{
-    reovim_call_internal_func as call_internal_func,
-    reovim_call_internal_method as call_internal_method, reovim_get_expr_name as get_expr_name,
-};
-
-/// `float_op_wrapper()`: the table entry of every `float_func` builtin.
-///
-/// # Safety
-/// `fptr.float_func` is the entry's math function.
-pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::expression::reovim_float_op_wrapper(args, ret, fptr.float_func) }
-}
+pub use super::reovim_get_expr_name as get_expr_name;
 
 /// `"setcharsearch()"` function.
 ///
@@ -476,98 +404,6 @@ pub unsafe extern "C" fn f_setcharsearch(args: *mut Value, _: *mut Value, _: Dat
     unsafe { crate::search::patterns::reovim_f_setcharsearch(args) }
 }
 
-builtin_wrappers!(@typed;
-    f_copy => builtins::reovim_f_copy,
-    f_flatten => builtins::reovim_f_flatten,
-    f_flattennew => builtins::reovim_f_flattennew,
-    f_funcref => builtins::reovim_f_funcref,
-    f_function => builtins::reovim_f_function,
-    f_id => printf::reovim_f_id,
-    f_json_encode => builtins::reovim_f_json_encode,
-    f_match => builtins::reovim_f_match,
-    f_matchend => builtins::reovim_f_matchend,
-    f_matchlist => builtins::reovim_f_matchlist,
-    f_matchstr => builtins::reovim_f_matchstr,
-    f_matchstrpos => builtins::reovim_f_matchstrpos,
-    f_max => builtins::reovim_f_max,
-    f_min => builtins::reovim_f_min,
-);
-
-builtin_wrappers!(@typed;
-    f_call => reovim_f_call,
-    f_char2nr => reovim_f_char2nr,
-    f_dictwatcheradd => reovim_f_dictwatcheradd,
-    f_dictwatcherdel => reovim_f_dictwatcherdel,
-    f_escape => reovim_f_escape,
-    f_eval => reovim_f_eval,
-    f_exists => reovim_f_exists,
-    f_get => reovim_f_get,
-    f_json_decode => reovim_f_json_decode,
-    f_luaeval => reovim_f_luaeval,
-    f_matchbufline => reovim_f_matchbufline,
-    f_matchstrlist => reovim_f_matchstrlist,
-    f_msgpackdump => reovim_f_msgpackdump,
-    f_msgpackparse => reovim_f_msgpackparse,
-    f_printf => printf::reovim_f_printf,
-    f_rand => reovim_f_rand,
-    f_split => reovim_f_split,
-    f_str2float => reovim_f_str2float,
-    f_submatch => reovim_f_submatch,
-    f_substitute => reovim_f_substitute,
-);
-
-builtin_wrappers!(@typed;
-    f_abs => crate::value::expression::reovim_f_abs,
-    f_and => crate::value::expression::reovim_f_and,
-    f_atan2 => crate::value::expression::reovim_f_atan2,
-    f_deepcopy => crate::value::expression::reovim_f_deepcopy,
-    f_empty => crate::value::expression::reovim_f_empty,
-    f_float2nr => crate::value::expression::reovim_f_float2nr,
-    f_fmod => crate::value::expression::reovim_f_fmod,
-    f_index => crate::value::expression::reovim_f_index,
-    f_indexof => crate::value::expression::reovim_f_indexof,
-    f_invert => crate::value::expression::reovim_f_invert,
-    f_isinf => crate::value::expression::reovim_f_isinf,
-    f_isnan => crate::value::expression::reovim_f_isnan,
-    f_len => crate::value::expression::reovim_f_len,
-    f_nr2char => crate::value::expression::reovim_f_nr2char,
-    f_or => crate::value::expression::reovim_f_or,
-    f_pow => crate::value::expression::reovim_f_pow,
-    f_range => crate::value::expression::reovim_f_range,
-    f_reduce => crate::value::expression::reovim_f_reduce,
-    f_repeat => crate::value::expression::reovim_f_repeat,
-    f_srand => crate::value::expression::reovim_f_srand,
-    f_type => crate::value::expression::reovim_f_type,
-    f_xor => crate::value::expression::reovim_f_xor,
-);
-
-builtin_wrappers!(@typed; f_garbagecollect => gc::reovim_f_garbagecollect);
-builtin_wrappers!(@typed; f_islocked => lvalue::reovim_f_islocked);
-builtin_wrappers!(@typed;
-    f_getbufvar => scoped_vars::reovim_f_getbufvar,
-    f_gettabvar => scoped_vars::reovim_f_gettabvar,
-    f_gettabwinvar => scoped_vars::reovim_f_gettabwinvar,
-    f_getwinvar => scoped_vars::reovim_f_getwinvar,
-    f_setbufvar => scoped_vars::reovim_f_setbufvar,
-    f_settabvar => scoped_vars::reovim_f_settabvar,
-    f_settabwinvar => scoped_vars::reovim_f_settabwinvar,
-    f_setwinvar => scoped_vars::reovim_f_setwinvar,
-);
-builtin_wrappers!(@typed;
-    f_py3eval => provider::reovim_f_py3eval,
-    f_perleval => provider::reovim_f_perleval,
-    f_rubyeval => provider::reovim_f_rubyeval,
-);
-builtin_wrappers!(@typed;
-    f_timer_info => timer::reovim_f_timer_info,
-    f_timer_pause => timer::reovim_f_timer_pause,
-    f_timer_start => timer::reovim_f_timer_start,
-    f_timer_stop => timer::reovim_f_timer_stop,
-);
 builtin_wrappers!(@safe;
     f_timer_stopall => timer::reovim_f_timer_stopall,
-);
-builtin_wrappers!(@typed;
-    f_prompt_getprompt => prompt::reovim_f_prompt_getprompt,
-    f_prompt_getinput => prompt::reovim_f_prompt_getinput,
 );

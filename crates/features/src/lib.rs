@@ -373,20 +373,7 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_parse_compl_arg, (value: *const u8, vallen: i32, complp: *mut i32, argt: *mut u32, compl_arg: *mut *mut u8) -> i32, couc::parse_compl_arg(value, vallen, complp, argt, compl_arg));
     cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
 
-    // Table entry shims for eval_funcs.rs & options_table.rs:
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdcomplpat, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdcomplpat(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdcompltype, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdcompltype(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdline, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdline(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdpos, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdpos(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdprompt, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdprompt(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdscreenpos, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdscreenpos(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdtype, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdtype(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_setcmdline, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_setcmdline(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_setcmdpos, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_setcmdpos(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_wildtrigger, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_wildtrigger(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_cmdcomplete_info, (a: *mut Value, r: *mut Value, d: EvalFuncData), cor::f_cmdcomplete_info(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcompletion, (a: *mut Value, r: *mut Value, d: EvalFuncData), cor::f_getcompletion(a, r, d));
-    cmp_e_safe!(reovim_upcall_feat_cmp_f_getcompletiontype, (a: *mut Value, r: *mut Value, d: EvalFuncData), cor::f_getcompletiontype(a, r, d));
+    // Table entry shims for options_table.rs:
     cmp_e!(reovim_upcall_feat_cmp_did_set_cedit, (args: &mut crate::options::OptionSet<'_>) -> *const u8, cog::did_set_cedit(args));
     cmp_e_safe!(reovim_upcall_feat_cmp_expand_user_command_name, (index: i32) -> *mut u8, crate::completion::registry::reovim_expand_user_command_name(index));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_user_command_name, (index: i32, kind: i32) -> *mut u8, crate::completion::registry::reovim_get_user_command_name(index, kind));

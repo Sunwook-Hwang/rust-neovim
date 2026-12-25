@@ -1,6 +1,7 @@
 //! API/RPC builtin control keeps Native dispatch but owns argument and caller-scope lifetime.
 #[allow(unused_imports)]
 use self::rpc_builtins_funcs_retired::*;
+use super::builtin_table::ApiCall;
 use super::*;
 use crate::{
     allocation::{self, Arena},
@@ -10,14 +11,6 @@ use crate::{
 };
 use reovim_features::safe_facade::TypvalRef;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Handler {
-    name: *const u8,
-    call: unsafe extern "C" fn(u64, ApiArray, *mut allocation::Arena, *mut ApiError) -> ApiObject,
-    fast: bool,
-    return_allocated: bool,
-}
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
 const API_OBJECT_ARRAY: i32 = 5;
 const API_OBJECT_STRING: i32 = 4;
@@ -62,11 +55,16 @@ fn convert_arguments(
     }
 }
 
-pub(crate) fn reovim_rpc_api(args: &mut [Value; 21], result: &mut Value, handler: &Handler) {
+#[inline(never)]
+pub(crate) fn reovim_rpc_api(
+    args: &mut [Value],
+    result: &mut Value,
+    call: ApiCall,
+    return_allocated: bool,
+) {
     if safe_tv::is_secure() {
         return;
     }
-    let handler = *handler;
     let mut storage = [empty_api_object(); 20];
     let mut arena = ApiArena::new();
     let array = convert_arguments(args, &mut arena, &mut storage, false);
@@ -74,9 +72,9 @@ pub(crate) fn reovim_rpc_api(args: &mut [Value; 21], result: &mut Value, handler
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: `array`, `arena`, `result`, and `handler.call` are valid on the editor main thread.
+    // SAFETY: `array`, `arena`, `result`, and `call` are valid on the editor main thread.
     unsafe {
-        let mut object = (handler.call)(INTERNAL_ID, array, arena.as_mut_ptr(), &mut error);
+        let mut object = call(INTERNAL_ID, array, arena.as_mut_ptr(), &mut error);
         if error.kind != -1 {
             let msg = if error.message.is_null() {
                 c""
@@ -92,7 +90,7 @@ pub(crate) fn reovim_rpc_api(args: &mut [Value; 21], result: &mut Value, handler
                 &mut error,
             );
         }
-        if handler.return_allocated {
+        if return_allocated {
             funcs_retired::native::reovim_api_api_free_object_native(object);
         }
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);

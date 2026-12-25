@@ -293,15 +293,5 @@ pub unsafe extern "C-unwind" fn ex_menutranslate(eap: *mut crate::value::abi_typ
     // SAFETY: `eap` is a live Ex command argument.
     unsafe { ex_menutranslate_impl(field(eap, EA_ARG), reovim_menu_native_translation_error) }
 }
-/// `void f_menu_info(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// Arguments follow the C builtin-function contract.
-pub unsafe extern "C" fn f_menu_info(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Neovim passes a `VAR_UNKNOWN`-terminated `argvars` with at least 2 slots and writable `rettv`.
-    let (args, ret) = unsafe { (core::slice::from_raw_parts(argvars, 2), &mut *rettv) };
-    reovim_f_menu_info(args, ret);
-}
-
 pub static reovim_menu_execution_host: u8 = 0;
 pub static reovim_menu_popup_host: u8 = 0;

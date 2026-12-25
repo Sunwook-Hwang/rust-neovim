@@ -12,8 +12,8 @@
 //! - `api_keysets.rs` <- `spec/api/keysets_defs.h`
 //! - `api_dispatch_wrappers.rs` + `lua_api_bindings.rs` <- `spec/api/*`
 //!   (replaces `gen_api_dispatch.lua` / `REOVIM_API_DISPATCH_WRAPPERS` + `REOVIM_LUA_API_BINDINGS`)
-//! - `eval_funcs.rs` <- `spec/eval.lua` + API metadata
-//!   (replaces `gen_eval.lua` / `REOVIM_EVAL_FUNCS`)
+//! - `builtin_definitions.rs` <- `spec/eval.lua` + API metadata
+//!   (replaces `gen_eval.lua`)
 //! - `api_metadata.bin` <- `spec/api/*` + `spec/version.txt`
 //!   (replaces `gen_api_metadata.lua` / `REOVIM_API_METADATA`)
 //!
@@ -22,7 +22,7 @@
 mod build_codegen;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env,
     fmt::Write as _,
     fs,
@@ -109,7 +109,6 @@ fn main() {
         "REOVIM_KEYSETS_DEFS",
         "REOVIM_API_DISPATCH_WRAPPERS",
         "REOVIM_LUA_API_BINDINGS",
-        "REOVIM_EVAL_FUNCS",
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
@@ -136,7 +135,7 @@ fn main() {
     api_keysets(&out_dir, api_model.as_ref());
     api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
     lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
-    eval_funcs(&out_dir, api_model.as_ref(), &resolver);
+    eval_funcs(&out_dir, api_model.as_ref());
 }
 
 fn native_test_link_search() {
@@ -1642,197 +1641,14 @@ fn option_ids(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectS
     fs::write(out_dir.join("option_ids.rs"), ids_code).expect("write option_ids.rs");
 }
 
-/// Writes `eval_funcs.rs` from `funcs.generated.h`: `FUNCTIONS`, the `functions[]` table in
-/// generated (hash) order ending with the NULL sentinel, the extern declarations of every
-/// function and `float_func` it names, and the `REOVIM_RUST_CORE` lookup data
-/// `POSITIONS` (`reovim_builtin_positions[]`) and `RANGES` (`reovim_builtin_ranges[][256][2]`).
-fn eval_funcs(
-    out_dir: &Path,
-    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
-    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
-) {
+/// Writes `builtin_definitions.rs` from `spec/eval.lua` and the API functions that Vimscript can call.
+fn eval_funcs(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
     let eval_lua = spec_dir().join("eval.lua");
-    if eval_lua.is_file()
-        && let Some(model) = api_model
-    {
-        println!("cargo:rerun-if-changed={}", eval_lua.display());
-        let src = fs::read_to_string(&eval_lua)
-            .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
-        let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
-        let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
-        fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
-        let code = build_codegen::eval_funcs::render_builtin_definitions_rs(&table);
-        fs::write(out_dir.join("builtin_definitions.rs"), code)
-            .expect("write builtin_definitions.rs");
-        return;
-    }
-
-    let mut entries = Vec::new();
-    let mut positions = vec![255u8];
-    let mut ranges = Vec::new();
-    if let Some(text) = read_env_file("REOVIM_EVAL_FUNCS") {
-        let table = section(&text, "static const EvalFuncDef functions[] = {", "};");
-        // `  { "abs", 1, 1, 1, false, &f_abs, { .null = NULL } },`
-        for line in table.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            let inner = line
-                .strip_prefix("{ ")
-                .and_then(|l| l.strip_suffix(" },"))
-                .expect("function entry");
-            if inner.starts_with("NULL, ") {
-                assert_eq!(
-                    inner,
-                    "NULL, 0, 0, BASE_NONE, false, NULL, { .null = NULL }"
-                );
-                continue;
-            }
-            let (head, data) = inner.split_once(", { ").expect("function data");
-            let fields: Vec<&str> = head.split(", ").collect();
-            assert_eq!(fields.len(), 6, "function fields: {line}");
-            let name = fields[0]
-                .strip_prefix('"')
-                .and_then(|n| n.strip_suffix('"'));
-            let name = name.expect("function name").to_owned();
-            assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
-            let count = |v: &str| match v {
-                "MAX_FUNC_ARGS" => "MAX_FUNC_ARGS".to_owned(),
-                v => v.parse::<u8>().expect("argument count").to_string(),
-            };
-            let base = match fields[3] {
-                "BASE_NONE" => "0".to_owned(),
-                "BASE_LAST" => "u8::MAX".to_owned(),
-                v => v.parse::<u8>().expect("method base").to_string(),
-            };
-            let fast = match fields[4] {
-                "true" | "false" => fields[4].to_owned(),
-                v => panic!("fast flag {v}"),
-            };
-            let function = fields[5]
-                .strip_prefix('&')
-                .expect("function address")
-                .to_owned();
-            assert!(
-                function
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            );
-            let data = data.strip_suffix(" }").expect("data end");
-            let data = if data == ".null = NULL" {
-                Data::Null
-            } else if let Some(f) = data.strip_prefix(".float_func = &") {
-                assert!(f.bytes().all(|b| b.is_ascii_alphanumeric()));
-                Data::Float(f.to_owned())
-            } else if let Some(i) = data
-                .strip_prefix(".api_handler = &method_handlers[")
-                .and_then(|i| i.strip_suffix(']'))
-            {
-                Data::Api(i.parse().expect("handler index"))
-            } else {
-                panic!("function data {data}")
-            };
-            let (min, max) = (count(fields[1]), count(fields[2]));
-            entries.push((name, min, max, base, fast, function, data));
-        }
-        let rust = section(&text, "#else\n", "#endif");
-        let list = section(
-            rust,
-            "static const uint8_t reovim_builtin_positions[] = {",
-            "};",
-        );
-        positions = list
-            .split(',')
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(|v| v.parse().expect("bucket position"))
-            .collect();
-        let head = "static const uint16_t reovim_builtin_ranges[";
-        let width = section(rust, head, "]")
-            .parse::<usize>()
-            .expect("range rows");
-        assert_eq!(width, positions.len(), "range rows");
-        let body = &rust[rust.find(head).unwrap()..];
-        let body = &body[body.find("= {").unwrap() + 3..body.rfind("};").expect("ranges end")];
-        // `  [2] = {` opens a length, `    [105] = {0, 1},` is a bucket, `  },` closes it.
-        let mut length = None;
-        for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            if line == "}," {
-                length = None;
-            } else if let Some(row) = line.strip_suffix(" = {") {
-                length = Some(index(row));
-            } else {
-                let (key, range) = line.split_once(" = {").expect("bucket");
-                let range = range.strip_suffix("},").expect("bucket end");
-                let (low, high) = range.split_once(", ").expect("bucket range");
-                let low: u16 = low.parse().expect("bucket low");
-                let high: u16 = high.parse().expect("bucket high");
-                ranges.push((length.expect("bucket length"), index(key), low, high));
-            }
-        }
-    }
-    let mut code = String::new();
-    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
-    let mut declared = BTreeSet::new();
-    for (_, _, _, _, _, function, data) in &entries {
-        if declared.insert(function.clone()) {
-            writeln!(
-                code,
-                "    fn {function}(args: *mut Value, ret: *mut Value, data: Data);"
-            )
-            .unwrap();
-        }
-        if let Data::Float(f) = data
-            && declared.insert(f.clone())
-        {
-            writeln!(code, "    fn {f}(x: f64) -> f64;").unwrap();
-        }
-    }
-    code.push_str("    static method_handlers: [RequestHandler; 0];\n}\n");
-    writeln!(
-        code,
-        "pub(super) static FUNCTIONS: Functions<{}> = Functions([",
-        entries.len() + 1
-    )
-    .unwrap();
-    for (name, min, max, base, fast, function, data) in &entries {
-        let data = match data {
-            Data::Null => "NULL_DATA".to_owned(),
-            Data::Float(f) => format!("Data {{ float_func: {f} }}"),
-            Data::Api(i) => format!("api({i})"),
-        };
-        writeln!(
-            code,
-            "    def(c\"{name}\", {min}, {max}, {base}, {fast}, {function}, {data}),"
-        )
-        .unwrap();
-    }
-    code.push_str("    SENTINEL,\n]);\n");
-    let rows = positions.len();
-    writeln!(code, "static POSITIONS: [u8; {rows}] = {positions:?};").unwrap();
-    writeln!(code, "static RANGES: [[[u16; 2]; 256]; {rows}] = {{").unwrap();
-    writeln!(code, "    let mut r = [[[0; 2]; 256]; {rows}];").unwrap();
-    for (length, key, low, high) in &ranges {
-        writeln!(code, "    r[{length}][{key}] = [{low}, {high}];").unwrap();
-    }
-    code.push_str("    r\n};\n");
-    fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
-}
-
-enum Data {
-    Null,
-    Float(String),
-    Api(usize),
-}
-
-/// The text between the first `start` and the next `end` after it.
-fn section<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
-    let from = text.find(start).unwrap_or_else(|| panic!("{start}")) + start.len();
-    &text[from..from + text[from..].find(end).unwrap_or_else(|| panic!("{end}"))]
-}
-
-/// `[105]` -> 105.
-fn index(text: &str) -> usize {
-    let inner = text.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
-    inner
-        .expect("designator")
-        .parse()
-        .expect("designator index")
+    println!("cargo:rerun-if-changed={}", eval_lua.display());
+    let src = fs::read_to_string(&eval_lua)
+        .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
+    let model = api_model.expect("spec/api");
+    let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
+    let code = build_codegen::eval_funcs::render_builtin_definitions_rs(&table);
+    fs::write(out_dir.join("builtin_definitions.rs"), code).expect("write builtin_definitions.rs");
 }

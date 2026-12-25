@@ -12,9 +12,7 @@ pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_se
 pub(super) use crate::event::channel::retired::{
     channel_close, channel_create_event, channel_job_start,
 };
-use crate::startup::globals_retired::{firstbuf};
-pub(super) use crate::value::expression::evaluator::channel_builtins::channel_builtins_funcs_retired::f_jobstop;
-pub(super) use crate::value::expression::evaluator::job_start::job_start_funcs_retired::f_jobstart;
+use crate::startup::globals_retired::firstbuf;
 pub(super) use crate::value::expression::evaluator::system::reovim_system_find_job as find_job;
 
 /// `kChannelStdinPipe` (channel_defs.h) and `kChannelPartRpc` (channel.h).

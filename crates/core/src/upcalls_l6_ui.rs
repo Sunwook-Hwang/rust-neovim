@@ -181,19 +181,6 @@ unsafe extern "C-unwind" {
         noremap: *mut i32,
         unmenu: *mut bool,
     ) -> i32;
-    pub fn reovim_upcall_l6u_menu_f_menu_info(
-        argvars: *mut crate::value::Value,
-        rettv: *mut crate::value::Value,
-    );
-}
-
-/// # Safety
-/// Forwards `menu_info()` builtin dispatch to `reovim-ui`.
-use crate::value::Value;
-use crate::value::abi_types::EvalFuncData as Data;
-pub unsafe extern "C" fn f_menu_info(a: *mut Value, r: *mut Value, _d: Data) {
-    // SAFETY: `argvars` and `rettv` follow the Vimscript builtin contract.
-    unsafe { reovim_upcall_l6u_menu_f_menu_info(a, r) }
 }
 
 #[cfg(test)]
@@ -313,28 +300,11 @@ mod link_test_stubs {
         reovim_upcall_l6u_menu_set_context(V, U, *mut u8, B) -> *mut u8;
         reovim_upcall_l6u_menu_get_cmd_modes(U, B, *mut N, *mut B) -> N;
         reovim_upcall_l6u_menu_get(*mut u8, N, *mut crate::value::List) -> B;
-        reovim_upcall_l6u_menu_f_menu_info(*mut crate::value::Value, *mut crate::value::Value);
         ex_menutranslate(V);
         ex_match(V);
         ex_ownsyntax(V);
         ex_syntax(V);
         ex_syntime(V);
-        f_clearmatches(V, V);
-        f_getmatches(V, V);
-        f_matchadd(V, V);
-        f_matchaddpos(V, V);
-        f_matcharg(V, V);
-        f_matchdelete(V, V);
-        f_setmatches(V, V);
-        f_sign_define(V, V);
-        f_sign_getdefined(V, V);
-        f_sign_getplaced(V, V);
-        f_sign_jump(V, V);
-        f_sign_place(V, V);
-        f_sign_placelist(V, V);
-        f_sign_undefine(V, V);
-        f_sign_unplace(V, V);
-        f_sign_unplacelist(V, V);
         reovim_upcall_l2_buf_has_signs(V) -> B;
         reovim_upcall_l2_get_buffer_signs(V) -> V;
         reovim_upcall_l2_get_shada_parameter(N) -> N;

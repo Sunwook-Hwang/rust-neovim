@@ -69,21 +69,4 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  }
 }}
 entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),if let Some(mut w)=reovim_state::typed_refs::LiveWindowMut::from_raw(wp){clear_matches(&mut w)});
-use crate::signs::retired::argvars_slice;
-
-// `fptr` is the pointer-sized `EvalFuncData` union; the builtins do not read it.
-entry!("f_clearmatches",entry_f_clearmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_clearmatches(argvars_slice(argvars),&mut *rettv));
-entry!("f_getmatches",entry_f_getmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_getmatches(argvars_slice(argvars),&mut *rettv));
-entry!("f_setmatches",entry_f_setmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_setmatches(argvars_slice(argvars),&mut *rettv));
-entry!("f_matchadd",entry_f_matchadd,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchadd(argvars_slice(argvars),&mut *rettv));
-entry!("f_matchaddpos",entry_f_matchaddpos,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchaddpos(argvars_slice(argvars),&mut *rettv));
-entry!("f_matcharg",entry_f_matcharg,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matcharg(argvars_slice(argvars),&mut *rettv));
-entry!("f_matchdelete",entry_f_matchdelete,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchdelete(argvars_slice(argvars),&mut *rettv));
 entry!("ex_match",entry_ex_match,(eap:*mut Exarg)->(),builtins::ex_match(&mut *eap));

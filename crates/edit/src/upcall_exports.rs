@@ -80,7 +80,7 @@ e!(
     m::reovim_get_buf_local_marks(a, b.cast())
 );
 
-// Callbacks named by the tables `reovim-state` generates (`options_table.rs`, `eval_funcs.rs`).
+// Callbacks named by the tables `reovim-state` generates (`options_table.rs`).
 // The generator cannot see this crate, so it declares them `extern "C"` by their C names.
 use crate::options::OptionSet;
 use crate::value::Value;

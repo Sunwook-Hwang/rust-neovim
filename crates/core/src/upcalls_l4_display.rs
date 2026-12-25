@@ -1,8 +1,6 @@
 //! Link-time downcalls from `reovim-state` (and sibling crates) into L4 `reovim-display`.
 #![allow(clippy::missing_safety_doc)]
 
-use crate::value::Value;
-use crate::value::abi_types::EvalFuncData as Data;
 use core::ffi::c_void;
 
 type V = *mut c_void;
@@ -24,8 +22,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_ex_diffthis(eap: V);
     pub fn reovim_upcall_l4d_ex_diffoff(eap: V);
     pub fn reovim_upcall_l4d_ex_diffgetput(eap: V);
-    pub fn reovim_upcall_l4d_f_diff_filler(a: *mut Value, r: *mut Value);
-    pub fn reovim_upcall_l4d_f_diff_hlID(a: *mut Value, r: *mut Value);
     pub fn reovim_upcall_l4d_fuzzy_match(
         text: *mut u8,
         pattern: *const u8,
@@ -118,17 +114,6 @@ unsafe extern "C-unwind" {
     ) -> N;
 }
 
-// DirectSymbolIndex-resolved C-ABI wrappers for Ex commands and Vimscript builtins in `reovim-display`.
-pub unsafe extern "C" fn f_diff_filler(a: *mut Value, r: *mut Value, _d: Data) {
-    // SAFETY: `a` and `r` follow the Vimscript builtin contract.
-    unsafe { reovim_upcall_l4d_f_diff_filler(a, r) }
-}
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn f_diff_hlID(a: *mut Value, r: *mut Value, _d: Data) {
-    // SAFETY: `a` and `r` follow the Vimscript builtin contract.
-    unsafe { reovim_upcall_l4d_f_diff_hlID(a, r) }
-}
-
 #[cfg(test)]
 mod link_test_stubs {
     #[allow(unused_imports)]
@@ -156,10 +141,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_ex_diffthis(V);
         reovim_upcall_l4d_ex_diffoff(V);
         reovim_upcall_l4d_ex_diffgetput(V);
-        reovim_upcall_l4d_f_diff_filler(*mut Value, *mut Value);
-        reovim_upcall_l4d_f_diff_hlID(*mut Value, *mut Value);
-        f_matchfuzzy(*mut Value, *mut Value, V);
-        f_matchfuzzypos(*mut Value, *mut Value, V);
         reovim_upcall_l4d_fuzzy_match(*mut u8, *const u8, B, *mut N, *mut u32, N) -> B;
         reovim_upcall_l4d_fuzzy_match_str(*mut u8, *const u8) -> N;
         reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(V, *mut *mut *mut u8, N, B);

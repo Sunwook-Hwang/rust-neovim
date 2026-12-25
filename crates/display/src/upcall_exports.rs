@@ -64,21 +64,6 @@ e!(reovim_upcall_l4d_ex_diffsplit, (eap: V), crate::diff::retired::ex_diffsplit(
 e!(safe reovim_upcall_l4d_ex_diffthis, (eap: V), crate::diff::retired::ex_diffthis(eap.cast()));
 e!(reovim_upcall_l4d_ex_diffoff, (eap: V), crate::diff::retired::ex_diffoff(eap.cast()));
 e!(reovim_upcall_l4d_ex_diffgetput, (eap: V), crate::diff::retired::ex_diffgetput(eap.cast()));
-e!(reovim_upcall_l4d_f_diff_filler, (a: *mut Value, r: *mut Value), crate::diff::retired::f_diff_filler(a, r, Data { null: core::ptr::null_mut() }));
-#[allow(non_snake_case)]
-#[unsafe(export_name = "reovim_upcall_l4d_f_diff_hlID")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4d_f_diff_hlID(a: *mut Value, r: *mut Value) {
-    // SAFETY: link-time upcall contract verified in `upcall_checks_l4_display`.
-    unsafe {
-        crate::diff::retired::f_diff_hlID(
-            a,
-            r,
-            Data {
-                null: core::ptr::null_mut(),
-            },
-        )
-    }
-}
 
 // L4 display (`fuzzy`) upcall exports.
 e!(reovim_upcall_l4d_fuzzy_match, (text: *mut u8, pattern: *const u8, sequence: B, score: *mut N, matches: *mut u32, maximum_matches: N) -> B, crate::fuzzy::reovim_fuzzy_match(text, pattern, sequence, score, matches, maximum_matches));

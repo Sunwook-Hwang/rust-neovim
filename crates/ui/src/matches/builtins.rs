@@ -96,14 +96,12 @@ impl MatchOptions<'_> {
 
 /// The optional window argument `args[index]` (the current window when absent); `None`
 /// after an invalid window was reported.
-fn optional_window<'w>(args: &mut [Value], index: i32) -> Option<LiveWindowMut<'w>> {
-    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice; a non-null result is a
-    // live window on the main editor thread.
+fn optional_window<'w>(args: &[Value], index: usize) -> Option<LiveWindowMut<'w>> {
+    // SAFETY: a non-null result is a live window on the main editor thread.
     unsafe {
         LiveWindowMut::from_raw(
             reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(
-                args.as_mut_ptr(),
-                index,
+                args, index,
             )
             .cast(),
         )

@@ -436,16 +436,6 @@ macro_rules! export {
             $kernel(pat_cstr, count_ref, files_ref, options)
         }
     };
-    (eval $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        #[allow(non_snake_case)]
-        pub unsafe extern "C" fn $symbol(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-            // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
-            let (args, mut ret) = unsafe { (EvalArgs::from_raw(a), ValueMut::from_raw(r)) };
-            $kernel(args, &mut ret);
-        }
-    };
     (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C window entry point contract.
@@ -974,7 +964,6 @@ pub fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         tp = live_tp.next();
     }
 }
-export!(eval reovim_f_gettabinfo, f_gettabinfo);
 pub fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(-2) else {
         return;
@@ -1002,7 +991,6 @@ pub fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         tp = live_tp.next();
     }
 }
-export!(eval reovim_f_getwininfo, f_getwininfo);
 pub fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = match args.get(0) {
         None => tabpage_index(reovim_base::live_state::current_tab()),
@@ -1023,19 +1011,16 @@ pub fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     ret.set_number(i64::from(n));
 }
-export!(eval reovim_f_tabpagenr, f_tabpagenr);
 pub fn f_tabpagewinnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n =
         find_tabpage(args.number_or_zero(0) as i32).map_or(0, |tp| get_winnr_live(tp, args.get(1)));
     ret.set_number(i64::from(n));
 }
-export!(eval reovim_f_tabpagewinnr, f_tabpagewinnr);
 pub fn f_win_findbuf(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     if let Some(mut list) = ret.alloc_list(-2) {
         win_findbuf_live(args.get(0), &mut list);
     }
 }
-export!(eval reovim_f_win_findbuf, f_win_findbuf);
 pub fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let nr = args.get(0).map(|v| v.number_or_zero() as i32);
     let tab_nr = if nr.is_some_and(|nr| nr > 0) {
@@ -1045,11 +1030,9 @@ pub fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     ret.set_number(i64::from(win_getid_live(nr, tab_nr)));
 }
-export!(eval reovim_f_win_getid, f_win_getid);
 pub fn f_win_id2win(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(win_id2win_live(args.number_or_zero(0) as i32)));
 }
-export!(eval reovim_f_win_id2win, f_win_id2win);
 pub fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let (tab, win) = win_get_tabwin_live(args.number_or_zero(0) as i32);
     if let Some(mut l) = ret.alloc_list(2) {
@@ -1057,7 +1040,6 @@ pub fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         l.append_number(i64::from(win));
     }
 }
-export!(eval reovim_f_win_id2tabwin, f_win_id2tabwin);
 pub fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let id = args.number_or_zero(0) as i32;
     if host::curwin_live().is_some_and(|w| w.handle() == id) {
@@ -1075,7 +1057,6 @@ pub fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         ret.set_number(1);
     }
 }
-export!(eval reovim_f_win_gotoid, f_win_gotoid);
 
 fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
     ret.set_number(0);
@@ -1100,11 +1081,9 @@ fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
 pub fn f_win_move_separator(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     drag_window(args, ret, false);
 }
-export!(eval reovim_f_win_move_separator, f_win_move_separator);
 pub fn f_win_move_statusline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     drag_window(args, ret, true);
 }
-export!(eval reovim_f_win_move_statusline, f_win_move_statusline);
 pub fn f_win_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(2) else {
         return;
@@ -1116,7 +1095,6 @@ pub fn f_win_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     list.append_number(row);
     list.append_number(col);
 }
-export!(eval reovim_f_win_screenpos, f_win_screenpos);
 /// Window classification inputs for `win_gettype()`.
 #[derive(Debug, Clone, Copy, Default)]
 struct WindowTypeFlags {
@@ -1180,7 +1158,6 @@ pub fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         ret.set_bytes(s.to_bytes());
     }
 }
-export!(eval reovim_f_win_gettype, f_win_gettype);
 fn window_metric(
     args: EvalArgs<'_>,
     ret: &mut ValueMut<'_>,
@@ -1194,15 +1171,12 @@ fn window_metric(
 pub fn f_winbufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| wp.buffer().map(|b| b.number()));
 }
-export!(eval reovim_f_winbufnr, f_winbufnr);
 pub fn f_winheight(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| Some(wp.view_height()));
 }
-export!(eval reovim_f_winheight, f_winheight);
 pub fn f_winwidth(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| Some(wp.view_width()));
 }
-export!(eval reovim_f_winwidth, f_winwidth);
 fn current_win_screen_coord(is_row: bool) -> i64 {
     let Some(wp) = host::curwin_live() else {
         return 1;
@@ -1219,16 +1193,13 @@ fn current_win_screen_coord(is_row: bool) -> i64 {
 pub fn f_wincol(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(current_win_screen_coord(false));
 }
-export!(eval reovim_f_wincol, f_wincol);
 pub fn f_winline(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(current_win_screen_coord(true));
 }
-export!(eval reovim_f_winline, f_winline);
 pub fn f_winnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = reovim_base::live_state::current_tab().map_or(0, |tp| get_winnr_live(tp, args.get(0)));
     ret.set_number(i64::from(n));
 }
-export!(eval reovim_f_winnr, f_winnr);
 pub fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut l) = ret.alloc_list(2) else {
         return;
@@ -1241,7 +1212,6 @@ pub fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         get_framelayout_live(fr, &mut l, true);
     }
 }
-export!(eval reovim_f_winlayout, f_winlayout);
 /// Pure Safe Rust formatter for `winrestcmd()`, duplicating the command sequence as Neovim does.
 fn format_winrestcmd(dims: impl IntoIterator<Item = (i32, i32)>) -> String {
     use core::fmt::Write;
@@ -1274,7 +1244,6 @@ pub fn f_winrestcmd(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let text = build_winrestcmd_live();
     ret.set_bytes(text.as_bytes());
 }
-export!(eval reovim_f_winrestcmd, f_winrestcmd);
 /// Pure Safe Rust clamp for `winrestview()` topline bounds (`1..=max_lines`, or `0` if `max_lines <= 0`).
 fn clamp_topline(topline: i32, max_lines: i32) -> i32 {
     let clamped = if topline <= 0 { 1 } else { topline };
@@ -1302,7 +1271,6 @@ pub fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     d.add_number(b"leftcol", i64::from(wp.leftcol()));
     d.add_number(b"skipcol", i64::from(wp.skipcol()));
 }
-export!(eval reovim_f_winsaveview, f_winsaveview);
 
 pub fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     use reovim_base::typed_refs::win;
@@ -1363,7 +1331,6 @@ pub fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(curwin.as_ptr(), true) };
     }
 }
-export!(eval reovim_f_winrestview, f_winrestview);
 // DEFAULT_MAXPATHL in the pinned editor; unusual larger host paths use heap storage.
 /// What [`win_execute_before`] saves (nvim's `win_execute_T`).
 #[repr(C)]
@@ -1607,7 +1574,6 @@ pub fn f_win_execute(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
     win_execute_after(&mut local);
 }
-export!(eval reovim_f_win_execute, f_win_execute);
 
 /// Switches focus to a validated live window on the editor main thread.
 #[inline]
@@ -1671,27 +1637,22 @@ pub fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         goto_window_live(old_win);
     }
 }
-export!(eval reovim_f_win_splitmove, f_win_splitmove);
 pub fn f_getcmdwintype(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let bytes = [reovim_base::editor_globals::cmdwin_type() as u8];
     ret.set_bytes(&bytes);
 }
-export!(eval reovim_f_getcmdwintype, f_getcmdwintype);
 pub fn f_getwinpos(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     if let Some(mut l) = ret.alloc_list(2) {
         l.append_number(-1);
         l.append_number(-1);
     }
 }
-export!(eval reovim_f_getwinpos, f_getwinpos);
 pub fn f_getwinposx(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
 }
-export!(eval reovim_f_getwinposx, f_getwinposx);
 pub fn f_getwinposy(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
 }
-export!(eval reovim_f_getwinposy, f_getwinposy);
 fn win_find_by_handle(id: i32) -> *mut c_void {
     let mut cur = host::firstwin_live();
     while let Some(wp) = cur {

@@ -323,25 +323,6 @@ pub unsafe fn reovim_upcall_l6u_menu_get(
     crate::menu::retired::menu_get(path, modes, list_ref)
 }
 
-/// # Safety
-/// Executes `menu_info()` builtin dispatch in `reovim-ui`.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_f_menu_info")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_f_menu_info(
-    argvars: *mut crate::value::Value,
-    rettv: *mut crate::value::Value,
-) {
-    // SAFETY: `argvars` and `rettv` follow the Vimscript builtin contract.
-    unsafe {
-        crate::menu::retired::f_menu_info(
-            argvars,
-            rettv,
-            crate::value::expression::evaluator::funcs_retired::Data {
-                null: core::ptr::null_mut(),
-            },
-        )
-    }
-}
-
 /// `reovim-command` declares these services as safe. A definition that is an `unsafe fn`, or that
 /// has another signature, is not one of these function pointers.
 mod safe_service_checks {

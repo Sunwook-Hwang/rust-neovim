@@ -6,7 +6,9 @@
 //! `eval_addsub_number`, `eexe_mod_op`, ...). Anything outside the subset makes
 //! the parser return `None`, and the function keeps the stage-1 source-text path.
 
+use super::builtin_table::{Body, body, run};
 use super::*;
+use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::expression::safe_tv;
 use core::cell::Cell;
 use core::ffi::{CStr, c_void};
@@ -166,7 +168,7 @@ pub(super) enum Expr {
     OptIc,
     /// Builtin when `def` is `Some`, else a user function; `name` is NUL-terminated.
     Call {
-        def: Option<&'static Builtin>,
+        def: Option<Body>,
         name: Box<[u8]>,
         args: Box<[Expr]>,
         /// How many `eval7` calls are open around this call in the source text.
@@ -177,7 +179,7 @@ pub(super) enum Expr {
     Regex {
         kind: i32,
         ic: u8,
-        def: Option<&'static Builtin>,
+        def: Option<Body>,
         subject: Box<Expr>,
         pat: CString,
         prog: CachedRegex,
@@ -493,9 +495,10 @@ impl<'a> Parser<'a, '_> {
         if !PURE_BUILTINS.contains(&ident) {
             return None;
         }
-        let cname = CStr::from_bytes_with_nul(&name).ok()?;
-        let def = lookup_builtin(cname)?;
-        if args.len() < usize::from(def.min) || args.len() > usize::from(def.max) {
+        let place = find(ident)?;
+        let definition = &DEFINITIONS[place];
+        let def = body(place);
+        if args.len() < usize::from(definition.min) || args.len() > usize::from(definition.max) {
             return None;
         }
         self.env.builtin_calls.push(ident);
@@ -584,11 +587,6 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
         op,
         rhs,
     })
-}
-
-fn lookup_builtin(name: &CStr) -> Option<&'static Builtin> {
-    // SAFETY: `name` is NUL-terminated; `builtin_lookup` returns null or a static `Builtin` entry.
-    unsafe { vars::retired::builtin_lookup(name.as_ptr().cast()).as_ref() }
 }
 
 pub(super) struct EvalCtx<'a> {
@@ -807,7 +805,11 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
                 }
             }
             let _nested = super::parser::ParserRecurseGuard::add(*depth);
-            invoke(ctx, *def, name, &mut argv, args.len(), out)
+            let argv = &mut argv[..=args.len()];
+            match *def {
+                Some(body) => call_builtin(body, argv, out),
+                None => call_user(name, argv, out),
+            }
         }
         Expr::Regex {
             kind,
@@ -822,11 +824,11 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             }
             // Other subjects take the generic path (List items, conversion errors).
             if !matches!(out.kind, STRING | NUMBER) {
-                let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
+                let mut argv = [super::empty_value(); 3];
                 argv[0] = *out;
                 set_str_value(&mut argv[1], pat);
-                if *kind == 0 {
-                    return invoke(ctx, *def, b"match\0", &mut argv, 2, out);
+                if let Some(body) = *def {
+                    return call_builtin(body, &mut argv, out);
                 }
                 *out = argv[0];
                 let ok = super::tv_compare(out, &mut argv[1], *kind, cmp_ic(*ic));
@@ -931,88 +933,79 @@ fn regex_find(pat: &CStr, prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
 struct TestingFuncArgsGuard(usize);
 
 impl TestingFuncArgsGuard {
-    fn push(argv: &mut [Value], n: usize) -> Option<Self> {
-        use super::super::retired::{function_arguments, reovim_user_testing};
-        if !reovim_user_testing() {
-            return None;
-        }
-        // SAFETY: Editor thread; `argv` outlives this guard and entries are popped on drop.
+    #[inline]
+    fn push(args: &mut [Value], count: usize) -> Option<Self> {
+        // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of calls in
+        // progress through `funcargs`.
+        super::super::retired::reovim_user_testing().then(|| Self::record(&mut args[..count]))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record(args: &mut [Value]) -> Self {
+        use super::super::retired::function_arguments;
+        let count = args.len();
+        // SAFETY: Editor thread; `args` outlives this guard and entries are popped on drop.
         unsafe {
             let fa = function_arguments();
             if (*fa).itemsize == 0 {
                 (*fa).itemsize = size_of::<*mut Value>() as i32;
                 (*fa).growsize = 50;
             }
-            for arg in argv.iter_mut().take(n) {
+            for arg in args {
                 garray::grow(fa, 1);
                 *(*fa).data.cast::<*mut Value>().add((*fa).len as usize) = arg;
                 (*fa).len += 1;
             }
         }
-        Some(Self(n))
+        Self(count)
     }
 }
 
 impl Drop for TestingFuncArgsGuard {
     fn drop(&mut self) {
-        // SAFETY: `self.0` entries were pushed to `function_arguments()` by `TestingFuncArgsGuard::push`.
+        // SAFETY: `self.0` entries were pushed to `function_arguments()` by `TestingFuncArgsGuard::record`.
         unsafe {
             (*super::super::retired::function_arguments()).len -= self.0 as i32;
         }
     }
 }
 
-/// `get_func_tv` after its arguments are evaluated: `call_func`, then the `eval_func`
-/// abort check. Clears `argv[..n]`.
+/// `get_func_tv` of a builtin after its arguments are evaluated: all of `args` but the last, which
+/// `run` needs. Clears them.
 #[inline(never)]
-fn invoke(
-    ctx: &mut EvalCtx<'_>,
-    def: Option<&Builtin>,
-    name: &[u8],
-    argv: &mut [Value; MAX_CALL_ARGS + 1],
-    n: usize,
-    out: &mut Value,
-) -> bool {
-    // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of
-    // calls in progress through `funcargs`.
-    let _testing_guard = TestingFuncArgsGuard::push(argv, n);
-    invoke_call(ctx, def, name, argv, n, out)
+fn call_builtin(body: Body, args: &mut [Value], out: &mut Value) -> bool {
+    let count = args.len() - 1;
+    let _testing_guard = TestingFuncArgsGuard::push(args, count);
+    // call_func's builtin branch: the result defaults to 0, then the builtin.
+    TypvalMut::from_mut(out).set_number(0);
+    run(body, args, out);
+    crate::value::expression::safe_tv::update_force_abort();
+    finish_call(true, &mut args[..count], out)
 }
 
-fn invoke_call(
-    _ctx: &mut EvalCtx<'_>,
-    def: Option<&Builtin>,
-    name: &[u8],
-    argv: &mut [Value; MAX_CALL_ARGS + 1],
-    n: usize,
-    out: &mut Value,
-) -> bool {
-    let ok = match def {
-        None => {
-            let line = super::eval_host::cursor_line();
-            let mut exec = FuncExec {
-                firstline: line,
-                lastline: line,
-                ..FuncExec::evaluated()
-            };
-            let argc = n as i32;
-            // SAFETY: `name` is NUL-terminated and `argv[..n]` holds `argc` initialized `Value`s.
-            unsafe { call_func(name.as_ptr(), -1, out, argc, argv.as_mut_ptr(), &mut exec) == 1 }
-        }
-        Some(def) => {
-            // call_func's builtin branch: the result defaults to 0, then call_internal_func.
-            TypvalMut::from_mut(out).set_number(0);
-            argv[n].kind = UNKNOWN;
-            // SAFETY: `argv[..n]` is initialized, `argv[n]` is `UNKNOWN`, and `def` is static.
-            unsafe { (def.function)(argv.as_mut_ptr(), out, def.data) };
-            crate::value::expression::safe_tv::update_force_abort();
-            true
-        }
+/// `get_func_tv` of the user function `name`, with `args` as for `call_builtin`.
+#[inline(never)]
+fn call_user(name: &[u8], args: &mut [Value], out: &mut Value) -> bool {
+    let count = args.len() - 1;
+    let _testing_guard = TestingFuncArgsGuard::push(args, count);
+    let line = super::eval_host::cursor_line();
+    let mut exec = FuncExec {
+        firstline: line,
+        lastline: line,
+        ..FuncExec::evaluated()
     };
-    argv[..n]
-        .iter_mut()
-        .for_each(|v| TypvalMut::from_mut(v).clear());
-    // eval_func: an error that aborts, or an uncaught exception, fails the expression.
+    let argc = count as i32;
+    // SAFETY: `name` is NUL-terminated and `args` holds `argc` initialized `Value`s and one more.
+    let ok = unsafe { call_func(name.as_ptr(), -1, out, argc, args.as_mut_ptr(), &mut exec) == 1 };
+    finish_call(ok, &mut args[..count], out)
+}
+
+/// Clears the arguments, then the `eval_func` abort check: an error that aborts, or an uncaught
+/// exception, fails the expression.
+#[inline]
+fn finish_call(ok: bool, args: &mut [Value], out: &mut Value) -> bool {
+    args.iter_mut().for_each(|v| TypvalMut::from_mut(v).clear());
     if crate::value::expression::safe_tv::is_aborting() {
         if ok {
             TypvalMut::from_mut(out).clear();

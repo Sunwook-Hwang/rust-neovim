@@ -6,7 +6,7 @@ use super::funcs_retired::Data;
 use super::*;
 use crate::decoration::{ApiArray, ApiString};
 use crate::startup::globals_retired;
-use crate::value::expression::evaluator::{Builtin, MpackParser, RandomState};
+use crate::value::expression::evaluator::{MpackParser, RandomState};
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
@@ -18,19 +18,15 @@ const fn reovim_gc_host() -> *const gc::GcHost {
 const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
     (&raw const crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host).cast()
 }
-use crate::runtime::retired::c_new_script_item as new_script_item;
-use crate::runtime::retired::c_sourcing_a_script as sourcing_a_script;
-use crate::runtime::retired::script_items;
-pub(crate) unsafe extern "C" fn builtin_lookup(name: *const u8) -> *const Builtin {
-    // SAFETY: Caller supplies a valid NUL-terminated builtin name on the editor main thread.
-    unsafe { crate::value::expression::evaluator::funcs_retired::find_internal_func(name).cast() }
-}
 /// `mpack_parser_init()` over the evaluator's parser view.
 pub(crate) use crate::mpack::parser_init as mpack_parser_init;
 pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
+use crate::runtime::retired::c_new_script_item as new_script_item;
+use crate::runtime::retired::c_sourcing_a_script as sourcing_a_script;
+use crate::runtime::retired::script_items;
 
 #[repr(transparent)]
 pub struct SyncConstU8(*const u8);
@@ -576,12 +572,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub(crate) fn too_many_args() -> *const u8 {
         c"E118: Too many arguments for function: %s".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn too_few_args() -> *const u8 {
-        c"E119: Not enough arguments for function: %s"
-            .as_ptr()
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn unknown_func() -> *const u8 {

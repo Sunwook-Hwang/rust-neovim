@@ -596,15 +596,6 @@ macro_rules! entry {
         }
     )*};
 }
-macro_rules! builtins {
-    ($($c_name:ident => $kernel:ident;)*) => {$(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c_name(a: *mut Value, r: *mut Value, d: *mut c_void) {
-            // SAFETY: ABI shim forwarding Vimscript builtin arguments to the Rust kernel.
-            unsafe { super::$kernel(a, r, d) }
-        }
-    )*};
-}
 pub fn win_id2wp(id: i32) -> *mut c_void {
     super::reovim_win_id2wp(id)
 }
@@ -613,38 +604,6 @@ entry! {
     win_findbuf => reovim_win_findbuf(args: *mut Value, list: *mut List) -> ();
     find_win_by_nr_or_id => reovim_find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void;
     find_tabwin => reovim_find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void;
-}
-
-builtins! {
-    f_gettabinfo => reovim_f_gettabinfo;
-    f_getwininfo => reovim_f_getwininfo;
-    f_getwinpos => reovim_f_getwinpos;
-    f_getwinposx => reovim_f_getwinposx;
-    f_getwinposy => reovim_f_getwinposy;
-    f_tabpagenr => reovim_f_tabpagenr;
-    f_tabpagewinnr => reovim_f_tabpagewinnr;
-    f_win_execute => reovim_f_win_execute;
-    f_win_findbuf => reovim_f_win_findbuf;
-    f_win_getid => reovim_f_win_getid;
-    f_win_gotoid => reovim_f_win_gotoid;
-    f_win_id2tabwin => reovim_f_win_id2tabwin;
-    f_win_id2win => reovim_f_win_id2win;
-    f_win_move_separator => reovim_f_win_move_separator;
-    f_win_move_statusline => reovim_f_win_move_statusline;
-    f_win_screenpos => reovim_f_win_screenpos;
-    f_win_splitmove => reovim_f_win_splitmove;
-    f_win_gettype => reovim_f_win_gettype;
-    f_getcmdwintype => reovim_f_getcmdwintype;
-    f_winbufnr => reovim_f_winbufnr;
-    f_wincol => reovim_f_wincol;
-    f_winheight => reovim_f_winheight;
-    f_winlayout => reovim_f_winlayout;
-    f_winline => reovim_f_winline;
-    f_winnr => reovim_f_winnr;
-    f_winrestcmd => reovim_f_winrestcmd;
-    f_winrestview => reovim_f_winrestview;
-    f_winsaveview => reovim_f_winsaveview;
-    f_winwidth => reovim_f_winwidth;
 }
 
 use crate::message::reovim_msg_grid_validate as msg_grid_validate;

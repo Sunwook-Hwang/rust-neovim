@@ -318,84 +318,6 @@ unsafe extern "C-unwind" {
         quote: bool,
     ) -> usize;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdcomplpat(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdcompltype(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdline(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdpos(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdprompt(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdscreenpos(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcmdtype(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_setcmdline(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_setcmdpos(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_wildtrigger(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_cmdcomplete_info(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcompletion(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_f_getcompletiontype(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_did_set_cedit(
         args: &mut crate::options::OptionSet<'_>,
     ) -> *const u8;
@@ -526,32 +448,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_os_signal_reject_deadly();
     pub safe fn reovim_upcall_feat_os_signal_accept_deadly();
 }
-
-macro_rules! eval_fn_wrap {
-    ($pub_name:ident => $up:ident) => {
-        pub unsafe extern "C" fn $pub_name(
-            a: *mut crate::value::Value,
-            r: *mut crate::value::Value,
-            d: crate::value::abi_types::EvalFuncData,
-        ) {
-            // SAFETY: Caller obeys `eval_funcs.rs` builtin ABI.
-            unsafe { $up(a, r, d) }
-        }
-    };
-}
-eval_fn_wrap!(f_getcmdcomplpat => reovim_upcall_feat_cmp_f_getcmdcomplpat);
-eval_fn_wrap!(f_getcmdcompltype => reovim_upcall_feat_cmp_f_getcmdcompltype);
-eval_fn_wrap!(f_getcmdline => reovim_upcall_feat_cmp_f_getcmdline);
-eval_fn_wrap!(f_getcmdpos => reovim_upcall_feat_cmp_f_getcmdpos);
-eval_fn_wrap!(f_getcmdprompt => reovim_upcall_feat_cmp_f_getcmdprompt);
-eval_fn_wrap!(f_getcmdscreenpos => reovim_upcall_feat_cmp_f_getcmdscreenpos);
-eval_fn_wrap!(f_getcmdtype => reovim_upcall_feat_cmp_f_getcmdtype);
-eval_fn_wrap!(f_setcmdline => reovim_upcall_feat_cmp_f_setcmdline);
-eval_fn_wrap!(f_setcmdpos => reovim_upcall_feat_cmp_f_setcmdpos);
-eval_fn_wrap!(f_wildtrigger => reovim_upcall_feat_cmp_f_wildtrigger);
-eval_fn_wrap!(f_cmdcomplete_info => reovim_upcall_feat_cmp_f_cmdcomplete_info);
-eval_fn_wrap!(f_getcompletion => reovim_upcall_feat_cmp_f_getcompletion);
-eval_fn_wrap!(f_getcompletiontype => reovim_upcall_feat_cmp_f_getcompletiontype);
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn did_set_cedit(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
@@ -766,19 +662,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_do_ucmd(*mut c_void, bool) -> i32;
         reovim_upcall_feat_cmp_parse_compl_arg(*const u8, i32, *mut i32, *mut u32, *mut *mut u8) -> i32;
         reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;
-        reovim_upcall_feat_cmp_f_getcmdcomplpat(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcmdcompltype(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcmdline(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcmdpos(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcmdprompt(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcmdscreenpos(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcmdtype(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_setcmdline(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_setcmdpos(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_wildtrigger(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_cmdcomplete_info(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcompletion(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_feat_cmp_f_getcompletiontype(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_feat_cmp_did_set_cedit(&mut crate::options::OptionSet<'_>) -> *const u8;
         reovim_upcall_feat_cmp_free_ucmd(*mut c_void);
         reovim_upcall_feat_cmp_uc_add_command(*const u8, usize, *const u8, u32, i64, i32, i32, *mut u8, i32, i32, i32, i32, i32, bool) -> i32;

@@ -1,5 +1,6 @@
 //! Remaining name/path builtin bodies share existing Rust value and user-function kernels.
 use super::*;
+use crate::builtin_definitions::DEFINITIONS;
 use crate::value::expression::safe_tv;
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
@@ -36,10 +37,6 @@ impl TagCursor {
     }
 }
 
-#[inline(always)]
-fn definitions() -> *const Builtin {
-    funcs_retired::BUILTIN_FUNCTIONS
-}
 #[inline(always)]
 fn io() -> *mut u8 {
     funcs_retired::native::IObuff.get().cast()
@@ -119,7 +116,7 @@ pub(crate) unsafe fn reovim_remaining_function_name(
     if index == 0 {
         remaining_builtins_funcs_retired::set_name_index(-1);
     }
-    // SAFETY: `context` is a live `expand_T*`, `BUILTIN_FUNCTIONS` is NUL-terminated, and `IObuff` has `IO_BUFFER_SIZE` bytes.
+    // SAFETY: `context` is a live `expand_T*`, and `IObuff` has `IO_BUFFER_SIZE` bytes.
     unsafe {
         if remaining_builtins_funcs_retired::get_name_index() < 0 {
             let name = userfunc::reovim_user_get_user_func_name(context, index);
@@ -142,12 +139,10 @@ pub(crate) unsafe fn reovim_remaining_function_name(
         let Ok(idx) = usize::try_from(next_idx) else {
             return ptr::null_mut();
         };
-        let definition = &*definitions().add(idx);
-        let key = definition.name;
-        if key.is_null() {
+        let Some(definition) = DEFINITIONS.get(idx) else {
             return ptr::null_mut();
-        }
-        let key_bytes = CStr::from_ptr(key.cast()).to_bytes();
+        };
+        let key_bytes = definition.name.to_bytes();
         let dst = core::slice::from_raw_parts_mut(io(), IO_BUFFER_SIZE);
         if format_builtin_completion_name(key_bytes, definition.max == 0, dst).is_none() {
             return ptr::null_mut();
@@ -340,46 +335,6 @@ pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value)
     }
 }
 
-fn lookup_builtin_bucket_range(
-    name: &[u8],
-    positions: &[u8],
-    ranges: &[u16],
-) -> Option<core::ops::Range<usize>> {
-    let length = name.len();
-    let &position = positions.get(length)?;
-    let &ch = name.get(usize::from(position))?;
-    let slot = length.checked_mul(256)?.checked_add(usize::from(ch))?;
-    let base = slot.checked_mul(2)?;
-    let low = usize::from(*ranges.get(base)?);
-    let high = usize::from(*ranges.get(base + 1)?);
-    (low <= high).then_some(low..high)
-}
-
-pub(crate) unsafe fn reovim_remaining_find_internal(
-    name: *const u8,
-    definitions: *const Builtin,
-    positions: *const u8,
-    length_count: usize,
-    ranges: *const u16,
-) -> *const Builtin {
-    // SAFETY: `name` is NUL-terminated and bucket tables (`positions`, `ranges`, `definitions`) match `length_count`.
-    unsafe {
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let positions_slice = core::slice::from_raw_parts(positions, length_count);
-        let ranges_slice = core::slice::from_raw_parts(ranges, length_count * 256 * 2);
-        let Some(range) = lookup_builtin_bucket_range(bytes, positions_slice, ranges_slice) else {
-            return ptr::null();
-        };
-        for i in range {
-            let candidate = definitions.add(i);
-            if CStr::from_ptr((*candidate).name.cast()).to_bytes() == bytes {
-                return candidate;
-            }
-        }
-        ptr::null()
-    }
-}
-
 /// SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
 const SEARCH_FLAG_MASKS: [i32; 8] = [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80];
 
@@ -473,8 +428,8 @@ pub mod remaining_builtins_funcs_retired;
 #[cfg(test)]
 mod tests {
     use super::{
-        ParsedSearchFlags, format_builtin_completion_name, lookup_builtin_bucket_range,
-        parse_search_flags, should_prefix_global_user_func,
+        ParsedSearchFlags, format_builtin_completion_name, parse_search_flags,
+        should_prefix_global_user_func,
     };
 
     #[test]
@@ -522,24 +477,5 @@ mod tests {
             format_builtin_completion_name(b"pwd", true, &mut tiny),
             None
         );
-    }
-
-    #[test]
-    fn lookup_builtin_bucket_range_bounds_checks_tables() {
-        let positions = [0u8, 0, 1];
-        let mut ranges = vec![0u16; 3 * 256 * 2];
-        let slot = 2 * 256 + usize::from(b'r');
-        ranges[slot * 2] = 4;
-        ranges[slot * 2 + 1] = 7;
-
-        assert_eq!(
-            lookup_builtin_bucket_range(b"tr", &positions, &ranges),
-            Some(4..7)
-        );
-        assert_eq!(
-            lookup_builtin_bucket_range(b"long", &positions, &ranges),
-            None
-        );
-        assert_eq!(lookup_builtin_bucket_range(b"", &positions, &ranges), None);
     }
 }

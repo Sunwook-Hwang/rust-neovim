@@ -48,31 +48,8 @@ macro_rules! entry {
         }
     };
 }
-/// # Safety
-/// `argvars` is a non-null `VAR_UNKNOWN`-terminated array of `Value`s from Neovim's eval ABI.
-pub(crate) unsafe fn argvars_slice<'a>(argvars: *mut Value) -> &'a mut [Value] {
-    let mut len = 0usize;
-    // SAFETY: Caller guarantees `argvars` is terminated by `kind == 0` (`VAR_UNKNOWN`) within 20 args.
-    unsafe {
-        while len < 20 && (*argvars.add(len)).kind != 0 {
-            len += 1;
-        }
-        core::slice::from_raw_parts_mut(argvars, len + 1)
-    }
-}
-
 entry!(raw "buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,reovim_state::typed_refs::BufferRef::from_raw(buf).is_some_and(super::buf_has_signs));
 entry!("describe_sign_text",describe_sign_text,(buf:*mut u8,sign_text:*mut u32)->usize,super::describe_sign_text(buf,sign_text));
 entry!("init_sign_text",init_sign_text,(sp:*mut Definition,sign_text:*mut u32,text:*mut u8)->i32,super::init_sign_text(sp,sign_text,text));
 entry!(raw "get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,reovim_state::typed_refs::BufferRef::from_raw(buf).map_or(core::ptr::null_mut(),super::get_buffer_signs));
 entry!("set_context_in_sign_cmd",set_context_in_sign_cmd,(xp:*mut c_void,arg:*mut u8),commands::set_context_in_sign_cmd(xp,arg));
-// `void f_*(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`; `fptr` is unused.
-entry!("f_sign_define",f_sign_define,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_define(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_getdefined",f_sign_getdefined,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_getdefined(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_getplaced",f_sign_getplaced,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_getplaced(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_jump",f_sign_jump,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_jump(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_place",f_sign_place,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_place(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_placelist",f_sign_placelist,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_placelist(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_undefine",f_sign_undefine,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_undefine(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_unplace",f_sign_unplace,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_unplace(argvars_slice(argvars),&mut *rettv));
-entry!("f_sign_unplacelist",f_sign_unplacelist,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_unplacelist(argvars_slice(argvars),&mut *rettv));

@@ -79,7 +79,6 @@ pub(super) use crate::startup::main_retired::os_exit;
 pub(super) use crate::startup::main_retired::preserve_exit;
 pub(super) use crate::ui::retired::ui_has;
 pub(super) use crate::ui::retired::{ui_add_cb, ui_flush, ui_remove_cb};
-pub(super) use crate::value::expression::evaluator::funcs_retired::find_internal_func;
 
 pub(super) type TimeCallback = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void);
 
@@ -112,8 +111,6 @@ pub(crate) use crate::script::lua_abi::XP_LUAREF;
 pub(crate) const XP_PATTERN: usize = reovim_base::options_consts::EXPAND_PATTERN;
 pub(crate) const XP_LINE: usize = reovim_base::options_consts::EXPAND_LINE;
 pub(crate) const XP_COL: usize = reovim_base::options_consts::EXPAND_COLUMN;
-/// `offsetof(EvalFuncDef, fast)`.
-pub(crate) const EVAL_FUNC_FAST: usize = 11;
 /// `sizeof(lua_Debug)` and `offsetof(lua_Debug, what / source / currentline / linedefined)`.
 pub(crate) const LUA_DEBUG_SIZE: usize = 120;
 pub(crate) const LUA_DEBUG_WHAT: usize = 24;

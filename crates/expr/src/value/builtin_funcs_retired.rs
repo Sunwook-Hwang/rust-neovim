@@ -75,31 +75,3 @@ pub(crate) use super::reovim_builtin_init_srand as reovim_expression_seed;
 funcs_retired::builtin_wrappers!(@safe;
     f_foreground => reovim_builtin_foreground,
 );
-
-funcs_retired::builtin_wrappers!(@ret;
-    f_changenr => reovim_builtin_changenr,
-    f_did_filetype => reovim_builtin_did_filetype,
-    f_eventhandler => reovim_builtin_eventhandler,
-    f_getcharsearch => reovim_builtin_getcharsearch,
-    f_getfontname => reovim_builtin_getfontname,
-    f_pum_getpos => reovim_builtin_pum_getpos,
-    f_pumvisible => reovim_builtin_pumvisible,
-    f_swapfilelist => reovim_builtin_swapfilelist,
-    f_wildmenumode => reovim_builtin_wildmenumode,
-    f_wordcount => reovim_builtin_wordcount,
-);
-
-funcs_retired::builtin_wrappers!(@typed;
-    f_debugbreak => reovim_builtin_debugbreak,
-    f_getchangelist => reovim_builtin_getchangelist,
-    f_getjumplist => reovim_builtin_getjumplist,
-    f_getmarklist => reovim_builtin_getmarklist,
-    f_mode => reovim_builtin_mode,
-    f_searchdecl => reovim_builtin_searchdecl,
-    f_serverstart => reovim_builtin_serverstart,
-    f_serverstop => reovim_builtin_serverstop,
-    f_state => reovim_builtin_state,
-    f_swapinfo => reovim_builtin_swapinfo,
-    f_swapname => reovim_builtin_swapname,
-    f_taglist => reovim_builtin_taglist,
-);

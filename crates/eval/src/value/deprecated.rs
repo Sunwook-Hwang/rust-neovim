@@ -1,6 +1,8 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
 use crate::value::TypedPayload;
+use crate::value::expression::evaluator::channel_builtins::reovim_f_jobstop;
+use crate::value::expression::evaluator::job_start::reovim_job_start;
 mod retired;
 macro_rules! builtin {
     ($name:ident,($args:ident,$ret:ident,$data:ident),$body:block) => {
@@ -77,7 +79,7 @@ builtin!(rpcstart, (args, ret, _data), {
         retired::channel_create_event(channel, ptr::null());
     }
 });
-builtin!(rpcstop, (args, ret, data), {
+builtin!(rpcstop, (args, ret, _data), {
     (*ret).set_payload(TypedPayload::Number(0));
     if retired::check_secure() {
         return;
@@ -88,11 +90,7 @@ builtin!(rpcstop, (args, ret, data), {
     }
     let id = (*args).as_number().unwrap_or(0) as u64;
     if !retired::find_job(id, false).is_null() {
-        retired::f_jobstop(
-            args,
-            ret,
-            crate::value::expression::evaluator::funcs_retired::Data { null: data },
-        );
+        reovim_f_jobstop(core::slice::from_raw_parts_mut(args, 1), &mut *ret);
     } else {
         let mut error = ptr::null();
         (*ret).set_number(i64::from(retired::channel_close(
@@ -105,7 +103,7 @@ builtin!(rpcstop, (args, ret, data), {
         }
     }
 });
-builtin!(termopen, (args, ret, data), {
+builtin!(termopen, (args, ret, _data), {
     if retired::check_secure() {
         return;
     }
@@ -121,11 +119,7 @@ builtin!(termopen, (args, ret, data), {
         return;
     }
     reovim_tv_dict_add_bool((*args.add(1)).dict_ptr(), c"term".as_ptr().cast(), 4, 1);
-    retired::f_jobstart(
-        args,
-        ret,
-        crate::value::expression::evaluator::funcs_retired::Data { null: data },
-    );
+    reovim_job_start(core::slice::from_raw_parts_mut(args, 2), &mut *ret);
     if must_free {
         reovim_tv_dict_free((*args.add(1)).dict_ptr());
     }

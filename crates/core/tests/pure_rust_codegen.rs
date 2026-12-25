@@ -1173,7 +1173,7 @@ fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
 fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
     use build_codegen::api_dispatch::load_api_dispatch_from_spec;
     use build_codegen::eval_funcs::{
-        EvalFuncData, EvalFuncEntry, build_eval_funcs_table, render_eval_funcs_rs,
+        EvalFuncData, EvalFuncEntry, build_eval_funcs_table, render_builtin_definitions_rs,
     };
 
     let root = repo_root();
@@ -1249,7 +1249,7 @@ fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
         from_rust.entries, baseline_entries,
         "eval_funcs entries diverged from gen_eval.lua"
     );
-    assert!(!render_eval_funcs_rs(&from_rust).is_empty());
+    assert!(!render_builtin_definitions_rs(&from_rust).is_empty());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

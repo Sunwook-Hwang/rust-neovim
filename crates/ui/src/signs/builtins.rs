@@ -125,10 +125,7 @@ pub fn f_sign_getdefined(args: &[Value], ret: &mut Value) {
         return;
     };
     match args.first().map(TypvalRef::from_ref) {
-        None => {}
-        Some(arg0) if arg0.is_unknown() => {
-            append_sign_info_dicts(&mut out, None);
-        }
+        None => append_sign_info_dicts(&mut out, None),
         Some(arg0) => {
             let mut name_buf = [0u8; 65];
             let name = get_cstr(arg0, &mut name_buf).map_or(b"".as_slice(), CStr::to_bytes);
@@ -338,6 +335,8 @@ pub fn f_sign_placelist(args: &[Value], ret: &mut Value) {
 
 pub fn f_sign_undefine(args: &[Value], ret: &mut Value) {
     let Some(arg0) = args.first().map(TypvalRef::from_ref) else {
+        free_signs();
+        ret.set_number(0);
         return;
     };
     let arg1 = args.get(1).map(TypvalRef::from_ref);
@@ -348,16 +347,11 @@ pub fn f_sign_undefine(args: &[Value], ret: &mut Value) {
         return;
     }
     ret.set_number(-1);
-    if arg0.is_unknown() {
-        free_signs();
+    let mut name_buf = [0u8; 65];
+    if let Some(name) = get_cstr(arg0, &mut name_buf)
+        && sign_undefine_by_name(name) == 1
+    {
         ret.set_number(0);
-    } else {
-        let mut name_buf = [0u8; 65];
-        if let Some(name) = get_cstr(arg0, &mut name_buf)
-            && sign_undefine_by_name(name) == 1
-        {
-            ret.set_number(0);
-        }
     }
 }
 

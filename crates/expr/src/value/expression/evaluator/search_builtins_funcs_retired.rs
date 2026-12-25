@@ -39,10 +39,3 @@ pub unsafe extern "C" fn do_searchpair(
         )
     }
 }
-
-funcs_retired::builtin_wrappers!(@typed;
-    f_search => super::reovim_f_search,
-    f_searchpair => super::reovim_f_searchpair,
-    f_searchpairpos => super::reovim_f_searchpairpos,
-    f_searchpos => super::reovim_f_searchpos,
-);

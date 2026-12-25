@@ -7,10 +7,13 @@ use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_runtime_error, reovim_api_indirect_reovim_lua_try_enter,
     reovim_api_indirect_reovim_lua_try_leave,
 };
+use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
 use crate::value::TypedPayload;
+use crate::value::expression::evaluator::builtin_table::call_function;
+use crate::value::expression::evaluator::userfunc::FuncCallError;
 use core::ffi::CStr;
 use core::sync::atomic::Ordering;
 use std::{ffi::CString, io::Write as _};
@@ -1680,8 +1683,7 @@ runtime!(reovim_lua_init_defaults,(_h)->(),{
 });
 
 runtime!(reovim_lua_viml_fast,(_h,name:*const u8)->bool,{
-    let definition = retired::find_internal_func(name);
-    !definition.is_null() && *definition.byte_add(crate::lua::converter::executor::retired::EVAL_FUNC_FAST).cast::<bool>()
+    find(CStr::from_ptr(name.cast()).to_bytes()).is_some_and(|place| DEFINITIONS[place].fast)
 });
 #[repr(C, align(16))]
 struct TryStorage([u8; 128]);
@@ -1820,12 +1822,11 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         };
         let direct_ok = length > 0
             && (*name).is_ascii_lowercase()
-            && crate::value::expression::evaluator::reovim_call_internal_func(
-                name,
-                count,
-                args.as_mut_ptr(),
+            && call_function(
+                CStr::from_ptr(name.cast()).to_bytes(),
+                &mut args[..=count as usize],
                 &mut result,
-            ) == 5;
+            ) == FuncCallError::Ok;
         if !direct_ok {
             let mut execution = crate::value::expression::evaluator::FuncExec::evaluated();
             execution.firstline = crate::value::window::host::curwin_live()

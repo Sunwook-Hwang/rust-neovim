@@ -83,10 +83,6 @@ macro_rules! table_callback {
 }
 
 table_callback!(
-    api_wrapper,
-    ee::rpc_builtins::rpc_builtins_funcs_retired::api_wrapper
-);
-table_callback!(
     f_api_info,
     ee::rpc_builtins::rpc_builtins_funcs_retired::f_api_info
 );
@@ -94,10 +90,6 @@ table_callback!(
     f_expand,
     ee::remaining_builtins::remaining_builtins_funcs_retired::f_expand
 );
-table_callback!(f_has_key, er::f_has_key);
-table_callback!(f_items, er::f_items);
-table_callback!(f_join, er::f_join);
-table_callback!(f_list2str, er::f_list2str);
 table_callback!(f_setcharsearch, ee::funcs_retired::f_setcharsearch);
 table_callback!(f_strftime, ee::datetime::datetime_funcs_retired::f_strftime);
 table_callback!(f_strptime, ee::datetime::datetime_funcs_retired::f_strptime);
@@ -109,7 +101,6 @@ table_callback!(
     f_windowsversion,
     ee::rpc_builtins::rpc_builtins_funcs_retired::f_windowsversion
 );
-table_callback!(float_op_wrapper, ee::funcs_retired::float_op_wrapper);
 
 e!(
     reovim_upcall_l3_text_fname,
@@ -164,30 +155,6 @@ mod c6b {
     e!(reovim_upcall_l4e_t_transstr, (a: U, b: B) -> *mut u8, et::reovim_transstr(a, b));
     e!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8, et::translate_buf());
     e!(reovim_upcall_l4e_t_chartab_init, () -> B, *et::initialized());
-    e!(reovim_upcall_l4e_t_f_str_builtin, (id: u8, a: V, b: V), {
-        let args = crate::value::expression::safe_tv::argvars_slice_mut(a.cast());
-        let ret = &mut *b.cast();
-        match id {
-            0 => et::reovim_f_charidx(args, ret),
-            1 => et::reovim_f_str2list(args, ret),
-            2 => et::reovim_f_str2nr(args, ret),
-            3 => et::reovim_f_strcharpart(args, ret),
-            4 => et::reovim_f_strchars(args, ret),
-            5 => et::reovim_f_strdisplaywidth(args, ret),
-            6 => et::reovim_f_strgetchar(args, ret),
-            7 => et::reovim_f_stridx(args, ret),
-            8 => et::reovim_f_strlen(args, ret),
-            9 => et::reovim_f_strpart(args, ret),
-            10 => et::reovim_f_strridx(args, ret),
-            11 => et::reovim_f_strtrans(args, ret),
-            12 => et::reovim_f_strutf16len(args, ret),
-            13 => et::reovim_f_tolower(args, ret),
-            14 => et::reovim_f_toupper(args, ret),
-            15 => et::reovim_f_tr(args, ret),
-            16 => et::reovim_f_trim(args, ret),
-            _ => et::reovim_f_utf16idx(args, ret),
-        }
-    });
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));

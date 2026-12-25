@@ -1,6 +1,5 @@
 //! Compile-time signature verification for L4 `reovim-display` upcalls.
 use crate::upcalls_l4_display as decls;
-use crate::value::Value;
 use core::ffi::c_void;
 use reovim_display::upcall_exports as defs;
 
@@ -66,8 +65,6 @@ c!(reovim_upcall_l4d_ex_diffsplit, (V));
 c!(reovim_upcall_l4d_ex_diffthis, (V));
 c!(reovim_upcall_l4d_ex_diffoff, (V));
 c!(reovim_upcall_l4d_ex_diffgetput, (V));
-c!(reovim_upcall_l4d_f_diff_filler, (*mut Value, *mut Value));
-c!(reovim_upcall_l4d_f_diff_hlID, (*mut Value, *mut Value));
 
 // L4 display (`fuzzy`) upcalls.
 c!(reovim_upcall_l4d_fuzzy_match, (*mut u8, *const u8, B, *mut N, *mut u32, N) -> B);

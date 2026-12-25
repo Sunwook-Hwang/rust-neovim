@@ -95,7 +95,6 @@ c!(
 c!(reovim_upcall_l4e_t_transstr, (U, B) -> *mut u8);
 c!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8);
 c!(reovim_upcall_l4e_t_chartab_init, () -> B);
-c!(reovim_upcall_l4e_t_f_str_builtin, (u8, V, V));
 c!(reovim_upcall_l4e_v_get_nr, (N) -> i64);
 c!(reovim_upcall_l4e_v_get_str, (N) -> *mut u8);
 c!("Rust" reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);

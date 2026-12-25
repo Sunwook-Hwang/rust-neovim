@@ -153,71 +153,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_user_command_name
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_f_cmdcomplete_info,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_cmdcomplete_info,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_cmdcomplete_info
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdcomplpat,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdcomplpat,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdcomplpat
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdcompltype,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdcompltype,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdcompltype
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdline,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdline,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdline
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdpos,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdpos,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdpos
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdprompt,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdprompt,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdprompt
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdscreenpos,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdscreenpos,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdscreenpos
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcmdtype,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdtype,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdtype
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcompletion,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcompletion,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcompletion
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_getcompletiontype,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcompletiontype,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcompletiontype
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_setcmdline,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_setcmdline,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_setcmdline
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_setcmdpos,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_setcmdpos,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_setcmdpos
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_f_wildtrigger,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_wildtrigger,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_wildtrigger
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_find_ucmd,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_find_ucmd,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_find_ucmd
@@ -963,16 +898,6 @@ check_upcall_same!(
     reovim_upcall_rt_ex_source,
     reovim_state::upcalls_runtime::reovim_upcall_rt_ex_source,
     reovim_runtime::upcall_exports::reovim_upcall_rt_ex_source
-);
-check_upcall_same!(
-    reovim_upcall_rt_f_getscriptinfo,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_f_getscriptinfo,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_f_getscriptinfo
-);
-check_upcall_same!(
-    reovim_upcall_rt_f_getstacktrace,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_f_getstacktrace,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_f_getstacktrace
 );
 check_upcall_same!(
     reovim_upcall_rt_find_script_by_name,

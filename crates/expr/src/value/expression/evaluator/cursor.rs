@@ -459,15 +459,12 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
     safe_tv::set_number(ret, i64::from(col));
 }
 
-/// # Safety
-/// Native window layouts and builtin `args` array satisfy `index` bounds.
-pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32) -> *mut u8 {
-    // SAFETY: Caller supplies valid builtin `args` array with at least `index + 1` elements.
-    let arg = unsafe { &*args.offset(index as isize) };
-    if arg.kind == UNKNOWN {
+/// The window that argument `index` names, the current one without it; null after an error message.
+pub fn reovim_get_optional_window(args: &[Value], index: usize) -> *mut u8 {
+    let Some(arg) = args.get(index) else {
         return crate::value::window::host::curwin_live()
             .map_or(ptr::null_mut(), |w| w.as_ptr().cast());
-    }
+    };
     let Some(win) = find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg))) else {
         safe_tv::emit_error(c"E957: Invalid window number");
         return ptr::null_mut();

@@ -38,14 +38,3 @@ pub(super) fn main_events() -> *const *mut c_void {
         .wrapping_byte_add(LOOP_EVENTS)
         .cast()
 }
-
-funcs_retired::builtin_wrappers!(@typed;
-    f_chanclose => super::reovim_f_chanclose,
-    f_chansend => super::reovim_f_chansend,
-    f_jobpid => super::reovim_f_jobpid,
-    f_jobresize => super::reovim_f_jobresize,
-    f_jobstop => super::reovim_f_jobstop,
-    f_sockconnect => super::reovim_f_sockconnect,
-    f_stdioopen => super::reovim_f_stdioopen,
-    f_jobwait => super::reovim_jobwait,
-);

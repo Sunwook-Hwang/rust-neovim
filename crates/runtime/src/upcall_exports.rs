@@ -101,7 +101,5 @@ e!(reovim_upcall_rt_runtime_inspect, (arena: *mut Arena) -> Array, rt::named::re
 e!(reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: Array, all: bool, arena: *mut Arena) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
 e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
 e!(reovim_upcall_rt_did_set_runtimepackpath, (_args: *mut c_void) -> *const u8, rt::cache::reovim_did_set_runtimepackpath());
-e!(reovim_upcall_rt_f_getscriptinfo, (a: *mut Value, r: *mut Value, _d: EvalFuncData), rtr::f_getscriptinfo(a, r));
-e!(reovim_upcall_rt_f_getstacktrace, (_a: *mut Value, r: *mut Value, _d: EvalFuncData), rtr::f_getstacktrace(r));
 e!(reovim_upcall_rt_cmd_source_buffer, (eap: *const Exarg, ex_lua: bool), rt::commands::reovim_cmd_source_buffer(eap, ex_lua));
 e!(reovim_upcall_rt_find_script_by_name, (name: *const u8) -> i32, rt::scripts::reovim_find_script_by_name(name));

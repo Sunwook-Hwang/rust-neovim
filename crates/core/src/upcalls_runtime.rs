@@ -83,16 +83,6 @@ unsafe extern "C-unwind" {
         all: bool,
     ) -> Array;
     pub fn reovim_upcall_rt_did_set_runtimepackpath(args: *mut c_void) -> *const u8;
-    pub fn reovim_upcall_rt_f_getscriptinfo(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
-    pub fn reovim_upcall_rt_f_getstacktrace(
-        a: *mut crate::value::Value,
-        r: *mut crate::value::Value,
-        d: crate::value::abi_types::EvalFuncData,
-    );
     pub fn reovim_upcall_rt_cmd_source_buffer(eap: *const Exarg, ex_lua: bool);
     pub fn reovim_upcall_rt_find_script_by_name(name: *const u8) -> i32;
 }
@@ -102,28 +92,12 @@ unsafe extern "Rust" {
     pub fn reovim_upcall_rt_stacktrace_create() -> *mut List;
 }
 
-// Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs, eval_funcs.rs:
+// Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs:
 pub unsafe extern "C" fn did_set_runtimepackpath(
     args: &mut crate::options::OptionSet<'_>,
 ) -> *const u8 {
     // SAFETY: Caller obeys `options_table.rs` callback ABI.
     unsafe { reovim_upcall_rt_did_set_runtimepackpath(core::ptr::from_mut(args).cast()) }
-}
-pub unsafe extern "C" fn f_getscriptinfo(
-    a: *mut crate::value::Value,
-    r: *mut crate::value::Value,
-    d: crate::value::abi_types::EvalFuncData,
-) {
-    // SAFETY: Caller obeys `eval_funcs.rs` builtin ABI.
-    unsafe { reovim_upcall_rt_f_getscriptinfo(a, r, d) }
-}
-pub unsafe extern "C" fn f_getstacktrace(
-    a: *mut crate::value::Value,
-    r: *mut crate::value::Value,
-    d: crate::value::abi_types::EvalFuncData,
-) {
-    // SAFETY: Caller obeys `eval_funcs.rs` builtin ABI.
-    unsafe { reovim_upcall_rt_f_getstacktrace(a, r, d) }
 }
 
 #[cfg(test)]
@@ -187,8 +161,6 @@ mod test_stubs {
         reovim_upcall_rt_runtime_get_named(bool, Array, bool, *mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named_thread(bool, Array, bool) -> Array;
         reovim_upcall_rt_did_set_runtimepackpath(*mut c_void) -> *const u8;
-        reovim_upcall_rt_f_getscriptinfo(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_rt_f_getstacktrace(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_rt_cmd_source_buffer(*const Exarg, bool);
         reovim_upcall_rt_find_script_by_name(*const u8) -> i32;
     }

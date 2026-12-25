@@ -682,6 +682,12 @@ pub struct EvalArgs<'a> {
 }
 
 impl<'a> EvalArgs<'a> {
+    /// The arguments of a call: all of `args`.
+    #[inline]
+    pub const fn new(args: &'a [Value]) -> Self {
+        Self { args }
+    }
+
     /// Creates `EvalArgs` from a safe Rust slice of `Value`s, truncating at the first `UNKNOWN`.
     #[inline]
     pub fn from_slice(values: &'a [Value]) -> Self {

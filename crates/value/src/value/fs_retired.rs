@@ -133,25 +133,6 @@ pub unsafe extern "C" fn entry_modify_fname(
 }
 
 macro_rules! eval_entry {
-    (safe $($c:literal => $entry:ident => $kernel:ident;)*) => {$(
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/fs.c`; same contract as the C builtin.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $entry(
-            argvars: *mut Value,
-            rettv: *mut Value,
-            _fptr: *mut c_void,
-        ) {
-            // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
-            let (eval_args, mut ret_val) = unsafe {
-                (
-                    super::EvalArgs::from_raw(argvars),
-                    super::ValueMut::from_raw(rettv),
-                )
-            };
-            super::$kernel(eval_args, &mut ret_val);
-        }
-    )*};
     ($($c:literal => $entry:ident => $kernel:ident;)*) => {$(
         /// # Safety
         /// Retains the C entry point of the retired `eval/fs.c`; same contract as the C builtin.
@@ -165,22 +146,6 @@ macro_rules! eval_entry {
             unsafe { super::$kernel(argvars, rettv) }
         }
     )*};
-}
-
-eval_entry! {
-    safe
-    "f_browse" => entry_f_browse => f_browse;
-    "f_browsedir" => entry_f_browsedir => f_browsedir;
-    "f_filereadable" => entry_f_filereadable => f_filereadable;
-    "f_filewritable" => entry_f_filewritable => f_filewritable;
-    "f_getcwd" => entry_f_getcwd => f_getcwd;
-    "f_getfperm" => entry_f_getfperm => f_getfperm;
-    "f_getfsize" => entry_f_getfsize => f_getfsize;
-    "f_getftime" => entry_f_getftime => f_getftime;
-    "f_getftype" => entry_f_getftype => f_getftype;
-    "f_haslocaldir" => entry_f_haslocaldir => f_haslocaldir;
-    "f_isabsolutepath" => entry_f_isabsolutepath => f_isabsolutepath;
-    "f_isdirectory" => entry_f_isdirectory => f_isdirectory;
 }
 
 eval_entry! {

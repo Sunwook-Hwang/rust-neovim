@@ -18,9 +18,3 @@ pub(super) fn service_dialog(
         false,
     )
 }
-
-funcs_retired::builtin_wrappers!(@typed;
-    f_confirm => super::reovim_f_confirm,
-    f_libcall => super::reovim_f_libcall,
-    f_libcallnr => super::reovim_f_libcallnr,
-);

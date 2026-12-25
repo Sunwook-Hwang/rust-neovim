@@ -1,7 +1,9 @@
 //! User-function objects and closure frames share typed native storage.
 //! Mutation remains on the main thread; no reference survives a host callback.
+use super::builtin_table::{call_function, call_method, check_count};
 use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
 use super::*;
+use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::TypedPayload;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
@@ -1918,16 +1920,17 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                                 call_user_func_check(fp, count, args, result, execution, selfdict);
                         }
                     }
-                } else if !execution.basetv.is_null() {
-                    error = reovim_call_internal_method(
-                        fname,
-                        count,
-                        args,
-                        result,
-                        execution.basetv,
-                    );
                 } else {
-                    error = reovim_call_internal_func(fname, count, args, result);
+                    let name = CStr::from_ptr(fname.cast()).to_bytes();
+                    let given = count as usize;
+                    let outcome = if let Some(base) = execution.basetv.as_ref() {
+                        call_method(name, core::slice::from_raw_parts(args, given), result, base)
+                    } else {
+                        // The array has one place more than arguments.
+                        let args = core::slice::from_raw_parts_mut(args, given + 1);
+                        call_function(name, args, result)
+                    };
+                    error = outcome.as_code();
                 }
                 safe_tv::update_force_abort();
             }
@@ -1989,7 +1992,7 @@ function!(translated_function_exists,reovim_user_translated_function_exists,(key
     // SAFETY: `key` is a valid NUL-terminated function name.
     unsafe {
         if parser::is_builtin_function_bytes(CStr::from_ptr(key.cast()).to_bytes()) {
-            !crate::value::expression::evaluator::vars::retired::builtin_lookup(key).is_null()
+            find(CStr::from_ptr(key.cast()).to_bytes()).is_some()
         } else {
             !find_func(key).is_null()
         }
@@ -2476,12 +2479,11 @@ unsafe fn ex_defer_inner(
         if success == 1 {
             let key_cstr = CStr::from_ptr(key.cast());
             if parser::is_builtin_function_bytes(key_cstr.to_bytes()) {
-                let function =
-                    crate::value::expression::evaluator::vars::retired::builtin_lookup(key);
-                if function.is_null() {
-                    user_func_error(FuncCallError::Unknown.as_code(), key_cstr, false);
-                    success = 0;
-                } else if reovim_check_internal_func(function, total) == -1 {
+                let outcome = find(key_cstr.to_bytes()).map_or(FuncCallError::Unknown, |place| {
+                    check_count(&DEFINITIONS[place], total as usize)
+                });
+                if outcome != FuncCallError::Ok {
+                    user_func_error(outcome.as_code(), key_cstr, false);
                     success = 0;
                 }
             } else {

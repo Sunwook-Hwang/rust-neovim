@@ -69,36 +69,6 @@ pub unsafe extern "C-unwind" fn eval_foldexpr(window: *const c_void, prefix: *mu
     // SAFETY: the caller keeps the contract above.
     unsafe { super::parser::reovim_eval_foldexpr(window, prefix) }
 }
-/// `f_slice()` of the retired `eval.c`.
-///
-/// # Safety
-/// `args` ends with a value of unknown kind; `ret` is writable and apart from it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn f_slice(args: *mut Value, ret: *mut Value) {
-    // SAFETY: the caller keeps the contract above.
-    let (args, ret) = unsafe { (argvars_slice_mut(args), &mut *ret) };
-    super::parser::reovim_f_slice(args, ret);
-}
-/// `f_system()` of the retired `eval.c`.
-///
-/// # Safety
-/// `args` ends with a value of unknown kind; `ret` is writable and apart from it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn f_system(args: *mut Value, ret: *mut Value) {
-    // SAFETY: the caller keeps the contract above.
-    let (args, ret) = unsafe { (argvars_slice_mut(args), &mut *ret) };
-    super::system::reovim_system_output(args, ret, false);
-}
-/// `f_systemlist()` of the retired `eval.c`.
-///
-/// # Safety
-/// `args` ends with a value of unknown kind; `ret` is writable and apart from it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn f_systemlist(args: *mut Value, ret: *mut Value) {
-    // SAFETY: the caller keeps the contract above.
-    let (args, ret) = unsafe { (argvars_slice_mut(args), &mut *ret) };
-    super::system::reovim_system_output(args, ret, true);
-}
 /// `:echo` and `:echon`.
 ///
 /// # Safety
@@ -153,51 +123,3 @@ pub unsafe extern "C-unwind" fn eval_has_provider(feature: *const u8, throw_fast
 }
 
 use crate::value::abi_types::EvalFuncData as Data;
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_join(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller guarantees `argvars` is UNKNOWN-terminated and `rettv` is writable.
-    let (args, ret) = unsafe {
-        (
-            crate::value::expression::safe_tv::argvars_slice_mut(argvars),
-            &mut *rettv,
-        )
-    };
-    crate::value::expression::reovim_f_join(args, ret);
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_list2str(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller guarantees `argvars` is UNKNOWN-terminated and `rettv` is writable.
-    let (args, ret) = unsafe {
-        (
-            crate::value::expression::safe_tv::argvars_slice_mut(argvars),
-            &mut *rettv,
-        )
-    };
-    crate::value::expression::reovim_f_list2str(args, ret);
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_items(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller guarantees `argvars` is UNKNOWN-terminated and `rettv` is writable.
-    let (args, ret) = unsafe {
-        (
-            crate::value::expression::safe_tv::argvars_slice_mut(argvars),
-            &mut *rettv,
-        )
-    };
-    crate::value::expression::reovim_f_items(args, ret);
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_has_key(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller guarantees `argvars` is UNKNOWN-terminated and `rettv` is writable.
-    let (args, ret) = unsafe {
-        (
-            crate::value::expression::safe_tv::argvars_slice_mut(argvars),
-            &mut *rettv,
-        )
-    };
-    crate::value::expression::reovim_f_has_key(args, ret);
-}

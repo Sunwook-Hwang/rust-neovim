@@ -201,7 +201,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_transstr(a: U, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
     pub fn reovim_upcall_l4e_t_chartab_init() -> B;
-    pub fn reovim_upcall_l4e_t_f_str_builtin(a: u8, b: V, c: V);
 
     // C6b-2b: value::expression::evaluator::{vars, parser}
     pub fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;

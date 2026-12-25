@@ -2,7 +2,7 @@
 //!
 //! Parses `spec/eval.lua` via `lua_value`, merges `eval`-exposed
 //! API functions from `api_dispatch::ApiDispatchModel`, computes `hashy` ordering and
-//! lookup range tables, and renders `eval_funcs.rs`.
+//! lookup range tables, and renders `builtin_definitions.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -174,88 +174,6 @@ pub fn table_from_defs(mut defs: BTreeMap<String, EvalFuncEntry>) -> EvalFuncsTa
         positions,
         ranges,
     }
-}
-
-#[allow(dead_code)]
-pub fn render_eval_funcs_rs(table: &EvalFuncsTable) -> String {
-    render_eval_funcs_rs_with_resolver(table, &super::symbol_resolver::DirectSymbolIndex::empty())
-}
-
-pub fn render_eval_funcs_rs_with_resolver(
-    table: &EvalFuncsTable,
-    resolver: &super::symbol_resolver::DirectSymbolIndex,
-) -> String {
-    let mut direct_uses = BTreeSet::new();
-    let mut extern_fns = Vec::new();
-    let mut extern_floats = Vec::new();
-    let mut declared = BTreeSet::new();
-    for entry in &table.entries {
-        if declared.insert(entry.function.clone()) {
-            if let Some(sym) = resolver.resolve_fn_with_sig(
-                &entry.function,
-                "C",
-                &["*mut Value", "*mut Value", "Data"],
-                "()",
-            ) {
-                direct_uses.insert(sym.use_stmt(&entry.function));
-            } else {
-                extern_fns.push(entry.function.as_str());
-            }
-        }
-        if let EvalFuncData::Float(f) = &entry.data
-            && declared.insert(f.clone())
-        {
-            extern_floats.push(f.as_str());
-        }
-    }
-
-    let mut code = super::symbol_resolver::render_sorted_uses(&direct_uses);
-    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
-    for f in &extern_fns {
-        writeln!(
-            code,
-            "    fn {f}(args: *mut Value, ret: *mut Value, data: Data);"
-        )
-        .unwrap();
-    }
-    for f in &extern_floats {
-        writeln!(code, "    fn {f}(x: f64) -> f64;").unwrap();
-    }
-    code.push_str("    static method_handlers: [RequestHandler; 0];\n}\n");
-    writeln!(
-        code,
-        "pub(super) static FUNCTIONS: Functions<{}> = Functions([",
-        table.entries.len() + 1
-    )
-    .unwrap();
-    for entry in &table.entries {
-        let data = match &entry.data {
-            EvalFuncData::Null => "NULL_DATA".to_owned(),
-            EvalFuncData::Float(f) => format!("Data {{ float_func: {f} }}"),
-            EvalFuncData::Api(i) => format!("api({i})"),
-        };
-        writeln!(
-            code,
-            "    def(c\"{}\", {}, {}, {}, {}, {}, {data}),",
-            entry.name, entry.min_args, entry.max_args, entry.base, entry.fast, entry.function
-        )
-        .unwrap();
-    }
-    code.push_str("    SENTINEL,\n]);\n");
-    let rows = table.positions.len();
-    writeln!(
-        code,
-        "static POSITIONS: [u8; {rows}] = {:?};",
-        table.positions
-    )
-    .unwrap();
-    writeln!(code, "static RANGES: [[[u16; 2]; 256]; {rows}] = {{").unwrap();
-    writeln!(code, "    let mut r = [[[0; 2]; 256]; {rows}];").unwrap();
-    for &(length, key, low, high) in &table.ranges {
-        writeln!(code, "    r[{length}][{key}] = [{low}, {high}];").unwrap();
-    }
-    code.push_str("    r\n};\n");
-    code
 }
 
 /// The variant of `Function` for `entry`: `f_win_getid` is `WinGetid`, and a function of the

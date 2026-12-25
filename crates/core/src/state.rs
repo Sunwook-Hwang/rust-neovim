@@ -81,7 +81,6 @@ pub use runtime_facade as runtime;
 pub mod runtime_rs;
 
 pub mod builtin_definitions;
-pub mod eval_funcs_table;
 pub mod ex_cmds_table;
 
 pub mod storage;

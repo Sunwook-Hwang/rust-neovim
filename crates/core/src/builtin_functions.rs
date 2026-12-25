@@ -4,9 +4,7 @@ use reovim_display::diff::retired as diff_retired;
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
 use reovim_expr::value::expression::evaluator;
-use reovim_expr::value::expression::evaluator::builtin_table::{
-    ApiMethod, Body, set_builtin_bodies,
-};
+use reovim_expr::value::expression::evaluator::builtin_table::{Body, set_builtin_bodies};
 use reovim_expr::value::expression::text;
 use reovim_runtime::runtime;
 use reovim_state::builtin_definitions::{COUNT, DEFINITIONS, Function};
@@ -149,15 +147,17 @@ unsafe extern "C" {
 }
 
 const fn body(function: Function) -> Body {
-    use Body::{Api, Math, Plain, Raw, Reads, Takes, View};
+    use Body::{Api, ApiAllocated, Math, Plain, Raw, Reads, Takes, View};
     use Function as F;
     match function {
         F::Api(place) => {
             let method = &reovim_ui::api::dispatch_retired::method_handlers.0[place as usize];
-            Api(ApiMethod {
-                call: method.function.expect("an API function"),
-                return_allocated: method.allocated,
-            })
+            let call = method.function.expect("an API function");
+            if method.allocated {
+                ApiAllocated(call)
+            } else {
+                Api(call)
+            }
         }
         F::Changenr => Plain(builtin::reovim_builtin_changenr),
         F::Debugbreak => Takes(builtin::reovim_builtin_debugbreak),

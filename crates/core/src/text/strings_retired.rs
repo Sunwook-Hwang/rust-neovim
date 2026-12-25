@@ -46,41 +46,6 @@ pub use reovim_base::text::strrep_cstr as strrep;
 
 // --- Vimscript string builtins ---------------------------------------------------------
 
-macro_rules! string_builtin {
-    ($c_name:ident, $id:expr) => {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c_name(argvars: *mut Value, rettv: *mut Value) {
-            // SAFETY: L4 eval string builtin dispatch via link-time upcall.
-            unsafe {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_f_str_builtin(
-                    $id,
-                    argvars.cast(),
-                    rettv.cast(),
-                )
-            }
-        }
-    };
-}
-
-string_builtin!(f_charidx, 0);
-string_builtin!(f_str2list, 1);
-string_builtin!(f_str2nr, 2);
-string_builtin!(f_strcharpart, 3);
-string_builtin!(f_strchars, 4);
-string_builtin!(f_strdisplaywidth, 5);
-string_builtin!(f_strgetchar, 6);
-string_builtin!(f_stridx, 7);
-string_builtin!(f_strlen, 8);
-string_builtin!(f_strpart, 9);
-string_builtin!(f_strridx, 10);
-string_builtin!(f_strtrans, 11);
-string_builtin!(f_strutf16len, 12);
-string_builtin!(f_tolower, 13);
-string_builtin!(f_toupper, 14);
-string_builtin!(f_tr, 15);
-string_builtin!(f_trim, 16);
-string_builtin!(f_utf16idx, 17);
-
 /// # Safety
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]

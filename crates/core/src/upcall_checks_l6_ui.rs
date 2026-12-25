@@ -157,7 +157,3 @@ c!(reovim_upcall_l6u_menu_get_names, (&reovim_base::expand::Expand, N) -> *mut u
 c!(reovim_upcall_l6u_menu_set_context, (*mut c_void, *const u8, *mut u8, B) -> *mut u8);
 c!(reovim_upcall_l6u_menu_get_cmd_modes, (*const u8, B, *mut N, *mut B) -> N);
 c!("Rust" reovim_upcall_l6u_menu_get, (*mut u8, N, *mut crate::value::List) -> B);
-c!(
-    reovim_upcall_l6u_menu_f_menu_info,
-    (*mut crate::value::Value, *mut crate::value::Value)
-);

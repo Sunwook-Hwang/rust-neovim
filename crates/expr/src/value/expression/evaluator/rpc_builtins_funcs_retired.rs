@@ -77,22 +77,6 @@ pub(super) fn server_log_error(text: &CStr) {
     );
 }
 
-/// `api_wrapper()`: the table entry of every API function callable from Vimscript.
-///
-/// # Safety
-/// `fptr.api_handler` is the entry's `method_handlers[]` element.
-pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
-    // SAFETY: Builtin caller supplies valid 21-slot `args`, writable `ret`, and `api_handler` descriptor.
-    let (args, ret, handler) = unsafe {
-        (
-            &mut *args.cast::<[Value; 21]>(),
-            &mut *ret,
-            &*fptr.api_handler.cast(),
-        )
-    };
-    super::reovim_rpc_api(args, ret, handler);
-}
-
 /// `"api_info()"` function.
 ///
 /// # Safety
@@ -117,9 +101,3 @@ pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: Dat
     };
     super::reovim_rpc_windowsversion(ret, version);
 }
-
-funcs_retired::builtin_wrappers!(@typed;
-    f_rpcnotify => super::reovim_rpc_notify,
-    f_rpcrequest => super::reovim_rpc_request,
-    f_serverlist => super::reovim_rpc_serverlist,
-);
