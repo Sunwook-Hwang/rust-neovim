@@ -150,10 +150,17 @@ fn window_diff<R>(
     Some((tab, tab.with_diff(ask)?))
 }
 
+/// Whether the next fold query brings the folds of `win` up to date. What was computed from the old
+/// ones, like the bottom line, is out of date after it, so a query about the diff must not skip it.
+fn folds_wait(win: LiveWindow<'_>) -> bool {
+    win.read(reovim_state::typed_refs::win::FOLDINVALID)
+}
+
 /// Reads the state of `line` in `win`, and lines its block up when the window shows the line.
 /// `LineState::status` is only computed `with_status`: it compares the text of the line.
 pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> LineState {
-    let probe = |diff: &TabDiff, slot| at_block(diff, slot, line).then_some(slot);
+    let probe =
+        |diff: &TabDiff, slot| (folds_wait(win) || at_block(diff, slot, line)).then_some(slot);
     let Some((tab, slot)) = window_diff(win, probe) else {
         return LineState::default();
     };
@@ -225,7 +232,13 @@ pub(super) fn fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
         } else {
             0..0
         };
-        let next = window_diff(win, |diff, slot| diff.next_filler_line(slot, line, &shown));
+        let next = window_diff(win, |diff, slot| {
+            if folds_wait(win) {
+                Some(line)
+            } else {
+                diff.next_filler_line(slot, line, &shown)
+            }
+        });
         let Some((_, next)) = next else {
             break;
         };
