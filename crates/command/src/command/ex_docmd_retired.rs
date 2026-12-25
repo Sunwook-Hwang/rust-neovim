@@ -110,7 +110,6 @@ unsafe impl<const N: usize> Sync for SyncStrings<N> {}
 type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 
 pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
-pub(super) const EXPAND_NOTHING: i32 = 0;
 pub(super) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
 const IOSIZE: usize = 1025;

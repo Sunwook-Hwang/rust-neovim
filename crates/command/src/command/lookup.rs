@@ -33,28 +33,12 @@ pub(crate) fn generated_count() -> i32 {
     super::ex_docmd_retired::COMMAND_COUNT
 }
 #[inline(always)]
-pub(crate) fn index1() -> *const u16 {
-    super::ex_docmd_retired::CMDIDXS1.as_ptr()
-}
-#[inline(always)]
-pub(crate) fn index2() -> *const u8 {
-    super::ex_docmd_retired::CMDIDXS2.as_ptr().cast()
-}
-#[inline(always)]
 pub(crate) fn modifiers() -> &'static [Modifier] {
     &super::ex_docmd_retired::cmdmods.0
 }
 #[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {
     &super::ex_docmd_retired::reovim_ex_lookup_ids
-}
-#[inline(always)]
-pub(crate) fn user_index() -> usize {
-    156
-}
-#[inline(always)]
-pub(crate) fn expand_nothing() -> i32 {
-    super::ex_docmd_retired::EXPAND_NOTHING
 }
 /// Match `a` and `b` up to `n` bytes (stopping at NUL if either C string is shorter).
 pub(crate) fn matches_c_prefix(a: &[u8], b: &[u8], n: usize) -> bool {
@@ -139,12 +123,11 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 if self::generated_count() != self::count() {
                     super::ex_docmd_retired::reovim_ex_lookup_fatal();
                 }
-                let mut index = i32::from(*self::index1().add((first - b'a') as usize));
+                let first_idx = usize::from(first - b'a');
+                let mut index = i32::from(super::ex_docmd_retired::CMDIDXS1[first_idx]);
                 if second.is_ascii_lowercase() {
-                    index += i32::from(
-                        *self::index2()
-                            .add((first - b'a') as usize * 26 + (second - b'a') as usize),
-                    );
+                    let second_idx = usize::from(second - b'a');
+                    index += i32::from(super::ex_docmd_retired::CMDIDXS2[first_idx][second_idx]);
                 }
                 index
             } else if first.is_ascii_uppercase() {
@@ -328,10 +311,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
             return;
         }
         let name = if index < 0 {
-            reovim_get_user_command_name(
-                *e.cast::<u8>().add(self::user_index()).cast::<i32>(),
-                index,
-            )
+            reovim_get_user_command_name((*eap).useridx, index)
         } else {
             commands()[index as usize].name.as_ptr().cast()
         };
