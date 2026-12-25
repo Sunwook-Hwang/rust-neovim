@@ -829,8 +829,7 @@ pub fn reovim_ui_cursor_shape_no_check_conceal() {
     if !reovim_base::editor_globals::full_screen() {
         return;
     }
-    // SAFETY: `ui_hf::mode_idx` is safe to query on the main thread.
-    let mode = unsafe { ui_hf::mode_idx() };
+    let mode = ui_hf::mode_idx();
     with_ui_state(|s| {
         s.set_mode(mode);
     });

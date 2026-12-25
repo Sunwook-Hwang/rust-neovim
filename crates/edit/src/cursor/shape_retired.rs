@@ -127,5 +127,5 @@ entry!(
     "cursor_get_mode_idx",
     entry_cursor_get_mode_idx,
     () -> i32,
-    reovim_cursor_get_mode_idx()
+    safe reovim_cursor_get_mode_idx()
 );

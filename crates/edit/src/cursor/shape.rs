@@ -4,7 +4,11 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+/// `SHAPE_IDX_COUNT`.
+const MODE_COUNT: usize = 18;
+
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Entry {
     pub full_name: *mut u8,
     pub shape: i32,
@@ -22,12 +26,12 @@ pub struct Entry {
 fn table_ptr() -> *mut Entry {
     super::shape_retired::shape_table.get().cast()
 }
-#[inline]
-fn state_ptr() -> *const i32 {
-    crate::startup::globals_retired::State
-        .get()
-        .cast_const()
-        .cast()
+
+/// The table row of mode `idx`.
+fn entry(idx: usize) -> Entry {
+    assert!(idx < MODE_COUNT);
+    // SAFETY: `idx` is inside the static table; the row is copied, so no reference to it is left.
+    unsafe { table_ptr().add(idx).read() }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParseError {
@@ -278,7 +282,8 @@ fn string(p: &CStr) -> ApiObject {
     }
 }
 fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
-    // SAFETY: Caller pre-allocated `dict.items` with capacity strictly greater than `dict.size`.
+    assert!(dict.size < dict.capacity);
+    // SAFETY: `dict.items` is allocated for `dict.capacity` entries and `dict.size < dict.capacity`.
     unsafe {
         dict.items.add(dict.size).write(ApiPair {
             key: ApiString {
@@ -355,73 +360,70 @@ pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
     }
 }
 pub fn reovim_cursor_is_block_during_visual(exclusive: bool) -> bool {
-    // SAFETY: `shape_table` is a live 18-entry static; indices 1 and 8 are in bounds.
-    unsafe {
-        let p = table_ptr().add(if exclusive { 8 } else { 1 });
-        (*p).shape == 0 && (*p).blinkon == 0
-    }
+    let row = entry(if exclusive { 8 } else { 1 });
+    row.shape == 0 && row.blinkon == 0
 }
 pub fn reovim_cursor_mode_str2int(mode: &CStr) -> i32 {
-    // SAFETY: `shape_table` is a live 18-entry static whose `full_name` entries are NUL-terminated.
-    unsafe {
-        for i in 0..18 {
-            if CStr::from_ptr((*table_ptr().add(i)).full_name.cast()) == mode {
-                return i as i32;
-            }
+    for idx in 0..MODE_COUNT {
+        // SAFETY: `full_name` of every row is a static NUL-terminated string.
+        if unsafe { CStr::from_ptr(entry(idx).full_name.cast()) } == mode {
+            return idx as i32;
         }
     }
     super::shape_retired::unknown_mode(mode);
     -1
 }
 pub fn reovim_cursor_mode_uses_syn_id(id: i32) -> bool {
-    // SAFETY: `p_guicursor` and `shape_table` are live globals.
-    unsafe {
-        if reovim_base::option_values::GUICURSOR.first_byte() == 0 {
-            return false;
+    if reovim_base::option_values::GUICURSOR.first_byte() == 0 {
+        return false;
+    }
+    (0..MODE_COUNT).any(|idx| {
+        let row = entry(idx);
+        row.id == id || row.language_id == id
+    })
+}
+fn resolve_mode_idx(
+    state: i32,
+    cmdline_at_end: impl FnOnce() -> bool,
+    cmdline_overstrike: impl FnOnce() -> bool,
+    finish_op: impl FnOnce() -> bool,
+    visual_active: impl FnOnce() -> bool,
+    selection_exclusive: impl FnOnce() -> bool,
+) -> i32 {
+    if state == 0x6010 {
+        16
+    } else if state == 0x80 {
+        17
+    } else if state & (0x200 | 0x100) != 0 {
+        3
+    } else if state & 0x10 != 0 {
+        2
+    } else if state & 8 != 0 {
+        if cmdline_at_end() {
+            4
+        } else if cmdline_overstrike() {
+            6
+        } else {
+            5
         }
-        for i in 0..18 {
-            let p = table_ptr().add(i);
-            if (*p).id == id || (*p).language_id == id {
-                return true;
-            }
-        }
-        false
+    } else if finish_op() {
+        7
+    } else if visual_active() {
+        if selection_exclusive() { 8 } else { 1 }
+    } else {
+        0
     }
 }
-/// # Safety
-/// Single-threaded editor runtime globals (`State`, `finish_op`, `p_sel`) must be initialized.
-pub unsafe fn reovim_cursor_get_mode_idx() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `State`, `finish_op`, `p_sel` are live.
-    unsafe {
-        let state = *state_ptr();
-        if state == 0x6010 {
-            16
-        } else if state == 0x80 {
-            17
-        } else if state & (0x200 | 0x100) != 0 {
-            3
-        } else if state & 0x10 != 0 {
-            2
-        } else if state & 8 != 0 {
-            if crate::completion::boundary::reovim_cmdline_at_end() {
-                4
-            } else if crate::completion::boundary::reovim_cmdline_overstrike() {
-                6
-            } else {
-                5
-            }
-        } else if reovim_base::editor_globals::finish_op() {
-            7
-        } else if reovim_base::editor_globals::visual_active() {
-            if reovim_base::option_values::SELECTION.first_byte() == b'e' {
-                8
-            } else {
-                1
-            }
-        } else {
-            0
-        }
-    }
+/// `cursor_get_mode_idx()`: the table row for the current mode.
+pub fn reovim_cursor_get_mode_idx() -> i32 {
+    resolve_mode_idx(
+        crate::startup::globals_retired::State.int(0),
+        || crate::completion::boundary::reovim_cmdline_at_end(),
+        || crate::completion::boundary::reovim_cmdline_overstrike(),
+        reovim_base::editor_globals::finish_op,
+        reovim_base::editor_globals::visual_active,
+        || reovim_base::option_values::SELECTION.first_byte() == b'e',
+    )
 }
 
 pub use reovim_parse_shape_opt as parse_shape_opt;
@@ -571,5 +573,53 @@ mod tests {
         );
         // Round-1 validation failure must leave table untouched.
         assert_eq!(table[0].shape, 99);
+    }
+
+    #[test]
+    fn resolve_mode_idx_maps_editor_states() {
+        assert_eq!(
+            resolve_mode_idx(0x6010, || false, || false, || false, || false, || false),
+            16
+        );
+        assert_eq!(
+            resolve_mode_idx(0x80, || false, || false, || false, || false, || false),
+            17
+        );
+        assert_eq!(
+            resolve_mode_idx(0x100, || false, || false, || false, || false, || false),
+            3
+        );
+        assert_eq!(
+            resolve_mode_idx(0x10, || false, || false, || false, || false, || false),
+            2
+        );
+        assert_eq!(
+            resolve_mode_idx(8, || true, || false, || false, || false, || false),
+            4
+        );
+        assert_eq!(
+            resolve_mode_idx(8, || false, || true, || false, || false, || false),
+            6
+        );
+        assert_eq!(
+            resolve_mode_idx(8, || false, || false, || false, || false, || false),
+            5
+        );
+        assert_eq!(
+            resolve_mode_idx(0, || false, || false, || true, || false, || false),
+            7
+        );
+        assert_eq!(
+            resolve_mode_idx(0, || false, || false, || false, || true, || true),
+            8
+        );
+        assert_eq!(
+            resolve_mode_idx(0, || false, || false, || false, || true, || false),
+            1
+        );
+        assert_eq!(
+            resolve_mode_idx(0, || false, || false, || false, || false, || false),
+            0
+        );
     }
 }
