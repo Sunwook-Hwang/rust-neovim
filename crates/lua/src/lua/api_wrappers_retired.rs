@@ -959,8 +959,9 @@ fn set_empty_dict_metatable(lua: LuaStack) {
     lua.set_metatable(-2);
 }
 
-unsafe fn push_commands_dict(lua: LuaStack, buffer: *mut c_void) {
-    // SAFETY: Caller verified `buffer` is null or a valid `buf_T*`.
+fn push_commands_dict(lua: LuaStack, buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
+    let buffer = buffer.map_or(core::ptr::null_mut(), |b| b.as_ptr());
+    // SAFETY: `buffer` is null (global commands) or a validated `LiveBuffer` pointer.
     // Pushes one Lua table onto `lua` using 15 stack-pinned field keys and `lua_rawset`.
     unsafe {
         lua.check_stack(32);
@@ -1158,7 +1159,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i3
         }
         let mut builtin = false;
         if try_parse_get_commands_opts(lua, 1, &mut builtin) && !builtin {
-            push_commands_dict(lua, core::ptr::null_mut());
+            push_commands_dict(lua, None);
             return 1;
         }
         let mut arena = Arena {
@@ -1216,22 +1217,22 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                 let handle = num as i32;
                 if handle == -1 {
                     if !builtin {
-                        push_commands_dict(lua, core::ptr::null_mut());
+                        push_commands_dict(lua, None);
                         return 1;
                     }
                     // `handle == -1` with `builtin == true` falls through to `entry_nvim_buf_get_commands`
                     // so it raises the exact upstream `builtin=true not implemented` error.
                 } else {
-                    let buf =
-                        crate::api::helpers::reovim_api_find_buffer_by_handle(handle, &mut err);
-                    if buf.is_null() {
+                    let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(
+                        crate::api::helpers::reovim_api_find_buffer_by_handle(handle, &mut err),
+                    ) else {
                         return nlua_api_error_cold(lua, &mut err, None);
-                    }
+                    };
                     if builtin {
                         lua.create_table(0, 0);
                         set_empty_dict_metatable(lua);
                     } else {
-                        push_commands_dict(lua, buf);
+                        push_commands_dict(lua, Some(buf));
                     }
                     return 1;
                 }

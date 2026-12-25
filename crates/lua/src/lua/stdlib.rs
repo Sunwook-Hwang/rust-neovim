@@ -147,7 +147,7 @@ unsafe fn match_text(lua: LuaStack, program: *mut *mut c_void, text: *mut u8) ->
         }
     }
 }
-unsafe fn scope(lua: LuaStack) -> *mut Dict {
+fn scope(lua: LuaStack) -> *mut Dict {
     let key = lua.check_lstring(1);
     let handle = lua.check_integer(2) as i32;
     let kind = if key.len() == 1 { key[0] } else { 0 };
