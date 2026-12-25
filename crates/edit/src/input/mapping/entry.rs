@@ -50,7 +50,7 @@ pub unsafe fn reovim_mapping_clear(
 }
 /// # Safety
 /// Ex command fields and secure state are initialized and Native UI callbacks remain live.
-pub unsafe fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c_void) {
+pub unsafe fn reovim_mapping_ex(command: &crate::value::abi_types::Exarg, kind: i32) {
     // SAFETY: Caller passes a valid `exarg_T` pointer on the editor thread.
     unsafe {
         if kind == 0 {
@@ -58,34 +58,19 @@ pub unsafe fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c
             return;
         }
         if kind == 1 || kind == 3 {
-            let text = *command
-                .cast::<u8>()
-                .add(crate::options::COMPLETION_EX_COMMAND)
-                .cast::<*mut u8>();
-            let argument = *command
-                .cast::<u8>()
-                .add(crate::input::EX_ARGUMENT)
-                .cast::<*mut u8>();
+            let text = command.cmd;
+            let argument = command.arg;
             let force = if kind == 1 {
                 1
             } else {
-                i32::from(
-                    *command
-                        .cast::<u8>()
-                        .add(crate::options::EX_FORCE)
-                        .cast::<i32>()
-                        != 0,
-                )
+                i32::from(command.forceit != 0)
             };
             reovim_mapping_clear(text, argument, force, i32::from(kind == 1));
             return;
         }
         if kind == 2 && reovim_base::editor_globals::secure() != 0 {
             reovim_base::editor_globals::set_secure(2);
-            let text = *command
-                .cast::<u8>()
-                .add(crate::options::COMPLETION_EX_COMMAND)
-                .cast::<*const u8>();
+            let text = command.cmd;
             crate::message::msg_outtrans_bytes(
                 core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
                 0,

@@ -676,12 +676,14 @@ pub mod host_fns {
         name: Option<&CStr>,
         io: Option<&CStr>,
         buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
-        args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+        args: Option<&crate::value::abi_types::Exarg>,
     ) -> bool {
         let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
         let io_ptr = io.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
         let buf_ptr = buffer.map_or(ptr::null_mut(), |b| b.as_ptr());
-        let args_ptr = args.map_or(ptr::null_mut(), |a| a.as_ptr());
+        let args_ptr = args.map_or(ptr::null_mut(), |args| {
+            ptr::from_ref(args).cast_mut().cast()
+        });
         // SAFETY: All pointer arguments are either null or validated live refs/CStr on the editor main thread.
         unsafe {
             crate::autocmd::dispatch::reovim_autocmd_apply_exarg(
@@ -1519,7 +1521,7 @@ pub mod host_fns {
     pub(crate) fn read_comparison_file(
         full: Option<&CStr>,
         shortname: Option<&CStr>,
-        args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+        args: Option<&crate::value::abi_types::Exarg>,
     ) -> i32 {
         read_open_file(full, shortname, args, 0x01 | 0x10, false)
     }
@@ -1528,24 +1530,17 @@ pub mod host_fns {
     pub(crate) fn read_open_file(
         full: Option<&CStr>,
         name: Option<&CStr>,
-        args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+        args: Option<&crate::value::abi_types::Exarg>,
         flags: i32,
         silent: bool,
     ) -> i32 {
         let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
         let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let args_ptr = args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
+        let args_ptr = args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut());
         // SAFETY: `full_ptr`/`name_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
         unsafe {
             crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full_ptr,
-                name_ptr,
-                0,
-                0,
-                MAXLNUM,
-                args_ptr.cast(),
-                flags,
-                silent,
+                full_ptr, name_ptr, 0, 0, MAXLNUM, args_ptr, flags, silent,
             )
         }
     }

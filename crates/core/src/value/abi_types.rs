@@ -238,6 +238,85 @@ pub struct Exarg {
     pub line_kept: *mut u8,
 }
 
+impl Exarg {
+    /// A command without text, range, flags or source.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            arg: core::ptr::null_mut(),
+            args: core::ptr::null_mut(),
+            arglens: core::ptr::null_mut(),
+            argc: 0,
+            nextcmd: core::ptr::null_mut(),
+            cmd: core::ptr::null_mut(),
+            cmdlinep: core::ptr::null_mut(),
+            cmdline_tofree: core::ptr::null_mut(),
+            cmdidx: 0,
+            argt: 0,
+            skip: 0,
+            forceit: 0,
+            addr_count: 0,
+            line1: 0,
+            line2: 0,
+            addr_type: 0,
+            flags: 0,
+            do_ecmd_cmd: core::ptr::null_mut(),
+            do_ecmd_lnum: 0,
+            append: 0,
+            usefilter: 0,
+            amount: 0,
+            regname: 0,
+            force_bin: 0,
+            read_edit: 0,
+            mkdir_p: 0,
+            force_ff: 0,
+            force_enc: 0,
+            bad_char: 0,
+            useridx: 0,
+            errmsg: core::ptr::null_mut(),
+            source: SourceSlot::NONE,
+            cstack: core::ptr::null_mut(),
+            line_end: core::ptr::null_mut(),
+            line_kept: core::ptr::null_mut(),
+        }
+    }
+
+    /// The text after the command name, up to its NUL; empty when there is none.
+    #[must_use]
+    pub fn argument(&self) -> &CStr {
+        if self.arg.is_null() {
+            return c"";
+        }
+        // SAFETY: A command's text is null or points into its NUL-terminated line, which lives as
+        // long as the record is used.
+        unsafe { CStr::from_ptr(self.arg.cast()) }
+    }
+
+    /// The line from the command name on, up to its NUL; empty when there is none.
+    #[must_use]
+    pub fn command_text(&self) -> &CStr {
+        if self.cmd.is_null() {
+            return c"";
+        }
+        // SAFETY: A command's text is null or points into its NUL-terminated line, which lives as
+        // long as the record is used.
+        unsafe { CStr::from_ptr(self.cmd.cast()) }
+    }
+
+    /// The name that `++enc=` gives.
+    #[must_use]
+    pub fn forced_encoding(&self) -> Option<&CStr> {
+        let at = usize::try_from(self.force_enc).ok().filter(|&at| at != 0)?;
+        CStr::from_bytes_until_nul(self.command_text().to_bytes_with_nul().get(at..)?).ok()
+    }
+}
+
+impl Default for Exarg {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // --- L6 (`screen`) ---
 
 pub const WIN_RIGHTLEFT: usize = reovim_base::typed_refs::win::RIGHTLEFT.offset();
@@ -609,48 +688,6 @@ pub union EvalFuncData {
 pub struct SavedCall {
     pub(crate) top: *mut c_void,
     pub(crate) next: *mut SavedCall,
-}
-
-#[repr(C)]
-pub struct ExCommand {
-    pub arg: *mut u8,
-    pub args: *mut *mut u8,
-    pub arg_lengths: *mut usize,
-    pub argc: usize,
-    pub next: *mut u8,
-    pub command: *mut u8,
-    pub command_line: *mut *mut u8,
-    pub command_line_free: *mut u8,
-    pub index: i32,
-    pub argument_flags: u32,
-    pub skip: i32,
-    pub force: i32,
-    pub address_count: i32,
-    pub firstline: i32,
-    pub lastline: i32,
-    pub address_type: i32,
-    pub flags: i32,
-    pub edit_command: *mut u8,
-    pub edit_line: i32,
-    pub append: i32,
-    pub filter: i32,
-    pub amount: i32,
-    pub register: i32,
-    pub force_binary: i32,
-    pub read_edit: i32,
-    pub mkdir: i32,
-    pub file_format: i32,
-    pub encoding: i32,
-    pub bad_char: i32,
-    pub user_index: i32,
-    pub error: *mut u8,
-    pub source: SourceSlot,
-    pub stack: *mut c_void,
-    /// The first NUL after the start of the command, when it is known, so that nobody has to look
-    /// for it again. Whoever moves or cuts the text moves it too or sets it to null.
-    pub line_end: *mut u8,
-    /// The line that `do_cmdline` frees itself, so that a replacement of the line may not.
-    pub line_kept: *mut u8,
 }
 
 pub static G_CHARTAB: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);

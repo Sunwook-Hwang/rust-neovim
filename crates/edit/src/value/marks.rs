@@ -8,8 +8,8 @@ use reovim_base::change_list::ExtraFields;
 use reovim_base::jump_list::{Jump, JumpList};
 use reovim_base::line_shift::LineShift;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveWinInfoMut,
-    LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, win, wininfo,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWinInfoMut, LiveWindow,
+    LiveWindowMut, WindowRef, WindowTag, buf, win, wininfo,
 };
 
 #[inline]
@@ -1818,9 +1818,8 @@ fn ex_marks_live(arg: Option<&CStr>) {
     show_one_mark(-1, arg, None, None, false);
 }
 
-pub fn reovim_ex_marks(eap: Option<LiveExarg<'_>>) {
-    let raw_arg = eap.map_or(ptr::null_mut(), |e| e.read(exarg::ARGUMENT));
-    let arg = cstr_from_raw(raw_arg).filter(|s| !s.to_bytes().is_empty());
+pub fn reovim_ex_marks(command: &crate::value::abi_types::Exarg) {
+    let arg = Some(command.argument()).filter(|s| !s.to_bytes().is_empty());
     ex_marks_live(arg);
 }
 use reovim_ex_marks as ex_marks;
@@ -1910,13 +1909,8 @@ fn ex_delmarks_live(arg_cstr: &CStr, force: bool) {
     }
 }
 
-pub fn reovim_ex_delmarks(eap: Option<LiveExarg<'_>>) {
-    let Some(ex) = eap else {
-        return;
-    };
-    let arg_cstr = cstr_from_raw(ex.read(exarg::ARGUMENT).cast_const()).unwrap_or(c"");
-    let force = ex.read(exarg::COMMAND_FORCE) != 0;
-    ex_delmarks_live(arg_cstr, force);
+pub fn reovim_ex_delmarks(command: &crate::value::abi_types::Exarg) {
+    ex_delmarks_live(command.argument(), command.forceit != 0);
 }
 use reovim_ex_delmarks as ex_delmarks;
 pub fn reovim_ex_jumps() {

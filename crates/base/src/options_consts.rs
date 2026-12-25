@@ -486,8 +486,6 @@ pub const BUFFER_SOFT_TABSTOP_SAVED: usize = 10768;
 pub const COMMAND_MODE: i32 = 8;
 /// `EXPAND_UNSUCCESSFUL`
 pub const EXPAND_UNSUCCESSFUL: i32 = -2;
-/// `offsetof(exarg_T,cmdidx)`
-pub const EX_COMMAND_INDEX: usize = 64;
 /// `CMD_setlocal`
 pub const SETLOCAL_COMMAND: i32 = 402;
 /// `CMD_setglobal`
@@ -604,10 +602,6 @@ pub const FOLDMETHOD_INDEX: i32 = 109;
 pub const RIGHTLEFT_WINDOW: usize = 1008;
 /// `offsetof(buf_T,b_ro_locked)`
 pub const BUFFER_READ_LOCK: usize = 152;
-/// `offsetof(exarg_T,forceit)`
-pub const EX_FORCE: usize = 76;
-/// `offsetof(exarg_T,cmd)`
-pub const COMPLETION_EX_COMMAND: usize = 40;
 
 #[cfg(test)]
 mod tests {

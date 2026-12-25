@@ -4,7 +4,7 @@ use super::modifiers::CommandModifiers;
 use super::registry::Command;
 use super::user_context::usercmd_retired as retired;
 use super::*;
-use crate::startup::globals_retired;
+use crate::{startup::globals_retired, value::abi_types::Exarg};
 
 /// The command to execute for one call: `replacement` with its `<...>` tokens expanded and
 /// `K_SPECIAL` decoded.
@@ -42,27 +42,26 @@ fn expand_replacement(replacement: &[u8], state: &ExpansionState<'_>) -> Vec<u8>
     out
 }
 
-fn state<'a>(eap: *mut c_void, cmd: &Command) -> ExpansionState<'a> {
-    // SAFETY: Caller passes a valid `exarg_T` pointer whose argument arrays hold `EA_ARGC`
-    // entries, and editor `cmdmod` is initialized.
+fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
+    // SAFETY: The argument arrays of `command` hold `argc` entries, and `cmdmod` is initialized.
     unsafe {
         let modifiers: *mut c_void = globals_retired::cmdmod.get().cast();
-        let arguments: *const *const u8 = load(eap, retired::EA_ARGS);
-        let lengths: *const usize = load(eap, retired::EA_ARGLENS);
         ExpansionState {
-            argument: bytes(load(eap, retired::EA_ARG)),
-            arguments: (!arguments.is_null()).then(|| {
-                (0..load::<usize>(eap, retired::EA_ARGC))
-                    .map(|at| core::slice::from_raw_parts(*arguments.add(at), *lengths.add(at)))
+            argument: command.argument().to_bytes(),
+            arguments: (!command.args.is_null()).then(|| {
+                (0..command.argc)
+                    .map(|at| {
+                        core::slice::from_raw_parts(*command.args.add(at), *command.arglens.add(at))
+                    })
                     .collect()
             }),
-            line1: load::<i32>(eap, retired::EA_LINE1) as i64,
-            line2: load::<i32>(eap, retired::EA_LINE2) as i64,
+            line1: i64::from(command.line1),
+            line2: i64::from(command.line2),
             default: cmd.default,
-            address_count: load(eap, retired::EA_ADDR_COUNT),
-            register: load(eap, retired::EA_REGNAME),
-            force: load::<i32>(eap, retired::EA_FORCEIT) != 0,
-            single_argument: load::<u32>(eap, retired::EA_ARGT) & retired::ATTRIBUTE_MASKS[5] != 0,
+            address_count: command.addr_count,
+            register: command.regname,
+            force: command.forceit != 0,
+            single_argument: command.argt & retired::ATTRIBUTE_MASKS[5] != 0,
             modifiers: CommandModifiers {
                 flags: load(modifiers, retired::CMOD_FLAGS_AT),
                 split: load(modifiers, retired::CMOD_SPLIT_AT),
@@ -73,10 +72,10 @@ fn state<'a>(eap: *mut c_void, cmd: &Command) -> ExpansionState<'a> {
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
-    // SAFETY: Caller guarantees `eap`, command arrays, and replacement strings are valid.
+pub fn do_ucmd(record: &mut Exarg, preview: bool) -> i32 {
+    // SAFETY: `useridx` is the index of a command in the table that `cmdidx` names.
     unsafe {
-        let array = if load::<i32>(eap, retired::EA_CMDIDX) == retired::CMD_USER {
+        let array = if record.cmdidx == retired::CMD_USER {
             retired::ucmds_ptr()
         } else {
             super::registry::local_commands()
@@ -84,10 +83,10 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         let cmd = (*array)
             .data
             .cast::<Command>()
-            .offset(load::<i32>(eap, retired::EA_USERIDX) as isize);
+            .offset(record.useridx as isize);
         if preview {
             assert!((*cmd).preview_reference > 0);
-            return retired::nlua_do_ucmd(cmd.cast(), eap.cast(), true);
+            return retired::nlua_do_ucmd(cmd.cast(), record, true);
         }
         if (*cmd).native_reference != 0 {
             let id = (*cmd).native_reference;
@@ -98,10 +97,10 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             return 0;
         }
         if (*cmd).lua_reference > 0 {
-            retired::nlua_do_ucmd(cmd.cast(), eap.cast(), false);
+            retired::nlua_do_ucmd(cmd.cast(), record, false);
             return 0;
         }
-        let mut command = expand_replacement(bytes((*cmd).replacement), &state(eap, &*cmd));
+        let mut command = expand_replacement(bytes((*cmd).replacement), &state(record, &*cmd));
         command.push(0);
         let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
         let context = globals_retired::current_sctx
@@ -113,7 +112,7 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         }
         crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
             CStr::from_bytes_until_nul(&command).ok(),
-            (*eap.cast::<crate::value::abi_types::Exarg>()).source.get(),
+            record.source.get(),
             retired::DOCMD_FLAGS,
         );
         // execute can redefine commands and invalidate cmd; do not dereference it again.

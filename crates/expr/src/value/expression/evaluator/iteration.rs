@@ -45,7 +45,7 @@ fn has_in_keyword(bytes: &[u8]) -> bool {
 pub(crate) fn reovim_iteration_eval(
     arg: &CStr,
     error: &mut bool,
-    command: Option<&mut crate::value::abi_types::ExCommand>,
+    command: Option<&mut crate::value::abi_types::Exarg>,
     context: &mut EvalArg,
 ) -> Box<ForInfo> {
     let mut fi = Box::new(ForInfo::new());
@@ -67,7 +67,7 @@ pub(crate) fn reovim_iteration_eval(
     let frame = EvaluatorFrame::new();
     let (complete, next) = eval0_of_command(&frame, cursor.rest(), &mut tv_val, Some(context));
     if let (Some(next), Some(command)) = (next, command) {
-        command.next = super::next_pointer(next);
+        command.nextcmd = super::next_pointer(next);
     }
     if !complete {
         return fi;

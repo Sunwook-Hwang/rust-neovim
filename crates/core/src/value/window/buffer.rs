@@ -1403,7 +1403,7 @@ fn no_write_message_buf(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
 export!(live_buf reovim_no_write_message_buf,no_write_message_buf,()->());
 fn read_buffer(
     stdin: bool,
-    args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+    args: Option<&crate::value::abi_types::Exarg>,
     flags: i32,
 ) -> i32 {
     use reovim_base::typed_refs::{buf, win};
@@ -2641,26 +2641,22 @@ pub fn handle_swap_exists(old_buffer: BufferNumber) {
     }
     reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
 }
-fn goto_buffer(
-    eap: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+pub fn reovim_goto_buffer(
+    eap: &crate::value::abi_types::Exarg,
     start: i32,
     direction: i32,
     count: i32,
 ) {
-    use reovim_base::typed_refs::exarg;
-    let Some(eap) = eap else {
-        return;
-    };
     let previous_action = reovim_base::editor_globals::swap_exists_action();
-    let command = eap.read(exarg::COMMAND_ID);
+    let command = eap.cmdidx;
     let skip_help = eval_retired::SKIP_HELP_COMMANDS.contains(&command);
     let cur_buf = super::host::curbuf_live();
-    let split = eap.read_cstr_bytes(exarg::COMMAND_NAME).first() == Some(&b's');
+    let split = eap.command_text().to_bytes().first() == Some(&b's');
     let reference = BufferNumber::of_opt(cur_buf);
     if reovim_base::editor_globals::swap_exists_action() == super::SWAP_NONE {
         reovim_base::editor_globals::set_swap_exists_action(super::SWAP_DIALOG);
     }
-    let flags = if eap.read(exarg::COMMAND_FORCE) != 0 {
+    let flags = if eap.forceit != 0 {
         crate::value::window::FORCE_BUFFER_FLAG
     } else {
         0
@@ -2693,14 +2689,13 @@ fn goto_buffer(
         handle_swap_exists(reference);
     }
 }
-export!(live_exarg reovim_goto_buffer,goto_buffer,(start:i32,direction:i32,count:i32)->());
 fn buflist_add(filename: Option<&CStr>, flags: i32) -> i32 {
     buflist_new_live(filename, None, 0, flags)
         .map_or(0, |b| b.as_ref().number())
 }
 export!(cstr_opt reovim_buflist_add, buflist_add, (flags: i32) -> i32);
 fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
-    use reovim_base::typed_refs::{LiveExarg, buf, exarg};
+    use reovim_base::typed_refs::buf;
     let Some(live_buf) = live_buf else {
         return true;
     };
@@ -2726,7 +2721,7 @@ fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
             && super::host::read_comparison_file(
                 (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
                 (!fname_ptr.is_null()).then(|| CStr::from_ptr(fname_ptr.cast())),
-                LiveExarg::from_raw(args),
+                args.cast::<crate::value::abi_types::Exarg>().as_ref(),
             ) == 1
             && super::host::curbuf_live()
                 .is_some_and(|cur| live_buf.line_count() == cur.line_count())
@@ -2747,8 +2742,8 @@ fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
                 line += 1;
             }
         }
-        if let Some(eap) = LiveExarg::from_raw(args) {
-            crate::allocation::xfree(eap.read(exarg::COMMAND_NAME).cast());
+        if let Some(eap) = args.cast::<crate::value::abi_types::Exarg>().as_ref() {
+            crate::allocation::xfree(eap.cmd.cast());
         }
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(context);
         if *super::host::current_buf() != new_buffer {
@@ -2884,7 +2879,7 @@ export!(do_bufdel reovim_do_bufdel, do_bufdel);
 
 fn open_buffer(
     stdin: bool,
-    live_args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+    live_args: Option<&crate::value::abi_types::Exarg>,
     mut flags: i32,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf, win};
@@ -3642,20 +3637,17 @@ pub fn maketitle() {
 }
 export!(safe reovim_maketitle,maketitle,()->());
 
-fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
-    use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, exarg, win};
-    let Some(eap) = eap else {
-        return;
-    };
+pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
+    use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
     let mut split_status = 1;
     let mut open_windows = 0;
     let had_tab = super::host::tab_modifier_val();
-    let count = if eap.read(exarg::ADDRESS_COUNT) == 0 {
+    let count = if eap.addr_count == 0 {
         9999
     } else {
-        eap.read(exarg::LAST_LINE)
+        eap.line2
     };
-    let command = eap.read(exarg::COMMAND_ID);
+    let command = eap.cmdidx;
     let all = command != super::UNHIDE_COMMAND && command != super::SPLIT_UNHIDE_COMMAND;
     // SAFETY: `eap` is a live `exarg_T` on the editor main thread.
     unsafe {
@@ -3847,7 +3839,6 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
         }
     }
 }
-export!(live_exarg reovim_ex_buffer_all,ex_buffer_all,()->());
 
 // snprintf("%s")'s bounded byte copy, with the same returned stored length.
 fn fileinfo_append(output: &mut [u8], bytes: &[u8]) -> usize {
@@ -4108,13 +4099,10 @@ fn pad_list_entry_to_col40(
     length
 }
 
-fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
-    use reovim_base::typed_refs::{LiveBuffer, buf, exarg, fmark, win};
-    let Some(eap) = eap else {
-        return;
-    };
+pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
+    use reovim_base::typed_refs::{LiveBuffer, buf, fmark, win};
     super::host::list_message_kind();
-    let time_order = eap.read_cstr_bytes(exarg::ARGUMENT).contains(&b't');
+    let time_order = eap.argument().to_bytes().contains(&b't');
     let mut sorted = Vec::new();
     let mut buffer = if time_order {
         sorted.extend(super::host::buffers_live_iter());
@@ -4133,8 +4121,8 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             && !reovim_base::editor_globals::got_int()
         {
             // Read command options anew each iteration; polling may change editor state.
-            let argument = eap.read_cstr_bytes(exarg::ARGUMENT);
-            let force = eap.read(exarg::COMMAND_FORCE) != 0;
+            let argument = eap.argument().to_bytes();
+            let force = eap.forceit != 0;
             let term_ptr = live_buf.read(buf::TERMINAL);
             let terminal = (!term_ptr.is_null()).then(|| {
                 crate::value::window::eval_retired::reovim_buffer_terminal_running(term_ptr)
@@ -4200,7 +4188,7 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                     let io_buf = core::slice::from_raw_parts_mut(super::IO_BUFFER, 1025);
                     length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
                     let used = live_buf.read(buf::LAST_USED);
-                    if eap.read_cstr_bytes(exarg::ARGUMENT).contains(&b't') && used != 0 {
+                    if eap.argument().to_bytes().contains(&b't') && used != 0 {
                         eval_retired::reovim_buffer_list_format_time(&mut io_buf[length..], used);
                     } else {
                         let line = if is_current {
@@ -4228,7 +4216,6 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
         }
     }
 }
-export!(live_exarg reovim_buflist_list,buflist_list,()->());
 
 pub(super) fn do_buffer_ext(
     action: i32,

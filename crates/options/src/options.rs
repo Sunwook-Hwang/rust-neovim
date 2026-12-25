@@ -4466,11 +4466,11 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     1
 });
 option_cb!(extern "C-unwind" ex_set, (command:*mut crate::value::abi_types::Exarg) -> (), {
-    let command = command.cast::<c_void>();
-    let index = load::<i32>(command,EX_COMMAND_INDEX);
+    let command = &*command;
+    let index = command.cmdidx;
     let mut flags = if index == SETLOCAL_COMMAND { 2 } else if index == SETGLOBAL_COMMAND { 1 } else { 0 };
-    if load::<i32>(command,crate::options::EX_FORCE) != 0 { flags |= 0x20; }
-    reovim_do_set(load(command,crate::value::window::EX_ARGUMENT),flags);
+    if command.forceit != 0 { flags |= 0x20; }
+    reovim_do_set(command.arg,flags);
 });
 
 export!(reovim_did_set_cedit, (_arguments:&mut OptionSet<'_>) -> *const u8, { store_cedit_key() });

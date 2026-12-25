@@ -197,11 +197,11 @@ pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
         .and_then(|v| safe_tv::get_string_buf(v, &mut buffer))
         .unwrap_or(c"");
     let mut command = crate::value::duplicate_bytes(text.to_bytes());
-    let mut ex = userfunc::empty_ex_command();
-    ex.command = command;
+    let mut ex = crate::value::abi_types::Exarg::new();
+    ex.cmd = command;
     ex.arg = command;
-    ex.index = EXPAND_USER_COMMAND;
-    ex.argument_flags |= WILD_NOSPACE;
+    ex.cmdidx = EXPAND_USER_COMMAND;
+    ex.argt |= WILD_NOSPACE;
     let mut error = ptr::null();
     let _emsg_guard = EmsgOffGuard::enter(silent);
     // SAFETY: `ex`, `command`, and `error` are live stack storage; `error`, when non-null, is NUL-terminated.

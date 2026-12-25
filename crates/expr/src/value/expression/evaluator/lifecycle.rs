@@ -16,10 +16,10 @@ pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mu
 
 pub(crate) fn eval_expr(
     source: &core::ffi::CStr,
-    command: Option<&mut crate::value::abi_types::ExCommand>,
+    command: Option<&mut crate::value::abi_types::Exarg>,
 ) -> *mut Value {
     let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
-    // SAFETY: `source` is a valid expression C string and `cmd_ptr` is null or a live `ExCommand`.
+    // SAFETY: `source` is a valid expression C string and `cmd_ptr` is null or a live `Exarg`.
     unsafe { parser::reovim_eval_expr_ext(source.as_ptr().cast_mut().cast(), cmd_ptr, false) }
 }
 

@@ -79,7 +79,7 @@ const UPD_NOT_VALID: i32 = 40;
 /// `FO_Q_COMS` (option_vars.h).
 const FO_Q_COMS: i32 = b'q' as i32;
 
-// `win_T`, `buf_T`, `oparg_T` and `exarg_T` field offsets of the original initializers.
+// `win_T`, `buf_T` and `oparg_T` field offsets of the original initializers.
 pub(crate) const W_CURSOR: usize = 136;
 pub(super) const W_P_BRIOPT: usize = 816;
 pub(crate) const B_ML_LINE_COUNT: usize = 8;
@@ -97,10 +97,6 @@ pub(super) const OP_START: usize = 20;
 pub(super) const OP_END: usize = 32;
 pub(super) const OP_LINE_COUNT: usize = 56;
 pub(super) const OP_IS_VISUAL: usize = 61;
-pub(super) const EX_ARG: usize = 0;
-pub(super) const EX_FORCEIT: usize = 76;
-pub(super) const EX_LINE1: usize = 84;
-pub(super) const EX_LINE2: usize = 88;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =

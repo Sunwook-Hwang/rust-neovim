@@ -4,7 +4,7 @@ use super::*;
 use crate::value::ValueRef;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
-use userfunc::ExCommand;
+use userfunc::Exarg;
 
 pub type MessageHost = u8;
 
@@ -48,9 +48,9 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
     }
 }
 
-pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
+pub(crate) fn reovim_message_echo(command: &mut Exarg) {
     let skip = command.skip != 0;
-    let with_spaces = command.index == CMD_ECHO;
+    let with_spaces = command.cmdidx == CMD_ECHO;
     let (mut first, mut clear) = (true, true);
     if skip {
         reovim_base::editor_globals::add_emsg_skip(1);
@@ -74,7 +74,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    command.next = next_pointer(next_command(cursor.rest()));
+    command.nextcmd = next_pointer(next_command(cursor.rest()));
     hosts::msg_ext_set_append(false);
     if skip {
         reovim_base::editor_globals::add_emsg_skip(-1);
@@ -92,11 +92,11 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
 }
 
 /// What `:execute`, `:echomsg` or `:echoerr` does with its joined values.
-fn run_joined(command: &mut ExCommand, text: &CStr) {
+fn run_joined(command: &mut Exarg, text: &CStr) {
     let ptr = text.as_ptr().cast();
     // SAFETY: `text` is NUL-terminated and `command` the live command, on the main thread.
     unsafe {
-        match command.index {
+        match command.cmdidx {
             CMD_ECHOMSG => {
                 hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echomsg);
                 crate::message::msg_cstr(text, hosts::echo_hl_id_get());
@@ -120,7 +120,7 @@ fn run_joined(command: &mut ExCommand, text: &CStr) {
     }
 }
 
-pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
+pub(crate) fn reovim_message_execute(command: &mut Exarg) {
     let skip = command.skip != 0;
     let mut joined: Option<Vec<u8>> = None;
     if skip {
@@ -141,7 +141,7 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
             if !out.is_empty() {
                 out.push(b' ');
             }
-            if command.index == CMD_EXECUTE {
+            if command.cmdidx == CMD_EXECUTE {
                 let mut buffer = [0u8; 65];
                 let bytes = ValueRef::from_value(&ret).str_bytes(&mut buffer);
                 out.extend_from_slice(bytes.unwrap_or(b""));
@@ -161,14 +161,14 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
             run_joined(command, text);
         }
     }
-    command.next = next;
+    command.nextcmd = next;
     if skip {
         reovim_base::editor_globals::add_emsg_skip(-1);
     }
 }
 
-pub(crate) fn reovim_message_highlight(command: &ExCommand) {
-    // SAFETY: `command` is a live `ExCommand` passed by the ex dispatcher on the main thread.
+pub(crate) fn reovim_message_highlight(command: &Exarg) {
+    // SAFETY: `command` is a live `Exarg` passed by the ex dispatcher on the main thread.
     unsafe {
         hosts::echo_hl_id_set(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(
             command.arg,

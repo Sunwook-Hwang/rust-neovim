@@ -550,46 +550,6 @@ mod tests {
             .unwrap_or(1)
     }
 
-    fn dummy_exarg() -> Exarg {
-        Exarg {
-            arg: ptr::null_mut(),
-            args: ptr::null_mut(),
-            arglens: ptr::null_mut(),
-            argc: 0,
-            nextcmd: ptr::null_mut(),
-            cmd: ptr::null_mut(),
-            cmdlinep: ptr::null_mut(),
-            cmdline_tofree: ptr::null_mut(),
-            cmdidx: 0,
-            argt: 0,
-            skip: 0,
-            forceit: 0,
-            addr_count: 0,
-            line1: 0,
-            line2: 0,
-            addr_type: 0,
-            flags: 0,
-            do_ecmd_cmd: ptr::null_mut(),
-            do_ecmd_lnum: 0,
-            append: 0,
-            usefilter: 0,
-            amount: 0,
-            regname: 0,
-            force_bin: 0,
-            read_edit: 0,
-            mkdir_p: 0,
-            force_ff: 0,
-            force_enc: 0,
-            bad_char: 0,
-            useridx: 0,
-            errmsg: ptr::null_mut(),
-            source: crate::value::abi_types::SourceSlot::NONE,
-            cstack: ptr::null_mut(),
-            line_end: ptr::null_mut(),
-            line_kept: ptr::null_mut(),
-        }
-    }
-
     #[test]
     fn find_and_check_nextcmd() {
         let offset = |text: &core::ffi::CStr, next: *mut u8| {
@@ -791,12 +751,12 @@ mod tests {
 
     #[test]
     fn reovim_cmd_get_bad_opt_and_parse_argopt_update_exarg() {
-        let mut e = dummy_exarg();
+        let mut e = Exarg::new();
         assert!(reovim_cmd_get_bad_opt(b"drop", &mut e));
         assert_eq!(e.bad_char, -2);
         assert!(!reovim_cmd_get_bad_opt(b"bogus", &mut e));
 
-        let mut bin_e = dummy_exarg();
+        let mut bin_e = Exarg::new();
         let mut bin_buf = b"nobin  file\0".to_vec();
         assert_eq!(
             parse_argopt_with(&mut bin_e, &mut bin_buf, || 0),
@@ -804,7 +764,7 @@ mod tests {
         );
         assert_eq!(bin_e.force_bin, 2);
 
-        let mut edit_e = dummy_exarg();
+        let mut edit_e = Exarg::new();
         let mut edit_buf = b"edit\t file\0".to_vec();
         assert_eq!(
             parse_argopt_with(&mut edit_e, &mut edit_buf, || 0),
@@ -812,7 +772,7 @@ mod tests {
         );
         assert_eq!(edit_e.read_edit, 1);
 
-        let mut ff_e = dummy_exarg();
+        let mut ff_e = Exarg::new();
         let mut ff_buf = b"ff=unix file\0".to_vec();
         assert_eq!(
             parse_argopt_with(&mut ff_e, &mut ff_buf, || 10),
@@ -821,7 +781,7 @@ mod tests {
         assert_eq!(ff_e.force_ff, i32::from(b'u'));
         assert_eq!(ff_buf[7], 0);
 
-        let mut bad_ff_e = dummy_exarg();
+        let mut bad_ff_e = Exarg::new();
         let mut bad_ff_buf = b"ff=crlf file\0".to_vec();
         assert_eq!(
             parse_argopt_with(&mut bad_ff_e, &mut bad_ff_buf, || 10),
@@ -829,7 +789,7 @@ mod tests {
         );
         assert_eq!(bad_ff_e.force_ff, 13);
 
-        let mut enc_e = dummy_exarg();
+        let mut enc_e = Exarg::new();
         let mut enc_buf = b"enc=UTF-8\0".to_vec();
         assert_eq!(
             parse_argopt_with(&mut enc_e, &mut enc_buf, || 5),
@@ -838,7 +798,7 @@ mod tests {
         assert_eq!(enc_e.force_enc, 9);
         assert_eq!(&enc_buf[4..9], b"utf-8");
 
-        let mut bad_e = dummy_exarg();
+        let mut bad_e = Exarg::new();
         let mut bad_buf = b"bad=keep file\0".to_vec();
         assert_eq!(
             parse_argopt_with(&mut bad_e, &mut bad_buf, || 0),

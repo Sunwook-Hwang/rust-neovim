@@ -24,9 +24,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{
-    LiveBuffer, LiveExarg, LiveSynBlock, LiveWindow, buf, synblock, win,
-};
+use reovim_base::typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win};
 
 macro_rules! global_ptr {
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
@@ -386,24 +384,19 @@ pub use suggest_drive::{
     reovim_spell_sugdrive_list as entry_spell_suggest_list,
 };
 
-/// # Safety
-/// Matches C `ex_mkspell` ABI contract.
-#[unsafe(export_name = "ex_mkspell")]
-pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: the caller passes a live `exarg_T`.
-    if let Some(command) = unsafe { LiveExarg::from_raw(eap.cast()) } {
-        commands::ex_mkspell(command);
-    }
+/// `:mkspell`
+pub fn ex_mkspell(command: &crate::value::abi_types::Exarg) {
+    commands::ex_mkspell(command.argument().to_bytes(), command.forceit != 0);
 }
 
-/// # Safety
-/// Matches C `ex_spell` ABI contract.
-#[unsafe(export_name = "ex_spell")]
-pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: the caller passes a live `exarg_T`.
-    if let Some(command) = unsafe { LiveExarg::from_raw(eap.cast()) } {
-        commands::ex_spell(command);
-    }
+/// `:spellgood`, `:spellwrong`, `:spellrare` and `:spellundo`
+pub fn ex_spell(command: &crate::value::abi_types::Exarg) {
+    commands::ex_spell(
+        command.cmdidx,
+        command.forceit != 0,
+        command.line2,
+        command.argument().to_bytes(),
+    );
 }
 
 #[cfg(test)]

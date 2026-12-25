@@ -8,7 +8,7 @@
 use crate::completion::attributes::AddressName;
 pub(crate) use crate::completion::attributes::reovim_parse_compl_arg as parse_compl_arg;
 use crate::completion::definition::reovim_ex_command;
-pub(crate) use crate::completion::execution::reovim_do_ucmd as do_ucmd;
+pub use crate::completion::execution::do_ucmd;
 pub(in crate::completion) use crate::completion::listing::reovim_uc_list as reovim_usercmd_native_list;
 pub(crate) use crate::completion::metadata::reovim_commands_array as commands_array;
 use crate::completion::modifiers::{
@@ -210,22 +210,6 @@ pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [
     EXPAND_FILES,
     EXPAND_SHELLCMDLINE,
 ];
-/// `exarg_T` offsets: `arg`, `args`, `arglens`, `argc`, `cmd`, `cmdidx`, `argt`, `forceit`,
-/// `addr_count`, `line1`, `line2`, `addr_type`, `regname`, `useridx`.
-pub(in crate::completion) const EA_ARG: usize = 0;
-pub(in crate::completion) const EA_ARGS: usize = 8;
-pub(in crate::completion) const EA_ARGLENS: usize = 16;
-pub(in crate::completion) const EA_ARGC: usize = 24;
-pub(in crate::completion) const EA_CMD: usize = 40;
-pub(in crate::completion) const EA_CMDIDX: usize = 64;
-pub(in crate::completion) const EA_ARGT: usize = 68;
-pub(in crate::completion) const EA_FORCEIT: usize = 76;
-pub(in crate::completion) const EA_ADDR_COUNT: usize = 80;
-pub(in crate::completion) const EA_LINE1: usize = 84;
-pub(in crate::completion) const EA_LINE2: usize = 88;
-pub(in crate::completion) const EA_ADDR_TYPE: usize = 92;
-pub(in crate::completion) const EA_REGNAME: usize = 128;
-pub(in crate::completion) const EA_USERIDX: usize = 156;
 /// `cmdmod_T` offsets: `cmod_flags`, `cmod_split`, `cmod_tab`, `cmod_verbose`.
 pub(in crate::completion) const CMOD_FLAGS_AT: usize = 0;
 pub(in crate::completion) const CMOD_SPLIT_AT: usize = 4;
@@ -462,23 +446,19 @@ pub fn get_user_cmd_complete(_xp: &reovim_base::expand::Expand, idx: i32) -> *mu
     reovim_get_user_cmd_complete(idx)
 }
 
-/// `void ex_command(exarg_T *eap)`
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_command(eap: *mut crate::value::abi_types::Exarg) {
-    let eap = eap.cast();
-    reovim_ex_command(load(eap, EA_ARG), load::<i32>(eap, EA_FORCEIT) != 0)
+/// `:command`
+pub fn ex_command(command: &crate::value::abi_types::Exarg) {
+    reovim_ex_command(command.arg, command.forceit != 0)
 }
 
-/// `void ex_comclear(exarg_T *eap)`
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_comclear(_eap: *mut crate::value::abi_types::Exarg) {
+/// `:comclear`
+pub fn ex_comclear() {
     reovim_ex_comclear()
 }
 
-/// `void ex_delcommand(exarg_T *eap)`
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_delcommand(eap: *mut crate::value::abi_types::Exarg) {
-    reovim_ex_delcommand(load(eap.cast(), EA_ARG))
+/// `:delcommand`
+pub fn ex_delcommand(command: &crate::value::abi_types::Exarg) {
+    reovim_ex_delcommand(command.arg)
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`

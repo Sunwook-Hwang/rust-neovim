@@ -158,24 +158,6 @@ pub use frame::{
     reovim_setfname as setfname,
 };
 
-/// Ex command handler discovered by `build_codegen/ex_cmds.rs`.
-///
-/// # Safety
-/// Pinned C contract of `buflist_list`.
-pub unsafe extern "C-unwind" fn buflist_list(args: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller passes a valid `exarg_T*` on the main thread.
-    unsafe { frame::reovim_buflist_list(args.cast()) }
-}
-
-/// Ex command handler discovered by `build_codegen/ex_cmds.rs`.
-///
-/// # Safety
-/// Pinned C contract of `ex_buffer_all`.
-pub unsafe extern "C-unwind" fn ex_buffer_all(args: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller passes a valid `exarg_T*` on the main thread.
-    unsafe { frame::reovim_ex_buffer_all(args.cast()) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

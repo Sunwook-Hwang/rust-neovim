@@ -246,7 +246,7 @@ pub(crate) fn reovim_ex_script_ni(e: &mut ExCommand<'_>) {
     } else {
         let mut len = 0;
         // SAFETY: `e` is the live command record, and the script text it returns is owned here.
-        unsafe { reovim_xfree(reovim_script_get(e.as_mut_ptr().cast(), &raw mut len).cast()) };
+        unsafe { reovim_xfree(reovim_script_get(&mut *e.as_mut_ptr(), &mut len).cast()) };
     }
 }
 pub(crate) fn reovim_ex_wrongmodifier(e: &mut ExCommand<'_>) {

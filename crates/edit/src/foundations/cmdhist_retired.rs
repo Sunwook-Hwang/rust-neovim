@@ -178,7 +178,7 @@ entry!("f_histget", entry_f_histget, (argvars: *mut Value, rettv: *mut Value, fp
     reovim_f_histget(argvars, rettv, fptr));
 entry!("f_histnr", entry_f_histnr, (argvars: *mut Value, rettv: *mut Value, fptr: HistoryFunctionData) -> (),
     reovim_f_histnr(argvars, rettv, fptr));
-entry!("ex_history", entry_ex_history, (eap: *mut crate::value::abi_types::Exarg) -> (), reovim_ex_history(eap.cast()));
+entry!("ex_history", entry_ex_history, (eap: *mut crate::value::abi_types::Exarg) -> (), reovim_ex_history(&*eap));
 entry!("hist_iter", entry_hist_iter,
     (iter: *const c_void, kind: u8, zero: bool, hist: *mut HistoryEntry) -> *const c_void,
     reovim_hist_iter(iter, kind, zero, hist));

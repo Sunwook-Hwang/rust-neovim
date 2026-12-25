@@ -9,7 +9,7 @@ use core::ffi::CStr;
 use reovim_features::ex_command::ExCommand;
 use retired::DebugMsg;
 use std::ffi::CString;
-use userfunc::ExCommand as CommandRecord;
+use userfunc::Exarg as CommandRecord;
 pub mod retired;
 
 /// ABI layout sentinel for legacy `struct debuggy` (verified by `evaluator_final_layout.json`).
@@ -310,7 +310,7 @@ pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
     let (name_cstr, cmd_cstr) = unsafe {
         (
             (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-            CStr::from_ptr(command.command.cast()),
+            CStr::from_ptr(command.cmd.cast()),
         )
     };
     if let Some(name_cstr) = name_cstr {

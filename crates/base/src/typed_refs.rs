@@ -196,32 +196,6 @@ pub type LiveRegMatch<'a> = LiveRef<'a, RegMatchTag>;
 /// Borrowed live mutable view of a `regmatch_T`.
 pub type LiveRegMatchMut<'a> = LiveRefMut<'a, RegMatchTag>;
 
-/// Marker tag for Neovim `exarg_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExargTag;
-/// Borrowed live read-only view of an `exarg_T`.
-pub type LiveExarg<'a> = LiveRef<'a, ExargTag>;
-
-/// Typed `exarg_T` field offsets.
-pub mod exarg {
-    use super::{ExargTag, FieldOffset};
-    use crate::window_consts as window;
-
-    pub const ARGUMENT: FieldOffset<ExargTag, *mut u8> = FieldOffset::new(window::EX_ARGUMENT);
-    pub const COMMAND_ID: FieldOffset<ExargTag, i32> = FieldOffset::new(window::EX_COMMAND_ID);
-    pub const COMMAND_NAME: FieldOffset<ExargTag, *mut u8> =
-        FieldOffset::new(window::EX_COMMAND_NAME);
-    pub const COMMAND_FORCE: FieldOffset<ExargTag, i32> =
-        FieldOffset::new(window::EX_COMMAND_FORCE);
-    pub const ADDRESS_COUNT: FieldOffset<ExargTag, i32> =
-        FieldOffset::new(window::EX_ADDRESS_COUNT);
-    pub const LAST_LINE: FieldOffset<ExargTag, i32> = FieldOffset::new(window::EX_LAST_LINE);
-    pub const FORCE_ENCODING: FieldOffset<ExargTag, i32> =
-        FieldOffset::new(window::WRITE_EX_FORCE_ENCODING);
-    pub const FORCE_BINARY: FieldOffset<ExargTag, i32> =
-        FieldOffset::new(window::WRITE_EX_FORCE_BINARY);
-}
-
 /// Marker tag for Neovim `FileInfo` (`stat`-derived metadata) pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileInfoTag;
@@ -3027,7 +3001,5 @@ mod tests {
         assert_aligned(buf::OP_START);
         assert_aligned(buf::OP_END);
         assert_aligned(buf::UNDOFILE);
-        assert_aligned(exarg::FORCE_ENCODING);
-        assert_aligned(exarg::FORCE_BINARY);
     }
 }

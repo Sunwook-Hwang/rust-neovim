@@ -8,7 +8,7 @@ use reovim_state::script::api_object::{
 };
 use reovim_state::value::{
     Callback, Dict,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
+    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
 };
 
 macro_rules! check_upcall_ev {
@@ -41,7 +41,7 @@ check_upcall_ev!(reovim_upcall_ev_ac_event_ignored, (i32, *mut u8) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_check_ei, (*mut u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_au_event_disable, (*mut u8) -> *mut u8);
 check_upcall_ev!(reovim_upcall_ev_ac_au_event_restore, (*mut u8));
-check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd, (*mut c_void, *mut u8, i32));
+check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd, (&mut Exarg, *mut u8, i32));
 check_upcall_ev!(
     reovim_upcall_ev_ac_do_all_autocmd_events,
     (*const u8, bool, i32, *const u8, bool, i32)

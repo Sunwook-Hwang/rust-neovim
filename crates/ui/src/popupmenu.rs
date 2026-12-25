@@ -124,7 +124,6 @@ fn pum_grid() -> *mut Grid {
 use crate::cursor::plines::plines_range as line_height;
 use crate::cursor::viewport::validate_cursor_col as validate_column;
 use crate::cursor::viewport::validate_height;
-const EXARG_SIZE: usize = size_of::<crate::value::abi_types::Exarg>();
 const FUZZY_FLAG: u32 = 128;
 const COMMAND_MODE: i32 = 8;
 const REDRAW_NOT_VALID: i32 = 40;
@@ -1367,11 +1366,13 @@ fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {
     }) else {
         return;
     };
-    let mut eap = Scratch::<EXARG_SIZE>::new();
-    // SAFETY: `entry` is a live node of `menu`'s tree; the scratch buffer is sized for
-    // `exarg_T`.
+    // SAFETY: `entry` is a live node of `menu`'s tree; the command is empty.
     unsafe {
-        crate::menu::execution::reovim_execute_menu(eap.as_ptr(), entry, -1);
+        crate::menu::execution::reovim_execute_menu(
+            Some(&crate::value::abi_types::Exarg::new()),
+            entry,
+            -1,
+        );
     }
 }
 fn show_external<'a>(

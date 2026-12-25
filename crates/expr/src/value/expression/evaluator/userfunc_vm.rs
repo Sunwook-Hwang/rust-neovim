@@ -557,48 +557,6 @@ fn with_mut_cstr<R>(src: &[u8], f: impl FnOnce(*mut u8) -> R) -> R {
     }
 }
 
-/// Safe `const` zero-initialized [`ExCommand`] (replaces `core::mem::zeroed::<ExCommand>()`).
-#[inline]
-pub(crate) const fn empty_ex_command() -> ExCommand {
-    ExCommand {
-        arg: ptr::null_mut(),
-        args: ptr::null_mut(),
-        arg_lengths: ptr::null_mut(),
-        argc: 0,
-        next: ptr::null_mut(),
-        command: ptr::null_mut(),
-        command_line: ptr::null_mut(),
-        command_line_free: ptr::null_mut(),
-        index: 0,
-        argument_flags: 0,
-        skip: 0,
-        force: 0,
-        address_count: 0,
-        firstline: 0,
-        lastline: 0,
-        address_type: 0,
-        flags: 0,
-        edit_command: ptr::null_mut(),
-        edit_line: 0,
-        append: 0,
-        filter: 0,
-        amount: 0,
-        register: 0,
-        force_binary: 0,
-        read_edit: 0,
-        mkdir: 0,
-        file_format: 0,
-        encoding: 0,
-        bad_char: 0,
-        user_index: 0,
-        error: ptr::null_mut(),
-        source: crate::value::abi_types::SourceSlot::NONE,
-        stack: ptr::null_mut(),
-        line_end: ptr::null_mut(),
-        line_kept: ptr::null_mut(),
-    }
-}
-
 /// RAII guard that pushes `(fc, slots)` onto `SLOT_FRAMES` and pops it on drop.
 struct SlotFrameGuard;
 
@@ -711,10 +669,10 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                 body.run(if *is_const { c"const" } else { c"let" }, || {
                     with_mut_cstr(arg, |p| {
                         let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
-                        let mut cmd = empty_ex_command();
+                        let mut cmd = Exarg::new();
                         cmd.arg = p;
-                        cmd.stack = (&raw mut cstack).cast();
-                        cmd.index = if *is_const {
+                        cmd.cstack = (&raw mut cstack).cast();
+                        cmd.cmdidx = if *is_const {
                             vars::retired::CMD_CONST
                         } else {
                             0
@@ -739,11 +697,11 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                     // Source text: ex_call (E129/E107/E488, range = cursor line).
                     expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
                         let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
-                        let mut cmd = empty_ex_command();
+                        let mut cmd = Exarg::new();
                         cmd.arg = p;
-                        cmd.stack = (&raw mut cstack).cast();
-                        cmd.firstline = super::eval_host::cursor_line();
-                        cmd.lastline = cmd.firstline;
+                        cmd.cstack = (&raw mut cstack).cast();
+                        cmd.line1 = super::eval_host::cursor_line();
+                        cmd.line2 = cmd.line1;
                         // SAFETY: `cmd` points to NUL-terminated `src` and live stack `cstack`.
                         unsafe { reovim_user_ex_call((&raw mut cmd).cast()) };
                     }),
@@ -889,19 +847,17 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
 
 #[cfg(test)]
 mod userfunc_vm_safe_tests {
-    use super::{
-        empty_ex_command, has_unquoted_bar_or_heredoc, nul_box, trim_ascii, trim_ascii_start,
-    };
+    use super::{Exarg, has_unquoted_bar_or_heredoc, nul_box, trim_ascii, trim_ascii_start};
 
     #[test]
-    fn empty_ex_command_zero_initializes_fields() {
-        let cmd = empty_ex_command();
+    fn a_new_command_record_is_empty() {
+        let cmd = Exarg::new();
         assert!(cmd.arg.is_null());
-        assert!(cmd.next.is_null());
+        assert!(cmd.nextcmd.is_null());
         assert!(cmd.source.get().is_none());
-        assert_eq!(cmd.index, 0);
-        assert_eq!(cmd.firstline, 0);
-        assert_eq!(cmd.lastline, 0);
+        assert_eq!(cmd.cmdidx, 0);
+        assert_eq!(cmd.line1, 0);
+        assert_eq!(cmd.line2, 0);
     }
 
     #[test]

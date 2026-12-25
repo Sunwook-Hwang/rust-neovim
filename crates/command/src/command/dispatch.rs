@@ -226,7 +226,7 @@ pub(crate) unsafe fn reovim_execute_cmd_body(
             (*native::modifiers()).error_silent = 0;
         }
         if (*raw).cmdidx < 0 {
-            *result = super::ex_docmd_retired::do_ucmd(raw.cast(), preview);
+            *result = super::ex_docmd_retired::do_ucmd(&mut *raw, preview);
             return 1;
         }
         (*raw).errmsg = ptr::null_mut();

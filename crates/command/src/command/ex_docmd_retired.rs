@@ -261,47 +261,6 @@ fn commandline_recursive_ptr() -> *mut i32 {
 }
 
 #[inline]
-pub(super) const fn empty_exarg() -> Exarg {
-    Exarg {
-        arg: ptr::null_mut(),
-        args: ptr::null_mut(),
-        arglens: ptr::null_mut(),
-        argc: 0,
-        nextcmd: ptr::null_mut(),
-        cmd: ptr::null_mut(),
-        cmdlinep: ptr::null_mut(),
-        cmdline_tofree: ptr::null_mut(),
-        cmdidx: 0,
-        argt: 0,
-        skip: 0,
-        forceit: 0,
-        addr_count: 0,
-        line1: 0,
-        line2: 0,
-        addr_type: 0,
-        flags: 0,
-        do_ecmd_cmd: ptr::null_mut(),
-        do_ecmd_lnum: 0,
-        append: 0,
-        usefilter: 0,
-        amount: 0,
-        regname: 0,
-        force_bin: 0,
-        read_edit: 0,
-        mkdir_p: 0,
-        force_ff: 0,
-        force_enc: 0,
-        bad_char: 0,
-        useridx: 0,
-        errmsg: ptr::null_mut(),
-        source: crate::value::abi_types::SourceSlot::NONE,
-        cstack: ptr::null_mut(),
-        line_end: ptr::null_mut(),
-        line_kept: ptr::null_mut(),
-    }
-}
-
-#[inline]
 pub(super) const fn empty_value() -> Value {
     Value::new(TypedPayload::Unknown)
 }
@@ -646,7 +605,6 @@ extern "C-unwind" fn find_pattern_in_path(
         )
     }
 }
-pub(crate) use crate::completion::user_context::usercmd_retired::do_ucmd;
 pub(super) use crate::event::channel::reovim_channel_close_native;
 pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
 pub(super) use crate::event::server::entry_server_start as server_start;
@@ -670,6 +628,7 @@ pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_sta
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
 use crate::value::expression::evaluator::reovim_callback_call as callback_call;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
+pub(crate) use reovim_features::completion::user_context::usercmd_retired::do_ucmd;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn channel_job_start(
@@ -1781,7 +1740,7 @@ const _: () = assert!(core::mem::size_of::<Exarg>() == 200);
 const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
 
 pub extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {
-    let mut ea = empty_exarg();
+    let mut ea = Exarg::new();
     reovim_cmd_exists(name, (&raw mut ea).cast())
 }
 #[unsafe(no_mangle)]
@@ -1790,7 +1749,7 @@ pub extern "C-unwind" fn f_fullcommand(
     rettv: *mut Value,
     _fptr: EvalFuncData,
 ) {
-    let mut ea = empty_exarg();
+    let mut ea = Exarg::new();
     reovim_cmd_fullcommand(argvars, rettv, (&raw mut ea).cast());
 }
 #[unsafe(no_mangle)]
@@ -1854,7 +1813,7 @@ mod tests {
         assert!(!some_str.data.is_null());
         assert_eq!(some_str.size, 3);
 
-        let ex = empty_exarg();
+        let ex = Exarg::new();
         assert!(ex.arg.is_null());
         assert_eq!(ex.cmdidx, 0);
         assert_eq!(ex.argc, 0);

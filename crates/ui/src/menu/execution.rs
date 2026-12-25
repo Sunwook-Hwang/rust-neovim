@@ -2,8 +2,7 @@
 use super::ownership::Menu;
 use super::retired;
 use super::tree::reovim_menu_getbyname;
-use crate::screen::load;
-use core::ffi::c_void;
+use crate::{screen::load, value::abi_types::Exarg};
 use reovim_base::Position;
 pub extern "C" fn reovim_get_menu_mode(
     state: i32,
@@ -74,10 +73,10 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
     }
 }
 /// # Safety
-/// Eap is optional Native exarg storage, menu is live, offsets and mutable globals
+/// Menu is live, offsets and mutable globals
 /// match the Native ABI. Saved storage is a caller-owned save_state_T, and host
 /// services follow the original save/restore and callback lifetime contracts.
-pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index: i32) {
+pub unsafe fn reovim_execute_menu(command: Option<&Exarg>, menu: *mut Menu, mut index: i32) {
     unsafe {
         if index < 0 {
             let state = *crate::startup::globals_retired::State
@@ -98,15 +97,15 @@ pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index
                     == 0
             {
                 index = 4;
-            } else if !eap.is_null() && load::<i32>(eap, retired::EXECUTION_OFFSETS[0]) != 0 {
+            } else if let Some(command) = command.filter(|command| command.addr_count != 0) {
                 index = 1;
-                let line1 = load::<i32>(eap, retired::EXECUTION_OFFSETS[1]);
-                let line2 = load::<i32>(eap, retired::EXECUTION_OFFSETS[2]);
+                let line1 = command.line1;
+                let line2 = command.line2;
                 let curbuf = crate::value::window::host::curbuf_live()
                     .map_or(core::ptr::null_mut(), |b| b.as_ptr());
                 let mut curwin = crate::value::window::host::curwin_live_mut()
                     .expect("current window must be live during menu execution");
-                let visual = curbuf.cast::<u8>().add(retired::EXECUTION_OFFSETS[3]);
+                let visual = curbuf.cast::<u8>().add(retired::BUFFER_VISUAL);
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2
                 {
@@ -142,12 +141,12 @@ pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index
                 }
             }
         }
-        if index == -1 || eap.is_null() {
+        if index == -1 || command.is_none() {
             index = 0;
         }
         let bit = index as usize;
         if !(*menu).strings[bit].is_null() && (*menu).modes & (1 << bit) != 0 {
-            if eap.is_null()
+            if command.is_none()
                 || *crate::startup::globals_retired::current_sctx
                     .get()
                     .cast_const()
@@ -172,7 +171,7 @@ pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index
                     (*menu).silent[bit],
                 );
             }
-        } else if !eap.is_null() {
+        } else if command.is_some() {
             let mode = match index {
                 1 => c"Visual",
                 2 => c"Select",
@@ -188,9 +187,9 @@ pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index
 }
 /// # Safety
 /// Eap/argument/tree/save storage obey ex_emenu and execute_menu contracts.
-pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void) {
+pub(crate) unsafe fn reovim_ex_emenu(command: &Exarg) {
     unsafe {
-        let mut arg = load::<*mut u8>(eap, retired::EXECUTION_OFFSETS[6]);
+        let mut arg = command.arg;
         let mut index = -1;
         if *arg != 0 && matches!(*arg.add(1), b' ' | b'\t') {
             index = match *arg {
@@ -213,7 +212,7 @@ pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void) {
         }
         let menu = reovim_menu_getbyname(core::ffi::CStr::from_ptr(arg.cast()));
         if !menu.is_null() {
-            reovim_execute_menu(eap, menu, index);
+            reovim_execute_menu(Some(command), menu, index);
         }
     }
 }

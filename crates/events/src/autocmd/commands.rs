@@ -1,7 +1,7 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
-    consume_flag, field, groups, is_buflocal_pattern, local_number, normalize, parse_event,
-    registry, white,
+    consume_flag, groups, is_buflocal_pattern, local_number, normalize, parse_event, registry,
+    white,
 };
 use crate::event::multiqueue::{self, Queue};
 use core::{
@@ -277,8 +277,8 @@ fn group(arg: &CStr, delete: bool) {
         super::retired::reovim_autocmd_command_message(4, None, 0);
     }
 }
-fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
-    // SAFETY: Caller guarantees `eap` is a valid `exarg_T` and `arg` is a mutable NUL-terminated C string.
+fn command(record: &mut crate::value::abi_types::Exarg, mut arg: *mut u8, force: i32) {
+    // SAFETY: Caller guarantees `arg` is a mutable NUL-terminated C string.
     unsafe {
         let mut environment = ptr::null_mut::<u8>();
         let mut need_free = false;
@@ -286,7 +286,7 @@ fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
         let mut nested = false;
         let group;
         if *arg == b'|' {
-            *field::<*mut u8>(eap, NEXT_COMMAND) = arg.add(1);
+            record.nextcmd = arg.add(1);
             arg = c"".as_ptr().cast_mut().cast();
             group = -3;
         } else {
@@ -302,7 +302,7 @@ fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
         let mut pattern = crate::text::reovim_text_skipwhite(arg.add(event_end));
         let mut cmd;
         if *pattern == b'|' {
-            *field::<*mut u8>(eap, NEXT_COMMAND) = pattern.add(1);
+            record.nextcmd = pattern.add(1);
             pattern = c"".as_ptr().cast_mut().cast();
             cmd = pattern;
         } else {
@@ -448,8 +448,13 @@ macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=
 pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
 export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
-pub fn reovim_autocmd_command(eap: *mut c_void, arg: *mut u8, force: i32, _h: *const c_void) {
-    command(eap, arg, force);
+pub fn reovim_autocmd_command(
+    record: &mut crate::value::abi_types::Exarg,
+    arg: *mut u8,
+    force: i32,
+    _h: *const c_void,
+) {
+    command(record, arg, force);
 }
 export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
 export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
@@ -458,8 +463,6 @@ export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*
 pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
 /// `{EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING}`
 pub(crate) const CONTEXTS: [i32; 3] = [10, 2, 0];
-/// `offsetof(exarg_T, nextcmd)`
-pub(crate) const NEXT_COMMAND: usize = 32;
 /// `&reovim_allocation_host`
 /// `&main_loop.events`
 pub(crate) const PARENT: *const *mut Queue = crate::startup::globals_retired::main_loop

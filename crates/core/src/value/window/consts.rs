@@ -521,12 +521,6 @@ pub const SWAP_RECOVER: i32 = 3;
 pub const SWAP_DIALOG: i32 = 1;
 /// `BLN_CURBUF|BLN_LISTED`
 pub const CURRENT_LISTED_FLAGS: i32 = 3;
-/// `offsetof(exarg_T,cmdidx)`
-pub const EX_COMMAND_ID: usize = 64;
-/// `offsetof(exarg_T,cmd)`
-pub const EX_COMMAND_NAME: usize = 40;
-/// `offsetof(exarg_T,forceit)`
-pub const EX_COMMAND_FORCE: usize = 76;
 /// `DOBUF_SPLIT`
 pub const SPLIT_BUFFER_ACTION: i32 = 1;
 /// `DOBUF_SKIPHELP`
@@ -625,10 +619,6 @@ pub const EVENT_BUFHIDDEN: i32 = 6;
 pub const STATUSLINE_IN_TITLE: i32 = 2;
 /// `STL_IN_ICON`
 pub const STATUSLINE_IN_ICON: i32 = 1;
-/// `offsetof(exarg_T,addr_count)`
-pub const EX_ADDRESS_COUNT: usize = 80;
-/// `offsetof(exarg_T,line2)`
-pub const EX_LAST_LINE: usize = 88;
 /// `CMD_unhide`
 pub const UNHIDE_COMMAND: i32 = 496;
 /// `CMD_sunhide`
@@ -637,8 +627,6 @@ pub const SPLIT_UNHIDE_COMMAND: i32 = 438;
 pub const JUMP_CLEAN_FLAG: u32 = 4;
 /// `BF_NOTEDITED`
 pub const BUFFER_NOTEDITED_FLAG: i32 = 8;
-/// `offsetof(exarg_T,arg)`
-pub const EX_ARGUMENT: usize = 0;
 /// `MAXPATHL`
 pub const LIST_NAME_CAPACITY: usize = 4096;
 /// `DOBUF_LAST`
@@ -669,10 +657,6 @@ pub const FILE_INFO_GID: usize = 32;
 pub const FILE_INFO_MODE: usize = 8;
 /// `offsetof(FileInfo,stat.st_atim.tv_sec)`
 pub const FILE_INFO_ACCESS_SECONDS: usize = 96;
-/// `offsetof(exarg_T,force_enc)`
-pub const WRITE_EX_FORCE_ENCODING: usize = 148;
-/// `offsetof(exarg_T,force_bin)`
-pub const WRITE_EX_FORCE_BINARY: usize = 132;
 /// The block a text is written in when it needs no conversion.
 pub const WRITE_BUFFER_SIZE: i32 = 256 * 1024;
 /// `WRITEBUFSIZE`

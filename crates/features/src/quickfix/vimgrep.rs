@@ -500,7 +500,7 @@ fn jump_match(
     if after == first.map(BufferRef::as_ptr)
         && let Some(dir_buf) = dir
     {
-        let mut e = retired::empty_exarg();
+        let mut e = crate::value::abi_types::Exarg::new();
         e.arg = dir_buf.as_mut_ptr();
         e.cmdidx = dummy::IDS[1];
         // SAFETY: `dir_buf` is NUL-terminated and `e` is a valid `:lcd` Exarg on the main thread.

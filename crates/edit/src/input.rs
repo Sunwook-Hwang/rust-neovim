@@ -90,7 +90,6 @@ pub fn empty_character_size_context(
     }
 }
 
-pub(crate) const EX_ARGUMENT: usize = 0;
 pub(crate) const IO_CAPACITY: usize = 1025;
 pub use crate::foundations::cmdhist_retired::input_hf;
 
@@ -1317,8 +1316,8 @@ fn run_ex_history(args: ExHistoryArgs) {
 }
 
 /// # Safety
-/// `argument` must point to a valid `Exarg` struct for `:history`.
-pub unsafe fn reovim_ex_history(argument: *mut c_void) {
+/// `command` is the running `:history`.
+pub unsafe fn reovim_ex_history(command: &crate::value::abi_types::Exarg) {
     msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     if input_hf::length() <= 0 {
         message(c"'history' option is zero", 0);
@@ -1326,7 +1325,7 @@ pub unsafe fn reovim_ex_history(argument: *mut c_void) {
     }
     // SAFETY: Caller supplies a valid `Exarg` pointer; error globals and cmdline state are live.
     let args = unsafe {
-        let text = *argument.cast::<u8>().add(EX_ARGUMENT).cast::<*mut u8>();
+        let text = command.arg;
         let text_cstr = CStr::from_ptr(text.cast());
         let (kind_first, kind_last, consumed) =
             match parse_ex_history_target_with(text_cstr.to_bytes(), || {

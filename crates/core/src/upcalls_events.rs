@@ -33,7 +33,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_check_ei(ei: *mut u8) -> i32;
     pub fn reovim_upcall_ev_ac_au_event_disable(what: *mut u8) -> *mut u8;
     pub fn reovim_upcall_ev_ac_au_event_restore(old_ei: *mut u8);
-    pub fn reovim_upcall_ev_ac_do_autocmd(eap: *mut c_void, arg_in: *mut u8, forceit: i32);
+    pub fn reovim_upcall_ev_ac_do_autocmd(
+        eap: &mut crate::value::abi_types::Exarg,
+        arg_in: *mut u8,
+        forceit: i32,
+    );
     pub fn reovim_upcall_ev_ac_do_all_autocmd_events(
         pat: *const u8,
         once: bool,
@@ -315,7 +319,7 @@ mod test_stubs {
         reovim_upcall_ev_ac_check_ei(*mut u8) -> i32;
         reovim_upcall_ev_ac_au_event_disable(*mut u8) -> *mut u8;
         reovim_upcall_ev_ac_au_event_restore(*mut u8);
-        reovim_upcall_ev_ac_do_autocmd(*mut c_void, *mut u8, i32);
+        reovim_upcall_ev_ac_do_autocmd(&mut crate::value::abi_types::Exarg, *mut u8, i32);
         reovim_upcall_ev_ac_do_all_autocmd_events(*const u8, bool, i32, *const u8, bool, i32);
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;
@@ -392,8 +396,4 @@ mod test_stubs {
 
     #[allow(dead_code)]
     const _: *const c_void = ptr::null();
-
-    crate::upcall_link_test_stubs! {
-        ex_doautoall(*mut c_void);
-    }
 }

@@ -10,7 +10,7 @@ use crate::ffi::luajit::State;
 use crate::garray::GArray;
 use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
 use crate::value::Value;
-use crate::value::abi_types::ExCommand;
+use crate::value::abi_types::Exarg;
 use crate::value::abi_types::ScriptContext;
 use core::ffi::c_void;
 
@@ -69,7 +69,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
     pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
     pub fn reovim_lua_func_exists(name: *const u8) -> bool;
-    pub fn reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool) -> i32;
+    pub fn reovim_lua_do_ucmd(user: *mut c_void, command: *mut Exarg, preview: bool) -> i32;
     pub fn api_free_luaref(ref_: i32);
     pub fn nlua_exec(
         text: ApiString,
@@ -148,7 +148,7 @@ mod test_stubs {
         reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
         reovim_lua_set_sctx(current: *mut ScriptContext);
         reovim_lua_func_exists(name: *const u8) -> bool;
-        reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool) -> i32;
+        reovim_lua_do_ucmd(user: *mut c_void, command: *mut Exarg, preview: bool) -> i32;
         api_free_luaref(ref_: i32);
         nlua_exec(text: ApiString, chunkname: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         nlua_is_deferred_safe() -> bool;

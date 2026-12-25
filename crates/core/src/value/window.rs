@@ -29,14 +29,6 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveBufferMut::from_raw(buffer) }, $($arg),*)
         }
     };
-    (live_exarg $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol(args: *mut c_void, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees `args` is null or a live `exarg_T*` on the editor main thread.
-            $kernel(unsafe { reovim_base::typed_refs::LiveExarg::from_raw(args) }, $($arg),*)
-        }
-    };
     (live_win $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -76,7 +68,7 @@ macro_rules! export {
         /// `args` is null or a live `exarg_T*` on the editor main thread.
         pub unsafe extern "C" fn $symbol(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
             // SAFETY: Caller guarantees `args` is null or a live `exarg_T*` on the editor main thread.
-            $kernel(stdin, unsafe { reovim_base::typed_refs::LiveExarg::from_raw(args) }, flags)
+            $kernel(stdin, unsafe { args.cast::<crate::value::abi_types::Exarg>().as_ref() }, flags)
         }
     };
     (cstr_pair $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

@@ -615,7 +615,7 @@ fn get_fileinfo(
 fn buf_write_do_post_autocmds(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     filename: Option<&CStr>,
-    args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+    args: Option<&crate::value::abi_types::Exarg>,
     append: bool,
     filtering: bool,
     reset_changed: bool,
@@ -653,7 +653,7 @@ fn buf_write_do_autocmds(
     short_name_cstr: Option<&CStr>,
     start: i32,
     end: &mut i32,
-    live_args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+    live_args: Option<&crate::value::abi_types::Exarg>,
     append: bool,
     filtering: bool,
     reset_changed: bool,
@@ -1147,13 +1147,13 @@ fn buf_write(
     short_name_cstr: Option<&CStr>,
     mut start: i32,
     mut end: i32,
-    live_args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+    live_args: Option<&crate::value::abi_types::Exarg>,
     append: bool,
     force: bool,
     reset_changed: bool,
     filtering: bool,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveExarg, buf, exarg};
+    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
     let Some(live_buf_init_mut) = live_buf_arg else {
         return 0;
     };
@@ -1173,7 +1173,7 @@ fn buf_write(
     let mut filename: *mut u8 = fname_init.as_ptr().cast_mut().cast();
     let mut short_name: *mut u8 =
         short_name_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let args = live_args.map_or(ptr::null_mut(), LiveExarg::as_ptr);
+    let args = live_args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut().cast());
     let mut status = 1;
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
     let whole = start == 1 && end == live_buf_init.line_count();
@@ -1245,7 +1245,7 @@ fn buf_write(
             short_name_cstr,
             start,
             &mut end,
-            LiveExarg::from_raw(args),
+            live_args,
             append,
             filtering,
             reset_changed,
@@ -1397,13 +1397,12 @@ fn buf_write(
                 }
             }
             destination = filename;
-            let encoding = if let Some(live_args) = LiveExarg::from_raw(args)
-                && live_args.read(exarg::FORCE_ENCODING) != 0
+            let encoding = if let Some(encoding) = live_args
+                .and_then(crate::value::abi_types::Exarg::forced_encoding)
             {
-                let encoding = live_args
-                    .read(exarg::COMMAND_NAME)
-                    .add(live_args.read(exarg::FORCE_ENCODING) as usize);
-                let canonical = crate::value::mbyte::reovim_enc_canonize(encoding);
+                let canonical = crate::value::mbyte::reovim_enc_canonize(
+                    encoding.as_ptr().cast_mut().cast(),
+                );
                 free_encoding = canonical;
                 canonical
             } else {
@@ -1585,7 +1584,7 @@ fn buf_write(
                 error.clear();
                 characters = 0i64;
                 let forced_binary =
-                    LiveExarg::from_raw(args).map_or(0, |a| a.read(exarg::FORCE_BINARY));
+                    live_args.map_or(0, |command| command.force_bin);
                 let binary = if forced_binary != 0 {
                     i32::from(forced_binary == super::WRITE_FORCE_BINARY)
                 } else {
@@ -2097,7 +2096,7 @@ fn buf_write(
                 buf_write_do_post_autocmds(
                     live_buf,
                     (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
-                    LiveExarg::from_raw(args),
+                    args.cast::<crate::value::abi_types::Exarg>().as_ref(),
                     append,
                     filtering,
                     reset_changed,
@@ -2134,7 +2133,7 @@ export!(
                 reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
                 (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
                 (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast())),
-                reovim_base::typed_refs::LiveExarg::from_raw(args),
+                args.cast::<crate::value::abi_types::Exarg>().as_ref(),
             )
         };
         buf_write(

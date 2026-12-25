@@ -919,19 +919,18 @@ fn replace_cmdarg(text: userfunc::OwnedXString) -> SavedCmdarg {
     ))
 }
 /// `set_cmdarg()`: `v:cmdarg` tells the `++opt` arguments of `command` from now on.
-pub fn set_cmdarg(command: &userfunc::ExCommand) -> SavedCmdarg {
-    let encoding = (command.encoding != 0).then(|| {
+pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
+    let encoding = (command.force_enc != 0).then(|| {
         // SAFETY: the offset is that of a NUL-terminated name in the text of the live command.
-        unsafe { CStr::from_ptr(command.command.offset(command.encoding as isize).cast()) }
-            .to_bytes()
+        unsafe { CStr::from_ptr(command.cmd.offset(command.force_enc as isize).cast()) }.to_bytes()
     });
     let text = format_cmdarg_bytes(CmdArgOpts {
-        force_binary: command.force_binary,
+        force_binary: command.force_bin,
         read_edit: command.read_edit != 0,
-        file_format: command.file_format,
+        file_format: command.force_ff,
         encoding,
         bad_char: command.bad_char,
-        mkdir: command.mkdir != 0,
+        mkdir: command.mkdir_p != 0,
     });
     replace_cmdarg(userfunc::OwnedXString::from_bytes(&text))
 }

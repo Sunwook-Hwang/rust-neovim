@@ -388,47 +388,6 @@ pub(super) const fn empty_value() -> Value {
 }
 
 #[inline]
-pub(super) const fn empty_exarg() -> Exarg {
-    Exarg {
-        arg: ptr::null_mut(),
-        args: ptr::null_mut(),
-        arglens: ptr::null_mut(),
-        argc: 0,
-        nextcmd: ptr::null_mut(),
-        cmd: ptr::null_mut(),
-        cmdlinep: ptr::null_mut(),
-        cmdline_tofree: ptr::null_mut(),
-        cmdidx: 0,
-        argt: 0,
-        skip: 0,
-        forceit: 0,
-        addr_count: 0,
-        line1: 0,
-        line2: 0,
-        addr_type: 0,
-        flags: 0,
-        do_ecmd_cmd: ptr::null_mut(),
-        do_ecmd_lnum: 0,
-        append: 0,
-        usefilter: 0,
-        amount: 0,
-        regname: 0,
-        force_bin: 0,
-        read_edit: 0,
-        mkdir_p: 0,
-        force_ff: 0,
-        force_enc: 0,
-        bad_char: 0,
-        useridx: 0,
-        errmsg: ptr::null_mut(),
-        source: crate::value::abi_types::SourceSlot::NONE,
-        cstack: ptr::null_mut(),
-        line_end: ptr::null_mut(),
-        line_kept: ptr::null_mut(),
-    }
-}
-
-#[inline]
 pub(super) const fn empty_ex_cleanup() -> ExCleanup {
     ExCleanup {
         pending: 0,

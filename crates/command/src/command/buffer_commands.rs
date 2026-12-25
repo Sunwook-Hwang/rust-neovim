@@ -603,7 +603,7 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
         let method = match op {
             ScriptHostOp::Execute => {
                 let mut len = 0;
-                let script = crate::completion::reovim_script_get(e.as_mut_ptr().cast(), &mut len);
+                let script = crate::completion::reovim_script_get(&mut *e.as_mut_ptr(), &mut len);
                 if script.is_null() {
                     return;
                 }
@@ -859,12 +859,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                 let found = find_first_listed_buf_in_range(e.line1, e.line2);
                 has_target = found.is_some();
                 if let Some(live_b) = found {
-                    crate::value::window::frame::reovim_goto_buffer(
-                        e.as_mut_ptr().cast(),
-                        id(13),
-                        1,
-                        live_b.number(),
-                    );
+                    crate::value::window::frame::reovim_goto_buffer(e, id(13), 1, live_b.number());
                 }
             } else if is_quickfix(e.cmdidx) {
                 qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e.cmdidx);
@@ -929,12 +924,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                     if next_number < 0 || next_number > e.line2 || !has_buf_nr(next_number) {
                         break;
                     }
-                    crate::value::window::frame::reovim_goto_buffer(
-                        e.as_mut_ptr().cast(),
-                        id(13),
-                        1,
-                        next_number,
-                    );
+                    crate::value::window::frame::reovim_goto_buffer(e, id(13), 1, next_number);
                     if host::curbuf_live().is_some_and(|cb| cb.number() != next_number) {
                         break;
                     }

@@ -695,7 +695,7 @@ fn eval0_of_command<'t>(
 /// is skipped, and notes where the next command starts.
 fn eval_argument(
     e: &EvaluatorFrame,
-    command: &mut userfunc::ExCommand,
+    command: &mut userfunc::Exarg,
     start: usize,
     ret: &mut Value,
 ) -> bool {
@@ -703,18 +703,18 @@ fn eval_argument(
     let text = &command_argument(command)[start..];
     let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
     if let Some(next) = next {
-        command.next = next_pointer(next);
+        command.nextcmd = next_pointer(next);
     }
     complete
 }
 evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
     // SAFETY: `arg` is NUL-terminated, `ret` live, `command` and `context` NULL or live.
     unsafe {
-        let text = command_text(command.cast::<userfunc::ExCommand>().as_ref(), arg)
+        let text = command_text(command.cast::<userfunc::Exarg>().as_ref(), arg)
             .unwrap_or_else(|| CStr::from_ptr(arg.cast()));
         let (complete, next) = eval0_of_command(e, text, &mut *ret, context.as_mut());
-        if let (Some(next), Some(command)) = (next, command.cast::<userfunc::ExCommand>().as_mut()) {
-            command.next = next_pointer(next);
+        if let (Some(next), Some(command)) = (next, command.cast::<userfunc::Exarg>().as_mut()) {
+            command.nextcmd = next_pointer(next);
         }
         i32::from(complete)
     }

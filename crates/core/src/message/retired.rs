@@ -527,24 +527,9 @@ pub mod host_fns {
 // --- C names of `src/nvim/message.c` with a caller outside this crate ----------------------------
 
 /// `:messages`.
-///
-/// # Safety
-/// `command` is a live Ex command whose argument is null or NUL-terminated.
-pub unsafe extern "C-unwind" fn ex_messages(command: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: the caller passes a live command.
-    let command = unsafe { &*command.cast::<crate::value::abi_types::ExCommand>() };
-    let arg = if command.arg.is_null() {
-        c""
-    } else {
-        // SAFETY: the argument of a live command is NUL-terminated.
-        unsafe { core::ffi::CStr::from_ptr(command.arg.cast()) }
-    };
-    super::messages_command(
-        arg,
-        command.skip != 0,
-        command.address_count,
-        command.lastline,
-    );
+pub fn ex_messages(command: &crate::value::abi_types::Exarg) {
+    let arg = command.argument();
+    super::messages_command(arg, command.skip != 0, command.addr_count, command.line2);
 }
 
 /// The name that `reovim-base` links to; the editor's own code calls `reovim_clear_sb_text`.

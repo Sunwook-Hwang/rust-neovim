@@ -255,7 +255,6 @@ pub mod upcall_exports {
     ) {
         co::globpath(path, file, found, options, directories);
     }
-    cmp_e_safe!(reovim_upcall_l4e_ex_comclear, (a: *mut c_void), couc::ex_comclear(a.cast()));
     cmp_e_safe!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
 
     // Facade shims:
@@ -329,7 +328,13 @@ pub mod upcall_exports {
         (),
         co::reovim_unputcmdline(&co::command_line::current())
     );
-    cmp_e_safe!(reovim_upcall_feat_cmp_script_get, (command: *mut c_void, length: *mut usize) -> *mut u8, cog::c_script_get(command, length));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_cmp_script_get(
+        command: &mut crate::value::abi_types::Exarg,
+        length: &mut usize,
+    ) -> *mut u8 {
+        cog::c_script_get(command, length)
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_getcmdline, (firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8, cog::c_getcmdline(firstc, count, indent, do_concat));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_user_input, (argvars: *const Value, rettv: *mut Value, inputdialog: bool, secret: bool), cog::c_get_user_input(argvars, rettv, inputdialog, secret));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_bufnr, () -> i32, cog::c_cmdpreview_get_bufnr());
@@ -365,7 +370,6 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_add_win_cmd_modifiers, (buf: *mut u8, cmod: *const c_void, multi_mods: *mut bool) -> usize, couc::add_win_cmd_modifiers(buf, cmod, multi_mods));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));
-    cmp_e_safe!(reovim_upcall_feat_cmp_do_ucmd, (eap: *mut c_void, preview: bool) -> i32, couc::do_ucmd(eap, preview));
     #[unsafe(export_name = "reovim_upcall_feat_cmp_enter_command_line")]
     pub fn reovim_upcall_feat_cmp_enter_command_line(
         first: i32,

@@ -54,8 +54,6 @@ const ESTACK_NONE: i32 = 0;
 const VV_EXCEPTION: i32 = 30;
 const VV_THROWPOINT: i32 = 31;
 const VV_STACKTRACE: i32 = 93;
-/// `offsetof(exarg_T, nextcmd)`
-pub(super) const EXARG_NEXTCMD_OFFSET: usize = 32;
 /// `sizeof(regmatch_T)` and `offsetof(regmatch_T, regprog)`
 const REGMATCH_SIZE: usize = 176;
 
@@ -179,7 +177,7 @@ extern "C" fn reovim_pending_errors_throw() -> bool {
 
 pub(super) fn reovim_ex_command_debug(e: &mut ExCommand<'_>) -> bool {
     // SAFETY: `e` is the live command record.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e.as_mut_ptr().cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e.as_mut_ptr()) }
 }
 
 fn emit_semsg(format: &core::ffi::CStr, args: &[crate::message::FormatArg]) {

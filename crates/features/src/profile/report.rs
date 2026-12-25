@@ -7,7 +7,7 @@ use crate::profile_retired::{
     reovim_profile_set_flag, script_items, set_profile_fname, set_profile_wait_time, vim_fgets,
     xfree,
 };
-use crate::value::abi_types::ExCommand;
+use crate::value::abi_types::Exarg;
 use core::{ffi::CStr, mem::offset_of};
 use std::io::Write as _;
 
@@ -381,11 +381,11 @@ pub extern "C" fn reovim_profile_dump() {
 }
 /// # Safety
 /// Command and pause timer follow Native Ex and profiling-state layouts.
-pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: *mut u64) {
+pub unsafe extern "C" fn reovim_profile_command(command: *mut Exarg, pause: *mut u64) {
     if command.is_null() || pause.is_null() {
         return;
     }
-    // SAFETY: `command` is a valid `ExCommand` and `pause` is writable on the editor thread.
+    // SAFETY: `command` is a valid `Exarg` and `pause` is writable on the editor thread.
     unsafe {
         let arg = CStr::from_ptr((*command).arg.cast());
         let arg_bytes = arg.to_bytes();

@@ -336,12 +336,9 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
 
 /// # Safety
 /// Ex argument and message/register state obey Native listing and filtering contracts.
-pub unsafe fn reovim_ex_display(ex: *mut c_void) {
+pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
     unsafe {
-        let mut argument = *(ex
-            .cast::<u8>()
-            .add(crate::input::EX_ARGUMENT)
-            .cast::<*mut u8>());
+        let mut argument = command.arg;
         if !argument.is_null() && *argument == 0 {
             argument = ptr::null_mut();
         }

@@ -10,7 +10,6 @@ use reovim_edit::{
     value::{indent::retired as indent, marks::retired as marks},
 };
 use reovim_eval::{ex_session::retired as session, version::retired as version};
-use reovim_events::autocmd::retired as autocmd;
 use reovim_lua::lua::converter::{executor, secure};
 use reovim_runtime::upcall_exports as runtime;
 use reovim_ui::{
@@ -24,7 +23,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     clearjumps: |_| reovim_edit::value::marks::reovim_ex_clearjumps(),
     delmarks: marks::entry_ex_delmarks,
     display: register::entry_ex_display,
-    doautoall: autocmd::ex_doautoall,
+    doautoall: reovim_events::autocmd::context::reovim_autocmd_all_buffers,
     emenu: menu::ex_emenu,
     finish: runtime::reovim_upcall_rt_ex_finish,
     history: cmdhist::entry_ex_history,

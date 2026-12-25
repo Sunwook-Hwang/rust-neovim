@@ -319,10 +319,10 @@ fn restore(save: &mut AutoCommandSave) {
         }
     }
 }
-fn all(eap: *mut c_void) {
-    // SAFETY: Main thread; `eap` is a valid `exarg_T` for `:doautoall`.
+fn all(command: &crate::value::abi_types::Exarg) {
+    // SAFETY: Main thread; the argument of the command ends in a NUL.
     unsafe {
-        let mut arg = *field::<*mut u8>(eap, ARGUMENT);
+        let mut arg = command.arg;
         let modelines =
             match reovim_base::text::strip_nomodeline_prefix(CStr::from_ptr(arg.cast()).to_bytes())
             {
@@ -487,8 +487,8 @@ pub fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
 }
 export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(&mut *save,buf)});
 export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(&mut *save)});
-pub fn reovim_autocmd_all_buffers(eap: *mut c_void) {
-    all(eap);
+pub fn reovim_autocmd_all_buffers(command: &crate::value::abi_types::Exarg) {
+    all(command);
 }
 pub fn reovim_autocmd_defer(
     event: i32,
@@ -579,7 +579,5 @@ pub(crate) const WINDOW: [usize; 9] = [
     reovim_base::typed_refs::win::TOPFILL.offset(),
 ];
 /// `offsetof(tabpage_T, tp_localdir)`
-/// `offsetof(exarg_T, arg)`
-pub(crate) const ARGUMENT: usize = reovim_base::typed_refs::exarg::ARGUMENT.offset();
 /// `OPT_NOWIN`
 pub(crate) const MODELINE_NO_WINDOW: i32 = 16;

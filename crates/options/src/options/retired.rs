@@ -246,9 +246,6 @@ static COMPLETION_SPECIAL_CONTEXTS: [i32; 8] = [48, 28, 29, 32, 44, 51, 63, 16];
 static CMDLINE_WILDMODE_VALUES: [u8; 5] = [2, 1, 4, 8, 16];
 /// `reovim_completion_command_ids`: CMD_k, CMD_SIZE, CMD_substitute
 static COMPLETION_COMMAND_IDS: [i32; 3] = [205, crate::EX_COMMAND_COUNT, 382];
-/// `reovim_search_address_offsets`: offsetof(exarg_T,line1), offsetof(exarg_T,line2),
-/// offsetof(exarg_T,addr_count)
-static SEARCH_ADDRESS_OFFSETS: [usize; 3] = [84, 88, 80];
 /// `reovim_option_guard_indices`: kOptSyntax, kOptFiletype
 pub(crate) static OPTION_GUARD_INDICES: [i32; 2] =
     [super::ids::K_OPT_SYNTAX, super::ids::K_OPT_FILETYPE];
@@ -961,10 +958,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn completion_command_ids() -> *const i32 {
         COMPLETION_COMMAND_IDS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn search_address_offsets() -> *const usize {
-        SEARCH_ADDRESS_OFFSETS.as_ptr()
     }
     #[inline(always)]
     pub fn search_match_lines() -> *const i32 {

@@ -6,7 +6,6 @@ type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
 type HashTable = crate::hashtab::HashTable;
-use crate::value::abi_types::ExCommand;
 use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
 use core::ffi::c_void;
 use reovim_base::line_source::LineSource;
@@ -32,7 +31,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
-    pub fn reovim_upcall_l4e_ex_comclear(a: V);
     pub fn reovim_upcall_l4e_uc_clear(a: V);
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
     pub fn reovim_upcall_l4e_cause_errthrow(a: U, b: B, c: B, d: B, e: *mut B) -> B;
@@ -320,8 +318,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
-    pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
-    pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut ExCommand) -> B;
+    pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut Exarg);
+    pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut Exarg) -> B;
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
@@ -635,8 +633,8 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
-        reovim_upcall_l4e_x_dbg_check_skipped(*mut ExCommand) -> B;
+        reovim_upcall_l4e_x_ex_breakadd(*mut Exarg);
+        reovim_upcall_l4e_x_dbg_check_skipped(*mut Exarg) -> B;
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);

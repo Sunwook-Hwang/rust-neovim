@@ -3247,13 +3247,17 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
     *skip = 0; *length = line.length.get();
     reovim_base::editor_globals::set_search_first_line(0);
     reovim_base::editor_globals::set_search_last_line(i32::MAX);
-    let mut command_storage = [0usize; 64];
-    let ex = command_storage.as_mut_ptr().cast::<c_void>();
-    crate::completion::ex_getln_retired::c_reovim_search_parse_initialize(ex,line.text_ptr().cast_mut());
+    let mut ex = crate::value::abi_types::Exarg {
+        cmd: line.text_ptr().cast_mut(),
+        line1: 1,
+        line2: 1,
+        addr_type: crate::completion::ex_getln_retired::ADDR_LINES,
+        ..crate::value::abi_types::Exarg::new()
+    };
     let mut modifier_storage = [0usize; 32];
     let mut error = ptr::null();
-    crate::options::host::search_parse_modifiers(ex,&mut error,modifier_storage.as_mut_ptr().cast(),true);
-    let command = load::<*mut u8>(ex,crate::options::COMPLETION_EX_COMMAND);
+    crate::options::host::search_parse_modifiers((&raw mut ex).cast(),&mut error,modifier_storage.as_mut_ptr().cast(),true);
+    let command = ex.cmd;
     let command = command.add(reovim_base::ex_scan::skip_ex_range(bytes(command)).0);
     let Some((cmd_kind, arg_offset)) = parse_incsearch_cmd(bytes(command)) else {
         return false;
@@ -3297,12 +3301,10 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
         win.write(win::CURSOR, *start);
         saved
     };
-    crate::options::host::search_parse_address(ex,&mut error,true);
-    let offsets = crate::options::host::search_address_offsets();
-    if load::<i32>(ex,*offsets.add(2)) > 0 {
-        let first = load::<i32>(ex,*offsets); let last = load::<i32>(ex,*offsets.add(1));
-        reovim_base::editor_globals::set_search_first_line(first.min(last));
-        reovim_base::editor_globals::set_search_last_line(first.max(last));
+    crate::options::host::search_parse_address((&raw mut ex).cast(),&mut error,true);
+    if ex.addr_count > 0 {
+        reovim_base::editor_globals::set_search_first_line(ex.line1.min(ex.line2));
+        reovim_base::editor_globals::set_search_last_line(ex.line1.max(ex.line2));
     } else if *command == b's' && *command.add(1) != b'o' {
         let row = curwin_live().expect("curwin is non-null").read(win::CURSOR).line;
         reovim_base::editor_globals::set_search_first_line(row); reovim_base::editor_globals::set_search_last_line(row);
@@ -3510,15 +3512,15 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
     1
 });
 
-safe_export!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8, {
-    let record = &*command.cast::<crate::value::abi_types::Exarg>();
-    let (text, skip, has_source) = (record.arg, record.skip != 0, record.source.get().is_some());
+safe_export!(reovim_script_get, (command:&mut crate::value::abi_types::Exarg,length:&mut usize) -> *mut u8, {
+    let text = command.arg;
     let text_bytes = bytes(text);
-    if !text_bytes.starts_with(b"<<") || !has_source {
+    let skip = command.skip != 0;
+    if !text_bytes.starts_with(b"<<") || command.source.get().is_none() {
         *length = text_bytes.len();
         return if skip { ptr::null_mut() } else { copy_text(text) };
     }
-    let list = crate::options::host::script_heredoc(command,text.add(2),true);
+    let list = crate::options::host::script_heredoc(ptr::from_mut(command).cast(),text.add(2),true);
     let Some(list_ref) = ListRef::from_ptr(list) else { return ptr::null_mut(); };
     let mut buf: Vec<u8> = Vec::new();
     if !skip {

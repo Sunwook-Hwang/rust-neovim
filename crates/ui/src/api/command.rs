@@ -609,45 +609,6 @@ impl Default for CommandOptions {
         }
     }
 }
-const fn empty_exarg() -> Exarg {
-    Exarg {
-        arg: ptr::null_mut(),
-        args: ptr::null_mut(),
-        arglens: ptr::null_mut(),
-        argc: 0,
-        nextcmd: ptr::null_mut(),
-        cmd: ptr::null_mut(),
-        cmdlinep: ptr::null_mut(),
-        cmdline_tofree: ptr::null_mut(),
-        cmdidx: 0,
-        argt: 0,
-        skip: 0,
-        forceit: 0,
-        addr_count: 0,
-        line1: 0,
-        line2: 0,
-        addr_type: 0,
-        flags: 0,
-        do_ecmd_cmd: ptr::null_mut(),
-        do_ecmd_lnum: 0,
-        append: 0,
-        usefilter: 0,
-        amount: 0,
-        regname: 0,
-        force_bin: 0,
-        read_edit: 0,
-        mkdir_p: 0,
-        force_ff: 0,
-        force_enc: 0,
-        bad_char: 0,
-        useridx: 0,
-        errmsg: ptr::null_mut(),
-        source: crate::value::abi_types::SourceSlot::NONE,
-        cstack: ptr::null_mut(),
-        line_end: ptr::null_mut(),
-        line_kept: ptr::null_mut(),
-    }
-}
 
 const fn empty_parse_info() -> ParseInfo {
     ParseInfo {
@@ -797,7 +758,7 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
     // and main-thread editor state is live.
     unsafe {
         let mut out = CommandOptions::default();
-        let mut ea = empty_exarg();
+        let mut ea = Exarg::new();
         let mut info = empty_parse_info();
         let mut cmdline = allocation::reovim_arena_memdupz(
             helpers::arena_ptr(a.as_deref_mut()),
@@ -1261,7 +1222,7 @@ fn execute(
     // `Arena`, and main-thread editor state is live.
     unsafe {
         use crate::command::{arguments, ranges};
-        let mut ea = empty_exarg();
+        let mut ea = Exarg::new();
         let mut info = empty_parse_info();
         let mut line = ptr::null_mut();
         let mut args = helpers::empty_array();
@@ -1802,7 +1763,7 @@ mod tests {
 
     #[test]
     fn safe_defaults_and_validators_without_unsafe() {
-        let ea = super::empty_exarg();
+        let ea = super::Exarg::new();
         assert!(ea.cmd.is_null());
         assert_eq!(ea.argc, 0);
         let info = super::empty_parse_info();
@@ -2046,7 +2007,7 @@ mod tests {
         assert_eq!(magic_pairs[0].0, c"file");
         assert_eq!(magic_pairs[1].0, c"bar");
 
-        let mut ea = super::empty_exarg();
+        let mut ea = super::Exarg::new();
         let masks = &super::usercmd_retired::ATTRIBUTE_MASKS;
         ea.argt = masks[12];
         let magic = super::MagicOptions {

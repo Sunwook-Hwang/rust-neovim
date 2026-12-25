@@ -118,11 +118,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_did_set_cedit
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_do_ucmd,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_do_ucmd,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_do_ucmd
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_escape_text,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_escape_text,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_escape_text
@@ -668,11 +663,6 @@ check_upcall_same!(
     reovim_upcall_l4e_estack_push,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_push,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_push
-);
-check_upcall_same!(
-    reovim_upcall_l4e_ex_comclear,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_ex_comclear,
-    reovim_features::upcall_exports::reovim_upcall_l4e_ex_comclear
 );
 check_upcall_same!(
     reovim_upcall_l4e_expand_packadd_dir,

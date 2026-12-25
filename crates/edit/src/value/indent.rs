@@ -1476,7 +1476,6 @@ pub(crate) fn change_indent(typ: i32, amount: i32, round: i32, changed: bool) {
     }
 }
 fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
-    let ex = core::ptr::from_mut(ex).cast::<c_void>();
     // SAFETY: `ex` is a valid mutable `Exarg`; `curwin`/`curbuf` are live.
     unsafe {
         let mut got_tab = false;
@@ -1490,7 +1489,7 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
         let mut indent_only = false;
         let list = crate::cursor::curwin().read(reovim_state::typed_refs::win::LIST);
         *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::LIST) = 0;
-        let mut p = load::<*mut u8>(ex, retired::EX_ARG);
+        let mut p = ex.arg;
         let arg_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let after_indentonly = if let Some(advance) = parse_retab_indentonly(arg_bytes) {
             indent_only = true;
@@ -1509,9 +1508,8 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
         } else {
             Some(build_nul_prefix(after_indentonly, ts_len))
         };
-        let mut line = load::<i32>(ex, retired::EX_LINE1);
-        while !reovim_base::editor_globals::got_int() && line <= load::<i32>(ex, retired::EX_LINE2)
-        {
+        let mut line = ex.line1;
+        while !reovim_base::editor_globals::got_int() && line <= ex.line2 {
             p = retired::native_edit_line(*host::current_buf(), line);
             let mut old_len = retired::native_edit_len(*host::current_buf(), line);
             let mut col = 0;
@@ -1530,7 +1528,7 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
                         got_tab = true;
                     }
                 } else {
-                    if got_tab || load::<i32>(ex, retired::EX_FORCEIT) != 0 && spaces > 1 {
+                    if got_tab || ex.forceit != 0 && spaces > 1 {
                         let virtual_len = (vcol - start_vcol) as i32;
                         spaces = virtual_len;
                         let mut tabs = 0;

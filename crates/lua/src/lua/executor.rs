@@ -1398,14 +1398,13 @@ runtime!(reovim_lua_exec_ga,(h,array:*mut crate::garray::GArray,name:*const u8)-
         ptr::null_mut());
 });
 runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
-    let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     if entry_trace::is_enabled() {
         let arg = (*command).arg;
         let arg_cstr = (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()));
         entry_trace::record_cstr("ex_lua", arg_cstr);
     }
     if *(*command).arg == 0 {
-        if (*command).address_count > 0 {
+        if (*command).addr_count > 0 {
             retired::cmd_source_buffer(command.cast(), true);
         } else {
             crate::message::emsg_cstr(reovim_base::errors::E_ARGREQ);
@@ -1413,15 +1412,15 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
         return;
     }
     let mut length = 0;
-    let code = crate::lua::OwnedCAlloc::from_xmalloc(retired::script_get(command.cast(), &mut length));
+    let code = crate::lua::OwnedCAlloc::from_xmalloc(retired::script_get(&mut *command, &mut length));
     if (*command).skip != 0 || code.is_null() {
         return;
     }
-    let wrapped = if (*command).index == crate::lua::converter::executor::retired::CMD_equal
+    let wrapped = if (*command).cmdidx == crate::lua::converter::executor::retired::CMD_equal
         || *code.as_ptr() == b'='
     {
         let off =
-            usize::from((*command).index != crate::lua::converter::executor::retired::CMD_equal);
+            usize::from((*command).cmdidx != crate::lua::converter::executor::retired::CMD_equal);
         let code_slice = core::slice::from_raw_parts(code.as_ptr().add(off), length.saturating_sub(off));
         Some(build_command(code_slice, b"vim._print(true, ", b")"))
     } else {
@@ -1442,7 +1441,6 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
     );
 });
 runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::abi_types::Exarg)->(),{
-    let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     reovim_lua_exec_file((*command).arg);
 });
 #[unsafe(no_mangle)]
@@ -2413,10 +2411,9 @@ fn lua_definition(reference: i32) -> Option<Vec<u8>> {
 }
 
 runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->(),{
-    let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     if retired::u_save(
-        (*command).firstline.wrapping_sub(1),
-        (*command).lastline.wrapping_add(1),
+        (*command).line1.wrapping_sub(1),
+        (*command).line2.wrapping_add(1),
     ) == 0
     {
         crate::message::emsg_cstr(c"cannot save undo information");
@@ -2441,8 +2438,8 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->()
         return;
     }
     let previous = crate::value::window::host::curbuf_live().map(reovim_base::typed_refs::LiveBuffer::raw);
-    let mut line = (*command).firstline;
-    while line <= (*command).lastline {
+    let mut line = (*command).line1;
+    while line <= (*command).line2 {
         let Some(live_buf) = crate::value::window::host::curbuf_live() else {
             break;
         };
@@ -2540,7 +2537,7 @@ fn modifier(index: usize) -> i32 {
             .cast::<i32>()
     }
 }
-runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expression::evaluator::userfunc::ExCommand,preview:bool)->i32,{
+runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expression::evaluator::userfunc::Exarg,preview:bool)->i32,{
     entry_trace::record("nlua_do_ucmd", None);
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
@@ -2552,11 +2549,11 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
     let ucmd_name = *user.byte_add(crate::lua::converter::executor::retired::UCMD_OFFSETS[0]).cast::<*const u8>();
     lua.push_cstr(core::ffi::CStr::from_ptr(ucmd_name.cast()));
     lua.set_field(-2, c"name");
-    lua.push_bool((*command).force == 1);
+    lua.push_bool((*command).forceit == 1);
     lua.set_field(-2, c"bang");
-    lua.push_integer((*command).firstline as isize);
+    lua.push_integer((*command).line1 as isize);
     lua.set_field(-2, c"line1");
-    lua.push_integer((*command).lastline as isize);
+    lua.push_integer((*command).line2 as isize);
     lua.set_field(-2, c"line2");
     lua.create_table(0, 0);
     lua.push_cstr(core::ffi::CStr::from_ptr((*command).arg.cast()));
@@ -2589,7 +2586,7 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
         lua.pop(1);
         for index in 0..(*command).argc {
             let arg_ptr = *(*command).args.add(index);
-            let arg_len = *(*command).arg_lengths.add(index);
+            let arg_len = *(*command).arglens.add(index);
             let slice = if arg_ptr.is_null() || arg_len == 0 {
                 &[]
             } else {
@@ -2600,14 +2597,14 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
         }
     }
     lua.set_field(-2, c"fargs");
-    let reg = [(*command).register as u8];
+    let reg = [(*command).regname as u8];
     lua.push_bytes(if reg[0] == 0 { &[] } else { &reg });
     lua.set_field(-2, c"reg");
-    lua.push_integer((*command).address_count as isize);
+    lua.push_integer((*command).addr_count as isize);
     lua.set_field(-2, c"range");
     lua.push_integer(
-        if (*command).address_count > 0 {
-            (*command).lastline as isize
+        if (*command).addr_count > 0 {
+            (*command).line2 as isize
         } else {
             *user.byte_add(crate::lua::converter::executor::retired::UCMD_OFFSETS[2]).cast::<i64>() as isize
         },

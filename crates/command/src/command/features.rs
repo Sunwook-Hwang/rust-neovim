@@ -122,7 +122,7 @@ pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
         e.set_error(c"E12: Command not allowed in secure mode in current dir or tag search");
     } else if e.cmdidx == id(0) {
         // SAFETY: `arg` is the NUL-terminated argument of the live command.
-        unsafe { super::ex_docmd_retired::do_autocmd(e.as_mut_ptr().cast(), e.arg, e.forceit) };
+        unsafe { super::ex_docmd_retired::do_autocmd(&mut *e.as_mut_ptr(), e.arg, e.forceit) };
     } else {
         // SAFETY: `arg` is the NUL-terminated argument of the live command.
         unsafe { super::ex_docmd_retired::do_augroup(e.arg, e.forceit != 0) };

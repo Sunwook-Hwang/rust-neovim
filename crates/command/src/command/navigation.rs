@@ -361,8 +361,7 @@ pub(crate) fn reovim_ex_do_buffer(e: &mut ExCommand<'_>) {
 }
 fn buffer(e: &mut ExCommand<'_>, start: i32, direction: i32, use_line2: bool) {
     let count = if use_line2 { e.line2 } else { 0 };
-    // SAFETY: `e` is the live command record.
-    unsafe { super::ex_docmd_retired::goto_buffer(e.as_mut_ptr().cast(), start, direction, count) };
+    super::ex_docmd_retired::goto_buffer(e, start, direction, count);
     if let Some(command) = e.plus_cmd() {
         super::ex_docmd_retired::do_cmdline_cmd(command);
     }
@@ -696,7 +695,7 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
     }
 }
 pub extern "C-unwind" fn reovim_ex_new_tab() {
-    let mut e = super::ex_docmd_retired::empty_exarg();
+    let mut e = Exarg::new();
     e.cmdidx = id(18);
     let mut line = *b"tabn\0";
     let mut command = ExCommand::with_line(&mut e, &mut line, 4).expect("line ends with NUL");

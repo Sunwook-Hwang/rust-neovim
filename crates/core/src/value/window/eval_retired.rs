@@ -471,13 +471,13 @@ pub(crate) fn reovim_buffer_read_file(
     full: Option<&core::ffi::CStr>,
     name: Option<&core::ffi::CStr>,
     lines: i32,
-    args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
+    args: Option<&crate::value::abi_types::Exarg>,
     flags: i32,
     silent: bool,
 ) -> i32 {
     let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let args_ptr = args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
+    let args_ptr = args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut());
     // SAFETY: `full_ptr`/`name_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
     unsafe {
         readfile(
@@ -486,7 +486,7 @@ pub(crate) fn reovim_buffer_read_file(
             lines,
             0,
             MAXLNUM,
-            args_ptr.cast(),
+            args_ptr,
             flags | READ_BUFFER,
             silent,
         )

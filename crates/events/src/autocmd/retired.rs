@@ -639,7 +639,7 @@ entry_fn!(
     registry::reovim_autocmd_delete_id(id, NO_HOST)
 );
 entry_fn!(
-    do_autocmd(eap: *mut c_void, arg_in: *mut u8, forceit: i32) -> (),
+    do_autocmd(eap: &mut crate::value::abi_types::Exarg, arg_in: *mut u8, forceit: i32) -> (),
     commands::reovim_autocmd_command(eap, arg_in, forceit, NO_HOST)
 );
 entry_fn!(
@@ -690,10 +690,6 @@ entry_fn!(
         command: handler_cmd,
         callback: handler_fn,
     })
-);
-entry_fn!(
-    extern "C-unwind" ex_doautoall(eap: *mut crate::value::abi_types::Exarg) -> (),
-    context::reovim_autocmd_all_buffers(eap.cast())
 );
 entry_fn!(
     aucmd_defer(

@@ -229,7 +229,7 @@ macro_rules! ex_entry {
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name(eap: *mut crate::value::abi_types::Exarg) {
             unsafe {
-                super::entry::reovim_mapping_ex(eap.cast(), $kind, core::ptr::null())
+                super::entry::reovim_mapping_ex(&*eap, $kind)
             }
         }
     )*};

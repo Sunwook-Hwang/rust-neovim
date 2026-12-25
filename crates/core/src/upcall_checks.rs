@@ -12,7 +12,7 @@ use reovim_state::garray::GArray;
 use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
 use reovim_state::upcalls;
 use reovim_state::value::Value;
-use reovim_state::value::abi_types::ExCommand;
+use reovim_state::value::abi_types::Exarg;
 use reovim_state::value::abi_types::ScriptContext;
 
 macro_rules! check_upcall {
@@ -127,7 +127,7 @@ check_upcall!(
 check_upcall!(
     reovim_lua_do_ucmd,
     executor::reovim_lua_do_ucmd,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut ExCommand, bool) -> i32
+    unsafe extern "C-unwind" fn(*mut c_void, *mut Exarg, bool) -> i32
 );
 check_upcall!(
     api_free_luaref,

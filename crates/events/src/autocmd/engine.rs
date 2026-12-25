@@ -269,13 +269,14 @@ pub(super) fn apply(
                 *active = &mut apc;
                 apc.data = data;
                 let saved_bang = super::retired::reovim_autocmd_get_bang();
-                let saved_cmdarg = if !eap.is_null() {
-                    let s = super::retired::set_cmdarg(&*eap.cast());
-                    super::retired::reovim_autocmd_set_bang(*field::<i32>(eap, FORCE_OFFSET) as i64);
-                    Some(s)
-                } else {
-                    None
-                };
+                let saved_cmdarg =
+                    if let Some(command) = eap.cast::<crate::value::abi_types::Exarg>().as_ref() {
+                        let s = super::retired::set_cmdarg(command);
+                        super::retired::reovim_autocmd_set_bang(i64::from(command.forceit));
+                        Some(s)
+                    } else {
+                        None
+                    };
                 result = true;
                 if super::retired::nesting() == 1 {
                     super::retired::check_lnums(true);
@@ -360,8 +361,6 @@ pub(crate) const MAX_PATH: usize = 4096;
 pub(crate) const STACK_TYPE: i32 = 3;
 /// `DOCMD_NOWAIT | DOCMD_VERBOSE | DOCMD_REPEAT`
 pub(crate) const CMD_FLAGS: i32 = 7;
-/// `offsetof(exarg_T, forceit)`
-pub(crate) const FORCE_OFFSET: usize = reovim_base::typed_refs::exarg::COMMAND_FORCE.offset();
 
 /// Owned copies of file names made per autocmd fire (RS-127 test hook).
 pub(crate) static FIRE_COPIES: core::sync::atomic::AtomicU64 =

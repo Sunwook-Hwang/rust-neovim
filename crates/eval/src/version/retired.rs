@@ -12,7 +12,7 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
-use reovim_base::typed_refs::{LiveBuffer, LiveExarg, LiveWindow, buf, exarg, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 use std::ffi::CString;
 
 const K_UI_MESSAGES: i32 = 4;
@@ -171,8 +171,7 @@ pub extern "C" fn has_vim_patch(n: c_int, major_minor_version: c_int) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_version(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` on the main thread.
-    let live_ex = unsafe { LiveExarg::from_raw(eap.cast()) };
-    let empty_args = live_ex.is_some_and(|ex| ex.read_cstr_bytes(exarg::ARGUMENT).is_empty());
+    let empty_args = unsafe { &*eap }.argument().is_empty();
     display::reovim_ex_version(empty_args, K_UI_MESSAGES);
 }
 

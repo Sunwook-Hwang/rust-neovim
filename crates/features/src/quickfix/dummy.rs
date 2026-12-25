@@ -38,7 +38,7 @@ fn restore(start: *mut u8) {
         current_directory(&mut now);
         if CStr::from_ptr(start.cast()).to_bytes() != CStr::from_ptr(now.as_ptr().cast()).to_bytes()
         {
-            let mut e = retired::empty_exarg();
+            let mut e = Exarg::new();
             e.arg = start;
             e.cmdidx = IDS[usize::from(
                 !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(

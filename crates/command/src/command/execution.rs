@@ -90,7 +90,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
 ) -> *mut u8 {
     unsafe {
         let frame = CommandFrame::enter();
-        let mut e = super::ex_docmd_retired::empty_exarg();
+        let mut e = crate::value::abi_types::Exarg::new();
         e.line1 = 1;
         e.line2 = 1;
         if *super::lifecycle::quit_more() != 0
@@ -127,7 +127,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 || reovim_base::editor_globals::did_throw()
                 || (*stack).top().is_some_and(|level| !level.is(flag::ACTIVE)))
                 as i32;
-            let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());
+            let mut tail = reovim_cmd_after_range((&raw mut e).cast());
             reovim_ex_profile_command(&e, &*stack, source);
             if !reovim_base::editor_globals::exiting() {
                 super::ex_docmd_retired::dbg_check_breakpoint(&*(&raw const e).cast());

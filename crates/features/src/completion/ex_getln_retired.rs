@@ -42,12 +42,7 @@ use crate::upcalls_l6_ui::{
 
 // Verified C struct sizes, offsets, and enum constants (probed against Neovim headers).
 pub(super) const EXPAND_SIZE: usize = 392;
-const EXARG_SIZE: usize = size_of::<crate::value::abi_types::Exarg>();
-const EXARG_CMD_OFFSET: usize = 40;
-const EXARG_LINE1_OFFSET: usize = 84;
-const EXARG_LINE2_OFFSET: usize = 88;
-const EXARG_ADDR_TYPE_OFFSET: usize = 92;
-const ADDR_LINES: i32 = 0;
+pub(super) const ADDR_LINES: i32 = 0;
 const DOCMD_NOWAIT: i32 = 2;
 const EVENT_CMDLINELEAVEPRE: i32 = 28;
 const EVENT_CMDWINENTER: i32 = 30;
@@ -166,22 +161,6 @@ pub fn c_reovim_cmdline_special_ui(character: i32, shift: bool, level: i32) {
 /// Returns the editor-thread `cedit_key` slot pointer.
 pub fn c_reovim_cmdline_edit_key() -> *mut i32 {
     EX_GETLN_STATE.with(|s| s.cedit_key.as_ptr())
-}
-
-/// # Safety
-/// Initializes `exarg_T` storage at `command` with `line1 = 1`, `line2 = 1`, `cmd = text`, `addr_type = ADDR_LINES`.
-pub unsafe extern "C" fn c_reovim_search_parse_initialize(command: *mut c_void, text: *mut u8) {
-    // SAFETY: Caller passes writable `exarg_T` storage of at least `EXARG_SIZE` bytes.
-    unsafe {
-        let base = command.cast::<u8>();
-        ptr::write_bytes(base, 0, EXARG_SIZE);
-        base.add(EXARG_LINE1_OFFSET).cast::<i32>().write(1);
-        base.add(EXARG_LINE2_OFFSET).cast::<i32>().write(1);
-        base.add(EXARG_CMD_OFFSET).cast::<*mut u8>().write(text);
-        base.add(EXARG_ADDR_TYPE_OFFSET)
-            .cast::<i32>()
-            .write(ADDR_LINES);
-    }
 }
 
 /// Returns the static `incsearch_state_T` field offset table.

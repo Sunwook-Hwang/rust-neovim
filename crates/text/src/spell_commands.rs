@@ -12,10 +12,7 @@ use crate::upcalls::{
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
 use core::sync::atomic::Ordering;
-use reovim_base::{
-    live_state,
-    typed_refs::{LiveExarg, exarg},
-};
+use reovim_base::live_state;
 
 const CMD_SPELLWRONG: i32 = 427;
 const CMD_SPELLRARE: i32 = 425;
@@ -87,25 +84,18 @@ pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
     }
 }
 /// `:spellgood`, `:spellwrong`, `:spellrare` and `:spellundo`.
-pub fn ex_spell(command: LiveExarg<'_>) {
-    let id = command.read(exarg::COMMAND_ID);
+pub fn ex_spell(id: i32, force: bool, count: i32, word: &[u8]) {
     let what = match id {
         CMD_SPELLWRONG => SPELL_ADD_BAD,
         CMD_SPELLRARE => SPELL_ADD_RARE,
         _ => SPELL_ADD_GOOD,
     };
-    let index = if command.read(exarg::COMMAND_FORCE) != 0 {
-        0
-    } else {
-        command.read(exarg::LAST_LINE)
-    };
-    let word = command.read_cstr_bytes(exarg::ARGUMENT);
+    let index = if force { 0 } else { count };
     wordlist::add_word(word, what, index, id == CMD_SPELLUNDO);
 }
 
 /// `:mkspell[!] [-ascii] {outname} {inname} ...`
-pub fn ex_mkspell(command: LiveExarg<'_>) {
-    let argument = command.read_cstr_bytes(exarg::ARGUMENT);
+pub fn ex_mkspell(argument: &[u8], force: bool) {
     let (names, ascii) = match argument.strip_prefix(b"-ascii") {
         Some(rest) => {
             let blanks = rest.iter().take_while(|&&b| b == b' ' || b == b'\t');
@@ -120,7 +110,6 @@ pub fn ex_mkspell(command: LiveExarg<'_>) {
         return;
     };
     let files: Vec<&core::ffi::CStr> = expanded.names().collect();
-    let force = command.read(exarg::COMMAND_FORCE) != 0;
     builder::build(&files, ascii, force, false);
 }
 

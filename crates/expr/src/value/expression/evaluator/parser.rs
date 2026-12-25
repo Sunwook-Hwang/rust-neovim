@@ -1434,10 +1434,10 @@ parser!(restore_v_event, (e, event: *mut Dict, saved: *mut SavedEvent) -> (), {
     }
 });
 parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value, {
-    // SAFETY: `source` is a NUL-terminated expression and `command` is NULL or a live `ExCommand`.
+    // SAFETY: `source` is a NUL-terminated expression and `command` is NULL or a live `Exarg`.
     unsafe {
         let tv = crate::allocation::xmalloc(size_of::<Value>()).cast();
-        let mut context = EvalArg::for_command(!command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0);
+        let mut context = EvalArg::for_command(!command.is_null() && (*command.cast::<userfunc::Exarg>()).skip != 0);
         let result = if simple {
             eval0_simple_funccal(e, source, tv, command, &mut context)
         } else {

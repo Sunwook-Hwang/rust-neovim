@@ -4724,45 +4724,6 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
         command_next(args, line.check_nextcmd(pos));
     });
 }
-fn zeroed_exarg() -> crate::value::abi_types::Exarg {
-    crate::value::abi_types::Exarg {
-        arg: ptr::null_mut(),
-        args: ptr::null_mut(),
-        arglens: ptr::null_mut(),
-        argc: 0,
-        nextcmd: ptr::null_mut(),
-        cmd: ptr::null_mut(),
-        cmdlinep: ptr::null_mut(),
-        cmdline_tofree: ptr::null_mut(),
-        cmdidx: 0,
-        argt: 0,
-        skip: 0,
-        forceit: 0,
-        addr_count: 0,
-        line1: 0,
-        line2: 0,
-        addr_type: 0,
-        flags: 0,
-        do_ecmd_cmd: ptr::null_mut(),
-        do_ecmd_lnum: 0,
-        append: 0,
-        usefilter: 0,
-        amount: 0,
-        regname: 0,
-        force_bin: 0,
-        read_edit: 0,
-        mkdir_p: 0,
-        force_ff: 0,
-        force_enc: 0,
-        bad_char: 0,
-        useridx: 0,
-        errmsg: ptr::null_mut(),
-        source: crate::value::abi_types::SourceSlot::NONE,
-        cstack: ptr::null_mut(),
-        line_end: ptr::null_mut(),
-        line_kept: ptr::null_mut(),
-    }
-}
 
 fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CStr) {
     with_command_line(args, |args, line| command_next(args, line.check_nextcmd(0)));
@@ -4777,7 +4738,7 @@ fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CS
 }
 fn syn_maybe_enable() {
     if !syn_hf::did_syntax_onoff() {
-        let mut args = zeroed_exarg();
+        let mut args = crate::value::abi_types::Exarg::new();
         args.arg = c"".as_ptr().cast_mut().cast();
         syn_cmd_onoff(&mut args, c"syntax");
     }

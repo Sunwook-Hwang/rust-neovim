@@ -1,6 +1,6 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
 use crate::hashtab::HashTable;
-use crate::value::abi_types::{ExCommand, OptionValue, SavedEvent, ScriptContext};
+use crate::value::abi_types::{Exarg, OptionValue, SavedEvent, ScriptContext};
 use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
 use core::ffi::c_void;
@@ -46,8 +46,8 @@ r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
 r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
 r!(reovim_upcall_l4e_x_get_user_var_name, (&reovim_base::expand::Expand, N) -> *mut u8);
-c!(reovim_upcall_l4e_x_ex_breakadd, (*mut ExCommand));
-c!(reovim_upcall_l4e_x_dbg_check_skipped, (*mut ExCommand) -> B);
+c!(reovim_upcall_l4e_x_ex_breakadd, (*mut Exarg));
+c!(reovim_upcall_l4e_x_dbg_check_skipped, (*mut Exarg) -> B);
 r!(reovim_upcall_l4e_x_get_expr_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 r!(reovim_upcall_l4e_x_get_function_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_modify_fname, (*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N);

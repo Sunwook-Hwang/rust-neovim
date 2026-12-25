@@ -5,7 +5,7 @@
 //! the script reader joins `\` lines before the command runs, and nothing in the parser asks
 //! `EvalArg` for another line. So a cursor only ever borrows, and no parser function writes to
 //! the text.
-use super::userfunc::ExCommand;
+use super::userfunc::Exarg;
 use core::ffi::CStr;
 use std::ffi::CString;
 
@@ -159,10 +159,10 @@ pub(super) enum NameError {
 /// The text from `at` to the end of the line of `command`. A line of many commands has one end, and
 /// looking for it at every command would read the whole line each time. `None` when the end is not
 /// known or `at` is not in the line.
-pub(super) fn command_text(command: Option<&ExCommand>, at: *const u8) -> Option<&CStr> {
+pub(super) fn command_text(command: Option<&Exarg>, at: *const u8) -> Option<&CStr> {
     let command = command?;
     let end = command.line_end.cast_const();
-    let line = command.command.cast_const()..=end;
+    let line = command.cmd.cast_const()..=end;
     if !line.contains(&at) {
         return None;
     }
@@ -176,7 +176,7 @@ pub(super) fn command_text(command: Option<&ExCommand>, at: *const u8) -> Option
 }
 
 /// The argument of `command`, up to the end of its line.
-pub(super) fn command_argument(command: &ExCommand) -> &CStr {
+pub(super) fn command_argument(command: &Exarg) -> &CStr {
     command_text(Some(command), command.arg).unwrap_or_else(|| {
         // SAFETY: the ex dispatcher passes a live command whose argument is NUL-terminated and
         // stays in place while the command runs.
@@ -192,7 +192,7 @@ pub(super) fn command_argument(command: &ExCommand) -> &CStr {
 #[inline]
 pub(super) unsafe fn with_cursor<R>(
     arg: *mut *mut u8,
-    command: Option<&ExCommand>,
+    command: Option<&Exarg>,
     parse: impl FnOnce(&mut Cursor<'_>) -> R,
 ) -> R {
     // SAFETY: the caller vouches for the string; the cursor stays inside it.

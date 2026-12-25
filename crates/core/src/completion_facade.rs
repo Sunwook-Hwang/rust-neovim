@@ -195,7 +195,6 @@ pub mod user_context {
             reovim_upcall_feat_cmp_add_win_cmd_modifiers as add_win_cmd_modifiers,
             reovim_upcall_feat_cmp_cmdcomplete_str_to_type as cmdcomplete_str_to_type,
             reovim_upcall_feat_cmp_cmdcomplete_type_to_str as cmdcomplete_type_to_str,
-            reovim_upcall_feat_cmp_do_ucmd as do_ucmd,
             reovim_upcall_feat_cmp_find_ucmd as find_ucmd,
             reovim_upcall_feat_cmp_parse_compl_arg as parse_compl_arg,
             reovim_upcall_feat_cmp_uc_mods as uc_mods,

@@ -235,7 +235,7 @@ pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
             count.to_string().into_bytes()
         };
         arg.push(0);
-        let mut e: Exarg = core::mem::zeroed();
+        let mut e = Exarg::new();
         e.arg = arg.as_mut_ptr();
         e.cmdidx = if put { h.put } else { h.get };
         e.line1 = load(

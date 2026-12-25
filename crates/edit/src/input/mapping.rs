@@ -1902,11 +1902,11 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
         items,
     }
 });
-export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
-    let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
-    let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<i32>()!=0;let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0));
+export!(reovim_do_exmap,(command:&crate::value::abi_types::Exarg,abbreviation:i32)->(),h,{
+    let mut text= command.cmd;
+    let force= command.forceit!=0;let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0));
     let map_type=match *text {b'n'=>MAPTYPE_NOREMAP,b'u'=>MAPTYPE_UNMAP,_=>MAPTYPE_MAP};let mut args = MapArguments::default();
-    let argument= *command.cast::<u8>().add(crate::input::EX_ARGUMENT).cast::<*mut u8>();
+    let argument= command.arg;
     let parsed=reovim_str_to_mapargs(argument,map_type==MAPTYPE_UNMAP,&mut args);
     if parsed==0 {
         match reovim_buf_do_map(map_type,&mut args,mode,abbreviation!=0,*host::current_buffer()) {

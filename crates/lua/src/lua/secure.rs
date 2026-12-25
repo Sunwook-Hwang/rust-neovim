@@ -1,6 +1,5 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
 use super::*;
-use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
 
 const INVALID_ARG: &core::ffi::CStr = c"E475: Invalid argument: %s";
@@ -120,8 +119,7 @@ fn lua_trust(action: TrustAction, path: Option<&CStr>) -> bool {
 /// Retains Neovim's `ex_trust` C entry point contract.
 #[unsafe(export_name = "ex_trust")]
 pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut crate::value::abi_types::Exarg) {
-    let command = command.cast::<ExCommand>();
-    // SAFETY: Caller supplies a valid `ExCommand` pointer whose `arg` is a NUL-terminated C string.
+    // SAFETY: Caller supplies a valid `Exarg` pointer whose `arg` is a NUL-terminated C string.
     let arg = unsafe { CStr::from_ptr((*command).arg.cast()) };
     match parse_ex_trust_args(arg) {
         Ok((action, path)) => {

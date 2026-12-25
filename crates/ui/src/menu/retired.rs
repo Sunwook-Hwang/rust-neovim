@@ -51,15 +51,8 @@ pub(super) const HLF_D: i32 = 5;
 pub(super) const HLF_8: i32 = 1;
 /// `EVENT_MENUPOPUP` (auevents_enum.generated.h).
 pub(super) const EVENT_MENUPOPUP: i32 = 83;
-/// `exarg_T`, `buf_T` and `win_T` offsets of the original initializer, in its order:
-/// `addr_count`, `line1`, `line2`, `b_visual`, `w_cursor`, `w_curswant`, `arg`.
-pub(super) const EXECUTION_OFFSETS: [usize; 7] = [80, 84, 88, 1424, 136, 148, 0];
-/// `exarg_T` offsets the entry points read: `cmd`, `arg`, `forceit`, `addr_count`, `line2`.
-const EA_CMD: usize = 40;
-const EA_ARG: usize = 0;
-const EA_FORCEIT: usize = 76;
-const EA_ADDR_COUNT: usize = 80;
-const EA_LINE2: usize = reovim_base::typed_refs::exarg::LAST_LINE.offset();
+/// `offsetof(buf_T, b_visual)`
+pub(super) const BUFFER_VISUAL: usize = 1424;
 pub(super) const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
@@ -188,18 +181,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
 use crate::screen::load as field;
 
 /// The constants the ported callbacks and entry points use, in this order, for the test:
-/// `HLF_D`, `HLF_8`, `EVENT_MENUPOPUP`, the `exarg_T` offsets of `cmd`, `arg`, `forceit`,
-/// `addr_count`, `line2`.
-pub static reovim_menu_native_constants: [usize; 8] = [
-    HLF_D as usize,
-    HLF_8 as usize,
-    EVENT_MENUPOPUP as usize,
-    EA_CMD,
-    EA_ARG,
-    EA_FORCEIT,
-    EA_ADDR_COUNT,
-    EA_LINE2,
-];
+/// `HLF_D`, `HLF_8`, `EVENT_MENUPOPUP`.
+pub static reovim_menu_native_constants: [usize; 3] =
+    [HLF_D as usize, HLF_8 as usize, EVENT_MENUPOPUP as usize];
 
 // C entry points of the retired file; each calls the Rust kernel with the tables above.
 
@@ -208,14 +192,15 @@ pub static reovim_menu_native_constants: [usize; 8] = [
 /// # Safety
 /// `eap` is a live Ex command argument.
 pub unsafe extern "C-unwind" fn ex_menu(eap: *mut crate::value::abi_types::Exarg) {
-    let eap: *const c_void = eap.cast();
+    // SAFETY: `eap` is a live Ex command argument.
     unsafe {
+        let command = &*eap;
         reovim_ex_menu(
-            field(eap, EA_CMD),
-            field(eap, EA_ARG),
-            field(eap, EA_FORCEIT),
-            field(eap, EA_ADDR_COUNT),
-            field(eap, EA_LINE2),
+            command.cmd,
+            command.arg,
+            command.forceit != 0,
+            command.addr_count,
+            command.line2,
         )
     }
 }
@@ -250,9 +235,8 @@ pub fn show_popupmenu() {
 /// # Safety
 /// `eap` is a live Ex command argument.
 pub unsafe extern "C-unwind" fn ex_emenu(eap: *mut crate::value::abi_types::Exarg) {
-    let eap: *const c_void = eap.cast();
     // SAFETY: the caller upholds the C contract.
-    unsafe { reovim_ex_emenu(eap) }
+    unsafe { reovim_ex_emenu(&*eap) }
 }
 /// `void ex_menutranslate(exarg_T *eap)`
 ///
@@ -260,9 +244,8 @@ pub unsafe extern "C-unwind" fn ex_emenu(eap: *mut crate::value::abi_types::Exar
 /// `eap` is a live Ex command argument.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_menutranslate(eap: *mut crate::value::abi_types::Exarg) {
-    let eap: *const c_void = eap.cast();
     // SAFETY: `eap` is a live Ex command argument.
-    unsafe { ex_menutranslate_impl(field(eap, EA_ARG), reovim_menu_native_translation_error) }
+    unsafe { ex_menutranslate_impl((*eap).arg, reovim_menu_native_translation_error) }
 }
 pub static reovim_menu_execution_host: u8 = 0;
 pub static reovim_menu_popup_host: u8 = 0;
