@@ -360,50 +360,57 @@ pub(crate) fn is_tag_header_or_meta_line(line: &[u8]) -> bool {
     prefix <= b"!_TAG_".as_slice()
         || (line.first() == Some(&b'!') && line.get(1).is_some_and(u8::is_ascii_lowercase))
 }
+/// Returns the NUL-terminated prefix of a byte buffer as a slice.
+#[inline]
+fn cstr_bytes(buf: &[u8]) -> &[u8] {
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    &buf[..end]
+}
+
+/// Pure Safe Rust equivalent of `reovim_text_blank`: skips leading ASCII spaces/tabs
+/// and returns true when the first remaining byte is NUL, CR, LF, or end-of-slice.
+#[inline]
+fn is_blank_line_bytes(line: &[u8]) -> bool {
+    let first = line.iter().copied().find(|&b| !matches!(b, b' ' | b'\t'));
+    matches!(first, None | Some(0 | b'\r' | b'\n'))
+}
+
 pub(crate) fn reovim_tag_help_init(s: &mut State) -> bool {
-    // SAFETY: `s.filename` holds a NUL-terminated path and global option pointers are initialized.
-    unsafe {
-        let name_bytes = if s.text {
-            &[][..]
-        } else {
-            CStr::from_ptr(s.filename.as_ptr().cast()).to_bytes()
-        };
-        s.language = extract_help_lang_bytes(name_bytes, s.text);
-        let lang = [s.language[0], s.language[1]];
-        let wanted = s.language_find;
-        if !wanted.is_null() {
-            let wanted_bytes = CStr::from_ptr(wanted.cast()).to_bytes();
-            if !lang.eq_ignore_ascii_case(wanted_bytes) {
-                return false;
-            }
+    let name_bytes = if s.text {
+        &[][..]
+    } else {
+        cstr_bytes(&s.filename)
+    };
+    s.language = extract_help_lang_bytes(name_bytes, s.text);
+    let lang = [s.language[0], s.language[1]];
+    let wanted = s.language_find;
+    if !wanted.is_null() {
+        // SAFETY: `s.language_find` points to a NUL-terminated language suffix in the search pattern.
+        let wanted_bytes = unsafe { CStr::from_ptr(wanted.cast()).to_bytes() };
+        if !lang.eq_ignore_ascii_case(wanted_bytes) {
+            return false;
         }
-        let buf_name = if s.flags & 128 != 0 && wanted.is_null() {
-            let buffer_name = *(*super::retired::curbuf_ptr())
-                .cast::<u8>()
-                .add(BUFFER_NAME)
-                .cast::<*mut u8>();
-            if buffer_name.is_null() {
-                None
-            } else {
-                Some(CStr::from_ptr(buffer_name.cast()).to_bytes())
-            }
-        } else {
-            None
-        };
-        let helplang = reovim_base::option_values::HELPLANG.read();
-        let helplang = helplang.to_bytes();
-        s.priority = compute_help_lang_priority(&lang, helplang, buf_name);
-        true
     }
+    let buf_name = if s.flags & 128 != 0 && wanted.is_null() {
+        crate::value::window::host::curbuf_live()
+            .and_then(|buf| buf.read_cstr(reovim_base::typed_refs::buf::FNAME))
+            .map(CStr::to_bytes)
+    } else {
+        None
+    };
+    let helplang = reovim_base::option_values::HELPLANG.read();
+    let helplang = helplang.to_bytes();
+    s.priority = compute_help_lang_priority(&lang, helplang, buf_name);
+    true
 }
 pub(crate) fn reovim_tag_stream_start(
     s: &mut State,
     sort_case: &mut bool,
     info: &mut SearchInfo,
 ) -> bool {
-    // SAFETY: `s.line` is NUL-terminated and global option pointers are initialized.
+    let line_bytes = cstr_bytes(&s.line);
+    // SAFETY: `s.conversion` and the global `ENCODING` option are initialized on the editor main thread.
     unsafe {
-        let line_bytes = CStr::from_ptr(s.line.as_ptr().cast()).to_bytes();
         if is_tag_header_or_meta_line(line_bytes) {
             return match parse_tag_header_bytes(line_bytes) {
                 TagHeader::NotHeader => true,
@@ -488,40 +495,37 @@ pub(crate) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
         }
     }
     let mut eof;
-    // SAFETY: `s.line` is NUL-terminated after every `file.read_line` call.
-    unsafe {
-        if s.state == 2 || s.state == 3 {
-            i.used = i.current;
-            file.seek(i.current);
+    if s.state == 2 || s.state == 3 {
+        i.used = i.current;
+        file.seek(i.current);
+        eof = file.read_line(&mut s.line);
+        if !eof && i.current != 0 {
+            i.current = file.tell();
+            if i.current == i.high {
+                file.seek(i.low);
+                i.current = i.low;
+            }
             eof = file.read_line(&mut s.line);
-            if !eof && i.current != 0 {
-                i.current = file.tell();
-                if i.current == i.high {
-                    file.seek(i.low);
-                    i.current = i.low;
-                }
-                eof = file.read_line(&mut s.line);
+        }
+        while !eof && is_blank_line_bytes(&s.line) {
+            i.current = file.tell();
+            eof = file.read_line(&mut s.line);
+        }
+        if eof {
+            s.state = 3;
+            i.matched = file.tell();
+            i.current = i.used;
+            return 3;
+        }
+    } else {
+        loop {
+            eof = file.read_line(&mut s.line);
+            if eof || !is_blank_line_bytes(&s.line) {
+                break;
             }
-            while !eof && crate::text::reovim_text_blank(s.line.as_ptr()) {
-                i.current = file.tell();
-                eof = file.read_line(&mut s.line);
-            }
-            if eof {
-                s.state = 3;
-                i.matched = file.tell();
-                i.current = i.used;
-                return 3;
-            }
-        } else {
-            loop {
-                eof = file.read_line(&mut s.line);
-                if eof || !crate::text::reovim_text_blank(s.line.as_ptr()) {
-                    break;
-                }
-            }
-            if eof {
-                return 2;
-            }
+        }
+        if eof {
+            return 2;
         }
     }
     1
@@ -551,9 +555,24 @@ pub(crate) fn reovim_tag_convert_line(s: &mut State) {
 #[cfg(test)]
 mod tag_stream_safe_tests {
     use super::{
-        TagHeader, compute_help_lang_priority, extract_help_lang_bytes, is_tag_header_or_meta_line,
-        parse_tag_header_bytes,
+        TagHeader, compute_help_lang_priority, cstr_bytes, extract_help_lang_bytes,
+        is_blank_line_bytes, is_tag_header_or_meta_line, parse_tag_header_bytes,
     };
+
+    #[test]
+    fn cstr_bytes_and_blank_line_match_c_semantics() {
+        assert_eq!(cstr_bytes(b"tags-ja\0trailing"), b"tags-ja");
+        assert_eq!(cstr_bytes(b"\0abc"), b"");
+        assert_eq!(cstr_bytes(b"no-nul"), b"no-nul");
+
+        assert!(is_blank_line_bytes(b""));
+        assert!(is_blank_line_bytes(b"\0foo"));
+        assert!(is_blank_line_bytes(b" \t \0foo"));
+        assert!(is_blank_line_bytes(b" \t\r\n\0"));
+        assert!(is_blank_line_bytes(b"\t\n\0"));
+        assert!(!is_blank_line_bytes(b" \t!_TAG_FILE_SORTED\0"));
+        assert!(!is_blank_line_bytes(b"\x0c\0"));
+    }
 
     #[test]
     fn help_lang_extraction_and_priority_match_vim_rules() {
