@@ -1138,6 +1138,55 @@ fn apply_init_gui_color(
     *color != old_color || *color_index != old_index
 }
 
+fn apply_init_rgb_channels(
+    index: i32,
+    init: bool,
+    normal: bool,
+    entry: &init_tables::InitDef,
+) -> bool {
+    let mut did_change = false;
+    if entry.rgb_fg_idx != init_tables::RGB_UNSET {
+        let cur = host::get_group(index);
+        let (mut color, mut color_index) = (cur.rgb_fg, cur.rgb_fg_index);
+        did_change |=
+            apply_init_gui_color(index, init, entry.rgb_fg_idx, &mut color, &mut color_index);
+        host::update_group(index, |g| {
+            g.rgb_fg = color;
+            g.rgb_fg_index = color_index;
+        });
+        if normal {
+            reovim_base::editor_globals::set_normal_fg(color);
+        }
+    }
+    if entry.rgb_bg_idx != init_tables::RGB_UNSET {
+        let cur = host::get_group(index);
+        let (mut color, mut color_index) = (cur.rgb_bg, cur.rgb_bg_index);
+        did_change |=
+            apply_init_gui_color(index, init, entry.rgb_bg_idx, &mut color, &mut color_index);
+        host::update_group(index, |g| {
+            g.rgb_bg = color;
+            g.rgb_bg_index = color_index;
+        });
+        if normal {
+            reovim_base::editor_globals::set_normal_bg(color);
+        }
+    }
+    if entry.rgb_sp_idx != init_tables::RGB_UNSET {
+        let cur = host::get_group(index);
+        let (mut color, mut color_index) = (cur.rgb_sp, cur.rgb_sp_index);
+        did_change |=
+            apply_init_gui_color(index, init, entry.rgb_sp_idx, &mut color, &mut color_index);
+        host::update_group(index, |g| {
+            g.rgb_sp = color;
+            g.rgb_sp_index = color_index;
+        });
+        if normal {
+            reovim_base::editor_globals::set_normal_sp(color);
+        }
+    }
+    did_change
+}
+
 fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
     // SAFETY: Main-thread highlight initialization with static `InitDef` entries.
     unsafe {
@@ -1157,7 +1206,6 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
             reovim_highlight_clear(index);
             host::update_group(index, |g| g.set = 0);
         }
-        let mut did_change = false;
         if entry.flags & init_tables::FLAG_HAS_CTERM != 0 {
             host::update_group(index, |g| {
                 if !init || g.set & 2 == 0 {
@@ -1199,45 +1247,7 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
                 entry.flags & init_tables::FLAG_CTERMBG_NAMED != 0,
             );
         }
-        if entry.rgb_fg_idx != init_tables::RGB_UNSET {
-            let cur = host::get_group(index);
-            let (mut color, mut color_index) = (cur.rgb_fg, cur.rgb_fg_index);
-            did_change |=
-                apply_init_gui_color(index, init, entry.rgb_fg_idx, &mut color, &mut color_index);
-            host::update_group(index, |g| {
-                g.rgb_fg = color;
-                g.rgb_fg_index = color_index;
-            });
-            if normal {
-                reovim_base::editor_globals::set_normal_fg(color);
-            }
-        }
-        if entry.rgb_bg_idx != init_tables::RGB_UNSET {
-            let cur = host::get_group(index);
-            let (mut color, mut color_index) = (cur.rgb_bg, cur.rgb_bg_index);
-            did_change |=
-                apply_init_gui_color(index, init, entry.rgb_bg_idx, &mut color, &mut color_index);
-            host::update_group(index, |g| {
-                g.rgb_bg = color;
-                g.rgb_bg_index = color_index;
-            });
-            if normal {
-                reovim_base::editor_globals::set_normal_bg(color);
-            }
-        }
-        if entry.rgb_sp_idx != init_tables::RGB_UNSET {
-            let cur = host::get_group(index);
-            let (mut color, mut color_index) = (cur.rgb_sp, cur.rgb_sp_index);
-            did_change |=
-                apply_init_gui_color(index, init, entry.rgb_sp_idx, &mut color, &mut color_index);
-            host::update_group(index, |g| {
-                g.rgb_sp = color;
-                g.rgb_sp_index = color_index;
-            });
-            if normal {
-                reovim_base::editor_globals::set_normal_sp(color);
-            }
-        }
+        let did_change = apply_init_rgb_channels(index, init, normal, entry);
         host::update_group(index, |g| {
             if entry.flags & init_tables::FLAG_HAS_BLEND != 0 {
                 g.blend = entry.blend as i32;
