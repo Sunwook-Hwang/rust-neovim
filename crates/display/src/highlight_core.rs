@@ -642,18 +642,6 @@ const fn pair(name: &'static ::core::ffi::CStr, value: ApiObject) -> ApiPair {
         value,
     }
 }
-/// Appends `pair` to `dict`.
-///
-/// # Safety
-/// `dict` is a live `ApiDict` with spare capacity.
-unsafe fn push_pair(dict: *mut ApiDict, pair: ApiPair) {
-    // SAFETY: Caller passes a live `dict` with spare capacity.
-    unsafe {
-        debug_assert!((*dict).size < (*dict).capacity);
-        (*dict).items.add((*dict).size).write(pair);
-        (*dict).size += 1;
-    }
-}
 pub extern "C" fn highlight_init() {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).init();
 }
@@ -688,8 +676,8 @@ pub fn clear_hl_tables_safe(reinit: bool) {
             ptr::write_bytes(self::last_attributes(), 0xff, retired::HLF_COUNT as usize);
             crate::highlight_group::retired::highlight_attr_set_all();
             crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-            crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
         }
+        crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
     }
 }
 pub extern "C" fn clear_hl_tables(reinit: bool) {
@@ -724,24 +712,27 @@ pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
                 retried = true;
             }
             InsertOutcome::Inserted(id) => {
+                let mut arena = Arena {
+                    block: ptr::null_mut(),
+                    position: 0,
+                    size: 0,
+                };
+                let inspect = if crate::upcalls_l6_ui::reovim_upcall_l6u_any_ui_has_hlstate() {
+                    hl_inspect_safe(id, Some(&mut arena))
+                } else {
+                    ApiArray {
+                        size: 0,
+                        capacity: 0,
+                        items: ptr::null_mut(),
+                    }
+                };
                 // SAFETY: Main-thread UI attribute publication with temporary arena storage.
                 unsafe {
-                    let mut arena = Arena {
-                        block: ptr::null_mut(),
-                        position: 0,
-                        size: 0,
-                    };
-                    let inspect = if crate::upcalls_l6_ui::reovim_upcall_l6u_any_ui_has_hlstate() {
-                        hl_inspect(id, &mut arena)
-                    } else {
-                        ApiArray {
-                            size: 0,
-                            capacity: 0,
-                            items: ptr::null_mut(),
-                        }
-                    };
                     crate::highlight::core::retired::reovim_hl_define(
-                        id, value.attr, value.attr, inspect,
+                        i64::from(id),
+                        value.attr,
+                        value.attr,
+                        inspect,
                     );
                     let memory = allocation::reovim_arena_finish(&mut arena);
                     allocation::reovim_arena_mem_free(memory);
@@ -768,7 +759,7 @@ pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
             };
             let inspect =
                 if crate::upcalls_l6_ui::reovim_upcall_l6u_remote_ui_has_hlstate(ui.cast()) {
-                    hl_inspect(index as i32, &mut arena)
+                    hl_inspect_safe(index as i32, Some(&mut arena))
                 } else {
                     ApiArray {
                         size: 0,
@@ -788,12 +779,13 @@ pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
             allocation::reovim_arena_mem_free(memory);
             index += 1;
         }
-        for i in 0..retired::HLF_COUNT as usize {
+        let attrs = core::slice::from_raw_parts(self::attributes(), retired::HLF_COUNT as usize);
+        for (i, &attr) in attrs.iter().enumerate() {
             let object = hlf_name_object(i);
             crate::highlight::core::retired::reovim_hl_remote_group(
-                ui,
+                ui.cast(),
                 object.data.string,
-                *self::attributes().add(i) as i64,
+                i64::from(attr),
             );
         }
     }
@@ -871,17 +863,10 @@ pub fn hl_get_attr_by_id_safe(
         dictionary::hlattrs_pairs(syn_attr2entry_safe(id as i32), rgb, false).collect();
     arena_dict_of(arena, 24, &pairs)
 }
-/// # Safety
-/// Namespace lookup and publication services may update tables but remain live.
-pub unsafe extern "C" fn hl_get_ui_attr(
-    ns: i32,
-    index: i32,
-    final_id: i32,
-    mut optional: bool,
-) -> i32 {
-    // SAFETY: `popup_blend`/`redraw_popup` are live editor globals; `hl_ns_get_attrs` checks `ns`.
-    unsafe {
-        let mut attrs = empty_attrs();
+pub extern "C" fn hl_get_ui_attr(ns: i32, index: i32, final_id: i32, mut optional: bool) -> i32 {
+    let mut attrs = empty_attrs();
+    // SAFETY: `optional`/`attrs` are live stack references; `pum_drawn` is a main-thread query.
+    let available = unsafe {
         let available =
             final_id > 0 && namespace::hl_ns_get_attrs(ns, final_id, &mut optional, &mut attrs);
         if self::constants()[2] <= index && index <= self::constants()[3] {
@@ -892,11 +877,12 @@ pub unsafe extern "C" fn hl_get_ui_attr(
                 reovim_base::editor_globals::set_must_redraw_pum(true);
             }
         }
-        if optional && !available {
-            return 0;
-        }
-        get_attr_entry_safe(entry(attrs, 1, index, final_id))
+        available
+    };
+    if optional && !available {
+        return 0;
     }
+    get_attr_entry_safe(entry(attrs, 1, index, final_id))
 }
 #[inline]
 fn combine_attr_cache_tag(low: i32, high: i32) -> u64 {
@@ -1170,9 +1156,7 @@ pub fn hl_inspect_safe(id: i32, mut arena: Option<&mut Arena>) -> ApiArray {
     inspect_entries(id, &mut arena, &mut entries);
     arena_array_of(arena, &entries)
 }
-/// # Safety
-/// Host and current window remain live through highlight callbacks.
-pub unsafe extern "C" fn hl_invalidate_blends() {
+pub extern "C" fn hl_invalidate_blends() {
     ATTR_TABLE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1184,8 +1168,8 @@ pub unsafe extern "C" fn hl_invalidate_blends() {
     }
 }
 
-fn call_definition(reference: i32, args: ApiArray, error: *mut ApiError) -> ApiObject {
-    // SAFETY: Caller passes a valid Lua reference, `args` array, and writable `error` pointer.
+fn call_definition(reference: i32, args: ApiArray, error: &mut ApiError) -> ApiObject {
+    // SAFETY: Caller passes a valid Lua reference, `args` array, and live `error` reference.
     unsafe {
         crate::upcalls::reovim_lua_call_ref(
             reference,

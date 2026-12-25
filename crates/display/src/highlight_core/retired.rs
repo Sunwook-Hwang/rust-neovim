@@ -5,16 +5,11 @@
 //! (checked by `tests/render_retired_highlight_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs,
-    dictionary::{self, KeyHighlight, KeyTerm},
+    ApiArray, ApiDict, ApiError, ApiObject, Arena, HlAttrs,
+    dictionary::{self, KeyHighlight},
     namespace,
 };
 use ::core::ffi::c_void;
-
-// C globals and host tables the original initializers named, and the generated C
-// functions the static callbacks called; other modules spell some of them with other
-// pointee types.
-use crate::upcalls_l6_ui::reovim_upcall_l6u_c_hl_attr_define as ui_call_hl_attr_define;
 
 /// `HLF_COUNT` and `MAX_TYPENR` (highlight_defs.h, vim_defs.h).
 pub(super) const HLF_COUNT: i32 = 76;
@@ -39,44 +34,13 @@ pub(super) const WINDOW_OFFSETS: [usize; 13] = [
 /// fallback.
 pub use reovim_state::highlight::core::retired::MASKS;
 
-/// The static C callbacks `reovim_hl_cterm_definition`, `reovim_hl_define`,
-/// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three
-/// `reovim_api_indirect_*` fields named Rust `C-unwind` functions; the `C` ABI entries below
-/// call them directly.
-pub(super) fn reovim_hl_cterm_definition(
-    dict: *mut KeyTerm,
-    values: ApiDict,
-    err: *mut ApiError,
-) -> bool {
-    // SAFETY: Caller passes valid `KeyTerm` and `ApiError` out-pointers on the main thread.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict.cast(), values, err)
-    }
-}
-pub(super) fn reovim_hl_define(id: i32, rgb: HlAttrs, cterm: HlAttrs, info: ApiArray) {
-    // SAFETY: Main-thread UI highlight attribute notification.
-    unsafe { ui_call_hl_attr_define(i64::from(id), rgb, cterm, info) }
-}
-pub(super) fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
-    // SAFETY: Caller passes a live remote UI handle and valid `ApiString` group name.
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_remote_ui_hl_group_set(ui.cast(), name, id) }
-}
+/// Direct upcall aliases for the callbacks previously forwarded by `highlight.c`.
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_hl_cterm_dict_to_keydict as reovim_hl_cterm_definition;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_hl_dict_to_keydict as reovim_hl_convert_definition;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_remote_ui_hl_group_set as reovim_hl_remote_group;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute as hl_invalid_attribute;
-pub(super) fn hl_remote_define(
-    ui: *mut c_void,
-    id: i64,
-    rgb: HlAttrs,
-    cterm: HlAttrs,
-    info: ApiArray,
-) {
-    // SAFETY: Caller passes a live remote UI handle and initialized highlight attributes.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define(
-            ui, id, rgb, cterm, info,
-        )
-    }
-}
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define as hl_remote_define;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_hl_attr_define as reovim_hl_define;
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
 // C entry points of the retired file.
 macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
@@ -105,13 +69,13 @@ entry!("win_check_ns_hl",entry_win_check_ns_hl,(wp:*mut c_void)->bool,
     namespace::win_check_ns_hl(wp));
 entry!("hl_ns_get_attrs",entry_hl_ns_get_attrs,(ns_id:i32,hl_id:i32,optional:*mut bool,
     attrs:*mut HlAttrs)->bool,namespace::hl_ns_get_attrs(ns_id,hl_id,optional,attrs));
-entry!("hl_get_ui_attr",entry_hl_get_ui_attr,(ns_id:i32,idx:i32,final_id:i32,optional:bool)->i32,
+safe_entry!("hl_get_ui_attr",entry_hl_get_ui_attr,(ns_id:i32,idx:i32,final_id:i32,optional:bool)->i32,
     super::hl_get_ui_attr(ns_id,idx,final_id,optional));
 safe_entry!("hl_apply_winblend",entry_hl_apply_winblend,(winbl:i32,attr:i32)->i32,
     super::hl_apply_winblend_safe(winbl,attr));
 entry!("update_window_hl",entry_update_window_hl,(wp:*mut c_void,invalid:bool)->(),
     namespace::update_window_hl(wp,invalid));
-entry!("update_ns_hl",entry_update_ns_hl,(ns_id:i32)->(),namespace::update_ns_hl(ns_id));
+safe_entry!("update_ns_hl",entry_update_ns_hl,(ns_id:i32)->(),namespace::update_ns_hl(ns_id));
 entry!("win_bg_attr",entry_win_bg_attr,(wp:*mut c_void)->i32,namespace::win_bg_attr(wp));
 safe_entry!("hl_get_underline",entry_hl_get_underline,()->i32,super::hl_get_underline_safe());
 entry!("hl_add_url",entry_hl_add_url,(attr:i32,url:*const u8)->i32,super::hl_add_url(attr,url));
@@ -119,7 +83,7 @@ safe_entry!("hl_get_url",entry_hl_get_url,(index: u32)->*const u8,super::hl_get_
 entry!("hl_get_term_attr",entry_hl_get_term_attr,(aep:*mut HlAttrs)->i32,
     super::hl_get_term_attr(aep));
 safe_entry!("clear_hl_tables",entry_clear_hl_tables,(reinit:bool)->(),super::clear_hl_tables_safe(reinit));
-entry!("hl_invalidate_blends",entry_hl_invalidate_blends,()->(),super::hl_invalidate_blends());
+safe_entry!("hl_invalidate_blends",entry_hl_invalidate_blends,()->(),super::hl_invalidate_blends());
 safe_entry!("hl_combine_attr",entry_hl_combine_attr,(char_attr:i32,prim_attr:i32)->i32,
     super::hl_combine_attr_safe(char_attr,prim_attr));
 entry!("hl_blend_attrs",entry_hl_blend_attrs,(back_attr:i32,front_attr:i32,through:*mut bool)->i32,

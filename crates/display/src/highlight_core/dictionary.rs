@@ -363,7 +363,11 @@ pub unsafe extern "C" fn dict2hlattrs(
         let provided = has(d, 28);
         if provided {
             let mut t = KeyTerm::default();
-            if !super::retired::reovim_hl_cterm_definition(&mut t, d.cterm, error) {
+            if !super::retired::reovim_hl_cterm_definition(
+                ptr::addr_of_mut!(t).cast(),
+                d.cterm,
+                error,
+            ) {
                 return empty;
             }
             termmask = key_term_to_mask(&t);
@@ -519,6 +523,28 @@ pub fn hlattrs_pairs(value: HlAttrs, rgb: bool, short: bool) -> impl Iterator<It
     entries.items.into_iter().take(len).map(|e| e.pair())
 }
 
+fn write_hlattrs_to_slices(
+    entries: &[HlDictEntry],
+    dict_slots: &mut [mem::MaybeUninit<ApiPair>],
+    dict_size: &mut usize,
+    mut attrs_target: Option<(&mut [mem::MaybeUninit<ApiPair>], &mut usize)>,
+) {
+    for entry in entries {
+        let (slots, size) = if entry.to_attrs {
+            if let Some((a_slots, a_size)) = attrs_target.as_mut() {
+                (&mut **a_slots, &mut **a_size)
+            } else {
+                (&mut *dict_slots, &mut *dict_size)
+            }
+        } else {
+            (&mut *dict_slots, &mut *dict_size)
+        };
+        debug_assert!(*size < slots.len());
+        slots[*size].write(entry.pair());
+        *size += 1;
+    }
+}
+
 /// # Safety
 /// Dictionaries provide Native capacity24; output keys borrow static text.
 pub unsafe extern "C" fn hlattrs2dict(
@@ -531,12 +557,38 @@ pub unsafe extern "C" fn hlattrs2dict(
     let entries = collect_hlattrs_entries(value, rgb, short);
     // SAFETY: Caller passes live `ApiDict` pointers with capacity >= 24.
     unsafe {
-        let attrs_dict = if attrs.is_null() { dict } else { attrs };
-        debug_assert!((*dict).capacity >= 24 && (*attrs_dict).capacity >= 24);
-        for entry in entries.as_slice() {
-            let target = if entry.to_attrs { attrs_dict } else { dict };
-            push_pair(target, entry.pair());
-        }
+        let dict_ref = &mut *dict;
+        let dict_slots = if dict_ref.capacity == 0 || dict_ref.items.is_null() {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(
+                dict_ref.items.cast::<mem::MaybeUninit<ApiPair>>(),
+                dict_ref.capacity,
+            )
+        };
+        let attrs_target = if attrs.is_null() || attrs == dict {
+            None
+        } else {
+            let attrs_ref = &mut *attrs;
+            let attrs_slots = if attrs_ref.capacity == 0 || attrs_ref.items.is_null() {
+                &mut []
+            } else {
+                core::slice::from_raw_parts_mut(
+                    attrs_ref.items.cast::<mem::MaybeUninit<ApiPair>>(),
+                    attrs_ref.capacity,
+                )
+            };
+            Some((attrs_slots, &mut attrs_ref.size))
+        };
+        debug_assert!(
+            dict_slots.len() >= 24 && attrs_target.as_ref().is_none_or(|(s, _)| s.len() >= 24)
+        );
+        write_hlattrs_to_slices(
+            entries.as_slice(),
+            dict_slots,
+            &mut dict_ref.size,
+            attrs_target,
+        );
     }
 }
 
@@ -693,5 +745,33 @@ mod tests {
             assert_eq!(super::super::namespace_recursive_load(), base + 1);
         }
         assert_eq!(super::super::namespace_recursive_load(), base);
+    }
+
+    #[test]
+    fn write_hlattrs_to_slices_routes_flat_and_split_entries() {
+        let mut attrs = empty_attrs();
+        attrs.rgb_ae_attr = FLAGS[1] | FLAGS[2]; // bold + italic (2 attr entries)
+        attrs.rgb_fg_color = 0x112233; // 1 color entry
+        attrs.hl_blend = 25; // 1 blend entry
+        let entries = collect_hlattrs_entries(attrs, true, true);
+        assert_eq!(entries.as_slice().len(), 4);
+
+        let mut flat_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
+        let mut flat_size = 0;
+        write_hlattrs_to_slices(entries.as_slice(), &mut flat_slots, &mut flat_size, None);
+        assert_eq!(flat_size, 4);
+
+        let mut dict_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
+        let mut dict_size = 0;
+        let mut attr_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
+        let mut attr_size = 0;
+        write_hlattrs_to_slices(
+            entries.as_slice(),
+            &mut dict_slots,
+            &mut dict_size,
+            Some((&mut attr_slots, &mut attr_size)),
+        );
+        assert_eq!(dict_size, 2);
+        assert_eq!(attr_size, 2);
     }
 }

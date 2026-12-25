@@ -271,14 +271,12 @@ pub unsafe extern "C" fn hl_ns_get_attrs(
         true
     }
 }
-/// # Safety
-/// Namespace/provider tables remain live through group and UI callbacks.
-pub unsafe extern "C" fn update_ns_hl(ns: i32) {
+pub extern "C" fn update_ns_hl(ns: i32) {
+    if ns <= 0 {
+        return;
+    }
     // SAFETY: Main-thread provider and namespace attribute tables have `HLF_COUNT` slots.
     unsafe {
-        if ns <= 0 {
-            return;
-        }
         let p = provider(ns);
         if (*p).hl_cached {
             return;
