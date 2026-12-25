@@ -6,16 +6,10 @@ use super::*;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
 pub fn isprintc_direct(c: i32) -> bool {
-    // SAFETY: Reads main-thread `g_chartab` table for scalar `i32` codepoint `c`.
-    unsafe {
-        if c < 0x100 {
-            c > 0
-                && (*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(c as usize) & 0x10)
-                    != 0
-        } else {
-            unicode::reovim_isprint(c, crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab())
-        }
-    }
+    // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table.
+    let chartab =
+        unsafe { &*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast::<[u8; 256]>() };
+    unicode::isprint_with_chartab(c, chartab)
 }
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells_direct;
 #[inline]
@@ -376,67 +370,66 @@ pub fn utf_head_off_slice(buf: &[u8], pos: usize) -> usize {
         start -= 1;
     }
     let last_len = utf8::lead_length(buf[start]);
-    // SAFETY: `buf` is backed by a live UTF-8 slice (NUL-terminated or bounded by `buf.len()`).
-    unsafe {
-        let mut current = utf8::reovim_utf_ptr2char_info(buf[start..].as_ptr(), last_len);
-        if current < 0 || pos - start >= last_len {
+    let mut current = utf8::decode_slice(&buf[start..], last_len);
+    if current < 0 || pos - start >= last_len {
+        return 0;
+    }
+    let end = (start + last_len).min(buf.len());
+    let mut bc = retired::reovim_mbyte_boundclass(current);
+    if bc == 4 || start == 0 {
+        return pos - start;
+    }
+    let mut current_pos = start;
+    let original = start;
+    loop {
+        if buf[start - 1] == 0 {
+            break;
+        }
+        start -= 1;
+        if buf[start] < 128 {
+            break;
+        }
+        while start > 0 && buf[start] & 0xc0 == 0x80 && current_pos - start < 6 {
+            start -= 1;
+        }
+        let len = utf8::lead_length(buf[start]);
+        let previous = utf8::decode_slice(&buf[start..], len);
+        if previous < 0 || len < current_pos - start {
+            start = current_pos;
+            break;
+        }
+        let prev_bc = retired::reovim_mbyte_boundclass(previous);
+        let always_break = should_always_break_cluster(prev_bc, bc);
+        let arabic = grapheme::reovim_arabic_combine(previous, current, arabic_shaping());
+        if always_break && !arabic {
+            start = current_pos;
+            break;
+        }
+        if start == 0 {
+            break;
+        }
+        current_pos = start;
+        bc = prev_bc;
+        current = previous;
+    }
+    if start == original && last_len > pos - start {
+        return pos - start;
+    }
+    let mut q = start;
+    while q < pos {
+        let len =
+            grapheme::cluster_len_slice::<true>(&buf[q..end], arabic_shaping(), |c1, c2, state| {
+                utf8proc::grapheme_break_stateful(c1, c2, Some(state))
+            });
+        if len == 0 {
             return 0;
         }
-        let end = (start + last_len).min(buf.len());
-        let mut bc = retired::reovim_mbyte_boundclass(current);
-        if bc == 4 || start == 0 {
-            return pos - start;
+        if q + len > pos {
+            return pos - q;
         }
-        let mut current_pos = start;
-        let original = start;
-        loop {
-            if buf[start - 1] == 0 {
-                break;
-            }
-            start -= 1;
-            if buf[start] < 128 {
-                break;
-            }
-            while start > 0 && buf[start] & 0xc0 == 0x80 && current_pos - start < 6 {
-                start -= 1;
-            }
-            let len = utf8::lead_length(buf[start]);
-            let previous = utf8::reovim_utf_ptr2char_info(buf[start..].as_ptr(), len);
-            if previous < 0 || len < current_pos - start {
-                start = current_pos;
-                break;
-            }
-            let prev_bc = retired::reovim_mbyte_boundclass(previous);
-            let always_break = should_always_break_cluster(prev_bc, bc);
-            let arabic = grapheme::reovim_arabic_combine(previous, current, arabic_shaping());
-            if always_break && !arabic {
-                start = current_pos;
-                break;
-            }
-            if start == 0 {
-                break;
-            }
-            current_pos = start;
-            bc = prev_bc;
-            current = previous;
-        }
-        if start == original && last_len > pos - start {
-            return pos - start;
-        }
-        let mut q = start;
-        while q < pos {
-            let len = grapheme::reovim_utfc_ptr2len_len(
-                buf[q..].as_ptr(),
-                (end.saturating_sub(q)) as i32,
-                retired::utf_composinglike,
-            ) as usize;
-            if q + len > pos {
-                return pos - q;
-            }
-            q += len;
-        }
-        0
+        q += len;
     }
+    0
 }
 
 /// # Safety
@@ -484,7 +477,7 @@ fn show_utf8() {
         let bytes = core::slice::from_raw_parts(line, len as usize);
         let formatted = format_utf8_hex_bytes(
             bytes,
-            |i| utf8::reovim_utf_ptr2len(bytes[i..].as_ptr()) as usize,
+            |i| utf8::decode_with_length_slice(&bytes[i..]).0,
             crate::value::mbyte::retired::IOSIZE - 20,
         );
         let io = core::slice::from_raw_parts_mut(
@@ -855,12 +848,11 @@ fn convert_utf8_to_single_byte(
     Some((out, 0))
 }
 
-fn iconv_string_slice(
+fn iconv_string_vec(
     conv: &Conversion,
     input: &[u8],
     mut unconverted: Option<&mut usize>,
-    converted: Option<&mut usize>,
-) -> *mut u8 {
+) -> Option<Vec<u8>> {
     // SAFETY: `conv.fd` is an open iconv descriptor and `input` is a valid byte slice.
     unsafe {
         let errnos = core::slice::from_raw_parts(retired::mbyte_hf::errnos(), 3);
@@ -910,15 +902,44 @@ fn iconv_string_slice(
                 from = from.add(n);
                 left -= n;
             } else if error != errnos[0] {
-                return ptr::null_mut();
+                return None;
             }
             done = out.offset_from(buf.as_ptr()) as usize;
         }
         let final_len = out.offset_from(buf.as_ptr()) as usize;
-        if let Some(conv_out) = converted {
-            *conv_out = final_len;
+        buf.truncate(final_len);
+        Some(buf)
+    }
+}
+
+fn string_convert_ext_vec(
+    conv: &Conversion,
+    input: &[u8],
+    unconverted: Option<&mut usize>,
+) -> Option<Vec<u8>> {
+    if input.is_empty() {
+        return Some(Vec::new());
+    }
+    let kind = conv.kind;
+    if kind == 5 {
+        return iconv_string_vec(conv, input, unconverted);
+    }
+    if !(1..=4).contains(&kind) {
+        return None;
+    }
+    if kind <= 2 {
+        Some(convert_single_byte_to_utf8(input, kind == 2))
+    } else {
+        let (out, tail) =
+            convert_utf8_to_single_byte(input, kind == 4, conv.fail, unconverted.is_some(), |c| {
+                retired::mbyte_hf::char_cells(c)
+            })?;
+        if let Some(unconv_out) = unconverted
+            && tail > 0
+        {
+            *unconv_out = tail;
         }
-        crate::allocation::xmemdupz(buf.as_ptr().cast(), final_len).cast()
+        Some(out)
     }
 }
 
@@ -931,29 +952,8 @@ fn string_convert_ext_live(
     if input.is_empty() {
         return alloc_c_bytes(b"");
     }
-    let kind = conv.kind;
-    if kind == 5 {
-        return iconv_string_slice(conv, input, unconverted, out_len);
-    }
-    if !(1..=4).contains(&kind) {
+    let Some(encoded) = string_convert_ext_vec(conv, input, unconverted) else {
         return ptr::null_mut();
-    }
-    let encoded = if kind <= 2 {
-        convert_single_byte_to_utf8(input, kind == 2)
-    } else {
-        let Some((out, tail)) =
-            convert_utf8_to_single_byte(input, kind == 4, conv.fail, unconverted.is_some(), |c| {
-                retired::mbyte_hf::char_cells(c)
-            })
-        else {
-            return ptr::null_mut();
-        };
-        if let Some(unconv_out) = unconverted
-            && tail > 0
-        {
-            *unconv_out = tail;
-        }
-        out
     };
     let result = alloc_c_bytes(&encoded);
     if let Some(len_out) = out_len {
@@ -978,9 +978,14 @@ pub unsafe extern "C" fn reovim_string_convert_ext(
         } else {
             *lenp
         };
+        let input = if len == 0 || text.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, len)
+        };
         (
             &*conv,
-            core::slice::from_raw_parts(text, len),
+            input,
             (!lenp.is_null()).then(|| &mut *lenp),
             (!unconverted.is_null()).then(|| &mut *unconverted),
         )
@@ -1065,66 +1070,58 @@ fn utf_find_illegal() {
     let mut conv = ActiveConversion::new();
     let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
     if enc_canon_props_bytes(fenc_bytes) & 1 != 0 {
-        let encoding = curbuf.read(buf::FILEENCODING);
-        // SAFETY: `curbuf`'s `b_p_fenc` is null or a live NUL-terminated encoding name.
-        let to_cstr =
-            (!encoding.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(encoding.cast()) });
         conv.setup(
             Some(&reovim_base::option_values::ENCODING.read()),
             true,
-            to_cstr,
+            curbuf.read_cstr(buf::FILEENCODING),
             true,
         );
     }
-    let mut allocated: *mut u8 = ptr::null_mut();
     let mut pos = saved;
     pos.extra = 0;
     curwin.write(win::CURSOR, pos);
-    // SAFETY: Main-thread scan over live current-buffer lines; `allocated` is freed on every iteration and exit.
+    // SAFETY: Main-thread scan over live current-buffer lines via `cursor_text()`.
     unsafe {
-        'scan: {
-            loop {
-                let raw_text = cursor_text();
-                let mut text = raw_text;
-                if conv.0.kind != 0 {
-                    crate::allocation::xfree(allocated.cast());
-                    let raw_bytes = core::ffi::CStr::from_ptr(raw_text.cast()).to_bytes();
-                    allocated = string_convert_ext_live(&conv.0, raw_bytes, None, None);
-                    if allocated.is_null() {
-                        break;
-                    }
-                    text = allocated;
-                }
-                let line_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                if let Some(off) = find_illegal_utf8_offset(line_bytes) {
-                    if conv.0.kind == 0 {
-                        pos.col += off as i32;
-                    } else {
-                        let orig_bytes = core::ffi::CStr::from_ptr(cursor_text().cast()).to_bytes();
-                        let mut remaining = off;
-                        let mut cursor_off = 0usize;
-                        while cursor_off < orig_bytes.len() && remaining > 0 {
-                            remaining -= 1;
-                            let n = utf8::reovim_utf_ptr2len(orig_bytes[cursor_off..].as_ptr())
-                                as usize;
-                            cursor_off += n;
-                            pos.col += n as i32;
-                        }
-                    }
-                    curwin.write(win::CURSOR, pos);
-                    break 'scan;
-                }
-                if pos.line == curbuf.line_count() {
+        loop {
+            let raw_bytes = core::ffi::CStr::from_ptr(cursor_text().cast()).to_bytes();
+            let converted_buf;
+            let line_bytes = if conv.0.kind != 0 {
+                let Some(buf) = string_convert_ext_vec(&conv.0, raw_bytes, None) else {
                     break;
+                };
+                converted_buf = buf;
+                match converted_buf.iter().position(|&b| b == 0) {
+                    Some(nul) => &converted_buf[..nul],
+                    None => &converted_buf[..],
                 }
-                pos.line += 1;
-                pos.col = 0;
+            } else {
+                raw_bytes
+            };
+            if let Some(off) = find_illegal_utf8_offset(line_bytes) {
+                if conv.0.kind == 0 {
+                    pos.col += off as i32;
+                } else {
+                    let mut remaining = off;
+                    let mut cursor_off = 0usize;
+                    while cursor_off < raw_bytes.len() && remaining > 0 {
+                        remaining -= 1;
+                        let n = utf8::decode_with_length_slice(&raw_bytes[cursor_off..]).0;
+                        cursor_off += n;
+                        pos.col += n as i32;
+                    }
+                }
                 curwin.write(win::CURSOR, pos);
+                return;
             }
-            curwin.write(win::CURSOR, saved);
-            retired::mbyte_hf::beep();
+            if pos.line == curbuf.line_count() {
+                break;
+            }
+            pos.line += 1;
+            pos.col = 0;
+            curwin.write(win::CURSOR, pos);
         }
-        crate::allocation::xfree(allocated.cast());
+        curwin.write(win::CURSOR, saved);
+        retired::mbyte_hf::beep();
     }
 }
 
@@ -1246,68 +1243,6 @@ pub extern "C" fn reovim_mb_isupper(character: i32) -> bool {
 pub extern "C" fn reovim_mb_isalpha(character: i32) -> bool {
     alphabetic(character)
 }
-pub type WideToBytes = unsafe extern "C" fn(*const u16, i32, *mut u8, i32) -> i32;
-pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i32;
-pub type ConversionError = unsafe extern "C" fn() -> i32;
-/// # Safety
-/// Native UTF-16 input, OS conversion service and allocation ownership are valid.
-pub unsafe extern "C" fn reovim_utf16_to_utf8(
-    input: *const u16,
-    length: i32,
-    output: *mut *mut u8,
-    convert: WideToBytes,
-    error: ConversionError,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let count = convert(input, length, ptr::null_mut(), 0);
-        if count == 0 {
-            *output = ptr::null_mut();
-            return error();
-        }
-        *output = crate::allocation::reovim_xmalloc(count as usize + 1).cast();
-        let actual = convert(input, length, *output, count);
-        if actual == 0 {
-            crate::allocation::reovim_xfree((*output).cast());
-            *output = ptr::null_mut();
-            return error();
-        }
-        let out_slice = core::slice::from_raw_parts_mut(*output, count as usize + 1);
-        out_slice[actual as usize] = 0;
-        0
-    }
-}
-/// # Safety
-/// Native byte input, Windows conversion service and allocation ownership are valid.
-pub unsafe extern "C" fn reovim_utf8_to_utf16(
-    input: *const u8,
-    length: i32,
-    output: *mut *mut u16,
-    convert: BytesToWide,
-    error: ConversionError,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let count = convert(input, length, ptr::null_mut(), 0);
-        if count == 0 {
-            *output = ptr::null_mut();
-            return error();
-        }
-        *output =
-            crate::allocation::reovim_xmalloc(core::mem::size_of::<u16>() * (count as usize + 1))
-                .cast();
-        let actual = convert(input, length, *output, count);
-        if actual == 0 {
-            crate::allocation::reovim_xfree((*output).cast());
-            *output = ptr::null_mut();
-            return error();
-        }
-        let out_slice = core::slice::from_raw_parts_mut(*output, count as usize + 1);
-        out_slice[actual as usize] = 0;
-        0
-    }
-}
-
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -1336,69 +1271,68 @@ unsafe extern "system" {
 const CP_UTF8: u32 = 65001;
 
 #[cfg(windows)]
-unsafe extern "C" fn windows_wide_to_bytes(
-    input: *const u16,
-    length: i32,
-    output: *mut u8,
-    capacity: i32,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(crate) unsafe fn utf16_to_utf8(input: *const u16, length: i32, output: *mut *mut u8) -> i32 {
+    // SAFETY: Caller passes valid UTF-16 `input` of `length` units (or NUL-terminated when `-1`)
+    // and writable `output` whose returned buffer will be freed with `xfree`.
     unsafe {
-        WideCharToMultiByte(
+        let count = WideCharToMultiByte(
             CP_UTF8,
             0,
             input,
             length,
-            output,
-            capacity,
+            ptr::null_mut(),
+            0,
             ptr::null(),
             ptr::null_mut(),
-        )
-    }
-}
-
-#[cfg(windows)]
-unsafe extern "C" fn windows_bytes_to_wide(
-    input: *const u8,
-    length: i32,
-    output: *mut u16,
-    capacity: i32,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { MultiByteToWideChar(CP_UTF8, 0, input, length, output, capacity) }
-}
-
-#[cfg(windows)]
-unsafe extern "C" fn windows_conversion_error() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { crate::filesystem::translate_sys_error(GetLastError() as i32) }
-}
-
-#[cfg(windows)]
-pub(crate) unsafe fn utf16_to_utf8(input: *const u16, length: i32, output: *mut *mut u8) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        reovim_utf16_to_utf8(
+        );
+        if count == 0 {
+            *output = ptr::null_mut();
+            return crate::filesystem::translate_sys_error(GetLastError() as i32);
+        }
+        let buf: *mut u8 = crate::allocation::reovim_xmalloc(count as usize + 1).cast();
+        let actual = WideCharToMultiByte(
+            CP_UTF8,
+            0,
             input,
             length,
-            output,
-            windows_wide_to_bytes,
-            windows_conversion_error,
-        )
+            buf,
+            count,
+            ptr::null(),
+            ptr::null_mut(),
+        );
+        if actual == 0 {
+            crate::allocation::reovim_xfree(buf.cast());
+            *output = ptr::null_mut();
+            return crate::filesystem::translate_sys_error(GetLastError() as i32);
+        }
+        core::slice::from_raw_parts_mut(buf, count as usize + 1)[actual as usize] = 0;
+        *output = buf;
+        0
     }
 }
 
 #[cfg(windows)]
 pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *mut u16) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Caller passes valid UTF-8 `input` of `length` bytes (or NUL-terminated when `-1`)
+    // and writable `output` whose returned buffer will be freed with `xfree`.
     unsafe {
-        reovim_utf8_to_utf16(
-            input,
-            length,
-            output,
-            windows_bytes_to_wide,
-            windows_conversion_error,
-        )
+        let count = MultiByteToWideChar(CP_UTF8, 0, input, length, ptr::null_mut(), 0);
+        if count == 0 {
+            *output = ptr::null_mut();
+            return crate::filesystem::translate_sys_error(GetLastError() as i32);
+        }
+        let buf: *mut u16 =
+            crate::allocation::reovim_xmalloc(core::mem::size_of::<u16>() * (count as usize + 1))
+                .cast();
+        let actual = MultiByteToWideChar(CP_UTF8, 0, input, length, buf, count);
+        if actual == 0 {
+            crate::allocation::reovim_xfree(buf.cast());
+            *output = ptr::null_mut();
+            return crate::filesystem::translate_sys_error(GetLastError() as i32);
+        }
+        core::slice::from_raw_parts_mut(buf, count as usize + 1)[actual as usize] = 0;
+        *output = buf;
+        0
     }
 }
 /// # Safety
