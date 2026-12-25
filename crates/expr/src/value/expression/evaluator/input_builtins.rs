@@ -45,7 +45,8 @@ fn empty_saved_typeahead() -> SavedTypeahead {
     }
 }
 
-fn fnameescape_bytes(path: &[u8], arabic: bool) -> Vec<u8> {
+/// Vim's `vim_strsave_fnameescape(path, VSE_NONE)`.
+pub fn fnameescape_bytes(path: &[u8], arabic: bool) -> Vec<u8> {
     let mut out = escape_bytes_with(path, b" \t\n*?[{`$\\%#'\"|!<", arabic);
     if matches!(out.first(), Some(b'>' | b'+')) || out == b"-" {
         out.insert(0, b'\\');
