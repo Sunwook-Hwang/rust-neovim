@@ -52,8 +52,7 @@ pub use super::current_final_id as reovim_group_syn_get_final_id;
 /// ID names a valid Native group.
 pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
     let mut optional = false;
-    // SAFETY: Group/namespace host storage is live for `id`.
-    unsafe { reovim_syn_ns_id2attr(-1, id, &mut optional) }
+    syn_ns_id2attr_ref(-1, id, &mut optional)
 }
 pub extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
     if id <= 0 || id > super::groups_len() {
@@ -80,27 +79,24 @@ pub use super::apply_init_cmdline as reovim_group_syn_init_cmdline_highlight;
 /// # Safety
 /// Name is Native NUL-terminated text and namespace callbacks obey Native lifetimes.
 pub unsafe extern "C" fn reovim_group_syn_name2attr(name: *const u8) -> i32 {
-    // SAFETY: Caller supplies valid NUL-terminated `name` text; namespace/group tables are live.
-    unsafe {
-        let id = reovim_group_syn_name2id(name);
-        if id != 0 {
-            reovim_group_syn_id2attr(id)
-        } else {
-            0
-        }
+    // SAFETY: Caller supplies valid NUL-terminated `name` text.
+    let id = unsafe { reovim_group_syn_name2id(name) };
+    if id != 0 {
+        let mut optional = false;
+        syn_ns_id2attr_ref(-1, id, &mut optional)
+    } else {
+        0
     }
 }
 /// # Safety
 /// Name is Native NUL-terminated text; @ lookup can add parent groups.
 pub unsafe extern "C" fn reovim_group_syn_name2id(name: *const u8) -> i32 {
     // SAFETY: Caller supplies valid NUL-terminated `name` text.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if bytes.first() == Some(&b'@') {
-            check_group(bytes.as_ptr(), bytes.len())
-        } else {
-            lookup(bytes.as_ptr(), bytes.len())
-        }
+    let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+    if bytes.first() == Some(&b'@') {
+        check_group_bytes(bytes)
+    } else {
+        lookup_slice(bytes)
     }
 }
 
