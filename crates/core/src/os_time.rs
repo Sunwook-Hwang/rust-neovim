@@ -54,22 +54,6 @@ fn calendar_seconds() -> i64 {
     }
 }
 
-unsafe fn calendar_local(seconds: i64, output: *mut c_void) -> *mut c_void {
-    #[cfg(unix)]
-    {
-        let raw = seconds as TimeT;
-        // SAFETY: `raw` is a valid `time_t` value and caller provides writable `tm` storage `output`.
-        unsafe { localtime_r(&raw, output) }
-    }
-    #[cfg(windows)]
-    {
-        let raw = seconds as TimeT;
-        let _ = output;
-        // SAFETY: `raw` is a valid `__time64_t` value.
-        unsafe { _localtime64(&raw) }
-    }
-}
-
 pub extern "C" fn reovim_os_hrtime() -> u64 {
     os::hrtime_ns()
 }
@@ -133,7 +117,7 @@ thread_local! {
     static TZ_CACHE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) -> *mut c_void {
+unsafe fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) -> *mut c_void {
     #[cfg(unix)]
     {
         let tz = crate::environment::access::getenv_bytes(c"TZ").unwrap_or_default();
@@ -142,16 +126,22 @@ unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) ->
             // SAFETY: Main-thread timezone refresh after `TZ` environment variable changed.
             unsafe { tzset() };
         }
+        let raw = seconds as TimeT;
+        // SAFETY: `raw` is a valid `time_t` value and caller provides writable `tm` storage `result`.
+        unsafe { localtime_r(&raw, result) }
     }
-    // SAFETY: Called on the main thread with writable `tm` storage `result`.
-    unsafe {
-        let local = calendar_local(seconds, result);
-        #[cfg(windows)]
-        if !local.is_null() {
-            ptr::copy_nonoverlapping(local.cast::<u8>(), result.cast(), WIN_TM_SIZE);
-            return result;
+    #[cfg(windows)]
+    {
+        let raw = seconds as TimeT;
+        // SAFETY: `raw` is a valid `__time64_t` value and caller provides writable `tm` storage `result`.
+        unsafe {
+            let local = _localtime64(&raw);
+            if !local.is_null() {
+                ptr::copy_nonoverlapping(local.cast::<u8>(), result.cast(), WIN_TM_SIZE);
+                return result;
+            }
+            local
         }
-        local
     }
 }
 
