@@ -52,12 +52,31 @@ impl TrustAction {
     }
 }
 
-/// # Safety
-/// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
-pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const u8) -> bool {
-    // SAFETY: `action` (and non-null `path`) are valid NUL-terminated C strings;
-    // `reovim_lua_get_global` returns the live main Lua state.
-    unsafe {
+/// Parse `:trust` command arguments into a typed action and optional path,
+/// or return the unrecognized leading flag token.
+fn parse_ex_trust_args(arg: &CStr) -> Result<(TrustAction, Option<&CStr>), &[u8]> {
+    let bytes = arg.to_bytes();
+    let token_end = bytes
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    let token = &bytes[..token_end];
+    let action = TrustAction::parse_ex_flag(token).ok_or(token)?;
+    let path_offset = bytes[token_end..]
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .map_or(bytes.len(), |offset| token_end + offset);
+    let path = (path_offset < bytes.len()).then(|| {
+        CStr::from_bytes_with_nul(&arg.to_bytes_with_nul()[path_offset..])
+            .expect("suffix of CStr retains trailing NUL")
+    });
+    Ok((action, path))
+}
+
+fn lua_trust(action: TrustAction, path: Option<&CStr>) -> bool {
+    // SAFETY: `:trust` runs on the main thread after Lua initialization, so
+    // `reovim_lua_get_global` returns the live main `lua_State*`.
+    let (lua, top, failed) = unsafe {
         let state = executor::reovim_lua_get_global();
         let lua = LuaStack::from_raw(state);
         let top = lua.get_top();
@@ -65,77 +84,61 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
         lua.get_field(-1, c"secure");
         lua.get_field(-1, c"trust");
         lua.create_table(0, 2);
-        let action_cstr = CStr::from_ptr(action.cast());
-        lua.push_cstr(action_cstr);
+        lua.push_cstr(action.as_cstr());
         lua.set_field(-2, c"action");
-        if path.is_null() {
-            lua.push_number(0.0);
-            lua.set_field(-2, c"bufnr");
-        } else {
-            lua.push_cstr(CStr::from_ptr(path.cast()));
-            lua.set_field(-2, c"path");
+        match path {
+            Some(path) => {
+                lua.push_cstr(path);
+                lua.set_field(-2, c"path");
+            }
+            None => {
+                lua.push_number(0.0);
+                lua.set_field(-2, c"bufnr");
+            }
         }
-        if executor::reovim_lua_pcall(state, 1, 2) != 0 {
+        let failed = executor::reovim_lua_pcall(state, 1, 2) != 0;
+        if failed {
             executor::reovim_lua_error(
                 state,
                 crate::os_shell::reovim_text_gettext(c"vim.secure.trust: %.*s".as_ptr().cast()),
             );
-            lua.set_top(top);
-            return false;
         }
-        let success = lua.to_bool(-2);
-        let message = if lua.is_string(-1) {
-            lua.bytes_at(-1).as_ptr()
-        } else {
-            ptr::null()
-        };
-        if !message.is_null() {
-            if success {
-                if let Some(parsed) = TrustAction::parse_name(action_cstr.to_bytes()) {
-                    crate::message::smsg_fmt(
-                        0,
-                        parsed.success_message_fmt(),
-                        &[crate::message::FormatArg::from_ptr(message)],
-                    );
-                }
-            } else {
-                crate::message::semsg_fmt(
-                    TRUST_ERROR,
-                    &[crate::message::FormatArg::from_ptr(message)],
-                );
-            }
-        }
+        (lua, top, failed)
+    };
+    if failed {
         lua.set_top(top);
-        success
+        return false;
     }
+    let success = lua.to_bool(-2);
+    if lua.is_string(-1) {
+        let message = lua.bytes_at(-1);
+        if success {
+            crate::message::smsg_fmt(
+                0,
+                action.success_message_fmt(),
+                &[crate::message::FormatArg::Bytes(message)],
+            );
+        } else {
+            crate::message::semsg_fmt(TRUST_ERROR, &[crate::message::FormatArg::Bytes(message)]);
+        }
+    }
+    lua.set_top(top);
+    success
 }
+
 /// # Safety
 /// Retains Neovim's `ex_trust` C entry point contract.
 #[unsafe(export_name = "ex_trust")]
 pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut crate::value::abi_types::Exarg) {
     let command = command.cast::<ExCommand>();
     // SAFETY: Caller supplies a valid `ExCommand` pointer whose `arg` is a NUL-terminated C string.
-    unsafe {
-        let start = (*command).arg;
-        let end = crate::text::reovim_text_skiptowhite(start);
-        let length = end.offset_from(start) as usize;
-        let token = core::slice::from_raw_parts(start, length);
-        if let Some(action) = TrustAction::parse_ex_flag(token) {
-            let path = crate::text::reovim_text_skipwhite(end);
-            reovim_lua_trust(
-                action.as_cstr().as_ptr().cast(),
-                if *path == 0 { ptr::null() } else { path },
-            );
-        } else {
-            let mut first = Vec::with_capacity(length + 1);
-            first.extend_from_slice(token);
-            first.push(0);
-            crate::message::semsg_fmt(
-                INVALID_ARG,
-                &[crate::message::FormatArg::Str(
-                    core::ffi::CStr::from_bytes_until_nul(&first).unwrap_or(c""),
-                )],
-            );
+    let arg = unsafe { CStr::from_ptr((*command).arg.cast()) };
+    match parse_ex_trust_args(arg) {
+        Ok((action, path)) => {
+            lua_trust(action, path);
+        }
+        Err(token) => {
+            crate::message::semsg_fmt(INVALID_ARG, &[crate::message::FormatArg::Bytes(token)]);
         }
     }
 }
@@ -167,5 +170,26 @@ mod tests {
         assert_eq!(TrustAction::Allow.as_cstr(), c"allow");
         assert_eq!(TrustAction::Deny.as_cstr(), c"deny");
         assert_eq!(TrustAction::Remove.as_cstr(), c"remove");
+    }
+
+    #[test]
+    fn parse_ex_trust_args_handles_flags_paths_and_errors() {
+        assert_eq!(parse_ex_trust_args(c""), Ok((TrustAction::Allow, None)));
+        assert_eq!(
+            parse_ex_trust_args(c" \t /tmp/a.vim"),
+            Ok((TrustAction::Allow, Some(c"/tmp/a.vim")))
+        );
+        assert_eq!(
+            parse_ex_trust_args(c"++deny\t/tmp/b.lua"),
+            Ok((TrustAction::Deny, Some(c"/tmp/b.lua")))
+        );
+        assert_eq!(
+            parse_ex_trust_args(c"++remove  \t"),
+            Ok((TrustAction::Remove, None))
+        );
+        assert_eq!(
+            parse_ex_trust_args(c"++bad /tmp/c.vim"),
+            Err(b"++bad".as_slice())
+        );
     }
 }

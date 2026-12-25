@@ -9,7 +9,7 @@ pub(crate) use reovim_features::profile_retired;
 pub(crate) use reovim_state::{
     allocation, autocmd, codec, completion, decoration, environment, event, ffi, filesystem,
     garray, hashtab, keycodes, linematch, message, os_shell, os_time, paths, regex, runtime,
-    runtime_rs, script, spell, startup, storage, text, text_unicode,
+    runtime_rs, script, spell, startup, storage, text_unicode,
 };
 pub(crate) use reovim_ui::{api, screen, ui};
 
