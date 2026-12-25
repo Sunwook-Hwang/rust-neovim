@@ -111,43 +111,29 @@ fn delete_former_empty_line(lnum: i32) {
         super::ex_docmd_retired::deleted_lines_mark(lnum, 1);
     }
 }
-/// # Safety
-/// Native filename/file-id storage is borrowed without ownership transfer.
-pub unsafe extern "C" fn reovim_ex_other_file(number: i32, name: *mut u8) -> bool {
-    // SAFETY: `name` is null or NUL-terminated, and main-thread `curbuf` is initialized.
+/// Returns whether `name` refers to a file other than the current buffer.
+fn is_other_file(name: Option<&CStr>) -> bool {
+    let Some(name) = name else {
+        return true;
+    };
+    if name.to_bytes().is_empty() {
+        return false;
+    }
+    let buf_ref = live_buffer();
+    let short = buf_ref.read(buf::SFNAME);
+    // SAFETY: `name` is NUL-terminated; `short` is null or a live NUL-terminated short name.
     unsafe {
-        if number != 0 {
-            return number
-                != crate::command::ranges::live_buffer()
-                    .read(reovim_state::typed_refs::buf::NUMBER);
+        if !buf_ref.read(buf::FILE_ID_VALID) && !short.is_null() && *short != 0 {
+            return super::ex_docmd_retired::path_fnamecmp(name.as_ptr().cast(), short) != 0;
         }
-        if name.is_null() {
-            return true;
-        }
-        if *name == 0 {
-            return false;
-        }
-        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer());
-        let short = buf_ref.read(reovim_state::typed_refs::buf::SFNAME);
-        if !buf_ref.read(reovim_state::typed_refs::buf::FILE_ID_VALID)
-            && !short.is_null()
-            && *short != 0
-        {
-            return super::ex_docmd_retired::path_fnamecmp(name, short) != 0;
-        }
-        super::ex_docmd_retired::otherfile(name)
+        super::ex_docmd_retired::otherfile(name.as_ptr().cast_mut().cast())
     }
 }
 pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
-    let filename = if e.cmdidx == id(2) {
-        ptr::null_mut()
-    } else {
-        e.arg
-    };
-    // SAFETY: `filename` is null or the NUL-terminated argument.
+    let filename = (e.cmdidx != id(2) && !e.arg.is_null()).then(|| e.arg_cstr());
     if e.cmdidx != id(3)
         && e.cmdidx != id(4)
-        && unsafe { reovim_ex_other_file(0, filename) }
+        && is_other_file(filename)
         && !super::ex_docmd_retired::check_can_set_curbuf_forceit(e.forceit)
     {
         return;
