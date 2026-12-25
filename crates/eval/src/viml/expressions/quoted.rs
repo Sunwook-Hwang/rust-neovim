@@ -158,27 +158,23 @@ struct Shift {
     length: usize,
     unknown: bool,
 }
-/// # Safety
-/// Caller guarantees `state` is initialized and highlight spans arrive in non-overlapping order.
-unsafe fn highlight(
-    state: &mut State,
-    token: Token,
-    column: usize,
-    length: usize,
-    group: &'static CStr,
-) {
-    // SAFETY: `state` is initialized and `group` is a static NUL-terminated highlight group name.
-    unsafe {
-        super::super::reovim_viml_highlight(
-            state,
-            Position {
-                line: token.start.line,
-                column,
-            },
-            length,
-            group,
-        )
-    }
+fn highlight(state: &mut State, token: Token, column: usize, length: usize, group: &'static CStr) {
+    super::super::reovim_viml_highlight(
+        state,
+        Position {
+            line: token.start.line,
+            column,
+        },
+        length,
+        group,
+    )
+}
+
+fn quoted_cluster_len(bytes: &[u8]) -> usize {
+    let arabic = reovim_base::live_state::arabic_shaping();
+    reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
+        reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
+    })
 }
 /// # Safety
 /// Token is a string token in the reader's buffered line. Its closed flag and span
@@ -191,14 +187,18 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
 ) {
     // SAFETY: Caller guarantees `state`, `node`, and `token` span a valid buffered line in the reader.
     unsafe {
-        let line = *state.reader.lines.items.add(token.start.line);
-        let source = line.data.add(token.start.column);
+        if state.line_bytes(token.start.line).is_none() {
+            return;
+        }
         let closed = token.data.closed;
         let end = token.length - usize::from(closed);
-        let src = core::slice::from_raw_parts(source, end);
         let double = token.kind == 16;
         let groups = quote_highlight_groups(double, invalid);
         highlight(state, token, token.start.column, 1, groups.quote);
+        let Some(line) = state.line_bytes(token.start.line) else {
+            return;
+        };
+        let src = &line[token.start.column..token.start.column + end];
         let mut shifts: Vec<Shift> = Vec::new();
         let mut buf: Vec<u8> = Vec::with_capacity(end - 1);
         let mut position = 1;
@@ -276,10 +276,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                                 length = written;
                             } else {
                                 unrecognized = true;
-                                let cluster = crate::grapheme::reovim_utfc_ptr2len(
-                                    src[position..].as_ptr(),
-                                    crate::value::mbyte::retired::utf_composinglike,
-                                ) as usize;
+                                let cluster = quoted_cluster_len(&src[position..]);
                                 buf.extend_from_slice(&src[position..position + cluster]);
                                 position += cluster;
                                 length = 0;
@@ -287,10 +284,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                         }
                         _ => {
                             unrecognized = true;
-                            let cluster = crate::grapheme::reovim_utfc_ptr2len(
-                                src[position..].as_ptr(),
-                                crate::value::mbyte::retired::utf_composinglike,
-                            ) as usize;
+                            let cluster = quoted_cluster_len(&src[position..]);
                             buf.extend_from_slice(&src[position..position + cluster]);
                             position += cluster;
                             length = 0;
@@ -301,7 +295,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                     buf.extend_from_slice(&bytes[..length]);
                 }
             }
-            if !state.colors.is_null() {
+            if state.has_colors() {
                 shifts.push(Shift {
                     start: token.start.column + original,
                     length: position - original,
@@ -319,7 +313,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
             value: output,
             size,
         };
-        if !state.colors.is_null() {
+        if state.has_colors() {
             let mut column = token.start.column + 1;
             for shift in &shifts {
                 if shift.start > column {

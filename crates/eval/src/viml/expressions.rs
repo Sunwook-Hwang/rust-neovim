@@ -310,12 +310,7 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             stack.push(ptr::addr_of_mut!((*(*operator).children).next));
             if (*operator).kind == 21 {
                 let start = (*operator).start;
-                let line = *state.reader.lines.items.add(start.line);
-                let line_bytes = if line.data.is_null() {
-                    None
-                } else {
-                    Some(core::slice::from_raw_parts(line.data, line.size))
-                };
+                let line_bytes = state.line_bytes(start.line);
                 reovim_viml_set_error(
                     line_bytes,
                     error,

@@ -108,12 +108,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     ($message:expr,$position:expr) => {{
                         invalid = true;
                         let pos = $position;
-                        let err_line = *(*state).reader.lines.items.add(pos.line);
-                        let err_bytes = if err_line.data.is_null() {
-                            None
-                        } else {
-                            Some(core::slice::from_raw_parts(err_line.data, err_line.size))
-                        };
+                        let err_bytes = (*state).line_bytes(pos.line);
                         reovim_viml_set_error(
                             err_bytes,
                             &mut ast.error,
@@ -146,11 +141,11 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             (*figure).kind == 14 || (*figure).kind == $kind,
                         );
                         (*figure).kind = $kind;
-                        if !(*state).colors.is_null() {
-                            (*(*(*state).colors)
-                                .items
-                                .add((*figure).data.figure.highlight))
-                            .group = group!($name).as_ptr().cast();
+                        if let Some(color) = (*state)
+                            .colors_mut()
+                            .and_then(|c| c.get_mut((*figure).data.figure.highlight))
+                        {
+                            color.group = group!($name).as_ptr().cast();
                         }
                     }};
                 }
@@ -169,12 +164,6 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     invalid = false;
                     highlighted_spacing = true;
                 }
-                let line = *(*state).reader.lines.items.add(token.start.line);
-                let line_bytes = if line.data.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(line.data, line.size)
-                };
                 let top = stack_last(&stack);
                 crate::viml::retired::reovim_viml_check(!stack.is_empty());
                 if false {
@@ -327,11 +316,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     0 => {
                         invalid = true;
                         reovim_viml_set_error(
-                            if line.data.is_null() {
-                                None
-                            } else {
-                                Some(line_bytes)
-                            },
+                            (*state).line_bytes(token.start.line),
                             &mut ast.error,
                             token.data.error.message,
                             token.start.column,
@@ -405,6 +390,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         }
                         let node = new!(36);
                         if token.kind == 0 {
+                            let line_bytes = (*state).line_bytes(token.start.line).unwrap_or(&[]);
                             crate::viml::retired::reovim_viml_check(
                                 token.length == 1
                                     || token.length == 3
@@ -449,6 +435,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             missing_operator!();
                         }
                         let node = new!(37);
+                        let line_bytes = (*state).line_bytes(token.start.line).unwrap_or(&[]);
                         (*node).data.environment = Environment {
                             identifier: line_bytes[token.start.column + 1..].as_ptr(),
                             length: token.length - 1,
@@ -759,11 +746,12 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                                 c"E15: Don't know what figure brace means: %.*s",
                                                 (*node).start
                                             );
-                                            if !(*state).colors.is_null() {
-                                                (*(*(*state).colors)
-                                                    .items
-                                                    .add((*node).data.figure.highlight))
-                                                .group = group!("FigureBrace").as_ptr().cast();
+                                            if let Some(color) =
+                                                (*state).colors_mut().and_then(|c| {
+                                                    c.get_mut((*node).data.figure.highlight)
+                                                })
+                                            {
+                                                color.group = group!("FigureBrace").as_ptr().cast();
                                             }
                                             mark!("FigureBrace");
                                         }
@@ -804,8 +792,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 if assignment {
                                     types.push(0);
                                 }
-                                if !(*state).colors.is_null() {
-                                    (*node).data.figure.highlight = (*(*state).colors).size - 1;
+                                if let Some(colors) = (*state).colors_mut() {
+                                    (*node).data.figure.highlight = colors.len() - 1;
                                 }
                                 *top = node;
                                 stack.push(ptr::addr_of_mut!((*node).children));
@@ -814,8 +802,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             } else {
                                 let link = ident_link!();
                                 let node = new!(17);
-                                if !(*state).colors.is_null() {
-                                    (*node).data.figure.highlight = (*(*state).colors).size;
+                                if let Some(colors) = (*state).colors_mut() {
+                                    (*node).data.figure.highlight = colors.len();
                                 }
                                 (*node).data.figure.lambda = false;
                                 (*node).data.figure.dictionary = false;
@@ -889,6 +877,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             wanted = 0;
                             let node = new!(if node_key { 12 } else { 11 });
                             let shift = if scope == 0 { 0 } else { 2 };
+                            let line_bytes = (*state).line_bytes(token.start.line).unwrap_or(&[]);
                             (*node).data.variable = Variable {
                                 scope,
                                 identifier: line_bytes[token.start.column + shift..].as_ptr(),
@@ -920,6 +909,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         } else if scope == 0 {
                             let link = ident_link!();
                             let node = new!(11);
+                            let line_bytes = (*state).line_bytes(token.start.line).unwrap_or(&[]);
                             (*node).data.variable = Variable {
                                 scope,
                                 identifier: line_bytes[token.start.column..].as_ptr(),
@@ -938,6 +928,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         }
                         let node;
                         if node_key {
+                            let line_bytes = (*state).line_bytes(token.start.line).unwrap_or(&[]);
                             node = new!(12);
                             (*node).data.variable.identifier =
                                 line_bytes[token.start.column..].as_ptr();
@@ -1102,23 +1093,14 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             }
             previous = token;
             highlighted_spacing = false;
-            let adv_line = *(*state)
-                .reader
-                .lines
-                .items
-                .add((*state).reader.lines.size.wrapping_sub(1));
-            super::super::reovim_viml_advance(&mut *state, adv_line.size, token.length);
+            let adv_len = (*state).last_line_len();
+            super::super::reovim_viml_advance(&mut *state, adv_len, token.length);
         }
         crate::viml::retired::reovim_viml_check(!types.is_empty());
         crate::viml::retired::reovim_viml_check(!stack.is_empty());
         if wanted == 1 && stack_last(&types) != 1 {
             let pos = (*state).position;
-            let err_line = *(*state).reader.lines.items.add(pos.line);
-            let err_bytes = if err_line.data.is_null() {
-                None
-            } else {
-                Some(core::slice::from_raw_parts(err_line.data, err_line.size))
-            };
+            let err_bytes = (*state).line_bytes(pos.line);
             reovim_viml_set_error(
                 err_bytes,
                 &mut ast.error,
@@ -1144,12 +1126,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 };
                 if let Some(message) = message {
                     let pos = (*node).start;
-                    let err_line = *(*state).reader.lines.items.add(pos.line);
-                    let err_bytes = if err_line.data.is_null() {
-                        None
-                    } else {
-                        Some(core::slice::from_raw_parts(err_line.data, err_line.size))
-                    };
+                    let err_bytes = (*state).line_bytes(pos.line);
                     reovim_viml_set_error(
                         err_bytes,
                         &mut ast.error,
