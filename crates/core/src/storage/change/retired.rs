@@ -11,8 +11,7 @@ pub(super) use crate::message::{
     reovim_msg_source as msg_source, reovim_wait_return as wait_return,
 };
 pub use crate::message::{
-    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts_hl as msg_puts_hl,
-    reovim_msg_start as msg_start,
+    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_start as msg_start,
 };
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as get_lisp_indent;
 

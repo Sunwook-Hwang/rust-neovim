@@ -91,17 +91,12 @@ pub(crate) fn yank_message(lines: usize, motion: i32, name: i32) {
 pub(crate) use crate::message::reovim_msg_ext_set_kind as message_kind;
 #[inline]
 pub(crate) fn title() {
-    // SAFETY: Single-threaded editor runtime; title string is static NUL-terminated.
-    unsafe {
-        crate::message::reovim_msg_puts_title((crate::input::prompt::prompt_hf::translate)(
-            c"\nType Name Content".as_ptr().cast(),
-        ))
-    }
+    crate::message::msg_puts_title_bytes(b"\nType Name Content")
 }
-pub(crate) use crate::message::reovim_message_filtered as filter;
+pub(crate) use crate::message::filtered_cstr as filter;
+pub(crate) use crate::message::msg_puts_bytes as put_string;
+pub(crate) use crate::message::msg_puts_hl_bytes as put_highlight;
 pub(crate) use crate::message::reovim_msg_putchar as put_character;
-pub(crate) use crate::message::reovim_msg_puts as put_string;
-pub(crate) use crate::message::reovim_msg_puts_hl as put_highlight;
 #[inline]
 pub(crate) fn alternate_name(name: &mut *mut u8) -> bool {
     // SAFETY: `name` is a valid mutable pointer slot; buffer list is live on the main thread.
@@ -494,50 +489,30 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
             }
             if !(*reg).lines.is_null() {
                 let show = (*reg).count == 0
-                    || (0..(*reg).count).any(|i| !filter((*(*reg).lines.add(i)).data));
+                    || (0..(*reg).count)
+                        .any(|i| !filter(CStr::from_ptr((*(*reg).lines.add(i)).data.cast())));
                 if show {
                     put_character(10);
-                    put_string(c"  ".as_ptr().cast());
+                    put_string(b"  ");
                     put_character(kind as i32);
-                    put_string(c"  \"".as_ptr().cast());
+                    put_string(b"  \"");
                     put_character(name);
-                    put_string(c"   ".as_ptr().cast());
+                    put_string(b"   ");
                     let mut room = *crate::input::input_hf::columns() - 11;
                     for index in 0..(*reg).count {
                         if room <= 1 {
                             break;
                         }
                         if index != 0 {
-                            put_highlight(
-                                c"^J".as_ptr().cast(),
-                                crate::input::register::retired::HLF_8,
-                                false,
-                            );
+                            put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
                             room -= 2;
                         }
                         let text = (*(*reg).lines.add(index)).data;
                         let line = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                        emit_reg_display_line(
-                            line,
-                            &mut room,
-                            |rest| value::expression::text::reovim_ptr2cells(rest.as_ptr()),
-                            |rest| {
-                                crate::grapheme::reovim_utfc_ptr2len(
-                                    rest.as_ptr(),
-                                    crate::value::mbyte::retired::utf_composinglike,
-                                ) as usize
-                            },
-                            |chunk| {
-                                super::host::outtrans(chunk.as_ptr(), chunk.len() as i32, 0, false);
-                            },
-                        );
+                        show_clusters(line, &mut room);
                     }
                     if room > 1 && (*reg).motion == 1 {
-                        put_highlight(
-                            c"^J".as_ptr().cast(),
-                            crate::input::register::retired::HLF_8,
-                            false,
-                        );
+                        put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
                     }
                 }
                 super::super::os::reovim_os_breakcheck();
@@ -545,32 +520,26 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         }
         let insert = super::super::edit::reovim_get_last_insert();
         let last_cmdline = reovim_base::editor_globals::LAST_CMDLINE.get();
+        let text_of = |text: *mut u8| (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
         for index in 0..3 {
             let (name, text, skip, prefix) = match index {
-                0 => (b'.', insert.data, true, c"\n  c  \".   ".as_ptr()),
-                1 => (
-                    b':',
-                    last_cmdline
-                        .as_deref()
-                        .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast()),
-                    false,
-                    c"\n  c  \":   ".as_ptr(),
-                ),
+                0 => (b'.', text_of(insert.data), true, &b"\n  c  \".   "[..]),
+                1 => (b':', last_cmdline.as_deref(), false, &b"\n  c  \":   "[..]),
                 _ => (
                     b'%',
-                    *buf().add(super::FILENAME_OFFSET).cast::<*mut u8>(),
+                    text_of(*buf().add(super::FILENAME_OFFSET).cast::<*mut u8>()),
                     false,
-                    c"\n  c  \"%   ".as_ptr(),
+                    &b"\n  c  \"%   "[..],
                 ),
             };
-            if !text.is_null()
+            if let Some(text) = text
                 && (argument.is_null()
                     || contains(CStr::from_ptr(argument.cast()).to_bytes(), name))
                 && !reovim_base::editor_globals::got_int()
                 && !filter(text)
             {
-                put_string(prefix.cast());
-                super::reovim_dis_msg(text, skip);
+                put_string(prefix);
+                show_text(text, skip);
             }
         }
         // Preserve the Native '%' filter for the alternate-name row.
@@ -578,19 +547,22 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
             && !reovim_base::editor_globals::got_int()
         {
             let mut name = ptr::null_mut();
-            if alternate_name(&mut name) && !filter(name) {
-                put_string(c"\n  c  \"#   ".as_ptr().cast());
-                super::reovim_dis_msg(name, false);
+            if alternate_name(&mut name)
+                && let Some(name) = text_of(name)
+                && !filter(name)
+            {
+                put_string(b"\n  c  \"#   ");
+                show_text(name, false);
             }
         }
         if let Some(search) = crate::search::patterns::state::last_used_pattern()
-            && let search = search.as_cstr().as_ptr().cast_mut().cast()
+            && let search = search.as_cstr()
             && (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'/'))
             && !reovim_base::editor_globals::got_int()
             && !filter(search)
         {
-            put_string(c"\n  c  \"/   ".as_ptr().cast());
-            super::reovim_dis_msg(search, false);
+            put_string(b"\n  c  \"/   ");
+            show_text(search, false);
         }
         super::with_expr_line_cstr(|expr| {
             if let Some(expression) = expr
@@ -599,8 +571,8 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                 && !reovim_base::editor_globals::got_int()
                 && !filter(expression)
             {
-                put_string(c"\n  c  \"=   ".as_ptr().cast());
-                super::reovim_dis_msg(expression, false);
+                put_string(b"\n  c  \"=   ");
+                show_text(expression, false);
             }
         });
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);
@@ -608,6 +580,34 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
 }
 
 pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;
+
+/// Shows the characters of `line` that fit into `room` cells.
+fn show_clusters(line: &[u8], room: &mut i32) {
+    let arabic = value::mbyte::arabic_shaping();
+    emit_reg_display_line(
+        line,
+        room,
+        crate::cursor::ptr2cells_slice,
+        |rest| crate::cursor::cluster_len_in_cstr(rest, 0, arabic),
+        |chunk| {
+            crate::message::msg_outtrans_bytes(chunk, 0, false);
+        },
+    );
+}
+
+/// Shows the text of a read-only register, cut at the screen width (`dis_msg()`); with
+/// `skip_escape` without the ESC that ended an insert.
+fn show_text(text: &CStr, skip_escape: bool) {
+    let bytes = text.to_bytes();
+    let bytes = match bytes.strip_suffix(b"\x1b") {
+        Some(rest) if skip_escape => rest,
+        _ => bytes,
+    };
+    // SAFETY: the column count is an editor global of the main thread.
+    let mut room = unsafe { *crate::input::input_hf::columns() } - 6;
+    show_clusters(bytes, &mut room);
+    super::super::os::reovim_os_breakcheck();
+}
 
 /// Pure Safe Rust stepper for `:display` register line output: emits character clusters while
 /// display `room` remains non-negative.

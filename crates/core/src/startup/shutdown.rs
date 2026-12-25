@@ -37,7 +37,7 @@ use crate::{
     lua::converter::executor::retired::nlua_free_all_mem,
     message::{
         reovim_clear_sb_text as clear_sb_text, reovim_msg_hist_clear as msg_hist_clear,
-        reovim_reset_last_sourcing as reset_last_sourcing, reovim_set_keep_msg as set_keep_msg,
+        reovim_reset_last_sourcing as reset_last_sourcing, set_keep_msg_bytes,
     },
     options::option_retired::c_free_all_options as free_all_options,
     paths::file_search::free_findfile,
@@ -175,7 +175,7 @@ pub(crate) fn reovim_free_all_mem() {
         let allocation = &reovim_allocation_host;
         reovim_base::editor_globals::LAST_CMDLINE.take();
         reovim_base::editor_globals::NEW_LAST_CMDLINE.take();
-        set_keep_msg(ptr::null(), 0);
+        set_keep_msg_bytes(None, 0);
         reovim_base::option_values::HISTORY.set(0);
         init_history();
         free_quickfix();

@@ -18,7 +18,6 @@ use crate::command::ex_docmd_retired::{editing_native, normal_native};
 use crate::{
     allocation::reovim_xfree,
     garray::string_len,
-    message::emsg,
     value::window::{control::only_one_window, frame, host},
 };
 use core::{
@@ -202,7 +201,7 @@ pub fn reovim_do_exmode() {
         let saved = reovim_base::editor_globals::msg_scroll();
         reovim_base::editor_globals::adjust_redrawing_disabled(1);
         reovim_base::editor_globals::adjust_no_wait_return(1); // message dispatch uses the Native text, without error severity.
-        super::ex_docmd_retired::msg(editing_error_text(0).as_ptr().cast(), 0);
+        crate::message::msg_cstr(editing_error_text(0), 0);
         while reovim_base::editor_globals::exmode_active() {
             if reovim_base::editor_globals::ex_normal_busy() > 0
                 && (*normal_native::type_buffer()).length == 0

@@ -51,19 +51,17 @@ fn write_ctrl_error(kind: i32, text: crate::message::FormatArg<'_>, number: i64)
         }
     }
 }
-fn prompt_text(kind: i32) -> *mut u8 {
-    let s = match kind {
+fn prompt_text(kind: i32) -> &'static core::ffi::CStr {
+    match kind {
         0 => c"Overwrite existing file \"%s\"?",
         1 => c"Swap file \"%s\" exists, overwrite anyway?",
         2 => c"'readonly' option is set for \"%s\".\nDo you wish to write anyway?",
         3 => c"File permissions of \"%s\" are read-only.\nIt may still be possible to write it.\nDo you wish to try?",
         _ => c"Write partial file?",
-    };
-    s.as_ptr().cast_mut().cast()
+    }
 }
-fn confirm_dialog(text: *mut u8) -> i32 {
-    // SAFETY: `text` is a valid NUL-terminated dialog prompt string on the editor main thread.
-    unsafe { crate::message::reovim_vim_dialog_yesno(0, ptr::null_mut(), text, 2) }
+fn confirm_dialog(text: &core::ffi::CStr) -> i32 {
+    crate::message::vim_dialog_bytes(text.to_bytes(), 2, crate::message::YesNoDialog::Binary)
 }
 use native::id;
 fn confirmed() -> bool {
@@ -71,12 +69,16 @@ fn confirmed() -> bool {
         || super::buffer_commands::modifier_flags() & id(0) != 0
 }
 fn prompt(kind: i32, name: *mut u8) -> bool {
-    // SAFETY: `storage` holds 1000 writable bytes for `dialog_msg` and `confirm_dialog`.
+    let mut storage = [0u8; 1000];
+    // SAFETY: `storage` holds the 1000 bytes that `dialog_msg` may write; `name` is NUL-terminated.
     unsafe {
-        let mut storage = [0u8; 1000];
-        super::ex_cmds_retired::dialog_msg(storage.as_mut_ptr(), prompt_text(kind), name);
-        confirm_dialog(storage.as_mut_ptr()) == id(1)
+        super::ex_cmds_retired::dialog_msg(
+            storage.as_mut_ptr(),
+            prompt_text(kind).as_ptr().cast_mut().cast(),
+            name,
+        );
     }
+    core::ffi::CStr::from_bytes_until_nul(&storage).is_ok_and(|text| confirm_dialog(text) == id(1))
 }
 /// Checks that `buffer` is not read-only, asking the user when that is on. Returns the "force" flag
 /// to write with, or `None` when the write is refused; the user knows why.

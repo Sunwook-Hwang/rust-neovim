@@ -3384,7 +3384,11 @@ fn list_func_head(fp: &Function, indent: bool, force: bool) -> i32 {
             indent,
             force,
         );
-        crate::message::reovim_msg_puts(header.as_ptr());
+        crate::message::msg_puts_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&header)
+                .unwrap_or(c"")
+                .to_bytes(),
+        );
         crate::message::reovim_msg_clr_eos();
         if host_verbose() > 0 {
             retired::last_set_msg(fp.script);
@@ -3405,7 +3409,7 @@ fn list_functions(mut regexp: Option<&mut RegMatch>) {
             let key_ptr = key_cstr.as_ptr().cast::<u8>();
             let show = match regexp.as_deref_mut() {
                 None => {
-                    !crate::message::reovim_message_filtered(key_ptr)
+                    !crate::message::filtered_cstr(key_cstr)
                         && !is_refcounted_func_name_bytes(key_bytes)
                 }
                 Some(re) => {
@@ -3483,17 +3487,20 @@ unsafe fn list_one_function(
                         break;
                     }
                 }
-                crate::message::reovim_msg_prt_line(line_ptr, false);
+                crate::message::msg_prt_line_bytes(
+                    core::ffi::CStr::from_ptr(line_ptr.cast()).to_bytes(),
+                    false,
+                );
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             }
         }
         if !reovim_base::editor_globals::got_int() {
             crate::message::reovim_msg_putchar(i32::from(b'\n'));
             if function_list_modified(changed) == 0 {
-                crate::message::reovim_msg_puts(if command.force != 0 {
-                    c"endfunction".as_ptr().cast()
+                crate::message::msg_puts_bytes(if command.force != 0 {
+                    b"endfunction"
                 } else {
-                    c"   endfunction".as_ptr().cast()
+                    b"   endfunction"
                 });
             }
         }
@@ -3727,24 +3734,26 @@ pub struct SavedRedo {
     previous: BufferHeader,
 }
 fn verbose_value(value: &mut Value, returning: bool) {
-    // SAFETY: `value` is a valid mutable Value on the main editor thread.
-    unsafe {
-        reovim_base::editor_globals::add_emsg_off(1);
-        let owned = OwnedXString::from_raw(parser::reovim_encode_tv2string(value, ptr::null_mut()));
-        reovim_base::editor_globals::add_emsg_off(-1);
-        if !owned.is_null() {
-            let mut buffer = [0u8; 480];
-            let mut display = owned.as_ptr();
-            if retired::vim_strsize(owned.as_ptr()) > 80 {
-                retired::trunc_string(owned.as_ptr(), buffer.as_mut_ptr(), 80, buffer.len() as i32);
-                display = buffer.as_ptr();
-            }
-            if returning {
-                retired::print_message(3, Some(CStr::from_ptr(display.cast())), 0);
-            } else {
-                crate::message::reovim_msg_puts(display);
-            }
-        }
+    reovim_base::editor_globals::add_emsg_off(1);
+    // SAFETY: `value` is a live value; the encoder returns an owned C string or null.
+    let owned =
+        OwnedXString::from_raw(unsafe { parser::reovim_encode_tv2string(value, ptr::null_mut()) });
+    reovim_base::editor_globals::add_emsg_off(-1);
+    let Some(text) = owned.as_cstr() else {
+        return;
+    };
+    let mut buffer = [0u8; 480];
+    // SAFETY: `text` is NUL-terminated.
+    let shown = if unsafe { retired::vim_strsize(text.as_ptr().cast()) } > 80 {
+        crate::message::trunc_string_into(text.to_bytes(), &mut buffer, 80);
+        CStr::from_bytes_until_nul(&buffer).unwrap_or_default()
+    } else {
+        text
+    };
+    if returning {
+        retired::print_message(3, Some(shown), 0);
+    } else {
+        crate::message::msg_puts_bytes(shown.to_bytes());
     }
 }
 fn argument_slot(
@@ -3883,10 +3892,10 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
                 } else {
                     core::slice::from_raw_parts_mut(args, count as usize)
                 };
-                crate::message::reovim_msg_puts(c"(".as_ptr().cast());
+                crate::message::msg_puts_bytes(b"(");
                 for (i, value) in arg_slice.iter_mut().enumerate() {
                     if i > 0 {
-                        crate::message::reovim_msg_puts(c", ".as_ptr().cast());
+                        crate::message::msg_puts_bytes(b", ");
                     }
                     if let Some(crate::value::ScalarSnapshot::Number(n)) = value.scalar_snapshot() {
                         crate::message::reovim_msg_outnum(n as i32);
@@ -3894,9 +3903,9 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
                         verbose_value(value, false);
                     }
                 }
-                crate::message::reovim_msg_puts(c")".as_ptr().cast());
+                crate::message::msg_puts_bytes(b")");
             }
-            crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
+            crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         let profiling=reovim_base::editor_globals::do_profiling()==1;let start_profile=profiling && (*fp).profiling==0 && crate::value::expression::evaluator::debugger::retired::entry_has_profiling(false, name(fp), ptr::null_mut());
         if start_profile{crate::profile::reovim_profile_function_init(fp.cast());}
@@ -3931,13 +3940,13 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         if host_verbose()>=12{
             reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();
             if safe_tv::is_aborting(){retired::print_message(1,None,0);}else if let Some(crate::value::ScalarSnapshot::Number(n)) = (*(*fc).result).scalar_snapshot(){retired::print_message(2,None,n);}else{verbose_value(&mut *(*fc).result,true);}
-            crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
+            crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         retired::estack_pop();
         *fn_host::script_context().cast_mut() = context;
         if profiling{retired::script_prof_restore(&wait_start);}
         if sandbox{reovim_base::editor_globals::adjust_sandbox(-1);}
-        if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
+        if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
         reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
         (*fp).calls-=1;if (*fp).calls<=0 && (*fp).refs<=0{func_clear_free(fp,false);}
         if saved_redo{retired::restoreRedobuff(ptr::addr_of_mut!(redo).cast());}crate::search::patterns::retired::entry_restore_search_patterns();

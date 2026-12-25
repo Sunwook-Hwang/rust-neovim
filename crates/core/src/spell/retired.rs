@@ -8,10 +8,7 @@ use crate::{
     environment::home::home_replace_c,
     fileio::retired::c_buf_reload as buf_reload,
     garray::string_len,
-    message::{
-        emsg_cstr, reovim_give_warning, reovim_msg, reovim_msg_clr_eos, reovim_msg_outtrans_long,
-        reovim_msg_puts, reovim_msg_start,
-    },
+    message::{emsg_cstr, reovim_msg_clr_eos, reovim_msg_start},
     startup::globals_retired,
     storage::buffer_retired::buflist_findname_exp as buffer_findname_exp,
     upcalls_l4_eval::{
@@ -115,11 +112,6 @@ const FAIL: i32 = 0;
 // Struct field offset verified against macOS arm64 Neovim C headers.
 const SI_CONV: usize = 112;
 
-#[inline]
-fn s(text: &CStr) -> *const u8 {
-    text.as_ptr().cast()
-}
-
 // ============================================================================
 // Exported C globals from spell.c (6 symbols)
 // ============================================================================
@@ -138,20 +130,16 @@ pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
     let text = navigation_warning_text(backwards);
-    // SAFETY: `text` is a valid static NUL-terminated C string.
-    unsafe { reovim_give_warning(text.as_ptr().cast(), true, false) };
+    crate::message::give_warning_cstr(text, true, false);
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
-    // SAFETY: Runs on the main editor thread with live message globals.
-    unsafe {
-        reovim_msg_start();
-        reovim_msg_puts(s(c"Compressing word tree..."));
-        reovim_msg_clr_eos();
-        reovim_base::editor_globals::set_msg_didout(false);
-        reovim_base::editor_globals::set_msg_col(0);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+    reovim_msg_start();
+    crate::message::msg_puts_bytes(b"Compressing word tree...");
+    reovim_msg_clr_eos();
+    reovim_base::editor_globals::set_msg_didout(false);
+    reovim_base::editor_globals::set_msg_col(0);
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_affix_convert(
@@ -199,7 +187,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
         };
         let _ = format_wordfile_progress(&mut message, lnum, count, word_bytes);
         reovim_msg_start();
-        reovim_msg_outtrans_long(message.as_ptr(), 0);
+        crate::message::msg_outtrans_long_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&message)
+                .unwrap_or(c"")
+                .to_bytes(),
+            0,
+        );
         reovim_msg_clr_eos();
         reovim_base::editor_globals::set_msg_didout(false);
         reovim_base::editor_globals::set_msg_col(0);
@@ -220,7 +213,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
     // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
     unsafe {
-        reovim_msg(text, 0);
+        crate::message::msg_cstr(core::ffi::CStr::from_ptr(text.cast()), 0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }

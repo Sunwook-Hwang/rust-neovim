@@ -143,7 +143,7 @@ callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)-
 
 callback!(reovim_api_indirect_reovim_buffer_paste,(text:String,arena:*mut Arena,error:*mut Error)->(),{let _=vim::paste(crate::api::helpers::helpers_hf::internal_lua(),text,false,-1,arena,&mut *error);});
 callback!(reovim_api_indirect_reovim_hl_remote_define,(remote:*mut core::ffi::c_void,id:i64,rgb:crate::highlight::HlAttrs,cterm:crate::highlight::HlAttrs,info:Array)->(),{ui::attr_define(&mut *remote.cast(),id,rgb,cterm,info)});
-callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,highlight,check,history,clear)});
+callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),highlight,check,history,&mut *clear)});
 callback!(reovim_api_indirect_reovim_message_echo,(chunks:Array,id:*const u8,status:*const u8)->(),{
 let borrowed=|p:*const u8|String{data:p.cast_mut(),size:core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()};
 let options=vim::EchoOptions{kind:borrowed(c"progress".as_ptr().cast()),source:borrowed(c"nvim".as_ptr().cast()),status:borrowed(status),id:Object{kind:4,data:ApiData{string:borrowed(id)}},..vim::EchoOptions::default()};
@@ -159,7 +159,7 @@ callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,safe,()->()
 callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut Error)->(),{ui::connect(id,address,&mut *error)});
 callback!(reovim_api_direct_nvim__chan_set_detach,(id:u64,detach:bool,error:*mut Error)->(),{vim::channel_detach(id,detach,&mut *error)});
 callback!(reovim_api_direct_nvim_command,(command:String,error:*mut Error)->(),{vimscript::command(command,&mut *error)});
-callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,0,true,false,clear)});
+callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),0,true,false,&mut *clear)});
 
 #[cfg(test)]
 mod incoming_safe_tests {

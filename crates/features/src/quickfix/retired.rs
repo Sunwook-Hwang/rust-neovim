@@ -5,7 +5,7 @@
 use super::{Stack, command, parser::Format};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
-pub(super) use crate::message::reovim_internal_error as internal_error;
+pub(super) use crate::message::internal_error;
 pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;

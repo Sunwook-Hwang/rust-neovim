@@ -156,7 +156,7 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
             if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 message::reovim_msg_putchar(10);
             }
-            message::reovim_msg_puts(reovim_text_gettext(c"shell returned ".as_ptr().cast()));
+            crate::message::msg_puts_bytes(b"shell returned ");
             message::reovim_msg_outnum(code);
         }
         *crate::startup::globals_retired::State.get().cast::<i32>() = previous;

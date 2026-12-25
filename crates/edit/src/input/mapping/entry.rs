@@ -86,7 +86,11 @@ pub unsafe fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c
                 .cast::<u8>()
                 .add(crate::options::COMPLETION_EX_COMMAND)
                 .cast::<*const u8>();
-            crate::message::reovim_msg_outtrans(text, 0, false);
+            crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
+                0,
+                false,
+            );
             crate::message::reovim_msg_putchar(b'\n' as i32);
         }
         reovim_do_exmap(command, 0);

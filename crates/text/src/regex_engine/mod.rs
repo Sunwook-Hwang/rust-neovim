@@ -150,16 +150,10 @@ pub const fn buffer_visual_want() -> usize {
 }
 #[inline]
 pub fn switch_message(pat: &core::ffi::CStr) {
-    // SAFETY: `pat` is a valid NUL-terminated CStr on the editor thread.
-    unsafe {
-        verbose_enter();
-        let msg = c"Switching to backtracking RE engine for pattern: "
-            .as_ptr()
-            .cast();
-        msg_puts(msg);
-        msg_puts(pat.as_ptr().cast());
-        verbose_leave();
-    }
+    verbose_enter();
+    msg_puts(b"Switching to backtracking RE engine for pattern: ");
+    msg_puts(pat.to_bytes());
+    verbose_leave();
 }
 #[inline]
 pub fn fold(c: i32) -> i32 {

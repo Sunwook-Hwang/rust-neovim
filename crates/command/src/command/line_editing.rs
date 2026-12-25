@@ -496,7 +496,7 @@ pub fn reovim_do_ascii() {
         let data = get_cursor_pos_ptr();
         let len = crate::os_shell::utfc_ptr2len(data) as usize;
         if len == 0 {
-            crate::message::reovim_msg(c"NUL".as_ptr().cast(), 0);
+            crate::message::msg_cstr(c"NUL", 0);
             return;
         }
         let mut clear = true;
@@ -558,11 +558,7 @@ pub fn reovim_do_ascii() {
             }
             let dst = core::slice::from_raw_parts_mut(io, IOSIZE);
             let written = crate::message::copy_fixed_message(dst, &buf);
-            let borrowed = crate::decoration::ApiString {
-                data: io,
-                size: written,
-            };
-            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear);
+            crate::message::msg_multiline_bytes(&dst[..written], 0, true, false, &mut clear);
             offset += reovim_utf_ptr2len(data) as usize;
         }
         while offset < len {
@@ -612,11 +608,13 @@ pub fn reovim_do_ascii() {
             }
             let tail = core::slice::from_raw_parts_mut(io.add(used), IOSIZE - used);
             let tail_len = crate::message::copy_fixed_message(tail, &buf);
-            let borrowed = crate::decoration::ApiString {
-                data: io,
-                size: used + tail_len,
-            };
-            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear);
+            crate::message::msg_multiline_bytes(
+                core::slice::from_raw_parts(io, used + tail_len),
+                0,
+                true,
+                false,
+                &mut clear,
+            );
             offset += reovim_utf_ptr2len(data.add(offset)) as usize;
         }
         if clear {

@@ -1317,7 +1317,7 @@ pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
 }
 retired_shim!(
     /// `emsg(_(message))`
-    error_message(message: *const u8) => { crate::message::emsg(message); }
+    error_message(message: *const u8) => { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast())); }
 );
 /// `viml_parser_init(state, parser_simple_get_line, cookie, colors)` (an inline wrapper of
 /// `reovim_viml_init`).

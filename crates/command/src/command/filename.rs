@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz},
-    message::{emsg, emsg_cstr},
+    message::emsg_cstr,
     options::strings::free_string_option,
     os_shell::utfc_ptr2len,
     paths::{full_name_save, native::path_tail_slice},
@@ -437,7 +437,7 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
             let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
             let formatted = format_makeprg_command(program, arg_bytes);
             let new = reovim_xmemdupz(formatted.as_ptr().cast(), formatted.len()).cast::<u8>();
-            super::ex_docmd_retired::msg_make(arg);
+            crate::message::msg_make_cstr(core::ffi::CStr::from_ptr(arg.cast()));
             // `do_cmdline` frees the line it runs from when the command is done.
             if *cmdline != (*e).line_kept {
                 reovim_xfree((*cmdline).cast());
@@ -739,7 +739,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
             );
             if !error.is_null() {
                 if *error != 0 {
-                    emsg(error);
+                    crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));
                 }
                 return ptr::null_mut();
             }

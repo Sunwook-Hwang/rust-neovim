@@ -11,11 +11,9 @@ use std::ffi::CString;
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
 pub(super) use crate::ffi::libc_ext::strftime;
-use crate::message::{reovim_give_warning as give_warning, reovim_verb_msg as verb_msg};
 pub(super) use crate::message::{reovim_messaging as messaging, reovim_msg_end as msg_end};
 pub use crate::message::{
-    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
-    reovim_msg_start as msg_start,
+    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_start as msg_start,
 };
 use crate::runtime_rs::uv::error::UvError;
 
@@ -169,8 +167,7 @@ fn undo_file_message(message: UndoFileMessage<'_>) {
             );
         }
         UndoFileMessage::SkippingEmptyWrite => {
-            // SAFETY: Static NUL-terminated message string on the main thread.
-            unsafe { verb_msg(s(c"Skipping undo file write, nothing to undo")) };
+            crate::message::verb_msg_cstr(c"Skipping undo file write, nothing to undo");
         }
         UndoFileMessage::CannotOpenForWrite(name) => {
             emsg_cstr(&text(&[c"E828: Cannot open undo file for writing: ", name]));
@@ -197,9 +194,11 @@ fn undo_file_message(message: UndoFileMessage<'_>) {
             emsg_cstr(&text(&[c"E824: Incompatible undo file: ", name]));
         }
         UndoFileMessage::ContentsChanged => {
-            let warning = s(c"File contents changed, cannot use undo info");
-            // SAFETY: Static NUL-terminated warning string on the main thread.
-            unsafe { give_warning(warning, true, true) };
+            crate::message::give_warning_cstr(
+                c"File contents changed, cannot use undo info",
+                true,
+                true,
+            );
         }
         UndoFileMessage::FinishedReading(name) => {
             msg_cstr(&text(&[c"Finished reading undo file ", name]), 0);

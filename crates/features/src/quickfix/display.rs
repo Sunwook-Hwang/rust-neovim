@@ -5,9 +5,8 @@ use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
 fn separator() {
-    // SAFETY: `qfSep_hl_id` is a main-thread highlight ID static and `":"` is NUL-terminated.
-    unsafe {
-        message::reovim_msg_puts_hl(c":".as_ptr().cast(), retired::hl_sep_id(), false);
+    {
+        crate::message::msg_puts_hl_bytes(b":", retired::hl_sep_id(), false);
     }
 }
 
@@ -162,16 +161,16 @@ fn list_entry(e: &Entry, index: i32, selected: bool) {
         }
         let mut filtered = true;
         if module {
-            filtered = message::reovim_message_filtered(e.module);
+            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(e.module.cast()));
         }
         if filtered && !fname.is_null() {
-            filtered = message::reovim_message_filtered(fname);
+            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(fname.cast()));
         }
         if filtered && !e.pattern.is_null() {
-            filtered = message::reovim_message_filtered(e.pattern);
+            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(e.pattern.cast()));
         }
         if filtered {
-            filtered = message::reovim_message_filtered(e.text);
+            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(e.text.cast()));
         }
         if filtered {
             return;
@@ -179,8 +178,10 @@ fn list_entry(e: &Entry, index: i32, selected: bool) {
         if reovim_base::editor_globals::msg_col() > 0 {
             message::reovim_msg_putchar(i32::from(b'\n'));
         }
-        message::reovim_msg_outtrans(
-            io,
+        crate::message::msg_outtrans_bytes(
+            core::ffi::CStr::from_bytes_until_nul(io_buf)
+                .unwrap_or(c"")
+                .to_bytes(),
             if selected {
                 FALLBACK[2]
             } else {
@@ -202,17 +203,27 @@ fn list_entry(e: &Entry, index: i32, selected: bool) {
         }
         buf.push(0);
         if buf[0] != 0 {
-            message::reovim_msg_puts_hl(buf.as_ptr(), retired::hl_line_id(), false);
+            crate::message::msg_puts_hl_bytes(
+                core::ffi::CStr::from_bytes_until_nul(&buf)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+                retired::hl_line_id(),
+                false,
+            );
         }
         separator();
         if !e.pattern.is_null() {
             buf.clear();
             render::append_collapsed_cstr(&mut buf, e.pattern);
             buf.push(0);
-            message::reovim_msg_puts(buf.as_ptr());
+            crate::message::msg_puts_bytes(
+                core::ffi::CStr::from_bytes_until_nul(&buf)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+            );
             separator();
         }
-        message::reovim_msg_puts(c" ".as_ptr().cast());
+        crate::message::msg_puts_bytes(b" ");
         buf.clear();
         let value = if !fname.is_null() || e.line != 0 {
             text::reovim_text_skipwhite(e.text)
@@ -221,7 +232,12 @@ fn list_entry(e: &Entry, index: i32, selected: bool) {
         };
         render::append_collapsed_cstr(&mut buf, value);
         buf.push(0);
-        message::reovim_msg_prt_line(buf.as_ptr(), false);
+        crate::message::msg_prt_line_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&buf)
+                .unwrap_or(c"")
+                .to_bytes(),
+            false,
+        );
     }
 }
 /// `:clist` and `:llist`.
@@ -337,7 +353,12 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
             reovim_base::editor_globals::set_msg_scroll(0);
         }
         message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Quickfix);
-        message::reovim_msg_keep(buf.as_ptr(), 0, true, false);
+        crate::message::msg_keep_cstr(
+            core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c""),
+            0,
+            true,
+            false,
+        );
         reovim_base::editor_globals::set_msg_scroll(scroll);
         render::scratch_clear();
     }

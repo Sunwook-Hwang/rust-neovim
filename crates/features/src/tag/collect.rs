@@ -88,7 +88,11 @@ fn format_error(kind: i32, filename: *const u8) {
         let fname =
             (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast()).to_bytes());
         format_tag_file_error(dst, err_kind, fname);
-        crate::message::reovim_semsg();
+        crate::message::semsg_bytes(
+            core::ffi::CStr::from_bytes_until_nul(dst)
+                .unwrap_or(c"")
+                .to_bytes(),
+        );
     }
 }
 fn position_error(offset: i64) {
@@ -103,7 +107,11 @@ fn position_error(offset: i64) {
         }
         let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
         format_position_error(dst, offset);
-        crate::message::reovim_semsg();
+        crate::message::semsg_bytes(
+            core::ffi::CStr::from_bytes_until_nul(dst)
+                .unwrap_or(c"")
+                .to_bytes(),
+        );
     }
 }
 /// Pure Safe Rust formatter for `"Searching tags file <filename>\0"`.
@@ -189,7 +197,10 @@ fn searching(filename: Option<&[u8]>) {
             let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
             format_searching_tags(dst, filename);
         }
-        crate::message::reovim_smsg(0);
+        crate::message::smsg_bytes(
+            0,
+            core::ffi::CStr::from_ptr(crate::message::host::io_buffer().cast()).to_bytes(),
+        );
         crate::message::reovim_verbose_leave();
     }
 }

@@ -52,8 +52,6 @@ const EVENT_BUFWINENTER: i32 = 16;
 /// `kUIMessages`
 /// `FLUSH_TYPEAHEAD`
 const FLUSH_TYPEAHEAD: i32 = 1;
-/// `VIM_WARNING`
-const VIM_WARNING: i32 = 2;
 /// `UPD_NOT_VALID`
 const UPD_NOT_VALID: i32 = 40;
 /// `OPT_LOCAL`
@@ -131,7 +129,6 @@ pub(super) use crate::startup::main_retired::getout;
 use crate::storage::buffer_retired::{buf_spname, setfname};
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
-use message::reovim_do_dialog as do_dialog;
 pub(super) use message::reovim_msg_reset_scroll as msg_reset_scroll;
 
 pub(crate) use crate::environment::home::home_replace_c as home_replace;
@@ -208,11 +205,7 @@ fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
 }
 
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
-use message::{
-    reovim_msg_end as msg_end, reovim_msg_home_replace as msg_home_replace,
-    reovim_msg_multiline as msg_multiline, reovim_msg_start as msg_start,
-    reovim_verb_msg as verb_msg,
-};
+use message::{reovim_msg_end as msg_end, reovim_msg_start as msg_start};
 
 // File-scope state of the retired memline.c.
 
@@ -397,19 +390,7 @@ pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
 #[inline]
 fn emit_multiline_bytes(bytes: &[u8]) {
     let mut clear = false;
-    // SAFETY: Main-thread message subsystem upholds invariants; `bytes` is live for `msg_multiline`.
-    unsafe {
-        msg_multiline(
-            ApiString {
-                data: bytes.as_ptr().cast_mut(),
-                size: bytes.len(),
-            },
-            0,
-            false,
-            false,
-            &mut clear,
-        );
-    }
+    message::msg_multiline_bytes(bytes, 0, false, false, &mut clear);
 }
 
 #[inline]
@@ -513,8 +494,7 @@ pub(super) fn recovery_directory(name: &core::ffi::CStr, unnamed: bool) {
         message::msg_puts_hl_bytes(heading, 0, false);
     } else {
         message::msg_puts_hl_bytes(b"   In directory ", 0, false);
-        // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
-        unsafe { msg_home_replace(name.as_ptr().cast()) };
+        message::msg_home_replace_cstr(Some(name), 0);
         message::msg_puts_hl_bytes(b":\n", 0, false);
     }
 }
@@ -591,14 +571,7 @@ pub(super) fn make_directory(name: &core::ffi::CStr) {
 pub(super) fn selection_message(notice: SelectionNotice) {
     match notice {
         SelectionNotice::DeletingUnused => {
-            // SAFETY: Runs on the editor main thread with initialized message state.
-            unsafe {
-                verb_msg(
-                    c"Found a swap file that is not useful, deleting it"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
+            message::verb_msg_cstr(c"Found a swap file that is not useful, deleting it");
         }
         SelectionNotice::Newline => message::msg_puts_hl_bytes(b"\n", 0, false),
         SelectionNotice::TooManySwapFiles => {
@@ -612,18 +585,7 @@ pub(super) fn swap_dialog(message: &core::ffi::CStr, running: bool) -> i32 {
     } else {
         c"&Open Read-Only\n&Edit anyway\n&Recover\n&Delete it\n&Quit\n&Abort"
     };
-    // SAFETY: `message` and `buttons` are valid NUL-terminated C strings on the main thread.
-    unsafe {
-        do_dialog(
-            VIM_WARNING,
-            c"VIM - ATTENTION".as_ptr().cast(),
-            message.as_ptr().cast(),
-            buttons.as_ptr().cast(),
-            1,
-            ptr::null(),
-            0,
-        )
-    }
+    message::do_dialog_bytes(message.to_bytes(), buttons.to_bytes(), 1, false)
 }
 pub(super) fn swap_multiline(bytes: &[u8]) {
     message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Wmsg);

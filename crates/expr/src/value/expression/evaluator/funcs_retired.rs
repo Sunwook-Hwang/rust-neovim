@@ -286,9 +286,9 @@ pub mod native {
         // SAFETY: `watcher` is a live timer handle and `cb` is its close callback.
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
-    pub(crate) use crate::message::retired::msg::{
-        do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
-        str2special_save, verb_msg,
+    pub(crate) use crate::message::{
+        reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
+        reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
     };
     #[cfg(unix)]
     pub(crate) use crate::os_pty::pty_proc_resize;

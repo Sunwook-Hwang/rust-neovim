@@ -30,11 +30,15 @@ pub(crate) use crate::startup::globals_retired::p_ssl;
 
 pub(super) use crate::upcalls::{nlua_call_ref, nlua_set_sctx};
 // `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
-use crate::message::retired::msg::{
-    give_warning, msg_advance, msg_clr_eos, msg_end, msg_ext_set_kind, msg_outtrans, msg_puts,
-    msg_puts_hl, msg_puts_title, msg_start, verbose_enter_scroll, verbose_leave_scroll,
+use crate::message::{
+    reovim_msg_advance as msg_advance, reovim_msg_clr_eos as msg_clr_eos,
+    reovim_msg_end as msg_end, reovim_msg_ext_set_kind as msg_ext_set_kind,
+    reovim_msg_start as msg_start, reovim_verbose_enter_scroll as verbose_enter_scroll,
+    reovim_verbose_leave_scroll as verbose_leave_scroll,
 };
-pub(super) use crate::message::retired::msg::{verbose_enter, verbose_leave};
+pub(super) use crate::message::{
+    reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
+};
 #[cfg(windows)]
 pub(super) fn forward_slash(name: *mut u8) {
     // SAFETY: Caller passes a valid mutable NUL-terminated path pointer.
@@ -414,60 +418,52 @@ pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
 pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
     use crate::message::semsg_fmt;
     // The formatter prints a null `%s` as `[NULL]`, as nvim does for an unknown group id.
-    // SAFETY: Format literals are static C strings and `name_ptr` is null or NUL-terminated.
-    unsafe {
-        match kind {
-            0 => {
-                semsg_fmt(c"E367: No such group: \"%s\"", &[name.into()]);
-            }
-            1 => {
-                emsg_cstr(c"E936: Cannot delete the current group");
-            }
-            2 => give_warning(
-                c"W19: Deleting augroup that is still in use"
-                    .as_ptr()
-                    .cast(),
-                true,
-                true,
-            ),
-            3 => {
-                semsg_fmt(c"E215: Illegal character after *: %s", &[name.into()]);
-            }
-            4 => {
-                semsg_fmt(c"E216: No such event: %s", &[name.into()]);
-            }
-            5 => {
-                semsg_fmt(c"E216: No such group or event: %s", &[name.into()]);
-            }
-            _ => {}
+    match kind {
+        0 => {
+            semsg_fmt(c"E367: No such group: \"%s\"", &[name.into()]);
         }
+        1 => {
+            emsg_cstr(c"E936: Cannot delete the current group");
+        }
+        2 => crate::message::give_warning_cstr(
+            c"W19: Deleting augroup that is still in use",
+            true,
+            true,
+        ),
+        3 => {
+            semsg_fmt(c"E215: Illegal character after *: %s", &[name.into()]);
+        }
+        4 => {
+            semsg_fmt(c"E216: No such event: %s", &[name.into()]);
+        }
+        5 => {
+            semsg_fmt(c"E216: No such group or event: %s", &[name.into()]);
+        }
+        _ => {}
     }
 }
 pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
-    // SAFETY: Format literals are static C strings and `text_ptr` is a valid NUL-terminated C string.
-    unsafe {
-        match kind {
-            0 => verbose_enter(),
-            1 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"Executing %s",
-                    &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
-                );
-            }
-            2 => verbose_leave(),
-            3 => verbose_enter_scroll(),
-            4 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"autocommand %s",
-                    &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
-                );
-                msg_puts(c"\n".as_ptr().cast());
-            }
-            5 => verbose_leave_scroll(),
-            _ => {}
+    match kind {
+        0 => verbose_enter(),
+        1 => {
+            crate::message::smsg_fmt(
+                0,
+                c"Executing %s",
+                &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
+            );
         }
+        2 => verbose_leave(),
+        3 => verbose_enter_scroll(),
+        4 => {
+            crate::message::smsg_fmt(
+                0,
+                c"autocommand %s",
+                &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
+            );
+            crate::message::msg_puts_bytes(b"\n");
+        }
+        5 => verbose_leave_scroll(),
+        _ => {}
     }
 }
 /// `set_option_direct(kOptEventignore, CSTR_AS_OPTVAL(text), 0, SID_NONE)`.
@@ -488,33 +484,30 @@ pub(super) fn reovim_autocmd_set_ignore(text: Option<&CStr>) {
     }
 }
 pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, number: i32) {
-    let text_ptr: *const u8 = text.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
-    // SAFETY: Format/message literals are static C strings and `text_ptr` is a valid NUL-terminated C string.
-    unsafe {
-        match kind {
-            0 => msg_start(),
-            1 => msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd),
-            2 => msg_puts(text_ptr),
-            3 => msg_clr_eos(),
-            4 => {
-                msg_end();
-            }
-            5 => msg_putchar(i32::from(b'\n')),
-            6 => msg_puts_hl(text_ptr, number, false),
-            7 => msg_advance(number),
-            8 => {
-                msg_outtrans(text_ptr, 0, false);
-            }
-            9 => msg_puts_title(c"\n--- Autocommands ---".as_ptr().cast()),
-            // _(e_argreq), _(e_cannot_define_autocommands_for_all_events)
-            10 => {
-                emsg_cstr(c"E471: Argument required");
-            }
-            11 => {
-                emsg_cstr(c"E1155: Cannot define autocommands for ALL events");
-            }
-            _ => {}
+    let bytes = text.unwrap_or(c"").to_bytes();
+    match kind {
+        0 => msg_start(),
+        1 => msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd),
+        2 => crate::message::msg_puts_bytes(bytes),
+        3 => msg_clr_eos(),
+        4 => {
+            msg_end();
         }
+        5 => msg_putchar(i32::from(b'\n')),
+        6 => crate::message::msg_puts_hl_bytes(bytes, number, false),
+        7 => msg_advance(number),
+        8 => {
+            crate::message::msg_outtrans_bytes(bytes, 0, false);
+        }
+        9 => crate::message::msg_puts_title_bytes(b"\n--- Autocommands ---"),
+        // _(e_argreq), _(e_cannot_define_autocommands_for_all_events)
+        10 => {
+            emsg_cstr(c"E471: Argument required");
+        }
+        11 => {
+            emsg_cstr(c"E1155: Cannot define autocommands for ALL events");
+        }
+        _ => {}
     }
 }
 pub(super) fn reovim_autocmd_configure_window(window: *mut c_void) {

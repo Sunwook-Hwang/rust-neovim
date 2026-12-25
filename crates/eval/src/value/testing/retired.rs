@@ -25,7 +25,7 @@ pub(super) use crate::value::expression::evaluator::vars::retired::{
 pub(super) fn Rows() -> *mut i32 {
     crate::startup::globals_retired::Rows.get().cast()
 }
-pub(super) use crate::message::retired::msg::msg_reset_scroll;
+pub(super) use crate::message::reovim_msg_reset_scroll as msg_reset_scroll;
 
 /// `VV_ERRMSG`, `VV_EXCEPTION` and `VV_TESTING` of `VimVarIndex`.
 pub(super) const VV_ERRMSG: i32 = 3;

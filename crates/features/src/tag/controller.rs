@@ -121,11 +121,20 @@ fn formatted(code: i32, name: *const u8) {
                 TagLookupMessage::FileMissingError
             };
             format_tag_lookup_message(dst, kind, name_bytes);
-            crate::message::reovim_semsg();
+            crate::message::semsg_bytes(
+                core::ffi::CStr::from_bytes_until_nul(dst)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+            );
         } else {
             let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
             format_tag_lookup_message(dst, TagLookupMessage::FileMissingNotice, name_bytes);
-            crate::message::reovim_smsg(0);
+            crate::message::smsg_bytes(
+                0,
+                core::ffi::CStr::from_bytes_until_nul(dst)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+            );
         }
     }
 }
@@ -650,10 +659,17 @@ pub(crate) fn reovim_tag_control(
                             ic,
                         );
                         if ((*cache).count > previous_count || new_tag) && (*cache).count > 1 {
-                            crate::message::reovim_msg(io, if ic { WARNING_HIGHLIGHT } else { 0 });
+                            crate::message::msg_cstr(
+                                core::ffi::CStr::from_ptr(io.cast()),
+                                if ic { WARNING_HIGHLIGHT } else { 0 },
+                            );
                             reovim_base::editor_globals::set_msg_scroll(1);
                         } else {
-                            crate::message::reovim_give_warning(io, ic, true);
+                            crate::message::give_warning_cstr(
+                                core::ffi::CStr::from_ptr(io.cast()),
+                                ic,
+                                true,
+                            );
                         }
                         if ic
                             && reovim_base::editor_globals::msg_scrolled() == 0

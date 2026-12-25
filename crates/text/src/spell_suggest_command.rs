@@ -58,7 +58,11 @@ fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
             if let Some(from) = mirror_from {
                 text::reovim_text_reverse(text.as_mut_ptr().add(from), ptr::null_mut());
             }
-            sugcmd_msg_puts(text.as_ptr());
+            sugcmd_msg_puts(
+                core::ffi::CStr::from_bytes_until_nul(text)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+            );
             text.clear();
         };
         for (i, stp) in sug.ga.iter().enumerate() {

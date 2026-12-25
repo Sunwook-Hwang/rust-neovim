@@ -447,7 +447,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 }
                 reovim_append_command(*e.cmdlinep);
             }
-            crate::message::emsg(error);
+            crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));
         }
         reovim_do_errthrow(
             stack.cast(),

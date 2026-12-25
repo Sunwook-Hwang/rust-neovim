@@ -1320,28 +1320,24 @@ pub(crate) fn ui_info_array(mut arena: Option<&mut crate::allocation::Arena>) ->
 /// Triggers the editor beep or visual bell according to `'belloff'` and `'visualbell'`.
 pub fn reovim_vim_beep(value: u32) {
     reovim_base::editor_globals::set_called_vim_beep(true);
-    // SAFETY: Main-thread beep reads initialized editor option globals and dispatches UI bell events.
-    unsafe {
-        if reovim_base::editor_globals::emsg_silent() != 0
-            || reovim_base::editor_globals::in_assert_fails()
-        {
-            return;
-        }
-        if !reovim_base::editor_globals::BO_FLAGS.intersects(value | OPT_BO_FLAG_ALL) {
-            let now = os::hrtime_ns();
-            if with_ui_state(|s| s.beep.record_beep(now)) {
-                if reovim_base::option_values::VISUALBELL.get() {
-                    retired::ui_call_visual_bell();
-                } else {
-                    retired::ui_call_bell();
-                }
+    if reovim_base::editor_globals::emsg_silent() != 0
+        || reovim_base::editor_globals::in_assert_fails()
+    {
+        return;
+    }
+    if !reovim_base::editor_globals::BO_FLAGS.intersects(value | OPT_BO_FLAG_ALL) {
+        let now = os::hrtime_ns();
+        if with_ui_state(|s| s.beep.record_beep(now)) {
+            if reovim_base::option_values::VISUALBELL.get() {
+                retired::ui_call_visual_bell();
+            } else {
+                retired::ui_call_bell();
             }
         }
-        if reovim_base::option_values::DEBUG.has_flag(b'e') {
-            crate::message::reovim_msg_source(crate::message::host::warning_highlight());
-            let text = c"Beep!".as_ptr().cast();
-            crate::message::reovim_msg(text, crate::message::host::warning_highlight());
-        }
+    }
+    if reovim_base::option_values::DEBUG.has_flag(b'e') {
+        crate::message::reovim_msg_source(crate::message::host::warning_highlight());
+        crate::message::msg_cstr(c"Beep!", crate::message::host::warning_highlight());
     }
 }
 

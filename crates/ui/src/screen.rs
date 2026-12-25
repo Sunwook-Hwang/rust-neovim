@@ -1121,21 +1121,24 @@ pub fn reovim_end_search_hl() {
     }
 }
 fn recording_mode(_h: &Screen, highlight: i32) {
-    // SAFETY: Option/message globals are live on the main editor thread.
-    unsafe {
-        if reovim_base::option_values::shortmess(b'q') {
-            return;
-        }
-        crate::message::reovim_msg_puts_hl(c"recording".as_ptr().cast(), highlight, false);
-        // snprintf's %c uses the low unsigned byte, including a NUL register.
-        let text = [
-            b' ',
-            b'@',
-            reovim_base::editor_globals::reg_recording() as u8,
-            0,
-        ];
-        crate::message::reovim_msg_puts_hl(text.as_ptr(), highlight, false);
+    if reovim_base::option_values::shortmess(b'q') {
+        return;
     }
+    crate::message::msg_puts_hl_bytes(b"recording", highlight, false);
+    // snprintf's %c uses the low unsigned byte, including a NUL register.
+    let text = [
+        b' ',
+        b'@',
+        reovim_base::editor_globals::reg_recording() as u8,
+        0,
+    ];
+    crate::message::msg_puts_hl_bytes(
+        core::ffi::CStr::from_bytes_until_nul(&text)
+            .unwrap_or(c"")
+            .to_bytes(),
+        highlight,
+        false,
+    );
 }
 fn clear_mode(h: &Screen) {
     let row = reovim_base::editor_globals::msg_row();
@@ -2060,7 +2063,7 @@ pub fn reovim_showmode() -> i32 {
             let saved_lines = reovim_base::editor_globals::lines_left();
             reovim_base::editor_globals::set_lines_left(0);
             if do_mode {
-                crate::message::reovim_msg_puts_hl(c"--".as_ptr().cast(), highlight, false);
+                crate::message::msg_puts_hl_bytes(b"--", highlight, false);
                 if let Some(sub) = reovim_base::editor_globals::edit_submode(EditSubmode::Mode)
                     && !reovim_base::option_values::shortmess(b'c')
                 {
@@ -2085,30 +2088,18 @@ pub fn reovim_showmode() -> i32 {
                     if remaining > 0 {
                         if fits_main {
                             if let Some(pre) = &pre {
-                                crate::message::reovim_msg_puts_hl(
-                                    pre.as_ptr().cast(),
-                                    highlight,
-                                    false,
-                                );
+                                crate::message::msg_puts_hl_bytes(pre.to_bytes(), highlight, false);
                             }
-                            crate::message::reovim_msg_puts_hl(
-                                sub.as_ptr().cast(),
-                                highlight,
-                                false,
-                            );
+                            crate::message::msg_puts_hl_bytes(sub.to_bytes(), highlight, false);
                         }
                         if let Some(extra) = &extra {
-                            crate::message::reovim_msg_puts_hl(
-                                c" ".as_ptr().cast(),
-                                highlight,
-                                false,
-                            );
+                            crate::message::msg_puts_hl_bytes(b" ", highlight, false);
                             let extra_highlight = submode_extra_highlight(
                                 reovim_base::editor_globals::edit_submode_highl(),
                                 highlight,
                             );
-                            crate::message::reovim_msg_puts_hl(
-                                extra.as_ptr().cast(),
+                            crate::message::msg_puts_hl_bytes(
+                                extra.to_bytes(),
                                 extra_highlight,
                                 false,
                             );
@@ -2116,7 +2107,7 @@ pub fn reovim_showmode() -> i32 {
                     }
                 } else {
                     let put_mode = |text: &core::ffi::CStr| {
-                        crate::message::reovim_msg_puts_hl(text.as_ptr().cast(), highlight, false);
+                        crate::message::msg_puts_hl_bytes(text.to_bytes(), highlight, false);
                     };
                     let has_terminal =
                         host::curbuf_live().is_some_and(|b| !b.read(buf::TERMINAL).is_null());
@@ -2142,7 +2133,11 @@ pub fn reovim_showmode() -> i32 {
                             NAME_BUFFER_SIZE,
                         ) > 0
                         {
-                            crate::message::reovim_msg_puts_hl(NAME_BUFFER, highlight, false);
+                            crate::message::msg_puts_hl_bytes(
+                                core::ffi::CStr::from_ptr(NAME_BUFFER.cast()).to_bytes(),
+                                highlight,
+                                false,
+                            );
                         }
                     }
                     if (*h.state() & 0x10) != 0 && reovim_base::option_values::PASTE.get() {

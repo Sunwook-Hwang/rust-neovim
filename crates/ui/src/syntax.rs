@@ -3551,7 +3551,11 @@ fn report_keyword_trailing_error(kw_bytes: &[u8], tail_bytes: &[u8]) {
             crate::message::host::io_capacity(),
         );
         let _ = format_keyword_trailing_error_into(out, kw_bytes, tail_bytes);
-        crate::message::reovim_semsg();
+        crate::message::semsg_bytes(
+            core::ffi::CStr::from_bytes_until_nul(out)
+                .unwrap_or(c"")
+                .to_bytes(),
+        );
     }
 }
 

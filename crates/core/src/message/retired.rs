@@ -1,12 +1,13 @@
 //! Retired `src/nvim/message.c` symbols and host table (`reovim_message_core_host`).
 
 use super::kind::KindSlot;
-use super::{Highlighted, MessageData, PendingKind};
-use crate::script::api_object::{ApiData, ApiObject, ApiString};
+use super::{Highlighted, PendingKind, host};
+use crate::script::api_object::{ApiData, ApiObject};
 use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
+use reovim_base::message_kind::MessageKind;
 use std::rc::Rc;
 
 // Exact compile-time constants verified against Neovim C headers.
@@ -132,7 +133,6 @@ pub(super) use crate::upcalls_l6_ui::{
 };
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as estack_sfile;
 use crate::value::abi_types::exestack;
-use crate::value::mbyte::retired::reovim_mb_unescape_buffer;
 
 pub use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
@@ -157,14 +157,40 @@ pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as mult
 
 pub(super) use crate::environment::home::home_replace_save_c as home_replace_save;
 
+/// Takes the scheduled text out of the arguments of a loop event.
+///
+/// # Safety
+/// The first argument is the text that `reovim_message_schedule` handed over.
+unsafe fn scheduled_text(argv: *mut *mut c_void) -> std::ffi::CString {
+    // SAFETY: the event owns its text, an allocated NUL-terminated string.
+    unsafe {
+        let text = (*argv).cast::<u8>();
+        let copy = core::ffi::CStr::from_ptr(text.cast()).to_owned();
+        reovim_base::allocation::ops::free(text.cast());
+        copy
+    }
+}
+
 unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
-    // SAFETY: Deferred loop event handler passes valid `argv` containing the scheduled message pointer.
-    unsafe { super::reovim_msg_semsg_event(argv) }
+    // SAFETY: the loop passes the arguments of the event.
+    let text = unsafe { scheduled_text(argv) };
+    super::reovim_emsg_multiline(
+        &text,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        false,
+    );
 }
 
 unsafe extern "C" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
-    // SAFETY: Deferred loop event handler passes valid `argv` containing the scheduled multiline message pointer.
-    unsafe { super::reovim_msg_semsg_multiline_event(argv) }
+    // SAFETY: the loop passes the arguments of the event.
+    let text = unsafe { scheduled_text(argv) };
+    super::reovim_emsg_multiline(
+        &text,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        true,
+    );
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
@@ -276,10 +302,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn history_added() -> &'static AtomicBool {
         &super::MSG_EXT_HISTORY
-    }
-    #[inline(always)]
-    pub(crate) fn unescape_buffer() -> *mut u8 {
-        super::reovim_mb_unescape_buffer.get().cast()
     }
     #[inline(always)]
     pub(crate) fn trigger() -> Option<PendingKind> {
@@ -489,10 +511,6 @@ pub mod host_fns {
         &super::PROGRESS_MSG_TARGET
     }
     #[inline(always)]
-    pub(crate) fn invalid_argument() -> *const u8 {
-        reovim_base::errors::E_INVARG.as_ptr().cast()
-    }
-    #[inline(always)]
     pub(crate) fn warning_index() -> i32 {
         VV_WARNINGMSG
     }
@@ -525,196 +543,53 @@ pub mod host_fns {
     }
 }
 
-// --- All 97 non-variadic `src/nvim/message.c` exports ----------------------------------
+// --- C names of `src/nvim/message.c` with a caller outside this crate ----------------------------
 
-macro_rules! msg_wrap {
-    (safe $c_name:ident, $rust_fn:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $c_name($($arg: $ty),*) -> $ret {
-            super::$rust_fn($($arg),*)
-        }
-    };
-    ($c_name:ident, $rust_fn:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Arguments obey the original `src/nvim/message.c` ABI contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $c_name($($arg: $ty),*) -> $ret {
-            // SAFETY: Exported C-unwind shim forwarding validated ABI arguments to the Rust kernel.
-            unsafe { super::$rust_fn($($arg),*) }
-        }
-    };
-}
-
-/// The message kind that a plugin passes through the C ABI; its text is copied.
+/// `:messages`.
 ///
 /// # Safety
-/// `kind` is null or a NUL-terminated string.
-unsafe fn foreign_kind(kind: *const u8) -> Option<PendingKind> {
-    if kind.is_null() {
-        return None;
-    }
-    // SAFETY: `kind` is not null, so it is a NUL-terminated string.
-    let text = unsafe { core::ffi::CStr::from_ptr(kind.cast()) };
-    Some(PendingKind::caller(text))
-}
-
-msg_wrap!(safe clear_sb_text, reovim_clear_sb_text, (all: bool) -> ());
-msg_wrap!(do_autocmd_progress, reovim_do_autocmd_progress, (id: ApiObject, message: Highlighted, data: *mut MessageData) -> ());
-msg_wrap!(do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32);
-msg_wrap!(emsg, reovim_emsg, (text: *const u8) -> bool);
-msg_wrap!(safe emsg_invreg, reovim_emsg_invreg, (name: i32) -> ());
-/// # Safety
-/// `text` is a NUL-terminated string; `kind` is null or one.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn emsg_multiline(
-    text: *const u8,
-    kind: *const u8,
-    highlight: i32,
-    multiple: bool,
-) -> bool {
-    // SAFETY: the caller passes NUL-terminated strings.
-    let (text, kind) = unsafe { (core::ffi::CStr::from_ptr(text.cast()), foreign_kind(kind)) };
-    super::reovim_emsg_multiline(text, kind, highlight, multiple)
-}
-msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::abi_types::Exarg) -> ());
-msg_wrap!(give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ());
-msg_wrap!(hl_msg_free, reovim_hl_msg_free, (message: Highlighted) -> ());
-msg_wrap!(iemsg, reovim_iemsg, (text: *const u8) -> ());
-msg_wrap!(internal_error, reovim_internal_error, (where_: *const u8) -> ());
-msg_wrap!(safe may_clear_sb_text, reovim_may_clear_sb_text, () -> ());
-msg_wrap!(message_filtered, reovim_message_filtered, (text: *const u8) -> bool);
-msg_wrap!(safe messagesopt_changed, reovim_messagesopt_changed, () -> i32);
-msg_wrap!(safe messaging, reovim_messaging, () -> bool);
-msg_wrap!(msg, reovim_msg, (text: *const u8, highlight: i32) -> bool);
-msg_wrap!(safe msg_advance, reovim_msg_advance, (column: i32) -> ());
-pub use super::reovim_msg_check as msg_check;
-msg_wrap!(safe msg_check_for_delay, reovim_msg_check_for_delay, (scroll: bool) -> ());
-msg_wrap!(safe msg_clr_cmdline, reovim_msg_clr_cmdline, () -> ());
-msg_wrap!(safe msg_clr_eos, reovim_msg_clr_eos, () -> ());
-msg_wrap!(safe msg_clr_eos_force, reovim_msg_clr_eos_force, () -> ());
-msg_wrap!(safe msg_cursor_goto, reovim_msg_cursor_goto, (row: i32, col: i32) -> ());
-msg_wrap!(safe msg_delay, reovim_msg_delay, (milliseconds: u64, ignore: bool) -> ());
-pub use super::reovim_msg_do_throttle as msg_do_throttle;
-msg_wrap!(safe msg_end, reovim_msg_end, () -> bool);
-msg_wrap!(safe msg_end_prompt, reovim_msg_end_prompt, () -> ());
-msg_wrap!(safe msg_ext_flush_showmode, reovim_msg_ext_flush_showmode, () -> ());
-msg_wrap!(safe msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ());
-/// # Safety
-/// `kind` is null or a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn msg_ext_set_kind(kind: *const u8) {
-    // SAFETY: the caller passes null or a NUL-terminated string.
-    super::set_kind(unsafe { foreign_kind(kind) });
-}
-/// # Safety
-/// `trigger` is null or a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn msg_ext_set_trigger(trigger: *const u8) {
-    // SAFETY: the caller passes null or a NUL-terminated string.
-    super::set_trigger(unsafe { foreign_kind(trigger) });
-}
-msg_wrap!(safe msg_ext_ui_flush, reovim_msg_ext_ui_flush, () -> ());
-msg_wrap!(safe msg_grid_set_pos, reovim_msg_grid_set_pos, (row: i32, scrolled: bool) -> ());
-msg_wrap!(safe msg_grid_validate, reovim_msg_grid_validate, () -> ());
-msg_wrap!(safe msg_hist_clear, reovim_msg_hist_clear, (keep: i32) -> ());
-msg_wrap!(safe msg_hist_clear_temp, reovim_msg_hist_clear_temp, () -> ());
-msg_wrap!(msg_home_replace, reovim_msg_home_replace, (name: *const u8) -> ());
-pub extern "C" fn msg_id_exists(id: i64) -> bool {
-    super::reovim_msg_id_exists(id)
-}
-msg_wrap!(msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool);
-msg_wrap!(safe msg_line_flush, reovim_msg_line_flush, () -> ());
-msg_wrap!(msg_make, reovim_msg_make, (text: *const u8) -> ());
-msg_wrap!(msg_may_trunc, reovim_msg_may_trunc, (force: bool, text: *mut u8) -> *mut u8);
-/// # Safety
-/// The pointers obey the contract of `reovim_msg_multihl`; `kind` is null or a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn msg_multihl(
-    id: ApiObject,
-    chunks: Highlighted,
-    kind: *const u8,
-    history: bool,
-    err: bool,
-    data: *mut MessageData,
-    clear: *mut bool,
-) -> ApiObject {
-    // SAFETY: the caller upholds the contract above.
-    unsafe { super::reovim_msg_multihl(id, chunks, foreign_kind(kind), history, err, data, clear) }
-}
-msg_wrap!(msg_multiline, reovim_msg_multiline, (text: ApiString, highlight: i32, interrupt: bool, history: bool, clear: *mut bool) -> ());
-msg_wrap!(safe msg_outnum, reovim_msg_outnum, (number: i32) -> ());
-msg_wrap!(msg_outtrans, reovim_msg_outtrans, (text: *const u8, highlight: i32, history: bool) -> i32);
-msg_wrap!(msg_outtrans_len, reovim_msg_outtrans_len, (text: *const u8, length: i32, highlight: i32, history: bool) -> i32);
-msg_wrap!(msg_outtrans_long, reovim_msg_outtrans_long, (text: *const u8, highlight: i32) -> ());
-msg_wrap!(msg_outtrans_one, reovim_msg_outtrans_one, (text: *const u8, highlight: i32, history: bool) -> *const u8);
-msg_wrap!(msg_outtrans_special, reovim_msg_outtrans_special, (text: *const u8, spaces: bool, maximum: i32) -> i32);
-msg_wrap!(msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8);
-msg_wrap!(msg_prt_line, reovim_msg_prt_line, (text: *const u8, list: bool) -> ());
-msg_wrap!(safe msg_putchar, reovim_msg_putchar, (code: i32) -> ());
-msg_wrap!(safe msg_putchar_hl, reovim_msg_putchar_hl, (code: i32, highlight: i32) -> ());
-msg_wrap!(msg_puts, reovim_msg_puts, (text: *const u8) -> ());
-msg_wrap!(msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, history: bool) -> ());
-msg_wrap!(msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ());
-msg_wrap!(msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ());
-msg_wrap!(safe msg_reset_scroll, reovim_msg_reset_scroll, () -> ());
-msg_wrap!(safe msg_sb_eol, reovim_msg_sb_eol, () -> ());
-msg_wrap!(safe msg_scroll_flush, reovim_msg_scroll_flush, () -> ());
-msg_wrap!(safe msg_scroll_up, reovim_msg_scroll_up, (may_throttle: bool, zero: bool) -> ());
-pub use super::reovim_msg_scrollsize as msg_scrollsize;
-msg_wrap!(safe msg_source, reovim_msg_source, (highlight: i32) -> ());
-msg_wrap!(safe msg_start, reovim_msg_start, () -> ());
-msg_wrap!(safe msg_starthere, reovim_msg_starthere, () -> ());
-msg_wrap!(msg_strtrunc, reovim_msg_strtrunc, (text: *const u8, force: i32) -> *mut u8);
-msg_wrap!(msg_trunc, reovim_msg_trunc, (text: *mut u8, force: bool, highlight: i32) -> *mut u8);
-msg_wrap!(safe msg_ui_flush, reovim_msg_ui_flush, () -> ());
-msg_wrap!(safe msg_ui_refresh, reovim_msg_ui_refresh, () -> ());
-pub use super::reovim_msg_use_grid as msg_use_grid;
-pub use super::reovim_msg_use_printf as msg_use_printf;
-msg_wrap!(safe msgmore, reovim_msgmore, (n: i32) -> ());
-pub use super::reovim_redirecting as redirecting;
-msg_wrap!(safe repeat_message, reovim_repeat_message, () -> ());
-msg_wrap!(safe reset_last_sourcing, reovim_reset_last_sourcing, () -> ());
-msg_wrap!(safe sb_text_end_cmdline, reovim_sb_text_end_cmdline, () -> ());
-msg_wrap!(safe sb_text_restart_cmdline, reovim_sb_text_restart_cmdline, () -> ());
-msg_wrap!(safe sb_text_start_cmdline, reovim_sb_text_start_cmdline, () -> ());
-msg_wrap!(set_keep_msg, reovim_set_keep_msg, (text: *const u8, highlight: i32) -> ());
-msg_wrap!(safe show_sb_text, reovim_show_sb_text, () -> ());
-msg_wrap!(str2special, reovim_str2special, (cursor: *mut *const u8, spaces: bool, less: bool) -> *const u8);
-msg_wrap!(str2special_arena, reovim_str2special_arena, (text: *const u8, spaces: bool, less: bool, arena: *mut crate::allocation::Arena) -> *mut u8);
-msg_wrap!(str2special_save, reovim_str2special_save, (text: *const u8, spaces: bool, less: bool) -> *mut u8);
-msg_wrap!(str2specialbuf, reovim_str2specialbuf, (text: *const u8, output: *mut u8, length: usize) -> ());
-msg_wrap!(trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ());
-msg_wrap!(verb_msg, reovim_verb_msg, (text: *const u8) -> i32);
-msg_wrap!(safe verbose_enter, reovim_verbose_enter, () -> ());
-msg_wrap!(safe verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ());
-msg_wrap!(safe verbose_leave, reovim_verbose_leave, () -> ());
-msg_wrap!(safe verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ());
-msg_wrap!(safe verbose_open, reovim_verbose_open, () -> i32);
-msg_wrap!(safe verbose_stop, reovim_verbose_stop, () -> ());
-msg_wrap!(vim_dialog_yesno, reovim_vim_dialog_yesno, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
-msg_wrap!(vim_dialog_yesnoallcancel, reovim_vim_dialog_yesnoallcancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
-msg_wrap!(vim_dialog_yesnocancel, reovim_vim_dialog_yesnocancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
-msg_wrap!(safe wait_return, reovim_wait_return, (redraw: i32) -> ());
-
-pub mod msg {
-    pub use crate::message::{
-        reovim_do_dialog as do_dialog, reovim_emsg as emsg,
-        reovim_emsg_multiline as emsg_multiline, reovim_give_warning as give_warning,
-        reovim_internal_error as internal_error, reovim_msg as msg,
-        reovim_msg_advance as msg_advance, reovim_msg_clr_eos as msg_clr_eos,
-        reovim_msg_end as msg_end, reovim_msg_ext_set_append as msg_ext_set_append,
-        reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_keep as msg_keep,
-        reovim_msg_outnum as msg_outnum, reovim_msg_outtrans as msg_outtrans,
-        reovim_msg_progress as msg_progress, reovim_msg_puts as msg_puts,
-        reovim_msg_puts_hl as msg_puts_hl, reovim_msg_puts_len as msg_puts_len,
-        reovim_msg_puts_title as msg_puts_title, reovim_msg_reset_scroll as msg_reset_scroll,
-        reovim_msg_sb_eol as msg_sb_eol, reovim_msg_scroll_flush as msg_scroll_flush,
-        reovim_msg_start as msg_start, reovim_msg_starthere as msg_starthere,
-        reovim_msgmore as msgmore, reovim_str2special_save as str2special_save,
-        reovim_trunc_string as trunc_string, reovim_verb_msg as verb_msg,
-        reovim_verbose_enter as verbose_enter, reovim_verbose_enter_scroll as verbose_enter_scroll,
-        reovim_verbose_leave as verbose_leave, reovim_verbose_leave_scroll as verbose_leave_scroll,
+/// `command` is a live Ex command whose argument is null or NUL-terminated.
+pub unsafe extern "C-unwind" fn ex_messages(command: *mut crate::value::abi_types::Exarg) {
+    // SAFETY: the caller passes a live command.
+    let command = unsafe { &*command.cast::<crate::value::abi_types::ExCommand>() };
+    let arg = if command.arg.is_null() {
+        c""
+    } else {
+        // SAFETY: the argument of a live command is NUL-terminated.
+        unsafe { core::ffi::CStr::from_ptr(command.arg.cast()) }
     };
+    super::messages_command(
+        arg,
+        command.skip != 0,
+        command.address_count,
+        command.lastline,
+    );
+}
+
+/// The name that `reovim-base` links to; the editor's own code calls `reovim_clear_sb_text`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn clear_sb_text(all: bool) {
+    super::reovim_clear_sb_text(all);
+}
+
+/// The name that `reovim-base` links to; the editor's own code calls `emsg_cstr`.
+///
+/// # Safety
+/// `text` is a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn emsg(text: *const u8) -> bool {
+    // SAFETY: the caller passes a NUL-terminated string.
+    super::emsg_cstr(unsafe { CStr::from_ptr(text.cast()) })
+}
+
+/// Declared by LuaJIT FFI users.
+///
+/// # Safety
+/// `message` owns its chunks, and they are not used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn hl_msg_free(message: Highlighted) {
+    // SAFETY: the caller hands the chunks over.
+    unsafe { super::reovim_hl_msg_free(message) }
 }
 
 #[cfg(test)]

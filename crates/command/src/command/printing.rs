@@ -474,9 +474,19 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
             let width =
                 crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(win_ptr).max(0) as usize;
             format_line_number(&mut text, line, width);
-            crate::message::reovim_msg_puts_hl(text.as_ptr(), id(7), false);
+            crate::message::msg_puts_hl_bytes(
+                core::ffi::CStr::from_bytes_until_nul(&text)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+                id(7),
+                false,
+            );
         }
-        crate::message::reovim_msg_prt_line(crate::storage::memline::reovim_ml_get(line), list);
+        crate::message::msg_prt_line_bytes(
+            core::ffi::CStr::from_ptr(crate::storage::memline::reovim_ml_get(line).cast())
+                .to_bytes(),
+            list,
+        );
     }
 }
 
@@ -485,7 +495,9 @@ pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool
     let saved = reovim_base::editor_globals::silent_mode();
     // SAFETY: Main-thread message globals and memline `line` storage are initialized.
     unsafe {
-        if crate::message::reovim_message_filtered(crate::storage::memline::reovim_ml_get(line)) {
+        if crate::message::filtered_cstr(core::ffi::CStr::from_ptr(
+            crate::storage::memline::reovim_ml_get(line).cast(),
+        )) {
             return;
         }
         reovim_base::editor_globals::set_silent_mode(false);

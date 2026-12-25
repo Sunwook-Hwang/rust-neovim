@@ -523,7 +523,6 @@ fn create_environment(
 use crate::autocmd::retired::getnextac;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave as ui_ext_cmdline_block_leave;
-use crate::message::emsg;
 pub(super) use crate::profile::script_line_end;
 pub(super) use crate::profile::script_line_start;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
@@ -538,9 +537,6 @@ pub(super) use crate::event::proc::entry_proc_stop as proc_stop;
 pub(super) use crate::filesystem::operations::os_mkdir;
 pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::foundations::memory_retired::arena_mem_free;
-pub(super) use crate::message::reovim_msg_make as msg_make;
-pub(super) use crate::message::reovim_msg_outtrans as msg_outtrans;
-pub(super) use crate::message::reovim_msg_puts as msg_puts;
 pub(super) use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_redirecting as redirecting;
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
@@ -597,7 +593,6 @@ pub(super) fn set_local_string_option(option: i32, value: &CStr) {
     set_option_direct(option, string_optval(borrowed_cstr(value)), OPT_LOCAL, 0);
 }
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
-use crate::message::reovim_iemsg as iemsg;
 #[cfg(windows)]
 use crate::os_win_console_retired::os_swap_to_hidden_console;
 use crate::storage::memline::native::ml_recover;
@@ -667,7 +662,6 @@ pub(crate) extern "C-unwind" fn eval_to_string(
         .cast()
     }
 }
-pub(crate) use crate::message::reovim_msg as msg;
 #[inline]
 fn set_option_value_give_err(opt_idx: i32, value: OptionValue, opt_flags: i32) {
     // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
@@ -870,10 +864,10 @@ pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
             if n == 1 { "file" } else { "files" }
         ),
     );
-    // SAFETY: Stack buffer `text` is NUL-terminated by `format_into_stack_buf` on the editor thread.
-    unsafe {
-        crate::message::reovim_vim_dialog_yesno(VIM_QUESTION, ptr::null_mut(), text.as_mut_ptr(), 1)
-    }
+    let text = core::ffi::CStr::from_bytes_until_nul(&text)
+        .unwrap_or(c"")
+        .to_bytes();
+    crate::message::vim_dialog_bytes(text, 1, crate::message::YesNoDialog::Binary)
 }
 
 use reovim_base::expand::Expand;
@@ -1037,7 +1031,7 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
         UiCommandError::RawMessage => {
             // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
             unsafe {
-                emsg(message);
+                crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast()));
             }
         }
         UiCommandError::InvalidChannel => {
@@ -1499,7 +1493,7 @@ pub mod filename_native {
     }
     pub unsafe fn error(text: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated error message on the editor main thread.
-        unsafe { emsg(text) }
+        unsafe { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(text.cast())) }
     }
     pub(crate) fn cursor_filename(options: i32, count: i32, lnum: *mut i32) -> *mut u8 {
         // SAFETY: `file_name_at_cursor` runs on the editor main thread with valid `lnum` out-ptr.
@@ -1693,7 +1687,6 @@ pub(crate) mod parser_native {
     pub(crate) use super::check_cursor;
     pub(crate) use super::mark_get;
     pub(crate) const MARK_NUMBER_OFFSET: usize = 12;
-    pub(crate) use super::msg as message;
     pub(crate) use super::skip_regexp;
 }
 

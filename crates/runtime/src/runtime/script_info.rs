@@ -58,11 +58,15 @@ pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
                         message::FormatArg::from_ptr(NAMEBUFF),
                     ],
                 );
-                if !message::reovim_message_filtered(IOBUFF) {
+                if !crate::message::filtered_cstr(core::ffi::CStr::from_ptr(IOBUFF.cast())) {
                     if reovim_base::editor_globals::msg_col() > 0 {
                         message::reovim_msg_putchar(10);
                     }
-                    message::reovim_msg_outtrans(IOBUFF, 0, false);
+                    crate::message::msg_outtrans_bytes(
+                        core::ffi::CStr::from_ptr(IOBUFF.cast()).to_bytes(),
+                        0,
+                        false,
+                    );
                     line_breakcheck();
                 }
             }

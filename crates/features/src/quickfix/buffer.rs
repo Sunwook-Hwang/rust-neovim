@@ -103,7 +103,7 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
         let key = reovim_base::editor_globals::key_typed();
         if old.is_null() {
             if b != *crate::value::window::host::current_buf() {
-                retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
+                retired::internal_error(c"qf_fill_buffer()");
                 return;
             }
             if !(*lines(*crate::value::window::host::current_buf())).has_no_lines() {
@@ -115,7 +115,7 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                     0,
                 ) < total
                 {
-                    retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
+                    retired::internal_error(c"qf_fill_buffer()");
                     return;
                 }
             }

@@ -49,8 +49,8 @@ pub(super) fn Rows() -> *mut i32 {
 use crate::environment::expand::expand_env_save_c as expand_env_save;
 use crate::environment::home::home_replace_c as home_replace;
 use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
-use crate::message::retired::msg::msg;
-pub(super) use crate::message::retired::msg::msg_starthere;
+use crate::message::msg_cstr;
+pub(super) use crate::message::reovim_msg_starthere as msg_starthere;
 
 // MAXPATHL
 const MAXPATHL: usize = 4096;
@@ -232,80 +232,72 @@ pub(super) fn source_line() -> i32 {
 /// Safe Rust message emitter for all debugger messages.
 pub(super) fn emit_message(kind: DebugMsg<'_>) {
     use crate::message::{FormatArg, semsg_fmt, smsg_bytes, smsg_fmt};
-    // SAFETY: All `&CStr` payloads are valid NUL-terminated strings emitted on the main editor thread.
-    unsafe {
-        match kind {
-            DebugMsg::FrameIsZero => {
-                msg(c"frame is zero".as_ptr().cast(), 0);
-            }
-            DebugMsg::FrameAtHighest(number) => {
-                let text = format!("frame at highest level: {number}");
-                smsg_bytes(0, text.as_bytes());
-            }
-            DebugMsg::ActiveFrame { level, text } => {
-                smsg_fmt(
-                    0,
-                    c"->%d %s",
-                    &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
-                );
-            }
-            DebugMsg::InactiveFrame { level, text } => {
-                smsg_fmt(
-                    0,
-                    c"  %d %s",
-                    &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
-                );
-            }
-            DebugMsg::SourceLine { line, cmd } => {
-                smsg_fmt(
-                    0,
-                    c"line %lld: %s",
-                    &[FormatArg::Signed(i64::from(line)), FormatArg::Str(cmd)],
-                );
-            }
-            DebugMsg::SourceCmd { cmd } => {
-                smsg_fmt(0, c"cmd: %s", &[FormatArg::Str(cmd)]);
-            }
-            DebugMsg::BreakpointHit { line, prefix, name } => {
-                smsg_fmt(
-                    0,
-                    c"Breakpoint in \"%s%s\" line %lld",
-                    &[
-                        FormatArg::Str(prefix),
-                        FormatArg::Str(name),
-                        FormatArg::Signed(i64::from(line)),
-                    ],
-                );
-            }
-            DebugMsg::InvalidArg(arg) => {
-                semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::Str(arg)]);
-            }
-            DebugMsg::NoName => {
-                emsg_cstr(reovim_base::errors::E_NONAME);
-            }
-            DebugMsg::NotFound(arg) => {
-                semsg_fmt(c"E161: Breakpoint not found: %s", &[FormatArg::Str(arg)]);
-            }
-            DebugMsg::NoBreakpoints => {
-                msg(c"No breakpoints defined".as_ptr().cast(), 0);
-            }
-            DebugMsg::EnteringDebug => {
-                msg(
-                    c"Entering Debug mode.  Type \"cont\" to continue."
-                        .as_ptr()
-                        .cast(),
-                    0,
-                );
-            }
-            DebugMsg::OldVal(val) => {
-                smsg_fmt(0, c"Oldval = \"%s\"", &[FormatArg::Str(val)]);
-            }
-            DebugMsg::NewVal(val) => {
-                smsg_fmt(0, c"Newval = \"%s\"", &[FormatArg::Str(val)]);
-            }
-            DebugMsg::Plain(text) => {
-                msg(text.as_ptr().cast(), 0);
-            }
+    match kind {
+        DebugMsg::FrameIsZero => {
+            msg_cstr(c"frame is zero", 0);
+        }
+        DebugMsg::FrameAtHighest(number) => {
+            let text = format!("frame at highest level: {number}");
+            smsg_bytes(0, text.as_bytes());
+        }
+        DebugMsg::ActiveFrame { level, text } => {
+            smsg_fmt(
+                0,
+                c"->%d %s",
+                &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
+            );
+        }
+        DebugMsg::InactiveFrame { level, text } => {
+            smsg_fmt(
+                0,
+                c"  %d %s",
+                &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
+            );
+        }
+        DebugMsg::SourceLine { line, cmd } => {
+            smsg_fmt(
+                0,
+                c"line %lld: %s",
+                &[FormatArg::Signed(i64::from(line)), FormatArg::Str(cmd)],
+            );
+        }
+        DebugMsg::SourceCmd { cmd } => {
+            smsg_fmt(0, c"cmd: %s", &[FormatArg::Str(cmd)]);
+        }
+        DebugMsg::BreakpointHit { line, prefix, name } => {
+            smsg_fmt(
+                0,
+                c"Breakpoint in \"%s%s\" line %lld",
+                &[
+                    FormatArg::Str(prefix),
+                    FormatArg::Str(name),
+                    FormatArg::Signed(i64::from(line)),
+                ],
+            );
+        }
+        DebugMsg::InvalidArg(arg) => {
+            semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::Str(arg)]);
+        }
+        DebugMsg::NoName => {
+            emsg_cstr(reovim_base::errors::E_NONAME);
+        }
+        DebugMsg::NotFound(arg) => {
+            semsg_fmt(c"E161: Breakpoint not found: %s", &[FormatArg::Str(arg)]);
+        }
+        DebugMsg::NoBreakpoints => {
+            msg_cstr(c"No breakpoints defined", 0);
+        }
+        DebugMsg::EnteringDebug => {
+            msg_cstr(c"Entering Debug mode.  Type \"cont\" to continue.", 0);
+        }
+        DebugMsg::OldVal(val) => {
+            smsg_fmt(0, c"Oldval = \"%s\"", &[FormatArg::Str(val)]);
+        }
+        DebugMsg::NewVal(val) => {
+            smsg_fmt(0, c"Newval = \"%s\"", &[FormatArg::Str(val)]);
+        }
+        DebugMsg::Plain(text) => {
+            msg_cstr(text, 0);
         }
     }
 }

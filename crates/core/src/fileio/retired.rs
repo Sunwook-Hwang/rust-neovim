@@ -23,7 +23,6 @@ pub(super) const VV_FCS_REASON: i32 = 38;
 pub(super) const VV_FCS_CHOICE: i32 = 39;
 pub(super) const MODE_NORMAL_BUSY: i32 = 4097;
 pub(super) const K_UI_MESSAGES: i32 = 4;
-pub(super) const VIM_WARNING: i32 = 2;
 const UV_FS_COPYFILE_EXCL: i32 = 1;
 
 #[cfg(unix)]
@@ -270,7 +269,6 @@ pub(super) enum TimestampMsg {
     HelpW11,
     HelpW16,
     CreatedAfter,
-    DialogTitle,
     DialogButtons,
     BufferDeleted,
 }
@@ -292,7 +290,6 @@ impl TimestampMsg {
             Self::CreatedAfter => {
                 c"W13: Warning: File \"%s\" has been created after editing started"
             }
-            Self::DialogTitle => c"Warning",
             Self::DialogButtons => c"&OK\n&Load File\nLoad File &and Options",
             Self::BufferDeleted => c"E246: FileChangedShell autocommand deleted buffer",
         }
@@ -891,7 +888,6 @@ mod tests {
             TimestampMsg::NoLongerAvailable.as_cstr(),
             c"E211: File \"%s\" no longer available"
         );
-        assert_eq!(TimestampMsg::DialogTitle.as_cstr(), c"Warning");
         assert_eq!(
             TimestampMsg::BufferDeleted.as_cstr(),
             c"E246: FileChangedShell autocommand deleted buffer"

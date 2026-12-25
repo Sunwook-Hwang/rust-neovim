@@ -215,7 +215,9 @@ enum Status {
     Malformed,
 }
 
-pub(crate) use crate::message::retired::msg::{verbose_enter, verbose_leave};
+pub(crate) use crate::message::{
+    reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
+};
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
 use crate::runtime_rs::uv::error::UvError;
 /// `&curbuf`

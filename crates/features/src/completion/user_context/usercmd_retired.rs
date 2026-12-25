@@ -50,13 +50,7 @@ use core::{
 // Message and Lua executor entry points, called directly with their Rust hosts.
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
 pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
-pub(in crate::completion) use crate::message::retired::msg::{
-    msg, msg_ext_set_kind, msg_puts, msg_puts_hl,
-};
-pub(in crate::completion) use crate::message::{
-    reovim_message_filtered as message_filtered, reovim_msg_outtrans as msg_outtrans,
-    reovim_msg_outtrans_special as msg_outtrans_special, reovim_msg_puts_title as msg_puts_title,
-};
+pub(in crate::completion) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 pub(in crate::completion) use crate::runtime::retired::exestack;
 use crate::upcalls as lua;
 pub(in crate::completion) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
@@ -453,19 +447,13 @@ pub(in crate::completion) fn reovim_usercmd_native_execution_command(
 }
 
 pub(in crate::completion) fn reovim_usercmd_native_listing_title() {
-    // SAFETY: Static NUL-terminated title literal passed to message output on editor thread.
-    unsafe {
-        msg_puts_title(s(
-            c"\n    Name              Args Address Complete    Definition",
-        ))
-    }
+    crate::message::msg_puts_title_bytes(
+        b"\n    Name              Args Address Complete    Definition",
+    )
 }
 
 pub(in crate::completion) fn reovim_usercmd_native_listing_none() {
-    // SAFETY: Static NUL-terminated message literal passed to message output on editor thread.
-    unsafe {
-        msg(s(c"No user-defined commands found"), 0);
-    }
+    crate::message::msg_cstr(c"No user-defined commands found", 0);
 }
 
 // The `ucmd_T` the registry stores must keep the C size.

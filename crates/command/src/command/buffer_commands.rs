@@ -118,26 +118,12 @@ pub(crate) fn format_compiler_path_slice(dst: &mut [u8], arg: &[u8]) -> usize {
     super::shell_controller::bounded_write_slice(dst, &[b"compiler/", arg, b".*"])
 }
 fn buffer_dialog(all: bool, text: &core::ffi::CStr) -> i32 {
-    const VIM_QUESTION: i32 = 4;
-    let text_ptr = text.as_ptr().cast_mut().cast();
-    // SAFETY: `text` is a valid NUL-terminated dialog prompt string on the editor main thread.
-    unsafe {
-        if all {
-            crate::message::reovim_vim_dialog_yesnoallcancel(
-                VIM_QUESTION,
-                ptr::null_mut(),
-                text_ptr,
-                1,
-            )
-        } else {
-            crate::message::reovim_vim_dialog_yesnocancel(
-                VIM_QUESTION,
-                ptr::null_mut(),
-                text_ptr,
-                1,
-            )
-        }
-    }
+    let kind = if all {
+        crate::message::YesNoDialog::WithAllCancel
+    } else {
+        crate::message::YesNoDialog::WithCancel
+    };
+    crate::message::vim_dialog_bytes(text.to_bytes(), 1, kind)
 }
 fn id(i: usize) -> i32 {
     super::ex_cmds_retired::reovim_buffer_command_ids[i]

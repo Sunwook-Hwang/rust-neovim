@@ -224,21 +224,18 @@ fn initialize(m: &mut MultiMatch, s: *mut u8) {
     }
 }
 
-fn display(name: *mut u8) {
-    // SAFETY: `name` is a valid NUL-terminated filename on the editor main thread.
-    unsafe {
-        crate::message::reovim_msg_start();
-        let p = crate::message::reovim_msg_strtrunc(name, 1);
-        crate::message::reovim_msg_outtrans(if p.is_null() { name } else { p }, 0, false);
-        if !p.is_null() {
-            crate::allocation::xfree(p.cast());
-        }
-        crate::message::reovim_msg_clr_eos();
-        reovim_base::editor_globals::set_msg_didout(false);
-        reovim_base::editor_globals::set_msg_nowait(true);
-        reovim_base::editor_globals::set_msg_col(0);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+fn display(name: &core::ffi::CStr) {
+    crate::message::reovim_msg_start();
+    let short = crate::message::msg_strtrunc_cstr(name, true);
+    let shown = short
+        .as_deref()
+        .and_then(|s| core::ffi::CStr::from_bytes_until_nul(s).ok());
+    crate::message::msg_outtrans_bytes(shown.unwrap_or(name).to_bytes(), 0, false);
+    crate::message::reovim_msg_clr_eos();
+    reovim_base::editor_globals::set_msg_didout(false);
+    reovim_base::editor_globals::set_msg_nowait(true);
+    reovim_base::editor_globals::set_msg_col(0);
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
 fn load(name: *mut u8, start: &mut [u8], now: &mut [u8]) -> *mut c_void {
@@ -555,7 +552,7 @@ fn files(
             let now_time = crate::os_time::reovim_os_time() as i64;
             if now_time > seconds {
                 seconds = now_time;
-                display(fname);
+                display(core::ffi::CStr::from_ptr(fname.cast()));
             }
             let mut b = window::reovim_buflist_findname_exp(raw_name);
             let using_dummy = LiveBuffer::from_raw(b).is_none_or(|buf| !buf.is_loaded());

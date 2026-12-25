@@ -26,15 +26,15 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-fn commandline_error_text(kind: i32) -> *const u8 {
+fn commandline_error_text(kind: i32) -> &'static CStr {
     match kind {
-        0 => c"E169: Command too recursive".as_ptr().cast(),
-        1 => c"E600: Missing :endtry".as_ptr().cast(),
-        2 => c"E170: Missing :endwhile".as_ptr().cast(),
-        3 => c"E170: Missing :endfor".as_ptr().cast(),
-        4 => c"E171: Missing :endif".as_ptr().cast(),
-        5 => c"End of sourced file".as_ptr().cast(),
-        _ => c"End of function".as_ptr().cast(),
+        0 => c"E169: Command too recursive",
+        1 => c"E600: Missing :endtry",
+        2 => c"E170: Missing :endwhile",
+        3 => c"E170: Missing :endfor",
+        4 => c"E171: Missing :endif",
+        5 => c"End of sourced file",
+        _ => c"End of function",
     }
 }
 /// The line whose commands run now. They write into it, and may put another allocation in its place.
@@ -108,7 +108,7 @@ pub unsafe fn reovim_do_cmdline(
         let saved_messages = *ex_exc::messages();
         *ex_exc::messages() = &mut private_messages;
         if reovim_do_cmdline_start() == 0 {
-            (ex_life::error())(commandline_error_text(0));
+            crate::message::emsg_cstr(commandline_error_text(0));
             reovim_do_errthrow(ptr::null_mut(), ptr::null());
             *ex_exc::messages() = saved_messages;
             return 0;
@@ -497,7 +497,7 @@ pub unsafe fn reovim_do_cmdline(
                         && super::ex_docmd_retired::func_has_ended(real_cookie) == 0))
             {
                 let active = stack.flags[stack.index as usize];
-                (ex_life::error())(commandline_error_text(if active & 256 != 0 {
+                crate::message::emsg_cstr(commandline_error_text(if active & 256 != 0 {
                     1
                 } else if active & 8 != 0 {
                     2
@@ -559,13 +559,15 @@ pub unsafe fn reovim_do_cmdline(
                 && reovim_base::editor_globals::ex_nesting_level()
                     < reovim_base::editor_globals::debug_break_level()
             {
-                super::ex_docmd_retired::reovim_commandline_debug(commandline_error_text(
-                    if equal(commandline_native::source_getter()) {
+                super::ex_docmd_retired::reovim_commandline_debug(
+                    commandline_error_text(if equal(commandline_native::source_getter()) {
                         5
                     } else {
                         6
-                    },
-                ));
+                    })
+                    .as_ptr()
+                    .cast(),
+                );
             }
         }
         cmdline_cleanup.armed = false;
@@ -661,7 +663,7 @@ impl CompiledBody {
             );
             *ex_exc::messages() = &raw mut body.private;
             if reovim_do_cmdline_start() == 0 {
-                (ex_life::error())(commandline_error_text(0));
+                crate::message::emsg_cstr(commandline_error_text(0));
                 reovim_do_errthrow(ptr::null_mut(), ptr::null());
                 *ex_exc::messages() = body.saved_messages;
                 return None;

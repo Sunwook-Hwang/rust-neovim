@@ -109,9 +109,9 @@ fn autocmd(event: i32, name: &CStr) -> bool {
 }
 fn verbose(kind: i32, name: Option<&CStr>) {
     if retired::verbose_level() > 1 {
-        crate::message::retired::msg::verbose_enter();
+        crate::message::reovim_verbose_enter();
         retired::source_message(kind, name);
-        crate::message::retired::msg::verbose_leave();
+        crate::message::reovim_verbose_leave();
     }
 }
 

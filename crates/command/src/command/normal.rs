@@ -608,7 +608,7 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
             );
         }
         if reovim_base::editor_globals::msg_silent() == 0 {
-            super::ex_docmd_retired::msg_puts(c"\n".as_ptr().cast());
+            crate::message::msg_puts_bytes(b"\n");
         }
         super::ex_docmd_retired::verbose_leave_scroll();
         reovim_base::editor_globals::adjust_no_wait_return(-1);

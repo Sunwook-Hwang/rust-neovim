@@ -219,18 +219,10 @@ pub(crate) fn reovim_tag_print_matches(
         }
         crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Confirm);
         crate::message::reovim_msg_start();
-        crate::message::reovim_msg_puts_hl(
-            translate(c"  # pri kind tag".as_ptr().cast()),
-            23,
-            false,
-        );
+        crate::message::msg_puts_hl_bytes(b"  # pri kind tag", 23, false);
         crate::message::reovim_msg_clr_eos();
         super::results::reovim_tag_length_advance(taglen);
-        crate::message::reovim_msg_puts_hl(
-            translate(c"file\n".as_ptr().cast()),
-            reovim_base::hlf::HLF_T,
-            false,
-        );
+        crate::message::msg_puts_hl_bytes(b"file\n", reovim_base::hlf::HLF_T, false);
         let mut i = 0;
         while i < count && !reovim_base::editor_globals::got_int() {
             let record = *matches.add(i as usize);
@@ -242,25 +234,30 @@ pub(crate) fn reovim_tag_print_matches(
             });
             crate::message::msg_puts_hl_bytes(&row, 0, false);
             if !(*t).kind.is_null() {
-                crate::message::reovim_msg_outtrans_len(
+                let kind = core::slice::from_raw_parts(
                     (*t).kind,
-                    (*t).kind_end.offset_from((*t).kind) as i32,
-                    0,
-                    false,
+                    (*t).kind_end.offset_from((*t).kind) as usize,
                 );
+                // The kind is a part of the tag line: an empty one sends no "empty" message.
+                let line_ends = *(*t).kind == 0;
+                crate::message::msg_outtrans_part(kind, 0, false, kind.is_empty() && line_ends);
             }
             crate::message::reovim_msg_advance(13);
-            crate::message::reovim_msg_outtrans_len(
+            let name = core::slice::from_raw_parts(
                 (*t).name,
-                (*t).name_end.offset_from((*t).name) as i32,
-                23,
-                false,
+                (*t).name_end.offset_from((*t).name) as usize,
             );
+            // A TAB follows the name, so an empty one is not an empty text either.
+            crate::message::msg_outtrans_part(name, 23, false, false);
             crate::message::reovim_msg_putchar(32);
             super::results::reovim_tag_length_advance(taglen);
             let full = super::files::reovim_tag_full_filename(t);
             if !full.is_null() {
-                crate::message::reovim_msg_outtrans(full, reovim_base::hlf::HLF_D, false);
+                crate::message::msg_outtrans_bytes(
+                    core::ffi::CStr::from_ptr(full.cast()).to_bytes(),
+                    reovim_base::hlf::HLF_D,
+                    false,
+                );
                 crate::regex::free(full.cast());
             }
             if reovim_base::editor_globals::msg_col() > 0 {
@@ -302,9 +299,13 @@ pub(crate) fn reovim_tag_print_matches(
                             }
                             crate::message::reovim_msg_advance(15);
                         }
-                        p = crate::message::reovim_msg_outtrans_one(p, hl, false).cast_mut();
+                        p = p.add(crate::message::msg_outtrans_one_bytes(
+                            core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                            hl,
+                            false,
+                        ));
                         if *p == b'\t' {
-                            crate::message::reovim_msg_puts_hl(c" ".as_ptr().cast(), hl, false);
+                            crate::message::msg_puts_hl_bytes(b" ", hl, false);
                             break;
                         }
                         if *p == b':' {
@@ -353,7 +354,11 @@ pub(crate) fn reovim_tag_print_matches(
                     crate::message::reovim_msg_putchar(32);
                     p = p.add(1);
                 } else {
-                    p = crate::message::reovim_msg_outtrans_one(p, 0, false).cast_mut();
+                    p = p.add(crate::message::msg_outtrans_one_bytes(
+                        core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                        0,
+                        false,
+                    ));
                 }
                 if p == end.wrapping_sub(2) && *p == b'$' && *p.add(1) == *(*t).command {
                     break;

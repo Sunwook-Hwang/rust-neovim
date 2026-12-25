@@ -42,13 +42,8 @@ pub(super) use reovim_command::command::ex_docmd_retired::{
 };
 
 pub(super) use crate::autocmd::retired::apply_autocmds;
-pub use crate::message::reovim_msg_outtrans as msg_outtrans;
+pub(super) use crate::message::reovim_msg_outnum as msg_outnum;
 pub(super) use crate::message::{emsg_cstr, msg_putchar};
-pub(super) use crate::message::{
-    reovim_msg_outnum as msg_outnum, reovim_msg_outtrans_special as msg_outtrans_special,
-    reovim_msg_puts as msg_puts, reovim_msg_puts_hl as msg_puts_hl,
-    reovim_msg_puts_title as msg_puts_title, reovim_str2special_save as str2special_save,
-};
 pub(super) use crate::ui::retired::ui_call_update_menu;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;

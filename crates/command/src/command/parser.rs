@@ -935,7 +935,10 @@ pub unsafe extern "C-unwind" fn reovim_verify_command(cmd: *const u8) {
             return;
         }
         for text in SMILE {
-            native::message(text.as_ptr(), id(39));
+            crate::message::msg_cstr(
+                core::ffi::CStr::from_bytes_until_nul(text).unwrap_or_default(),
+                id(39),
+            );
         }
     }
 }

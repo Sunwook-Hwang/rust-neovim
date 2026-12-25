@@ -156,16 +156,17 @@ pub(super) fn reovim_out_data_decide_throttle(size: usize) -> bool {
         ThrottleDecision::PassThrough => false,
         ThrottleDecision::Throttle => true,
         ThrottleDecision::Pulse { first, dots } => {
-            // SAFETY: Main-thread message output and UI flush.
-            unsafe {
-                if first {
-                    message::reovim_msg_puts(c"...\n".as_ptr().cast());
-                }
-                message::reovim_msg_putchar(13);
-                message::reovim_msg_puts(dots.as_ptr());
-                message::reovim_msg_putchar(13);
-                crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+            if first {
+                crate::message::msg_puts_bytes(b"...\n");
             }
+            message::reovim_msg_putchar(13);
+            message::msg_puts_bytes(
+                core::ffi::CStr::from_bytes_until_nul(&dots)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+            );
+            message::reovim_msg_putchar(13);
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             true
         }
     }
@@ -215,11 +216,8 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
         message::reovim_msg_ext_set_kind(kind);
         message::reovim_msg_ext_set_append(true);
         let mut clear = true;
-        message::reovim_msg_multiline(
-            ApiString {
-                data: text.cast(),
-                size,
-            },
+        message::msg_multiline_bytes(
+            core::slice::from_raw_parts(text.cast::<u8>(), size),
             if err { HLF_SE } else { HLF_SO },
             false,
             false,

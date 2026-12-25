@@ -728,7 +728,6 @@ pub use crate::autocmd::retired::{
 };
 #[cfg(windows)]
 use crate::filesystem::windows_links::os_resolve_shortcut;
-pub use crate::message::reovim_msg_puts as msg_puts;
 pub use crate::message::reovim_msg_start as msg_start;
 pub use crate::options::option_retired::c_didset_window_options as didset_window_options;
 use crate::paths::file_search::do_autocmd_dirchanged;

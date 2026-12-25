@@ -161,12 +161,20 @@ fn run(r: &Request<'_>, proc: *mut c_void) -> (i32, Vec<u8>) {
         let code = if status != 0 {
             loop_state::reovim_event_loop_loop_poll_events(proc_host::proc_hf::main_loop(), 0);
             if !r.silent {
-                msg::reovim_msg_puts(reovim_text_gettext(
-                    c"\nshell failed to start: ".as_ptr().cast(),
-                ));
-                msg::reovim_msg_outtrans(UvError(status).message_ptr(), 0, false);
-                msg::reovim_msg_puts(c": ".as_ptr().cast());
-                msg::reovim_msg_outtrans(program.as_ptr(), 0, false);
+                crate::message::msg_puts_bytes(b"\nshell failed to start: ");
+                crate::message::msg_outtrans_bytes(
+                    core::ffi::CStr::from_ptr(UvError(status).message_ptr().cast()).to_bytes(),
+                    0,
+                    false,
+                );
+                crate::message::msg_puts_bytes(b": ");
+                crate::message::msg_outtrans_bytes(
+                    CStr::from_bytes_until_nul(&program)
+                        .unwrap_or(c"")
+                        .to_bytes(),
+                    0,
+                    false,
+                );
                 msg::reovim_msg_putchar(10);
             }
             -1

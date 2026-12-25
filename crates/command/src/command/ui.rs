@@ -237,8 +237,10 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 crate::command::ex_docmd_retired::filename_native::IO_SIZE,
             );
             write_tab_title(io_buf, count);
-            super::ex_docmd_retired::msg_outtrans(
-                crate::command::ex_docmd_retired::filename_native::io(),
+            crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_bytes_until_nul(io_buf)
+                    .unwrap_or(c"")
+                    .to_bytes(),
                 id(2),
                 false,
             );
@@ -283,8 +285,11 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                         true,
                     );
                 }
-                super::ex_docmd_retired::msg_outtrans(
-                    crate::command::ex_docmd_retired::filename_native::io(),
+                crate::message::msg_outtrans_bytes(
+                    core::ffi::CStr::from_ptr(
+                        crate::command::ex_docmd_retired::filename_native::io().cast(),
+                    )
+                    .to_bytes(),
                     0,
                     false,
                 );

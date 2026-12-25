@@ -110,8 +110,10 @@ impl ExprLineBuffer {
             .map(|b| &b[..b.len().saturating_sub(1)])
     }
 
-    fn as_cstr_ptr(&self) -> *const u8 {
-        self.bytes.as_deref().map_or(ptr::null(), <[u8]>::as_ptr)
+    fn as_cstr(&self) -> Option<&CStr> {
+        self.bytes
+            .as_deref()
+            .and_then(|b| CStr::from_bytes_until_nul(b).ok())
     }
 }
 
@@ -147,12 +149,8 @@ pub(super) fn previous_reg_set(reg: *mut YankRegister) {
     REG_STATE.with(|s| s.previous_reg.set(reg));
 }
 
-pub(super) fn with_expr_line_cstr<R>(f: impl FnOnce(Option<*const u8>) -> R) -> R {
-    REG_STATE.with(|s| {
-        let guard = s.expr_line.borrow();
-        let ptr = guard.as_cstr_ptr();
-        f((!ptr.is_null()).then_some(ptr))
-    })
+pub(super) fn with_expr_line_cstr<R>(f: impl FnOnce(Option<&CStr>) -> R) -> R {
+    REG_STATE.with(|s| f(s.expr_line.borrow().as_cstr()))
 }
 
 std::thread_local! {
@@ -348,25 +346,6 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) fn pointer_cells(text: &CStr) -> i32 {
-        let bytes = text.to_bytes();
-        let first = bytes.first().copied().unwrap_or(0);
-        // SAFETY: `text` is NUL-terminated and chartab/width tables are live on the main thread.
-        unsafe {
-            if first < 128 {
-                i32::from(*crate::value::expression::text::chartab().add(first as usize) & 7)
-            } else {
-                let widths = crate::value::mbyte::retired::reovim_width_options();
-                crate::unicode::reovim_unicode_ptr2cells(
-                    text.as_ptr().cast(),
-                    &widths,
-                    crate::options::host::unicode_property(),
-                )
-            }
-        }
-    }
-    pub(crate) use crate::message::reovim_msg_outtrans_len as outtrans;
 }
 /// Parse leading ASCII decimal digits into `i32` (wrapping on overflow, matching C `atoi` for digits).
 fn parse_ascii_digits_i32(bytes: &[u8]) -> i32 {
@@ -1022,7 +1001,7 @@ export!(safe reovim_do_record,(character:i32)->i32,h,{
     crate::value::reovim_tv_dict_set_keys_readonly(event);
     host::recording_event(false);reovim_restore_v_event(event,&mut saved);
     reovim_base::editor_globals::set_reg_recorded(reovim_base::editor_globals::reg_recording());reovim_base::editor_globals::set_reg_recording(0);
-    if reovim_base::option_values::CMDHEIGHT.get()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
+    if reovim_base::option_values::CMDHEIGHT.get()==0 || host::ui_messages() {host::show_mode();} else {crate::message::msg_cstr(c"", 0);}
     if text.is_null() {return 0;}
     let previous=previous_reg_get();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),text);
     previous_reg_set(previous);result
@@ -1115,15 +1094,6 @@ export!(reovim_yank_copy_line,(register:*mut YankRegister,block:*mut BlockDefini
     let src=if text_len==0 {&[][..]} else {core::slice::from_raw_parts((*block).text,text_len)};
     let dst=core::slice::from_raw_parts_mut(output,length+1);
     (*(*register).lines.add(index)).size=copy_yank_block_line(dst,src,start_spaces,end_spaces,exclude_spaces);
-});
-export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
-    let mut remaining= *crate::input::input_hf::columns()-6;let mut text=text;
-    while *text!=0 && !(*text==27 && skip_escape && *text.add(1)==0) {
-        remaining-=host::pointer_cells(CStr::from_ptr(text.cast()));if remaining<0 {break;}
-        let length=crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,reovim_base::live_state::arabic_shaping());
-        let length=length.max(1);host::outtrans(text,length,0,false);text=text.add(length as usize);
-    }
-    super::os::reovim_os_breakcheck();
 });
 export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     let name= *operator.cast::<u8>().add(OPERATOR_REGISTER_OFFSET).cast::<i32>();
@@ -1288,11 +1258,11 @@ mod tests {
     fn expr_line_buffer_sets_appends_and_clears_with_nul() {
         let mut buf = ExprLineBuffer::new();
         assert_eq!(buf.as_bytes(), None);
-        assert!(buf.as_cstr_ptr().is_null());
+        assert!(buf.as_cstr().is_none());
 
         buf.write(b"1 + ", false);
         assert_eq!(buf.as_bytes(), Some(&b"1 + "[..]));
-        assert!(!buf.as_cstr_ptr().is_null());
+        assert!(buf.as_cstr().is_some());
 
         buf.write(b"2", true);
         assert_eq!(buf.as_bytes(), Some(&b"1 + 2"[..]));
@@ -1302,7 +1272,7 @@ mod tests {
 
         buf.set(None);
         assert_eq!(buf.as_bytes(), None);
-        assert!(buf.as_cstr_ptr().is_null());
+        assert!(buf.as_cstr().is_none());
     }
 
     #[test]

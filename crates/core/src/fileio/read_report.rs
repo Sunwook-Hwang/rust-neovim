@@ -5,8 +5,8 @@ use super::{
     read_stream::{Input, Output},
     retired::{FileInputKind, FileInputMsg},
 };
-use crate::message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg};
-use core::{ffi::CStr, ptr};
+use crate::message::{msg_trunc_buf, reovim_msg_putchar, set_keep_msg_bytes};
+use core::ffi::CStr;
 
 fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
     if conv_error != 0 {
@@ -79,19 +79,19 @@ pub(super) fn report(
         crate::message::replace_keep_msg(None);
         reovim_base::editor_globals::set_msg_scrolled_ign(true);
         let internal = source.stdin() || source.buffer();
-        let mut shown = ptr::null_mut();
+        let mut shown = None;
         if !internal {
             if reovim_base::editor_globals::msg_col() > 0 {
                 reovim_msg_putchar(i32::from(b'\r'));
             }
-            shown = reovim_msg_trunc(buffer, false, 0);
+            shown = msg_trunc_buf(core::slice::from_raw_parts_mut(buffer, capacity), false, 0);
         }
         if internal
             || reovim_base::editor_globals::restart_edit() != 0
             || (reovim_base::editor_globals::msg_scrolled() != 0
                 && !reovim_base::editor_globals::need_wait_return())
         {
-            reovim_set_keep_msg(shown, 0);
+            set_keep_msg_bytes(shown.map(CStr::to_bytes), 0);
         }
         reovim_base::editor_globals::set_msg_scrolled_ign(false);
     }

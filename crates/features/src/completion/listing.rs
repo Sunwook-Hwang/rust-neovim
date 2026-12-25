@@ -61,7 +61,7 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 let cmd = (*array).data.cast::<Command>().offset(i as isize);
                 let flags = (*cmd).flags;
                 if strncmp(name.cast(), (*cmd).name.cast(), name_length) != 0
-                    || retired::message_filtered((*cmd).name)
+                    || crate::message::filtered_cstr(core::ffi::CStr::from_ptr((*cmd).name.cast()))
                 {
                     i += 1;
                     continue;
@@ -93,12 +93,12 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     spaces -= 1;
                 }
                 if spaces != 0 {
-                    retired::msg_puts(c"    ".as_ptr().cast::<u8>().add(4 - spaces));
+                    crate::message::msg_puts_bytes(&b"    "[4 - spaces..]);
                 }
-                retired::msg_outtrans((*cmd).name, retired::HLF_D, false);
+                crate::message::msg_outtrans_bytes(bytes((*cmd).name), retired::HLF_D, false);
                 let mut length = bytes((*cmd).name).len() + 4;
                 if length < 21 {
-                    retired::msg_puts(c"                 ".as_ptr().cast::<u8>().add(length - 4));
+                    crate::message::msg_puts_bytes(&b"                 "[length - 4..]);
                     length = 21;
                 }
                 retired::msg_putchar(b' ' as i32);
@@ -158,30 +158,27 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 }
                 padding(io_buf, &mut length, 25 - over);
                 io_buf[length] = 0;
-                retired::msg_outtrans(buffer, 0, false);
+                crate::message::msg_outtrans_bytes(&io_buf[..length], 0, false);
                 let native_reference = (*cmd).native_reference;
                 let lua_reference = (*cmd).lua_reference;
                 if native_reference != 0 {
-                    let label = format!(
-                        "{}\0",
-                        crate::script::ScriptEngine::Native.label(native_reference)
-                    );
-                    retired::msg_puts_hl(label.as_ptr(), retired::HLF_8, false);
+                    let label = crate::script::ScriptEngine::Native
+                        .label(native_reference)
+                        .to_string();
+                    crate::message::msg_puts_hl_bytes(label.as_bytes(), retired::HLF_8, false);
                 } else if lua_reference != retired::LUA_NOREF {
                     let reference = crate::upcalls::reovim_lua_funcref_text(lua_reference);
-                    retired::msg_puts_hl(reference.as_ptr().cast(), retired::HLF_8, false);
+                    crate::message::msg_puts_hl_bytes(reference.to_bytes(), retired::HLF_8, false);
                 }
                 if (native_reference != 0 || lua_reference != retired::LUA_NOREF)
                     && *(*cmd).replacement != 0
                 {
-                    retired::msg_puts(
-                        c"\n                                               "
-                            .as_ptr()
-                            .cast(),
+                    crate::message::msg_puts_bytes(
+                        b"\n                                               ",
                     );
                 }
-                retired::msg_outtrans_special(
-                    (*cmd).replacement,
+                crate::message::msg_outtrans_special_bytes(
+                    bytes((*cmd).replacement),
                     false,
                     if name_length == 0 {
                         *crate::startup::globals_retired::Columns

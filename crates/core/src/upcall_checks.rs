@@ -604,10 +604,8 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_sugcmd_choose_begin;
     let _: unsafe extern "C-unwind" fn(i32, *const u8) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_sugcmd_choose_begin;
-    let _: unsafe extern "C-unwind" fn(*const u8) =
-        reovim_text::upcalls::reovim_upcall_l3_sugcmd_msg_puts;
-    let _: unsafe extern "C-unwind" fn(*const u8) =
-        crate::upcall_exports_l3::reovim_upcall_l3_sugcmd_msg_puts;
+    let _: fn(&[u8]) = reovim_text::upcalls::reovim_upcall_l3_sugcmd_msg_puts;
+    let _: fn(&[u8]) = crate::upcall_exports_l3::reovim_upcall_l3_sugcmd_msg_puts;
     let _: unsafe extern "C-unwind" fn(i32) =
         reovim_text::upcalls::reovim_upcall_l3_sugcmd_msg_advance;
     let _: unsafe extern "C-unwind" fn(i32) =

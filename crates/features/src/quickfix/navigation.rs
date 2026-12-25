@@ -156,8 +156,8 @@ fn history_message(s: StackHandle, index: i32, lead: &CStr) {
         return;
     }
     let width = crate::value::window::host::columns_val() - 1;
-    // SAFETY: `text` is NUL-terminated and 1025 bytes long.
-    unsafe { message::reovim_trunc_string(text.as_ptr(), text.as_mut_ptr(), width, 1025) };
+    let length = text.iter().position(|&b| b == 0).unwrap_or(0);
+    message::trunc_string_in_place(&mut text, length, width);
     if let Ok(text) = CStr::from_bytes_until_nul(&text) {
         message::msg_cstr(text, 0);
     }

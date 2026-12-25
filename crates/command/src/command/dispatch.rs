@@ -312,7 +312,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
             reovim_execute_cmd_body(&mut result, e, &mut error, preview);
         }
         if !error.is_null() && *error != 0 {
-            crate::message::emsg(error);
+            crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));
         }
         reovim_undo_cmdmod(native::modifiers());
         ptr::copy_nonoverlapping(&raw const saved, native::modifiers(), 1);

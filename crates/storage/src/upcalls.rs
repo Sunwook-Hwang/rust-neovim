@@ -14,6 +14,7 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_sugcmd_msg_puts(text: &[u8]);
     pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
         kind: reovim_base::message_kind::MessageKind,
     );
@@ -259,7 +260,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_undo_msg_start();
     pub safe fn reovim_upcall_l2_undo_msg_end() -> bool;
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
-    pub fn reovim_upcall_l3_sugcmd_msg_puts(text: *const u8);
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);

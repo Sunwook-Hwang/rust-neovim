@@ -32,7 +32,6 @@ pub(crate) use super::{
     reovim_exception_state_save as c_exception_state_save,
 };
 use crate::garray::GArray;
-pub use crate::message::emsg;
 pub use crate::regex::entry_skip_regexp_err as skip_regexp_err;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as handle_did_throw;
 use core::{ffi::c_void, mem::size_of};
@@ -198,20 +197,9 @@ pub(super) fn exception_text(kind: i32) -> &'static core::ffi::CStr {
     }
 }
 
-use crate::message::reovim_msg_puts as reovim_exception_puts;
-
 use crate::message::reovim_verbose_enter as reovim_exception_verbose_enter;
 
 use crate::message::reovim_verbose_leave as reovim_exception_verbose_leave;
-
-use crate::message::reovim_internal_error as reovim_exception_internal_error;
-
-extern "C-unwind" fn reovim_exception_error(message: *const u8) {
-    // SAFETY: `message` is a NUL-terminated error string on the editor main thread.
-    unsafe {
-        let _ = emsg(message);
-    }
-}
 
 extern "C-unwind" fn reovim_exception_do_throw(stack: *mut c_void) {
     // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
@@ -408,24 +396,12 @@ pub mod life {
         reovim_exception_set_list
     }
     #[inline(always)]
-    pub(crate) fn puts() -> unsafe extern "C-unwind" fn(*const u8) {
-        reovim_exception_puts
-    }
-    #[inline(always)]
     pub(crate) fn verbose_enter() -> unsafe extern "C-unwind" fn() {
         reovim_exception_verbose_enter
     }
     #[inline(always)]
     pub(crate) fn verbose_leave() -> unsafe extern "C-unwind" fn() {
         reovim_exception_verbose_leave
-    }
-    #[inline(always)]
-    pub fn internal_error() -> unsafe extern "C-unwind" fn(*const u8) {
-        reovim_exception_internal_error
-    }
-    #[inline(always)]
-    pub fn error() -> extern "C-unwind" fn(*const u8) {
-        reovim_exception_error
     }
     #[inline(always)]
     pub fn do_throw() -> extern "C-unwind" fn(*mut c_void) {

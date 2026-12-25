@@ -238,10 +238,7 @@ fn wild_error(command_failed: bool, flags: i32) {
                         - 1,
                 );
             }
-            message::reovim_msg(
-                reovim_text_gettext(reovim_base::errors::E_WILDEXPAND.as_ptr().cast()),
-                0,
-            );
+            message::msg_cstr(reovim_base::errors::E_WILDEXPAND, 0);
             message::reovim_msg_start();
         }
     }

@@ -2487,9 +2487,7 @@ unsafe fn option_effective_variable(
         let entry = &crate::options::retired::LOCAL_OPTION_FIELDS[index as usize];
         let local = local_option_pointer(entry, buffer, window);
         if local.is_null() {
-            crate::message::reovim_iemsg(crate::options::retired::translate(
-                c"E356: get_varp ERROR".as_ptr().cast(),
-            ));
+            crate::message::iemsg_cstr(c"E356: get_varp ERROR");
             return BufferRef::from_raw_unchecked(buffer)
                 .field(buf::WRAPMARGIN)
                 .cast::<c_void>();
@@ -3951,7 +3949,7 @@ option_cb!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, {
         if reovim_base::option_values::ENCODING.read().to_bytes() != b"utf-8" {
             let warning = crate::options::retired::translate(c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'".as_ptr().cast());
             crate::message::reovim_msg_source(26);
-            crate::message::reovim_msg(warning, 26);
+            crate::message::msg_cstr(core::ffi::CStr::from_ptr(warning.cast()), 26);
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(4, warning, -1);
         }
         reovim_base::option_values::DELCOMBINE.set(true);
@@ -4085,12 +4083,13 @@ export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
         !crate::options::host::buffer_is_changed()
     } else { *variable.cast::<i32>() == 0 }) { c"no" }
         else if boolean && *variable.cast::<i32>() < 0 { c"--" } else { c"  " };
-    crate::value::window::eval_retired::msg_puts(prefix.as_ptr().cast());
-    crate::value::window::eval_retired::msg_puts(load(option,OPTION_NAME));
+    crate::message::msg_puts_bytes(prefix.to_bytes());
+    crate::message::msg_puts_bytes(bytes(load(option,OPTION_NAME)));
     if !boolean {
         crate::message::reovim_msg_putchar(61);
         reovim_option_value2string(option,flags);
-        if *crate::options::host::name_buffer() != 0 { crate::options::host::message_text(crate::options::host::name_buffer(),bytes(crate::options::host::name_buffer()).len() as i32,0,false); }
+        let value = bytes(crate::options::host::name_buffer());
+        if !value.is_empty() { crate::message::msg_outtrans_bytes(value,0,false); }
     }
     reovim_base::editor_globals::set_silent_mode(silent);
     reovim_base::editor_globals::set_info_message(false);
@@ -4098,15 +4097,14 @@ export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
 export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
     let mut items = Vec::with_capacity(OPTION_COUNT);
     crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-    let title = crate::options::retired::translate(if flags & 1 != 0 { c"\n--- Global option values ---".as_ptr().cast() } else if flags & 2 != 0 { c"\n--- Local option values ---".as_ptr().cast() } else { c"\n--- Options ---".as_ptr().cast() });
-    crate::message::reovim_msg_puts_title(title);
+    crate::message::msg_puts_title_bytes(if flags & 1 != 0 { b"\n--- Global option values ---" } else if flags & 2 != 0 { b"\n--- Local option values ---" } else { b"\n--- Options ---" });
     for run in 1..=2 {
         if reovim_base::editor_globals::got_int() { break; }
         items.clear();
         for index in 0..OPTION_COUNT as i32 {
             let option = lifecycle::reovim_get_option(index);
             let name = load::<*mut u8>(option,OPTION_NAME);
-            if crate::value::window::host::list_message_filtered(name) { continue; }
+            if crate::value::window::host::list_message_filtered(core::ffi::CStr::from_ptr(name.cast())) { continue; }
             let variable = if flags & 3 != 0 {
                 if option_single_scope(index,0) { ptr::null_mut() }
                 else { reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win()) }

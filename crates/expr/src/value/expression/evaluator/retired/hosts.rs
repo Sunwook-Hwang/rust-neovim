@@ -20,12 +20,15 @@ pub(crate) use crate::text::case_compare::strncasecmp;
 
 pub(crate) use reovim_state::xmalloc_u8 as xmalloc;
 
-pub use crate::message::retired::msg::{
-    emsg_multiline, msg_end, msg_puts_len, verb_msg, verbose_enter_scroll, verbose_leave_scroll,
+pub use crate::message::{
+    reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_append as msg_ext_set_append,
+    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_outnum as msg_outnum,
+    reovim_msg_sb_eol as msg_sb_eol, reovim_msg_start as msg_start,
+    reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
 };
-pub use crate::message::retired::msg::{
-    internal_error, msg, msg_clr_eos, msg_ext_set_append, msg_ext_set_kind, msg_outnum, msg_puts,
-    msg_puts_hl, msg_sb_eol, msg_start, verbose_enter, verbose_leave,
+pub use crate::message::{
+    reovim_msg_end as msg_end, reovim_verbose_enter_scroll as verbose_enter_scroll,
+    reovim_verbose_leave_scroll as verbose_leave_scroll,
 };
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
@@ -434,14 +437,9 @@ pub(crate) unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *c
     unsafe { mark_global_iter(cursor, (&raw mut name).cast(), (&raw mut mark).cast()) }
 }
 pub(crate) fn reovim_gc_aborted() {
-    // SAFETY: Main-thread verbose diagnostic with static NUL-terminated message.
-    unsafe {
-        verb_msg(
-            c"Not enough memory to set references, garbage collection aborted!"
-                .as_ptr()
-                .cast(),
-        );
-    }
+    crate::message::verb_msg_cstr(
+        c"Not enough memory to set references, garbage collection aborted!",
+    );
 }
 
 // --- reovim_timer_host ------------------------------------------------------------------
@@ -527,7 +525,7 @@ pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
             c"Executing command: \"%s\"",
             &[crate::message::FormatArg::from_ptr(text)],
         );
-        msg_puts(c"\n\n".as_ptr().cast());
+        crate::message::msg_puts_bytes(b"\n\n");
         verbose_leave_scroll();
     }
 }
@@ -613,15 +611,14 @@ pub static reovim_expression_completion_host: u8 = 0;
 
 // --- reovim_message_host ----------------------------------------------------------------
 pub(crate) fn reovim_message_empty() {
-    // SAFETY: Emits an empty `:echo` message on the editor main thread.
-    unsafe { msg_puts_len(c"".as_ptr().cast(), 0, 0, false) }
+    crate::message::msg_puts_bytes(b"");
 }
 pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messages;
 pub(crate) use msg_end as reovim_message_end;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated error string on the editor main thread.
     unsafe {
-        emsg_multiline(
+        crate::message::reovim_emsg_multiline(
             core::ffi::CStr::from_ptr(text.cast()),
             Some(reovim_base::message_kind::MessageKind::Echoerr.into()),
             HLF_E,

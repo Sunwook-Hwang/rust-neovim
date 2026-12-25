@@ -112,7 +112,10 @@ fn duplicate(field: Option<&[u8]>) {
             let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
             format_duplicate_field(dst, field);
         }
-        crate::message::reovim_smsg(0);
+        crate::message::smsg_bytes(
+            0,
+            core::ffi::CStr::from_ptr(crate::message::host::io_buffer().cast()).to_bytes(),
+        );
         crate::message::reovim_verbose_leave();
     }
 }

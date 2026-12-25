@@ -851,11 +851,13 @@ safe_export!(reovim_draw_cmdline, (start:i32,length:i32) -> (), {
                 if chunk.end > start {
                     let first = chunk.start.max(start);
                     let text = command_load::<*mut u8>(line,0).add(first as usize);
-                    crate::options::host::message_text(text,chunk.end-first,chunk.highlight,false);
+                    let part = core::slice::from_raw_parts(text,(chunk.end-first).max(0) as usize);
+                    crate::message::msg_outtrans_part(part,chunk.highlight,false,*text == 0);
                 }
                 index += 1;
             }
-        } else { crate::options::host::message_text(command_load::<*mut u8>(line,0).add(start as usize),length,0,false); }
+        } else { let text = command_load::<*mut u8>(line,0).add(start as usize);
+            crate::message::msg_outtrans_part(core::slice::from_raw_parts(text,length.max(0) as usize),0,false,*text == 0); }
     }
 });
 safe_export!(reovim_redrawcmd, () -> (), {
@@ -927,7 +929,7 @@ safe_export!(reovim_abandon_cmdline, () -> (), {
     reovim_dealloc_cmdbuff();
     if reovim_base::editor_globals::msg_scrolled() == 0 { reovim_compute_cmdrow(); }
     if !command_load::<bool>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),23) {
-        crate::options::host::empty_message();
+        crate::message::msg_cstr(c"", 0);
         reovim_base::editor_globals::set_redraw_cmdline(true);
     }
 });
@@ -3051,7 +3053,7 @@ safe_export!(reovim_redrawcmdprompt, () -> (), {
     if first != 0 { crate::message::reovim_msg_putchar(first); }
     let prompt = command_load::<*mut u8>(line,7);
     if !prompt.is_null() {
-        crate::options::host::cmdline_prompt_text(prompt,command_load(line,8),false);
+        crate::message::msg_puts_hl_bytes(bytes(prompt),command_load(line,8),false);
         *command_field::<i32>(line,6) = reovim_base::editor_globals::msg_col() + (reovim_base::editor_globals::msg_row()-reovim_base::editor_globals::cmdline_row())* *crate::value::window::host::columns();
         if command_load::<i32>(line,5) != 0 { *command_field::<i32>(line,6) -= 1; }
     } else { for _ in 0..command_load::<i32>(line,6) { crate::message::reovim_msg_putchar(b' ' as i32); } }
@@ -3219,12 +3221,12 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,matches:*mut *mut u8,count:
         let current = xp.context.get();
         let name = *matches.add(index as usize);
         if current == expand::TAGS_LISTFILES {
-            crate::options::host::completion_display_text(name,crate::options::COMPLETION_DIRECTORY_HIGHLIGHT,false);
+            crate::message::msg_outtrans_bytes(bytes(name),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT,false);
             let rest = name.add(bytes(name).len()+1);
             crate::message::reovim_msg_advance(width+1);
-            crate::options::host::completion_display_plain(rest);
+            crate::message::msg_puts_bytes(bytes(rest));
             crate::message::reovim_msg_advance(width+3);
-            crate::options::host::completion_display_long(rest.add(2),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT);
+            crate::message::msg_outtrans_long_bytes(bytes(rest.add(2)),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT);
             break;
         }
         for _ in 0..width-previous_width { crate::message::reovim_msg_putchar(b' ' as i32); }
@@ -3241,7 +3243,7 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,matches:*mut *mut u8,count:
             if tail { reovim_showmatches_gettail(name,false) }
                 else { crate::options::host::completion_home_display(name,crate::options::host::name_buffer(),crate::options::PATH_CAPACITY); crate::options::host::name_buffer() }
         } else { if tail { reovim_showmatches_gettail(name,false) } else { name } };
-        previous_width = crate::options::host::completion_display_text(text,if directory { crate::options::COMPLETION_DIRECTORY_HIGHLIGHT } else { 0 },false);
+        previous_width = crate::message::msg_outtrans_bytes(bytes(text),if directory { crate::options::COMPLETION_DIRECTORY_HIGHLIGHT } else { 0 },false);
         index += lines;
     }
     if reovim_base::editor_globals::msg_col() > 0 { crate::message::reovim_msg_clr_eos(); crate::message::reovim_msg_putchar(b'\n' as i32); }
@@ -3293,9 +3295,9 @@ safe_export!(reovim_showmatches, (xp:&Expand,display_menu:bool,display_list:bool
         let rows = if xp.context.get() == expand::TAGS_LISTFILES { count }
         else { width += 2; let columns = ((*crate::value::window::host::columns()+2)/width).max(1); (count+columns-1)/columns };
         if xp.context.get() == expand::TAGS_LISTFILES {
-            crate::options::host::cmdline_prompt_text(crate::options::retired::translate(c"tagname".as_ptr().cast()),crate::options::COMPLETION_TITLE_HIGHLIGHT,false);
+            crate::message::msg_puts_hl_bytes(b"tagname",crate::options::COMPLETION_TITLE_HIGHLIGHT,false);
             crate::message::reovim_msg_clr_eos(); crate::message::reovim_msg_advance(width-3);
-            crate::options::host::cmdline_prompt_text(crate::options::retired::translate(c" kind file\n".as_ptr().cast()),crate::options::COMPLETION_TITLE_HIGHLIGHT,false);
+            crate::message::msg_puts_hl_bytes(b" kind file\n",crate::options::COMPLETION_TITLE_HIGHLIGHT,false);
         }
         for row in 0..rows {
             reovim_showmatches_oneline(xp,matches,count,rows,row,width,tail);
@@ -3961,7 +3963,7 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
     if error.kind != -1 {
         if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::message::reovim_msg_putchar(b'\n' as i32); }
         reovim_base::editor_globals::set_msg_scroll(1);
-        crate::options::host::cmdline_prompt_text(error.message,crate::options::COMMAND_ERROR_HIGHLIGHT,true);
+        crate::message::msg_puts_hl_bytes(bytes(error.message),crate::options::COMMAND_ERROR_HIGHLIGHT,true);
         crate::options::host::command_clear_error(&mut error);
         reovim_redrawcmd();
     }
@@ -4465,7 +4467,7 @@ safe_export!(reovim_nextwild, (xp:&Expand,mode:i32,options:i32,escape:bool) -> i
     xp.pattern_length.set(position as usize-start as usize);
     if triggered && current==crate::options::COMPLETION_COMMAND_CONTEXT && xp.pattern_length.get()==0 { return 0; }
     if !reovim_base::editor_globals::cmd_silent() && !triggered && !navigating && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(3) {
-        crate::value::window::eval_retired::msg_puts(c"...".as_ptr().cast());crate::options::host::completion_ui_flush();
+        crate::message::msg_puts_bytes(b"...");crate::options::host::completion_ui_flush();
     }
     let selected=if navigating { reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,mode) }
         else {
@@ -5559,7 +5561,7 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && let Some(index)=bytes(prompt).iter().rposition(|&character|character==10) {
             tail=prompt.add(index+1);
             crate::value::window::eval_retired::msg_start();crate::message::reovim_msg_clr_eos();
-            crate::options::host::cmdline_message_puts_len(prompt,tail.offset_from(prompt),crate::options::retired::get_echo_hl_id(),false);
+            crate::message::msg_puts_hl_bytes(&bytes(prompt)[..=index],crate::options::retired::get_echo_hl_id(),false);
             reovim_base::editor_globals::set_msg_didout(false);crate::message::reovim_msg_starthere();
     }
     reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
@@ -6211,7 +6213,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
             command_prompt_event(state,crate::options::CMDLINE_ENTER_EVENT,name.as_mut_ptr(),false,&mut error);
             if error.kind!= -1 {
                 if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::message::reovim_msg_putchar(10); }
-                reovim_base::editor_globals::set_msg_scroll(1);crate::options::host::cmdline_prompt_text(error.message,crate::options::COMMAND_ERROR_HIGHLIGHT,true);crate::options::host::command_clear_error(&mut error);reovim_redrawcmd();
+                reovim_base::editor_globals::set_msg_scroll(1);crate::message::msg_puts_hl_bytes(bytes(error.message),crate::options::COMMAND_ERROR_HIGHLIGHT,true);crate::options::host::command_clear_error(&mut error);reovim_redrawcmd();
             }
             error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
         }

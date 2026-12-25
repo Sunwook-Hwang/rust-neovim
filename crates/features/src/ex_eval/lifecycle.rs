@@ -156,7 +156,7 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
             super::retired::exception_text(kind as i32),
             &[crate::message::FormatArg::from_ptr(ex.value)],
         );
-        (life::puts())(c"\n".as_ptr().cast());
+        crate::message::msg_puts_bytes(b"\n");
         if reovim_base::editor_globals::debug_break_level() > 0
             || reovim_base::option_values::VERBOSEFILE.first_byte() == 0
         {
@@ -258,7 +258,7 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, fin
             *exc::current() = ptr::null_mut();
         }
         if ex.is_null() {
-            (life::internal_error())(c"discard_exception()".as_ptr().cast());
+            crate::message::internal_error(c"discard_exception()");
             return;
         }
         let ex_ref = &*ex;
@@ -314,7 +314,7 @@ pub(crate) fn reovim_finish_exception(ex: *mut Exception) {
     // SAFETY: `ex` matches the top of the caught stack on the editor main thread.
     unsafe {
         if ex != *life::caught() {
-            (life::internal_error())(c"finish_exception()".as_ptr().cast());
+            crate::message::internal_error(c"finish_exception()");
         }
         *life::caught() = (**life::caught()).caught;
         let head = *life::caught();

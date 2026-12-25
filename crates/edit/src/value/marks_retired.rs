@@ -5,9 +5,6 @@ use super::*;
 use crate::startup::globals_retired as globals;
 use core::cell::UnsafeCell;
 
-use crate::message::retired::msg::msg;
-use crate::message::retired::msg::msg_outtrans;
-
 const IOSIZE: usize = 1025;
 pub(crate) const MAXPATHL: usize = 4096;
 
@@ -99,37 +96,37 @@ fn format_mark_row_into(
 pub(super) fn emit_mark_row(kind: MarkRowKind, indicator: u8, distance: i32, pos: Position) {
     let mut out = [0u8; IOSIZE];
     let _ = format_mark_row_into(&mut out, kind, indicator, distance, pos.line, pos.col);
-    // SAFETY: `out` is NUL-terminated by `format_mark_row_into` and valid for the duration of `msg_outtrans`.
-    unsafe {
-        msg_outtrans(out.as_mut_ptr(), 0, false);
-    }
+    crate::message::msg_outtrans_bytes(
+        core::ffi::CStr::from_bytes_until_nul(&out)
+            .unwrap_or(c"")
+            .to_bytes(),
+        0,
+        false,
+    );
 }
 
 pub(super) fn emit_mark_ui_error(err: MarkUiError<'_>) {
-    // SAFETY: All `CStr` payloads are NUL-terminated and error reporting globals are live.
-    unsafe {
-        match err {
-            MarkUiError::NoMarksSet => {
-                msg(c"No marks set".as_ptr().cast(), 0);
-            }
-            MarkUiError::NoMarksMatching(arg) => {
-                crate::message::semsg_fmt(
-                    c"E283: No marks matching \"%s\"",
-                    &[crate::message::FormatArg::Str(arg)],
-                );
-            }
-            MarkUiError::InvalidArgument => {
-                crate::message::emsg_cstr(c"E474: Invalid argument");
-            }
-            MarkUiError::ArgumentRequired => {
-                crate::message::emsg_cstr(c"E471: Argument required");
-            }
-            MarkUiError::InvalidArgumentDetail(arg) => {
-                crate::message::semsg_fmt(
-                    c"E475: Invalid argument: %s",
-                    &[crate::message::FormatArg::Str(arg)],
-                );
-            }
+    match err {
+        MarkUiError::NoMarksSet => {
+            crate::message::msg_cstr(c"No marks set", 0);
+        }
+        MarkUiError::NoMarksMatching(arg) => {
+            crate::message::semsg_fmt(
+                c"E283: No marks matching \"%s\"",
+                &[crate::message::FormatArg::Str(arg)],
+            );
+        }
+        MarkUiError::InvalidArgument => {
+            crate::message::emsg_cstr(c"E474: Invalid argument");
+        }
+        MarkUiError::ArgumentRequired => {
+            crate::message::emsg_cstr(c"E471: Argument required");
+        }
+        MarkUiError::InvalidArgumentDetail(arg) => {
+            crate::message::semsg_fmt(
+                c"E475: Invalid argument: %s",
+                &[crate::message::FormatArg::Str(arg)],
+            );
         }
     }
 }

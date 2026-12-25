@@ -114,7 +114,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         reovim_base::editor_globals::adjust_no_wait_return(-1);
         reovim_base::editor_globals::set_need_check_timestamps(false);
         if reovim_base::editor_globals::need_wait_return() && did == 2 {
-            message::reovim_msg_puts(c"\n".as_ptr().cast());
+            crate::message::msg_puts_bytes(b"\n");
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
         did
@@ -136,7 +136,6 @@ fn warning(
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         let msg_bytes = msg.as_cstr().to_bytes();
         let details_cstr = help.map_or(c"", retired::TimestampMsg::as_cstr);
-        let details = details_cstr.as_ptr().cast::<u8>();
         let details_bytes = details_cstr.to_bytes();
         let mut out = format_timestamp_warning(msg_bytes, name_bytes);
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
@@ -148,17 +147,11 @@ fn warning(
         let mut error = false;
         if can_reload {
             append_warning_details(&mut out, b"\n", details_bytes);
-            reload = match message::reovim_do_dialog(
-                retired::VIM_WARNING,
-                retired::TimestampMsg::DialogTitle.as_cstr().as_ptr().cast(),
-                out.as_ptr(),
-                retired::TimestampMsg::DialogButtons
-                    .as_cstr()
-                    .as_ptr()
-                    .cast(),
+            reload = match message::do_dialog_bytes(
+                &out[..out.len() - 1],
+                retired::TimestampMsg::DialogButtons.as_cstr().to_bytes(),
                 1,
-                ptr::null(),
-                1,
+                true,
             ) {
                 2 => Reload::Normal,
                 3 => Reload::Detect,
@@ -174,14 +167,16 @@ fn warning(
         } else {
             if !(reovim_base::editor_globals::autocmd_busy() != 0) {
                 message::reovim_msg_start();
-                message::reovim_msg_puts_hl(
-                    out.as_ptr(),
+                message::msg_puts_hl_bytes(
+                    core::ffi::CStr::from_bytes_until_nul(&out)
+                        .unwrap_or(c"")
+                        .to_bytes(),
                     crate::message::host::error_highlight(),
                     true,
                 );
-                if *details != 0 {
-                    message::reovim_msg_puts_hl(
-                        details,
+                if !details_bytes.is_empty() {
+                    message::msg_puts_hl_bytes(
+                        details_bytes,
                         crate::message::host::warning_highlight(),
                         true,
                     );

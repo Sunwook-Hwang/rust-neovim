@@ -113,7 +113,7 @@ pub unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
 pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
     // SAFETY: Caller guarantees `s` is a valid NUL-terminated error message string.
     unsafe {
-        crate::message::emsg(s);
+        crate::message::emsg_cstr(core::ffi::CStr::from_ptr(s.cast()));
     }
 }
 

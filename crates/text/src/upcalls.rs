@@ -4,6 +4,7 @@ use core::ffi::c_void;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_sugcmd_msg_puts(text: &[u8]);
     pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
         kind: reovim_base::message_kind::MessageKind,
     );
@@ -112,7 +113,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void);
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
-    pub fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8);
     pub safe fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub fn reovim_upcall_l3_sugcmd_choose_prompt(count: i32, msg_scroll_save: i32) -> i32;

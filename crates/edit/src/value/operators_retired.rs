@@ -99,10 +99,8 @@ use crate::input::register::retired::entry_op_yank as op_yank;
 use crate::input::register::retired::entry_op_yank_reg as op_yank_reg;
 use crate::input::register::retired::entry_shift_delete_registers as shift_delete_registers;
 use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
-use crate::message::retired::msg::msg;
-use crate::message::retired::msg::msg_keep;
-use crate::message::retired::msg::msg_start;
-pub(crate) use crate::message::retired::msg::msgmore;
+use crate::message::reovim_msg_start as msg_start;
+pub(crate) use crate::message::reovim_msgmore as msgmore;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 pub(crate) use crate::storage::change::retired::appended_lines_mark;
@@ -442,23 +440,9 @@ fn format_shift_message_into(
 
 pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32) {
     let mut buf = [0u8; 96];
-    let n = format_shift_message_into(&mut buf, line_count, right, amount);
-    // SAFETY: Main-thread message subsystem is initialized; `IObuff` has `IOSIZE` writable bytes.
-    unsafe {
-        crate::message::copy_bytes_to_buf(
-            crate::startup::globals_retired::IObuff.get().cast::<u8>(),
-            IOSIZE,
-            &buf[..n],
-        );
-        msg_keep(
-            crate::startup::globals_retired::IObuff
-                .get()
-                .cast_const()
-                .cast::<u8>(),
-            0,
-            true,
-            false,
-        );
+    format_shift_message_into(&mut buf, line_count, right, amount);
+    if let Ok(text) = CStr::from_bytes_until_nul(&buf) {
+        crate::message::msg_keep_cstr(text, 0, true, false);
     }
 }
 
@@ -957,23 +941,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
             }
         };
         let msg_text = format_pos_info_message(mode, ml_line_count, &parsed_counts);
-        crate::message::copy_bytes_to_buf(
-            crate::startup::globals_retired::IObuff.get().cast::<u8>(),
-            IOSIZE,
-            msg_text.as_bytes(),
-        );
         let _shm_guard = reovim_base::option_values::SHORTMESS.blank();
         if reovim_base::option_values::CMDHEIGHT.get() < 1 {
             msg_start();
             reovim_base::editor_globals::set_msg_scroll(1);
         }
-        msg(
-            crate::startup::globals_retired::IObuff
-                .get()
-                .cast_const()
-                .cast::<u8>(),
-            0,
-        );
+        crate::message::msg_cstr(&std::ffi::CString::new(msg_text).unwrap_or_default(), 0);
     }
 }
 

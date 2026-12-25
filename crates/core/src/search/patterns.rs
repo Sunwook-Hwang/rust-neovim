@@ -4220,10 +4220,7 @@ fn reverse_bytes(src: &[u8]) -> Vec<u8> {
 }
 #[inline]
 fn give_warning_cstr(text: &core::ffi::CStr, highlight: bool) {
-    // SAFETY: `text` is a valid NUL-terminated warning string on the main thread.
-    unsafe {
-        crate::message::reovim_give_warning(text.as_ptr().cast_mut().cast(), highlight, false);
-    }
+    crate::message::give_warning_cstr(text, highlight, false);
 }
 #[inline]
 fn wrap_warning(top: bool) {
@@ -4364,8 +4361,7 @@ fn path_numbers(count: i32, lnum: i32) {
 }
 #[inline]
 fn print_line(line: &core::ffi::CStr) {
-    // SAFETY: `line` is a valid NUL-terminated line reference on the main thread.
-    unsafe { crate::message::reovim_msg_prt_line(line.as_ptr().cast(), false) }
+    crate::message::msg_prt_line_bytes(line.to_bytes(), false)
 }
 #[inline]
 unsafe fn read_path_line(line: *mut u8, fp: *mut c_void) -> bool {
@@ -4475,25 +4471,22 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakc
 use crate::upcalls_l6_ui::ui_has_messages as external_messages;
 #[inline]
 fn command_ui(step: SearchCmdUiStep<'_>) {
-    // SAFETY: Runs on the editor main thread; `text` is a valid `&CStr` for `DisplayAndFinish`.
-    unsafe {
-        match step {
-            SearchCmdUiStep::Start => {
-                crate::message::reovim_msg_start();
-                crate::message::reovim_msg_ext_set_kind(
-                    reovim_base::message_kind::MessageKind::SearchCmd,
-                );
-            }
-            SearchCmdUiStep::BusyStart => crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start(),
-            SearchCmdUiStep::DisplayAndFinish(text) => {
-                crate::message::reovim_msg_outtrans(text.as_ptr().cast(), 0, false);
-                crate::message::reovim_msg_clr_eos();
-                crate::message::reovim_msg_check();
-                crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(false);
-                crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-                crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
-                reovim_base::editor_globals::set_msg_nowait(true);
-            }
+    match step {
+        SearchCmdUiStep::Start => {
+            crate::message::reovim_msg_start();
+            crate::message::reovim_msg_ext_set_kind(
+                reovim_base::message_kind::MessageKind::SearchCmd,
+            );
+        }
+        SearchCmdUiStep::BusyStart => crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start(),
+        SearchCmdUiStep::DisplayAndFinish(text) => {
+            crate::message::msg_outtrans_bytes(text.to_bytes(), 0, false);
+            crate::message::reovim_msg_clr_eos();
+            crate::message::reovim_msg_check();
+            crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(false);
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+            crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
+            reovim_base::editor_globals::set_msg_nowait(true);
         }
     }
 }
@@ -4527,19 +4520,13 @@ fn composing_first(c: i32) -> bool {
 }
 #[inline]
 fn truncate_message(text: &core::ffi::CStr) -> Option<Vec<u8>> {
-    // SAFETY: `text` is a valid NUL-terminated CStr on the main thread; returned allocation is freed before return.
-    unsafe {
-        let truncated = crate::message::reovim_msg_strtrunc(text.as_ptr().cast_mut().cast(), 1);
-        if truncated.is_null() {
-            None
-        } else {
-            let bytes = core::ffi::CStr::from_ptr(truncated.cast())
-                .to_bytes_with_nul()
-                .to_vec();
-            crate::allocation::xfree(truncated.cast());
-            Some(bytes)
-        }
-    }
+    let mut out = crate::message::msg_strtrunc_cstr(text, true)?;
+    let end = out
+        .iter()
+        .position(|&b| b == 0)
+        .map_or(out.len(), |nul| nul + 1);
+    out.truncate(end);
+    Some(out)
 }
 #[inline]
 fn walk_position(pos: &mut crate::value::mbyte::Position, forward: bool) -> i32 {

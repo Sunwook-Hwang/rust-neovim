@@ -1,5 +1,5 @@
 //! Retired `mbyte.c` (`REOVIM_RUST_CORE`): all 84 non-static C entry points,
-//! lookup tables (`utf8len_tab`, `utf8len_tab_zero`), `reovim_mb_unescape_buffer`,
+//! lookup tables (`utf8len_tab`, `utf8len_tab_zero`),
 //! `reovim_mbyte_host`, and the file-scope statics previously owned by `mbyte.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
@@ -23,7 +23,6 @@ use crate::{
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len, reovim_utf_ptr2len_len},
 };
 use core::{ffi::CStr, ptr};
-use reovim_base::SyncCell;
 use reovim_base::typed_refs::{buf, win};
 
 #[cfg(unix)]
@@ -31,7 +30,6 @@ use crate::ffi::libc_ext::nl_langinfo;
 use crate::ffi::libc_ext::{setlocale, strcmp, towlower, towupper};
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::emsg_cstr;
-use crate::message::retired::msg::msg;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
 pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
@@ -296,8 +294,6 @@ static ENC_ALIAS_TABLE: [Alias; 63] = [
     alias(c"mac-roman", IDX_MACROMAN),
 ];
 
-pub static reovim_mb_unescape_buffer: SyncCell<[u8; 6]> = SyncCell::new([0; 6]);
-
 thread_local! {
     static CELLWIDTHS: core::cell::RefCell<Vec<CellInterval>> =
         const { core::cell::RefCell::new(Vec::new()) };
@@ -433,7 +429,7 @@ pub extern "C" fn reovim_mbyte_locale() -> *const u8 {
 pub unsafe extern "C" fn reovim_mbyte_show(text: *const u8) {
     // SAFETY: Caller passes a valid NUL-terminated C string on the main thread.
     unsafe {
-        msg(text, 0);
+        crate::message::msg_cstr(core::ffi::CStr::from_ptr(text.cast()), 0);
     }
 }
 

@@ -1769,7 +1769,11 @@ pub unsafe extern "C" fn list_header(
             if reovim_base::editor_globals::got_int() {
                 return true;
             }
-            name_col = crate::message::reovim_msg_outtrans(host::get_group(id - 1).name, 0, false);
+            name_col = crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_ptr(host::get_group(id - 1).name.cast()).to_bytes(),
+                0,
+                false,
+            );
             reovim_base::editor_globals::set_msg_col(name_col);
             endcol = 15;
         } else if (crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
@@ -1798,7 +1802,7 @@ pub unsafe extern "C" fn list_header(
             if endcol == *host::columns() - 1 && endcol <= name_col {
                 crate::message::reovim_msg_putchar(32);
             }
-            crate::message::reovim_msg_puts_hl(c"xxx".as_ptr().cast(), id, false);
+            crate::message::msg_puts_hl_bytes(b"xxx", id, false);
             crate::message::reovim_msg_putchar(32);
         }
         newline
@@ -1890,15 +1894,16 @@ pub unsafe extern "C" fn list_argument(
             false,
         );
         if !reovim_base::editor_globals::got_int() {
-            if *name != 0 {
-                crate::message::reovim_msg_puts_hl(name, host::display_highlight(), false);
-                crate::message::reovim_msg_puts_hl(
-                    c"=".as_ptr().cast(),
-                    host::display_highlight(),
-                    false,
-                );
+            let name = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+            if !name.is_empty() {
+                crate::message::msg_puts_hl_bytes(name, host::display_highlight(), false);
+                crate::message::msg_puts_hl_bytes(b"=", host::display_highlight(), false);
             }
-            crate::message::reovim_msg_outtrans(value, 0, false);
+            crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_ptr(value.cast()).to_bytes(),
+                0,
+                false,
+            );
         }
         true
     }
@@ -1915,7 +1920,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
     // SAFETY: `id` names a live highlight group and message/eval callbacks are safe on the main thread.
     unsafe {
         let g = host::get_group(id - 1);
-        if crate::message::reovim_message_filtered(g.name) {
+        if crate::message::filtered_cstr(core::ffi::CStr::from_ptr(g.name.cast())) {
             return;
         }
         if g.parent != 0 && g.cleared {
@@ -1972,14 +1977,14 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
         if g.link != 0 && !reovim_base::editor_globals::got_int() {
             list_header(did_header, 0, id, true);
             did_header = true;
-            crate::message::reovim_msg_puts_hl(
-                c"links to".as_ptr().cast(),
-                host::display_highlight(),
-                false,
-            );
+            crate::message::msg_puts_hl_bytes(b"links to", host::display_highlight(), false);
             crate::message::reovim_msg_putchar(32);
             let link = host::get_group(id - 1).link;
-            crate::message::reovim_msg_outtrans(host::get_group(link - 1).name, 0, false);
+            crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_ptr(host::get_group(link - 1).name.cast()).to_bytes(),
+                0,
+                false,
+            );
         }
         if !did_header {
             list_argument(

@@ -62,8 +62,14 @@ fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
             reovim_base::editor_globals::set_msg_didout(false);
         }
         message::reovim_msg_start();
-        message::reovim_msg_puts(c":!".as_ptr().cast());
-        message::reovim_msg_outtrans(out.as_ptr(), 0, false);
+        crate::message::msg_puts_bytes(b":!");
+        crate::message::msg_outtrans_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&out)
+                .unwrap_or(c"")
+                .to_bytes(),
+            0,
+            false,
+        );
         out
     }
 }

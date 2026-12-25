@@ -60,9 +60,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             let mut buffer = *super::ranges::first_buffer();
             while !buffer.is_null() {
                 if super::ex_cmds_retired::bufIsChanged(buffer) {
-                    crate::message::reovim_msg_puts(
-                        c"[No write since last change]\n".as_ptr().cast(),
-                    );
+                    crate::message::msg_puts_bytes(b"[No write since last change]\n");
                     break;
                 }
                 buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
@@ -216,7 +214,11 @@ pub(crate) fn reovim_do_bang(
             );
             crate::message::msg_putchar(58);
             crate::message::msg_putchar(33);
-            crate::message::reovim_msg_outtrans(command, 0, false);
+            crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_ptr(command.cast()).to_bytes(),
+                0,
+                false,
+            );
             crate::message::reovim_msg_clr_eos();
             super::ex_cmds_retired::ui_cursor_goto(
                 reovim_base::editor_globals::msg_row(),
@@ -447,15 +449,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                             super::ex_cmds_retired::MSG_BUF_LEN,
                         );
                         crate::message::copy_fixed_message(dst, formatted.as_bytes());
-                        if crate::message::reovim_msg(
-                            super::ex_cmds_retired::printing_native::message_buffer(),
-                            0,
-                        ) && reovim_base::editor_globals::msg_scroll() == 0
+                        let shown = core::ffi::CStr::from_bytes_until_nul(dst).unwrap_or(c"");
+                        if crate::message::msg_cstr(shown, 0)
+                            && reovim_base::editor_globals::msg_scroll() == 0
                         {
-                            crate::message::reovim_set_keep_msg(
-                                super::ex_cmds_retired::printing_native::message_buffer(),
-                                0,
-                            );
+                            crate::message::set_keep_msg_bytes(Some(shown.to_bytes()), 0);
                         }
                     } else {
                         crate::message::reovim_msgmore(count);

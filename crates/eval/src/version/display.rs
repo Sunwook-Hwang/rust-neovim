@@ -1,8 +1,6 @@
 //! Version messages, column-major argument lists, and the startup introduction.
 use crate::{
-    message::{
-        msg_putchar, reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
-    },
+    message::{msg_putchar, reovim_msg_ext_set_kind as msg_ext_set_kind},
     text::vim_strsize,
     upcalls_l4_display::{
         reovim_upcall_l4d_hg_syn_id2attr as syn_id2attr,
@@ -53,11 +51,11 @@ fn version_msg_wrap(s: &CStr, wrap: bool) {
         }
         if !reovim_base::editor_globals::got_int() {
             if wrap {
-                msg_puts(text(c"["));
+                crate::message::msg_puts_bytes(b"[");
             }
-            msg_puts(text(s));
+            crate::message::msg_puts_bytes(s.to_bytes());
             if wrap {
-                msg_puts(text(c"]"));
+                crate::message::msg_puts_bytes(b"]");
             }
         }
     }
@@ -138,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
             if idx == current {
                 msg_putchar(91);
             }
-            msg_puts(text(cstrs[idx as usize]));
+            crate::message::msg_puts_bytes(cstrs[idx as usize].to_bytes());
             if idx == current {
                 msg_putchar(93);
             }
@@ -182,24 +180,24 @@ pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
     // SAFETY: `info` strings are valid NUL-terminated `&CStr`s and message/option globals are live.
     unsafe {
         msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        msg_puts(text(info.long));
+        crate::message::msg_puts_bytes(info.long.to_bytes());
         msg_putchar(10);
-        msg_puts(text(info.build_type));
+        crate::message::msg_puts_bytes(info.build_type.to_bytes());
         msg_putchar(10);
         list_lua_version();
         let verbose = reovim_base::option_values::VERBOSE.get() > 0;
         if verbose {
             msg_putchar(10);
-            msg_puts(text(c"Vim versions: "));
+            crate::message::msg_puts_bytes(b"Vim versions: ");
             for (i, ver) in info.versions.iter().enumerate() {
                 if i != 0 {
-                    msg_puts(text(c", "));
+                    crate::message::msg_puts_bytes(b", ");
                 }
-                msg_puts(text(ver));
+                crate::message::msg_puts_bytes(ver.to_bytes());
             }
             if let Some(cflags) = info.cflags {
                 msg_putchar(10);
-                msg_puts(text(cflags));
+                crate::message::msg_puts_bytes(cflags.to_bytes());
             }
             version_msg_wrap(c"\n\n", false);
             for (label, path, unconditional) in [

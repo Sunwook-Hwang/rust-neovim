@@ -379,12 +379,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
         } else {
             (b"Change \"".as_slice(), b"\" to:".as_slice())
         };
-        let mut out = Vec::with_capacity(prefix.len() + slice.len() + suffix.len() + 1);
+        let mut out = Vec::with_capacity(prefix.len() + slice.len() + suffix.len());
         out.extend_from_slice(prefix);
         out.extend_from_slice(slice);
         out.extend_from_slice(suffix);
-        out.push(0);
-        crate::message::reovim_msg_puts(out.as_ptr());
+        crate::message::msg_puts_bytes(&out);
         crate::message::reovim_msg_clr_eos();
         crate::message::reovim_msg_putchar(i32::from(b'\n'));
         reovim_base::editor_globals::set_msg_scroll(1);
@@ -392,14 +391,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
     }
 }
 
-/// # Safety
-/// Outputs a NUL-terminated message string via `reovim_msg_puts`.
+/// Prints a part of a message.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_puts")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `s`.
-    unsafe {
-        crate::message::reovim_msg_puts(s);
-    }
+pub fn reovim_upcall_l3_sugcmd_msg_puts(text: &[u8]) {
+    crate::message::msg_puts_bytes(text);
 }
 
 /// Advances message column via `reovim_msg_advance`.

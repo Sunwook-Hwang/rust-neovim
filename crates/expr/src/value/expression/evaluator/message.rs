@@ -36,7 +36,7 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
                 hosts::msg_start();
             }
         } else if with_spaces {
-            hosts::msg_puts_hl(c" ".as_ptr().cast(), hosts::echo_hl_id_get(), false);
+            crate::message::msg_puts_hl_bytes(b" ", hosts::echo_hl_id_get(), false);
         }
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
             text.as_ptr(),
@@ -101,7 +101,7 @@ fn run_joined(command: &mut ExCommand, text: &CStr) {
         match command.index {
             CMD_ECHOMSG => {
                 hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echomsg);
-                hosts::msg(ptr, hosts::echo_hl_id_get());
+                crate::message::msg_cstr(text, hosts::echo_hl_id_get());
             }
             CMD_ECHOERR => {
                 let saved = reovim_base::editor_globals::did_emsg();
@@ -189,19 +189,13 @@ pub(crate) fn last_set_msg(context: parser::ScriptContext) {
         hosts::verbose_enter();
         let mut free = false;
         let text = hosts::get_scriptname(context, &mut free);
-        hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(
-            c"\n\tLast set from ".as_ptr().cast(),
-        ));
-        hosts::msg_puts(text);
+        crate::message::msg_puts_bytes(b"\n\tLast set from ");
+        crate::message::msg_puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
         if context.line > 0 {
-            hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(
-                c" line ".as_ptr().cast(),
-            ));
+            crate::message::msg_puts_bytes(b" line ");
             hosts::msg_outnum(context.line);
         } else if hosts::script_is_lua(context.id) {
-            hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(
-                c" (run Nvim with -V1 for more details)".as_ptr().cast(),
-            ));
+            crate::message::msg_puts_bytes(b" (run Nvim with -V1 for more details)");
         }
         if free {
             crate::allocation::xfree(text.cast());

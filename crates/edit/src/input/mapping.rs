@@ -499,7 +499,7 @@ pub(crate) mod host {
         );
     }
     pub(crate) fn warn_mapping(from: &[u8], to: &[u8]) {
-        // SAFETY: `io_buffer()` has `IO_CAPACITY` bytes and `reovim_swmsg` reads the NUL-terminated buffer on the main thread.
+        // SAFETY: `io_buffer()` has `IO_CAPACITY` bytes on the main thread, and nothing else uses it until the warning is shown.
         unsafe {
             let io_buf = core::slice::from_raw_parts_mut(
                 crate::message::host::io_buffer(),
@@ -515,7 +515,11 @@ pub(crate) mod host {
                     b" will not work properly",
                 ],
             );
-            crate::message::reovim_swmsg(true);
+            crate::message::give_warning_cstr(
+                core::ffi::CStr::from_bytes_until_nul(io_buf).unwrap_or(c""),
+                true,
+                true,
+            );
         }
     }
     pub(crate) fn report_lua_error(text: &CStr) {
@@ -557,15 +561,14 @@ pub(crate) mod host {
     pub(crate) use crate::input::digraph::evaluate_string as eval_string;
     pub(crate) use crate::value::control::reovim_value_bool as boolean;
 
-    pub(crate) use crate::message::reovim_message_filtered as filter_message;
+    pub(crate) use crate::message::filtered_cstr as filter_message;
+    pub(crate) use crate::message::msg_outtrans_special_bytes as put_special;
+    pub(crate) use crate::message::msg_puts_bytes as put_string;
+    pub(crate) use crate::message::msg_puts_hl_bytes as put_highlight;
     pub(crate) use crate::message::reovim_msg_clr_eos as clear_message;
     pub(crate) use crate::message::reovim_msg_ext_set_kind as message_kind;
-    pub(crate) use crate::message::reovim_msg_outtrans_special as put_special;
     pub(crate) use crate::message::reovim_msg_putchar as put_character;
-    pub(crate) use crate::message::reovim_msg_puts as put_string;
-    pub(crate) use crate::message::reovim_msg_puts_hl as put_highlight;
     pub(crate) use crate::message::reovim_msg_start as message_start;
-    pub(crate) use crate::message::reovim_str2special_save as special_save;
     #[inline]
     pub(crate) fn special_arena(
         text: &CStr,
@@ -573,17 +576,11 @@ pub(crate) mod host {
         less: bool,
         arena: Option<&mut crate::script::api_object::UiArena>,
     ) -> *mut u8 {
-        // SAFETY: `text` is NUL-terminated and `arena` is either a live `UiArena` or null.
-        unsafe {
-            crate::message::reovim_str2special_arena(
-                text.as_ptr().cast(),
-                spaces,
-                less,
-                arena.map_or(ptr::null_mut(), |a| {
-                    (a as *mut crate::script::api_object::UiArena).cast()
-                }),
-            )
-        }
+        let arena = arena.map_or(ptr::null_mut(), |a| core::ptr::from_mut(a).cast());
+        crate::message::with_str2special(text.to_bytes(), spaces, less, |out| {
+            // SAFETY: `arena` is null or the live arena borrowed by the caller.
+            unsafe { crate::allocation::reovim_arena_memdupz(arena, out.as_ptr(), out.len()) }
+        })
     }
 }
 
@@ -676,30 +673,30 @@ fn hash(mode: i32, first: i32) -> usize {
     }
 }
 export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
-    if host::filter_message((*entry).keys) && host::filter_message((*entry).text)
-        && ((*entry).description.is_null() || host::filter_message((*entry).description)) {return;}
+    if host::filter_message(CStr::from_ptr((*entry).keys.cast())) && host::filter_message(CStr::from_ptr((*entry).text.cast()))
+        && ((*entry).description.is_null() || host::filter_message(CStr::from_ptr((*entry).description.cast()))) {return;}
     if reovim_base::editor_globals::msg_col()>0 || reovim_base::editor_globals::msg_silent()!=0 {
         host::put_character(i32::from(KEY_NL));if reovim_base::editor_globals::got_int() {return;}
     }
     let mut modes=[0u8;7];
     let mut length=format_map_mode_chars((*entry).mode,&mut modes);
-    host::put_string(modes.as_ptr());
+    host::put_string(CStr::from_bytes_until_nul(&modes).unwrap_or(c"").to_bytes());
     loop {length+=1;if length>3 {break;}host::put_character(32);}
-    length=host::put_special((*entry).keys,true,0) as usize;
+    length=host::put_special(CStr::from_ptr((*entry).keys.cast()).to_bytes(),true,0) as usize;
     loop {host::put_character(32);length+=1;if length>=12 {break;}}
     match (*entry).noremap {
-        -1=>host::put_highlight(c"*".as_ptr().cast(),SPECIAL_HIGHLIGHT,false),
-        LUA_REF_NONE=>host::put_highlight(c"&".as_ptr().cast(),SPECIAL_HIGHLIGHT,false),
+        -1=>host::put_highlight(b"*",SPECIAL_HIGHLIGHT,false),
+        LUA_REF_NONE=>host::put_highlight(b"&",SPECIAL_HIGHLIGHT,false),
         _=>host::put_character(32),
     }
     host::put_character(if local {64} else {32});
     if (*entry).lua_reference != LUA_REF_NONE {
         let description=crate::upcalls::reovim_lua_funcref_text((*entry).lua_reference);
-        host::put_highlight(description.as_ptr().cast(),SPECIAL_HIGHLIGHT,false);
-    } else if *(*entry).text==0 {host::put_highlight(c"<Nop>".as_ptr().cast(),SPECIAL_HIGHLIGHT,false);}
-    else {host::put_special((*entry).text,false,0);}
+        host::put_highlight(description.to_bytes(),SPECIAL_HIGHLIGHT,false);
+    } else if *(*entry).text==0 {host::put_highlight(b"<Nop>",SPECIAL_HIGHLIGHT,false);}
+    else {host::put_special(CStr::from_ptr((*entry).text.cast()).to_bytes(),false,0);}
     if !(*entry).description.is_null() {
-        host::put_string(c"\n                 ".as_ptr().cast());host::put_string((*entry).description);
+        host::put_string(b"\n                 ");host::put_string(CStr::from_ptr((*entry).description.cast()).to_bytes());
     }
     if reovim_base::option_values::VERBOSE.get()>0 {host::last_set((*entry).script);}
     host::clear_message();
@@ -1632,7 +1629,7 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                 if (*current).noremap == LUA_REF_NONE || (*current).lua_reference != LUA_REF_NONE {continue;}
                 if CStr::from_ptr((*current).text.cast()).to_bytes().windows(3).any(|bytes|bytes==[K_SPECIAL,KS_EXTRA,82]) {continue;}
                 let Some((prefixes, command)) = makemap_mode_spec((*current).mode, abbreviation) else {
-                    crate::message::reovim_iemsg(host::translate(c"E228: makemap: Illegal mode".as_ptr().cast()));
+                    crate::message::iemsg_cstr(c"E228: makemap: Illegal mode");
                     return 0;
                 };
                 let rounds: &[u8] = if prefixes.is_empty() { &[0] } else { prefixes };
@@ -1837,7 +1834,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
         right=reovim_check_map(alternate,mode,exact!=0,false,abbreviation,&mut entry,&mut local,&mut lua);
     }
     if !dictionary {
-        if !right.is_null() {(*result).set_owned_string(if *right==0 {crate::input::save_string(c"<Nop>".as_ptr().cast(),5)} else {host::special_save(right,false,false)});}
+        if !right.is_null() {(*result).set_owned_string(if *right==0 {crate::input::save_string(c"<Nop>".as_ptr().cast(),5)} else {crate::message::with_str2special(CStr::from_ptr(right.cast()).to_bytes(),false,false,crate::value::duplicate_bytes)});}
         else if lua!= LUA_REF_NONE {
             let text=crate::upcalls::reovim_lua_funcref_text((*entry).lua_reference);
             (*result).set_owned_string(crate::input::save_string(text.as_ptr().cast(),text.count_bytes()));

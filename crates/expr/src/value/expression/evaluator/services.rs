@@ -1,31 +1,11 @@
 //! Dialog and library builtin argument control leaves platform calls at the host boundary.
 use super::*;
 
-const DIALOG_GENERIC: i32 = 0;
-const DIALOG_ERROR: i32 = 1;
-const DIALOG_WARNING: i32 = 2;
-const DIALOG_INFO: i32 = 3;
-const DIALOG_QUESTION: i32 = 4;
-
-/// Pure Safe Rust parser for `confirm()` dialog type prefix byte (`E`, `Q`, `I`, `W`, `G`).
-#[inline]
-pub(crate) const fn parse_dialog_kind(first_byte: u8, fallback: i32) -> i32 {
-    match first_byte.to_ascii_uppercase() {
-        b'E' => DIALOG_ERROR,
-        b'Q' => DIALOG_QUESTION,
-        b'I' => DIALOG_INFO,
-        b'W' => DIALOG_WARNING,
-        b'G' => DIALOG_GENERIC,
-        _ => fallback,
-    }
-}
-
 pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
     let mut msgbuf = [0u8; 65];
     let mut buttonbuf = [0u8; 65];
     let mut typebuf = [0u8; 65];
     let mut default = 1;
-    let mut kind = DIALOG_GENERIC;
     let mut error = false;
 
     let msg_cstr = safe_tv::get_string_buf(&args[0], &mut msgbuf);
@@ -44,13 +24,11 @@ pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
             if err {
                 error = true;
             }
-            if let Some(arg3) = args.get(3) {
-                if let Some(type_str) = safe_tv::get_string_buf(arg3, &mut typebuf) {
-                    kind =
-                        parse_dialog_kind(type_str.to_bytes().first().copied().unwrap_or(0), kind);
-                } else {
-                    error = true;
-                }
+            if let Some(arg3) = args.get(3)
+                && safe_tv::get_string_buf(arg3, &mut typebuf).is_none()
+            {
+                // The type picks an icon in a GUI; the message grid has none.
+                error = true;
             }
         }
     }
@@ -58,7 +36,7 @@ pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
         btn_cstr = Some(c"&Ok");
     }
     if !error {
-        let choice = services_funcs_retired::service_dialog(kind, msg_cstr, btn_cstr, default);
+        let choice = services_funcs_retired::service_dialog(msg_cstr, btn_cstr, default);
         ValueMut::from_value(ret).set_number(i64::from(choice));
     }
 }
@@ -137,21 +115,8 @@ pub(crate) mod services_funcs_retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DIALOG_ERROR, DIALOG_GENERIC, DIALOG_INFO, DIALOG_QUESTION, DIALOG_WARNING, Value,
-        libcall_int_arg, parse_dialog_kind,
-    };
+    use super::{Value, libcall_int_arg};
     use crate::value::ScalarSnapshot;
-
-    #[test]
-    fn parse_dialog_kind_handles_case_and_fallback() {
-        assert_eq!(parse_dialog_kind(b'e', DIALOG_GENERIC), DIALOG_ERROR);
-        assert_eq!(parse_dialog_kind(b'Q', DIALOG_GENERIC), DIALOG_QUESTION);
-        assert_eq!(parse_dialog_kind(b'i', DIALOG_GENERIC), DIALOG_INFO);
-        assert_eq!(parse_dialog_kind(b'W', DIALOG_GENERIC), DIALOG_WARNING);
-        assert_eq!(parse_dialog_kind(b'g', DIALOG_ERROR), DIALOG_GENERIC);
-        assert_eq!(parse_dialog_kind(b'x', DIALOG_INFO), DIALOG_INFO);
-    }
 
     #[test]
     fn libcall_int_arg_extracts_number_and_bool_scalars() {

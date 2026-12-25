@@ -5,27 +5,18 @@ use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `do_dialog(kind, NULL, message, buttons, default_button, NULL, false)`.
+/// Asks `message` with `buttons` and returns the number of the chosen one.
 pub(super) fn service_dialog(
-    kind: i32,
     message: Option<&core::ffi::CStr>,
     buttons: Option<&core::ffi::CStr>,
     default_button: i32,
 ) -> i32 {
-    let msg_ptr = message.map_or(ptr::null(), |s| s.as_ptr().cast());
-    let btn_ptr = buttons.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `msg_ptr` and `btn_ptr` are null or valid NUL-terminated C strings on the main thread.
-    unsafe {
-        do_dialog(
-            kind,
-            ptr::null(),
-            msg_ptr,
-            btn_ptr,
-            default_button,
-            ptr::null(),
-            0,
-        )
-    }
+    crate::message::do_dialog_bytes(
+        message.unwrap_or_default().to_bytes(),
+        buttons.unwrap_or_default().to_bytes(),
+        default_button,
+        false,
+    )
 }
 
 funcs_retired::builtin_wrappers!(@typed;

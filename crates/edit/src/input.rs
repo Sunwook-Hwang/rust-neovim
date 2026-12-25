@@ -101,17 +101,11 @@ pub(crate) use crate::message::reovim_msg_ext_set_kind as set_message_kind;
 pub(crate) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 #[inline]
 pub(crate) fn msg_puts_title(text: &CStr) {
-    // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
-    unsafe {
-        crate::message::reovim_msg_puts_title(text.as_ptr().cast());
-    }
+    crate::message::msg_puts_title_bytes(text.to_bytes());
 }
 #[inline]
 pub(crate) fn msg_puts(text: &CStr) {
-    // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
-    unsafe {
-        crate::message::reovim_msg_puts(text.as_ptr().cast());
-    }
+    crate::message::msg_puts_bytes(text.to_bytes());
 }
 #[inline]
 pub(crate) fn msg_putchar(c: i32) {
@@ -123,36 +117,20 @@ fn os_time_now() -> u64 {
 }
 #[inline]
 pub(crate) fn msg_outtrans(text: &CStr, attr: i32, file: bool) {
-    // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
-    unsafe {
-        crate::message::reovim_msg_outtrans(text.as_ptr().cast(), attr, file);
-    }
+    crate::message::msg_outtrans_bytes(text.to_bytes(), attr, file);
 }
 #[inline]
 pub(crate) fn msg_filtered(text: Option<&CStr>) -> bool {
-    // SAFETY: Passes null or a valid NUL-terminated string pointer on the main editor thread.
-    unsafe {
-        crate::message::reovim_message_filtered(
-            text.map_or(core::ptr::null(), |c| c.as_ptr().cast()),
-        )
-    }
+    crate::message::filtered_cstr(text.unwrap_or(c""))
 }
 #[inline]
 pub(crate) fn message(text: &CStr, highlight: i32) -> bool {
-    // SAFETY: `text` is NUL-terminated and message translation/output globals are live.
-    unsafe {
-        crate::message::reovim_msg(
-            (crate::input::prompt::prompt_hf::translate)(text.as_ptr().cast()),
-            highlight,
-        )
-    }
+    crate::message::msg_cstr(text, highlight)
 }
 #[inline]
 pub(crate) fn argument_error(format: &CStr, text: &CStr) {
     crate::message::semsg_fmt(format, &[crate::message::FormatArg::Str(text)]);
 }
-pub(crate) use crate::message::reovim_message_filtered as filtered;
-pub(crate) use crate::message::reovim_msg_outtrans as output_translated;
 pub(crate) use crate::message::reovim_msg_putchar as put_character;
 fn format_history_title_into<'a>(out: &'a mut [u8], name: &[u8]) -> Option<&'a CStr> {
     if out.is_empty() {
@@ -1281,12 +1259,7 @@ fn print_history_entry_row(is_newest: bool, number: i32, text: &CStr) {
             crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(text.as_ptr().cast())
                 > max_cols;
         if too_wide {
-            crate::message::reovim_trunc_string(
-                text.as_ptr().cast(),
-                buf[prefix..].as_mut_ptr(),
-                max_cols,
-                (IO_CAPACITY - prefix) as i32,
-            );
+            crate::message::trunc_string_into(text.to_bytes(), &mut buf[prefix..], max_cols);
         }
         too_wide
     };

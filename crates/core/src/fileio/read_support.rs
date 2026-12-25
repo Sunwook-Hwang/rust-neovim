@@ -11,7 +11,6 @@ use crate::{
         groups::reovim_autocmd_group_exists,
     },
     filesystem::{operations::os_remove, reovim_os_open},
-    message::reovim_msg,
     storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, reovim_setfname},
@@ -52,10 +51,7 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
             }
         };
         if let Some(code) = error {
-            reovim_msg(
-                super::retired::read_conversion_error(code).as_ptr().cast(),
-                0,
-            );
+            crate::message::msg_cstr(super::retired::read_conversion_error(code), 0);
             if !temp.is_null() {
                 os_remove(CStr::from_ptr(temp.cast()));
                 reovim_xfree(temp.cast());

@@ -313,7 +313,7 @@ command!(reovim_ex_throw, e, {
             e.skip != 0,
         )
     } else {
-        (life::error())(retired::reovim_ex_command_text(15).as_ptr().cast());
+        crate::message::emsg_cstr(retired::reovim_ex_command_text(15));
         ptr::null_mut()
     };
     if e.skip == 0 && !value.is_null() {

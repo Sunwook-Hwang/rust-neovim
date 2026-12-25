@@ -327,8 +327,7 @@ pub(in crate::value::normal_mode) fn set_cursor() {
 }
 
 pub(in crate::value::normal_mode) fn show_message(msg: &CStr, hl_id: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `msg` is a valid NUL-terminated C string.
-    unsafe { crate::message::reovim_msg(msg.as_ptr().cast(), hl_id) }
+    crate::message::msg_cstr(msg, hl_id)
 }
 
 pub(in crate::value::normal_mode) fn fold_range(lnum: i32) -> (i32, i32) {

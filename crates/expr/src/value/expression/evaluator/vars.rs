@@ -1164,11 +1164,17 @@ variable!(reovim_vars_list_value,(prefix:*const u8,name:*const u8,length:isize,k
     } else {
         crate::message::reovim_msg_putchar(10);
     }
-    if *prefix != 0 {
-        crate::message::reovim_msg_puts(prefix);
+    let prefix = core::ffi::CStr::from_ptr(prefix.cast()).to_bytes();
+    // An empty text is a message of its own ("empty") for an ext_messages UI.
+    if !prefix.is_empty() {
+        crate::message::msg_puts_bytes(prefix);
     }
     if !name.is_null() {
-        crate::message::reovim_msg_puts_len(name, length, 0, false);
+        if length < 0 {
+            crate::message::msg_puts_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes());
+        } else {
+            crate::message::msg_puts_part(core::slice::from_raw_parts(name, length as usize), 0, false, *name == 0);
+        }
     }
     crate::message::reovim_msg_putchar(32);
     crate::message::reovim_msg_advance(22);
@@ -1177,9 +1183,9 @@ variable!(reovim_vars_list_value,(prefix:*const u8,name:*const u8,length:isize,k
     if matches!(kind, LIST | DICT) && *text == marker {
         text = text.add(1);
     }
-    crate::message::reovim_msg_outtrans(text, 0, false);
+    crate::message::msg_outtrans_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), 0, false);
     if matches!(kind, FUNC | PARTIAL) {
-        crate::message::reovim_msg_puts(c"()".as_ptr().cast());
+        crate::message::msg_puts_bytes(b"()");
     }
     if *first != 0 {
         crate::message::reovim_msg_clr_eos();
@@ -1222,7 +1228,7 @@ variable!(reovim_vars_list_table,(table:*mut HashTable,prefix:*const u8,empty:i3
         let mut filter = [0u8; 1025];
         let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
         let _ = format_filter_key(prefix_bytes, key_bytes, &mut filter);
-        if crate::message::reovim_message_filtered(filter.as_ptr()) {
+        if crate::message::filtered_cstr(core::ffi::CStr::from_bytes_until_nul(&filter).unwrap_or(c"")) {
             continue;
         }
         if empty != 0

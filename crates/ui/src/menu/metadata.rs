@@ -78,7 +78,12 @@ pub(crate) fn reovim_menu_get_recursive(menu: Option<&Menu>, modes: i32) -> *mut
                 if menu.modes & modes & (1 << bit) != 0 {
                     let implementation_ptr = value::reovim_tv_dict_alloc();
                     let implementation = &mut *implementation_ptr;
-                    let rhs = retired::str2special_save(menu.strings[bit], false, false);
+                    let rhs = crate::message::with_str2special(
+                        core::ffi::CStr::from_ptr(menu.strings[bit].cast()).to_bytes(),
+                        false,
+                        false,
+                        value::duplicate_bytes,
+                    );
                     owned(implementation, c"rhs", rhs);
                     number(implementation, c"silent", i64::from(menu.silent[bit]));
                     number(
@@ -172,7 +177,12 @@ pub(crate) fn reovim_menuitem_getinfo(
                     let rhs = if *menu.strings[bit] == 0 {
                         reovim_xstrdup(c"<Nop>".as_ptr().cast())
                     } else {
-                        retired::str2special_save(menu.strings[bit], false, false)
+                        crate::message::with_str2special(
+                            core::ffi::CStr::from_ptr(menu.strings[bit].cast()).to_bytes(),
+                            false,
+                            false,
+                            value::duplicate_bytes,
+                        )
                     };
                     owned(dict, c"rhs", rhs);
                 }

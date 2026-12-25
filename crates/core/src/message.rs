@@ -502,7 +502,7 @@ pub struct MessageData {
     pub status: ApiString,
     pub data: crate::script::api_object::ApiDict,
 }
-unsafe fn free_highlighted(message: Highlighted) {
+pub unsafe fn reovim_hl_msg_free(message: Highlighted) {
     // SAFETY: Caller passes a C-owned `Highlighted` whose chunk buffers and `items` array are heap-allocated.
     unsafe {
         for &chunk in highlighted_chunks(&message) {
@@ -568,29 +568,6 @@ fn add_history_bytes(bytes: &[u8], highlight: i32) {
     push_history_chunks(vec![HistoryChunk::from_bytes(trimmed, highlight)], false);
 }
 
-/// Views a C string pointer with an optional byte limit (`< 0` = NUL-terminated) as a byte slice.
-///
-/// # Safety
-/// If `maximum < 0`, `text` must point to a valid NUL-terminated C string.
-/// If `maximum >= 0`, `text` must be readable for `maximum` bytes or up to an earlier NUL.
-unsafe fn cstr_bounded_bytes<'a>(text: *const u8, maximum: isize) -> &'a [u8] {
-    if text.is_null() {
-        return &[];
-    }
-    // SAFETY: Caller guarantees `text` is NUL-terminated or readable through `maximum` bytes.
-    unsafe {
-        if maximum < 0 {
-            core::ffi::CStr::from_ptr(text.cast()).to_bytes()
-        } else {
-            let max = maximum as usize;
-            let mut len = 0usize;
-            while len < max && *text.add(len) != 0 {
-                len += 1;
-            }
-            core::slice::from_raw_parts(text, len)
-        }
-    }
-}
 fn end_line() {
     SCROLLBACK.with(|sb| sb.borrow_mut().end_line());
 }
@@ -603,49 +580,12 @@ fn restart_scroll() {
 fn start_scroll() {
     SCROLLBACK.with(|sb| sb.borrow_mut().start_cmdline());
 }
-macro_rules! export {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Native message storage and allocator lifetimes obey the original message contract.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller upholds the C-unwind ABI and message subsystem invariants.
-            unsafe { $body }
-        }
-    };
-}
-export!(reovim_hl_msg_free,(message:Highlighted)->(), {free_highlighted(message)});
-export!(reovim_msg_hist_add,(text:*const u8,len:i32,highlight:i32)->(), {
-    let bytes = if text.is_null() || len == 0 {
-        &[]
-    } else {
-        let size = if len < 0 {
-            crate::garray::string_len(text)
-        } else {
-            len as usize
-        };
-        core::slice::from_raw_parts(text, size)
-    };
-    add_history_bytes(bytes, highlight);
-});
 pub extern "C-unwind" fn reovim_msg_hist_clear(keep: i32) {
     clear_history(keep);
 }
 pub extern "C-unwind" fn reovim_msg_hist_clear_temp() {
     clear_temporary();
 }
-export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,column:*mut i32,finish:i32)->(), {
-    let bytes = if end > *start {
-        core::slice::from_raw_parts(*start, end.offset_from(*start) as usize)
-    } else {
-        &[]
-    };
-    let col = *column;
-    SCROLLBACK.with(|sb| {
-        sb.borrow_mut().store_bytes(bytes, highlight, col, finish != 0);
-    });
-    *start = end;
-    *column = 0;
-});
 pub extern "C-unwind" fn reovim_may_clear_sb_text() {
     flush_external();
     SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));
@@ -803,7 +743,7 @@ fn special_text_slice(bytes: &[u8], spaces: bool, less: bool) -> (usize, Special
     })
 }
 
-fn special_save_bytes(bytes: &[u8], spaces: bool, less: bool) -> Vec<u8> {
+pub fn str2special_bytes(bytes: &[u8], spaces: bool, less: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(40);
     let mut pos = 0usize;
     while pos < bytes.len() {
@@ -897,82 +837,6 @@ fn special_arena_bytes(bytes: &[u8], spaces: bool, less: bool) -> SpecialAccum {
     }
     accum
 }
-/// Pure Safe Rust bounded writer for special-key text into `out`.
-/// Always NUL-terminates when `out` is non-empty; returns bytes written excluding NUL.
-fn special_buffer_into_with(
-    bytes: &[u8],
-    out: &mut [u8],
-    is_print: impl Fn(i32) -> bool,
-    mut write_transchar: impl FnMut(i32, &mut [u8]) -> usize,
-) -> usize {
-    if out.is_empty() {
-        return 0;
-    }
-    let mut pos = 0usize;
-    let mut written = 0usize;
-    while pos < bytes.len() {
-        let (consumed, part) =
-            special_text_slice_with(&bytes[pos..], false, false, &is_print, &mut write_transchar);
-        let part_bytes = part.as_bytes();
-        if out.len() - written <= part_bytes.len() {
-            break;
-        }
-        out[written..written + part_bytes.len()].copy_from_slice(part_bytes);
-        written += part_bytes.len();
-        pos += consumed.max(1);
-    }
-    out[written] = 0;
-    written
-}
-
-fn special_buffer_into(bytes: &[u8], out: &mut [u8]) {
-    let _ = special_buffer_into_with(bytes, out, host::isprint, |ch, dst| {
-        let mut tmp = [0u8; 16];
-        let n = translated_copy(ch, false, &mut tmp);
-        let copy_len = n.min(dst.len());
-        dst[..copy_len].copy_from_slice(&tmp[..copy_len]);
-        copy_len
-    });
-}
-export!(reovim_str2special,(cursor:*mut *const u8,spaces:bool,less:bool)->*const u8, {
-    let p = *cursor;
-    let bytes = cstr_bounded_bytes(p, 24);
-    let (consumed, part) = special_text_slice(bytes, spaces, less);
-    *cursor = p.add(consumed);
-    match part {
-        SpecialPart::Unescaped { buf, len } => {
-            let dst = core::slice::from_raw_parts_mut(host::unescape_buffer(), len + 1);
-            dst.copy_from_slice(&buf[..=len]);
-            host::unescape_buffer()
-        }
-        SpecialPart::KeyName { code, modifiers, .. } => {
-            crate::keycodes::reovim_get_special_key_name(code, modifiers)
-        }
-        SpecialPart::Single(b) => single_byte_cstr(b).as_ptr(),
-    }
-});
-export!(reovim_str2special_save,(text:*const u8,spaces:bool,less:bool)->*mut u8, {
-    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-    let out = special_save_bytes(bytes, spaces, less);
-    alloc_c_cstr(&out)
-});
-export!(reovim_str2special_arena,(text:*const u8,spaces:bool,less:bool,arena:*mut crate::allocation::Arena)->*mut u8, {
-    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-    if is_plain_special_ascii_slice(bytes, spaces, less) {
-        return crate::allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len());
-    }
-    let accum = special_arena_bytes(bytes, spaces, less);
-    let out = accum.as_slice();
-    crate::allocation::reovim_arena_memdupz(arena, out.as_ptr(), out.len())
-});
-export!(reovim_str2specialbuf,(text:*const u8,output:*mut u8,length:usize)->(), {
-    if length == 0 {
-        return;
-    }
-    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-    let out = core::slice::from_raw_parts_mut(output, length);
-    special_buffer_into(bytes, out);
-});
 
 /// Ends the message before the kind of the next one is set.
 fn start_kind() {
@@ -1138,11 +1002,11 @@ fn unicode_cells_slice(bytes: &[u8]) -> i32 {
 }
 
 fn outtrans_bytes(text: &[u8], highlight: i32, history: bool) -> i32 {
-    outtrans_part(text, highlight, history, text.is_empty())
+    msg_outtrans_part(text, highlight, history, text.is_empty())
 }
 /// Prints `bytes`, a part of a message text; it may be empty although the text is not.
 /// Only an empty text (`empty_text`) is shown to an ext_messages UI as an "empty" message.
-fn outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bool) -> i32 {
+pub fn msg_outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bool) -> i32 {
     let mut result = 0;
     let mut pos = 0usize;
     let mut plain = 0usize;
@@ -1266,7 +1130,7 @@ fn special_part_highlight(cells: i32, cluster_len: i32, special_hl: i32) -> i32 
     }
 }
 
-fn out_special_bytes(bytes: &[u8], spaces: bool, maximum: i32) -> i32 {
+pub fn msg_outtrans_special_bytes(bytes: &[u8], spaces: bool, maximum: i32) -> i32 {
     let mut pos = 0usize;
     let mut result = 0;
     while pos < bytes.len() {
@@ -1319,7 +1183,7 @@ fn plan_out_long_split(length: i32, room: i32, ext_messages: bool) -> Option<i32
     }
 }
 
-fn out_long_bytes(bytes: &[u8], highlight: i32) {
+pub fn msg_outtrans_long_bytes(bytes: &[u8], highlight: i32) {
     let length = bytes.len() as i32;
     let room = host::columns_val() - reovim_base::editor_globals::msg_col();
     let shown = if let Some(half) = plan_out_long_split(length, room, host::ui_ext_messages()) {
@@ -1330,6 +1194,9 @@ fn out_long_bytes(bytes: &[u8], highlight: i32) {
         length
     };
     outtrans_bytes(&bytes[(length - shown) as usize..], highlight, false);
+}
+pub fn msg_puts_bytes(bytes: &[u8]) {
+    puts_bytes(bytes, 0, false);
 }
 pub fn msg_puts_hl_bytes(bytes: &[u8], highlight: i32, history: bool) {
     puts_bytes(bytes, highlight, history);
@@ -1365,12 +1232,6 @@ pub fn msg_outnum_safe(number: i32) {
 pub(crate) fn msg_delay(milliseconds: u64, ignore: bool) {
     delay(milliseconds, ignore);
 }
-export!(reovim_msg_puts,(text:*const u8)->(), {
-    puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), 0, false);
-});
-export!(reovim_msg_puts_hl,(text:*const u8,highlight:i32,history:bool)->(), {
-    puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight, history);
-});
 /// Puts a title message; an external message UI drops its leading newline.
 pub fn msg_puts_title_bytes(bytes: &[u8]) {
     let bytes = if host::ui_ext_messages() {
@@ -1380,9 +1241,6 @@ pub fn msg_puts_title_bytes(bytes: &[u8]) {
     };
     puts_bytes(bytes, host::highlights()[1], false);
 }
-export!(reovim_msg_puts_title,(text:*const u8)->(), {
-    msg_puts_title_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
-});
 pub extern "C-unwind" fn reovim_msg_putchar(code: i32) {
     put_character(code, 0)
 }
@@ -1392,53 +1250,6 @@ pub extern "C-unwind" fn reovim_msg_putchar_hl(code: i32, highlight: i32) {
 pub extern "C-unwind" fn reovim_msg_outnum(number: i32) {
     out_number(number)
 }
-export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32, {
-    outtrans_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight, history)
-});
-export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history:bool)->i32, {
-    if length < 0 {
-        let saved = reovim_base::editor_globals::got_int();
-        reovim_base::editor_globals::set_got_int(false);
-        if history {
-            add_history_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight);
-        }
-        if !reovim_base::editor_globals::got_int() {
-            deliver_bytes(&[], highlight, history, *text == 0);
-        }
-        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
-        0
-    } else {
-        let slice = core::slice::from_raw_parts(text, length as usize);
-        outtrans_part(slice, highlight, history, length == 0 && *text == 0)
-    }
-});
-export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*const u8, {
-    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-    let n = cluster_slice(bytes, false);
-    if n > 1 {
-        outtrans_bytes(&bytes[..n as usize], highlight, history);
-        text.add(n as usize)
-    } else {
-        let mut trans = [0u8; 16];
-        let tlen = translated_copy(i32::from(*text), true, &mut trans);
-        puts_bytes(&trans[..tlen], highlight, history);
-        text.add(1)
-    }
-});
-export!(reovim_msg_outtrans_special,(text:*const u8,spaces:bool,maximum:i32)->i32, {
-    if text.is_null() {
-        0
-    } else {
-        out_special_bytes(
-            core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
-            spaces,
-            maximum,
-        )
-    }
-});
-export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(), {
-    out_long_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight);
-});
 
 fn empty_array() -> crate::script::api_object::ApiArray {
     crate::script::api_object::ApiArray {
@@ -1703,10 +1514,6 @@ pub extern "C-unwind" fn reovim_msg_ext_ui_flush() {
 pub extern "C-unwind" fn reovim_msg_ext_flush_showmode() {
     flush_showmode()
 }
-export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {
-    let bytes = cstr_bounded_bytes(text, length);
-    deliver_bytes(bytes, highlight, history, *text == 0);
-});
 pub extern "C-unwind" fn reovim_msg_use_printf() -> i32 {
     i32::from(use_printf())
 }
@@ -1933,14 +1740,6 @@ pub extern "C-unwind" fn reovim_verbose_stop() {
 pub extern "C-unwind" fn reovim_redirecting() -> i32 {
     i32::from(redirecting())
 }
-export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {
-    if maximum != 0 && !reovim_base::editor_globals::redir_off() {
-        redirect_bytes(cstr_bounded_bytes(text, maximum));
-    }
-});
-export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(), {
-    console_bytes(cstr_bounded_bytes(text, maximum));
-});
 
 fn grid_highlight() -> i32 {
     host::default_hl_msg()
@@ -2539,10 +2338,6 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
     }
 }
 
-export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurse:i32)->(), {
-    let bytes = cstr_bounded_bytes(text, maximum as isize);
-    display_bytes(bytes, highlight, recurse != 0);
-});
 pub extern "C-unwind" fn reovim_msg_check() {
     check()
 }
@@ -2614,7 +2409,7 @@ fn clear_keep_msg_text() {
     replace_keep_msg(None);
 }
 
-fn keep_message_bytes(bytes: Option<&[u8]>, highlight: i32) {
+pub fn set_keep_msg_bytes(bytes: Option<&[u8]>, highlight: i32) {
     if host::ui_ext_messages() {
         return;
     }
@@ -2666,21 +2461,17 @@ pub fn msg_advance_safe(column: i32) {
         put_character(32, 0);
     }
 }
-export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {
-    let bytes = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes());
-    keep_message_bytes(bytes, highlight);
-});
 
 /// Clears the pending `keep_msg` safely on the editor main thread.
 #[inline]
 pub fn clear_keep_msg() {
-    keep_message_bytes(None, 0);
+    set_keep_msg_bytes(None, 0);
 }
 
 /// Sets `keep_msg` from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn set_keep_msg_cstr(text: &core::ffi::CStr, highlight: i32) {
-    keep_message_bytes(Some(text.to_bytes()), highlight);
+    set_keep_msg_bytes(Some(text.to_bytes()), highlight);
 }
 pub fn reovim_msg_id_exists(id: i64) -> bool {
     id > 0 && id < host::next_id().load(core::sync::atomic::Ordering::Relaxed)
@@ -3301,7 +3092,7 @@ fn apply_truncate_in_place(buf: &mut [u8], text_len: usize, plan: TruncatePlan) 
     }
 }
 
-fn truncate_into_slice(text: &[u8], out: &mut [u8], room_in: i32) {
+pub fn trunc_string_into(text: &[u8], out: &mut [u8], room_in: i32) {
     if out.is_empty() {
         return;
     }
@@ -3316,7 +3107,7 @@ fn truncate_into_slice(text: &[u8], out: &mut [u8], room_in: i32) {
     apply_truncate_into(text, out, plan);
 }
 
-fn truncate_in_place_slice(buf: &mut [u8], text_len: usize, room_in: i32) {
+pub fn trunc_string_in_place(buf: &mut [u8], text_len: usize, room_in: i32) {
     if buf.is_empty() {
         return;
     }
@@ -3356,7 +3147,7 @@ fn should_truncate_room(text: &core::ffi::CStr, force: bool) -> Option<i32> {
     None
 }
 
-fn string_truncate_vec(text: &core::ffi::CStr, force: bool) -> Option<Vec<u8>> {
+pub fn msg_strtrunc_cstr(text: &core::ffi::CStr, force: bool) -> Option<Vec<u8>> {
     let room = should_truncate_room(text, force)?;
     let cap = ((room + 2) * 18) as usize;
     let text_bytes = text.to_bytes();
@@ -3396,7 +3187,7 @@ fn truncate_prefix_offset(
 
 /// Pure Safe Rust in-place message truncation: writes `'<'` at the returned byte offset
 /// within `buf` (excluding any trailing NUL) when the message exceeds available command-line room.
-fn may_truncate_bytes(force: bool, buf: &mut [u8]) -> usize {
+pub fn msg_may_trunc_bytes(force: bool, buf: &mut [u8]) -> usize {
     if host::ui_ext_messages() {
         return 0;
     }
@@ -3427,22 +3218,28 @@ fn may_truncate_bytes(force: bool, buf: &mut [u8]) -> usize {
 pub fn msg_trunc_buf(buf: &mut [u8], force: bool, highlight: i32) -> Option<&core::ffi::CStr> {
     let text_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     add_history_bytes(&buf[..text_len], highlight);
-    let offset = may_truncate_bytes(force, &mut buf[..text_len]);
+    let offset = msg_may_trunc_bytes(force, &mut buf[..text_len]);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf[offset..]).unwrap_or(c"");
     reovim_base::editor_globals::set_msg_hist_off(true);
-    let ok = message_cstr(cstr, highlight, false, false);
+    let ok = msg_keep_cstr(cstr, highlight, false, false);
     reovim_base::editor_globals::set_msg_hist_off(false);
     ok.then_some(cstr)
 }
 
-fn multiline_bytes(bytes: &[u8], highlight: i32, interrupt: bool, history: bool, clear: &mut bool) {
+pub fn msg_multiline_bytes(
+    bytes: &[u8],
+    highlight: i32,
+    interrupt: bool,
+    history: bool,
+    clear: &mut bool,
+) {
     let mut chunk_start = 0usize;
     for (i, &b) in bytes.iter().enumerate() {
         if interrupt && reovim_base::editor_globals::got_int() {
             return;
         }
         if matches!(b, b'\n' | b'\t' | b'\r' | 7) {
-            outtrans_part(&bytes[chunk_start..i], highlight, history, false);
+            msg_outtrans_part(&bytes[chunk_start..i], highlight, history, false);
             if b != b'\t' && *clear {
                 if reovim_base::editor_globals::msg_silent() == 0 {
                     clear_eos();
@@ -3462,7 +3259,7 @@ fn multiline_bytes(bytes: &[u8], highlight: i32, interrupt: bool, history: bool,
     }
 }
 
-fn message_cstr(text: &core::ffi::CStr, highlight: i32, keep: bool, multiple: bool) -> bool {
+pub fn msg_keep_cstr(text: &core::ffi::CStr, highlight: i32, keep: bool, multiple: bool) -> bool {
     if keep && multiple {
         std::process::abort();
     }
@@ -3492,14 +3289,14 @@ fn message_cstr(text: &core::ffi::CStr, highlight: i32, keep: bool, multiple: bo
     if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
         start();
     }
-    let truncated_buf = string_truncate_vec(text, false);
+    let truncated_buf = msg_strtrunc_cstr(text, false);
     let active: &core::ffi::CStr = truncated_buf
         .as_deref()
         .and_then(|b| core::ffi::CStr::from_bytes_until_nul(b).ok())
         .unwrap_or(text);
     let mut clear = true;
     if multiple {
-        multiline_bytes(active.to_bytes(), highlight, false, false, &mut clear);
+        msg_multiline_bytes(active.to_bytes(), highlight, false, false, &mut clear);
     } else {
         outtrans_bytes(active.to_bytes(), highlight, false);
     }
@@ -3518,70 +3315,17 @@ fn message_cstr(text: &core::ffi::CStr, highlight: i32, keep: bool, multiple: bo
                 * host::columns_val()
                 + reovim_base::editor_globals::sc_col()
     {
-        keep_message_bytes(Some(active.to_bytes()), 0);
+        set_keep_msg_bytes(Some(active.to_bytes()), 0);
     }
     reovim_base::editor_globals::set_need_fileinfo(false);
     host::message_entered().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     result
 }
-export!(reovim_trunc_string,(text:*const u8,output:*mut u8,room:i32,capacity:i32)->(), {
-    if capacity <= 0 {
-        return;
-    }
-    let cap = capacity as usize;
-    let text_len = crate::garray::string_len(text);
-    if text == output.cast_const() {
-        if text_len <= cap {
-            let buf = core::slice::from_raw_parts_mut(output, cap);
-            truncate_in_place_slice(buf, text_len, room);
-        } else {
-            let text_slice = core::slice::from_raw_parts(text, text_len);
-            let plan = compute_truncate_plan(
-                text_slice,
-                room,
-                cap,
-                pointer_cells_slice,
-                |s| cluster_slice(s, false),
-                |base, idx| crate::value::mbyte::utf_head_off_slice(base, idx) as i32,
-            );
-            let buf = core::slice::from_raw_parts_mut(output, cap);
-            apply_truncate_in_place(buf, text_len, plan);
-        }
-    } else {
-        let text_slice = core::slice::from_raw_parts(text, text_len);
-        let out = core::slice::from_raw_parts_mut(output, cap);
-        truncate_into_slice(text_slice, out, room);
-    }
-});
-export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8, {
-    let cstr = core::ffi::CStr::from_ptr(text.cast());
-    if let Some(buf) = string_truncate_vec(cstr, force != 0) {
-        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        alloc_c_cstr(&buf[..len])
-    } else {
-        ptr::null_mut()
-    }
-});
-export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len);text.add(may_truncate_bytes(force,buf))});
-export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(), {
-    let bytes = if text.data.is_null() || text.size == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(text.data, text.size)
-    };
-    multiline_bytes(bytes, highlight, interrupt, history, &mut *clear);
-});
-export!(reovim_msg_keep,(text:*const u8,highlight:i32,keep:bool,multiple:bool)->bool, {
-    message_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, keep, multiple)
-});
-export!(reovim_msg,(text:*const u8,highlight:i32)->bool, {
-    message_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, false, false)
-});
 
 /// Emits a message from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn msg_cstr(text: &core::ffi::CStr, highlight: i32) -> bool {
-    message_cstr(text, highlight, false, false)
+    msg_keep_cstr(text, highlight, false, false)
 }
 
 /// Emits an error message (`emsg`) from a NUL-terminated `CStr` safely on the editor main thread.
@@ -3594,8 +3338,6 @@ pub fn emsg_cstr(text: &core::ffi::CStr) -> bool {
         false,
     )
 }
-export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message_cstr(core::ffi::CStr::from_ptr(text.cast()),0,false,false);verbose_leave();i32::from(result)});
-export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);msg_trunc_buf(buf,force,highlight).map_or(ptr::null_mut(),|s| s.as_ptr().cast_mut().cast())});
 
 fn reset_source() {
     SOURCE_TRACKER.with(|s| s.borrow_mut().reset());
@@ -3942,11 +3684,11 @@ fn source(highlight: i32) {
     if let Some(text) = error_source_bytes() {
         reovim_base::editor_globals::set_msg_scroll(1);
         let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
-        message_cstr(cstr, highlight, false, false);
+        msg_keep_cstr(cstr, highlight, false, false);
     }
     if let Some(text) = error_line_bytes() {
         let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
-        message_cstr(cstr, retired::HLF_N, false, false);
+        msg_keep_cstr(cstr, retired::HLF_N, false, false);
         if let Some(loc) = current_source_location() {
             SOURCE_TRACKER.with(|s| s.borrow_mut().set_line(loc.line));
         }
@@ -4087,7 +3829,7 @@ fn error_cstr(
     reovim_base::editor_globals::set_msg_ext_skip_flush(true);
     source(highlight);
     reovim_base::editor_globals::set_msg_nowait(false);
-    let result = message_cstr(text, highlight, false, multiple);
+    let result = msg_keep_cstr(text, highlight, false, multiple);
     reovim_base::editor_globals::set_msg_ext_skip_flush(saved);
     result
 }
@@ -4120,28 +3862,12 @@ pub fn reovim_emsg_multiline(
 ) -> bool {
     error_cstr(text, kind, highlight, multiple)
 }
-export!(reovim_emsg,(text:*const u8)->bool, {
-    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(MessageKind::Emsg.into()), host::error_highlight(), false)
-});
-export!(reovim_iemsg,(text:*const u8)->(), {
-    internal_message_cstr(core::ffi::CStr::from_ptr(text.cast()));
-});
 
 /// Emits an internal error message (`iemsg`) from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn iemsg_cstr(text: &core::ffi::CStr) {
     internal_message_cstr(text);
 }
-export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {
-    let text = (*args).cast::<u8>();
-    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(MessageKind::Emsg.into()), host::error_highlight(), false);
-    reovim_base::allocation::ops::free(text.cast());
-});
-export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {
-    let text = (*args).cast::<u8>();
-    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(MessageKind::Emsg.into()), host::error_highlight(), true);
-    reovim_base::allocation::ops::free(text.cast());
-});
 
 /// Whether `:filter` keeps the message `text` from being shown.
 pub fn filtered_cstr(text: &core::ffi::CStr) -> bool {
@@ -4194,9 +3920,6 @@ fn increment_scrolled() {
         crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
     }
 }
-export!(reovim_message_filtered,(text:*const u8)->bool, {
-    filtered_cstr(core::ffi::CStr::from_ptr(text.cast()))
-});
 pub extern "C-unwind" fn reovim_inc_msg_scrolled() {
     increment_scrolled()
 }
@@ -4261,7 +3984,7 @@ impl ProgressStatus {
 ///
 /// # Safety
 /// If `message.size > 0`, `message.items` must be valid for `message.size` contiguous `Chunk`s.
-unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
+pub unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
     if message.size == 0 || message.items.is_null() {
         &[]
     } else {
@@ -4270,53 +3993,6 @@ unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
     }
 }
 
-unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highlighted {
-    // SAFETY: Caller guarantees `data` is a valid `MessageData` pointer and `message` holds valid chunks.
-    unsafe {
-        let d = &*data;
-        let title = (d.title.size != 0 && !d.title.data.is_null())
-            .then(|| core::slice::from_raw_parts(d.title.data, d.title.size));
-        let status = if d.status.data.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(d.status.data.cast()).to_bytes()
-        };
-        let prefix = format_progress_prefix_chunks(title, status, d.percent, |group| {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                group.as_ptr(),
-                group.len(),
-            )
-        });
-        if prefix.is_empty() {
-            return message;
-        }
-        let existing = highlighted_chunks(&message);
-        let mut combined = Vec::with_capacity(prefix.len() + existing.len());
-        for chunk in prefix {
-            combined.push(Chunk {
-                text: alloc_api_string(chunk.bytes()),
-                highlight: chunk.highlight,
-            });
-        }
-        for chunk in existing {
-            let slice = if chunk.text.data.is_null() || chunk.text.size == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(chunk.text.data, chunk.text.size)
-            };
-            combined.push(Chunk {
-                text: alloc_api_string(slice),
-                highlight: chunk.highlight,
-            });
-        }
-        let (items, size, capacity) = alloc_c_slice(&combined);
-        Highlighted {
-            size,
-            capacity,
-            items,
-        }
-    }
-}
 #[allow(clippy::too_many_arguments)] // Preserve the connected Native message contract.
 /// Shows a highlighted message and returns its id.
 ///
@@ -4390,7 +4066,13 @@ pub unsafe fn reovim_msg_multihl(
                         core::ffi::CStr::from_bytes_until_nul(&chunk.text).unwrap_or(c"");
                     error_cstr(text_cstr, kind.clone(), chunk.highlight, true);
                 } else {
-                    multiline_bytes(chunk.bytes(), chunk.highlight, true, false, &mut need_clear);
+                    msg_multiline_bytes(
+                        chunk.bytes(),
+                        chunk.highlight,
+                        true,
+                        false,
+                        &mut need_clear,
+                    );
                 }
                 debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
             }
@@ -4413,7 +4095,7 @@ pub unsafe fn reovim_msg_multihl(
                     } else {
                         core::slice::from_raw_parts(chunk.text.data, chunk.text.size)
                     };
-                    multiline_bytes(slice, chunk.highlight, true, false, &mut need_clear);
+                    msg_multiline_bytes(slice, chunk.highlight, true, false, &mut need_clear);
                 }
                 debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
             }
@@ -4423,7 +4105,7 @@ pub unsafe fn reovim_msg_multihl(
                 if progress {
                     *clear = true;
                 } else {
-                    free_highlighted(chunks);
+                    reovim_hl_msg_free(chunks);
                 }
             }
         }
@@ -4553,7 +4235,7 @@ fn emit_history_entry_chunks(entry: &HistoryEntry) {
     let mut need_clear = false;
     for chunk in &entry.chunks {
         host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        multiline_bytes(chunk.bytes(), chunk.highlight, true, false, &mut need_clear);
+        msg_multiline_bytes(chunk.bytes(), chunk.highlight, true, false, &mut need_clear);
     }
     reovim_base::editor_globals::set_msg_ext_skip_flush(false);
     host::multihl().store(0, core::sync::atomic::Ordering::Relaxed);
@@ -4693,48 +4375,15 @@ fn show_history(only_recent: bool, address_count: i32, lastline: i32) {
         });
     }
 }
-export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted, {progress_format(message,data)});
 pub extern "C-unwind" fn reovim_messagesopt_changed() -> i32 {
     policy()
 }
-export!(reovim_ex_messages,(command:*mut crate::value::abi_types::Exarg)->(), {
-    let command = command.cast::<crate::value::abi_types::ExCommand>();
-    let cmd = &*command;
-    let arg = if cmd.arg.is_null() {
-        c""
-    } else {
-        core::ffi::CStr::from_ptr(cmd.arg.cast())
-    };
-    if arg == c"clear" {
-        clear_history(if cmd.address_count != 0 { cmd.lastline } else { 0 });
-    } else if !arg.to_bytes().is_empty() {
-        error_cstr(
-            core::ffi::CStr::from_ptr(host::invalid_argument().cast()),
-            Some(MessageKind::Emsg.into()),
-            host::error_highlight(),
-            false,
-        );
-    } else {
-        show_history(cmd.skip != 0, cmd.address_count, cmd.lastline);
-    }
-});
 #[inline]
 fn is_coffee_make_arg(arg: &[u8]) -> bool {
     arg.starts_with(b"coffee")
 }
 
-export!(reovim_msg_make,(text:*const u8)->(), {
-    let trimmed = crate::text::reovim_text_skipwhite(text);
-    let arg = core::ffi::CStr::from_ptr(trimmed.cast()).to_bytes();
-    if is_coffee_make_arg(arg) {
-        put_character(10, 0);
-        for &byte in b"Plon#dqg#vxjduB" {
-            put_character(i32::from(byte) - 3, 0);
-        }
-    }
-});
-
-fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
+pub fn give_warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
     if reovim_base::editor_globals::msg_silent() != 0 {
         return;
     }
@@ -4751,14 +4400,14 @@ fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
     if host::kind().is_none() {
         reovim_msg_ext_set_kind(MessageKind::Wmsg);
     }
-    if message_cstr(
+    if msg_keep_cstr(
         text,
         reovim_base::editor_globals::keep_msg_hl_id(),
         false,
         false,
     ) && reovim_base::editor_globals::msg_scrolled() == 0
     {
-        keep_message_bytes(
+        set_keep_msg_bytes(
             Some(text.to_bytes()),
             reovim_base::editor_globals::keep_msg_hl_id(),
         );
@@ -4823,9 +4472,6 @@ fn show_scroll() {
         wait_return(0);
     }
 }
-export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(), {
-    warning_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, history);
-});
 pub extern "C-unwind" fn reovim_repeat_message() {
     repeat()
 }
@@ -4979,7 +4625,12 @@ fn show_dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32) -> V
     hotkeys
 }
 
-fn dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32, ex_command: bool) -> i32 {
+pub fn do_dialog_bytes(
+    text_bytes: &[u8],
+    buttons_bytes: &[u8],
+    default: i32,
+    ex_command: bool,
+) -> i32 {
     if reovim_base::editor_globals::silent_mode() {
         return default;
     }
@@ -5055,7 +4706,7 @@ fn dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32, ex_comman
 }
 /// Typed prompt variants for `vim_dialog_yesno*` confirmations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum YesNoDialog {
+pub enum YesNoDialog {
     Binary,
     WithCancel,
     WithAllCancel,
@@ -5093,34 +4744,10 @@ impl YesNoDialog {
     }
 }
 
-fn yesno_bytes(text_bytes: &[u8], default: i32, kind: YesNoDialog) -> i32 {
-    let choice = dialog_bytes(text_bytes, kind.labels().to_bytes(), default, false);
+pub fn vim_dialog_bytes(text_bytes: &[u8], default: i32, kind: YesNoDialog) -> i32 {
+    let choice = do_dialog_bytes(text_bytes, kind.labels().to_bytes(), default, false);
     kind.map_selection(choice) as i32
 }
-export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32, {
-    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-    let mut tmp = [0u8; 64];
-    let len = copy_character_slice(bytes, &mut tmp, lower);
-    ptr::copy_nonoverlapping(tmp.as_ptr(), output, len);
-    len as i32
-});
-export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32, {
-    dialog_bytes(
-        core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
-        core::ffi::CStr::from_ptr(buttons.cast()).to_bytes(),
-        default,
-        ex_command != 0,
-    )
-});
-export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {
-    yesno_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), default, YesNoDialog::Binary)
-});
-export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {
-    yesno_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), default, YesNoDialog::WithCancel)
-});
-export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {
-    yesno_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), default, YesNoDialog::WithAllCancel)
-});
 
 fn ascii_character(byte: u8) -> u32 {
     u32::from_ne_bytes([byte, 0, 0, 0])
@@ -5246,7 +4873,7 @@ unsafe fn schar_cslice<'a>(ptr: *const u32) -> Option<&'a [u32]> {
     }
 }
 
-fn print_line_bytes(bytes: &[u8], mut list: bool) {
+pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
     use reovim_base::typed_refs::{buf, win};
     let Some(curwin) = crate::value::window::host::curwin_live() else {
         return;
@@ -5421,7 +5048,7 @@ fn print_line_bytes(bytes: &[u8], mut list: bool) {
         clear_eos();
     }
 }
-fn home_message(name: Option<&core::ffi::CStr>, highlight: i32) {
+pub fn msg_home_replace_cstr(name: Option<&core::ffi::CStr>, highlight: i32) {
     let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast());
     // SAFETY: `name_ptr` is null or a valid NUL-terminated C string; `home_replace_save` returns an owned xmalloc'd C string.
     unsafe {
@@ -5431,17 +5058,6 @@ fn home_message(name: Option<&core::ffi::CStr>, highlight: i32) {
         reovim_base::allocation::ops::free(text.cast());
     }
 }
-export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(), {
-    print_line_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), list);
-});
-export!(reovim_msg_home_replace,(name:*const u8)->(), {
-    let name_cstr = (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()));
-    home_message(name_cstr, 0);
-});
-export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(), {
-    let name_cstr = (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()));
-    home_message(name_cstr, highlight);
-});
 
 fn abort_formatted() {
     if retired::ABORT_INTERNAL {
@@ -5450,12 +5066,6 @@ fn abort_formatted() {
         std::process::abort();
     }
 }
-export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,false,false))});
-export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true,false))});
-export!(reovim_swmsg,(highlight:bool)->(), {warning_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true)});
-export!(reovim_semsg,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()), Some(MessageKind::Emsg.into()),host::error_highlight(),false)});
-export!(reovim_semsgv,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()), Some(MessageKind::Emsg.into()),host::error_highlight(),false)});
-export!(reovim_siemsg,()->(), {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()), Some(MessageKind::Emsg.into()),host::error_highlight(),false);abort_formatted();});
 
 fn format_more_lines_message(
     n: i32,
@@ -5488,8 +5098,8 @@ fn more_lines(n: i32) {
     let mut buf = [0u8; retired::MSG_BUF_LEN];
     let len = format_more_lines_message(n, reovim_base::editor_globals::got_int(), &mut buf);
     let text = core::ffi::CStr::from_bytes_until_nul(&buf[..=len]).unwrap_or(c"");
-    if message_cstr(text, 0, false, false) {
-        keep_message_bytes(Some(text.to_bytes()), 0);
+    if msg_keep_cstr(text, 0, false, false) {
+        set_keep_msg_bytes(Some(text.to_bytes()), 0);
         host::kept_more().store(true, core::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -5508,7 +5118,7 @@ pub fn msg_progress_buf<'a>(
         add_history_bytes(&buf[..text_len], 0);
     }
     let offset = if trunc {
-        may_truncate_bytes(false, &mut buf[..text_len])
+        msg_may_trunc_bytes(false, &mut buf[..text_len])
     } else {
         0
     };
@@ -5589,7 +5199,7 @@ fn build_progress_pairs(
     (pairs, 7, source)
 }
 
-fn progress_autocmd(
+pub fn progress_autocmd(
     id: crate::script::api_object::ApiObject,
     chunks: &[Chunk],
     data: Option<&MessageData>,
@@ -5654,14 +5264,75 @@ fn emsg_invreg(name: i32) {
 pub extern "C-unwind" fn reovim_emsg_invreg(name: i32) {
     emsg_invreg(name)
 }
-export!(reovim_internal_error,(where_:*const u8)->(), {internal_error_arg(FormatArg::from_ptr(where_))});
 
+/// `:messages [clear]` with the count `lines` when `counted`.
+pub fn messages_command(arg: &core::ffi::CStr, skip: bool, counted: i32, lines: i32) {
+    if arg == c"clear" {
+        clear_history(if counted != 0 { lines } else { 0 });
+    } else if !arg.to_bytes().is_empty() {
+        error_cstr(
+            c"E474: Invalid argument",
+            Some(MessageKind::Emsg.into()),
+            host::error_highlight(),
+            false,
+        );
+    } else {
+        show_history(skip, counted, lines);
+    }
+}
+/// `:make coffee`.
+pub fn msg_make_cstr(arg: &core::ffi::CStr) {
+    let arg = arg.to_bytes();
+    let blanks = arg.iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
+    if is_coffee_make_arg(&arg[blanks..]) {
+        put_character(10, 0);
+        for &byte in b"Plon#dqg#vxjduB" {
+            put_character(i32::from(byte) - 3, 0);
+        }
+    }
+}
+/// Shows `text` as a verbose message.
+pub fn verb_msg_cstr(text: &core::ffi::CStr) -> i32 {
+    verbose_enter();
+    let result = msg_keep_cstr(text, 0, false, false);
+    verbose_leave();
+    i32::from(result)
+}
+/// Puts `bytes`, a part of a text; `empty_text` when the whole text is empty.
+pub fn msg_puts_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bool) {
+    deliver_bytes(bytes, highlight, history, empty_text);
+}
+/// Puts the first character of `bytes` in a readable form and returns its length.
+pub fn msg_outtrans_one_bytes(bytes: &[u8], highlight: i32, history: bool) -> usize {
+    let n = cluster_slice(bytes, false).max(0) as usize;
+    if n > 1 {
+        outtrans_bytes(&bytes[..n], highlight, history);
+        return n;
+    }
+    let mut trans = [0u8; 16];
+    let first = bytes.first().copied().unwrap_or(0);
+    let len = translated_copy(i32::from(first), true, &mut trans);
+    puts_bytes(&trans[..len], highlight, history);
+    1
+}
+/// Hands the special form of `bytes` to `f`; a text without special keys is not copied.
+pub fn with_str2special<R>(
+    bytes: &[u8],
+    spaces: bool,
+    less: bool,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    if is_plain_special_ascii_slice(bytes, spaces, less) {
+        return f(bytes);
+    }
+    f(special_arena_bytes(bytes, spaces, less).as_slice())
+}
 /// Reports `E685: Internal error` for the named function.
 pub fn internal_error(where_: &core::ffi::CStr) {
     internal_error_arg(FormatArg::Str(where_));
 }
 
-fn internal_error_arg(where_: FormatArg<'_>) {
+pub(crate) fn internal_error_arg(where_: FormatArg<'_>) {
     if !error_not_now() {
         semsg_fmt(reovim_base::errors::E_INTERN2, &[where_]);
         abort_formatted();
@@ -5670,10 +5341,6 @@ fn internal_error_arg(where_: FormatArg<'_>) {
 pub extern "C-unwind" fn reovim_msgmore(n: i32) {
     more_lines(n)
 }
-export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);let id_cstr=core::ffi::CStr::from_ptr(id.cast());let status_cstr=core::ffi::CStr::from_ptr(status.cast());msg_progress_buf(buf,id_cstr,status_cstr,highlight,history,trunc).as_ptr().cast_mut().cast()});
-export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {
-    progress_autocmd(id, highlighted_chunks(&message), data.as_ref());
-});
 
 // The fixed "%s" scheduling bridge only copies bytes into IOSIZE before queueing.
 // Preserve its truncation and owned queue payload without mutating global `IObuff`.
@@ -6026,7 +5693,6 @@ pub fn format_to_buf(dst: &mut [u8], format: &core::ffi::CStr, args: &[FormatArg
     copy_fixed_message(dst, &format_message(format, args))
 }
 
-pub use reovim_emsg as emsg;
 pub use reovim_msg_putchar as msg_putchar;
 
 #[inline]
@@ -6080,13 +5746,13 @@ pub fn siemsg_bytes(text: &[u8]) {
 pub fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    i32::from(message_cstr(cstr, highlight, false, false))
+    i32::from(msg_keep_cstr(cstr, highlight, false, false))
 }
 
 pub(crate) fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    i32::from(message_cstr(cstr, highlight, true, false))
+    i32::from(msg_keep_cstr(cstr, highlight, true, false))
 }
 
 pub fn semsg_fmt(format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> bool {
@@ -6119,7 +5785,7 @@ pub fn semsg_multiline_fmt(
 pub fn swmsg_bytes(highlight: bool, text: &[u8]) {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    warning_cstr(cstr, highlight, true);
+    give_warning_cstr(cstr, highlight, true);
 }
 
 fn schedule_bytes(text: &[u8], multiple: bool) {
@@ -6569,15 +6235,6 @@ mod tests {
         assert_eq!(&buf[idx..], b"-42\0");
         let idx = super::format_i32_cstr(i32::MIN, &mut buf);
         assert_eq!(&buf[idx..], b"-2147483648\0");
-
-        let mut out = [0xffu8; 10];
-        let n = super::special_buffer_into_with(
-            b"\rabc\x1b",
-            &mut out,
-            |c| (32..=126).contains(&c),
-            |_, _| 0,
-        );
-        assert_eq!(&out[..n + 1], b"<CR>abc\0");
 
         assert_eq!(super::empty_array().size, 0);
         assert_eq!(super::integer(7).kind, 2);

@@ -19,7 +19,6 @@ pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
 pub unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 {
     unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
 }
-use crate::message::emsg;
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
 use crate::runtime::retired::exestack;
 pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
@@ -220,7 +219,7 @@ pub(crate) fn reovim_profile_set_flag(value: i64) {
 }
 pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {
     unsafe {
-        emsg(reovim_text_gettext(message));
+        crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast()));
     }
 }
 

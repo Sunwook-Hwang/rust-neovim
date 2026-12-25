@@ -565,30 +565,31 @@ fn info() {
     }
     let block = SpellBlock::current();
     let langs = block.languages();
-    // SAFETY: Caller invokes `:spellinfo` on a live editor window with valid spell language table.
-    unsafe {
-        msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        msg_start();
-        for (i, lp) in langs.iter().enumerate() {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            let slang = lp.slang();
-            msg_puts(c"file: ".as_ptr().cast());
-            msg_puts(slang.fname_ptr());
-            let info = slang.sl_info.as_deref();
-            if i < langs.len() || info.is_some() {
+    msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    msg_start();
+    for (i, lp) in langs.iter().enumerate() {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let slang = lp.slang();
+        msg_puts(b"file: ");
+        msg_puts(slang.fname_bytes());
+        let info = slang.sl_info.as_deref();
+        if i < langs.len() || info.is_some() {
+            msg_putchar(10);
+        }
+        if let Some(p) = info {
+            msg_puts(
+                core::ffi::CStr::from_bytes_until_nul(p)
+                    .unwrap_or(c"")
+                    .to_bytes(),
+            );
+            if i + 1 < langs.len() {
                 msg_putchar(10);
             }
-            if let Some(p) = info {
-                msg_puts(p.as_ptr());
-                if i + 1 < langs.len() {
-                    msg_putchar(10);
-                }
-            }
         }
-        msg_end();
     }
+    msg_end();
 }
 
 fn ex_dump(forceit: bool) {

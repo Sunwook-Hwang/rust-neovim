@@ -1632,9 +1632,7 @@ pub(crate) mod host {
     pub(crate) fn scan_message(name: &[u8]) {
         let mut buf = [0u8; 1025];
         let _ = super::format_scan_progress_into(&mut buf, b"Scanning dictionary: ", Some(name));
-        if let Ok(msg) = CStr::from_bytes_until_nul(&buf) {
-            emit_scan_progress(msg);
-        }
+        emit_scan_progress(&mut buf);
     }
 
     #[inline]
@@ -1659,33 +1657,26 @@ pub(crate) mod host {
             short
         };
         let _ = super::format_scan_progress_into(&mut buf, b"Scanning: ", Some(name_bytes));
-        if let Ok(msg) = CStr::from_bytes_until_nul(&buf) {
-            emit_scan_progress(msg);
-        }
+        emit_scan_progress(&mut buf);
     }
 
     #[inline]
     pub(crate) fn scan_tags_message() {
         let mut buf = [0u8; 1025];
         let _ = super::format_scan_progress_into(&mut buf, b"Scanning tags.", None);
-        if let Ok(msg) = CStr::from_bytes_until_nul(&buf) {
-            emit_scan_progress(msg);
-        }
+        emit_scan_progress(&mut buf);
     }
 
     #[inline]
-    fn emit_scan_progress(message: &CStr) {
-        // SAFETY: `message` is NUL-terminated on the main-thread Neovim UI runtime.
-        unsafe {
-            crate::message::reovim_msg_progress(
-                message.as_ptr().cast_mut().cast(),
-                c"completion".as_ptr().cast(),
-                c"running".as_ptr().cast(),
-                highlights()[3],
-                false,
-                true,
-            );
-        }
+    fn emit_scan_progress(message: &mut [u8]) {
+        crate::message::msg_progress_buf(
+            message,
+            c"completion",
+            c"running",
+            highlights()[3],
+            false,
+            true,
+        );
     }
 
     #[inline]

@@ -92,7 +92,7 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         for (idx, item) in safe_tv::list_values(&args[0]).enumerate() {
             let mut buf = [0u8; 65];
             let text = safe_tv::get_string_buf(item, &mut buf).unwrap_or(c"");
-            funcs_retired::native::msg_puts(text.as_ptr().cast());
+            crate::message::msg_puts_bytes(text.to_bytes());
             if !ui_messages || (idx + 1) < item_count as usize {
                 funcs_retired::native::msg_putchar(10);
             }
@@ -132,11 +132,7 @@ pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
                 (&raw mut *saved).cast(),
             );
         } else {
-            funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(
-                c"called inputrestore() more often than inputsave()"
-                    .as_ptr()
-                    .cast(),
-            ));
+            crate::message::verb_msg_cstr(c"called inputrestore() more often than inputsave()");
         }
     }
     if should_warn {

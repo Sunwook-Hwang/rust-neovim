@@ -17,13 +17,17 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, depth
                 return;
             }
             for _ in 0..depth {
-                retired::msg_puts(c"  ".as_ptr().cast());
+                crate::message::msg_puts_bytes(b"  ");
             }
             if (*menu).priority != 0 {
                 retired::msg_outnum((*menu).priority);
-                retired::msg_puts(c" ".as_ptr().cast());
+                crate::message::msg_puts_bytes(b" ");
             }
-            let _ = retired::msg_outtrans((*menu).name, retired::HLF_D, false);
+            crate::message::msg_outtrans_bytes(
+                core::ffi::CStr::from_ptr((*menu).name.cast()).to_bytes(),
+                retired::HLF_D,
+                false,
+            );
         }
         if !menu.is_null() && (*menu).children.is_null() {
             let mut next = 0;
@@ -39,12 +43,16 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, depth
                     return;
                 }
                 for _ in 0..depth + 2 {
-                    retired::msg_puts(c"  ".as_ptr().cast());
+                    crate::message::msg_puts_bytes(b"  ");
                 }
-                retired::msg_puts(
-                    *(&raw const retired::menu_mode_chars)
-                        .cast::<*const u8>()
-                        .add(bit),
+                crate::message::msg_puts_bytes(
+                    core::ffi::CStr::from_ptr(
+                        (*(&raw const retired::menu_mode_chars)
+                            .cast::<*const u8>()
+                            .add(bit))
+                        .cast(),
+                    )
+                    .to_bytes(),
                 );
                 retired::msg_putchar(i32::from(if (*menu).noremap[bit] == -1 {
                     b'*'
@@ -61,11 +69,15 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, depth
                         b' '
                     },
                 ));
-                retired::msg_puts(c" ".as_ptr().cast());
+                crate::message::msg_puts_bytes(b" ");
                 if *(*menu).strings[bit] == 0 {
-                    retired::msg_puts_hl(retired::s(c"<Nop>"), retired::HLF_8, false);
+                    crate::message::msg_puts_hl_bytes(b"<Nop>", retired::HLF_8, false);
                 } else {
-                    let _ = retired::msg_outtrans_special((*menu).strings[bit], false, 0);
+                    crate::message::msg_outtrans_special_bytes(
+                        core::ffi::CStr::from_ptr((*menu).strings[bit].cast()).to_bytes(),
+                        false,
+                        0,
+                    );
                 }
             }
         } else {
@@ -99,8 +111,7 @@ pub(crate) fn reovim_show_menus(path: &CStr, modes: i32) -> i32 {
             Some(menu)
         };
         let _lock = super::tree::MenuLockGuard::enter();
-        // SAFETY: Main-thread message output.
-        unsafe { retired::msg_puts_title(retired::s(c"\n--- Menus ---")) };
+        crate::message::msg_puts_title_bytes(b"\n--- Menus ---");
         reovim_show_menus_recursive(menu, modes, 0);
         1
     })

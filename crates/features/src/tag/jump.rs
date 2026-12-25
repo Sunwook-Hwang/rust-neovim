@@ -283,10 +283,8 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                             .line = old_line;
                         } else {
                             if found == 2 || !old_ic {
-                                crate::message::reovim_msg(
-                                    super::display::translate(
-                                        c"E435: Couldn't find tag, just guessing!".as_ptr().cast(),
-                                    ),
+                                crate::message::msg_cstr(
+                                    c"E435: Couldn't find tag, just guessing!",
                                     0,
                                 );
                                 if reovim_base::editor_globals::msg_scrolled() == 0

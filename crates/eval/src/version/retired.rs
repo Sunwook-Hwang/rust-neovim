@@ -180,7 +180,7 @@ pub unsafe extern "C-unwind" fn list_lua_version() {
     // SAFETY: `lua_version()` reads the main-thread Lua state and returns an owned NUL-terminated `CString`.
     unsafe {
         let version = lua_version();
-        crate::message::reovim_msg_puts(version.as_ptr().cast());
+        crate::message::msg_puts_bytes(version.to_bytes());
     }
 }
 

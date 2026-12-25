@@ -1709,7 +1709,11 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             crate::message::reovim_verbose_stop();
         }
         if progress {
-            crate::message::reovim_do_autocmd_progress(id, message, &mut data);
+            crate::message::progress_autocmd(
+                id,
+                crate::message::highlighted_chunks(&message),
+                Some(&data),
+            );
         }
         if needs_clear {
             crate::message::reovim_hl_msg_free(message);

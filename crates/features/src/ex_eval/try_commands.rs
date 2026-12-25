@@ -114,7 +114,7 @@ pub fn reovim_ex_catch(e: &mut ExCommand<'_>) {
                 reovim_base::editor_globals::set_did_throw(false);
                 reovim_catch_exception(&mut *(*s).values[index as usize].cast::<Exception>());
                 if (*s).values[(*s).index as usize] != *exc::current() {
-                    (life::internal_error())(c"ex_catch()".as_ptr().cast());
+                    crate::message::internal_error(c"ex_catch()");
                 }
             } else {
                 reovim_cleanup_conditionals(&mut *s, 256, 1);
@@ -188,7 +188,7 @@ pub fn reovim_ex_finally(e: &mut ExCommand<'_>) {
                 if reovim_base::editor_globals::did_throw()
                     && (*s).values[(*s).index as usize] != *exc::current()
                 {
-                    (life::internal_error())(c"ex_finally()".as_ptr().cast());
+                    crate::message::internal_error(c"ex_finally()");
                 }
             }
             (*s).loop_flags |= 8;

@@ -81,8 +81,16 @@ pub(crate) fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
     };
     let mut escaped = vec![0u8; text.len() * 4 + 1];
     crate::text_unicode::escape_keys_into(text, &mut escaped, 128, 254, 88);
-    // SAFETY: `escape_keys_into` writes a NUL-terminated buffer; `str2special_save` returns an owned C string.
-    let special = unsafe { funcs_retired::native::str2special_save(escaped.as_ptr(), true, true) };
+    let length = escaped
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(escaped.len());
+    let special = crate::message::with_str2special(
+        &escaped[..length],
+        true,
+        true,
+        crate::value::duplicate_bytes,
+    );
     ValueMut::from_value(ret).set_owned_string(special);
 }
 

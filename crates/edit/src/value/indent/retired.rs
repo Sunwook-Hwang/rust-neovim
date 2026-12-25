@@ -20,7 +20,7 @@ pub(super) use crate::input::edit::retired::{
 };
 pub(crate) use crate::input::edit::ui::reovim_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::os::retired::line_breakcheck;
-use crate::message::{emsg, emsg_cstr};
+use crate::message::emsg_cstr;
 pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
@@ -60,7 +60,6 @@ pub(super) fn eval_to_number(expr: &core::ffi::CStr, simple: bool) -> i64 {
     }
 }
 
-use crate::message::retired::msg::msg_progress;
 use crate::options::option_retired::c_set_option_direct as set_option_direct;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 use crate::search::patterns::retired::entry_findmatch as findmatch;
@@ -125,7 +124,7 @@ pub(crate) fn curwin() -> *mut c_void {
 pub(crate) unsafe extern "C" fn native_message(msg: *const u8) {
     // SAFETY: Caller passes a valid NUL-terminated error message string on the main thread.
     unsafe {
-        emsg(msg);
+        emsg_cstr(core::ffi::CStr::from_ptr(msg.cast()));
     }
 }
 pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
@@ -229,17 +228,7 @@ pub(super) extern "C" fn native_edit_progress(count: i32, done: bool) {
     let mut buffer = [0u8; 64];
     let _ = format_indent_progress_into(&mut buffer, count, done);
     let status = indent_progress_status(done);
-    // SAFETY: `buffer`, `c"indent"`, and `status` are valid NUL-terminated strings for `msg_progress`.
-    unsafe {
-        msg_progress(
-            buffer.as_mut_ptr(),
-            c"indent".as_ptr().cast(),
-            status.as_ptr().cast(),
-            0,
-            true,
-            false,
-        );
-    }
+    crate::message::msg_progress_buf(&mut buffer, c"indent", status, 0, true, false);
 }
 pub(super) extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
     // SAFETY: Single-threaded editor runtime; `curbuf` is live.

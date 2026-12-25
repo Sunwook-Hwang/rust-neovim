@@ -4,8 +4,8 @@ use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     environment::expand::expand_env,
-    message::retired::msg::{verbose_enter, verbose_leave},
     message::{FormatArg, emsg_cstr, semsg_fmt, smsg_fmt},
+    message::{reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave},
     upcalls::nlua_exec,
     value::Value,
     value::abi_types::{Exarg, ScriptContext},

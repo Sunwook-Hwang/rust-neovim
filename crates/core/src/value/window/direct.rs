@@ -1277,7 +1277,7 @@ pub mod host_fns {
         if !e.message.is_null() {
             // SAFETY: `e.message` is an owned NUL-terminated error message allocated by `xstrdup`.
             unsafe {
-                crate::message::emsg(e.message);
+                crate::message::emsg_cstr(core::ffi::CStr::from_ptr(e.message.cast()));
                 crate::allocation::xfree(e.message.cast());
             }
             e.message = ptr::null_mut();
@@ -1586,7 +1586,7 @@ pub mod host_fns {
             )
         }
     }
-    pub use crate::message::reovim_message_filtered as list_message_filtered;
+    pub use crate::message::filtered_cstr as list_message_filtered;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino as buffer_parse_cino;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing as title_redrawing;
     #[inline]

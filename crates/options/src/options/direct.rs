@@ -154,16 +154,9 @@ pub(super) mod host_fns {
     host_forward!(completion_sign_context(xp: *mut c_void, arg: *mut u8) => crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd);
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
-    host_forward!(with_messages message_text(text: *const u8, len: i32, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans_len);
     pub extern "C" fn cmdline_message_check() {
         crate::message::reovim_msg_check();
     }
-    host_forward!(with_messages cmdline_prompt_text(s: *const u8, hl: i32, hist: bool) => crate::message::reovim_msg_puts_hl);
-    host_forward!(with_messages completion_display_text(s: *const u8, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans);
-    host_forward!(with_messages completion_display_long(s: *const u8, hl: i32) => crate::message::reovim_msg_outtrans_long);
-    host_forward!(with_messages completion_display_plain(s: *const u8) => crate::message::reovim_msg_puts);
-    host_forward!(call empty_message() => { let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0); });
-    host_forward!(with_messages cmdline_message_puts_len(s: *const u8, len: isize, hl: i32, hist: bool) => crate::message::reovim_msg_puts_len);
     pub use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start as search_busy_start;
     pub use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop as search_busy_stop;
     pub use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as cursor_shape;

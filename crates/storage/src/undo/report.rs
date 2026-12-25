@@ -210,7 +210,11 @@ pub unsafe fn undo_list() {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
-                retired::msg_puts(item.as_ptr());
+                retired::msg_puts(
+                    core::ffi::CStr::from_bytes_until_nul(item)
+                        .unwrap_or(c"")
+                        .to_bytes(),
+                );
             }
             retired::msg_end();
         }

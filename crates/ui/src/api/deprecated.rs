@@ -561,16 +561,12 @@ fn emit_byte(error: bool, c: u8) {
     let slot = if error { &ERRORS } else { &OUTPUT };
     let flushed = slot.with_borrow_mut(|lb| lb.push_byte(c));
     if let Some(line) = flushed {
-        // SAFETY: `line` is NUL-terminated by `LineBuffer::push_byte`, and no borrow on
-        // `slot` is held while `reovim_emsg`/`reovim_msg` may reentrantly write.
-        unsafe {
-            if error {
-                crate::message::emsg_cstr(
-                    core::ffi::CStr::from_bytes_until_nul(&line).unwrap_or(c""),
-                );
-            } else {
-                crate::message::reovim_msg(line.as_ptr(), 0);
-            }
+        // No borrow of `slot` is held here: the message functions may write to it again.
+        let text = core::ffi::CStr::from_bytes_until_nul(&line).unwrap_or_default();
+        if error {
+            crate::message::emsg_cstr(text);
+        } else {
+            crate::message::msg_cstr(text, 0);
         }
         if reovim_base::editor_globals::msg_silent() == 0 {
             reovim_base::editor_globals::set_msg_didout(true);

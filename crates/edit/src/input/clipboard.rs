@@ -22,7 +22,6 @@ const MOTION_CHAR: i32 = 0;
 const MOTION_LINE: i32 = 1;
 const MOTION_BLOCK: i32 = 2;
 
-use crate::message::reovim_msg as msg;
 use crate::message::reovim_redirecting as redirecting;
 
 #[derive(Clone, Copy)]
@@ -32,20 +31,15 @@ enum ClipboardMessage {
 }
 
 fn clipboard_message(kind: ClipboardMessage) {
-    // SAFETY: Single-threaded editor runtime; string literals are static NUL-terminated C strings.
-    unsafe {
-        match kind {
-            ClipboardMessage::NoProvider => {
-                msg(
-                    c"clipboard: No provider. Try \":checkhealth\" or \":h clipboard\"."
-                        .as_ptr()
-                        .cast(),
-                    0,
-                );
-            }
-            ClipboardMessage::InvalidData => {
-                crate::message::emsg_cstr(c"clipboard: provider returned invalid data");
-            }
+    match kind {
+        ClipboardMessage::NoProvider => {
+            crate::message::msg_cstr(
+                c"clipboard: No provider. Try \":checkhealth\" or \":h clipboard\".",
+                0,
+            );
+        }
+        ClipboardMessage::InvalidData => {
+            crate::message::emsg_cstr(c"clipboard: provider returned invalid data");
         }
     }
 }

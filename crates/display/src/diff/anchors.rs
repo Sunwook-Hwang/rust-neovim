@@ -60,7 +60,7 @@ pub(super) fn reovim_parse_diffanchors(
             *crate::value::window::host::current_buf() = saved_buf;
             *crate::value::window::host::current_win() = saved_win;
             if !error.is_null() {
-                crate::message::emsg(error);
+                crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));
             }
             if text.is_null() || !matches!(*text, 0 | b',') {
                 return None;

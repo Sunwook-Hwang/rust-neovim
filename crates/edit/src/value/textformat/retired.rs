@@ -65,7 +65,7 @@ pub(super) use crate::value::mbyte::retired::{
 pub(super) use crate::value::operators::retired::do_join;
 pub(super) use crate::value::window::retired::win_fdccol_count;
 
-pub(super) use crate::message::retired::msg::msgmore;
+pub(super) use crate::message::reovim_msgmore as msgmore;
 pub(super) use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 pub(super) use crate::value::textobject_retired::startPS;
 

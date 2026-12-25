@@ -232,67 +232,54 @@ pub(super) fn emit_path_ui(event: PathUiEvent<'_>) {
         }
         _ => {}
     }
-    // SAFETY: Runs on the editor main thread; all string payloads in `PathUiEvent` are valid `&CStr`.
-    unsafe {
-        match event {
-            PathUiEvent::MsgEnd => {
-                let _ = crate::message::reovim_msg_end();
-            }
-            PathUiEvent::IncludedFilesHeader => {
-                crate::message::reovim_msg_puts_title(c"--- Included files ".as_ptr().cast())
-            }
-            PathUiEvent::Indent => crate::message::reovim_msg_puts(c"  ".as_ptr().cast()),
-            PathUiEvent::NotFoundInHeader => {
-                crate::message::reovim_msg_puts_title(c"not found ".as_ptr().cast())
-            }
-            PathUiEvent::InPathHeader => {
-                crate::message::reovim_msg_puts_title(c"in path ---\n".as_ptr().cast())
-            }
-            PathUiEvent::HomeReplace(text) => {
-                crate::message::reovim_msg_home_replace(text.as_ptr().cast())
-            }
-            PathUiEvent::PreviouslyListedNote => crate::message::reovim_msg_puts(
-                c" (includes previously listed match)".as_ptr().cast(),
-            ),
-            PathUiEvent::ArrowNewline => crate::message::reovim_msg_puts(c" -->\n".as_ptr().cast()),
-            PathUiEvent::OutTrans(text) => {
-                crate::message::reovim_msg_outtrans(text.as_ptr().cast(), HLF_D, false);
-            }
-            PathUiEvent::AlreadyListed => {
-                crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast())
-            }
-            PathUiEvent::NotFound => {
-                crate::message::reovim_msg_puts(c"  NOT FOUND".as_ptr().cast())
-            }
-            PathUiEvent::ScanningFile(text) => {
-                reovim_base::editor_globals::set_msg_hist_off(true);
-                let mut buf = [0u8; IOSIZE];
-                crate::message::format_to_buf(
-                    &mut buf,
-                    c"Scanning included file: %s",
-                    &[crate::message::FormatArg::Str(text)],
-                );
-                crate::message::reovim_msg_trunc(buf.as_mut_ptr(), true, HLF_R);
-            }
-            PathUiEvent::SearchingVerbose(text) => {
-                crate::message::reovim_verbose_enter();
-                crate::message::smsg_fmt(
-                    0,
-                    c"Searching included file %s",
-                    &[crate::message::FormatArg::Str(text)],
-                );
-                crate::message::reovim_verbose_leave();
-            }
-            PathUiEvent::AllIncludedFound => {
-                crate::message::reovim_msg(c"All included files were found".as_ptr().cast(), 0);
-            }
-            PathUiEvent::NoIncludedFiles => {
-                crate::message::reovim_msg(c"No included files".as_ptr().cast(), 0);
-            }
-            PathUiEvent::ErrMatchOnCurrentLine
-            | PathUiEvent::ErrNoDefinition
-            | PathUiEvent::ErrNoPattern => unreachable!(),
+    match event {
+        PathUiEvent::MsgEnd => {
+            let _ = crate::message::reovim_msg_end();
         }
+        PathUiEvent::IncludedFilesHeader => {
+            crate::message::msg_puts_title_bytes(b"--- Included files ")
+        }
+        PathUiEvent::Indent => crate::message::msg_puts_bytes(b"  "),
+        PathUiEvent::NotFoundInHeader => crate::message::msg_puts_title_bytes(b"not found "),
+        PathUiEvent::InPathHeader => crate::message::msg_puts_title_bytes(b"in path ---\n"),
+        PathUiEvent::HomeReplace(text) => crate::message::msg_home_replace_cstr(Some(text), 0),
+        PathUiEvent::PreviouslyListedNote => {
+            crate::message::msg_puts_bytes(b" (includes previously listed match)")
+        }
+        PathUiEvent::ArrowNewline => crate::message::msg_puts_bytes(b" -->\n"),
+        PathUiEvent::OutTrans(text) => {
+            crate::message::msg_outtrans_bytes(text.to_bytes(), HLF_D, false);
+        }
+        PathUiEvent::AlreadyListed => crate::message::msg_puts_bytes(b"  (Already listed)"),
+        PathUiEvent::NotFound => crate::message::msg_puts_bytes(b"  NOT FOUND"),
+        PathUiEvent::ScanningFile(text) => {
+            reovim_base::editor_globals::set_msg_hist_off(true);
+            let mut buf = [0u8; IOSIZE];
+            crate::message::format_to_buf(
+                &mut buf,
+                c"Scanning included file: %s",
+                &[crate::message::FormatArg::Str(text)],
+            );
+            crate::message::msg_trunc_buf(&mut buf, true, HLF_R);
+        }
+        PathUiEvent::SearchingVerbose(text) => {
+            crate::message::reovim_verbose_enter();
+            crate::message::smsg_fmt(
+                0,
+                c"Searching included file %s",
+                &[crate::message::FormatArg::Str(text)],
+            );
+            crate::message::reovim_verbose_leave();
+        }
+        PathUiEvent::AllIncludedFound => {
+            crate::message::msg_cstr(c"All included files were found", 0);
+        }
+        PathUiEvent::NoIncludedFiles => {
+            crate::message::msg_cstr(c"No included files", 0);
+        }
+        PathUiEvent::ErrMatchOnCurrentLine
+        | PathUiEvent::ErrNoDefinition
+        | PathUiEvent::ErrNoPattern => unreachable!(),
     }
 }
 
