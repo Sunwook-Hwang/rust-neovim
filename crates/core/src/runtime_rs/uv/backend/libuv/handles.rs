@@ -239,10 +239,6 @@ pub(in crate::runtime_rs::uv) fn handle_ptr(
     with_active(id, kind, |entry| entry.raw.ptr())
 }
 
-pub(in crate::runtime_rs::uv) fn is_closing_handle(id: HandleId, kind: HandleKind) -> bool {
-    handle_ptr(id, kind).is_err()
-}
-
 pub(in crate::runtime_rs::uv) unsafe fn handle_id(raw: *mut c_void) -> Option<HandleId> {
     // SAFETY: the caller provides an initialized handle in a backend callback.
     let token = unsafe { ffi::uv_handle_get_data(raw) }.addr();
