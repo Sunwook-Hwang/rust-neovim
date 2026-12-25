@@ -58,6 +58,7 @@ fn copy_str_enobufs(src: &[u8], out: &mut [u8], size: &mut usize) -> i32 {
     0
 }
 
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct Timespec {
     tv_sec: i64,
@@ -72,12 +73,6 @@ struct Timeval {
     tv_usec: c_int,
     #[cfg(target_os = "linux")]
     tv_usec: c_long,
-}
-
-#[repr(C)]
-struct UvTimespec64 {
-    tv_sec: i64,
-    tv_nsec: i32,
 }
 
 #[repr(C)]
@@ -289,43 +284,6 @@ pub fn uv_hrtime() -> u64 {
 
 pub fn uv_sleep(msec: u32) {
     std::thread::sleep(Duration::from_millis(u64::from(msec)));
-}
-
-/// # Safety
-/// `ts` must point to writable `uv_timespec64_t` (`{ i64, i32 }`).
-pub unsafe fn uv_clock_gettime(clock_id: i32, ts: *mut c_void) -> i32 {
-    if ts.is_null() {
-        return -EINVAL;
-    }
-    let sys_clk = match clock_id {
-        0 => {
-            #[cfg(target_os = "macos")]
-            {
-                6 // CLOCK_MONOTONIC on macOS
-            }
-            #[cfg(target_os = "linux")]
-            {
-                1 // CLOCK_MONOTONIC on Linux
-            }
-        }
-        1 => 0, // CLOCK_REALTIME on both macOS and Linux
-        _ => return -EINVAL,
-    };
-    let mut raw = Timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `raw` and `ts` are valid writable pointers.
-    unsafe {
-        if libc_ext::clock_gettime(sys_clk, (&raw mut raw).cast()) != 0 {
-            return last_errno();
-        }
-        ts.cast::<UvTimespec64>().write(UvTimespec64 {
-            tv_sec: raw.tv_sec,
-            tv_nsec: raw.tv_nsec as i32,
-        });
-    }
-    0
 }
 
 // --- Memory ---
