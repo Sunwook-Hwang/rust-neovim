@@ -174,20 +174,19 @@ pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
     }
 }
 pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a valid Exarg; `reovim_base::option_values::RUNTIMEPATH.as_ptr()` and `runtime` (when non-null) are NUL-terminated.
+    let mut mods = [0u8; 1024];
+    let mut len = 0;
+    if native::modifier_tab() > 0 || native::modifier_split() != 0 {
+        let mut multi = false;
+        len = super::ex_docmd_retired::add_current_win_cmd_modifiers(&mut mods, &mut multi);
+        assert!(len < mods.len());
+    }
+    let Err(msg) = super::ex_docmd_retired::reovim_ui_command_lua(0, &mods[..len], e.arg_cstr())
+    else {
+        return;
+    };
+    // SAFETY: `os_getenv_noalloc` returns null or a NUL-terminated env value on the main thread.
     unsafe {
-        let mut error = empty_error();
-        let mut mods = [0u8; 1024];
-        let mut len = 0;
-        if native::modifier_tab() > 0 || native::modifier_split() != 0 {
-            let mut multi = false;
-            len = super::ex_docmd_retired::add_current_win_cmd_modifiers(&mut mods, &mut multi);
-            assert!(len < mods.len());
-        }
-        super::ex_docmd_retired::reovim_ui_command_lua(0, &mods[..len], e.arg_cstr(), &mut error);
-        if error.kind == -1 {
-            return;
-        }
         let runtime = os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
         if runtime.is_null() {
             super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MissingVimruntime);
@@ -202,25 +201,14 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
             };
             super::ex_docmd_retired::reovim_ui_command_error(err);
         }
-        let msg = (!error.message.is_null()).then(|| CStr::from_ptr(error.message.cast()));
-        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MultilineEmsg(msg));
-        api_clear_error((&mut error as *mut ApiError).cast());
     }
+    super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MultilineEmsg(msg.as_deref()));
 }
 pub(crate) fn reovim_ex_lsp(e: &mut ExCommand<'_>) {
-    let mut error = empty_error();
-    super::ex_docmd_retired::reovim_ui_command_lua(1, &[], e.arg_cstr(), &mut error);
-    // SAFETY: `error` was filled by the call above; its message is NUL-terminated when set and freed once.
-    unsafe {
-        if error.kind != -1 {
-            let msg = if error.message.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(error.message.cast())
-            };
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::LuaError(msg));
-        }
-        api_clear_error((&raw mut error).cast());
+    if let Err(msg) = super::ex_docmd_retired::reovim_ui_command_lua(1, &[], e.arg_cstr()) {
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::LuaError(
+            msg.as_deref().unwrap_or(c""),
+        ));
     }
 }
 pub(crate) fn reovim_ex_nogui(e: &mut ExCommand<'_>) {

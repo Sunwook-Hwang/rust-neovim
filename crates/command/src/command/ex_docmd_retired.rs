@@ -926,7 +926,11 @@ impl UiLuaCommand {
     }
 }
 
-pub(super) fn reovim_ui_command_lua(kind: i32, mods: &[u8], arg: &CStr, err: &mut ApiError) {
+pub(super) fn reovim_ui_command_lua(
+    kind: i32,
+    mods: &[u8],
+    arg: &CStr,
+) -> Result<(), Option<std::ffi::CString>> {
     let command = UiLuaCommand::from_raw(kind);
     let arg_obj = api_object_str(borrowed_cstr(arg));
     let mods_obj = api_object_str(ApiString {
@@ -942,7 +946,12 @@ pub(super) fn reovim_ui_command_lua(kind: i32, mods: &[u8], arg: &CStr, err: &mu
         capacity: count,
         items: items.as_mut_ptr(),
     };
-    // SAFETY: Static Lua chunk string, valid argument objects, and live `ApiError` pointer on the editor main thread.
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: Static Lua chunk string, valid argument objects, and live `ApiError` on the editor main thread;
+    // the error is always cleared before returning.
     unsafe {
         nlua_exec(
             borrowed_cstr(command.chunk()),
@@ -950,8 +959,17 @@ pub(super) fn reovim_ui_command_lua(kind: i32, mods: &[u8], arg: &CStr, err: &mu
             args,
             K_RET_NIL_BOOL,
             ptr::null_mut(),
-            err,
+            &mut err,
         );
+        let result = if err.kind == -1 {
+            Ok(())
+        } else {
+            let msg =
+                (!err.message.is_null()).then(|| CStr::from_ptr(err.message.cast()).to_owned());
+            Err(msg)
+        };
+        crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut err).cast());
+        result
     }
 }
 
