@@ -295,11 +295,11 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_expand_cmdline, (xp: &reovim_base::expand::Expand, text: *const u8, column: i32, count: *mut i32, matches: *mut *mut *mut u8) -> i32, co::reovim_expand_cmdline(xp, text, column, count, matches));
     cmp_e_safe!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_list_range, (text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32, co::reovim_get_list_range(text, first, last));
-    cmp_e_safe!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(character, shift));
+    cmp_e_safe!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(&co::command_line::current(), character, shift));
     cmp_e_safe!(
         reovim_upcall_feat_cmp_unputcmdline,
         (),
-        co::reovim_unputcmdline()
+        co::reovim_unputcmdline(&co::command_line::current())
     );
     cmp_e_safe!(reovim_upcall_feat_cmp_script_get, (command: *mut c_void, length: *mut usize) -> *mut u8, cog::c_script_get(command, length));
     cmp_e_safe!(reovim_upcall_feat_cmp_getcmdline, (firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8, cog::c_getcmdline(firstc, count, indent, do_concat));

@@ -132,12 +132,13 @@ impl CommandLine {
             .map_or(0, |text| text.len() as i32)
     }
 
-    /// A copy of the first `length` bytes.
-    pub(super) fn used_bytes(&self) -> Vec<u8> {
-        let length = usize::try_from(self.length.get()).unwrap_or(0);
-        self.text.borrow().as_ref().map_or_else(Vec::new, |text| {
-            text[..length].iter().map(Cell::get).collect()
-        })
+    /// Replaces the content of `bytes` with the first `length` bytes.
+    pub(super) fn read_into(&self, bytes: &mut Vec<u8>) {
+        bytes.clear();
+        if let Some(text) = self.text.borrow().as_ref() {
+            let length = usize::try_from(self.length.get()).unwrap_or(0);
+            bytes.extend(text[..length].iter().map(Cell::get));
+        }
     }
 
     /// An empty text with room for `length` bytes and some typing.
@@ -147,7 +148,7 @@ impl CommandLine {
         } else {
             length as usize + 20
         };
-        *self.text.borrow_mut() = Some(vec![Cell::new(0); size].into());
+        *self.text.borrow_mut() = Some(std::iter::repeat_n(Cell::new(0), size).collect());
     }
 
     /// Makes room for `length` bytes, keeping the text. Returns the old text when it moved.
@@ -218,9 +219,18 @@ fn set_current(line: Rc<CommandLine>) {
 /// Makes a fresh record current. The line that was being entered, if any, becomes its `previous`
 /// and is returned for `end`.
 pub(super) fn begin() -> Option<Rc<CommandLine>> {
-    let outer = Some(current()).filter(|line| line.is_active());
-    set_current(Rc::new(CommandLine::new(outer.clone())));
-    outer
+    CURRENT.with(|current| {
+        let mut current = current.borrow_mut();
+        if let Some(line) = current.as_mut().filter(|line| !line.is_active())
+            && let Some(unused) = Rc::get_mut(line)
+        {
+            *unused = CommandLine::new(None);
+            return None;
+        }
+        let outer = current.take().filter(|line| line.is_active());
+        *current = Some(Rc::new(CommandLine::new(outer.clone())));
+        outer
+    })
 }
 
 /// Goes back to the record `begin` returned.

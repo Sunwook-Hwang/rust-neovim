@@ -28,7 +28,7 @@ pub(super) fn init_line(first: i32, indent: i32, line: &CommandLine) {
         line.overstrike.set(false);
         line.first.set(if first == b'@' as i32 { 0 } else { first });
         line.indent.set(if first > 0 { indent } else { 0 });
-        reovim_alloc_cmdbuff(indent.wrapping_add(50));
+        line.allocate(indent.wrapping_add(50));
         line.length.set(0);
         line.position.set(0);
         *line.text_ptr() = 0;
