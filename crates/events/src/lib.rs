@@ -130,7 +130,6 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_do_autocmd_uienter, ar::do_autocmd_uienter, (chanid: u64, attached: bool));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_focusgained, ar::do_autocmd_focusgained, (gained: bool));
     ac_export!(reovim_upcall_ev_ac_do_filetype_autocmd, ar::do_filetype_autocmd, (buf: *mut c_void, force: bool) -> bool);
-    ac_export!(reovim_upcall_ev_ac_getnextac, ar::getnextac, (c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_do_termresponse_autocmd, ar::do_termresponse_autocmd, (sequence: ApiString));
 
     #[unsafe(export_name = "reovim_upcall_ev_ac_dump_fire_stats")]

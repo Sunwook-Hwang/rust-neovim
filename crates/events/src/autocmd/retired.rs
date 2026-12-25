@@ -58,8 +58,9 @@ pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_m
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as should_abort;
 pub(super) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_do_cmdline as do_cmdline, reovim_upcall_l4e_expand_sfile as expand_sfile,
+    reovim_upcall_l4e_expand_sfile as expand_sfile,
     reovim_upcall_l4e_get_pressedreturn as get_pressedreturn,
+    reovim_upcall_l4e_run_lines as run_lines,
     reovim_upcall_l4e_set_pressedreturn as set_pressedreturn,
 };
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
@@ -812,21 +813,6 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
     data: *mut ApiObject,
 ) -> bool {
     dispatch::apply_group(event, fname, fname_io, force, group, buf, eap, data.cast())
-}
-
-/// `char *getnextac(int c, void *cookie, int indent, bool do_concat)`: the `do_cmdline`
-/// getter of the engine host, hence `C-unwind` (the `Getter` type).
-///
-/// # Safety
-/// Retains the C entry point contract of the retired `autocmd.c`.
-pub unsafe extern "C-unwind" fn getnextac(
-    _c: i32,
-    cookie: *mut c_void,
-    _indent: i32,
-    _do_concat: bool,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `cookie` points to a live `ActiveCommand` for the duration of the call.
-    execution::getnext(unsafe { &mut *cookie.cast() })
 }
 
 /// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it

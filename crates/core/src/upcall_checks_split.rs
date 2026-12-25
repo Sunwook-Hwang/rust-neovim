@@ -925,11 +925,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_get_sourced_lnum
 );
 check_upcall_same!(
-    reovim_upcall_rt_getsourceline,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_getsourceline,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_getsourceline
-);
-check_upcall_same!(
     reovim_upcall_rt_new_script_item,
     reovim_state::upcalls_runtime::reovim_upcall_rt_new_script_item,
     reovim_runtime::upcall_exports::reovim_upcall_rt_new_script_item
@@ -968,11 +963,6 @@ check_upcall_same!(
     reovim_upcall_rt_search_path_validate,
     reovim_state::upcalls_runtime::reovim_upcall_rt_search_path_validate,
     reovim_runtime::upcall_exports::reovim_upcall_rt_search_path_validate
-);
-check_upcall_same!(
-    reovim_upcall_rt_script_state,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_script_state,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_script_state
 );
 check_upcall_same!(
     reovim_upcall_rt_source_runtime,

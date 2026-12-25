@@ -122,8 +122,6 @@ pub(super) fn reovim_userfunc_source_name() -> *const u8 {
 
 pub(super) use super::super::debugger::retired::entry_dbg_breakpoint as reovim_userfunc_breakpoint;
 
-pub use super::reovim_user_get_func_line as reovim_userfunc_get_func_line_unwind;
-
 pub(super) fn print_message(code: i32, text: Option<&core::ffi::CStr>, number: i64) {
     // SAFETY: Formats a verbose user-function trace message with valid NUL-terminated strings on the main thread.
     unsafe {

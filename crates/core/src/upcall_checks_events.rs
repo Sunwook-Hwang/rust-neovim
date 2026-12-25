@@ -93,7 +93,6 @@ check_upcall_ev!(reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, (bool));
 check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd_uienter, (u64, bool));
 check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd_focusgained, (bool));
 check_upcall_ev!(reovim_upcall_ev_ac_do_filetype_autocmd, (*mut c_void, bool) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_getnextac, (i32, *mut c_void, i32, bool) -> *mut u8);
 check_upcall_ev!(reovim_upcall_ev_ac_do_termresponse_autocmd, (ApiString));
 check_upcall_ev!(reovim_upcall_ev_ac_dump_fire_stats, ());
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_window_needed, (*mut c_void) -> bool);

@@ -9,6 +9,7 @@ type HashTable = crate::hashtab::HashTable;
 use crate::value::abi_types::ExCommand;
 use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
 use core::ffi::c_void;
+use reovim_base::line_source::LineSource;
 use reovim_base::typed_refs::LiveBufferMut;
 type B = bool;
 type N = i32;
@@ -406,6 +407,11 @@ unsafe extern "Rust" {
     pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
+    pub safe fn reovim_upcall_l4e_run_lines(
+        line: Option<&core::ffi::CStr>,
+        source: Option<&dyn LineSource>,
+        flags: N,
+    ) -> N;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
     pub safe fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&Tv>) -> Vec<u8>;
@@ -436,6 +442,14 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_iteration_next(_: V, _: &core::ffi::CStr) -> B {
         false
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_run_lines(
+        _: Option<&core::ffi::CStr>,
+        _: Option<&dyn LineSource>,
+        _: N,
+    ) -> N {
+        0
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {

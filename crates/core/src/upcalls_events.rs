@@ -151,12 +151,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_do_autocmd_uienter(chanid: u64, attached: bool);
     pub fn reovim_upcall_ev_ac_do_autocmd_focusgained(gained: bool);
     pub fn reovim_upcall_ev_ac_do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool;
-    pub fn reovim_upcall_ev_ac_getnextac(
-        c: i32,
-        cookie: *mut c_void,
-        indent: i32,
-        do_concat: bool,
-    ) -> *mut u8;
     pub fn reovim_upcall_ev_ac_do_termresponse_autocmd(sequence: ApiString);
     pub safe fn reovim_upcall_ev_ac_dump_fire_stats();
     pub safe fn reovim_upcall_ev_ac_autocmd_window_needed(buf: *mut c_void) -> bool;
@@ -311,7 +305,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_autocmd_uienter(u64, bool);
         reovim_upcall_ev_ac_do_autocmd_focusgained(bool);
         reovim_upcall_ev_ac_do_filetype_autocmd(*mut c_void, bool) -> bool;
-        reovim_upcall_ev_ac_getnextac(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_ev_ac_do_termresponse_autocmd(ApiString);
         reovim_upcall_ev_ch_for_each_native(extern "C" fn(*mut c_void, *mut c_void), *mut c_void);
         reovim_upcall_ev_ch_incref_native(*mut c_void);

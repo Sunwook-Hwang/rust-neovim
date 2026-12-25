@@ -171,7 +171,6 @@ pub struct FixedItem<const N: usize> {
 #[repr(C)]
 pub struct Call {
     pub function: *mut Function,
-    pub line: i32,
     pub fixed: [FixedItem<21>; 12],
     pub locals: Dict,
     pub local_scope: FixedItem<1>,

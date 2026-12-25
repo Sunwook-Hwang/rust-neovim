@@ -283,12 +283,8 @@ pub(super) fn apply(
                 }
                 let errors = reovim_base::editor_globals::did_emsg();
                 let pressed = super::retired::get_pressedreturn();
-                super::retired::do_cmdline(
-                    ptr::null_mut(),
-                    Some(crate::autocmd::retired::getnextac),
-                    ptr::addr_of_mut!(apc).cast(),
-                    CMD_FLAGS,
-                );
+                let source = execution::HandlerSource::new(ptr::NonNull::from(&mut apc));
+                super::retired::run_lines(None, Some(&source), CMD_FLAGS);
                 reovim_base::editor_globals::adjust_did_emsg(errors);
                 super::retired::set_pressedreturn(pressed);
                 if super::retired::nesting() == 1 {

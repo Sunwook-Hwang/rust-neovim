@@ -10,13 +10,8 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::line_source::{BodyState, LineSource, SourceKind};
+use reovim_base::line_source::{LineSource, SourceKind};
 use reovim_command::command::lines::{command_source, source_of_getter};
-/// What the line loop keeps about the script that `cookie` reads.
-pub(crate) fn script_state(cookie: *mut c_void) -> *const BodyState {
-    // SAFETY: `cookie` points to a valid `Cookie`.
-    unsafe { &raw const (*cookie.cast::<Cookie>()).state }
-}
 pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
     // SAFETY: Callers pass the pair of a running command.
     getter

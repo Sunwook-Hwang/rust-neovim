@@ -1,15 +1,12 @@
 //! The sources of command lines, and the lines a loop keeps to run them again.
 use super::ex_docmd_retired::{line_native as native, normal_native};
-use crate::value::expression::evaluator::userfunc::running_function;
 use crate::{completion::boundary::reovim_getcmdline, value::abi_types::Exarg};
 use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::line_source::{
-    BodyKind, LineSource, RunningBody, SourceCookie, SourceKind, SourceLine,
-};
+use reovim_base::line_source::{LineSource, RunningBody, SourceCookie, SourceKind, SourceLine};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// A line of a `:while` or `:for` loop, kept to run it again.
 pub struct StoredLine {
@@ -44,13 +41,23 @@ fn source_line(number: Option<i32>) -> i32 {
 }
 /// The lines of a `:while` or `:for` loop: those kept so far, then those of the source the loop is in.
 pub(super) struct LoopSource<'a> {
-    pub lines: &'a RefCell<Vec<StoredLine>>,
+    pub lines: RefCell<Vec<StoredLine>>,
     /// The index of the line that runs.
     pub current: Cell<usize>,
     /// The loop runs again: it ends at its last kept line.
-    pub repeating: bool,
+    pub repeating: Cell<bool>,
     /// The keyboard when there is none.
-    pub inner: Option<&'a dyn LineSource>,
+    inner: Option<&'a dyn LineSource>,
+}
+impl<'a> LoopSource<'a> {
+    pub fn new(inner: Option<&'a dyn LineSource>) -> Self {
+        Self {
+            lines: RefCell::default(),
+            current: Cell::new(0),
+            repeating: Cell::new(false),
+            inner,
+        }
+    }
 }
 impl LineSource for LoopSource<'_> {
     fn next_line(&self, prompt: i32, indent: i32, join: bool) -> Option<SourceLine> {
@@ -61,7 +68,7 @@ impl LineSource for LoopSource<'_> {
             source_line(Some(stored.number));
             return Some(SourceLine::copy_of(stored.text().to_bytes()));
         }
-        if self.repeating {
+        if self.repeating.get() {
             return None;
         }
         let line = match self.inner {
@@ -84,60 +91,29 @@ impl LineSource for LoopSource<'_> {
         self.inner.map_or(SourceCookie::NONE, LineSource::cookie)
     }
 }
-/// A source that is still a getter function and what it reads.
+/// A source that is still a getter function and what it reads: the keyboard, or a List.
 pub(super) struct GetterSource {
     getter: Getter,
-    cookie: SourceCookie,
+    cookie: *mut c_void,
 }
 impl GetterSource {
     /// # Safety
     /// `cookie` belongs to `getter`, and what it reads outlives this source.
-    pub unsafe fn new(getter: Getter, cookie: SourceCookie) -> Self {
+    pub unsafe fn new(getter: Getter, cookie: *mut c_void) -> Self {
         Self { getter, cookie }
-    }
-}
-/// What `getter` reads.
-pub(super) fn getter_kind(getter: Getter) -> SourceKind {
-    let raw = getter as *const c_void;
-    if raw == normal_native::function_getter() {
-        SourceKind::Function
-    } else if raw == normal_native::source_getter() {
-        SourceKind::Script
-    } else if normal_native::ex_getter().is_some_and(|ex| ptr::fn_addr_eq(ex, getter)) {
-        SourceKind::ExPrompt
-    } else if raw == crate::autocmd::retired::getnextac as *const c_void {
-        SourceKind::Autocommand
-    } else {
-        SourceKind::Other
     }
 }
 impl LineSource for GetterSource {
     fn next_line(&self, prompt: i32, indent: i32, join: bool) -> Option<SourceLine> {
         // SAFETY: `new` was given the cookie of this getter, which returns null or a line of its own.
-        unsafe { SourceLine::from_raw((self.getter)(prompt, self.cookie.as_ptr(), indent, join)) }
+        unsafe { SourceLine::from_raw((self.getter)(prompt, self.cookie, indent, join)) }
     }
     fn kind(&self) -> SourceKind {
-        self.cookie.kind()
-    }
-    fn body(&self) -> Option<RunningBody<'_>> {
-        // SAFETY: A function getter comes with a call, a script getter with the cookie of a script.
-        unsafe {
-            match self.kind() {
-                SourceKind::Function => Some(running_function(&*self.cookie.as_ptr().cast())),
-                SourceKind::Script => Some(RunningBody {
-                    kind: BodyKind::Script,
-                    state: &*crate::runtime::lines::script_state(self.cookie.as_ptr()),
-                }),
-                _ => None,
-            }
+        if normal_native::ex_getter().is_some_and(|ex| ptr::fn_addr_eq(ex, self.getter)) {
+            SourceKind::ExPrompt
+        } else {
+            SourceKind::Other
         }
-    }
-    fn line_number(&self) -> Option<i32> {
-        (self.kind() == SourceKind::Script)
-            .then(|| self.body().map_or(0, |body| body.state.line.get()))
-    }
-    fn cookie(&self) -> SourceCookie {
-        self.cookie
     }
 }
 /// The getter of every running command: `cookie` is the `Option<&dyn LineSource>` it reads from.

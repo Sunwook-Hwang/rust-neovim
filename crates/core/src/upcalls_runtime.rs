@@ -9,7 +9,6 @@ use crate::value::{
     expr_types::StackEntry,
 };
 use core::ffi::c_void;
-use reovim_base::line_source::BodyState;
 
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
@@ -51,12 +50,6 @@ unsafe extern "C-unwind" {
         should_free: *mut bool,
     ) -> *mut u8;
     pub fn reovim_upcall_rt_get_sourced_lnum(fgetline: Option<Getter>, cookie: *mut c_void) -> i32;
-    pub fn reovim_upcall_rt_getsourceline(
-        c: i32,
-        cookie: *mut c_void,
-        indent: i32,
-        do_concat: bool,
-    ) -> *mut u8;
     pub fn reovim_upcall_rt_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void;
     pub fn reovim_upcall_rt_script_autoload(name: *const u8, name_len: usize, reload: bool)
     -> bool;
@@ -69,7 +62,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_free_autoload_scriptnames();
     pub fn reovim_upcall_rt_search_path_validate();
     pub fn reovim_upcall_rt_rtp_generation() -> u64;
-    pub fn reovim_upcall_rt_script_state(cookie: *mut c_void) -> *const BodyState;
     pub fn reovim_upcall_rt_runtime_inspect(arena: *mut Arena) -> Array;
     pub fn reovim_upcall_rt_runtime_get_named(
         lua: bool,
@@ -143,7 +135,6 @@ mod test_stubs {
         reovim_upcall_rt_get_lib_dir() -> *mut u8;
         reovim_upcall_rt_get_scriptname(ScriptContext, *mut bool) -> *mut u8;
         reovim_upcall_rt_get_sourced_lnum(Option<Getter>, *mut c_void) -> i32;
-        reovim_upcall_rt_getsourceline(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_rt_new_script_item(*mut u8, *mut i32) -> *mut c_void;
         reovim_upcall_rt_script_autoload(*const u8, usize, bool) -> bool;
         reovim_upcall_rt_script_is_lua(i32) -> bool;
@@ -156,7 +147,6 @@ mod test_stubs {
         reovim_upcall_rt_free_autoload_scriptnames();
         reovim_upcall_rt_search_path_validate();
         reovim_upcall_rt_rtp_generation() -> u64;
-        reovim_upcall_rt_script_state(*mut c_void) -> *const BodyState;
         reovim_upcall_rt_runtime_inspect(*mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named(bool, Array, bool, *mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named_thread(bool, Array, bool) -> Array;

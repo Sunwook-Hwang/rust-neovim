@@ -27,8 +27,6 @@ pub(super) fn curbuf_ptr() -> *mut *mut c_void {
 pub(super) fn curwin_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
-// Only its address is taken (`source_getter_identity`).
-pub(super) use crate::runtime::retired::c_getsourceline as getsourceline;
 
 /// `K_BS` (`TERMCAP2KEY('k', 'b')`).
 pub(super) const K_BS: i32 = -25195;

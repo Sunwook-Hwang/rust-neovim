@@ -102,6 +102,14 @@ e!(reovim_upcall_l4e_ex_file, (a: *mut Exarg), cwr::reovim_ex_file(&mut ExComman
 pub fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N {
     csv::run_command(command)
 }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_run_lines(
+    line: Option<&core::ffi::CStr>,
+    source: Option<&dyn reovim_base::line_source::LineSource>,
+    flags: N,
+) -> N {
+    ccl::run_lines(line, source, flags)
+}
 e!(reovim_upcall_l4e_do_exedit, (a: *mut Exarg, b: V), ce::reovim_do_exedit(a, b));
 e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b));
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
@@ -162,20 +170,3 @@ e!(reovim_upcall_l4e_cmd_body_enter_finally, (a: V) -> V, Box::into_raw(Box::new
 e_safe!(reovim_upcall_l4e_cmd_body_leave_try, (a: V, b: V, c: B) -> B, body_leave_try(a, b, c));
 e!(reovim_upcall_l4e_cmd_body_pending_free, (a: V), drop(Box::from_raw(a.cast::<cm::commandline::PendingTry>())));
 e!(reovim_upcall_l4e_cmd_body_end, (a: V), Box::from_raw(a.cast::<cm::commandline::CompiledBody>()).end());
-
-#[cfg(test)]
-mod getter_identity_tests {
-    /// `do_cmdline` tells a user-function body from a sourced script by comparing the
-    /// getter's address with `function_getter()`. Two distinct functions only share an
-    /// address when the linker happens to fold one into the other, so the getter user
-    /// functions run with must be the very function `function_getter()` returns.
-    #[test]
-    fn do_cmdline_recognises_the_getter_user_functions_run_with() {
-        let passed = crate::value::expression::evaluator::userfunc::retired::reovim_userfunc_get_func_line_unwind
-            as *const core::ffi::c_void;
-        assert_eq!(
-            crate::command::ex_docmd_retired::normal_native::function_getter(),
-            passed
-        );
-    }
-}

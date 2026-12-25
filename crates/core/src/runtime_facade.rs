@@ -29,10 +29,6 @@ pub mod commands {
     pub use crate::upcalls_runtime::reovim_upcall_rt_do_source as do_source;
 }
 
-pub mod lines {
-    pub use crate::upcalls_runtime::reovim_upcall_rt_script_state as script_state;
-}
-
 pub mod named {
     pub use crate::upcalls_runtime::{
         reovim_upcall_rt_runtime_get_named as reovim_runtime_get_named,
@@ -50,7 +46,6 @@ pub mod retired {
         reovim_upcall_rt_find_script_by_name as c_find_script_by_name,
         reovim_upcall_rt_get_scriptname as c_get_scriptname,
         reovim_upcall_rt_get_sourced_lnum as c_get_sourced_lnum,
-        reovim_upcall_rt_getsourceline as c_getsourceline,
         reovim_upcall_rt_new_script_item as c_new_script_item,
         reovim_upcall_rt_script_autoload as c_script_autoload,
         reovim_upcall_rt_script_is_lua as c_script_is_lua,

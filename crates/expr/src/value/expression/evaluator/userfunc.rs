@@ -8,9 +8,12 @@ use crate::value::TypedPayload;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use crate::value::expression::safe_tv;
+use core::cell::Cell;
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
-use reovim_base::line_source::{BodyKind, BodyState, RunningBody};
+use reovim_base::line_source::{
+    BodyKind, BodyState, LineSource, RunningBody, SourceCookie, SourceKind, SourceLine,
+};
 use reovim_features::ex_eval::{
     cleanup::cleanup_conditionals,
     conditionals::{ConditionalStack, pending},
@@ -330,7 +333,11 @@ pub(super) fn host_verbose() -> i64 {
 
 #[inline]
 pub(super) fn func_aborted(fp: &Function) -> bool {
-    fp.flags & FC_ABORT != 0
+    error_ends(fp.flags & FC_ABORT != 0)
+}
+/// Whether an error has ended a function that `aborts` or not.
+fn error_ends(aborts: bool) -> bool {
+    aborts
         && reovim_base::editor_globals::did_emsg() != 0
         && !reovim_features::reovim_upcall_feat_ex_aborted_in_try()
 }
@@ -969,23 +976,6 @@ function!(safe get_funccal,reovim_user_get_funccal,()->*mut Call,{
         fc
     }
 });
-/// The function that `call` runs, as `do_cmdline` sees it.
-pub fn running_function(call: &Call) -> RunningBody<'_> {
-    let function = call.function;
-    // SAFETY: A call holds a reference to its function, whose name is `name_len` bytes and a NUL.
-    unsafe {
-        RunningBody {
-            kind: BodyKind::Function {
-                name: CStr::from_bytes_with_nul_unchecked(core::slice::from_raw_parts(
-                    name(function),
-                    (*function).name_len + 1,
-                )),
-                aborts: (*function).flags & FC_ABORT != 0,
-            },
-            state: &call.state,
-        }
-    }
-}
 #[derive(Clone, Copy)]
 enum CallSlot {
     Current,
@@ -2077,31 +2067,103 @@ pub fn dump_userfunc_stats() {
     }
 }
 
-function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
-    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline` on the editor main thread.
-    unsafe {
-        let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;let state=&(*fc).state;
-        if state.is_outdated() {
-            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
-        }
-        if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_end(cookie);}
-        let mut line=ptr::null_mut();
-        if !func_aborted(&*fp) && !state.finished.get() {
-            while (*fc).line<(*fp).lines.len && (*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize)).is_null(){(*fc).line+=1;}
-            if (*fc).line<(*fp).lines.len {
-                let source=*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize);
-                line = OwnedXString::from_bytes(CStr::from_ptr(source.cast()).to_bytes()).into_raw();
-                FUNC_LINE_COPIES.fetch_add(1,core::sync::atomic::Ordering::Relaxed);(*fc).line+=1;*retired::reovim_userfunc_source_line()=(*fc).line;
-                if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_start(cookie);}
+/// The body of the function that a call runs, line by line.
+struct FunctionSource<'a> {
+    /// Its lines; where a line took in the ones that continue it, those are null.
+    lines: &'a [*mut u8],
+    /// How many of them were read.
+    read: Cell<usize>,
+    body: RunningBody<'a>,
+    call: SourceCookie,
+}
+impl<'a> FunctionSource<'a> {
+    fn new(call: &'a Call) -> Self {
+        // SAFETY: A call holds a reference to its function, which is not redefined while it runs and
+        // whose name is `name_len` bytes and a NUL; the profiler only reads the call.
+        unsafe {
+            let function = &*call.function;
+            Self {
+                lines: ga_ptrs(&function.lines),
+                read: Cell::new(0),
+                body: RunningBody {
+                    kind: BodyKind::Function {
+                        name: CStr::from_bytes_with_nul_unchecked(core::slice::from_raw_parts(
+                            name(call.function),
+                            function.name_len + 1,
+                        )),
+                        aborts: function.flags & FC_ABORT != 0,
+                    },
+                    state: &call.state,
+                },
+                call: SourceCookie::new(
+                    SourceKind::Function,
+                    ptr::from_ref(call).cast_mut().cast(),
+                ),
             }
         }
-        if state.stops_at(|| *retired::reovim_userfunc_source_line()) {
-            retired::reovim_userfunc_breakpoint(name(fp),*retired::reovim_userfunc_source_line());
-            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
-        }
-        line
     }
-});
+}
+impl LineSource for FunctionSource<'_> {
+    fn next_line(&self, _: i32, _: i32, _: bool) -> Option<SourceLine> {
+        let BodyKind::Function { name, aborts } = self.body.kind else {
+            return None;
+        };
+        let state = self.body.state;
+        let name = name.as_ptr().cast_mut().cast();
+        // SAFETY: The lines are texts of the running function; `name` is its name and `call` runs it.
+        unsafe {
+            let next_breakpoint = || {
+                state.set_breakpoint(
+                    crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(
+                        false,
+                        name,
+                        *retired::reovim_userfunc_source_line(),
+                    ),
+                );
+            };
+            if state.is_outdated() {
+                next_breakpoint();
+            }
+            let profiling = reovim_base::editor_globals::do_profiling() == 1;
+            if profiling {
+                crate::profile::reovim_profile_function_line_end(self.call.as_ptr());
+            }
+            let mut line = None;
+            if !error_ends(aborts) && !state.finished.get() {
+                let mut read = self.read.get();
+                while let Some(&text) = self.lines.get(read) {
+                    read += 1;
+                    if !text.is_null() {
+                        line = Some(SourceLine::copy_of(CStr::from_ptr(text.cast()).to_bytes()));
+                        break;
+                    }
+                }
+                self.read.set(read);
+                if line.is_some() {
+                    FUNC_LINE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    *retired::reovim_userfunc_source_line() = read as i32;
+                    if profiling {
+                        crate::profile::reovim_profile_function_line_start(self.call.as_ptr());
+                    }
+                }
+            }
+            if state.stops_at(|| *retired::reovim_userfunc_source_line()) {
+                retired::reovim_userfunc_breakpoint(name, *retired::reovim_userfunc_source_line());
+                next_breakpoint();
+            }
+            line
+        }
+    }
+    fn kind(&self) -> SourceKind {
+        SourceKind::Function
+    }
+    fn body(&self) -> Option<RunningBody<'_>> {
+        Some(self.body)
+    }
+    fn cookie(&self) -> SourceCookie {
+        self.call
+    }
+}
 
 /// Where a function named by an lvalue is: `dict` is null when that is not in a Dictionary, `item`
 /// when the Dictionary does not have the key yet.
@@ -3909,7 +3971,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let saved_error = reovim_base::editor_globals::take_did_emsg();
         if failed_default && ((*fp).flags & FC_ABORT != 0 || reovim_base::editor_globals::trylevel()>0){reovim_base::editor_globals::set_did_emsg(1);}
         else if lambda{if let Some(&line_ptr) = ga_ptrs::<u8>(&(*fp).lines).first() {let expression=CStr::from_ptr(line_ptr.add(7).cast());reovim_base::editor_globals::add_ex_nesting_level(1);evaluate_prefix(expression,&mut *result);reovim_base::editor_globals::add_ex_nesting_level(-1);}}
-        else if !vm::try_run(&mut *fc, &*fp, if count <= 0 || args.is_null() { &[] } else { core::slice::from_raw_parts(args, count as usize) }){crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(ptr::null_mut(), Some(reovim_user_get_func_line), fc.cast(), retired::DOCMD_FUNC_FLAGS);}
+        else if !vm::try_run(&mut *fc, &*fp, if count <= 0 || args.is_null() { &[] } else { core::slice::from_raw_parts(args, count as usize) }){crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(None, Some(&FunctionSource::new(&*fc)), retired::DOCMD_FUNC_FLAGS);}
         if let Some(cur) = fn_host::current_call().as_mut() {
             handle_defer_one(cur);
         }

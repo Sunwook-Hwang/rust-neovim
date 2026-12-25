@@ -55,6 +55,7 @@ c!(reovim_upcall_l4e_get_address, (*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut
 c!(reovim_upcall_l4e_append_redir, (*mut u8, usize, U, U));
 c!(reovim_upcall_l4e_ex_file, (*mut Exarg));
 r!(reovim_upcall_l4e_do_cmdline_cmd, (&core::ffi::CStr) -> N);
+r!(reovim_upcall_l4e_run_lines, (Option<&core::ffi::CStr>, Option<&dyn reovim_base::line_source::LineSource>, N) -> N);
 // `reovim-text` lies below the crate of `upcalls_l4_eval` and declares it itself.
 const _: fn(&core::ffi::CStr) -> N = reovim_text::upcalls::reovim_upcall_l4e_do_cmdline_cmd;
 c!(reovim_upcall_l4e_do_exedit, (*mut Exarg, V));

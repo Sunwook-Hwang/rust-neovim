@@ -501,7 +501,6 @@ fn create_environment(
         (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(env.cast_const().cast(), clear_env, is_terminal, is_rpc, pty_name)).cast()
     }
 }
-use crate::autocmd::retired::getnextac;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave as ui_ext_cmdline_block_leave;
 pub(super) use crate::profile::script_line_end;
@@ -611,7 +610,6 @@ const getexline: Getter =
     };
 pub(crate) use crate::autocmd::retired::do_doautocmd;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
-use crate::runtime::retired::c_getsourceline as getsourceline;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
 use crate::startup::main_retired::getout;
 pub(crate) use crate::storage::buffer_retired::goto_buffer;
@@ -1514,17 +1512,6 @@ pub mod normal_native {
     pub(crate) fn ex_getter() -> Option<Getter> {
         Some(getexline)
     }
-    #[inline]
-    pub(crate) fn function_getter() -> *const c_void {
-        // The getter user functions run with: a different function with the same body only
-        // compares equal when the linker folds the two.
-        crate::value::expression::evaluator::userfunc::retired::reovim_userfunc_get_func_line_unwind
-            as *const c_void
-    }
-    #[inline]
-    pub(crate) fn source_getter() -> *const c_void {
-        getsourceline as *const c_void
-    }
 }
 
 pub(crate) mod ui_native {
@@ -1630,10 +1617,6 @@ pub(crate) mod editing_native {
 /// Former `CommandlineHost` fields, read directly from Native globals/callbacks.
 pub(crate) mod commandline_native {
     use super::*;
-    #[inline]
-    pub(crate) fn source_getter() -> *const c_void {
-        getsourceline as *const c_void
-    }
     #[inline]
     pub(crate) fn recursive() -> *mut i32 {
         commandline_recursive_ptr()

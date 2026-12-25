@@ -13,7 +13,11 @@ use core::{
     ops::ControlFlow,
     ptr,
 };
-use reovim_base::{editor_globals::SharedCStr, typed_refs::LiveBuffer};
+use reovim_base::{
+    editor_globals::SharedCStr,
+    line_source::{LineSource, SourceKind, SourceLine},
+    typed_refs::LiveBuffer,
+};
 fn borrowed(text: Option<&CStr>) -> ApiString {
     match text {
         None => ApiString {
@@ -516,13 +520,31 @@ fn write_current_sctx(sctx: ScriptContext) {
     slot.set_int(8, sctx.line);
     slot.set_long(16, sctx.channel as i64);
 }
-pub(super) fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
+/// The commands of the handlers that match an event. Those that are callbacks run when they are read.
+pub(super) struct HandlerSource(ptr::NonNull<ActiveCommand>);
+impl HandlerSource {
+    /// # Safety
+    /// `active` lives until the source is dropped.
+    pub(super) unsafe fn new(active: ptr::NonNull<ActiveCommand>) -> Self {
+        Self(active)
+    }
+}
+impl LineSource for HandlerSource {
+    fn next_line(&self, _: i32, _: i32, _: bool) -> Option<SourceLine> {
+        // SAFETY: `new` was given a record that is still alive.
+        getnext(unsafe { &mut *self.0.as_ptr() })
+    }
+    fn kind(&self) -> SourceKind {
+        SourceKind::Autocommand
+    }
+}
+fn getnext(apc: &mut ActiveCommand) -> Option<SourceLine> {
     next(apc);
     if apc.last_pattern.is_null() {
-        return ptr::null_mut();
+        return None;
     }
     enum Action {
-        Command(*mut u8),
+        Command(SourceLine),
         Callback {
             initial_oneshot: bool,
             copy: CallbackSnapshot,
@@ -542,8 +564,8 @@ pub(super) fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
         super::retired::set_nested(ac.nested);
         write_current_sctx(ac.script);
         apc.script = ac.script;
-        if !ac.command.is_null() {
-            let cmd = duplicate(super::groups::opt_cstr(ac.command));
+        if let Some(command) = super::groups::opt_cstr(ac.command) {
+            let cmd = SourceLine::copy_of(command.to_bytes());
             if oneshot {
                 registry::release(ac);
             }
@@ -576,7 +598,7 @@ pub(super) fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
                     registry::release(ac);
                 });
             }
-            duplicate_bytes(&[])
+            SourceLine::copy_of(&[])
         }
     };
     if apc.index < apc.size {
@@ -584,7 +606,7 @@ pub(super) fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
     } else {
         apc.index = usize::MAX;
     }
-    result
+    Some(result)
 }
 fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
     // SAFETY: Main thread; `short` is a NUL-terminated path and `buf` is null or a live `buf_T`.

@@ -1,7 +1,7 @@
 //! Command-line loops, conditional unwinding and error environments remain in Rust.
 use super::{
     execution::reovim_do_one_cmd,
-    lines::{Getter, GetterSource, LoopSource, StoredLine, getter_kind, source_of_getter},
+    lines::{Getter, GetterSource, LoopSource, StoredLine, source_of_getter},
     normal::{
         DebugState, reovim_handle_did_throw, reovim_restore_debug, reovim_save_debug,
         reovim_verbose_command,
@@ -24,13 +24,10 @@ use crate::{
     garray::string_len,
 };
 use core::{
-    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::line_source::{
-    BodyKind, LineSource, RunningBody, SourceCookie, SourceKind, SourceLine,
-};
+use reovim_base::line_source::{BodyKind, LineSource, RunningBody, SourceKind, SourceLine};
 fn commandline_error_text(kind: i32) -> &'static CStr {
     match kind {
         0 => c"E169: Command too recursive",
@@ -122,7 +119,6 @@ pub unsafe fn reovim_do_cmdline(
         if let Some(source) = source_of_getter(getter as *const c_void, cookie) {
             return run_lines(cmdline, Some(source), flags);
         }
-        let cookie = SourceCookie::new(getter_kind(getter), cookie);
         run_lines(cmdline, Some(&GetterSource::new(getter, cookie)), flags)
     }
 }
@@ -140,7 +136,8 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
         let mut did_block = false;
         let mut result = 1;
         let mut stack = ConditionalStack::default();
-        let lines: RefCell<Vec<StoredLine>> = RefCell::default();
+        // A command borrows it only while it runs; between commands its lines are plainly this loop's.
+        let mut in_loop = LoopSource::new(source);
         let mut current_line: usize = 0;
         let mut saved_debug = DebugState::default();
         let mut private_messages: *mut Message = ptr::null_mut();
@@ -245,7 +242,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             {
                 reovim_base::editor_globals::set_did_emsg(0);
             }
-            if stack.loop_level > 0 && current_line < lines.borrow().len() {
+            if stack.loop_level > 0 && current_line < in_loop.lines.get_mut().len() {
                 if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                     if is_function {
                         super::ex_docmd_retired::func_line_end(function_cookie());
@@ -265,12 +262,9 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                         );
                     }
                 }
-                let number = {
-                    let lines = lines.borrow();
-                    let stored = &lines[current_line];
-                    (next, line_end) = copy.hold(stored.text());
-                    stored.number
-                };
+                let stored = &in_loop.lines.get_mut()[current_line];
+                let number = stored.number;
+                (next, line_end) = copy.hold(stored.text());
                 *super::ex_docmd_retired::reovim_commandline_source_line() = number;
                 if let Some(body) = body.filter(|body| body.state.stops_at(|| number)) {
                     commandline_native::breakpoint(
@@ -335,13 +329,13 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 line_end = next.add(string_len(next));
             }
             let mut before = 0;
-            let in_loop = stack.loop_level > 0
+            let keeps_lines = stack.loop_level > 0
                 || has_loop_cmd(core::slice::from_raw_parts(
                     next,
                     line_end.offset_from(next) as usize,
                 ));
-            let loop_source = in_loop.then(|| {
-                let mut kept = lines.borrow_mut();
+            if keeps_lines {
+                let kept = in_loop.lines.get_mut();
                 let repeating = current_line < kept.len();
                 if !repeating {
                     kept.push(StoredLine::new(
@@ -350,17 +344,9 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                     ));
                 }
                 before = current_line as i32;
-                LoopSource {
-                    lines: &lines,
-                    current: Cell::new(current_line),
-                    repeating,
-                    inner: source,
-                }
-            });
-            let command_source = match &loop_source {
-                Some(in_loop) => Some(in_loop as &dyn LineSource),
-                None => source,
-            };
+                in_loop.current.set(current_line);
+                in_loop.repeating.set(repeating);
+            }
             reovim_base::editor_globals::set_did_endif(false);
             let previous_count = count;
             count += 1;
@@ -385,6 +371,11 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             *commandline_native::recursive() += 1;
             let kept = next;
             let mut line = next;
+            let command_source = if keeps_lines {
+                Some(&in_loop as &dyn LineSource)
+            } else {
+                source
+            };
             next = reovim_do_one_cmd(&mut line, &mut line_end, flags, &mut stack, command_source);
             if line != kept && line != copy.start() {
                 // The command put a text of its own in place of the line.
@@ -392,7 +383,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 copy.capacity = 0;
             }
             *commandline_native::recursive() -= 1;
-            if let Some(in_loop) = &loop_source {
+            if keeps_lines {
                 current_line = in_loop.current.get();
             }
             if next.is_null() {
@@ -425,7 +416,11 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                         current_line = start as usize;
                         stack.loop_flags |= loop_flag::HAD_LOOP;
                         super::ex_docmd_retired::line_breakcheck();
-                        let first = lines.borrow().get(current_line).map(|line| line.number);
+                        let first = in_loop
+                            .lines
+                            .get_mut()
+                            .get(current_line)
+                            .map(|line| line.number);
                         if let Some(body) = body
                             && let Some(number) = first
                         {
@@ -443,7 +438,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 }
             }
             if stack.loop_level == 0 {
-                let mut kept = lines.borrow_mut();
+                let kept = in_loop.lines.get_mut();
                 if let Some(last) = kept.last() {
                     *super::ex_docmd_retired::reovim_commandline_source_line() = last.number;
                     kept.clear();
@@ -487,7 +482,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
         }
         drop(copy);
         reovim_base::editor_globals::set_did_emsg_syntax(false);
-        lines.borrow_mut().clear();
+        in_loop.lines.get_mut().clear();
         if let Some(open) = stack.top().map(|level| level.flags) {
             if !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
@@ -585,10 +580,6 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
 }
 
 pub use self::reovim_do_cmdline as do_cmdline;
-
-pub fn source_getter() -> *const c_void {
-    commandline_native::source_getter()
-}
 
 /// `do_cmdline`'s shell around a user-function body for the compiled runner (RS-044):
 /// the same prologue, per-command exception bookkeeping and epilogue as running the

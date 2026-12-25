@@ -1,5 +1,7 @@
 //! Source files, buffer ranges and strings under a nestable script context.
-use super::{ScriptContext, reovim_estack_pop, reovim_estack_push, retired, scripts};
+use super::{
+    ScriptContext, reader::ScriptSource, reovim_estack_pop, reovim_estack_push, retired, scripts,
+};
 use crate::{
     allocation::{xfree, xstrdup},
     environment::expand::expand_env_owned,
@@ -7,7 +9,6 @@ use crate::{
     garray::{GArray, ga_clear_strings},
     options::{field, load, vimrc_found},
     upcalls::{nlua_exec_file, nlua_exec_ga},
-    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline,
     value::{
         abi_types::Exarg,
         expr_types::SavedCall,
@@ -18,7 +19,8 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::line_source::BodyState;
+use reovim_base::line_source::{BodyState, LineSource, SourceLine};
+use reovim_command::command::commandline::run_lines;
 
 pub(super) struct Cookie {
     pub(super) file: Option<super::script_bytes::ScriptReader>,
@@ -167,17 +169,18 @@ fn buffer_is_lua() -> bool {
             .is_some_and(|name| has_lua_extension_bytes(name.to_bytes(), ic))
 }
 
-fn source_vim(cookie: &mut Cookie) -> *mut u8 {
-    // SAFETY: `cookie` is a valid `Cookie` on the main editor thread.
-    unsafe {
-        let raw = ptr::from_mut(cookie).cast();
-        let mut line = super::reader::reovim_getsourceline(0, raw, 0, true);
-        if !line.is_null()
-            && CStr::from_ptr(line.cast())
-                .to_bytes()
-                .starts_with(&[0xef, 0xbb, 0xbf])
-        {
-            let conversion = &raw mut cookie.conversion;
+/// Runs the script, and returns its first line: that one stays until the script has ended.
+fn source_vim(cookie: &mut Cookie) -> Option<SourceLine> {
+    let source = ScriptSource::new(cookie);
+    let mut line = source.next_line(0, 0, true);
+    let without_mark = line
+        .as_deref()
+        .and_then(|line| line.to_bytes().strip_prefix(&[0xef, 0xbb, 0xbf]))
+        .map(SourceLine::copy_of);
+    if let Some(mut text) = without_mark {
+        // SAFETY: The conversion lives as long as `source`, and no line is being read.
+        line = unsafe {
+            let conversion = &raw mut (*source.cookie().as_ptr().cast::<Cookie>()).conversion;
             convert_setup(
                 conversion,
                 c"utf-8".as_ptr().cast_mut().cast(),
@@ -187,20 +190,16 @@ fn source_vim(cookie: &mut Cookie) -> *mut u8 {
                     .cast_mut()
                     .cast(),
             );
-            let text = line.add(3);
-            let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
-            let replacement = if converted.is_null() {
-                xstrdup(text)
-            } else {
-                converted
-            };
-            xfree(line.cast());
-            line = replacement;
+            SourceLine::from_raw(string_convert(
+                conversion.cast_const(),
+                text.as_mut_ptr(),
+                ptr::null_mut(),
+            ))
         }
-        // Nested Ex getters recognize scripts by the native callback's address.
-        do_cmdline(line, Some(source_getter_fn()), raw, 0x01 | 0x02 | 0x04);
-        line
+        .or(Some(text));
     }
+    run_lines(line.as_deref(), Some(&source), 0x01 | 0x02 | 0x04);
+    line
 }
 
 fn alternate_rc_tail(tail: &mut [u8]) -> bool {
@@ -416,7 +415,7 @@ pub(crate) fn reovim_do_source_ext(
             && !ex_lua
             && !buffer_is_lua()
             && eap.is_some_and(retired::source_range_is_lua);
-        let mut firstline = ptr::null_mut();
+        let mut firstline = None;
         if fname.is_none() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name.as_mut_ptr());
         } else if !item.is_null() && load::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF) {
@@ -454,19 +453,12 @@ pub(crate) fn reovim_do_source_ext(
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);
         }
         cookie.cleanup();
-        if !firstline.is_null() {
-            xfree(firstline.cast());
-        }
+        drop(firstline);
         if text.is_none() && post {
             autocmd(retired::EVENT_SOURCEPOST, name_cstr(&name));
         }
         1
     }
-}
-
-/// `source_getter` as the `Getter` callback it is.
-fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
-    crate::upcall_exports::reovim_upcall_rt_getsourceline
 }
 
 #[cfg(test)]

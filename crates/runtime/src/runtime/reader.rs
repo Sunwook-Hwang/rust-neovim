@@ -7,9 +7,9 @@ use crate::{
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     value::mbyte::reovim_string_convert_ext,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
+use core::{ffi::CStr, marker::PhantomData, ptr};
+use reovim_base::line_source::{
+    BodyKind, BodyState, LineSource, RunningBody, SourceCookie, SourceKind, SourceLine,
 };
 
 use reovim_expr::value::expression::evaluator::debugger::retired::{
@@ -126,15 +126,52 @@ fn continued(bytes: &[u8]) -> bool {
     )
 }
 
-pub(crate) fn reovim_getsourceline(
-    _c: i32,
-    cookie: *mut c_void,
-    _indent: i32,
-    concat: bool,
-) -> *mut u8 {
-    // SAFETY: `cookie` points to a valid `Cookie` on the main thread.
+/// The lines of a script. The commands that run between them reach its cookie too, so a borrow of it
+/// ends with the line that it reads.
+pub(super) struct ScriptSource<'a> {
+    state: &'a BodyState,
+    cookie: SourceCookie,
+    owner: PhantomData<&'a mut Cookie>,
+}
+impl<'a> ScriptSource<'a> {
+    pub(super) fn new(cookie: &'a mut Cookie) -> Self {
+        let cookie = ptr::from_mut(cookie);
+        // SAFETY: The cookie is lent to this source, and its state is all cells.
+        unsafe {
+            Self {
+                state: &(*cookie).state,
+                cookie: SourceCookie::new(SourceKind::Script, cookie.cast()),
+                owner: PhantomData,
+            }
+        }
+    }
+}
+impl LineSource for ScriptSource<'_> {
+    fn next_line(&self, _: i32, _: i32, join: bool) -> Option<SourceLine> {
+        // SAFETY: The cookie is lent to this source, and no command holds it while a line is read; the
+        // line is an allocation of its own.
+        unsafe { SourceLine::from_raw(read_script_line(&mut *self.cookie.as_ptr().cast(), join)) }
+    }
+    fn kind(&self) -> SourceKind {
+        SourceKind::Script
+    }
+    fn body(&self) -> Option<RunningBody<'_>> {
+        Some(RunningBody {
+            kind: BodyKind::Script,
+            state: self.state,
+        })
+    }
+    fn line_number(&self) -> Option<i32> {
+        Some(self.state.line.get())
+    }
+    fn cookie(&self) -> SourceCookie {
+        self.cookie
+    }
+}
+
+fn read_script_line(cookie: &mut Cookie, concat: bool) -> *mut u8 {
+    // SAFETY: Main thread; the lines of the cookie are allocations of its own.
     unsafe {
-        let cookie = &mut *cookie.cast::<Cookie>();
         let from_buffer = cookie.from_memory;
         if cookie.state.is_outdated() && !from_buffer {
             cookie.state.set_breakpoint(dbg_find_breakpoint(

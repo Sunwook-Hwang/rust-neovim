@@ -78,7 +78,6 @@ e!(reovim_upcall_rt_estack_sfile, (which: i32) -> *mut u8, rt::reovim_estack_sfi
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
 e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));
 e!(reovim_upcall_rt_get_sourced_lnum, (fgetline: Option<Getter>, cookie: *mut c_void) -> i32, rt::lines::reovim_get_sourced_lnum(fgetline, cookie));
-e!(reovim_upcall_rt_getsourceline, (c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8, rt::reader::reovim_getsourceline(c, cookie, indent, do_concat));
 e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out));
 e!(reovim_upcall_rt_script_autoload, (name: *const u8, name_len: usize, reload: bool) -> bool, rt::autoload::reovim_script_autoload(name, name_len, reload));
 e!(reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));
@@ -103,7 +102,6 @@ e!(
     rt::cache::reovim_runtime_search_path_validate()
 );
 e!(reovim_upcall_rt_rtp_generation, () -> u64, rt::cache::rtp_generation());
-e!(reovim_upcall_rt_script_state, (cookie: *mut c_void) -> *const BodyState, rt::lines::script_state(cookie));
 e!(reovim_upcall_rt_runtime_inspect, (arena: *mut Arena) -> Array, rt::named::reovim_runtime_inspect(arena));
 e!(reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: Array, all: bool, arena: *mut Arena) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
 e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
