@@ -106,9 +106,10 @@ fn format_oom_report(size: usize, report: &mut [u8; 96]) -> usize {
 #[cfg(not(test))]
 pub(crate) fn reovim_allocation_report(size: usize) {
     let mut report = [0u8; 96];
-    let _ = format_oom_report(size, &mut report);
-    // SAFETY: `report` holds the NUL-terminated message and `emsg` copies synchronously.
-    unsafe { crate::upcalls::emsg(report.as_ptr()) };
+    let len = format_oom_report(size, &mut report);
+    if let Ok(msg) = core::ffi::CStr::from_bytes_with_nul(&report[..len]) {
+        crate::upcalls::emsg_cstr(msg);
+    }
 }
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
