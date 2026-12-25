@@ -282,10 +282,6 @@ pub const WINDOW_CURSORLINE_OPTION: usize = 1048;
 pub const WINDOW_SHOWBREAK: usize = 1064;
 /// `offsetof(buf_T,terminal)`
 pub const BUFFER_TERMINAL: usize = 12480;
-/// `offsetof(exarg_T,force_ff)`
-pub const COMMAND_FORCE_FORMAT: usize = 144;
-/// `offsetof(exarg_T,force_bin)`
-pub const COMMAND_FORCE_BINARY: usize = 132;
 /// `offsetof(win_T,w_p_so)`
 pub const WINDOW_SCROLLOFF: usize = 1160;
 /// `offsetof(buf_T,b_p_bkc)`
@@ -566,8 +562,6 @@ pub const CMDPREVIEW_PREVIEW_FLAG: u32 = 134217728;
 pub const CMDPREVIEW_RANGE_FLAG: u32 = 1;
 /// `kExprFlagsDisallowEOC`
 pub const CMDLINE_EXPRESSION_FLAGS: i32 = 2;
-/// `offsetof(exarg_T,argt)`
-pub const COMPLETION_EX_ARGUMENT_FLAGS: usize = 68;
 /// `MB_MAXBYTES`
 pub const COMPLETION_MAX_CHARACTER_BYTES: usize = 21;
 /// `HLF_WM`

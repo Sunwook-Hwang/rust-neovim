@@ -4429,25 +4429,22 @@ safe_export!(reovim_cmdpreview_restore_state, (info:*mut c_void) -> (), {
 });
 
 safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) -> bool, {
-    let mut command_storage=[0usize; 128];
+    let mut command=crate::value::abi_types::Exarg::new();
     let mut parsed_storage=[0usize; 128];
-    let command=command_storage.as_mut_ptr().cast::<c_void>();
     let parsed=parsed_storage.as_mut_ptr().cast::<c_void>();
     let mut text=copy_text(line.text_ptr());
     let mut message=ptr::null();
     reovim_base::editor_globals::add_emsg_off(1);
-    let valid=crate::options::host::cmdpreview_parse(&mut text,command,parsed,&mut message);
+    let valid=crate::options::host::cmdpreview_parse(&mut text,(&raw mut command).cast(),parsed,&mut message);
     reovim_base::editor_globals::add_emsg_off(-(1));
     if !valid { crate::allocation::xfree(text.cast());return false; }
-    let layout=crate::completion::ex_getln_retired::c_reovim_cmdpreview_dispatch_layout();
-    let flags=load::<u32>(command,*layout);
+    let flags=command.argt;
     if flags & crate::options::CMDPREVIEW_PREVIEW_FLAG==0 {
-        crate::options::retired::undo_cmdmod(field(parsed,*layout.add(3)));
+        crate::options::retired::undo_cmdmod(parsed.cast());
         crate::allocation::xfree(text.cast());return false;
     }
     reovim_cursorcmd(line);reovim_cmdline_ui_flush();
-    let first=field::<i32>(command,*layout.add(1));let last=field::<i32>(command,*layout.add(2));
-    if flags & crate::options::CMDPREVIEW_RANGE_FLAG!=0 && *first>*last { ptr::swap(first,last); }
+    if flags & crate::options::CMDPREVIEW_RANGE_FLAG!=0 && command.line1>command.line2 { core::mem::swap(&mut command.line1,&mut command.line2); }
     let mut saved_storage=[0usize; 128];
     let saved=saved_storage.as_mut_ptr().cast::<c_void>();
     let mut split = reovim_base::option_values::INCCOMMAND.first_byte()==b's';
@@ -4469,7 +4466,7 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut tried=[0usize; 16];
     crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
-    let mut preview=crate::options::retired::execute_cmd(command,parsed,true);
+    let mut preview=crate::options::retired::execute_cmd((&raw mut command).cast(),parsed,true);
     crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
     if error.kind!= -1 { crate::options::host::command_clear_error(&mut error);preview=0; }
     if split && preview==2 {

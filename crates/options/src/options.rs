@@ -751,13 +751,14 @@ export!(reovim_get_fileformat, (buffer:*const c_void) -> i32, {
 });
 export!(reovim_get_fileformat_force, (buffer:*const c_void, command:*const c_void) -> i32, {
     let buffer = buffer.cast_mut();
-    let command = command.cast_mut();
-    let character = if !command.is_null() && load::<i32>(command, COMMAND_FORCE_FORMAT) != 0 {
-        load::<i32>(command, COMMAND_FORCE_FORMAT)
+    let (format, binary) = command
+        .cast::<crate::value::abi_types::Exarg>()
+        .as_ref()
+        .map_or((0, 0), |command| (command.force_ff, command.force_bin));
+    let character = if format != 0 {
+        format
     } else {
-        let binary = if !command.is_null() && load::<i32>(command, COMMAND_FORCE_BINARY) != 0 {
-            load::<i32>(command, COMMAND_FORCE_BINARY) == 1
-        } else { BufferRef::from_raw_unchecked(buffer).read(buf::BINARY) != 0 };
+        let binary = if binary != 0 { binary == 1 } else { BufferRef::from_raw_unchecked(buffer).read(buf::BINARY) != 0 };
         if binary { return 0; }
         *BufferRef::from_raw_unchecked(buffer).read(buf::FORMAT) as i32
     };

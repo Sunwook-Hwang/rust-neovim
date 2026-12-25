@@ -116,7 +116,6 @@ static CMDPREVIEW_STATE_LAYOUT: [usize; 27] = [
     24, 0, 48, 56, 304, 136, 56, 248, 7704, 7728, 224, 4, 8, 0, 0, 16, 8, 20, 24, 36, 48, 56, 0, 8,
     20, 48, 52,
 ];
-static CMDPREVIEW_DISPATCH_LAYOUT: [usize; 4] = [68, 84, 88, 0];
 static CMDLINE_EXECUTE_LAYOUT: [usize; 2] = [704, 24];
 static CMDLINE_ENTER_LAYOUT: [usize; 3] = [640, 1016, 40];
 
@@ -191,11 +190,6 @@ pub fn c_reovim_cmdpreview_state_layout() -> *const usize {
 /// Returns the current `cmdpreview_ns` value.
 pub fn c_reovim_cmdpreview_namespace() -> i32 {
     cmdpreview_ns()
-}
-
-/// Returns the static preview dispatch layout table.
-pub fn c_reovim_cmdpreview_dispatch_layout() -> *const usize {
-    CMDPREVIEW_DISPATCH_LAYOUT.as_ptr()
 }
 
 /// Returns the editor-thread `cmdpreview_ns` slot pointer.
