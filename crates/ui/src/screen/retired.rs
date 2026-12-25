@@ -84,14 +84,7 @@ pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, 
 }
 /// `HL_ATTR(HLF_MSG)`
 pub(crate) fn reovim_screen_message_highlight() -> i32 {
-    // SAFETY: `hl_attr_active` global table is live on the main editor thread.
-    unsafe {
-        *(*globals::hl_attr_active
-            .get()
-            .cast_const()
-            .cast::<*mut i32>())
-        .add(63)
-    }
+    crate::statusline::retired::reovim_status_global_attribute(63)
 }
 /// `ui_call_win_extmark(grid, win, ns, (Integer)mark, row, column);`
 pub(super) fn reovim_screen_send_window_extmark(
@@ -201,7 +194,7 @@ entry!(redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
 entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
 entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
 entry!(safe screen_invalidate_highlights => super::reovim_screen_invalidate_highlights, ());
-entry!(@emit redraw_curbuf_later, (kind: i32), reovim_redraw_curbuf_later(kind));
+entry!(safe redraw_curbuf_later => reovim_redraw_curbuf_later, (kind: i32));
 entry!(@emit redraw_buf_later, (buf: *mut c_void, kind: i32), {
     if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buf) {
         reovim_redraw_buf_later(b, kind);

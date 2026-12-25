@@ -4,11 +4,23 @@ use crate::{input::complete::PopupItem, menu::ownership::Menu};
 use core::ffi::c_void;
 
 // C entry points of the retired `popupmenu.c`, calling the Rust controllers directly.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `popupmenu.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{$body}
-}}
+macro_rules! entry {
+    (safe $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?, $body:expr) => {
+        /// Retains the C entry point of the retired `popupmenu.c`.
+        #[unsafe(export_name = $c)]
+        pub extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `popupmenu.c`; Native editor state is live.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
+}
 entry!(
     "pum_display",
     pum_display,
@@ -16,7 +28,7 @@ entry!(
     // SAFETY: C caller guarantees `array` holds `size` valid `PopupItem`s on the main thread.
     unsafe { super::reovim_pum_display(array, size, selected, array_changed, cmd_startcol) }
 );
-entry!("pum_redraw", pum_redraw, (), super::reovim_pum_redraw());
+entry!(safe "pum_redraw", pum_redraw, (), super::reovim_pum_redraw());
 entry!(
     "pum_set_info",
     pum_set_info,
@@ -28,50 +40,50 @@ entry!(
     }
 );
 entry!(
-    "pum_undisplay",
+    safe "pum_undisplay",
     pum_undisplay,
     (immediate: bool),
     super::reovim_pum_undisplay(immediate)
 );
 entry!(
-    "pum_check_clear",
+    safe "pum_check_clear",
     pum_check_clear,
     (),
     super::reovim_pum_check_clear()
 );
-entry!("pum_clear", pum_clear, (), super::reovim_pum_clear());
+entry!(safe "pum_clear", pum_clear, (), super::reovim_pum_clear());
 entry!(
-    "pum_visible",
+    safe "pum_visible",
     pum_visible,
     () -> bool,
     super::reovim_pum_visible()
 );
 entry!(
-    "pum_drawn",
+    safe "pum_drawn",
     pum_drawn,
     () -> bool,
     super::reovim_pum_drawn()
 );
 entry!(
-    "pum_invalidate",
+    safe "pum_invalidate",
     pum_invalidate,
     (),
     super::reovim_pum_invalidate()
 );
 entry!(
-    "pum_recompose",
+    safe "pum_recompose",
     pum_recompose,
     (),
     super::reovim_pum_recompose()
 );
 entry!(
-    "pum_ext_select_item",
+    safe "pum_ext_select_item",
     pum_ext_select_item,
     (item: i32, insert: bool, finish: bool),
     super::reovim_pum_ext_select_item(item, insert, finish)
 );
 entry!(
-    "pum_get_height",
+    safe "pum_get_height",
     pum_get_height,
     () -> i32,
     super::reovim_pum_get_height()
@@ -108,7 +120,7 @@ entry!(
     }
 );
 entry!(
-    "pum_ui_flush",
+    safe "pum_ui_flush",
     pum_ui_flush,
     (),
     super::reovim_pum_ui_flush()
