@@ -6,11 +6,23 @@ use super::{
 use crate::{
     allocation::{xfree, xstrdup},
     extmark,
-    options::field,
     storage::{buffer, change::views, memline, undo},
 };
 use core::ptr;
 use reovim_base::diff_blocks::next_block;
+use reovim_state::typed_refs::{buf, win};
+
+fn adjust_cursor_line(line: i32, first: i32, end: i32, added: i32, max_lines: i32) -> i32 {
+    if line < first {
+        line
+    } else if line >= end {
+        (line + added).min(max_lines)
+    } else if added < 0 {
+        first
+    } else {
+        line
+    }
+}
 
 struct Region {
     first: i32,
@@ -55,13 +67,16 @@ impl Region {
     fn replace_lines(&self, block: &BlockSpan, from: usize) -> i32 {
         // SAFETY: a diff buffer leaves the list before it is freed and `curbuf` is valid on the main thread.
         unsafe {
-            let mut empty = buffer::reovim_buffer_empty(*crate::value::window::host::current_buf());
+            let mut empty = buffer::reovim_buffer_empty(
+                crate::value::window::host::curbuf_live()
+                    .expect("live curbuf")
+                    .as_ptr(),
+            );
             let mut added = 0;
             for _ in 0..self.delete {
-                empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::buf::LINES)
+                empty = crate::value::window::host::curbuf_live()
+                    .expect("live curbuf")
+                    .read(buf::LINES)
                     == 1;
                 if memline::reovim_ml_delete_current(self.first, 0) == 1 {
                     added -= 1;
@@ -73,7 +88,7 @@ impl Region {
                     break;
                 };
                 let nr = block.line[from] + self.skip_start + i;
-                if nr > source.read(reovim_state::typed_refs::buf::LINES) {
+                if nr > source.read(buf::LINES) {
                     break;
                 }
                 let line = xstrdup(memline::reovim_ml_get_buf(source.as_ptr(), nr));
@@ -81,10 +96,9 @@ impl Region {
                 xfree(line.cast());
                 added += 1;
                 if empty
-                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *crate::value::window::host::current_buf(),
-                    )
-                    .read(reovim_state::typed_refs::buf::LINES)
+                    && crate::value::window::host::curbuf_live()
+                        .expect("live curbuf")
+                        .read(buf::LINES)
                         == 2
                 {
                     empty = false;
@@ -108,39 +122,23 @@ impl Region {
                     added,
                     0,
                 );
-                let cursor = field::<i32>(
-                    *crate::value::window::host::current_win(),
-                    crate::value::window::host::win_cursor(),
-                );
-                if *cursor >= self.first {
-                    if *cursor >= end {
-                        *cursor = (*cursor + added).min(
-                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                                *crate::value::window::host::current_buf(),
-                            )
-                            .read(reovim_state::typed_refs::buf::LINES),
-                        );
-                    } else if added < 0 {
-                        *cursor = self.first;
-                    }
+                let max_lines = crate::value::window::host::curbuf_live()
+                    .expect("live curbuf")
+                    .read(buf::LINES);
+                let mut curwin =
+                    crate::value::window::host::curwin_live_mut().expect("live curwin");
+                let mut pos = curwin.read(win::CURSOR);
+                let next_line = adjust_cursor_line(pos.line, self.first, end, added, max_lines);
+                if next_line != pos.line {
+                    pos.line = next_line;
+                    curwin.write(win::CURSOR, pos);
                 }
             }
-            extmark::abi::reovim_em_extmark_adjust(
-                *crate::value::window::host::current_buf(),
-                self.first,
-                end - 1,
-                i32::MAX,
-                added,
-                1,
-            );
-            views::reovim_change_lines(
-                *crate::value::window::host::current_buf(),
-                self.first,
-                0,
-                end,
-                added,
-                true,
-            );
+            let curbuf = crate::value::window::host::curbuf_live()
+                .expect("live curbuf")
+                .as_ptr();
+            extmark::abi::reovim_em_extmark_adjust(curbuf, self.first, end - 1, i32::MAX, added, 1);
+            views::reovim_change_lines(curbuf, self.first, 0, end, added, true);
         }
     }
 }
@@ -212,5 +210,19 @@ pub(super) fn reovim_diffgetput(
         if current == to {
             offset += added;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adjust_cursor_line;
+
+    #[test]
+    fn adjust_cursor_line_clamps_shifts_and_preserves_before_region() {
+        assert_eq!(adjust_cursor_line(2, 5, 10, 3, 20), 2);
+        assert_eq!(adjust_cursor_line(10, 5, 10, 3, 20), 13);
+        assert_eq!(adjust_cursor_line(19, 5, 10, 5, 20), 20);
+        assert_eq!(adjust_cursor_line(7, 5, 10, -2, 20), 5);
+        assert_eq!(adjust_cursor_line(7, 5, 10, 2, 20), 7);
     }
 }
