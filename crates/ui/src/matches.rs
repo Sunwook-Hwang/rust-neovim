@@ -106,6 +106,17 @@ pub(crate) struct Match {
     group: i32,
     conceal: i32,
     matched: Matched,
+    /// Where it was highlighted in the line drawn last. The next redraw starts from it: the text
+    /// of a closed fold is not searched, but the end of its line asks for these columns.
+    last: Cell<Highlighted>,
+}
+
+/// The columns of a line that a match highlights.
+#[derive(Clone, Copy, Default)]
+struct Highlighted {
+    start: i32,
+    end: i32,
+    positional: bool,
 }
 
 /// The matches of a window by rising priority, equal priorities in the order they were added.
@@ -147,6 +158,16 @@ impl DrawnMatch {
     fn is_multiline(&self) -> bool {
         !self.stopped
             && matches!(&self.of.matched, Matched::Pattern { program, .. } if program.is_multiline())
+    }
+}
+
+impl Drop for DrawnMatch {
+    fn drop(&mut self) {
+        self.of.last.set(Highlighted {
+            start: self.search.start,
+            end: self.search.end,
+            positional: self.search.positional,
+        });
     }
 }
 
@@ -463,8 +484,12 @@ pub(crate) fn init_search_hl(win: LiveWindow<'_>, search: &mut Search, matches: 
 }
 
 fn draw_match(of: Rc<Match>, buffer: *mut c_void) -> DrawnMatch {
+    let last = of.last.get();
     let mut search = empty_search();
     search.buffer = buffer;
+    search.start = last.start;
+    search.end = last.end;
+    search.positional = last.positional;
     // SAFETY: the highlight groups are read and the clock is started on the main editor thread.
     unsafe {
         if of.group != 0 {
@@ -1230,6 +1255,7 @@ pub(crate) fn match_add(
         group,
         conceal,
         matched,
+        last: Cell::default(),
     };
     let redraw = redraw_positions(win.as_ref(), &item);
     MATCHES.with_borrow_mut(|lists| {
