@@ -53,11 +53,9 @@ pub(crate) fn reovim_ex_exit(e: &mut ExCommand<'_>) {
     if reovim_cmd_check_more(false, force) == 1 && only_one_window() {
         reovim_base::editor_globals::set_exiting(true);
     }
-    // SAFETY: `e` is the running command, and the current window and buffer are live.
-    let stay = unsafe {
-        (e.cmdidx == id(1) || super::ex_cmds_retired::bufIsChanged(cur_buffer()))
-            && super::ex_docmd_retired::do_write(e) == 0
-    } || quit_is_vetoed(live_window(), false, force)
+    let stay = ((e.cmdidx == id(1) || host::is_buffer_changed(live_buffer()))
+        && super::ex_docmd_retired::do_write(e) == 0)
+        || quit_is_vetoed(live_window(), false, force)
         || reovim_cmd_check_more(true, force) == 0
         || (only_one_window() && reovim_cmd_changed_any(force, false));
     if stay {
@@ -525,9 +523,10 @@ fn matches_command(command: i32, indices: &[usize]) -> bool {
 pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
     let old = cur_window();
     let tab = matches_command(e.cmdidx, &[15, 30, 14]);
-    // SAFETY: The current buffer is live.
-    if unsafe { crate::storage::buffer_retired::bt_quickfix(cur_buffer()) }
-        && super::buffer_commands::modifier_tab() == 0
+    if crate::storage::buffer::buffer_type_live(
+        live_buffer(),
+        crate::storage::buffer::BufferTypeKind::Quickfix,
+    ) && super::buffer_commands::modifier_tab() == 0
     {
         if e.cmdidx == id(20) {
             e.set_cmdidx(id(13));
@@ -554,10 +553,7 @@ fn open_in_tab(e: &mut ExCommand<'_>, old: *mut c_void) {
     } else {
         e.line2 + 1
     };
-    let name = (!e.arg.is_null()).then(|| {
-        // SAFETY: The argument is NUL-terminated.
-        unsafe { core::ffi::CStr::from_ptr(e.arg.cast()) }
-    });
+    let name = (!e.arg.is_null()).then(|| e.arg_cstr());
     if super::ex_docmd_retired::win_new_tabpage(after, name, true, None).is_none() {
         return;
     }
