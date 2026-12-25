@@ -67,16 +67,33 @@ const ESTACK_NAME: usize = 8;
 // Thread-local highlight-group state previously held in `static mut` globals.
 
 #[derive(Clone, Copy)]
+pub(crate) struct NameSpan {
+    block: usize,
+    start: usize,
+    len: usize,
+}
+
+impl NameSpan {
+    pub(super) const fn empty() -> Self {
+        Self {
+            block: 0,
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct GroupSlot {
     group: Group,
-    name_len: usize,
+    name_span: NameSpan,
 }
 
 impl GroupSlot {
     const fn zeroed() -> Self {
         Self {
             group: Group::zeroed(),
-            name_len: 0,
+            name_span: NameSpan::empty(),
         }
     }
 }
@@ -93,8 +110,9 @@ thread_local! {
 
 const NAME_BLOCK_SIZE: usize = 4096;
 
-/// Stores a copy of `bytes` with a NUL behind it until `clear_highlight_names`.
-pub(super) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
+/// Stores a copy of `bytes` with a NUL behind it until `clear_highlight_names`,
+/// returning both the stable C pointer and its safe `NameSpan` index.
+pub(super) fn alloc_name_span(bytes: &[u8]) -> (*mut u8, NameSpan) {
     let size = bytes.len() + 1;
     HIGHLIGHT_NAMES.with_borrow_mut(|blocks| {
         if blocks
@@ -103,12 +121,25 @@ pub(super) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
         {
             blocks.push(Vec::with_capacity(size.max(NAME_BLOCK_SIZE)));
         }
+        let block_idx = blocks.len() - 1;
         let block = blocks.last_mut().expect("a block was just added");
         let start = block.len();
         block.extend_from_slice(bytes);
         block.push(0);
-        block.as_mut_ptr().wrapping_add(start)
+        (
+            block.as_mut_ptr().wrapping_add(start),
+            NameSpan {
+                block: block_idx,
+                start,
+                len: bytes.len(),
+            },
+        )
     })
+}
+
+/// Stores a copy of `bytes` with a NUL behind it until `clear_highlight_names`.
+pub(super) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
+    alloc_name_span(bytes).0
 }
 
 pub(super) fn clear_highlight_names() {
@@ -126,8 +157,22 @@ pub(super) fn get_group(index: i32) -> Group {
 pub(super) fn group_name_ptr_len(index: i32) -> (*mut u8, usize) {
     HIGHLIGHT_GROUPS.with(|g| {
         let slot = g.borrow()[index as usize];
-        (slot.group.name, slot.name_len)
+        (slot.group.name, slot.name_span.len)
     })
+}
+
+/// Copies group `index`'s name into `buf` (highlight names are capped at 200 bytes),
+/// releasing all thread-local borrows before returning so callers can invoke callbacks safely.
+pub(super) fn copy_group_name(index: i32, buf: &mut [u8; 200]) -> &[u8] {
+    let span = HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize].name_span);
+    if span.len == 0 {
+        return &[];
+    }
+    let len = span.len.min(buf.len());
+    HIGHLIGHT_NAMES.with_borrow(|blocks| {
+        buf[..len].copy_from_slice(&blocks[span.block][span.start..span.start + len]);
+    });
+    &buf[..len]
 }
 
 pub(super) fn set_group(index: i32, value: Group) {
@@ -140,7 +185,7 @@ pub(super) fn update_group<R>(index: i32, f: impl FnOnce(&mut Group) -> R) -> R 
     HIGHLIGHT_GROUPS.with(|g| f(&mut g.borrow_mut()[index as usize].group))
 }
 
-pub(super) fn push_group_with_name_len(value: Group, name_len: usize) -> i32 {
+pub(super) fn push_group_with_name_span(value: Group, name_span: NameSpan) -> i32 {
     HIGHLIGHT_GROUPS.with(|g| {
         let mut groups = g.borrow_mut();
         if groups.is_empty() {
@@ -148,7 +193,7 @@ pub(super) fn push_group_with_name_len(value: Group, name_len: usize) -> i32 {
         }
         groups.push(GroupSlot {
             group: value,
-            name_len,
+            name_span,
         });
         groups.len() as i32
     })
@@ -3448,6 +3493,18 @@ pub(super) mod host_fns {
     pub(crate) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
         super::alloc_name_bytes(bytes)
     }
+    #[inline(always)]
+    pub(crate) fn alloc_name_span(bytes: &[u8]) -> (*mut u8, super::NameSpan) {
+        super::alloc_name_span(bytes)
+    }
+    #[inline(always)]
+    pub(crate) fn group_name_ptr_len(index: i32) -> (*mut u8, usize) {
+        super::group_name_ptr_len(index)
+    }
+    #[inline(always)]
+    pub(crate) fn copy_group_name(index: i32, buf: &mut [u8; 200]) -> &[u8] {
+        super::copy_group_name(index, buf)
+    }
 }
 
 // Live C entry points of `highlight_group.c` re-exported for cross-module callers.
@@ -3522,12 +3579,15 @@ mod tests {
         clear_groups();
         clear_highlight_names();
         let mut g = Group::zeroed();
-        g.name = alloc_name_bytes(b"Comment");
-        let id = push_group_with_name_len(g, b"Comment".len());
+        let (ptr_in, span) = alloc_name_span(b"Comment");
+        g.name = ptr_in;
+        let id = push_group_with_name_span(g, span);
         assert_eq!(id, 1);
         let (ptr, len) = group_name_ptr_len(0);
         assert_eq!(ptr, g.name);
         assert_eq!(len, 7);
+        let mut name_buf = [0u8; 200];
+        assert_eq!(copy_group_name(0, &mut name_buf), b"Comment");
         clear_groups();
         clear_highlight_names();
         assert_eq!(groups_len(), 0);

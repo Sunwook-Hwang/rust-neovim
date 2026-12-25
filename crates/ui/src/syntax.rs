@@ -2735,11 +2735,6 @@ fn group_name(index: i32) -> &'static core::ffi::CStr {
     // while the editor runs; `index` is a valid group slot.
     unsafe { core::ffi::CStr::from_ptr(reovim_syntax_group_name(index).cast()) }
 }
-/// Starts a `:syntax list` entry for group `id`; true when a new line was started.
-fn list_header(did_header: bool, output_len: i32, id: i32, force_newline: bool) -> bool {
-    // SAFETY: `id` names a live highlight group; message output runs on the main thread.
-    unsafe { reovim_syntax_list_header(did_header, output_len, id, force_newline) }
-}
 /// Runs `f` on the current window's `SynBlock` (`curwin->w_s`).
 ///
 /// `f` only touches block fields (or compiles a regexp); it must not run other syntax
@@ -3497,7 +3492,7 @@ fn reovim_syntax_subcommand_call(
 use crate::highlight_group::boundary::reovim_group_highlight_group_name as reovim_syntax_group_name;
 use crate::highlight_group::boundary::syn_id2attr as reovim_syntax_id_attr;
 use crate::highlight_group::init_highlight as reovim_syntax_init_highlight;
-use crate::highlight_group::reovim_syn_list_header as reovim_syntax_list_header;
+use crate::highlight_group::list_header;
 use crate::screen::reovim_redraw_curbuf_later as reovim_syntax_redraw_buffer;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as reovim_syntax_redraw;
 unsafe extern "C" fn reovim_syntax_source_cb(

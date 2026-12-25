@@ -124,8 +124,8 @@ pub(crate) mod host {
         retired::update_group(index, f)
     }
     #[inline(always)]
-    pub(crate) fn push_group_with_name_len(value: Group, name_len: usize) -> i32 {
-        retired::push_group_with_name_len(value, name_len)
+    pub(crate) fn push_group_with_name_span(value: Group, name_span: retired::NameSpan) -> i32 {
+        retired::push_group_with_name_span(value, name_span)
     }
     #[inline(always)]
     pub(crate) fn ensure_group_len(min_len: usize) {
@@ -264,7 +264,8 @@ fn add_group_bytes(bytes: &[u8]) -> i32 {
         return 0;
     }
     let mut g = Group::zeroed();
-    g.name = host::alloc_name_bytes(bytes);
+    let (name_ptr, name_span) = host::alloc_name_span(bytes);
+    g.name = name_ptr;
     g.rgb_fg = -1;
     g.rgb_bg = -1;
     g.rgb_sp = -1;
@@ -276,7 +277,7 @@ fn add_group_bytes(bytes: &[u8]) -> i32 {
     g.uppercase_name = host::alloc_name_bytes(&upper_bytes);
     g.parent = parent;
     g.cleared = true;
-    let id = host::push_group_with_name_len(g, bytes.len());
+    let id = host::push_group_with_name_span(g, name_span);
     host::put_name(upper_bytes, id);
     id
 }
@@ -1727,66 +1728,60 @@ pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(completion: *mut u8
     }
 }
 
-pub unsafe extern "C" fn list_header(
-    did_header: bool,
-    output_length: i32,
-    id: i32,
-    force_newline: bool,
-) -> bool {
-    // SAFETY: `id` names a valid highlight group and message globals/callbacks are live on the main thread.
-    unsafe {
-        let mut endcol = 19;
-        let mut newline = true;
-        let mut name_col = 0;
-        let mut adjust = true;
-        if !did_header {
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
-                || reovim_base::editor_globals::msg_col() > 0
-            {
-                crate::message::reovim_msg_putchar(10);
-            }
-            if reovim_base::editor_globals::got_int() {
-                return true;
-            }
-            name_col = crate::message::msg_outtrans_bytes(
-                core::ffi::CStr::from_ptr(host::get_group(id - 1).name.cast()).to_bytes(),
-                0,
-                false,
-            );
-            reovim_base::editor_globals::set_msg_col(name_col);
-            endcol = 15;
-        } else if (crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
-            || reovim_base::editor_globals::msg_silent() != 0)
-            && !force_newline
-        {
-            crate::message::reovim_msg_putchar(32);
-            adjust = false;
-        } else if reovim_base::editor_globals::msg_col() + output_length + 1 >= *host::columns()
-            || force_newline
+/// Starts the entry of group `id` in a `:highlight` or `:syntax list` listing; true when a new
+/// line was started.
+pub fn list_header(did_header: bool, output_length: i32, id: i32, force_newline: bool) -> bool {
+    use crate::value::window::host::columns_val;
+    let mut endcol = 19;
+    let mut newline = true;
+    let mut name_col = 0;
+    let mut adjust = true;
+    if !did_header {
+        if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
+            || reovim_base::editor_globals::msg_col() > 0
         {
             crate::message::reovim_msg_putchar(10);
-            if reovim_base::editor_globals::got_int() {
-                return true;
-            }
-        } else if reovim_base::editor_globals::msg_col() >= endcol {
-            newline = false;
         }
-        if adjust {
-            if reovim_base::editor_globals::msg_col() >= endcol {
-                endcol = reovim_base::editor_globals::msg_col() + 1;
-            }
-            crate::message::reovim_msg_advance(endcol);
+        if reovim_base::editor_globals::got_int() {
+            return true;
         }
-        if !did_header {
-            if endcol == *host::columns() - 1 && endcol <= name_col {
-                crate::message::reovim_msg_putchar(32);
-            }
-            crate::message::msg_puts_hl_bytes(b"xxx", id, false);
+        let mut name_buf = [0u8; 200];
+        let name = host::copy_group_name(id - 1, &mut name_buf);
+        name_col = crate::message::msg_outtrans_bytes(name, 0, false);
+        reovim_base::editor_globals::set_msg_col(name_col);
+        endcol = 15;
+    } else if (crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
+        || reovim_base::editor_globals::msg_silent() != 0)
+        && !force_newline
+    {
+        crate::message::reovim_msg_putchar(32);
+        adjust = false;
+    } else if reovim_base::editor_globals::msg_col() + output_length + 1 >= columns_val()
+        || force_newline
+    {
+        crate::message::reovim_msg_putchar(10);
+        if reovim_base::editor_globals::got_int() {
+            return true;
+        }
+    } else if reovim_base::editor_globals::msg_col() >= endcol {
+        newline = false;
+    }
+    if adjust {
+        if reovim_base::editor_globals::msg_col() >= endcol {
+            endcol = reovim_base::editor_globals::msg_col() + 1;
+        }
+        crate::message::reovim_msg_advance(endcol);
+    }
+    if !did_header {
+        if endcol == columns_val() - 1 && endcol <= name_col {
             crate::message::reovim_msg_putchar(32);
         }
-        newline
+        crate::message::msg_puts_hl_bytes(b"xxx", id, false);
+        crate::message::reovim_msg_putchar(32);
     }
+    newline
 }
+
 fn append_listing(buffer: &mut [u8; 100], text: &[u8]) {
     let used = buffer.iter().position(|&c| c == 0).unwrap_or(99);
     let length = text.len().min(99 - used);
@@ -1894,9 +1889,6 @@ fn list_argument(
     }
     true
 }
-/// # Safety
-/// ID names a native highlight group and message services remain live.
-pub use self::list_header as reovim_syn_list_header;
 pub extern "C" fn reovim_highlight_list_one(id: i32) {
     // SAFETY: `id` names a live highlight group and message/eval callbacks are safe on the main thread.
     unsafe {
@@ -3035,7 +3027,7 @@ mod tests {
         g1.rgb_fg = 0x112233;
         g1.rgb_fg_index = 4;
         g1.gui = 2;
-        let id1 = host::push_group_with_name_len(g1, 0);
+        let id1 = host::push_group_with_name_span(g1, retired::NameSpan::empty());
         assert_eq!(id1, 1);
         assert_eq!(host::groups_len(), 1);
         let got = host::get_group(0);
