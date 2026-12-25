@@ -3,17 +3,6 @@ use super::retired;
 use super::*;
 use reovim_base::typed_refs::LiveWindow;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CachedLine {
-    pub line: i32,
-    pub size: u16,
-    pub valid: bool,
-    pub folded: bool,
-    pub fold_end: i32,
-    pub last: i32,
-}
-
 // `buf_T` / `MarkTree` field offsets and `UPD_VALID`.
 pub const B_MARKTREE: usize = buf::MARKTREE.offset();
 pub(super) const UPD_VALID: i32 = 10;
@@ -46,25 +35,6 @@ fn update_mod_region(region: ModRegion, line: i32, end: i32, extra: i32) -> ModR
             top: line,
             bot: end + extra,
             xlines: extra,
-        }
-    }
-}
-
-fn invalidate_cached_lines(lines: &mut [CachedLine], line: i32, end: i32, extra: i32) {
-    for (i, entry) in lines.iter_mut().enumerate() {
-        if !entry.valid {
-            continue;
-        }
-        if entry.line >= line {
-            if i == 0 || entry.line < end {
-                entry.valid = false;
-            } else if extra != 0 {
-                entry.line += extra;
-                entry.fold_end += extra;
-                entry.last += extra;
-            }
-        } else if entry.last >= line {
-            entry.valid = false;
         }
     }
 }
@@ -119,24 +89,18 @@ pub(crate) fn invalidate_window(
 ) {
     let win = window.as_ptr();
     let cursor = window.read(win::CURSOR);
-    let valid_count = window.read(win::LINES_VALID).max(0) as usize;
-    let lines_ptr = window.read(win::LINES).cast::<CachedLine>();
-    // SAFETY: `window` is a live `win_T`, so `w_lines` holds `w_lines_valid` entries,
-    // `w_buffer` is a live buffer, and the Native cursor/botline callbacks accept it.
+    if let Some(buf) = window.buffer()
+        && ((extra < 0 && window.read(win::WRAP) != 0 && retired::metadata(buf, 1) != 0)
+            || (extra != 0 && retired::metadata(buf, 0) != 0))
+    {
+        end += 1;
+    }
+    let held = window.with_known_lines(|known| known.text_changed(line, end, extra));
+    // SAFETY: `window` is a live `win_T`, `w_buffer` is a live buffer, and the Native
+    // cursor/botline callbacks accept it.
     unsafe {
-        let cached_lines = if valid_count > 0 && !lines_ptr.is_null() {
-            core::slice::from_raw_parts_mut(lines_ptr, valid_count)
-        } else {
-            &mut []
-        };
-        if cursor.line <= line {
-            let index = retired::find_wl_entry(win, line);
-            if index >= 0
-                && let Some(entry) = cached_lines.get(index as usize)
-                && cursor.line > entry.line
-            {
-                retired::changed_line_abv_curs_win(win);
-            }
+        if cursor.line <= line && held.is_some_and(|first| cursor.line > first) {
+            retired::changed_line_abv_curs_win(win);
         }
         if cursor.line > line {
             retired::changed_line_abv_curs_win(win);
@@ -149,15 +113,6 @@ pub(crate) fn invalidate_window(
             } else {
                 retired::approximate_botline_win(win);
             }
-        }
-        if let Some(buf) = window.buffer()
-            && ((extra < 0 && window.read(win::WRAP) != 0 && retired::metadata(buf, 1) != 0)
-                || (extra != 0 && retired::metadata(buf, 0) != 0))
-        {
-            end += 1;
-        }
-        if !cached_lines.is_empty() {
-            invalidate_cached_lines(cached_lines, line, end, extra);
         }
     }
 }
@@ -298,42 +253,5 @@ mod tests {
                 xlines: 1,
             }
         );
-    }
-
-    #[test]
-    fn invalidate_cached_lines_shifts_and_invalidates() {
-        let mut entries = [
-            CachedLine {
-                line: 5,
-                size: 1,
-                valid: true,
-                folded: false,
-                fold_end: 5,
-                last: 5,
-            },
-            CachedLine {
-                line: 6,
-                size: 1,
-                valid: true,
-                folded: false,
-                fold_end: 6,
-                last: 6,
-            },
-            CachedLine {
-                line: 10,
-                size: 1,
-                valid: true,
-                folded: false,
-                fold_end: 11,
-                last: 11,
-            },
-        ];
-        invalidate_cached_lines(&mut entries, 5, 8, 3);
-        assert!(!entries[0].valid);
-        assert!(!entries[1].valid);
-        assert!(entries[2].valid);
-        assert_eq!(entries[2].line, 13);
-        assert_eq!(entries[2].fold_end, 14);
-        assert_eq!(entries[2].last, 14);
     }
 }

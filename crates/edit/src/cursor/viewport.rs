@@ -482,39 +482,36 @@ fn adjust_skip() {
         }
     }
 }
-fn cache(win: WindowRef, index: i32) -> *mut crate::value::abi_types::WindowLine {
-    // SAFETY: `win` is a live `WindowRef`; `index` is within `w_lines_valid`.
-    unsafe {
-        win.read(win::LINES)
-            .cast::<crate::value::abi_types::WindowLine>()
-            .add(index as usize)
-    }
-}
 pub(super) fn cursor_rows(win: WindowRef) {
-    // SAFETY: `win` is a live `WindowRef`; `w_lines` cache and buffer metadata are live.
+    // SAFETY: `win` is a live `WindowRef`; its buffer is live.
     unsafe {
+        let drawn_lines = win.as_live().drawn_lines();
+        let known = win.read(win::LINES_VALID);
+        // No entry has a negative index: that gives the empty one.
+        let drawn = |index: i32| drawn_lines.get(index as usize);
         let invalid = !crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing()
-            || win.read(win::LINES_VALID) == 0
-            || (*cache(win, 0)).line > win.read(win::TOPLINE);
+            || known == 0
+            || drawn(0).line > win.read(win::TOPLINE);
         let mut i = 0;
         *win.field(win::CLINE_ROW) = 0;
         let mut n = win.read(win::TOPLINE);
         while n < (*position(win)).line {
             let mut valid = false;
-            if !invalid && i < win.read(win::LINES_VALID) {
-                if (*cache(win, i)).line < n || !(*cache(win, i)).valid {
+            if !invalid && i < known {
+                let entry = drawn(i);
+                if entry.line < n || !entry.valid {
                     i += 1;
                     continue;
                 }
-                if (*cache(win, i)).line == n {
+                if entry.line == n {
                     let b = BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast());
                     if !b.read(buf::MOD_SET)
-                        || (*cache(win, i)).last_line < (*position(win)).line
-                        || b.read(buf::MOD_TOP) > (*cache(win, i)).last_line + 1
+                        || entry.last_line < (*position(win)).line
+                        || b.read(buf::MOD_TOP) > entry.last_line + 1
                     {
                         valid = true;
                     }
-                } else if (*cache(win, i)).line > n {
+                } else {
                     i -= 1;
                 }
             }
@@ -522,11 +519,12 @@ pub(super) fn cursor_rows(win: WindowRef) {
                 && (n != win.read(win::TOPLINE)
                     || (win.read(win::SKIPCOL) == 0 && !plines::reovim_win_may_fill(win.as_ptr())))
             {
-                n = (*cache(win, i)).last_line + 1;
+                let entry = drawn(i);
+                n = entry.last_line + 1;
                 if n > (*position(win)).line {
                     break;
                 }
-                *win.field(win::CLINE_ROW) += i32::from((*cache(win, i)).rows);
+                *win.field(win::CLINE_ROW) += i32::from(entry.rows);
             } else {
                 let mut last = n;
                 let mut folded = false;
@@ -548,10 +546,10 @@ pub(super) fn cursor_rows(win: WindowRef) {
         }
         check_moved(win);
         if *flags(win) & crate::cursor::VALID_CHEIGHT == 0 {
+            let entry = drawn(i);
             if invalid
-                || i == win.read(win::LINES_VALID)
-                || (i < win.read(win::LINES_VALID)
-                    && (!(*cache(win, i)).valid || (*cache(win, i)).line != (*position(win)).line))
+                || i == known
+                || (i < known && (!entry.valid || entry.line != (*position(win)).line))
             {
                 *win.field(win::CLINE_HEIGHT) = plines::reovim_plines_win_full(
                     win.as_ptr(),
@@ -561,7 +559,7 @@ pub(super) fn cursor_rows(win: WindowRef) {
                     true,
                     true,
                 );
-            } else if i > win.read(win::LINES_VALID) {
+            } else if i > known {
                 *win.field(win::CLINE_HEIGHT) = 0;
                 *win.field(win::CLINE_FOLDED) =
                     crate::value::window::eval_retired::reovim_window_folding(
@@ -571,8 +569,8 @@ pub(super) fn cursor_rows(win: WindowRef) {
                         ptr::null_mut(),
                     );
             } else {
-                *win.field(win::CLINE_HEIGHT) = i32::from((*cache(win, i)).rows);
-                *win.field(win::CLINE_FOLDED) = (*cache(win, i)).folded;
+                *win.field(win::CLINE_HEIGHT) = i32::from(entry.rows);
+                *win.field(win::CLINE_FOLDED) = entry.folded;
             }
         }
         redraw_line(win);

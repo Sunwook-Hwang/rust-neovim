@@ -33,6 +33,7 @@ pub mod diff_external;
 pub mod diff_options;
 pub mod diff_store;
 pub mod diff_text;
+pub mod drawn_lines;
 pub mod editor_globals;
 pub mod environment_identity;
 pub mod environment_users;

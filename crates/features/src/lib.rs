@@ -469,13 +469,6 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding_win(
 ) -> bool {
     crate::fold::retired::entry_hasFoldingWin(win, line, first, last, cache, info.cast())
 }
-#[unsafe(export_name = "reovim_upcall_feat_fold_find_wl_entry")]
-pub extern "C-unwind" fn reovim_upcall_feat_fold_find_wl_entry(
-    win: *mut core::ffi::c_void,
-    line: i32,
-) -> i32 {
-    crate::fold::retired::entry_find_wl_entry(win, line)
-}
 #[unsafe(export_name = "reovim_upcall_feat_fold_update")]
 pub extern "C-unwind" fn reovim_upcall_feat_fold_update(
     win: *mut core::ffi::c_void,

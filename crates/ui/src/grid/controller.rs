@@ -12,8 +12,6 @@ const SLF_WRAP: i32 = 2;
 const SLF_INC_VCOL: i32 = 4;
 const WIN_GRIDVIEW: FieldOffset<WindowTag, View> = FieldOffset::new(win_fields::GRIDVIEW.offset());
 const WIN_GRID: FieldOffset<WindowTag, Grid> = FieldOffset::new(win_fields::GRID.offset());
-const WIN_LINES_SIZE: FieldOffset<WindowTag, i32> = FieldOffset::new(632);
-const LINE_SIZE: usize = 16;
 const BORDER_HL: [usize; 2] = [68, 69];
 
 /// Safe Rust read-only view over a grid's three parallel cell planes (`chars`, `attrs`, `vcols`)
@@ -1873,18 +1871,7 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
     let floating = live_win.as_ref().is_floating();
     let want = crate::ui::reovim_ui_has(6) || floating;
     let height = live_win.as_ref().view_height();
-    if height > live_win.read(WIN_LINES_SIZE) {
-        live_win.write(win_fields::LINES_VALID, 0);
-        // SAFETY: `live_win` owns the `w_lines` allocation; reallocating for `height + 1` lines.
-        unsafe {
-            crate::allocation::reovim_xfree(live_win.read(win_fields::LINES));
-            live_win.write(
-                win_fields::LINES,
-                crate::allocation::reovim_xcalloc(height as usize + 1, LINE_SIZE),
-            );
-        }
-        live_win.write(WIN_LINES_SIZE, height);
-    }
+    reovim_base::window_store::fit_drawn_lines(&mut live_win, height);
     let v_ptr = live_win.field_ptr(WIN_GRIDVIEW);
     let g_ptr = live_win.field_ptr(WIN_GRID);
     let has_border = live_win.as_ref().float_facts().bordered;

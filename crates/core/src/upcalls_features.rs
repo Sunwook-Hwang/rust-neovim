@@ -446,7 +446,6 @@ unsafe extern "C-unwind" {
         cache: bool,
         info: *mut core::ffi::c_void,
     ) -> bool;
-    pub fn reovim_upcall_feat_fold_find_wl_entry(win: *mut core::ffi::c_void, line: i32) -> i32;
     pub fn reovim_upcall_feat_fold_update(win: *mut core::ffi::c_void, top: i32, bottom: i32);
     pub fn reovim_upcall_feat_fold_update_all(win: *mut core::ffi::c_void);
     pub safe fn reovim_upcall_feat_fold_open_cursor();
@@ -809,7 +808,6 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_feat_fold_find_wl_entry(*mut core::ffi::c_void, i32) -> i32;
         reovim_upcall_feat_fold_has_any_folding(*mut core::ffi::c_void) -> i32;
         reovim_upcall_feat_fold_has_folding(*mut core::ffi::c_void, i32, *mut i32, *mut i32) -> bool;
         reovim_upcall_feat_fold_has_folding_win(*mut core::ffi::c_void, i32, *mut i32, *mut i32, bool, *mut core::ffi::c_void) -> bool;

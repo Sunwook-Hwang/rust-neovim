@@ -243,17 +243,6 @@ pub struct UpdateCallbacks {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct WindowLine {
-    pub line: i32,
-    pub rows: u16,
-    pub valid: bool,
-    pub folded: bool,
-    pub fold_end: i32,
-    pub last_line: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct ScreenGrid {
     pub handle: i32,
     pub chars: *mut u32,

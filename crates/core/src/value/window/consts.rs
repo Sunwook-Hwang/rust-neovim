@@ -810,8 +810,6 @@ pub const WIN_ROW_OFFSET: usize = 492;
 pub const WIN_FOLDCOLUMN: usize = 832;
 /// `offsetof(win_T,w_p_scb)`
 pub const WIN_SCROLLBIND: usize = 1096;
-/// `offsetof(win_T,w_lines_valid)`
-pub const WIN_LINES_VALID: usize = 620;
 /// `offsetof(win_T,w_border_adj)`
 pub const WIN_BORDER_ADJ: usize = 516;
 /// `offsetof(win_T,w_wincol_off)`
@@ -862,8 +860,6 @@ pub const WIN_SCROLLOFF: usize = 1160;
 pub const WIN_CURSORBIND: usize = 1136;
 /// `offsetof(win_T,w_onebuf_opt)`
 pub const WIN_ONEBUF_OPTIONS: usize = 808;
-/// `offsetof(win_T,w_lines)`
-pub const WIN_LINES: usize = 624;
 /// `offsetof(buf_T,b_next)`
 pub const BUFFER_NEXT: usize = 120;
 /// `offsetof(buf_T,b_wininfo.size)`

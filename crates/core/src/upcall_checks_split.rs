@@ -398,11 +398,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_ex_update_force_abort
 );
 check_upcall_same!(
-    reovim_upcall_feat_fold_find_wl_entry,
-    reovim_state::upcalls_features::reovim_upcall_feat_fold_find_wl_entry,
-    reovim_features::reovim_upcall_feat_fold_find_wl_entry
-);
-check_upcall_same!(
     reovim_upcall_feat_fold_has_any_folding,
     reovim_state::upcalls_features::reovim_upcall_feat_fold_has_any_folding,
     reovim_features::reovim_upcall_feat_fold_has_any_folding

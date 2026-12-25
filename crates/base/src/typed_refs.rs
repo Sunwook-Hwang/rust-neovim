@@ -1118,6 +1118,29 @@ impl<'a> LiveWindow<'a> {
         crate::window_store::config_of(self)
     }
 
+    /// What the rows of the window show since its last redraw.
+    pub fn drawn_lines(self) -> crate::drawn_lines::DrawnLines {
+        if self.read(win::LINES_VALID) > 0 {
+            crate::window_store::drawn_lines_of(self)
+        } else {
+            crate::drawn_lines::DrawnLines::default()
+        }
+    }
+
+    /// [`Self::drawn_lines`] for a reader that calls nothing which may give the window a new
+    /// list: the window store is borrowed while `read` runs.
+    #[inline]
+    pub fn with_known_lines<T>(
+        self,
+        read: impl FnOnce(crate::drawn_lines::KnownLines<'_>) -> Option<T>,
+    ) -> Option<T> {
+        let count = self.read(win::LINES_VALID);
+        if count <= 0 {
+            return None;
+        }
+        crate::window_store::with_drawn_lines(self, |lines| read(lines.known(count)))
+    }
+
     /// The plain part of [`Self::config`], at the cost of a field.
     #[inline(always)]
     pub fn float_facts(self) -> crate::float_config::FloatFacts {
@@ -1853,7 +1876,11 @@ pub mod win {
     pub const WROW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WROW);
     pub const BAR_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_BAR_HEIGHT);
     pub const LIST: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LIST);
-    pub const LINES_VALID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LINES_VALID);
+    /// How many of the drawn lines describe the screen, 0 when nothing is known about it.
+    pub const LINES_VALID: FieldOffset<WindowTag, i32> = FieldOffset::new(620);
+    /// The rows the list of drawn lines has place for (nvim's `w_lines_size`); only the window
+    /// store writes it.
+    pub const DRAWN_ROWS: FieldOffset<WindowTag, i32> = FieldOffset::new(632);
     pub const REDRAW_TYPE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_REDRAW_TYPE);
     pub const EMPTY_ROWS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_EMPTY_ROWS);
     pub const VALID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VALID);
@@ -2013,7 +2040,6 @@ pub mod win {
     pub const HEIGHT_REQUEST: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_HEIGHT_REQUEST);
     pub const HSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HSEP);
-    pub const LINES: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_LINES);
     pub const LOCKED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_LOCKED);
     pub const ROW_OFFSET: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ROW_OFFSET);
     pub const VARS: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_VARS);
@@ -2382,7 +2408,6 @@ mod tests {
         assert_aligned(win::WROW);
         assert_aligned(win::BAR_HEIGHT);
         assert_aligned(win::LIST);
-        assert_aligned(win::LINES_VALID);
         assert_aligned(win::REDRAW_TYPE);
         assert_aligned(win::EMPTY_ROWS);
         assert_aligned(win::VALID);
@@ -2502,7 +2527,6 @@ mod tests {
         assert_aligned(win::FRAME);
         assert_aligned(win::HEIGHT_REQUEST);
         assert_aligned(win::HSEP);
-        assert_aligned(win::LINES);
         assert_aligned(win::LOCKED);
         assert_aligned(win::ROW_OFFSET);
         assert_aligned(win::VARS);
@@ -2565,7 +2589,6 @@ mod tests {
             crate::window_consts::WIN_HEIGHT_REQUEST
         );
         assert_eq!(win::HSEP.offset(), crate::window_consts::WIN_HSEP);
-        assert_eq!(win::LINES.offset(), crate::window_consts::WIN_LINES);
         assert_eq!(win::LOCKED.offset(), crate::window_consts::WIN_LOCKED);
         assert_eq!(
             win::ROW_OFFSET.offset(),

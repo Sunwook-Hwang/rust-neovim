@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
 use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
+use crate::drawn_lines::DrawnLines;
 use crate::float_config::{FloatConfig, FloatFacts};
 use crate::handle_index::HandleIndex;
 use crate::jump_list::JumpList;
@@ -35,6 +36,8 @@ struct Window {
     jumps: JumpList,
     /// Shared with the readers that keep what they read, and between windows that have the default.
     config: Rc<FloatConfig>,
+    /// Shared with a redraw while it runs.
+    drawn_lines: DrawnLines,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -97,9 +100,7 @@ pub fn unlist_handle(handle: i32) {
 
 /// What [`WindowId::config`] says for `window`, found in one step.
 pub fn config_of(window: LiveWindow<'_>) -> Rc<FloatConfig> {
-    let address = window.as_ptr().addr();
-    STORE
-        .with_borrow(|windows| Some(Rc::clone(&windows.get_at_addr(address)?.config)))
+    read_from(window, |window| Rc::clone(&window.config))
         .unwrap_or_else(|| DEFAULT_CONFIG.with(Rc::clone))
 }
 
@@ -118,6 +119,42 @@ pub fn replace_config(window: &mut LiveWindowMut<'_>, config: FloatConfig) -> Fl
     before.unwrap_or_default()
 }
 
+/// The drawn lines of `window`, for the redraw that fills them. Readers ask
+/// [`LiveWindow::drawn_lines`].
+pub fn drawn_lines_of(window: LiveWindow<'_>) -> DrawnLines {
+    read_from(window, |window| window.drawn_lines.clone()).unwrap_or_default()
+}
+
+pub(crate) fn with_drawn_lines<T>(
+    window: LiveWindow<'_>,
+    read: impl FnOnce(&DrawnLines) -> Option<T>,
+) -> Option<T> {
+    read_from(window, |window| read(&window.drawn_lines)).flatten()
+}
+
+/// Gives `window` a new list when its drawn lines have no place for `rows` rows. That one knows
+/// nothing about the screen yet.
+pub fn fit_drawn_lines(window: &mut LiveWindowMut<'_>, rows: i32) {
+    if rows <= window.read(win::DRAWN_ROWS) {
+        return;
+    }
+    let lines = DrawnLines::with_rows(usize::try_from(rows).unwrap_or(0));
+    window.write(win::LINES_VALID, 0);
+    window.write(win::DRAWN_ROWS, rows);
+    let address = window.as_ptr().addr();
+    STORE.with_borrow_mut(|windows| {
+        if let Some(window) = windows.get_mut_at_addr(address) {
+            window.drawn_lines = lines;
+        }
+    });
+}
+
+#[inline]
+fn read_from<T>(window: LiveWindow<'_>, read: impl FnOnce(&Window) -> T) -> Option<T> {
+    let address = window.as_ptr().addr();
+    STORE.with_borrow(|windows| windows.get_at_addr(address).map(read))
+}
+
 impl WindowId {
     /// Makes a window whose C layout fields are all zero.
     pub fn alloc() -> Self {
@@ -131,6 +168,7 @@ impl WindowId {
                 tags: TagStack::default(),
                 jumps: JumpList::new(),
                 config,
+                drawn_lines: DrawnLines::default(),
             })
         });
         id.publish(facts);

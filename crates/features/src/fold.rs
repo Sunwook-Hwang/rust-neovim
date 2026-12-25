@@ -958,34 +958,12 @@ safe_query_export!(pub reovim_fold_check_close,()->(),{if reovim_base::option_va
 
 use crate::value::mbyte::Position;
 #[repr(C)]
-pub struct WindowLine {
-    pub line: i32,
-    pub size: u16,
-    pub valid: bool,
-    pub folded: bool,
-    pub fold_end: i32,
-    pub last_line: i32,
-}
-#[repr(C)]
 #[derive(Default)]
 pub struct FoldInfo {
     pub line: i32,
     pub level: i32,
     pub low_level: i32,
     pub lines: i32,
-}
-fn cached_line_safe(entries: &[WindowLine], line: i32) -> i32 {
-    for (i, entry) in entries.iter().enumerate() {
-        if entry.valid {
-            if line < entry.line {
-                return -1;
-            }
-            if line <= entry.fold_end {
-                return i as i32;
-            }
-        }
-    }
-    -1
 }
 /// Most windows have no folds. When the fold tree is up to date and the window has no
 /// folds, answer here without entering the general search below.
@@ -1088,24 +1066,15 @@ fn find_fold(
     let mut w = live_window_mut(window);
     let foldlevel = w.read(reovim_state::typed_refs::win::FOLDLEVEL);
     let foldminlines = w.read(reovim_state::typed_refs::win::FOLDMINLINES);
-    let entries_ptr = w
-        .read(reovim_state::typed_refs::win::LINES)
-        .cast::<WindowLine>();
-    let valid_len = w.read(reovim_state::typed_refs::win::LINES_VALID);
     let mut folded = false;
     let mut first = 0;
     let mut last = 0;
-    // SAFETY: `window` is a live `win_T` with valid `w_lines` cache and `w_folds` tree on the main thread.
+    // SAFETY: `window` is a live `win_T` with valid `w_folds` tree on the main thread.
     let search = unsafe {
-        if cache && valid_len > 0 && !entries_ptr.is_null() {
-            let entries = core::slice::from_raw_parts(entries_ptr, valid_len as usize);
-            let index = cached_line_safe(entries, line);
-            if index >= 0 {
-                let entry = &entries[index as usize];
-                first = entry.line;
-                last = entry.fold_end;
-                folded = entry.folded;
-            }
+        if cache && let Some(entry) = w.as_ref().with_known_lines(|known| known.holding(line)) {
+            first = entry.line;
+            last = entry.fold_end;
+            folded = entry.folded;
         }
         if first == 0 {
             let res = find_fold_in_tree_safe(
@@ -1203,19 +1172,6 @@ fn repeat(position: Position, count: i32, opening: bool) {
         }
     }
 }
-safe_query_export!(pub(crate) reovim_fold_cache_entry,(window:*mut c_void,line:i32)->i32,{
-    let w = live_window(window);
-    let entries_ptr = w
-        .read(reovim_state::typed_refs::win::LINES)
-        .cast::<WindowLine>();
-    let valid_len = w.read(reovim_state::typed_refs::win::LINES_VALID);
-    let entries = if valid_len <= 0 || entries_ptr.is_null() {
-        &[]
-    } else {
-        core::slice::from_raw_parts(entries_ptr, valid_len as usize)
-    };
-    cached_line_safe(entries, line)
-});
 export!(fold_has_window_internal,reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),cache,info.as_mut())});
 /// First and last line of the closed fold in `window` that holds `line`, if there is one.
 pub fn closed_fold(
@@ -2307,9 +2263,9 @@ mod tests {
     #[test]
     fn fold_tree_safe_queries_and_state_matrix() {
         use super::{
-            ClosedCheckCtx, Fold, FoldList, LEVEL, NONE, OPEN, WindowLine, cached_line_safe,
-            check_closed_safe, close_recursive_safe, deepest_safe, level_safe, new_garray,
-            open_nested_safe, small_maybe_safe,
+            ClosedCheckCtx, Fold, FoldList, LEVEL, NONE, OPEN, check_closed_safe,
+            close_recursive_safe, deepest_safe, level_safe, new_garray, open_nested_safe,
+            small_maybe_safe,
         };
         let fold_size = core::mem::size_of::<Fold>() as i32;
         let mut child = [Fold {
@@ -2380,28 +2336,6 @@ mod tests {
         assert!(closed);
         assert!(use_level);
         assert_eq!(top_folds[0].small, 0);
-
-        // cached_line_safe lookup
-        let lines = [
-            WindowLine {
-                line: 1,
-                size: 1,
-                valid: true,
-                folded: false,
-                fold_end: 1,
-                last_line: 1,
-            },
-            WindowLine {
-                line: 2,
-                size: 1,
-                valid: true,
-                folded: true,
-                fold_end: 5,
-                last_line: 5,
-            },
-        ];
-        assert_eq!(cached_line_safe(&lines, 4), 1);
-        assert_eq!(cached_line_safe(&lines, 6), -1);
     }
 
     #[test]

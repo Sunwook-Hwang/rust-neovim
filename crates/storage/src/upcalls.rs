@@ -338,7 +338,6 @@ unsafe extern "C-unwind" {
         new_byte: isize,
         undo: i32,
     );
-    pub fn reovim_upcall_feat_fold_find_wl_entry(wp: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_feat_fold_update(wp: *mut c_void, top: i32, bot: i32);
     pub fn reovim_upcall_feat_fold_has_any_folding(wp: *mut c_void) -> i32;
     pub fn reovim_upcall_feat_fold_has_folding_win(

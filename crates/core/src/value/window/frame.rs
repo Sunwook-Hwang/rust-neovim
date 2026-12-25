@@ -4275,7 +4275,6 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
             }
             page = live_tab.next();
         }
-        crate::allocation::xfree(live_win.read(win::LINES));
         for dir_field in [win::LOCALDIR, win::PREVDIR] {
             crate::allocation::xfree(live_win.read(dir_field).cast());
         }

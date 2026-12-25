@@ -295,7 +295,6 @@ safe_entry!("foldUpdateAfterInsert",entry_foldUpdateAfterInsert,()->(),reovim_fo
 safe_entry!("foldUpdateAll",entry_foldUpdateAll,(w:Window)->(),fold_update_all_internal(w));
 safe_entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count));
 safe_entry!("foldInitWin",entry_foldInitWin,(w:Window)->(),reovim_fold_init(w));
-safe_entry!("find_wl_entry",entry_find_wl_entry,(w:Window,line:i32)->i32,reovim_fold_cache_entry(w,line));
 safe_entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
 safe_entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold_adjust_cursor(w));
 safe_entry!("cloneFoldGrowArray",entry_cloneFoldGrowArray,(from:*mut GArray,to:*mut GArray)->(),reovim_fold_clone(from,to));
