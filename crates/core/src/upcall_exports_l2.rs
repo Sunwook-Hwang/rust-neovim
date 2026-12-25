@@ -144,7 +144,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_v
 
 /// Opens a memline buffer on demand for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_open_buffer")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
     crate::storage::memline::native::ml_open_buffer()
 }
 

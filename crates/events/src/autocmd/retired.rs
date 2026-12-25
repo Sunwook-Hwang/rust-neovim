@@ -616,11 +616,11 @@ entry_fn!(
     dispatch::reovim_autocmd_is_blocked()
 );
 entry_fn!(
-    aucmd_del_for_event_and_group(event: i32, group: i32) -> (),
+    safe aucmd_del_for_event_and_group(event: i32, group: i32) -> (),
     registry::reovim_autocmd_delete_group_event(event, group, NO_HOST)
 );
 entry_fn!(
-    au_get_autocmds_for_event(event: i32) -> *mut Commands,
+    safe au_get_autocmds_for_event(event: i32) -> *mut Commands,
     registry::reovim_autocmd_commands(event, NO_HOST)
 );
 entry_fn!(

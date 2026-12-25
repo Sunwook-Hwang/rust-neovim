@@ -60,8 +60,8 @@ mod upcall_exports {
         ar::autocmd_free_all_mem,
         ()
     );
-    ac_export!(reovim_upcall_ev_ac_aucmd_del_for_event_and_group, ar::aucmd_del_for_event_and_group, (event: i32, group: i32));
-    ac_export!(reovim_upcall_ev_ac_au_get_autocmds_for_event, ar::au_get_autocmds_for_event, (event: i32) -> *mut Commands);
+    ac_export!(safe reovim_upcall_ev_ac_aucmd_del_for_event_and_group, ar::aucmd_del_for_event_and_group, (event: i32, group: i32));
+    ac_export!(safe reovim_upcall_ev_ac_au_get_autocmds_for_event, ar::au_get_autocmds_for_event, (event: i32) -> *mut Commands);
     ac_export!(reovim_upcall_ev_ac_aubuflocal_remove, ar::aubuflocal_remove, (buf: *mut c_void));
     ac_export!(reovim_upcall_ev_ac_augroup_add, ar::augroup_add, (name: *const u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_augroup_del, ar::augroup_del, (name: *const u8, stupid_legacy_mode: bool));

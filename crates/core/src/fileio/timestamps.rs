@@ -73,7 +73,7 @@ impl Reason {
         }
     }
 }
-pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
+pub extern "C-unwind" fn check(focus: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf};
     // SAFETY: Called on the editor main thread while buffer list globals are initialized.
     unsafe {

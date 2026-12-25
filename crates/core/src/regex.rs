@@ -4,8 +4,6 @@ pub mod upcall_exports;
 
 pub use reovim_text::regex_engine::*;
 
-/// # Safety
-/// Typed wrapper forwarding to `reovim_text::regex_engine::reovim_reg_submatch_list_raw`.
-pub unsafe extern "C" fn reovim_reg_submatch_list(no: i32) -> *mut crate::value::List {
+pub extern "C" fn reovim_reg_submatch_list(no: i32) -> *mut crate::value::List {
     reovim_text::regex_engine::reovim_reg_submatch_list_raw(no).cast()
 }

@@ -47,9 +47,7 @@ pub fn hrtime_ns() -> u64 {
     ffi::uv_hrtime()
 }
 
-/// # Safety
-/// The main loop must have been initialized and the caller must be on its owner thread.
-pub unsafe fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     // SAFETY: The editor ABI embeds uv_loop_t at LOOP_UV in the initialized main loop.
     unsafe { ffi::uv_now(super::raw_main_loop()) }
 }

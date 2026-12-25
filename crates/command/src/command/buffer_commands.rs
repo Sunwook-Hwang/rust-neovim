@@ -393,8 +393,7 @@ pub(crate) fn reovim_ex_checktime(e: &mut ExCommand<'_>) {
     let saved = reovim_base::editor_globals::no_check_timestamps();
     reovim_base::editor_globals::set_no_check_timestamps(0);
     if e.addr_count == 0 {
-        // SAFETY: Walks the live buffer list on the main thread.
-        unsafe { super::ex_cmds_retired::check_timestamps(0) };
+        super::ex_cmds_retired::check_timestamps(0);
     } else {
         let buffer = crate::value::window::reovim_buflist_findnr(e.line2);
         if !buffer.is_null() {

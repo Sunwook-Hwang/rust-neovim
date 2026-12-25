@@ -822,7 +822,7 @@ pub use crate::text_unicode::reovim_text_cp_bounds as utf_cp_bounds_len;
 pub use super::reovim_utf_find_illegal as utf_find_illegal;
 pub use crate::text_unicode::reovim_text_valid as utf_valid_string;
 
-pub unsafe extern "C" fn mb_adjust_cursor() {
+pub extern "C" fn mb_adjust_cursor() {
     let (Some(win_ref), Some(buf_ref)) = (
         crate::value::window::host::curwin_live(),
         crate::value::window::host::curbuf_live(),
@@ -897,7 +897,7 @@ pub unsafe extern "C" fn string_convert(
 
 pub use super::reovim_string_convert_ext as string_convert_ext;
 
-pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
+pub extern "C" fn reovim_width_options() -> WidthOptions {
     let (intervals, count) = cellwidths_raw_parts();
     // SAFETY: Reads main-thread option globals (`p_ambw`, `p_emoji`) and chartab.
     unsafe {

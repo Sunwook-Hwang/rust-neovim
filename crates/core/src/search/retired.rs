@@ -574,6 +574,12 @@ pub(super) fn columns_val() -> i32 {
     globals::Columns.int(0)
 }
 macro_rules! search_entry {
+    (safe $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        #[unsafe(export_name = $c)]
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
+            super::$target($($arg),*)
+        }
+    };
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains the C entry point of the retired `search.c`; same contract as the C function.
@@ -610,11 +616,11 @@ macro_rules! state_entry_safe {
 search_entry!("search_regcomp", entry_search_regcomp, reovim_search_regcomp, (pat: *mut u8, patlen: usize, used_pat: *mut *mut u8, pat_save: i32, pat_use: i32, options: i32, regmatch: *mut crate::regex::MultiMatch) -> i32);
 state_entry_safe!("get_search_pat", entry_get_search_pat, reovim_search_get_compiled, () -> *mut u8);
 search_entry!("save_re_pat", entry_save_re_pat, reovim_save_re_pat, (idx: i32, pat: *mut u8, patlen: usize, magic: i32) -> ());
-search_entry!("save_search_patterns", entry_save_search_patterns, reovim_save_search_patterns, () -> ());
-search_entry!("restore_search_patterns", entry_restore_search_patterns, reovim_restore_search_patterns, () -> ());
+search_entry!(safe "save_search_patterns", entry_save_search_patterns, reovim_save_search_patterns, () -> ());
+search_entry!(safe "restore_search_patterns", entry_restore_search_patterns, reovim_restore_search_patterns, () -> ());
 state_entry_safe!("free_search_patterns", entry_free_search_patterns, reovim_search_free_patterns, () -> ());
-search_entry!("save_last_search_pattern", entry_save_last_search_pattern, reovim_save_last_search_pattern, () -> ());
-search_entry!("restore_last_search_pattern", entry_restore_last_search_pattern, reovim_restore_last_search_pattern, () -> ());
+search_entry!(safe "save_last_search_pattern", entry_save_last_search_pattern, reovim_save_last_search_pattern, () -> ());
+search_entry!(safe "restore_last_search_pattern", entry_restore_last_search_pattern, reovim_restore_last_search_pattern, () -> ());
 state_entry_safe!("last_search_pattern", entry_last_search_pattern, reovim_search_last_pattern, () -> *mut u8);
 state_entry_safe!("last_search_pattern_len", entry_last_search_pattern_len, reovim_search_last_pattern_len, () -> usize);
 state_entry!("ignorecase", entry_ignorecase, reovim_search_ignorecase, (pat: *mut u8) -> i32);
@@ -638,8 +644,8 @@ search_entry!("searchc", entry_searchc, reovim_searchc, (cap: *mut c_void, t_cmd
 state_entry!("findmatch", entry_findmatch, reovim_search_find_match_default, (oap: *mut c_void, initc: i32) -> *mut Position);
 search_entry!("findmatchlimit", entry_findmatchlimit, reovim_findmatchlimit, (oap: *mut c_void, initc: i32, flags: i32, maxtravel: i64) -> *mut Position);
 search_entry!("check_linecomment", entry_check_linecomment, reovim_check_linecomment, (line: *const u8) -> i32);
-search_entry!("showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
-search_entry!("current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
+search_entry!(safe "showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
+search_entry!(safe "current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
 state_entry_safe!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
 state_entry!("get_search_pattern", entry_get_search_pattern, reovim_search_get_pattern, (pat: *mut SearchPattern) -> ());
 state_entry!("get_substitute_pattern", entry_get_substitute_pattern, reovim_search_get_substitute, (pat: *mut SearchPattern) -> ());

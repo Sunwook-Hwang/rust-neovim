@@ -950,7 +950,7 @@ fn cluster_slice(bytes: &[u8], bounded: bool) -> i32 {
 
 /// `ff` is the format that decides how CR shows: curbuf's for C `transchar(c)`, `Unix` (`^M`) for
 /// message output, which C translates with a NULL buffer.
-pub unsafe fn translated(code: i32, byte: bool, ff: reovim_base::text::FileFormat) -> *mut u8 {
+pub fn translated(code: i32, byte: bool, ff: reovim_base::text::FileFormat) -> *mut u8 {
     let uhex = host::display_uhex();
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
@@ -2887,10 +2887,7 @@ fn delay(milliseconds: u64, ignore: bool) {
     };
     retired::reovim_message_delay_log(ms);
     host::ui_flush();
-    // SAFETY: Main-thread OS sleep delay upcall.
-    unsafe {
-        retired::os_delay(ms, ignore);
-    }
+    retired::os_delay(ms, ignore);
 }
 pub extern "C-unwind" fn reovim_msg_start() {
     start()

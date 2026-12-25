@@ -69,9 +69,8 @@ pub(crate) const FOLD_SEARCH: u32 = 64;
 
 macro_rules! export_safe_abi {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
         /// Called on the editor main thread with initialized search pattern state.
-        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
+        pub fn $symbol($($arg:$ty),*) -> $ret {
             $kernel($($arg),*)
         }
     };
@@ -1244,8 +1243,7 @@ fn showmatch(c: i32) {
         None
     };
     if let Some((ms, ignore_input)) = wait {
-        // SAFETY: Called on the editor main thread with valid timer and input state.
-        unsafe { delay(ms, ignore_input) };
+        delay(ms, ignore_input);
     }
     write_cursor(saved);
     if win_so >= 0 {

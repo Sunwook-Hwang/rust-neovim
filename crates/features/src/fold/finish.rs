@@ -37,8 +37,7 @@ fn visual() {
     if !end_folded {
         return;
     }
-    // SAFETY: Main-thread cursor and buffer state are initialized.
-    unsafe { retired::mb_adjust_cursor() };
+    retired::mb_adjust_cursor();
 }
 pub(super) fn reovim_fold_script_closed(args: *mut c_void, result: *mut c_void, end: bool) {
     // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.

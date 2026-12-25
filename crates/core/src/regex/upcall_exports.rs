@@ -61,12 +61,12 @@ upcall_export!(
 
 // --- search::patterns ---
 upcall_export!(
-    reovim_upcall_l3_save_search_patterns,
+    safe reovim_upcall_l3_save_search_patterns,
     (),
     crate::search::patterns::retired::entry_save_search_patterns()
 );
 upcall_export!(
-    reovim_upcall_l3_restore_search_patterns,
+    safe reovim_upcall_l3_restore_search_patterns,
     (),
     crate::search::patterns::retired::entry_restore_search_patterns()
 );
@@ -77,7 +77,7 @@ upcall_export!(safe reovim_upcall_l3_get_search_pattern_timestamp, (substitute: 
 upcall_export!(safe reovim_upcall_l3_search_pattern_cleared, (substitute: bool) -> bool, crate::search::patterns::retired::entry_search_pattern_cleared(substitute));
 upcall_export!(reovim_upcall_l3_check_linecomment, (line: *const u8) -> i32, crate::search::patterns::retired::entry_check_linecomment(line));
 upcall_export!(safe reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::search::patterns::retired::entry_linewhite(lnum));
-upcall_export!(reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
+upcall_export!(safe reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
 upcall_export!(
     reovim_upcall_l3_find_pattern_in_path,
     (pattern: *mut u8, direction: i32, len: usize, whole: bool, skip_comments: bool, kind: i32, count: i32, action: i32, start_line: i32, end_line: i32, force: bool, silent: bool),

@@ -3447,13 +3447,10 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
     } else {
         0
     };
-    // SAFETY: `index` is validated in `0..10`; submatch globals are live on the main thread.
-    unsafe {
-        if list == 0 {
-            ValueMut::from_value(ret).set_owned_string(eval_host::submatch_string(index));
-        } else {
-            ret.set_payload(TypedPayload::List(eval_host::submatch_list(index)));
-        }
+    if list == 0 {
+        ValueMut::from_value(ret).set_owned_string(eval_host::submatch_string(index));
+    } else {
+        ret.set_payload(TypedPayload::List(eval_host::submatch_list(index)));
     }
 }
 

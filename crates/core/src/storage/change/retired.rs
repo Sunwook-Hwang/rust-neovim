@@ -179,9 +179,8 @@ pub(crate) mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_mb_adjust_cursor")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_mb_adjust_cursor() {
-        // SAFETY: L2 upcall adjusting multibyte cursor on the main thread.
-        unsafe { mb_adjust_cursor() }
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_mb_adjust_cursor() {
+        mb_adjust_cursor()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_mb_prevptr")]

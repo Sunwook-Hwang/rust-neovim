@@ -401,8 +401,7 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
         cursor.extra = added;
         cw.write(win::CURSOR, cursor);
         check_cursor_win(cw.as_ref());
-        // SAFETY: Adjusts cursor onto a multi-byte character boundary in `curwin` on the main thread.
-        unsafe { funcs_retired::native::mb_adjust_cursor() };
+        funcs_retired::native::mb_adjust_cursor();
         cw.write(win::SET_CURSWANT, i32::from(set_wanted));
     }
     safe_tv::set_number(ret, 0);

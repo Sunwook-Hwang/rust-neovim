@@ -77,7 +77,7 @@ pub extern "C" fn reovim_os_realtime() -> i64 {
 
 pub use os::now_ms as reovim_os_now;
 
-pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
+pub extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     // SAFETY: Called on the main thread with initialized `main_loop` and input globals.
     unsafe {
         let event_loop = crate::startup::globals_retired::main_loop
