@@ -21,7 +21,7 @@ use core::{
 use reovim_base::line_source::BodyState;
 
 pub(super) struct Cookie {
-    pub(super) file: Option<std::io::BufReader<std::fs::File>>,
+    pub(super) file: Option<super::script_bytes::ScriptReader>,
     pub(super) next: *mut u8,
     pub(super) line: i32,
     pub(super) from_memory: bool,

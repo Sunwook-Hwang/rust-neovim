@@ -148,7 +148,7 @@ pub(crate) fn reovim_ex_options() {
 }
 
 /// Opens a buffered file reader for `:source`, or returns `None` on failure.
-pub(super) fn reovim_open_script(filename: &CStr) -> Option<std::io::BufReader<std::fs::File>> {
+pub(super) fn reovim_open_script(filename: &CStr) -> Option<super::script_bytes::ScriptReader> {
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
@@ -156,7 +156,9 @@ pub(super) fn reovim_open_script(filename: &CStr) -> Option<std::io::BufReader<s
     };
     #[cfg(not(unix))]
     let path = std::str::from_utf8(filename.to_bytes()).ok()?;
-    std::fs::File::open(path).ok().map(std::io::BufReader::new)
+    std::fs::File::open(path)
+        .ok()
+        .map(super::script_bytes::ScriptReader::new)
 }
 
 pub(super) fn reovim_do_source_buffer_init(
