@@ -25,14 +25,6 @@ use std::{
 const LUV_PATH_CAPACITY: usize = 2048;
 
 #[cfg(unix)]
-fn io_to_uv_error(err: std::io::Error) -> UvError {
-    match err.raw_os_error() {
-        Some(code) if code > 0 => UvError::from_sys_error(code),
-        _ => UvError::INVALID,
-    }
-}
-
-#[cfg(unix)]
 fn check_luv_path_len(bytes: Vec<u8>) -> UvResult<Vec<u8>> {
     if bytes.len() >= LUV_PATH_CAPACITY {
         return Err(UvError::NO_BUFFER_SPACE);
@@ -110,12 +102,11 @@ pub use ffi::{uv_exepath as exepath_into, uv_os_setenv as setenv, uv_os_unsetenv
 pub fn chdir(path: &CStr) -> UvResult<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::ffi::OsStrExt;
-        std::env::set_current_dir(std::ffi::OsStr::from_bytes(path.to_bytes()))
-            .map_err(io_to_uv_error)
+        std::env::set_current_dir(super::cstr_to_path(path)?).map_err(super::io_to_uv_error)
     }
     #[cfg(not(unix))]
     {
+        // `uv_chdir` also keeps the directory of the drive in the environment.
         // SAFETY: A CStr supplies a readable NUL-terminated path.
         UvError::from_status(unsafe { ffi::uv_chdir(path.as_ptr().cast()) }).map(|_| ())
     }
