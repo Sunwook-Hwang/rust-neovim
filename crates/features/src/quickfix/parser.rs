@@ -476,104 +476,86 @@ pub(super) fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
     }
 }
 
-fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefix: i32) -> bool {
-    // SAFETY: `m` is a completed regex match over a live NUL-terminated input buffer.
-    unsafe {
-        let p = m.start[index as usize];
-        let end = m.end[index as usize];
-        if p.is_null() {
-            return false;
+#[derive(Clone, Copy)]
+struct CaptureSpan {
+    start: usize,
+    len: Option<usize>,
+}
+
+fn field(
+    input: &[u8],
+    captures: &[Option<CaptureSpan>; 10],
+    index: i32,
+    f: &mut Fields,
+    code: usize,
+    prefix: i32,
+) -> bool {
+    let Some(cap) = captures[index as usize] else {
+        return false;
+    };
+    let rest = &input[cap.start..];
+    let span = cap.len.map(|len| &input[cap.start..cap.start + len]);
+    match code {
+        0 => {
+            let Some(span) = span else { return false };
+            let Ok(name) = std::ffi::CString::new(span) else {
+                return false;
+            };
+            crate::environment::expand::expand_env_to(&name, &mut f.filename[..COMMAND_SIZE]);
+            if b"OPQ".contains(&(prefix as u8)) && !crate::filesystem::os_path_exists(f.filename())
+            {
+                return false;
+            }
         }
-        let span = m
-            .group_len(index as usize, |s| {
-                core::ffi::CStr::from_ptr(s.cast()).count_bytes()
-            })
-            .map(|len| core::slice::from_raw_parts(p, len));
-        match code {
-            0 => {
-                if end.is_null() {
-                    return false;
-                }
-                let c = *end;
-                *end = 0;
-                crate::environment::expand::reovim_expand_env_esc(
-                    p,
-                    f.filename_ptr(),
-                    COMMAND_SIZE as i32,
-                    false,
-                    false,
-                    ptr::null(),
-                );
-                *end = c;
-                if b"OPQ".contains(&(prefix as u8))
-                    && !crate::filesystem::os_path_exists(f.filename())
-                {
-                    return false;
-                }
+        1 => {
+            let n = reovim_base::text::atoi(rest);
+            if crate::value::window::reovim_buflist_findnr(n).is_null() {
+                return false;
             }
-            1 => {
-                let n = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
-                if crate::value::window::reovim_buflist_findnr(n).is_null() {
-                    return false;
-                }
-                f.buffer = n;
-            }
-            2 => f.number = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            3 => f.line = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            4 => {
-                f.end_line = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
-            }
-            5 => f.column = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            6 => {
-                f.end_column =
-                    reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
-            }
-            7 => f.kind = *p as i8,
-            8 => {
-                let Some(span) = span else {
-                    return false;
-                };
-                f.copy_message(span);
-            }
-            10 => {
-                let Some(span) = span else {
-                    return false;
-                };
-                f.column = pointer_visual_column(span);
-                f.visual = true;
-            }
-            11 => {
-                f.column = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
-                f.visual = true;
-            }
-            12 => {
-                let Some(span) = span else {
-                    return false;
-                };
-                format_search_pattern(span, &mut f.pattern);
-            }
-            13 => {
-                let Some(span) = span else {
-                    return false;
-                };
-                let cap = f.module.len().min(COMMAND_SIZE);
-                append_cstr_bounded(&mut f.module[..cap], span);
-            }
-            _ => unreachable!(),
+            f.buffer = n;
         }
-        true
+        2 => f.number = reovim_base::text::atoi(rest),
+        3 => f.line = reovim_base::text::atoi(rest),
+        4 => f.end_line = reovim_base::text::atoi(rest),
+        5 => f.column = reovim_base::text::atoi(rest),
+        6 => f.end_column = reovim_base::text::atoi(rest),
+        7 => f.kind = rest.first().copied().unwrap_or(0) as i8,
+        11 => {
+            f.column = reovim_base::text::atoi(rest);
+            f.visual = true;
+        }
+        8 | 10 | 12 | 13 => {
+            let Some(span) = span else { return false };
+            match code {
+                8 => f.copy_message(span),
+                10 => {
+                    f.column = pointer_visual_column(span);
+                    f.visual = true;
+                }
+                12 => {
+                    format_search_pattern(span, &mut f.pattern);
+                }
+                13 => {
+                    let cap = f.module.len().min(COMMAND_SIZE);
+                    append_cstr_bounded(&mut f.module[..cap], span);
+                }
+                _ => unreachable!(),
+            }
+        }
+        _ => unreachable!(),
     }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
 fn extract(
     input: &[u8],
     fmt: &Format,
-    m: &crate::regex::Match,
+    captures: &[Option<CaptureSpan>; 10],
     f: &mut Fields,
     multiline: bool,
     multiscan: bool,
-    out: &mut *mut u8,
+    tail_offset: &mut Option<usize>,
 ) -> bool {
     let prefix = fmt.prefix as u8;
     if matches!(prefix, b'C' | b'Z') && !multiline {
@@ -587,26 +569,24 @@ fn extract(
     for i in 0..14 {
         let n = i32::from(fmt.captures[i]);
         let ok = if i == 0 && n > 0 {
-            field(m, n, f, 0, i32::from(prefix))
+            field(input, captures, n, f, 0, i32::from(prefix))
         } else if i == 8 {
             if fmt.flags == b'+' as i8 && !multiscan {
                 f.copy_message(input);
                 true
             } else if n > 0 {
-                field(m, n, f, 8, 0)
+                field(input, captures, n, f, 8, 0)
             } else {
                 true
             }
         } else if i == 9 && n > 0 {
-            let p = m.start[n as usize];
-            if p.is_null() {
-                false
-            } else {
-                *out = p;
-                true
-            }
+            let Some(cap) = captures[n as usize] else {
+                return false;
+            };
+            *tail_offset = Some(cap.start);
+            true
         } else if n > 0 {
-            field(m, n, f, i, 0)
+            field(input, captures, n, f, i, 0)
         } else {
             true
         };
@@ -650,7 +630,32 @@ pub(super) fn parse_fields(
             } else {
                 core::slice::from_raw_parts(input, len)
             };
-            extract(input_slice, fmt, &m, fields, multiline, multiscan, tail)
+            let base = input.addr();
+            let captures = core::array::from_fn(|k| {
+                let p = m.start[k];
+                if p.is_null() {
+                    return None;
+                }
+                let start = p.addr().saturating_sub(base).min(input_slice.len());
+                let len = m
+                    .group_len(k, |s| CStr::from_ptr(s.cast()).count_bytes())
+                    .map(|n| n.min(input_slice.len() - start));
+                Some(CaptureSpan { start, len })
+            });
+            let mut tail_offset = None;
+            let ok = extract(
+                input_slice,
+                fmt,
+                &captures,
+                fields,
+                multiline,
+                multiscan,
+                &mut tail_offset,
+            );
+            if let Some(off) = tail_offset {
+                *tail = input.add(off);
+            }
+            ok
         } else {
             false
         }

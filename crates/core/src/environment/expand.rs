@@ -316,6 +316,12 @@ pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
     reovim_expand_env_save(src_cstr, MAXPATHL)
 }
 
+/// Writes `src` with `~` and environment variables expanded to `dst`, cut to its size and
+/// NUL-terminated. A variable whose value does not fit stays as it is written.
+pub fn expand_env_to(src: &CStr, dst: &mut [u8]) -> usize {
+    expand_env_into(src.to_bytes_with_nul(), dst, false, false, None)
+}
+
 /// `src` with `~` and environment variables expanded, up to the longest path name.
 pub fn expand_env_owned(src: &CStr) -> Vec<u8> {
     expand_env_bytes(src, false, MAXPATHL as usize)
