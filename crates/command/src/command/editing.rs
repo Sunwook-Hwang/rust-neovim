@@ -5,7 +5,7 @@ use super::{
         reovim_cmd_changed_any, reovim_cmd_check_changed, reovim_cmd_dialog_changed,
     },
     display::reovim_not_exiting,
-    filename::reovim_findfunc_file,
+    filename::findfunc_file,
     lifecycle::{
         exit_editor, quit_is_vetoed, reovim_cmd_before_quit_all, reovim_cmd_check_more,
         report_text_lock,
@@ -286,14 +286,14 @@ impl Drop for FoundFile {
 
 /// Match number `nth` of the argument in 'findfunc' or 'path'. A failure is reported.
 fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<FoundFile> {
-    let len = e.arg().len();
-    // SAFETY: The argument is writable NUL-terminated text of `len` bytes. The search state is
-    // this function's own, and its parts are freed once.
-    let name = unsafe {
-        if reovim_features::completion::findfunc_is_set() {
-            let count = if e.addr_count > 0 { e.line2 } else { 1 };
-            reovim_findfunc_file(e.arg, len, count)
-        } else {
+    let name = if reovim_features::completion::findfunc_is_set() {
+        let count = if e.addr_count > 0 { e.line2 } else { 1 };
+        findfunc_file(e.arg(), count)
+    } else {
+        let len = e.arg().len();
+        // SAFETY: The argument is NUL-terminated text of `len` bytes. The search state is
+        // this function's own, and its parts are freed once.
+        unsafe {
             let mut file = ptr::null_mut();
             let mut search = ptr::null_mut();
             let mut next = |arg, len, first| {

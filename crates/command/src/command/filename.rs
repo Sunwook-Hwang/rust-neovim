@@ -1003,15 +1003,14 @@ pub fn reovim_find_callback() -> *mut Callback {
         native::find_callback()
     }
 }
-/// # Safety
-/// Callback invocation may reenter; original script context and textlock are restored before result processing.
-pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete: i32) -> *mut List {
-    // SAFETY: `pattern` is NUL-terminated and main-thread findfunc callback state is initialized.
+fn call_findfunc(pattern: &CStr, complete: bool) -> *mut List {
+    // SAFETY: `pattern` is NUL-terminated (callback_call reads argv as a Vimscript string)
+    // and main-thread findfunc callback state is initialized.
     unsafe {
         let saved = *native::context();
         let mut args = [
-            Value::new(TypedPayload::Text(pattern)),
-            Value::new(TypedPayload::Bool(complete)),
+            Value::new(TypedPayload::Text(pattern.as_ptr().cast_mut().cast())),
+            Value::new(TypedPayload::Bool(i32::from(complete))),
             Value::unknown(),
         ];
         native::set_textlock(native::textlock() + 1);
@@ -1057,7 +1056,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
     unsafe {
         *count = 0;
         *files = ptr::null_mut();
-        let list = reovim_call_findfunc(pattern, 1);
+        let list = call_findfunc(CStr::from_ptr(pattern.cast()), true);
         let Some(list_ref) = ListRef::from_ptr(list) else {
             return 0;
         };
@@ -1095,26 +1094,23 @@ fn format_findfunc_error(more: bool, pattern: &[u8]) -> Option<std::ffi::CString
     std::ffi::CString::new(msg).ok()
 }
 
-/// # Safety
-/// Pattern storage is writable through the temporary terminator and restored after callback/error processing.
-pub unsafe extern "C-unwind" fn reovim_findfunc_file(
-    arg: *mut u8,
-    len: usize,
-    count: i32,
-) -> *mut u8 {
-    // SAFETY: `arg` is writable at `arg[len]` and NUL-terminated after restoring `old`.
+/// Invokes `'findfunc'` for `pattern` and returns the 1-based `count`-th match as NUL-terminated bytes.
+pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> *mut u8 {
+    let mut pat_buf = Vec::with_capacity(pattern.len() + 1);
+    pat_buf.extend_from_slice(pattern);
+    pat_buf.push(0);
+    let pat_cstr = CStr::from_bytes_until_nul(&pat_buf).unwrap_or(c"");
+    let list = call_findfunc(pat_cstr, false);
+    // SAFETY: `list` is null or an owned `List` returned by `call_findfunc` and freed once below.
     unsafe {
-        let old = *arg.add(len);
-        *arg.add(len) = 0;
-        let list = reovim_call_findfunc(arg, 0);
         let n = ListRef::from_ptr(list).map_or(0, |l| l.len());
         let mut result = ptr::null_mut();
         if n == 0 {
-            if let Some(msg) = format_findfunc_error(false, slice::from_raw_parts(arg, len)) {
+            if let Some(msg) = format_findfunc_error(false, pattern) {
                 emsg_cstr(&msg);
             }
         } else if count > n {
-            if let Some(msg) = format_findfunc_error(true, slice::from_raw_parts(arg, len)) {
+            if let Some(msg) = format_findfunc_error(true, pattern) {
                 emsg_cstr(&msg);
             }
         } else {
@@ -1126,7 +1122,6 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
         if !list.is_null() {
             reovim_tv_list_free(list);
         }
-        *arg.add(len) = old;
         result
     }
 }
