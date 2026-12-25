@@ -565,8 +565,8 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as stat
 pub(super) use crate::value::control::reovim_value_dict_add_str as tv_dict_add_str;
 use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_get_scriptlocal_funcname as get_scriptlocal_funcname;
+pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
+pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname as get_scriptlocal_funcname;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throwpoint as v_throwpoint;
@@ -759,7 +759,7 @@ pub(super) use crate::runtime::retired::c_do_finish as do_finish;
 use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno as ask_yesno;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_restart as ui_call_restart;
 pub(super) use crate::value::expression::evaluator::debugger::retired::entry_dbg_check_breakpoint as dbg_check_breakpoint;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_do_return as do_return;
+pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_do_return as do_return;
 
 // ---------------------------------------------------------------------------
 // Static callbacks used by the 23 host tables

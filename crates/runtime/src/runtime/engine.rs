@@ -358,7 +358,7 @@ pub(crate) fn reovim_do_source_ext(
             top: ptr::null_mut(),
             next: ptr::null_mut(),
         };
-        reovim_expr::value::expression::evaluator::userfunc::retired::entry_save_funccal(
+        reovim_expr::value::expression::evaluator::userfunc::reovim_user_save_funccal(
             ptr::addr_of_mut!(call).cast(),
         );
         let saved_context = retired::current_sctx();
@@ -419,7 +419,7 @@ pub(crate) fn reovim_do_source_ext(
                         crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
                     }
                     retired::set_current_sctx(self.saved_context);
-                    reovim_expr::value::expression::evaluator::userfunc::retired::entry_restore_funccal();
+                    reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
                     if self.profiling {
                         crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
                     }
@@ -474,7 +474,7 @@ pub(crate) fn reovim_do_source_ext(
             );
         }
         retired::set_current_sctx(saved_context);
-        reovim_expr::value::expression::evaluator::userfunc::retired::entry_restore_funccal();
+        reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);
         }

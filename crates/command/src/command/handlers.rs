@@ -3,8 +3,7 @@ use super::*;
 use crate::ex_cmds_table::{Handler, Preview};
 use reovim_display::diff::retired as diff;
 use reovim_expr::value::expression::evaluator::{
-    debugger::retired as debugger, retired as evaluator, userfunc::retired as userfunc,
-    vars::retired as vars,
+    debugger::retired as debugger, retired as evaluator, userfunc, vars::retired as vars,
 };
 use reovim_features::{
     completion::user_context::usercmd_retired as user_commands,
@@ -263,7 +262,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Breakdel => debugger::entry_ex_breakdel,
         Handler::Breaklist => debugger::entry_ex_breaklist,
         Handler::BufferAll => reovim_state::storage::buffer_retired::ex_buffer_all,
-        Handler::Call => userfunc::entry_ex_call,
+        Handler::Call => userfunc::reovim_user_ex_call,
         Handler::Changes => return (outer().changes)(command),
         Handler::Clearjumps => return (outer().clearjumps)(command),
         Handler::Comclear => user_commands::ex_comclear,
@@ -271,7 +270,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Debug => debugger::entry_ex_debug,
         Handler::Debuggreedy => debugger::entry_ex_debuggreedy,
         Handler::Delcommand => user_commands::ex_delcommand,
-        Handler::Delfunction => userfunc::entry_ex_delfunction,
+        Handler::Delfunction => userfunc::reovim_user_ex_delfunction,
         Handler::Delmarks => outer().delmarks,
         Handler::Diffgetput => diff::ex_diffgetput,
         Handler::Diffoff => diff::ex_diffoff,
@@ -287,7 +286,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Endfunction => ex_eval::retired::c_ex_endfunction,
         Handler::Execute => evaluator::ex_execute,
         Handler::Finish => outer().finish,
-        Handler::Function => userfunc::entry_ex_function,
+        Handler::Function => userfunc::reovim_user_ex_function,
         Handler::History => outer().history,
         Handler::Intro => outer().intro,
         Handler::Jumps => return (outer().jumps)(command),
@@ -314,7 +313,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Packloadall => outer().packloadall,
         Handler::Profile => profile_retired::ex_profile,
         Handler::Retab => outer().retab,
-        Handler::Return => userfunc::entry_ex_return,
+        Handler::Return => userfunc::reovim_user_ex_return,
         Handler::Runtime => outer().runtime,
         Handler::Scriptencoding => outer().scriptencoding,
         Handler::Scriptnames => outer().scriptnames,

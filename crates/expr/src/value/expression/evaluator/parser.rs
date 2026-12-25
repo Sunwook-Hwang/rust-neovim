@@ -2194,13 +2194,6 @@ fn format_sid_prefix_bytes(name: &[u8], script_id: i32) -> ([u8; 32], usize, Opt
     (buf, used, None)
 }
 
-/// # Safety
-/// `name` is a valid NUL-terminated C string.
-pub unsafe extern "C-unwind" fn reovim_eval_fname_script(name: *const u8) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
-    eval_fname_script_bytes(bytes)
-}
 /// Pure Safe Rust formatter assembling `<sid_prefix><suffix>\0` into `dst`.
 #[inline]
 fn write_sid_translated_name(sid_prefix: &[u8], suffix: &[u8], dst: &mut [u8]) {
@@ -3221,13 +3214,10 @@ pub extern "C-unwind" fn reovim_var_redir_stop() {
 }
 parser_export!(cat_prefix_varname, reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);
 parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
-parser_export!(get_func_arity, reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
 parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
-parser_export!(func_call, reovim_func_call, (name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32);
 parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());
 parser_export!(encode_init_lrstate, reovim_encode_init_lrstate, (list:*const List) -> ListReader);
 parser_export!(encode_read_from_list, reovim_encode_read_from_list, (state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize) -> i32);
-parser_export!(convert_to_json_string, reovim_convert_to_json_string, (array:*mut GArray, source:*const u8, len:usize) -> i32);
 parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());

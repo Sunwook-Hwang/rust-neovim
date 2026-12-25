@@ -895,14 +895,6 @@ function!(create_funccal,reovim_user_create_funccal,(fp:*mut Function,result:*mu
         fc
     }
 });
-function!(safe remove_funccal,reovim_user_remove_funccal,()->(),{
-    // SAFETY: Pops and frees the active `Call` frame on the editor main thread.
-    unsafe {
-        let fc = fn_host::current_call();
-        fn_host::set_current_call((*fc).caller);
-        free_funccal(fc);
-    }
-});
 fn register_closure(fp: &mut Function) {
     // SAFETY: `fp.scoped` and `fn_host::current_call()` are null or live `Call` frames on the main thread.
     unsafe {
@@ -2641,11 +2633,18 @@ fn user_func_error(error: i32, key: &CStr, found_var: bool) {
 }
 
 pub use crate::value::abi_types::ExCommand;
-function!(ex_return,reovim_user_ex_return,(command:*mut crate::value::abi_types::Exarg)->(),{
+/// `ex_return()` of the retired `eval/userfunc.c`.
+///
+/// # Safety
+/// The argument is the live command or call record that the C function takes.
+#[unsafe(export_name = "ex_return")]
+pub unsafe extern "C-unwind" fn reovim_user_ex_return(
+    command: *mut crate::value::abi_types::Exarg,
+) {
     let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     return_command(unsafe { &mut *command });
-});
+}
 /// `:return`.
 fn return_command(command: &mut ExCommand) {
     if get_current_funccal().is_null() {
@@ -2685,31 +2684,101 @@ fn return_command(command: &mut ExCommand) {
         command.next = next_pointer(next_command(command_argument(command)));
     }
 }
-function!(ex_delfunction,reovim_user_ex_delfunction,(command:*mut crate::value::abi_types::Exarg)->(),{
+/// `ex_delfunction()` of the retired `eval/userfunc.c`.
+///
+/// # Safety
+/// The argument is the live command or call record that the C function takes.
+#[unsafe(export_name = "ex_delfunction")]
+pub unsafe extern "C-unwind" fn reovim_user_ex_delfunction(
+    command: *mut crate::value::abi_types::Exarg,
+) {
     let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
-        let mut cursor=(*command).arg;
+        let mut cursor = (*command).arg;
         let mut dict = FunctionDict::default();
-        let owned = OwnedXString::from_raw(trans_function_name(&mut cursor,(*command).skip!=0,0,&mut dict,ptr::null_mut(),command.as_ref()));
+        let owned = OwnedXString::from_raw(trans_function_name(
+            &mut cursor,
+            (*command).skip != 0,
+            0,
+            &mut dict,
+            ptr::null_mut(),
+            command.as_ref(),
+        ));
         let _new_key = OwnedXString::from_raw(dict.new_key);
-        if owned.is_null(){if !dict.dict.is_null() && (*command).skip==0{argument_error(FuncArgError::FuncrefRequired,None);}return;}
-        if !super::eval_host::ends_command(i32::from(*crate::text::reovim_text_skipwhite(cursor))){safe_tv::emit_string_error(c"E488: Trailing characters: %s", CStr::from_ptr(cursor.cast()));return;}
-        (*command).next=super::eval_host::next_command(cursor);if !(*command).next.is_null(){*cursor=0;(*command).line_end=ptr::null_mut();}
-        if (*owned.as_ptr()).is_ascii_digit() && dict.dict.is_null(){if (*command).skip==0{argument_error(FuncArgError::InvalidArg,Some(CStr::from_ptr((*command).arg.cast())));}return;}
-        let fp=if (*command).skip==0{find_func(owned.as_ptr())}else{ptr::null_mut()};
+        if owned.is_null() {
+            if !dict.dict.is_null() && (*command).skip == 0 {
+                argument_error(FuncArgError::FuncrefRequired, None);
+            }
+            return;
+        }
+        if !super::eval_host::ends_command(i32::from(*crate::text::reovim_text_skipwhite(cursor))) {
+            safe_tv::emit_string_error(
+                c"E488: Trailing characters: %s",
+                CStr::from_ptr(cursor.cast()),
+            );
+            return;
+        }
+        (*command).next = super::eval_host::next_command(cursor);
+        if !(*command).next.is_null() {
+            *cursor = 0;
+            (*command).line_end = ptr::null_mut();
+        }
+        if (*owned.as_ptr()).is_ascii_digit() && dict.dict.is_null() {
+            if (*command).skip == 0 {
+                argument_error(
+                    FuncArgError::InvalidArg,
+                    Some(CStr::from_ptr((*command).arg.cast())),
+                );
+            }
+            return;
+        }
+        let fp = if (*command).skip == 0 {
+            find_func(owned.as_ptr())
+        } else {
+            ptr::null_mut()
+        };
         drop(owned);
-        if (*command).skip!=0{return;}
+        if (*command).skip != 0 {
+            return;
+        }
         let cmd_arg = command_text(command.as_ref(), (*command).arg)
             .unwrap_or_else(|| CStr::from_ptr((*command).arg.cast()));
-        if fp.is_null(){if (*command).force==0{safe_tv::emit_string_error(c"E130: Unknown function: %s", cmd_arg);}return;}
-        if (*fp).calls>0{safe_tv::emit_string_error(c"E131: Cannot delete function %s: It is in use", cmd_arg);return;}
-        if (*fp).refs>2{safe_tv::emit_string_error(c"Cannot delete function %s: It is being used internally", cmd_arg);return;}
-        if !dict.dict.is_null(){crate::value::reovim_tv_dict_item_remove(dict.dict,dict.item);}
-        else if (*fp).refs>if is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()){0}else{1}{if func_remove(&*fp){(*fp).refs-=1;}(*fp).flags |= FC_DELETED;}
-        else{func_clear_free(fp,false);}
+        if fp.is_null() {
+            if (*command).force == 0 {
+                safe_tv::emit_string_error(c"E130: Unknown function: %s", cmd_arg);
+            }
+            return;
+        }
+        if (*fp).calls > 0 {
+            safe_tv::emit_string_error(c"E131: Cannot delete function %s: It is in use", cmd_arg);
+            return;
+        }
+        if (*fp).refs > 2 {
+            safe_tv::emit_string_error(
+                c"Cannot delete function %s: It is being used internally",
+                cmd_arg,
+            );
+            return;
+        }
+        if !dict.dict.is_null() {
+            crate::value::reovim_tv_dict_item_remove(dict.dict, dict.item);
+        } else if (*fp).refs
+            > if is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()) {
+                0
+            } else {
+                1
+            }
+        {
+            if func_remove(&*fp) {
+                (*fp).refs -= 1;
+            }
+            (*fp).flags |= FC_DELETED;
+        } else {
+            func_clear_free(fp, false);
+        }
     }
-});
+}
 
 #[inline]
 const fn copy_func_exec(src: &FuncExec) -> FuncExec {
@@ -2794,7 +2863,12 @@ unsafe fn ex_call_inner(
         failed
     }
 }
-function!(ex_call,reovim_user_ex_call,(command:*mut crate::value::abi_types::Exarg)->(),{
+/// `ex_call()` of the retired `eval/userfunc.c`.
+///
+/// # Safety
+/// The argument is the live command or call record that the C function takes.
+#[unsafe(export_name = "ex_call")]
+pub unsafe extern "C-unwind" fn reovim_user_ex_call(command: *mut crate::value::abi_types::Exarg) {
     let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
@@ -2857,23 +2931,24 @@ function!(ex_call,reovim_user_ex_call,(command:*mut crate::value::abi_types::Exa
                 break 'execute;
             }
 
-            let failed = if cmd.index
-                == crate::value::expression::evaluator::userfunc::retired::CMD_DEFER
+            let failed =
+                if cmd.index == crate::value::expression::evaluator::userfunc::retired::CMD_DEFER {
+                    cursor = start;
+                    !ex_defer_inner(key, &mut cursor, partial.as_ref(), &mut context)
+                } else {
+                    let mut execution = FuncExec::evaluated();
+                    execution.partial = partial;
+                    execution.selfdict = dict.dict;
+                    execution.firstline = cmd.firstline;
+                    execution.lastline = cmd.lastline;
+                    execution.found_var = found;
+                    ex_call_inner(cmd, key, &mut cursor, start, &execution, &mut context)
+                };
+            let in_try =
+                !cmd.stack.is_null() && (*cmd.stack.cast::<ConditionalStack>()).try_level > 0;
+            if (!safe_tv::is_aborting() || reovim_base::editor_globals::did_throw())
+                && (!failed || in_try)
             {
-                cursor = start;
-                !ex_defer_inner(key, &mut cursor, partial.as_ref(), &mut context)
-            } else {
-                let mut execution = FuncExec::evaluated();
-                execution.partial = partial;
-                execution.selfdict = dict.dict;
-                execution.firstline = cmd.firstline;
-                execution.lastline = cmd.lastline;
-                execution.found_var = found;
-                ex_call_inner(cmd, key, &mut cursor, start, &execution, &mut context)
-            };
-            let in_try = !cmd.stack.is_null()
-                && (*cmd.stack.cast::<ConditionalStack>()).try_level > 0;
-            if (!safe_tv::is_aborting() || reovim_base::editor_globals::did_throw()) && (!failed || in_try) {
                 if !super::eval_host::ends_command(i32::from(*cursor)) {
                     if !failed && !safe_tv::is_aborting() {
                         reovim_base::editor_globals::set_emsg_severe(1);
@@ -2889,7 +2964,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut crate::value::abi_types::Exa
         }
         crate::value::reovim_tv_dict_unref(dict.dict);
     }
-});
+}
 
 use crate::text::reovim_text_skipwhite as body_white;
 /// Matches `input` against an Ex command name prefix of at least `min` bytes,
@@ -3969,7 +4044,14 @@ fn autoload_tail_candidate<'a, 'b>(
     (tail_start > 0).then(|| (suffix, &source_bytes[tail_start..]))
 }
 
-function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_types::Exarg)->(),{
+/// `ex_function()` of the retired `eval/userfunc.c`.
+///
+/// # Safety
+/// The argument is the live command or call record that the C function takes.
+#[unsafe(export_name = "ex_function")]
+pub unsafe extern "C-unwind" fn reovim_user_ex_function(
+    command: *mut crate::value::abi_types::Exarg,
+) {
     let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
@@ -4031,7 +4113,8 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
                     );
                     break 'define;
                 }
-                if let Some(off) = find_byte_offset(CStr::from_ptr(cursor.cast()).to_bytes(), b'(') {
+                if let Some(off) = find_byte_offset(CStr::from_ptr(cursor.cast()).to_bytes(), b'(')
+                {
                     cursor = cursor.add(off);
                 }
             }
@@ -4045,16 +4128,13 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
                     dictionary.new_key
                 };
                 if !arg.is_null()
-                    && dictionary
-                        .item
-                        .as_ref()
-                        .is_none_or(|di| {
-                            !matches!(
-                                reovim_features::safe_facade::TypvalRef::from_ref(&di.value).kind(),
-                                reovim_features::safe_facade::TypvalKind::Func
-                                    | reovim_features::safe_facade::TypvalKind::Partial
-                            )
-                        })
+                    && dictionary.item.as_ref().is_none_or(|di| {
+                        !matches!(
+                            reovim_features::safe_facade::TypvalRef::from_ref(&di.value).kind(),
+                            reovim_features::safe_facade::TypvalKind::Func
+                                | reovim_features::safe_facade::TypvalKind::Partial
+                        )
+                    })
                     && arg != dictionary.new_key
                 {
                     let arg_cstr = CStr::from_ptr(arg.cast());
@@ -4135,9 +4215,12 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
                 reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             }
             let top = *retired::reovim_userfunc_source_line();
-            let entry = dictionary.item.as_ref().map_or(dictionary.new_key.cast_const(), |item| {
-                item.key.as_ptr().cast()
-            });
+            let entry = dictionary
+                .item
+                .as_ref()
+                .map_or(dictionary.new_key.cast_const(), |item| {
+                    item.key.as_ptr().cast()
+                });
             let entry = (!entry.is_null()).then(|| CStr::from_ptr(entry.cast()).to_owned());
             if !get_function_body(
                 cmd,
@@ -4164,8 +4247,12 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
             }
             if dictionary.dict.is_null() {
                 let mut table = ptr::null_mut();
-                let value =
-                    reovim_find_var(key.as_ptr(), garray::string_len(key.as_ptr()), &mut table, 0);
+                let value = reovim_find_var(
+                    key.as_ptr(),
+                    garray::string_len(key.as_ptr()),
+                    &mut table,
+                    0,
+                );
                 if value.as_ref().is_some_and(|di| {
                     reovim_features::safe_facade::TypvalRef::from_ref(&di.value).kind()
                         == reovim_features::safe_facade::TypvalKind::Func
@@ -4279,7 +4366,9 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
                     } else {
                         TypvalMut::from_mut(&mut (*dictionary.item).value).clear();
                     }
-                    (*dictionary.item).value.set_payload(TypedPayload::Func(OwnedXString::from_bytes(key_bytes).into_raw()));
+                    (*dictionary.item).value.set_payload(TypedPayload::Func(
+                        OwnedXString::from_bytes(key_bytes).into_raw(),
+                    ));
                     flags |= FC_DICT;
                 }
                 if overwrite {
@@ -4314,12 +4403,14 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
             (*fp).script.line += top;
             retired::reovim_userfunc_lua_context(ptr::addr_of_mut!((*fp).script));
         }
-        reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);
+        reovim_base::editor_globals::set_did_emsg(
+            reovim_base::editor_globals::did_emsg() | saved_error,
+        );
         if show {
             crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave();
         }
     }
-});
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]

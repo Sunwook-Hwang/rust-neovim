@@ -737,7 +737,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                         cmd.firstline = super::eval_host::cursor_line();
                         cmd.lastline = cmd.firstline;
                         // SAFETY: `cmd` points to NUL-terminated `src` and live stack `cstack`.
-                        unsafe { ex_call((&raw mut cmd).cast()) };
+                        unsafe { reovim_user_ex_call((&raw mut cmd).cast()) };
                     }),
                     _ => {
                         let mut tv = super::empty_value();

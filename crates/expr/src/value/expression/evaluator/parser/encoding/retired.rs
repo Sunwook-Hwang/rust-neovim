@@ -52,17 +52,6 @@ struct ConversionStack {
     capacity: usize,
     items: *const ConversionValue,
 }
-pub(crate) unsafe extern "C" fn reovim_codec_stack(
-    stack: *const c_void,
-    size: *mut usize,
-) -> *const ConversionValue {
-    // SAFETY: Caller passes a valid `ConversionStack` pointer and writable `size` out-pointer.
-    unsafe {
-        let stack = stack.cast::<ConversionStack>();
-        *size = (*stack).size;
-        (*stack).items
-    }
-}
 pub use super::super::{
     reovim_encode_blob_write as retired_encode_blob_write,
     reovim_encode_check_json_key as retired_encode_check_json_key,

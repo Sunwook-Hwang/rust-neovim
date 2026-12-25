@@ -113,8 +113,8 @@ pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_f
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_copy_object as copy_object;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free as grid_free;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as ui_comp_remove_grid;
-pub(super) use reovim_expr::value::expression::evaluator::userfunc::retired::{
-    entry_restore_funccal as restore_funccal, entry_save_funccal as save_funccal,
+pub(super) use reovim_expr::value::expression::evaluator::userfunc::{
+    reovim_user_restore_funccal as restore_funccal, reovim_user_save_funccal as save_funccal,
 };
 pub(super) use reovim_expr::value::expression::evaluator::vars::retired::entry_set_cmdarg as set_cmdarg;
 
