@@ -284,8 +284,7 @@ pub unsafe extern "C" fn hl_ns_get_attrs(
     // SAFETY: Caller passes null or writable `optional` and a valid writable `attrs` pointer.
     unsafe {
         let mut opt = optional.is_null() || *optional;
-        let result =
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_ns_id2attr(ns, id, &mut opt);
+        let result = crate::highlight_group::syn_ns_id2attr_ref(ns, id, &mut opt);
         if !optional.is_null() {
             *optional = opt;
         }
