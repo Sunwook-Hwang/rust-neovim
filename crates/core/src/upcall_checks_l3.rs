@@ -2,7 +2,7 @@
 
 use crate::regex::upcall_exports as defs;
 use crate::upcalls_l3 as decls;
-use crate::value::abi_types::{Match, Prog, SearchPattern};
+use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
 
 macro_rules! check_upcall_l3 {
@@ -17,10 +17,6 @@ macro_rules! check_upcall_l3 {
 check_upcall_l3!(
     reovim_upcall_l3_vim_regcomp,
     unsafe extern "C-unwind" fn(*const u8, i32) -> *mut Prog
-);
-check_upcall_l3!(
-    reovim_upcall_l3_vim_regfree,
-    unsafe extern "C-unwind" fn(*mut Prog)
 );
 check_upcall_l3!(
     reovim_upcall_l3_vim_regexec_string,
@@ -56,14 +52,6 @@ check_upcall_l3!(
     unsafe extern "C-unwind" fn() -> usize
 );
 check_upcall_l3!(
-    reovim_upcall_l3_get_search_pattern,
-    unsafe extern "C-unwind" fn(*mut SearchPattern)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_get_substitute_pattern,
-    unsafe extern "C-unwind" fn(*mut SearchPattern)
-);
-check_upcall_l3!(
     reovim_upcall_l3_search_was_last_used,
     unsafe extern "C-unwind" fn() -> bool
 );
@@ -74,18 +62,6 @@ check_upcall_l3!(
 check_upcall_l3!(
     reovim_upcall_l3_search_pattern_cleared,
     unsafe extern "C-unwind" fn(bool) -> bool
-);
-check_upcall_l3!(
-    reovim_upcall_l3_set_last_used_pattern,
-    unsafe extern "C-unwind" fn(bool)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_set_search_pattern,
-    unsafe extern "C-unwind" fn(SearchPattern)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_set_substitute_pattern,
-    unsafe extern "C-unwind" fn(SearchPattern)
 );
 check_upcall_l3!(
     reovim_upcall_l3_check_linecomment,

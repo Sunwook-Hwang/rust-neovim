@@ -5,14 +5,13 @@
 //! Zero runtime hook tables, zero init-order hazards. Every declaration is type-checked at
 //! compile time in `crate::upcall_checks_l3`.
 
-use crate::value::abi_types::{Match, Prog, SearchPattern};
+use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- regex ---
     pub fn reovim_upcall_l3_vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog;
-    pub fn reovim_upcall_l3_vim_regfree(prog: *mut Prog);
     pub fn reovim_upcall_l3_vim_regexec_string(
         m: *mut Match,
         line: *const u8,
@@ -28,14 +27,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_restore_search_patterns();
     pub fn reovim_upcall_l3_last_search_pattern() -> *mut u8;
     pub fn reovim_upcall_l3_last_search_pattern_len() -> usize;
-    pub fn reovim_upcall_l3_get_search_pattern(pat: *mut SearchPattern);
-    pub fn reovim_upcall_l3_get_substitute_pattern(pat: *mut SearchPattern);
     pub fn reovim_upcall_l3_search_was_last_used() -> bool;
     pub fn reovim_upcall_l3_get_search_pattern_timestamp(substitute: bool) -> u64;
     pub fn reovim_upcall_l3_search_pattern_cleared(substitute: bool) -> bool;
-    pub fn reovim_upcall_l3_set_last_used_pattern(is_substitute_pattern: bool);
-    pub fn reovim_upcall_l3_set_search_pattern(pat: SearchPattern);
-    pub fn reovim_upcall_l3_set_substitute_pattern(pat: SearchPattern);
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub fn reovim_upcall_l3_showmatch(c: i32);

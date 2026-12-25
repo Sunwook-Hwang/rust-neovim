@@ -4,7 +4,7 @@
 //! by `-Wl,-unexported_symbols_list` (`_reovim_*`) / `--version-script` (`reovim_*`), inlined
 //! directly under fat LTO, and dead-stripped when unused.
 
-use crate::value::abi_types::{Match, Prog, SearchPattern};
+use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
 
 macro_rules! upcall_export {
@@ -37,11 +37,6 @@ upcall_export!(
     reovim_upcall_l3_vim_regcomp,
     (expr: *const u8, flags: i32) -> *mut Prog,
     super::reovim_vim_regcomp(expr, flags)
-);
-upcall_export!(
-    reovim_upcall_l3_vim_regfree,
-    (prog: *mut Prog),
-    super::entry_vim_regfree(prog)
 );
 upcall_export!(
     reovim_upcall_l3_vim_regexec_string,
@@ -77,14 +72,9 @@ upcall_export!(
 );
 upcall_export!(reovim_upcall_l3_last_search_pattern, () -> *mut u8, crate::search::patterns::retired::entry_last_search_pattern());
 upcall_export!(reovim_upcall_l3_last_search_pattern_len, () -> usize, crate::search::patterns::retired::entry_last_search_pattern_len());
-upcall_export!(reovim_upcall_l3_get_search_pattern, (pat: *mut SearchPattern), crate::search::patterns::retired::entry_get_search_pattern(pat));
-upcall_export!(reovim_upcall_l3_get_substitute_pattern, (pat: *mut SearchPattern), crate::search::patterns::retired::entry_get_substitute_pattern(pat));
 upcall_export!(reovim_upcall_l3_search_was_last_used, () -> bool, crate::search::patterns::retired::entry_search_was_last_used());
 upcall_export!(reovim_upcall_l3_get_search_pattern_timestamp, (substitute: bool) -> u64, crate::search::patterns::retired::entry_get_search_pattern_timestamp(substitute));
 upcall_export!(reovim_upcall_l3_search_pattern_cleared, (substitute: bool) -> bool, crate::search::patterns::retired::entry_search_pattern_cleared(substitute));
-upcall_export!(reovim_upcall_l3_set_last_used_pattern, (is_substitute_pattern: bool), crate::search::patterns::retired::entry_set_last_used_pattern(is_substitute_pattern));
-upcall_export!(reovim_upcall_l3_set_search_pattern, (pat: SearchPattern), crate::search::patterns::retired::entry_set_search_pattern(pat));
-upcall_export!(reovim_upcall_l3_set_substitute_pattern, (pat: SearchPattern), crate::search::patterns::retired::entry_set_substitute_pattern(pat));
 upcall_export!(reovim_upcall_l3_check_linecomment, (line: *const u8) -> i32, crate::search::patterns::retired::entry_check_linecomment(line));
 upcall_export!(reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::search::patterns::retired::entry_linewhite(lnum));
 upcall_export!(reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
