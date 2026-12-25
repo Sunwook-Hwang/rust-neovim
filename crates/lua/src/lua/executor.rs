@@ -18,7 +18,7 @@ const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
 /// Returns the global Lua state.
-unsafe fn ensure_global_lstate() -> *mut State {
+fn ensure_global_lstate() -> *mut State {
     // SAFETY: Lua entry points run on the main thread, where `global_lstate` is owned.
     unsafe {
         *crate::lua::converter::executor::retired::global_lstate
@@ -196,15 +196,14 @@ fn dup_error_cstring(bytes: Option<&[u8]>) -> *mut c_void {
         .cast()
 }
 
-unsafe fn fast_call(state: *mut State, nargs: i32, mut nresults: i32, flags: i32) -> i32 {
-    // SAFETY: `state` is a live `lua_State*` on the main editor thread.
-    unsafe {
-        let lua = LuaStack::from_raw(state);
-        crate::lua::converter::executor::retired::in_fast_callback
-            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let before = lua.get_top();
-        let status = pcall_lua(lua, nargs, nresults);
-        let result = if status != 0 {
+fn fast_call(lua: LuaStack, nargs: i32, mut nresults: i32, flags: i32) -> i32 {
+    crate::lua::converter::executor::retired::in_fast_callback
+        .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let before = lua.get_top();
+    let status = pcall_lua(lua, nargs, nresults);
+    let result = if status != 0 {
+        // SAFETY: Main-thread fast callback error delivery uses static OOM message and owned CString payload.
+        unsafe {
             if status == crate::lua::converter::executor::retired::LUA_ERRMEM
                 && flags & crate::lua::converter::executor::retired::LUVF_CALLBACK_NOEXIT == 0
             {
@@ -212,18 +211,18 @@ unsafe fn fast_call(state: *mut State, nargs: i32, mut nresults: i32, flags: i32
             }
             let text = dup_error_cstring(get_error_bytes(&lua));
             retired::queue(false, retired::nlua_luv_error_event, text, ptr::null_mut());
-            lua.pop(1);
-            -status
-        } else {
-            if nresults == -1 {
-                nresults = lua.get_top() - before + nargs + 1;
-            }
-            nresults
-        };
-        crate::lua::converter::executor::retired::in_fast_callback
-            .fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
-        result
-    }
+        }
+        lua.pop(1);
+        -status
+    } else {
+        if nresults == -1 {
+            nresults = lua.get_top() - before + nargs + 1;
+        }
+        nresults
+    };
+    crate::lua::converter::executor::retired::in_fast_callback
+        .fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    result
 }
 unsafe fn thread_call(
     state: *mut State,
@@ -272,16 +271,12 @@ unsafe fn thread_call(
         }
     }
 }
-unsafe fn push_values(lua: LuaStack, args: *mut Value, count: i32, special: bool) {
-    // SAFETY: Caller supplies a live `args` array of `count` elements.
-    unsafe {
-        for index in 0..count {
-            let argument = args.add(index as usize);
-            if (*argument).kind == 0 {
-                lua.push_nil();
-            } else {
-                encode::push_value(lua, argument, i32::from(special));
-            }
+fn push_values(lua: LuaStack, args: &mut [Value], special: bool) {
+    for argument in args {
+        if argument.kind == 0 {
+            lua.push_nil();
+        } else {
+            encode::push_value(lua, argument, i32::from(special));
         }
     }
 }
@@ -323,7 +318,12 @@ unsafe fn exec_values(
             );
             return;
         }
-        push_values(lua, args, count, special);
+        let args_slice = if args.is_null() || count <= 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(args, count as usize)
+        };
+        push_values(lua, args_slice, special);
         let status = pcall_lua(lua, count, i32::from(!result.is_null()));
         if status != 0 {
             report(
@@ -416,9 +416,10 @@ unsafe fn pop_result(
         }
     }
 }
-runtime!(reovim_lua_get_global,(_h)->*mut State,{
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_lua_get_global() -> *mut State {
     ensure_global_lstate()
-});
+}
 runtime!(reovim_lua_get_error,(h,state:*mut State,length:*mut usize)->*const u8,{
     let _ = h;
     let lua = LuaStack::from_raw(state);
@@ -447,7 +448,7 @@ runtime!(reovim_lua_pcall,(h,state:*mut State,nargs:i32,nresults:i32)->i32,{
 });
 runtime!(reovim_lua_fast_call,(_h,state:*mut State,nargs:i32,nresults:i32,flags:i32)->i32,{
     entry_trace::record("nlua_fast_call", None);
-    fast_call(state, nargs, nresults, flags)
+    fast_call(LuaStack::from_raw(state), nargs, nresults, flags)
 });
 runtime!(reovim_lua_thread_common_call,(_h,state:*mut State,nargs:i32,nresults:i32,flags:i32,callback:bool)->i32,{
     thread_call(state, nargs, nresults, flags, callback)
@@ -676,7 +677,12 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
     lua.raw_geti(REGISTRY, ref_);
-    push_values(lua, args, count, false);
+    let args_slice = if args.is_null() || count <= 0 {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(args, count as usize)
+    };
+    push_values(lua, args_slice, false);
     if pcall_lua(lua, count, 1) != 0 {
         report(
             state,
@@ -747,7 +753,7 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
     };
     let nresults = if mode == 3 { -1 } else { 1 };
     if fast {
-        if fast_call(state, nargs, nresults, -1) < 0 {
+        if fast_call(lua, nargs, nresults, -1) < 0 {
             crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, super::ERROR_EXCEPTION, c"fast context failure".as_ptr().cast());
             return nil_object();
         }
@@ -2435,7 +2441,8 @@ runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
         crate::value::typval_retired::entry_tv_clear(input);
     }
 });
-unsafe fn modifier(index: usize) -> i32 {
+fn modifier(index: usize) -> i32 {
+    // SAFETY: `CMDMOD_OFFSETS[index]` is bounds-checked and indexes a valid `i32` field of main-thread `cmdmod`.
     unsafe {
         *crate::startup::globals_retired::cmdmod
             .get()
