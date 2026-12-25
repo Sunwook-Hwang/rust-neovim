@@ -1,10 +1,7 @@
 //! Select and source runtime and package files, preserving runtimepath and packpath order.
 use super::search::{Visit, reovim_do_in_cached_path, search_path};
 use crate::value::abi_types::Exarg;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 
 pub(super) type Callback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 pub(super) const ALL: i32 = 1;
@@ -86,7 +83,7 @@ pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
         CStr::from_bytes_until_nul(arg).ok(),
         flags,
         &mut |files, all| {
-            source_all(files, all, ptr::null_mut());
+            source_all(files, all, None);
         },
     );
 }
@@ -120,45 +117,68 @@ pub(super) fn reovim_set_context_in_runtime_cmd(
     *pattern = rest.as_ptr().cast_mut().cast();
 }
 
-fn source_matching(files: &[&CStr], all: bool, cookie: *mut c_void, ext: Option<&CStr>) -> bool {
+fn has_ascii_extension(path: &[u8], ext: &[u8], ignore_case: bool) -> bool {
+    let Some(dot) = path.iter().rposition(|&b| b == b'.') else {
+        return false;
+    };
+    let tail = &path[dot + 1..];
+    if ignore_case {
+        tail.eq_ignore_ascii_case(ext)
+    } else {
+        tail == ext
+    }
+}
+
+fn source_matching(
+    files: &[&CStr],
+    all: bool,
+    mut sid: Option<&mut i32>,
+    ext: Option<&[u8]>,
+) -> bool {
     let mut sourced = false;
-    // SAFETY: Each `CStr` in `files` is a valid NUL-terminated path and `cookie` is forwarded to `reovim_do_source`.
-    unsafe {
-        for &name in files {
-            let raw = name.as_ptr().cast_mut().cast();
-            let matches = if let Some(ext) = ext {
-                crate::paths::native::path_with_extension(raw, ext.as_ptr().cast())
-            } else {
-                !crate::paths::native::path_with_extension(raw, c"vim".as_ptr().cast())
-                    && !crate::paths::native::path_with_extension(raw, c"lua".as_ptr().cast())
-            };
-            if matches {
-                super::commands::reovim_do_source(raw, false, 0, cookie.cast());
-                sourced = true;
-                if !all {
-                    break;
-                }
+    for &name in files {
+        let bytes = name.to_bytes();
+        let ignore_case = super::retired::ignore_case_file();
+        let matches = if let Some(ext) = ext {
+            has_ascii_extension(bytes, ext, ignore_case)
+        } else {
+            !has_ascii_extension(bytes, b"vim", ignore_case)
+                && !has_ascii_extension(bytes, b"lua", ignore_case)
+        };
+        if matches {
+            super::engine::reovim_do_source_ext(
+                Some(name),
+                false,
+                0,
+                sid.as_deref_mut(),
+                None,
+                false,
+                None,
+            );
+            sourced = true;
+            if !all {
+                break;
             }
         }
     }
     sourced
 }
 
-pub(super) fn source_vim_lua(files: &[&CStr], all: bool, cookie: *mut c_void) -> bool {
-    let vim = source_matching(files, all, cookie, Some(c"vim"));
+pub(super) fn source_vim_lua(files: &[&CStr], all: bool, mut sid: Option<&mut i32>) -> bool {
+    let vim = source_matching(files, all, sid.as_deref_mut(), Some(b"vim"));
     if vim && !all {
         return true;
     }
-    let lua = source_matching(files, all, cookie, Some(c"lua"));
+    let lua = source_matching(files, all, sid, Some(b"lua"));
     vim || lua
 }
 
-pub(super) fn source_all(files: &[&CStr], all: bool, cookie: *mut c_void) -> bool {
-    let known = source_vim_lua(files, all, cookie);
+pub(super) fn source_all(files: &[&CStr], all: bool, mut sid: Option<&mut i32>) -> bool {
+    let known = source_vim_lua(files, all, sid.as_deref_mut());
     if known && !all {
         return true;
     }
-    source_matching(files, all, cookie, None) || known
+    source_matching(files, all, sid, None) || known
 }
 
 fn non_empty_cstr(name: Option<&CStr>) -> Option<&CStr> {
@@ -233,29 +253,32 @@ pub(crate) fn reovim_do_in_runtimepath(
 
 pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
     do_in_runtimepath_raw(name, flags, &mut |files, all| {
-        source_all(files, all, ptr::null_mut());
+        source_all(files, all, None);
     })
 }
 pub(crate) fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
     do_in_runtimepath_raw(name, flags, &mut |files, all| {
-        source_vim_lua(files, all, ptr::null_mut());
+        source_vim_lua(files, all, None);
     })
 }
 pub(super) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
     do_in_runtimepath(Some(name), flags, &mut |files, all| {
-        source_vim_lua(files, all, ptr::null_mut());
+        source_vim_lua(files, all, None);
     })
 }
 pub(super) fn reovim_source_in_path_vim_lua(path: &CStr, name: &CStr, flags: i32) -> i32 {
     reovim_do_in_path_and_pp(path, Some(name), flags, &mut |files, all| {
-        source_vim_lua(files, all, ptr::null_mut());
+        source_vim_lua(files, all, None);
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::sync::atomic::{AtomicI32, Ordering};
+    use core::{
+        ptr,
+        sync::atomic::{AtomicI32, Ordering},
+    };
 
     #[test]
     fn runtime_cmd_context_parses_flags_and_advances_pattern() {
@@ -285,5 +308,16 @@ mod tests {
         assert_eq!(skip_escaped_offset(b"foo\\ bar baz"), 8);
         assert_eq!(skip_escaped_offset(b"plain\trest"), 5);
         assert_eq!(skip_escaped_offset(b"single"), 6);
+    }
+
+    #[test]
+    fn has_ascii_extension_matches_last_dot_and_case() {
+        assert!(has_ascii_extension(b"/rtp/plugin/a.vim", b"vim", false));
+        assert!(!has_ascii_extension(b"/rtp/plugin/a.VIM", b"vim", false));
+        assert!(has_ascii_extension(b"/rtp/plugin/a.VIM", b"vim", true));
+        assert!(has_ascii_extension(b"a.b.lua", b"lua", false));
+        assert!(!has_ascii_extension(b"dir.vim/foo", b"vim", false));
+        assert!(!has_ascii_extension(b"noext", b"vim", true));
+        assert!(!has_ascii_extension(b"trailing.", b"vim", true));
     }
 }

@@ -58,7 +58,7 @@ pub(crate) fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) 
     let mut sid = 0_i32;
     CStr::from_bytes_with_nul(&path).is_ok_and(|cstr| {
         do_in_runtimepath(Some(cstr), START, &mut |files, all| {
-            source_all(files, all, (&raw mut sid).cast());
+            source_all(files, all, Some(&mut sid));
         }) != 0
     })
 }

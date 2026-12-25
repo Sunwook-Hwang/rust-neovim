@@ -30,7 +30,7 @@ fn source_files(dir: &CStr, suffix: &[u8]) {
     let pattern = joined(dir.to_bytes(), suffix);
     let pattern = CStr::from_bytes_until_nul(&pattern).unwrap_or(c"");
     visit_files(pattern, 2, true, &mut |files, all| {
-        super::source::source_vim_lua(files, all, ptr::null_mut());
+        super::source::source_vim_lua(files, all, None);
     });
 }
 fn reovim_load_pack_plugin(opt: bool, fname: &CStr) -> i32 {
