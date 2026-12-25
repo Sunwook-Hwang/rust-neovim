@@ -384,7 +384,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                         reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                                             .read(reovim_state::typed_refs::buf::NUMBER);
                                     (*e).line2 =
-                                        last_address((*e).cmdidx, addr).unwrap_or_default();
+                                        last_address(Some((*e).cmdidx), addr).unwrap_or_default();
                                 }
                                 Some(AddrDomain::Buffers) => {
                                     (*e).line1 =
@@ -393,7 +393,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                         )
                                         .read(reovim_state::typed_refs::buf::NUMBER);
                                     (*e).line2 =
-                                        last_address((*e).cmdidx, addr).unwrap_or_default();
+                                        last_address(Some((*e).cmdidx), addr).unwrap_or_default();
                                 }
                                 Some(AddrDomain::Windows | AddrDomain::Tabs) => {
                                     // No builtin command takes '%' with window/tab addresses.
@@ -403,7 +403,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                     }
                                     (*e).line1 = 1;
                                     (*e).line2 =
-                                        last_address((*e).cmdidx, addr).unwrap_or_default();
+                                        last_address(Some((*e).cmdidx), addr).unwrap_or_default();
                                 }
                                 Some(
                                     AddrDomain::Relative
@@ -420,7 +420,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 Some(AddrDomain::Valid) => {
                                     (*e).line1 = 1;
-                                    (*e).line2 = last_address((*e).cmdidx, addr).unwrap_or(1);
+                                    (*e).line2 = last_address(Some((*e).cmdidx), addr).unwrap_or(1);
                                 }
                                 // ADDR_NONE gives its error later if a range was found.
                                 Some(AddrDomain::None) | None => {}
@@ -624,9 +624,9 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
     }
 }
 
-/// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` for command `cmdidx` (nvim's
-/// `get_address()`).
-fn current_address(cmdidx: i32, domain: Option<AddrDomain>) -> i32 {
+/// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` (nvim's `get_address()`). Only the
+/// quickfix domains need the command, and an address outside a command never has them.
+fn current_address(cmdidx: Option<i32>, domain: Option<AddrDomain>) -> i32 {
     let window = super::ranges::live_window();
     match domain {
         Some(AddrDomain::Lines | AddrDomain::Other) => window.read(win::CURSOR).line,
@@ -634,16 +634,19 @@ fn current_address(cmdidx: i32, domain: Option<AddrDomain>) -> i32 {
         Some(AddrDomain::Arguments) => window.read(win::ARG_INDEX) + 1,
         Some(AddrDomain::Loaded | AddrDomain::Buffers) => super::ranges::live_buffer().number(),
         Some(AddrDomain::Tabs) => current_tab_number(),
-        Some(AddrDomain::Quickfix) => super::ex_docmd_retired::qf_get_cur_idx(cmdidx) as i32,
-        Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx(cmdidx),
+        Some(AddrDomain::Quickfix) => {
+            cmdidx.map_or(0, |cmd| super::ex_docmd_retired::qf_get_cur_idx(cmd) as i32)
+        }
+        Some(AddrDomain::Valid) => {
+            cmdidx.map_or(0, |cmd| super::ex_docmd_retired::qf_get_cur_valid_idx(cmd))
+        }
         Some(AddrDomain::Relative) => 1,
         Some(AddrDomain::Unsigned | AddrDomain::None) | None => 0,
     }
 }
 
-/// Value of `$` in `domain` for command `cmdidx` (nvim's `get_address()`); `None` where `$` is not
-/// an address.
-fn last_address(cmdidx: i32, domain: Option<AddrDomain>) -> Option<i32> {
+/// Value of `$` in `domain` (nvim's `get_address()`); `None` where `$` is not an address.
+fn last_address(cmdidx: Option<i32>, domain: Option<AddrDomain>) -> Option<i32> {
     Some(match domain? {
         AddrDomain::Lines | AddrDomain::Other => lines(),
         AddrDomain::Windows => window_count(),
@@ -653,8 +656,8 @@ fn last_address(cmdidx: i32, domain: Option<AddrDomain>) -> Option<i32> {
         AddrDomain::Tabs => tab_count(),
         // Every entry counts for ADDR_QUICKFIX; only valid entries (or, for
         // :cfdo/:lfdo, files) for ADDR_QUICKFIX_VALID.
-        AddrDomain::Quickfix => (super::ex_docmd_retired::qf_get_size(cmdidx) as i32).max(1),
-        AddrDomain::Valid => (super::ex_docmd_retired::qf_get_valid_size(cmdidx) as i32).max(1),
+        AddrDomain::Quickfix => (super::ex_docmd_retired::qf_get_size(cmdidx?) as i32).max(1),
+        AddrDomain::Valid => (super::ex_docmd_retired::qf_get_valid_size(cmdidx?) as i32).max(1),
         AddrDomain::Relative | AddrDomain::Unsigned | AddrDomain::None => return None,
     })
 }
@@ -678,6 +681,8 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
         };
         let mut cmd = reovim_text_skipwhite(*output);
         let addr = AddrDomain::from_raw(domain);
+        // 'diffanchors' has addresses without a command.
+        let cmdidx = e.as_ref().map(|e| e.cmdidx);
         let mut line = i32::MAX;
         'address: loop {
             match *cmd {
@@ -693,9 +698,9 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         break;
                     }
                     line = if last {
-                        last_address((*e).cmdidx, addr).unwrap_or(line)
+                        last_address(cmdidx, addr).unwrap_or(line)
                     } else {
-                        current_address((*e).cmdidx, addr)
+                        current_address(cmdidx, addr)
                     };
                 }
                 b'\'' => {
@@ -858,7 +863,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                     break;
                 }
                 if line == i32::MAX {
-                    line = current_address((*e).cmdidx, addr);
+                    line = current_address(cmdidx, addr);
                 }
                 let sign = if (*cmd).is_ascii_digit() {
                     b'+'
