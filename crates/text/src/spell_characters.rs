@@ -745,13 +745,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> boo
     })
 }
 
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_no_check(w: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live window pointer `w`.
-    unsafe { LiveWindow::from_raw(w) }.is_none_or(no_check)
-}
-
 /// Gives an error and returns true when `window` cannot check spelling.
 pub(crate) fn no_check(window: LiveWindow<'_>) -> bool {
     let checks = checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty();
@@ -878,39 +871,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_caps(word: *const u8, end: *const u
         }
     };
     caps_slice(bytes)
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_onecap(word: *const u8, output: *mut u8, up: bool) {
-    // SAFETY: Caller passes NUL-terminated `word` and writable `output` of `MAXWLEN` bytes.
-    let (src, out) = unsafe {
-        (
-            CStr::from_ptr(word.cast()).to_bytes(),
-            core::slice::from_raw_parts_mut(output, MAXWLEN),
-        )
-    };
-    one_cap_bytes(src, out, |c| if up { capital(c) } else { fold(c) });
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_nofold_length(
-    folded: *mut u8,
-    len: i32,
-    word: *mut u8,
-) -> i32 {
-    if len <= 0 {
-        return 0;
-    }
-    // SAFETY: Caller passes `len` readable bytes at `folded` and NUL-terminated `word`.
-    let (folded_bytes, word_bytes) = unsafe {
-        (
-            core::slice::from_raw_parts(folded, len as usize),
-            CStr::from_ptr(word.cast()).to_bytes(),
-        )
-    };
-    nofold_length_bytes(folded_bytes, word_bytes, arabic_shaping()) as i32
 }
 
 /// # Safety

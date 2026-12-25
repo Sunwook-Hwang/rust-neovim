@@ -185,11 +185,11 @@ fn prefix(m: &mut MatchInfo<'_>, mode: i32) {
                 if mode == COMPOUND {
                     m.mi_prefixlen += m.mi_compoff;
                 }
-                m.mi_cprefixlen = characters::reovim_spell_nofold_length(
-                    m.mi_fword.as_mut_ptr(),
-                    m.mi_prefixlen,
-                    m.mi_word,
-                );
+                m.mi_cprefixlen = characters::nofold_length_bytes(
+                    &m.mi_fword[..m.mi_prefixlen.max(0) as usize],
+                    word_text(m.mi_word),
+                    characters::arabic_shaping(),
+                ) as i32;
                 find(m, PREFIX);
                 if count == 0 {
                     break;

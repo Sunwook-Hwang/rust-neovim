@@ -1194,13 +1194,14 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                                         if let Some(add_mut) = e.add.as_mut() {
                                             add_mut.truncate(last_start);
                                         }
-                                        if e.cond.is_some() {
-                                            characters::reovim_spell_onecap(
-                                                items[4],
-                                                buf.as_mut_ptr(),
-                                                true,
+                                        if let Some(cond) = e.cond.as_deref() {
+                                            characters::one_cap_bytes(
+                                                cond,
+                                                &mut buf[..254],
+                                                characters::capital,
                                             );
-                                            let new_cond = CStr::from_ptr(buf.as_ptr().cast())
+                                            let new_cond = CStr::from_bytes_until_nul(&buf)
+                                                .expect("NUL-terminated condition")
                                                 .to_bytes()
                                                 .to_vec();
                                             format_affix_condition(&mut buf, true, &new_cond);
