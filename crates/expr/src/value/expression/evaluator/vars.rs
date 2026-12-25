@@ -995,9 +995,21 @@ pub(super) fn let_vars(
     mode: &LetMode<'_>,
 ) -> bool {
     let mut cursor = Cursor::new(text);
-    if cursor.peek() != b'[' {
-        return let_one(&mut cursor, input, origin, copy, mode);
+    if cursor.peek() == b'[' {
+        return let_each(cursor, input, count, mode);
     }
+    let_one(&mut cursor, input, origin, copy, mode)
+}
+
+/// Assigns the items of `input` to the targets in the `[...]` that `cursor` is at. On its own, so
+/// that a single target does not pay for the frame.
+#[inline(never)]
+fn let_each(
+    mut cursor: Cursor<'_>,
+    input: &mut Value,
+    count: TargetCount,
+    mode: &LetMode<'_>,
+) -> bool {
     if input.kind != LIST {
         safe_tv::emit_error(c"E714: List required");
         return false;
