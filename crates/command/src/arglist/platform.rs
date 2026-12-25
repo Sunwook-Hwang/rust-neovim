@@ -1,11 +1,7 @@
 //! Non-Unix startup expansion and Windows shellslash option changes.
 use super::{Host, list_of, retired};
-use crate::{
-    allocation::{reovim_xmalloc, reovim_xstrdup},
-    options::load,
-};
-use core::{ffi::c_void, ptr};
-use reovim_base::arena::TabpageId;
+use crate::allocation::{reovim_xmalloc, reovim_xstrdup};
+use core::ptr;
 
 pub(crate) fn reovim_arglist_expand_startup(
     numbers: *const i32,
@@ -43,39 +39,23 @@ pub(crate) fn reovim_arglist_expand_startup(
     }
 }
 
-fn adjust_list(list: *mut super::ArgList, adjust: fn(*mut u8)) {
-    // SAFETY: `list` is a live `ArgList` with initialized entries on the editor main thread.
-    unsafe {
-        for item in (*list).entries() {
-            if !item.name.is_null() {
-                adjust(item.name);
-            }
+fn adjust_list(list: &super::ArgList, adjust: fn(*mut u8)) {
+    for item in list.entries() {
+        let name = item.name_ptr();
+        if !name.is_null() {
+            adjust(name);
         }
     }
 }
 
 pub(crate) fn reovim_arglist_adjust_slashes(h: &Host) {
-    use crate::value::window::host;
     let Some(adjust) = h.adjust_slashes else {
         return;
     };
-    adjust_list(h.global, adjust);
-    let cur_tab = reovim_base::live_state::current_tab();
-    for tp in TabpageId::all() {
-        if Some(tp) == cur_tab {
-            for win in host::windows_live_iter() {
-                let list = list_of(win);
-                if list != h.global {
-                    adjust_list(list, adjust);
-                }
-            }
-        } else {
-            for win in core::iter::successors(tp.first_win(), |w| w.next()) {
-                let list = list_of(win);
-                if list != h.global {
-                    adjust_list(list, adjust);
-                }
-            }
+    super::with_global_list(h, |list| adjust_list(list, adjust));
+    for win in reovim_base::live_state::all_windows() {
+        if list_of(win) != h.global {
+            super::with_window_list(win, |list| adjust_list(list, adjust));
         }
     }
 }

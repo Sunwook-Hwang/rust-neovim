@@ -319,7 +319,6 @@ struct Host {
     global: *mut ArgList,
     lock_error: fn(),
     adjust_slashes: Option<fn(*mut u8)>,
-    win_index_invalid: usize,
     no_match: fn(*const u8),
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }
@@ -336,14 +335,22 @@ fn current_list(_h: &Host) -> *mut ArgList {
 
 /// Runs `f` with a shared reference to the current window's `ArgList`, if present.
 pub(super) fn with_current_list<R>(f: impl FnOnce(&ArgList) -> R) -> Option<R> {
-    let ptr = crate::value::window::host::curwin_live()?
-        .read(reovim_state::typed_refs::win::ALIST)
-        .cast::<ArgList>();
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `curwin`'s `w_alist` points to a live `ArgList` on the editor main thread.
-    Some(f(unsafe { &*ptr }))
+    with_window_list(crate::value::window::host::curwin_live()?, f)
+}
+
+/// Runs `f` with a shared reference to `win`'s `ArgList`, if present.
+fn with_window_list<R>(
+    win: reovim_state::typed_refs::LiveWindow<'_>,
+    f: impl FnOnce(&ArgList) -> R,
+) -> Option<R> {
+    // SAFETY: A live window's `w_alist` points to a live `ArgList` on the editor main thread.
+    unsafe { list_of(win).as_ref() }.map(f)
+}
+
+/// Runs `f` with a shared reference to the global `ArgList`, if initialized.
+fn with_global_list<R>(h: &Host, f: impl FnOnce(&ArgList) -> R) -> Option<R> {
+    // SAFETY: `Host::global` points to the process-lifetime global `ArgList` on the editor main thread.
+    unsafe { h.global.as_ref() }.map(f)
 }
 
 /// Resolves the display filename pointer for an `Entry`, preferring its buffer's `FNAME`.
@@ -473,12 +480,6 @@ pub mod retired {
         }
     }
 
-    #[cfg(windows)]
-    fn slash_adjust(p: *mut u8) {
-        // SAFETY: `p` is a valid mutable NUL-terminated path string.
-        unsafe { crate::paths::native::adjust_slashes(p) }
-    }
-
     fn emit_emsg(msg: &'static core::ffi::CStr) {
         crate::message::emsg_cstr(msg);
     }
@@ -553,11 +554,9 @@ pub mod retired {
                 .cast::<ArgList>(),
             lock_error,
             #[cfg(windows)]
-            adjust_slashes: Some(slash_adjust),
+            adjust_slashes: Some(crate::paths::native::adjust_slashes),
             #[cfg(not(windows))]
             adjust_slashes: None,
-            win_index_invalid: reovim_state::typed_refs::win::ARG_INDEX.offset()
-                + core::mem::size_of::<i32>(),
             no_match,
             full_compare: path_full_compare,
         })

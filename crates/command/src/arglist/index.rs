@@ -1,10 +1,23 @@
 //! Track which argument each window displays, including alternate names of one file.
-use super::{Host, current_list, list_of, retired};
+use super::{Host, current_list, list_of};
 use crate::allocation::reovim_xfree;
-use crate::options::{field, load};
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 use reovim_base::arena::TabpageId;
 use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
+
+fn matches_buffer_live(list: &super::ArgList, index: i32, buf: LiveBuffer<'_>, h: &Host) -> bool {
+    let Some(item) = list.get(index) else {
+        return false;
+    };
+    if buf.number() == item.buf_number() {
+        return true;
+    }
+    let name = buf.read(buf::FULL_NAME);
+    // SAFETY: `entry_name(item)` and non-null `name` are NUL-terminated path pointers on the editor main thread.
+    !name.is_null()
+        && unsafe { (h.full_compare)(super::entry_name(item), name, true, true) & 1 != 0 }
+}
 
 pub(super) fn matches_buffer(
     list: *mut super::ArgList,
@@ -12,74 +25,56 @@ pub(super) fn matches_buffer(
     buf: *mut c_void,
     h: &Host,
 ) -> bool {
-    // SAFETY: `list`, `index`, and `buf` are valid main-thread arglist/buffer references.
-    unsafe {
-        let item = &(*list).entries()[index as usize];
-        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-            .read(reovim_state::typed_refs::buf::NUMBER)
-            == item.number
-        {
-            return true;
-        }
-        let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-            .read(reovim_state::typed_refs::buf::FULL_NAME);
-        !name.is_null() && (h.full_compare)(super::entry_name(item), name, true, true) & 1 != 0
-    }
+    // SAFETY: `list` and `buf` are valid main-thread arglist/buffer references.
+    unsafe { list.as_ref().zip(LiveBuffer::from_raw(buf)) }
+        .is_some_and(|(l, b)| matches_buffer_live(l, index, b, h))
+}
+
+fn editing_index_live(win: LiveWindow<'_>, h: &Host) -> bool {
+    win.buffer()
+        .and_then(|b| {
+            super::with_window_list(win, |l| {
+                matches_buffer_live(l, win.read(win::ARG_INDEX), b, h)
+            })
+        })
+        .unwrap_or(false)
 }
 
 pub(crate) fn reovim_arglist_editing_index_default(win: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
-    unsafe {
-        let h = super::retired::state_host();
-        let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) else {
-            return false;
-        };
-        let list = list_of(live_win);
-        let index = live_win.read(reovim_state::typed_refs::win::ARG_INDEX);
-        (0..(*list).len()).contains(&index)
-            && matches_buffer(
-                list,
-                index,
-                live_win.read(reovim_state::typed_refs::win::BUFFER).cast(),
-                h,
-            )
-    }
+    LiveWindow::find(win).is_some_and(|w| editing_index_live(w, super::retired::state_host()))
 }
 
 pub(crate) fn reovim_arglist_check_index_default(win: *mut c_void) {
-    // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
-    unsafe {
-        let h = super::retired::state_host();
-        let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) else {
-            return;
-        };
-        let list = list_of(live_win);
-        let count = (*list).len();
-        let index = live_win.read(reovim_state::typed_refs::win::ARG_INDEX);
-        let invalid = count > 1 && !reovim_arglist_editing_index_default(win);
-        *field(win, h.win_index_invalid) = i32::from(invalid);
-        if list != h.global {
-            return;
-        }
-        if invalid {
-            if index != count - 1
-                && !reovim_base::editor_globals::arg_had_last()
-                && count > 0
-                && index < count
-                && matches_buffer(
-                    list,
-                    count - 1,
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                        .read(reovim_state::typed_refs::win::BUFFER)
-                        .cast(),
-                    h,
-                )
-            {
-                reovim_base::editor_globals::set_arg_had_last(true);
-            }
-        } else if index == count - 1 {
+    let h = super::retired::state_host();
+    let Some(live_win) = LiveWindow::find(win) else {
+        return;
+    };
+    // SAFETY: `LiveWindow::find` verified `win` is a live window in the window store on the editor main thread.
+    let Some((mut live_win_mut, count)) = unsafe { LiveWindowMut::from_raw(live_win.as_ptr()) }
+        .zip(super::with_window_list(live_win, super::ArgList::len))
+    else {
+        return;
+    };
+    let list = list_of(live_win);
+    let index = live_win.read(win::ARG_INDEX);
+    let invalid = count > 1 && !editing_index_live(live_win, h);
+    live_win_mut.write(win::ARG_IDX_INVALID, i32::from(invalid));
+    if list != h.global {
+        return;
+    }
+    if invalid {
+        if index != count - 1
+            && !reovim_base::editor_globals::arg_had_last()
+            && count > 0
+            && index < count
+            && let Some(buf) = live_win.buffer()
+            && super::with_window_list(live_win, |al| matches_buffer_live(al, count - 1, buf, h))
+                .unwrap_or(false)
+        {
             reovim_base::editor_globals::set_arg_had_last(true);
         }
+    } else if index == count - 1 {
+        reovim_base::editor_globals::set_arg_had_last(true);
     }
 }
 
