@@ -1,7 +1,7 @@
 use super::{
-    EventCallback, HandleKind, INVALID, ReadCallback, Request, active_kind, can_dispatch,
-    close_handle, dispatch, fast_callback_boundary, ffi, handle_id, handle_ptr, is_closing_handle,
-    register_handle, status, update_callback,
+    HandleKind, INVALID, ReadCallback, Request, active_kind, can_dispatch, close_handle, dispatch,
+    fast_callback_boundary, ffi, handle_id, handle_ptr, is_closing_handle, register_handle, status,
+    update_callback,
 };
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
@@ -225,43 +225,6 @@ pub fn tcp_new() -> UvResult<TcpId> {
     .map(TcpId)
 }
 
-pub fn tcp_new_with_flags(flags: u32) -> UvResult<TcpId> {
-    register_handle(HandleKind::Tcp, |loop_, tcp| {
-        // SAFETY: register_handle supplies stable storage on the live main loop.
-        unsafe { ffi::uv_tcp_init_ex(loop_, tcp, flags) }
-    })
-    .map(TcpId)
-}
-
-pub fn tcp_family_flag(name: &str) -> Option<u32> {
-    Some(match name {
-        "unix" => 1,
-        "inet" => 2,
-        "inet6" => u32::from(AF_INET6),
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "as25" => 3,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "ipx" => 4,
-        #[cfg(target_os = "windows")]
-        "ipx" => 6,
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
-        "ipx" => 23,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "appletalk" => 5,
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        "appletalk" => 16,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "atmpvc" => 8,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "x25" => 9,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "netlink" => 16,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        "packet" => 17,
-        _ => return None,
-    })
-}
-
 pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
     let mut storage = SocketStorage([0; 128]);
     let address = storage.0.as_mut_ptr().cast();
@@ -275,117 +238,6 @@ pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
         }
     };
     decode_sockaddr_bytes(&storage.0[..len]).ok_or(INVALID)
-}
-
-pub fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    let address = SocketStorage::for_address(address);
-    // SAFETY: the registry keeps handle live, and address lives through bind.
-    status(unsafe { ffi::uv_tcp_bind(handle, address.ptr(), 0) })
-}
-
-fn tcp_name(
-    id: TcpId,
-    get_name: impl FnOnce(*mut c_void, *mut c_void, *mut i32) -> i32,
-) -> UvResult<SocketAddr> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    let mut address = SocketStorage([0; 128]);
-    let mut len = address.0.len() as i32;
-    status(get_name(handle, address.0.as_mut_ptr().cast(), &mut len))?;
-    usize::try_from(len)
-        .ok()
-        .and_then(|len| address.0.get(..len))
-        .and_then(decode_sockaddr_bytes)
-        .ok_or(INVALID)
-}
-
-pub fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
-    tcp_name(id, |handle, address, len| {
-        // SAFETY: tcp_name validates the handle and supplies a sockaddr_storage output.
-        unsafe { ffi::uv_tcp_getsockname(handle, address, len) }
-    })
-}
-
-pub fn tcp_getpeername(id: TcpId) -> UvResult<SocketAddr> {
-    tcp_name(id, |handle, address, len| {
-        // SAFETY: tcp_name validates the handle and supplies a sockaddr_storage output.
-        unsafe { ffi::uv_tcp_getpeername(handle, address, len) }
-    })
-}
-
-fn stream_get_write_queue_size(id: HandleId, kind: HandleKind) -> UvResult<usize> {
-    let handle = handle_ptr(id, kind)?;
-    // SAFETY: the registry validated a live `uv_stream_t` on the main loop.
-    Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
-}
-
-pub fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
-    stream_get_write_queue_size(id.0, HandleKind::Tcp)
-}
-
-unsafe extern "C" fn connection_ready(handle: *mut c_void, code: i32) {
-    fast_callback_boundary(|| {
-        // SAFETY: libuv passes the initialized listener with its ID in the data field.
-        let Some(id) = (unsafe { handle_id(handle) }) else {
-            return;
-        };
-        if let Some(kind @ (HandleKind::Tcp | HandleKind::Pipe)) = active_kind(id) {
-            dispatch(
-                id,
-                kind,
-                |entry| &mut entry.event,
-                |event| {
-                    if let EventCallback::Connection(callback) = event {
-                        callback(status(code));
-                    }
-                },
-            );
-        }
-    });
-}
-
-fn listen(
-    id: HandleId,
-    kind: HandleKind,
-    backlog: i32,
-    callback: impl FnMut(UvResult<()>) + 'static,
-) -> UvResult<()> {
-    let handle = handle_ptr(id, kind)?;
-    // SAFETY: the registry owns the active stream and libuv defers connection_ready.
-    status(unsafe { ffi::uv_listen(handle, backlog, connection_ready) })?;
-    update_callback(
-        id,
-        kind,
-        |entry| &mut entry.event,
-        Some(EventCallback::Connection(Box::new(callback))),
-    )
-}
-
-pub fn tcp_listen(
-    id: TcpId,
-    backlog: i32,
-    callback: impl FnMut(UvResult<()>) + 'static,
-) -> UvResult<()> {
-    listen(id.0, HandleKind::Tcp, backlog, callback)
-}
-
-fn accept(
-    server: HandleId,
-    server_kind: HandleKind,
-    client: HandleId,
-    client_kind: HandleKind,
-) -> UvResult<()> {
-    let server = handle_ptr(server, server_kind)?;
-    let client = handle_ptr(client, client_kind)?;
-    if server == client {
-        return Err(INVALID);
-    }
-    // SAFETY: both handles are distinct streams owned by the same main-loop registry.
-    status(unsafe { ffi::uv_accept(server, client) })
-}
-
-pub fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
-    accept(server.0, HandleKind::Tcp, client.0, HandleKind::Tcp)
 }
 
 unsafe extern "C" fn completed(request: *mut c_void, code: i32) {

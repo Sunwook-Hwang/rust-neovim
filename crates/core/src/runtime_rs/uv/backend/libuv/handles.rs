@@ -89,7 +89,6 @@ type ReadCallback = Box<dyn FnMut(UvResult<Option<&[u8]>>)>;
 enum EventCallback {
     Timer(Box<dyn FnMut()>),
     Signal(Box<dyn FnMut(i32)>),
-    Connection(Box<dyn FnMut(UvResult<()>)>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
