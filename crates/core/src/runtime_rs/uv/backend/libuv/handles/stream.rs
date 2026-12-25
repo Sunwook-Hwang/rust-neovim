@@ -577,13 +577,6 @@ fn read_start(
     )
 }
 
-fn read_stop(id: HandleId, kind: HandleKind) -> UvResult<()> {
-    let handle = handle_ptr(id, kind)?;
-    // SAFETY: the registry owns the active stream.
-    status(unsafe { ffi::uv_read_stop(handle) })?;
-    update_callback(id, kind, |entry| &mut entry.reader, None)
-}
-
 struct WriteRequest {
     _bytes: Vec<u8>,
     completion: Completion,
@@ -647,23 +640,6 @@ pub fn pipe_read_start(
     read_start(id.0, HandleKind::Pipe, callback)
 }
 
-pub fn tcp_read_stop(id: TcpId) -> UvResult<()> {
-    read_stop(id.0, HandleKind::Tcp)
-}
-
-pub fn pipe_read_stop(id: PipeId) -> UvResult<()> {
-    read_stop(id.0, HandleKind::Pipe)
-}
-
-pub fn tcp_write(id: TcpId, bytes: &[u8], callback: Option<StreamCompletion>) -> UvResult<()> {
-    write(
-        id.0,
-        HandleKind::Tcp,
-        bytes,
-        Completion::untracked(callback),
-    )
-}
-
 pub fn tcp_write_tracked(
     id: TcpId,
     bytes: &[u8],
@@ -674,33 +650,6 @@ pub fn tcp_write_tracked(
     })
 }
 
-pub fn pipe_write_tracked(
-    id: PipeId,
-    bytes: &[u8],
-    callback: Option<StreamCompletion>,
-) -> UvResult<StreamRequest> {
-    Completion::track(callback, |completion| {
-        write(id.0, HandleKind::Pipe, bytes, completion)
-    })
-}
-
-pub fn pipe_write(id: PipeId, bytes: &[u8], callback: Option<StreamCompletion>) -> UvResult<()> {
-    write(
-        id.0,
-        HandleKind::Pipe,
-        bytes,
-        Completion::untracked(callback),
-    )
-}
-
-pub fn tcp_shutdown(id: TcpId, callback: impl FnOnce(UvResult<()>) + 'static) -> UvResult<()> {
-    shutdown(
-        id.0,
-        HandleKind::Tcp,
-        Completion::untracked(Some(Box::new(callback))),
-    )
-}
-
 pub fn tcp_shutdown_tracked(
     id: TcpId,
     callback: Option<StreamCompletion>,
@@ -708,23 +657,6 @@ pub fn tcp_shutdown_tracked(
     Completion::track(callback, |completion| {
         shutdown(id.0, HandleKind::Tcp, completion)
     })
-}
-
-pub fn pipe_shutdown_tracked(
-    id: PipeId,
-    callback: Option<StreamCompletion>,
-) -> UvResult<StreamRequest> {
-    Completion::track(callback, |completion| {
-        shutdown(id.0, HandleKind::Pipe, completion)
-    })
-}
-
-pub fn pipe_shutdown(id: PipeId, callback: impl FnOnce(UvResult<()>) + 'static) -> UvResult<()> {
-    shutdown(
-        id.0,
-        HandleKind::Pipe,
-        Completion::untracked(Some(Box::new(callback))),
-    )
 }
 
 pub fn tcp_is_closing(id: TcpId) -> bool {
@@ -741,52 +673,6 @@ pub fn tcp_close(id: TcpId) {
 
 pub fn pipe_close(id: PipeId) {
     close_handle(id.0, HandleKind::Pipe);
-}
-
-pub fn tcp_open(id: TcpId, sock: i32) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
-    status(unsafe { ffi::uv_tcp_open(handle, sock) })
-}
-
-pub fn tcp_nodelay(id: TcpId, enable: bool) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
-    status(unsafe { ffi::uv_tcp_nodelay(handle, i32::from(enable)) })
-}
-
-pub fn tcp_keepalive(id: TcpId, enable: bool, delay: u32) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
-    status(unsafe { ffi::uv_tcp_keepalive(handle, i32::from(enable), delay) })
-}
-
-pub fn tcp_simultaneous_accepts(id: TcpId, enable: bool) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
-    status(unsafe { ffi::uv_tcp_simultaneous_accepts(handle, i32::from(enable)) })
-}
-
-pub fn tcp_close_reset(id: TcpId) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry; passing None avoids
-    // double-freeing since the registry's `close_handle` frees storage on normal drop.
-    let rc = unsafe { ffi::uv_tcp_close_reset(handle, None) };
-    status(rc)
-}
-
-fn stream_set_blocking(id: HandleId, kind: HandleKind, blocking: bool) -> UvResult<()> {
-    let handle = handle_ptr(id, kind)?;
-    // SAFETY: `handle` is a live `uv_stream_t` owned by the registry.
-    status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
-}
-
-pub fn tcp_set_blocking(id: TcpId, blocking: bool) -> UvResult<()> {
-    stream_set_blocking(id.0, HandleKind::Tcp, blocking)
-}
-
-pub fn pipe_set_blocking(id: PipeId, blocking: bool) -> UvResult<()> {
-    stream_set_blocking(id.0, HandleKind::Pipe, blocking)
 }
 
 pub fn pipe_get_write_queue_size(id: PipeId) -> UvResult<usize> {
