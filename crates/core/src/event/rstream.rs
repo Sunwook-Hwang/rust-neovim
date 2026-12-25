@@ -7,7 +7,6 @@ use super::{
 use crate::runtime_rs::uv::legacy;
 use core::{
     ffi::c_void,
-    marker::PhantomData,
     ptr::{self, NonNull},
 };
 type ReadCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
@@ -15,38 +14,28 @@ type ReadCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_v
 /// Borrowed typed handle over a live native read `Stream`.
 #[derive(Clone, Copy)]
 struct LiveRStream<'a> {
-    ptr: NonNull<c_void>,
-    _life: PhantomData<&'a mut c_void>,
+    stream: LiveStream<'a>,
 }
 
 impl<'a> LiveRStream<'a> {
-    /// # Safety
-    /// If non-null, `ptr` must point to a live read `Stream` for `'a`.
     #[inline(always)]
-    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr).map(|ptr| Self {
-            ptr,
-            _life: PhantomData,
-        })
+    fn new(stream: LiveStream<'a>) -> Self {
+        Self { stream }
     }
 
     #[inline(always)]
     fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr()
+        self.stream.as_ptr()
     }
 
     #[inline(always)]
     fn as_live_stream(self) -> LiveStream<'a> {
-        // SAFETY: `LiveRStream<'a>` is a live `Stream` for `'a` and `self.ptr` is non-null.
-        unsafe { LiveStream::from_raw(self.ptr.as_ptr()).expect("LiveRStream pointer is non-null") }
+        self.stream
     }
 
     #[cfg(test)]
     fn from_storage(storage: &'a mut RStreamStorage) -> Self {
-        Self {
-            ptr: NonNull::from(&mut storage.0).cast::<c_void>(),
-            _life: PhantomData,
-        }
+        Self::new(LiveStream::from_test_storage(&mut storage.0))
     }
 
     #[inline(always)]
@@ -56,7 +45,7 @@ impl<'a> LiveRStream<'a> {
 
     #[inline(always)]
     fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
+        self.as_ptr().cast::<u8>().wrapping_add(offset).cast()
     }
 
     #[inline(always)]
@@ -269,7 +258,8 @@ fn stop_live(rs: LiveRStream<'_>) {
 pub(crate) unsafe fn handle_read_buffer(handle: *mut c_void, _suggested: usize, buf: *mut c_void) {
     // SAFETY: Invoked by libuv read allocation with `handle->data` pointing to the `Stream`.
     unsafe {
-        let Some(rs) = LiveRStream::from_raw(legacy::handle_data(handle)) else {
+        let Some(rs) = LiveStream::from_raw(legacy::handle_data(handle)).map(LiveRStream::new)
+        else {
             return;
         };
         legacy::fill_buffer(buf, rs.write_ptr(), rs.space());
@@ -314,7 +304,7 @@ fn invoke(rs: LiveRStream<'_>, eof: bool) {
 pub(crate) unsafe fn handle_read_complete(uv: *mut c_void, count: isize, _buf: *const c_void) {
     // SAFETY: Invoked by libuv read completion with `uv->data` pointing to the `Stream`.
     unsafe {
-        let Some(rs) = LiveRStream::from_raw(legacy::handle_data(uv)) else {
+        let Some(rs) = LiveStream::from_raw(legacy::handle_data(uv)).map(LiveRStream::new) else {
             return;
         };
         if count <= 0 {
@@ -334,7 +324,8 @@ pub(crate) unsafe fn handle_read_complete(uv: *mut c_void, count: isize, _buf: *
 pub(crate) unsafe fn handle_read_file_idle(handle: *mut c_void) {
     // SAFETY: Invoked by libuv idle callback for file-backed read streams.
     unsafe {
-        let Some(rs) = LiveRStream::from_raw(legacy::handle_data(handle)) else {
+        let Some(rs) = LiveStream::from_raw(legacy::handle_data(handle)).map(LiveRStream::new)
+        else {
             return;
         };
         let buf = rs.field_ptr(rstream_host::UVBUF);
@@ -409,7 +400,7 @@ unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
         return;
     }
     // SAFETY: `argv[0]` holds the live `Stream` pointer queued by `invoke`.
-    let Some(rs) = (unsafe { LiveRStream::from_raw(*argv) }) else {
+    let Some(rs) = (unsafe { LiveStream::from_raw(*argv) }).map(LiveRStream::new) else {
         return;
     };
     rs.write_field(rstream_host::PENDING_READ, false);
@@ -442,7 +433,7 @@ unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
 unsafe extern "C" fn close_native(s: *mut c_void, data: *mut c_void) {
     assert!(!data.is_null() && s == data);
     // SAFETY: Invoked once on stream teardown with `data == s`.
-    if let Some(mut rs) = unsafe { LiveRStream::from_raw(data) } {
+    if let Some(mut rs) = unsafe { LiveStream::from_raw(data) }.map(LiveRStream::new) {
         drop(rs.take_buffer_box());
     }
 }
@@ -466,7 +457,7 @@ macro_rules! export {
     (void $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
         export!(@emit $c_name, $entry, (s: *mut c_void $(, $arg: $ty)*) -> (), {
             // SAFETY: Caller upholds the `# Safety` contract for this read stream entry point.
-            if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+            if let Some(rs) = unsafe { LiveStream::from_raw(s) }.map(LiveRStream::new) {
                 $kernel(rs $(, $arg)*);
             }
         });
@@ -474,7 +465,7 @@ macro_rules! export {
     (init_fd $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
         export!(@emit $c_name, $entry, (loop_: *mut c_void, s: *mut c_void, fd: i32) -> (), {
             // SAFETY: Caller passes valid `Loop` and writable `Stream` storage on the main thread.
-            if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+            if let Some(rs) = unsafe { LiveStream::from_raw(s) }.map(LiveRStream::new) {
                 $kernel(loop_, rs, fd);
             }
         });
@@ -483,7 +474,7 @@ macro_rules! export {
     (ret $c_name:literal, $entry:ident, $helper:ident, $kernel:path, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
         export!(@emit $c_name, $entry, (s: *mut c_void $(, $arg: $ty)*) -> $ret, {
             // SAFETY: Caller upholds the `# Safety` contract for this read stream entry point.
-            match unsafe { LiveRStream::from_raw(s) } {
+            match unsafe { LiveStream::from_raw(s) }.map(LiveRStream::new) {
                 Some(rs) => $kernel(rs $(, $arg)*),
                 None => $default,
             }

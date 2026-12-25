@@ -29,6 +29,15 @@ impl<'a> LiveStream<'a> {
         })
     }
 
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) fn from_test_storage<T>(storage: &'a mut T) -> Self {
+        Self {
+            ptr: NonNull::from(storage).cast::<c_void>(),
+            _life: PhantomData,
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn as_ptr(self) -> *mut c_void {
         self.ptr.as_ptr()
