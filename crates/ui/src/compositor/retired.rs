@@ -43,8 +43,9 @@ static CHK_HEIGHT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 
 // `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
-pub(super) unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
+pub(super) extern "C" fn reovim_compositor_separator_highlight() -> i32 {
     // HL_ATTR(HLF_MSGSEP)
+    // SAFETY: `hl_attr_active` is the live main-thread highlight attribute table with `HLF_MSGSEP` in bounds.
     unsafe {
         *(*globals_retired::hl_attr_active
             .get()
@@ -53,11 +54,7 @@ pub(super) unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
         .add(HLF_MSGSEP)
     }
 }
-pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
-    row: bool,
-    value: i64,
-    grid: i64,
-) {
+pub(super) extern "C" fn reovim_compositor_invalid_position(row: bool, value: i64, grid: i64) {
     if cfg!(debug_assertions) {
         let func = c"reovim_compositor_invalid_position";
         let kind = if row { "row" } else { "last column" };
