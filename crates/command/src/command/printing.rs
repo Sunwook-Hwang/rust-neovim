@@ -468,85 +468,81 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
     let show_number = number || win_ref.read(win::NUMBER) != 0;
     let win_ptr = win_ref.as_ptr();
     let mut text = [0u8; 30];
-    // SAFETY: Current window and memline pointers are valid for the synchronous print callbacks.
-    unsafe {
-        if show_number {
-            let width =
-                crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(win_ptr).max(0) as usize;
-            format_line_number(&mut text, line, width);
-            crate::message::msg_puts_hl_bytes(
-                core::ffi::CStr::from_bytes_until_nul(&text)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-                id(7),
-                false,
-            );
-        }
-        crate::message::msg_prt_line_bytes(
-            core::ffi::CStr::from_ptr(crate::storage::memline::reovim_ml_get(line).cast())
+    if show_number {
+        // SAFETY: `win_ptr` is the live current window.
+        let width = unsafe {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(win_ptr).max(0) as usize
+        };
+        format_line_number(&mut text, line, width);
+        crate::message::msg_puts_hl_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&text)
+                .unwrap_or(c"")
                 .to_bytes(),
-            list,
+            id(7),
+            false,
         );
     }
+    crate::storage::memline::native::with_buf_line(curbuf_live(), line, |bytes| {
+        crate::message::msg_prt_line_bytes(reovim_base::text::stored_text(bytes), list);
+    });
 }
 
 /// Prints a buffer line for Ex commands unless filtered by `'messages'` / silent state.
 pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool) {
     let saved = reovim_base::editor_globals::silent_mode();
-    // SAFETY: Main-thread message globals and memline `line` storage are initialized.
-    unsafe {
-        if crate::message::filtered_cstr(core::ffi::CStr::from_ptr(
+    // SAFETY: `ml_get` gives a NUL-terminated line, read before the next memline call.
+    let filtered = unsafe {
+        crate::message::filtered_cstr(CStr::from_ptr(
             crate::storage::memline::reovim_ml_get(line).cast(),
-        )) {
-            return;
-        }
-        reovim_base::editor_globals::set_silent_mode(false);
-        reovim_base::editor_globals::set_info_message(true);
-        if (reovim_base::editor_globals::global_busy() == 0
-            || super::ex_cmds_retired::printing_native::need_kind())
-            && first
-        {
-            crate::message::reovim_msg_start();
-            crate::message::reovim_msg_ext_set_kind(
-                reovim_base::message_kind::MessageKind::ListCmd,
-            );
-            super::ex_cmds_retired::printing_native::set_need_kind(false);
-        } else if !saved {
-            crate::message::msg_putchar(i32::from(b'\n'));
-        }
-        reovim_print_line_body(line, number, list);
-        if saved {
-            crate::message::msg_putchar(i32::from(b'\n'));
-            reovim_base::editor_globals::set_silent_mode(saved);
-        }
-        reovim_base::editor_globals::set_info_message(false);
+        ))
+    };
+    if filtered {
+        return;
     }
+    reovim_base::editor_globals::set_silent_mode(false);
+    reovim_base::editor_globals::set_info_message(true);
+    if (reovim_base::editor_globals::global_busy() == 0
+        || super::ex_cmds_retired::printing_native::need_kind())
+        && first
+    {
+        crate::message::reovim_msg_start();
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+        super::ex_cmds_retired::printing_native::set_need_kind(false);
+    } else if !saved {
+        crate::message::msg_putchar_safe(i32::from(b'\n'));
+    }
+    reovim_print_line_body(line, number, list);
+    if saved {
+        crate::message::msg_putchar_safe(i32::from(b'\n'));
+        reovim_base::editor_globals::set_silent_mode(saved);
+    }
+    reovim_base::editor_globals::set_info_message(false);
 }
 
 fn measure_cursor_line_width(scratch: &mut Vec<u8>) -> AlignedLine {
-    // SAFETY: `get_cursor_line_ptr` returns a NUL-terminated buffer on the editor main thread.
-    unsafe {
-        let line = super::ex_cmds_retired::get_cursor_line_ptr();
-        if line.is_null() {
-            return AlignedLine {
-                len: 0,
-                has_tab: false,
-            };
-        }
-        let bytes = CStr::from_ptr(line.cast()).to_bytes();
-        if bytes.is_empty() {
-            return AlignedLine {
-                len: 0,
-                has_tab: false,
-            };
-        }
-        let (_start, end, has_tab) = trimmed_line_bounds(bytes);
-        scratch.clear();
-        scratch.extend_from_slice(&bytes[..end]);
-        scratch.push(0);
-        let len = super::ex_cmds_retired::reovim_linetabsize_str(scratch.as_mut_ptr());
-        AlignedLine { len, has_tab }
-    }
+    let has_tab = crate::storage::memline::native::with_buf_line(
+        curbuf_live(),
+        current_cursor().line,
+        |bytes| {
+            let bytes = reovim_base::text::stored_text(bytes);
+            if bytes.is_empty() {
+                return None;
+            }
+            let (_start, end, has_tab) = trimmed_line_bounds(bytes);
+            scratch.clear();
+            scratch.extend_from_slice(&bytes[..end]);
+            scratch.push(0);
+            Some(has_tab)
+        },
+    );
+    let Some(has_tab) = has_tab else {
+        return AlignedLine {
+            len: 0,
+            has_tab: false,
+        };
+    };
+    let len = super::ex_cmds_retired::reovim_linetabsize_str(scratch.as_mut_ptr());
+    AlignedLine { len, has_tab }
 }
 
 /// Emits substitute count/interrupt status message if reporting threshold or count-only applies.
@@ -697,18 +693,14 @@ pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
     if curwin_live().read(win::PREVIEW) != 0 {
         return false;
     }
-    let existing_preview = crate::value::window::host::windows_live_iter()
-        .find(|w| w.read(win::PREVIEW) != 0)
-        .map(LiveWindow::as_ptr);
+    let existing_preview =
+        crate::value::window::host::windows_live_iter().find(|w| w.read(win::PREVIEW) != 0);
     let size = reovim_base::editor_globals::g_do_tagpreview().max(0);
-    // SAFETY: Main-thread window list and option globals are initialized.
-    let created = unsafe {
-        if let Some(target) = existing_preview {
-            crate::command::ex_docmd_retired::win_enter(target, undo);
-            false
-        } else {
-            crate::value::window::frame::win_split(size, 0) != 0
-        }
+    let created = if let Some(target) = existing_preview {
+        crate::value::window::frame::win_enter_ext(Some(target), i32::from(undo) | 8 | 16);
+        false
+    } else {
+        crate::value::window::frame::win_split(size, 0) != 0
     };
     if !created {
         return false;
