@@ -1206,30 +1206,10 @@ mod tests {
             // SAFETY: `h` is a live `NativeTimer`.
             unsafe { uv_close(h, None) };
         }
-        unsafe extern "C-unwind" fn free_timer(h: *mut c_void) {
+        unsafe extern "C-unwind" fn free_boxed<T>(h: *mut c_void) {
             CLOSED_COUNT.fetch_add(1, AOrd::SeqCst);
-            // SAFETY: `h` was allocated via `Box::into_raw(Box::new(NativeTimer::zeroed()))`.
-            unsafe { drop(Box::from_raw(h.cast::<NativeTimer>())) };
-        }
-        unsafe extern "C-unwind" fn free_idle(h: *mut c_void) {
-            CLOSED_COUNT.fetch_add(1, AOrd::SeqCst);
-            // SAFETY: `h` was allocated via `Box::into_raw`.
-            unsafe { drop(Box::from_raw(h.cast::<NativeIdle>())) };
-        }
-        unsafe extern "C-unwind" fn free_prepare(h: *mut c_void) {
-            CLOSED_COUNT.fetch_add(1, AOrd::SeqCst);
-            // SAFETY: `h` was allocated via `Box::into_raw`.
-            unsafe { drop(Box::from_raw(h.cast::<NativePrepare>())) };
-        }
-        unsafe extern "C-unwind" fn free_check(h: *mut c_void) {
-            CLOSED_COUNT.fetch_add(1, AOrd::SeqCst);
-            // SAFETY: `h` was allocated via `Box::into_raw`.
-            unsafe { drop(Box::from_raw(h.cast::<NativeCheck>())) };
-        }
-        unsafe extern "C-unwind" fn free_async(h: *mut c_void) {
-            CLOSED_COUNT.fetch_add(1, AOrd::SeqCst);
-            // SAFETY: `h` was allocated via `Box::into_raw`.
-            unsafe { drop(Box::from_raw(h.cast::<NativeAsync>())) };
+            // SAFETY: `h` was allocated via `Box::into_raw(Box::new(T::zeroed()))`.
+            unsafe { drop(Box::from_raw(h.cast::<T>())) };
         }
 
         CLOSED_COUNT.store(0, AOrd::SeqCst);
@@ -1261,11 +1241,11 @@ mod tests {
             assert_eq!(uv_async_init(lp_ptr, a_box, noop), 0);
 
             // Close all five handles; `run_closing` frees their heap memory at end of tick 1.
-            uv_close(t_box, Some(free_timer));
-            uv_close(i_box, Some(free_idle));
-            uv_close(p_box, Some(free_prepare));
-            uv_close(c_box, Some(free_check));
-            uv_close(a_box, Some(free_async));
+            uv_close(t_box, Some(free_boxed::<NativeTimer>));
+            uv_close(i_box, Some(free_boxed::<NativeIdle>));
+            uv_close(p_box, Some(free_boxed::<NativePrepare>));
+            uv_close(c_box, Some(free_boxed::<NativeCheck>));
+            uv_close(a_box, Some(free_boxed::<NativeAsync>));
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(CLOSED_COUNT.load(AOrd::SeqCst), 5);
             assert_eq!((*lp_ptr.cast::<NativeLoop>()).timer_heap_len(), 0);
