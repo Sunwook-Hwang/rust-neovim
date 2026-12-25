@@ -308,8 +308,7 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                         .entry(exported)
                         .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
                 }
-            } else if trimmed.starts_with("pub unsafe extern \"")
-                || trimmed.starts_with("pub(crate) unsafe extern \"")
+            } else if strip_extern_fn(trimmed).is_some()
                 || (is_api_mod
                     && (trimmed.starts_with("pub fn nvim_")
                         || trimmed.starts_with("pub unsafe fn nvim_")))
@@ -573,12 +572,20 @@ fn try_parse_pub_const_static<'a>(
     Some((name, is_sync_cell))
 }
 
+/// The text after `extern "` of a visible function, `unsafe` or safe: a safe callback has the
+/// same type in the generated tables.
+fn strip_extern_fn(trimmed: &str) -> Option<&str> {
+    let rest = trimmed
+        .strip_prefix("pub(crate) ")
+        .or_else(|| trimmed.strip_prefix("pub "))?;
+    rest.strip_prefix("unsafe ")
+        .unwrap_or(rest)
+        .strip_prefix("extern \"")
+}
+
 fn parse_fn_header(header: &str, mod_path: &str) -> Option<FnSymbol> {
     let trimmed = header.trim();
-    let (abi, after_abi) = if let Some(rest) = trimmed
-        .strip_prefix("pub(crate) unsafe extern \"")
-        .or_else(|| trimmed.strip_prefix("pub unsafe extern \""))
-    {
+    let (abi, after_abi) = if let Some(rest) = strip_extern_fn(trimmed) {
         let q_end = rest.find('"')?;
         let abi = rest[..q_end].to_owned();
         let after_abi = rest[q_end + 1..].trim_start().strip_prefix("fn ")?;
