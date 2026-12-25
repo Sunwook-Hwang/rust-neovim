@@ -222,7 +222,7 @@ pub(crate) fn clock() -> extern "C" fn() -> u64 {
     crate::os_time::reovim_os_hrtime
 }
 #[inline(always)]
-pub(crate) fn folding() -> unsafe extern "C" fn(*mut c_void, i32) -> bool {
+pub(crate) fn folding() -> fn(LiveWindow<'_>, i32) -> bool {
     retired::reovim_match_folding
 }
 #[inline(always)]
@@ -490,16 +490,14 @@ fn draw_match(of: Rc<Match>, buffer: *mut c_void) -> DrawnMatch {
     search.start = last.start;
     search.end = last.end;
     search.positional = last.positional;
-    // SAFETY: the highlight groups are read and the clock is started on the main editor thread.
-    unsafe {
-        if of.group != 0 {
-            search.attr = boundary::reovim_group_syn_id2attr(of.group);
-        }
-        search.deadline = crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
-            reovim_base::option_values::REDRAWTIME.get(),
-            clock(),
-        );
+    if of.group != 0 {
+        // SAFETY: `of.group` is a valid highlight group id on the main editor thread.
+        search.attr = unsafe { boundary::reovim_group_syn_id2attr(of.group) };
     }
+    search.deadline = reovim_features::profile::reovim_profile_setlimit(
+        reovim_base::option_values::REDRAWTIME.get(),
+        clock(),
+    );
     DrawnMatch {
         of,
         search,
@@ -748,61 +746,56 @@ pub(crate) fn prepare_search_hl(
     if matches.is_empty() && global.regexp.prog.is_null() {
         return;
     }
-    // SAFETY: `win` is live, and a non-null program is a
-    // live `regprog_T` on the main editor thread.
-    unsafe {
-        let topline = win.topline();
-        let prepare_target = |mut target: SearchTarget<'_>| {
-            let is_global = target.is_global();
-            let multiline = match &target {
-                SearchTarget::Global(s) => s
-                    .regexp
-                    .prog
-                    .as_ref()
-                    .is_some_and(|program| program.flags & RF_HASNL != 0),
-                SearchTarget::Match(item) => item.is_multiline(),
-            };
-            let s = target.search_mut();
-            if s.line == 0 && multiline {
-                if s.first == 0 {
-                    s.first = n;
-                    while s.first > topline {
-                        if (folding())(win.as_ptr(), s.first - 1) {
-                            break;
-                        }
-                        s.first -= 1;
+    let topline = win.topline();
+    let prepare_target = |mut target: SearchTarget<'_>| {
+        let is_global = target.is_global();
+        let multiline = match &target {
+            SearchTarget::Global(s) => {
+                // SAFETY: A non-null program is a live `regprog_T` on the main editor thread.
+                unsafe { s.regexp.prog.as_ref() }
+                    .is_some_and(|program| program.flags & RF_HASNL != 0)
+            }
+            SearchTarget::Match(item) => item.is_multiline(),
+        };
+        let s = target.search_mut();
+        if s.line == 0 && multiline {
+            if s.first == 0 {
+                s.first = n;
+                while s.first > topline {
+                    if (folding())(win, s.first - 1) {
+                        break;
                     }
-                }
-                if let Some(item_ref) = target.item_mut() {
-                    item_ref.position = 0;
-                }
-                let mut progressing = true;
-                let mut col = 0;
-                while target.search().first < n
-                    && (target.has_program() || (!is_global && progressing))
-                {
-                    let first = target.search().first;
-                    next_search_hl(win, target.reborrow(), first, col);
-                    progressing = target.item().is_some_and(|item_ref| item_ref.position != 0);
-                    let s = target.search_mut();
-                    if s.line != 0 {
-                        s.first = s
-                            .line
-                            .wrapping_add(s.regexp.end[0].line)
-                            .wrapping_sub(s.regexp.start[0].line);
-                        col = s.regexp.end[0].col;
-                    } else {
-                        s.first += 1;
-                        col = 0;
-                    }
+                    s.first -= 1;
                 }
             }
-        };
-
-        prepare_target(SearchTarget::Global(global));
-        for item in &mut matches.list {
-            prepare_target(SearchTarget::Match(item));
+            if let Some(item_ref) = target.item_mut() {
+                item_ref.position = 0;
+            }
+            let mut progressing = true;
+            let mut col = 0;
+            while target.search().first < n && (target.has_program() || (!is_global && progressing))
+            {
+                let first = target.search().first;
+                next_search_hl(win, target.reborrow(), first, col);
+                progressing = target.item().is_some_and(|item_ref| item_ref.position != 0);
+                let s = target.search_mut();
+                if s.line != 0 {
+                    s.first = s
+                        .line
+                        .wrapping_add(s.regexp.end[0].line)
+                        .wrapping_sub(s.regexp.start[0].line);
+                    col = s.regexp.end[0].col;
+                } else {
+                    s.first += 1;
+                    col = 0;
+                }
+            }
         }
+    };
+
+    prepare_target(SearchTarget::Global(global));
+    for item in &mut matches.list {
+        prepare_target(SearchTarget::Match(item));
     }
 }
 
