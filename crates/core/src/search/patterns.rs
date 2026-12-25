@@ -67,17 +67,6 @@ const SEARCHHOST_CHAR_CAPACITY: usize = 33;
 /// `FDO_SEARCH`.
 pub(crate) const FOLD_SEARCH: u32 = 64;
 
-macro_rules! export {
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this exported search kernel.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
 macro_rules! export_safe_abi {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -270,22 +259,22 @@ fn apply_last_search_pat(
         && index == retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
         && !reovim_base::editor_globals::no_hlsearch()
 }
-unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: bool) {
-    // SAFETY: `index` is 0 or 1 and `s` is null or a valid NUL-terminated pattern string.
-    unsafe {
-        let pat_bytes = if s.is_null() {
-            &[]
-        } else {
-            core::ffi::CStr::from_ptr(s.cast()).to_bytes()
-        };
-        if apply_last_search_pat(pat_bytes, index, magic != 0, setlast, time()) {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
-                self::retired::UPD_SOME_VALID,
-            );
-        }
+fn set_last_search_pat(pat_bytes: &[u8], index: i32, magic: bool, setlast: bool) {
+    if apply_last_search_pat(pat_bytes, index, magic, setlast, time()) {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(self::retired::UPD_SOME_VALID);
     }
 }
-export!(reovim_set_last_search_pat,set_last_search_pat,(s:*const u8,index:i32,magic:i32,setlast:bool) -> ());
+/// # Safety
+/// `s` must be null or a valid NUL-terminated pattern string on the editor main thread.
+pub unsafe fn reovim_set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: bool) {
+    let pat_bytes = if s.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller passes a valid NUL-terminated pattern string.
+        unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes() }
+    };
+    set_last_search_pat(pat_bytes, index, magic != 0, setlast);
+}
 fn pat_has_uppercase_bytes(
     pat: &[u8],
     magic: i32,
@@ -1525,90 +1514,94 @@ fn searchcount_stat_entries(stat: &SearchStat) -> [(&'static [u8], i64); 5] {
     ]
 }
 
-unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::Value) {
-    use crate::value::{EvalArgs, ValueMut, reovim_tv_get_number_chk};
-    // SAFETY: Caller passes valid `typval_T` `argvars` and `rettv` pointers on the main thread.
-    unsafe {
-        let mut pos = read_cursor();
-        let mut pattern: Option<Vec<u8>> = None;
-        let mut maxcount = retired::max_search_count_val() as i32;
-        let mut timeout = 40;
-        let mut recompute = true;
-        let eval_args = EvalArgs::from_raw(args);
-        let mut ret_val = ValueMut::from_raw(ret);
-        let Some(mut ret_dict) = ret_val.alloc_dict() else {
+fn searchcount(eval_args: crate::value::EvalArgs<'_>, mut ret_val: crate::value::ValueMut<'_>) {
+    let mut pos = read_cursor();
+    let mut pattern: Option<Vec<u8>> = None;
+    let mut maxcount = retired::max_search_count_val() as i32;
+    let mut timeout = 40;
+    let mut recompute = true;
+    let Some(mut ret_dict) = ret_val.alloc_dict() else {
+        return;
+    };
+    if !eval_args.is_empty() {
+        let Some(dict) = eval_args.check_dict(0) else {
             return;
         };
-        if !eval_args.is_empty() {
-            let Some(dict) = eval_args.check_dict(0) else {
-                return;
-            };
-            if !parse_searchcount_scalar_opts(
-                dict,
-                &mut maxcount,
-                &mut timeout,
-                &mut recompute,
-                &mut pattern,
-            ) {
+        if !parse_searchcount_scalar_opts(
+            dict,
+            &mut maxcount,
+            &mut timeout,
+            &mut recompute,
+            &mut pattern,
+        ) {
+            return;
+        }
+        if let Some(val) = dict.find_value(b"pos") {
+            if val.kind() != 4 {
+                invalid_count_pos(c"pos");
                 return;
             }
-            if let Some(val) = dict.find_value(b"pos") {
-                if val.kind() != 4 {
-                    invalid_count_pos(c"pos");
-                    return;
-                }
-                let list = (*val.as_ptr()).list_ptr();
-                if list.is_null() || (*list).len() != 3 {
-                    invalid_count_pos(c"List format should be [lnum, col, off]");
-                    return;
-                }
-                let mut error = false;
-                for index in 0..3 {
-                    if let Some(value) = (*list).find(index) {
-                        let number = reovim_tv_get_number_chk(value, &mut error) as i32;
-                        if error {
-                            return;
-                        }
-                        match index {
-                            0 => pos.line = number,
-                            1 => pos.col = number.wrapping_sub(1),
-                            _ => pos.extra = number,
-                        }
+            let Some(list) = val.as_list().filter(|l| l.len() == 3) else {
+                invalid_count_pos(c"List format should be [lnum, col, off]");
+                return;
+            };
+            let mut error = false;
+            for index in 0..3 {
+                if let Some(value) = list.find(index) {
+                    let number = value.get_number(Some(&mut error)) as i32;
+                    if error {
+                        return;
+                    }
+                    match index {
+                        0 => pos.line = number,
+                        1 => pos.col = number.wrapping_sub(1),
+                        _ => pos.extra = number,
                     }
                 }
             }
         }
-        save_last_search_pattern();
-        state::reovim_search_save_incremental();
-        let pat_slot_kind = retired::PatternSlot::from_index(
-            retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
-        );
-        let should_count = pattern.as_ref().is_none_or(|p| !p.is_empty());
-        if should_count {
-            if let Some(pat_bytes) = pattern.as_deref() {
-                let text = SharedText::new(pat_bytes);
-                retired::update_slot(pat_slot_kind, |pat| {
-                    pat.text = Some(text);
-                    pat.unclosed = false;
-                });
-            }
-            let has_pattern = retired::read_slot(pat_slot_kind, |pat| !pat.bytes().is_empty());
-            if has_pattern {
-                let mut stat = SearchStat::default();
-                let pos_copy = pos;
-                update_search_stat(
-                    0, &pos_copy, &pos_copy, &mut stat, recompute, maxcount, timeout,
-                );
-                for (key, number) in searchcount_stat_entries(&stat) {
-                    ret_dict.add_number(key, number);
-                }
+    }
+    save_last_search_pattern();
+    state::reovim_search_save_incremental();
+    let pat_slot_kind = retired::PatternSlot::from_index(
+        retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
+    );
+    let should_count = pattern.as_ref().is_none_or(|p| !p.is_empty());
+    if should_count {
+        if let Some(pat_bytes) = pattern.as_deref() {
+            let text = SharedText::new(pat_bytes);
+            retired::update_slot(pat_slot_kind, |pat| {
+                pat.text = Some(text);
+                pat.unclosed = false;
+            });
+        }
+        let has_pattern = retired::read_slot(pat_slot_kind, |pat| !pat.bytes().is_empty());
+        if has_pattern {
+            let mut stat = SearchStat::default();
+            let pos_copy = pos;
+            update_search_stat(
+                0, &pos_copy, &pos_copy, &mut stat, recompute, maxcount, timeout,
+            );
+            for (key, number) in searchcount_stat_entries(&stat) {
+                ret_dict.add_number(key, number);
             }
         }
-        restore_last_search_pattern();
-        state::reovim_search_restore_incremental();
     }
+    restore_last_search_pattern();
+    state::reovim_search_restore_incremental();
 }
-export!(reovim_f_searchcount,f_searchcount,(args:*mut crate::value::Value,ret:*mut crate::value::Value)->());
+/// # Safety
+/// Caller passes valid `typval_T` `argvars` and `rettv` pointers on the editor main thread.
+pub unsafe fn reovim_f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::Value) {
+    // SAFETY: Caller passes valid `typval_T` `argvars` and `rettv` pointers on the main thread.
+    let (eval_args, ret_val) = unsafe {
+        (
+            crate::value::EvalArgs::from_raw(args),
+            crate::value::ValueMut::from_raw(ret),
+        )
+    };
+    searchcount(eval_args, ret_val);
+}
 
 use std::cell::RefCell;
 
@@ -3034,8 +3027,10 @@ fn step_position_by_offset(
     remaining
 }
 
+/// # Safety
+/// Caller passes valid `oap`, `pat[..patlen]`, and optional `SearchArgs` on the editor main thread.
 #[allow(clippy::too_many_arguments)]
-unsafe fn do_search(
+pub unsafe fn reovim_do_search(
     oap: *mut c_void,
     mut dir: i32,
     mut delimiter: i32,
@@ -3361,7 +3356,6 @@ unsafe fn do_search(
         result
     }
 }
-export!(reovim_do_search,do_search,(oap:*mut c_void,dir:i32,delimiter:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,extra:*mut SearchArgs)->i32);
 
 #[inline]
 fn skip_ascii_blanks(line: &[u8], mut i: usize) -> usize {
