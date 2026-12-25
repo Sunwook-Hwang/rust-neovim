@@ -1,78 +1,41 @@
-//! Retired `fuzzy.c` (REOVIM_RUST_CORE): its C entry points, the `reovim_fuzzy_host`
-//! table and the `static` callbacks the table named now live here. Every scalar host
-//! field is the value of the original C initializer and every pointer names the same
-//! object or function (checked by `tests/misc_retired_fuzzy_verify.py`).
-#![allow(non_upper_case_globals)]
-use super::{Item, StringMatch};
+//! Retired `fuzzy.c` (REOVIM_RUST_CORE): its C entry points live here.
+use super::StringMatch;
 use crate::{
     garray::GArray,
-    startup::globals_retired,
     value::{Value, mbyte::Position},
 };
 use core::ffi::{CStr, c_void};
 
-// `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
-// this build (`ENABLE_LIBINTL=OFF`).
-pub(crate) unsafe extern "C" fn reovim_fuzzy_native_error(
-    kind: i32,
-    name: *const u8,
-    value: *const u8,
-) {
-    use crate::message::{FormatArg, semsg_fmt};
-    unsafe {
-        match kind {
-            0 => semsg_fmt(reovim_base::errors::E_LISTARG, &[FormatArg::from_ptr(name)]),
-            1 => semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::from_ptr(name)]),
-            2 => semsg_fmt(
-                reovim_base::errors::E_INVARGNVAL,
-                &[FormatArg::from_ptr(name), FormatArg::from_ptr(value)],
-            ),
-            _ => semsg_fmt(
-                reovim_base::errors::E_INVARGVAL,
-                &[FormatArg::from_ptr(name)],
-            ),
-        };
-    }
-}
-unsafe extern "C" fn reovim_fuzzy_native_sort_strings(
-    items: *mut StringMatch,
-    count: usize,
-    functions: bool,
-) {
-    if count <= 1 || items.is_null() {
-        return;
-    }
-    // SAFETY: Caller passes non-null `items` with at least `count` initialized `StringMatch` elements.
-    let slice = unsafe { core::slice::from_raw_parts_mut(items, count) };
-    if functions {
-        slice.sort_unstable_by(super::string_order::<true>);
-    } else {
-        slice.sort_unstable_by(super::string_order::<false>);
-    }
-}
-unsafe extern "C" fn reovim_fuzzy_native_sort_items(items: *mut Item, count: usize) {
-    if count <= 1 || items.is_null() {
-        return;
-    }
-    // SAFETY: Caller passes non-null `items` with at least `count` initialized `Item` elements.
-    let slice = unsafe { core::slice::from_raw_parts_mut(items, count) };
-    slice.sort_unstable_by(|a, b| {
-        // SAFETY: Every `Item` carries valid NUL-terminated `pattern` and `text` pointers.
-        unsafe { super::item_order(a, b, CStr::from_ptr(a.pattern.cast()).count_bytes()) }
-    });
+pub(super) enum FuzzyError<'a> {
+    ListArg(&'a CStr),
+    InvArg2(Option<&'a CStr>),
+    InvArgNVal {
+        name: &'a CStr,
+        value: Option<&'a CStr>,
+    },
+    InvArgVal(&'a CStr),
 }
 
-/// A callback address; immutable and process-lifetime.
-#[repr(transparent)]
-pub struct NativeCallback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for NativeCallback {}
-/// The ported static callbacks, in this order, for `tests/misc_retired_fuzzy_verify.py`.
-pub static reovim_fuzzy_native_callbacks: [NativeCallback; 3] = [
-    NativeCallback(reovim_fuzzy_native_error as *const ()),
-    NativeCallback(reovim_fuzzy_native_sort_items as *const ()),
-    NativeCallback(reovim_fuzzy_native_sort_strings as *const ()),
-];
+pub(super) fn report_fuzzy_error(error: FuzzyError<'_>) {
+    use crate::message::{FormatArg, semsg_fmt};
+    match error {
+        FuzzyError::ListArg(name) => {
+            semsg_fmt(reovim_base::errors::E_LISTARG, &[FormatArg::Str(name)]);
+        }
+        FuzzyError::InvArg2(name) => {
+            semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::from(name)]);
+        }
+        FuzzyError::InvArgNVal { name, value } => {
+            semsg_fmt(
+                reovim_base::errors::E_INVARGNVAL,
+                &[FormatArg::Str(name), FormatArg::from(value)],
+            );
+        }
+        FuzzyError::InvArgVal(name) => {
+            semsg_fmt(reovim_base::errors::E_INVARGVAL, &[FormatArg::Str(name)]);
+        }
+    }
+}
 
 // C entry points of the retired file; each calls the Rust kernel.
 macro_rules! entry {

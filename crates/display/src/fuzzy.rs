@@ -809,23 +809,6 @@ fn compare_fuzzy_items(
     }
     exact_b.cmp(&exact_a).then_with(|| index_a.cmp(&index_b))
 }
-
-pub(super) fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Ordering {
-    // SAFETY: `a.pattern` has `length` readable bytes and non-negative `start` points within NUL-terminated `text`.
-    let (exact_a, exact_b) = unsafe {
-        let pattern = core::slice::from_raw_parts(a.pattern, length);
-        let exact_a = a.start >= 0
-            && CStr::from_ptr(a.text.add(a.start as usize).cast())
-                .to_bytes()
-                .starts_with(pattern);
-        let exact_b = b.start >= 0
-            && CStr::from_ptr(b.text.add(b.start as usize).cast())
-                .to_bytes()
-                .starts_with(pattern);
-        (exact_a, exact_b)
-    };
-    compare_fuzzy_items(a.score, a.index, exact_a, b.score, b.index, exact_b)
-}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_fuzmatch_str_free(matches: *mut StringMatch, count: i32) {
@@ -1152,27 +1135,22 @@ unsafe fn do_fuzzymatch(
     unsafe {
         use crate::value::*;
         if (*arguments).kind != 4 || (*arguments).list_ptr().is_null() {
-            retired::reovim_fuzzy_native_error(
-                0,
-                if positions {
-                    c"matchfuzzypos()".as_ptr().cast()
-                } else {
-                    c"matchfuzzy()".as_ptr().cast()
-                },
-                ptr::null(),
-            );
+            retired::report_fuzzy_error(retired::FuzzyError::ListArg(if positions {
+                c"matchfuzzypos()"
+            } else {
+                c"matchfuzzy()"
+            }));
             return;
         }
         if (*arguments.add(1)).kind != 2 || (*arguments.add(1)).text_ptr().is_null() {
-            retired::reovim_fuzzy_native_error(
-                1,
-                crate::value::typval_retired::reovim_value_string(
-                    arguments.add(1),
-                    ptr::null_mut(),
-                    false,
-                ),
-                ptr::null(),
+            let name = crate::value::typval_retired::reovim_value_string(
+                arguments.add(1),
+                ptr::null_mut(),
+                false,
             );
+            retired::report_fuzzy_error(retired::FuzzyError::InvArg2(
+                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+            ));
             return;
         }
         let mut callback = Callback::None;
@@ -1189,15 +1167,15 @@ unsafe fn do_fuzzymatch(
                 let value = ptr::addr_of!((*entry).value);
                 if (*value).kind != 2 || (*value).text_ptr().is_null() || *(*value).text_ptr() == 0
                 {
-                    retired::reovim_fuzzy_native_error(
-                        2,
-                        c"key".as_ptr().cast(),
-                        crate::value::typval_retired::reovim_value_string(
-                            value,
-                            ptr::null_mut(),
-                            false,
-                        ),
+                    let bad = crate::value::typval_retired::reovim_value_string(
+                        value,
+                        ptr::null_mut(),
+                        false,
                     );
+                    retired::report_fuzzy_error(retired::FuzzyError::InvArgNVal {
+                        name: c"key",
+                        value: (!bad.is_null()).then(|| CStr::from_ptr(bad.cast())),
+                    });
                     return;
                 }
                 key = (*value).text_ptr();
@@ -1207,13 +1185,13 @@ unsafe fn do_fuzzymatch(
                 -1,
                 &mut callback,
             ) {
-                retired::reovim_fuzzy_native_error(3, c"text_cb".as_ptr().cast(), ptr::null());
+                retired::report_fuzzy_error(retired::FuzzyError::InvArgVal(c"text_cb"));
                 return;
             }
             let entry = reovim_tv_dict_find(dictionary, c"limit".as_ptr().cast(), -1);
             if !entry.is_null() {
                 if (*entry).value.kind != 1 {
-                    retired::reovim_fuzzy_native_error(3, c"limit".as_ptr().cast(), ptr::null());
+                    retired::report_fuzzy_error(retired::FuzzyError::InvArgVal(c"limit"));
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
                     return;
                 }
