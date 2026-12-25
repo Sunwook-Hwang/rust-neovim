@@ -654,17 +654,37 @@ impl<'a> ValueRef<'a> {
     where
         'a: 'b,
     {
-        // SAFETY: `self.0` is a valid borrowed `Value` and `numbuf` is a 65-byte writable buffer.
-        unsafe {
-            let text = crate::value::typval_retired::reovim_value_string(
-                self.as_ptr(),
-                numbuf.as_mut_ptr(),
-                true,
-            );
-            if text.is_null() {
+        match self.0.payload() {
+            TypedPayload::Number(number) => {
+                let len = format_i64_into(numbuf, number);
+                Some(&numbuf[..len])
+            }
+            TypedPayload::Float(float) => {
+                let len = crate::message::format_to_buf(
+                    numbuf,
+                    c"%g",
+                    &[crate::message::FormatArg::Float(float)],
+                );
+                Some(&numbuf[..len])
+            }
+            TypedPayload::Text(_) => Some(
+                self.0
+                    .as_text()
+                    .map_or(b"" as &[u8], core::ffi::CStr::to_bytes),
+            ),
+            TypedPayload::Bool(small) | TypedPayload::Special(small) => {
+                if let Some(name) = bool_or_special_name(self.0.kind, small) {
+                    Some(&name[..name.len() - 1])
+                } else {
+                    let end = numbuf.iter().position(|&b| b == 0).unwrap_or(numbuf.len());
+                    Some(&numbuf[..end])
+                }
+            }
+            _ => {
+                if let Some(msg) = string_conversion_error(self.0.kind) {
+                    crate::message::emsg_cstr(msg);
+                }
                 None
-            } else {
-                Some(core::ffi::CStr::from_ptr(text.cast()).to_bytes())
             }
         }
     }
@@ -1790,6 +1810,19 @@ fn number_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
         DICT => Some(c"E728: Using a Dictionary as a Number"),
         FLOAT => Some(c"E805: Using a Float as a Number"),
         BLOB => Some(c"E974: Using a Blob as a Number"),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust diagnostic message for converting a non-string `Value` kind to String.
+#[inline]
+fn string_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        UNKNOWN => Some(c"E908: Using an invalid value as a String"),
+        FUNC | PARTIAL => Some(c"E729: Using a Funcref as a String"),
+        LIST => Some(c"E730: Using a List as a String"),
+        DICT => Some(c"E731: Using a Dictionary as a String"),
+        BLOB => Some(c"E976: Using a Blob as a String"),
         _ => None,
     }
 }
@@ -3559,6 +3592,55 @@ mod layout_tests {
         assert_eq!(
             Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0).get_number(None),
             0
+        );
+    }
+
+    #[test]
+    fn string_conversion_error_and_safe_str_bytes() {
+        assert_eq!(
+            string_conversion_error(UNKNOWN),
+            Some(c"E908: Using an invalid value as a String")
+        );
+        assert_eq!(
+            string_conversion_error(LIST),
+            Some(c"E730: Using a List as a String")
+        );
+        assert_eq!(
+            string_conversion_error(DICT),
+            Some(c"E731: Using a Dictionary as a String")
+        );
+        assert_eq!(
+            string_conversion_error(BLOB),
+            Some(c"E976: Using a Blob as a String")
+        );
+        assert_eq!(string_conversion_error(STRING), None);
+        assert_eq!(string_conversion_error(NUMBER), None);
+
+        let mut buf = [0u8; 65];
+        let num = Value::from_scalar(ScalarSnapshot::Number(-12345), 0);
+        assert_eq!(
+            ValueRef::from_value(&num).str_bytes(&mut buf),
+            Some(&b"-12345"[..])
+        );
+        let b_true = Value::from_scalar(ScalarSnapshot::Bool(1), 0);
+        assert_eq!(
+            ValueRef::from_value(&b_true).str_bytes(&mut buf),
+            Some(&b"v:true"[..])
+        );
+        let b_false = Value::from_scalar(ScalarSnapshot::Bool(0), 0);
+        assert_eq!(
+            ValueRef::from_value(&b_false).str_bytes(&mut buf),
+            Some(&b"v:false"[..])
+        );
+        let null_val = Value::from_scalar(ScalarSnapshot::Special(0), 0);
+        assert_eq!(
+            ValueRef::from_value(&null_val).str_bytes(&mut buf),
+            Some(&b"v:null"[..])
+        );
+        let empty_str = Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0);
+        assert_eq!(
+            ValueRef::from_value(&empty_str).str_bytes(&mut buf),
+            Some(&b""[..])
         );
     }
 }
