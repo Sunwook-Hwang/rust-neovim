@@ -5751,14 +5751,12 @@ fn reg_submatch_list(no: i32) -> *mut c_void {
         list
     }
 }
-/// # Safety
-/// Submatch index and active replacement state satisfy the pinned editor contract.
-pub unsafe extern "C" fn reovim_reg_submatch(no: i32) -> *mut u8 {
+/// `reg_submatch()`: an owned copy of submatch `no`, or null.
+pub extern "C" fn reovim_reg_submatch(no: i32) -> *mut u8 {
     reg_submatch(no)
 }
-/// # Safety
-/// Submatch index and list allocation state satisfy the pinned editor contract.
-pub unsafe extern "C" fn reovim_reg_submatch_list_raw(no: i32) -> *mut c_void {
+/// `reg_submatch_list()`: a new list with the lines of submatch `no`, or null.
+pub extern "C" fn reovim_reg_submatch_list_raw(no: i32) -> *mut c_void {
     reg_submatch_list(no)
 }
 #[derive(Debug, PartialEq, Eq)]

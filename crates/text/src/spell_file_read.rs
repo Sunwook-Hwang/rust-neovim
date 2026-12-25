@@ -1033,10 +1033,7 @@ impl EStackGuard {
 
 impl Drop for EStackGuard {
     fn drop(&mut self) {
-        // SAFETY: Pairs with `estack_push` in `EStackGuard::push`.
-        unsafe {
-            estack_pop();
-        }
+        estack_pop();
     }
 }
 

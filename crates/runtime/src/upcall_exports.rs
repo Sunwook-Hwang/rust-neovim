@@ -16,6 +16,13 @@ use reovim_base::line_source::BodyState;
 type RtpCb = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
 macro_rules! e {
+    // No argument can break the body, which is safe code.
+    (safe $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $body
+        }
+    };
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         e!("C-unwind" $n, ($($a: $t),*) $(-> $r)?, $body);
     };
@@ -65,7 +72,7 @@ e!(reovim_upcall_rt_do_finish, (eap: *mut Exarg, reanimate: bool), rt::commands:
 e!(reovim_upcall_rt_do_source, (fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32, rt::commands::reovim_do_source(fname, check_other, is_vimrc, ret_sid));
 e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));
 e!(reovim_upcall_rt_estack_push, (kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry, rt::reovim_estack_push(kind, name, lnum));
-e!(reovim_upcall_rt_estack_pop, (), rt::reovim_estack_pop());
+e!(safe reovim_upcall_rt_estack_pop, (), rt::reovim_estack_pop());
 e!(reovim_upcall_rt_estack_push_ufunc, (ufunc: *mut c_void, lnum: i32), rt::reovim_estack_push_ufunc(ufunc, lnum));
 e!(reovim_upcall_rt_estack_sfile, (which: i32) -> *mut u8, rt::reovim_estack_sfile(which));
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());

@@ -931,10 +931,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn delete_buffer_line(line: i32) {
-        // SAFETY: Deletes `line` of the current buffer on the editor main thread.
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(line, 0);
-        }
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(line, 0);
     }
     #[inline]
     pub(crate) fn deleted_lines(count: i32) {
@@ -1187,8 +1184,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn modeline_pop(_length: i32) {
-        // SAFETY: Pops the matching entry from the editor execution stack on the main thread.
-        unsafe { crate::upcalls_runtime::reovim_upcall_rt_estack_pop() }
+        crate::upcalls_runtime::reovim_upcall_rt_estack_pop()
     }
     #[inline]
     pub(crate) fn exit_editor() {

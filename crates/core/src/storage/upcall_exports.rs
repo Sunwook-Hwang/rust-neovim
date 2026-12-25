@@ -7,6 +7,13 @@ use core::ffi::c_void;
 use reovim_base::typed_refs::LiveBufferMut;
 
 macro_rules! upcall_export {
+    // No argument can break the body, which is safe code.
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub(crate) extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         upcall_export!("C-unwind" $name, ($($arg: $ty),*) -> $ret, $body);
     };
@@ -79,13 +86,13 @@ upcall_export!(reovim_upcall_l2s_change_modified, (buffer: *mut c_void), super::
 upcall_export!(reovim_upcall_l2s_changed_lines, (buf: *mut c_void, lnum: i32, col: i32, lnume: i32, xtra: i32, do_buf_event: bool), super::change::retired::changed_lines(buf, lnum, col, lnume, xtra, do_buf_event));
 upcall_export!(reovim_upcall_l2s_appended_lines_mark, (lnum: i32, count: i32), super::change::retired::appended_lines_mark(lnum, count));
 upcall_export!(reovim_upcall_l2s_deleted_lines_mark, (lnum: i32, count: i32), super::change::retired::deleted_lines_mark(lnum, count));
-upcall_export!(reovim_upcall_l2s_inserted_bytes, (lnum: i32, start_col: i32, old_col: i32, new_col: i32), super::change::retired::inserted_bytes(lnum, start_col, old_col, new_col));
+upcall_export!(safe reovim_upcall_l2s_inserted_bytes, (lnum: i32, start_col: i32, old_col: i32, new_col: i32), super::change::retired::inserted_bytes(lnum, start_col, old_col, new_col));
 
 // --- memline & memfile ---
 upcall_export!(reovim_upcall_l2s_ml_get, (n: i32) -> *mut u8, super::memline::reovim_ml_get(n));
 upcall_export!(reovim_upcall_l2s_ml_get_buf, (buf: *mut c_void, lnum: i32) -> *mut u8, super::memline::native::ml_get_buf(buf, lnum));
 upcall_export!(reovim_upcall_l2s_ml_get_buf_len, (buf: *mut c_void, lnum: i32) -> i32, super::memline::native::ml_get_buf_len(buf, lnum));
-upcall_export!(reovim_upcall_l2s_ml_delete_current, (n: i32, flags: i32) -> i32, super::memline::reovim_ml_delete_current(n, flags));
+upcall_export!(safe reovim_upcall_l2s_ml_delete_current, (n: i32, flags: i32) -> i32, super::memline::reovim_ml_delete_current(n, flags));
 upcall_export!(reovim_upcall_l2s_ml_increment_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_increment_skip(&mut *p));
 upcall_export!(reovim_upcall_l2s_ml_decrement_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_decrement_skip(&mut *p));
 upcall_export!(reovim_upcall_l2s_ml_append_current, (n: i32, text: *mut u8, len: i32, flags: i32) -> i32, super::memline::reovim_ml_append_current(n, text, len, flags));

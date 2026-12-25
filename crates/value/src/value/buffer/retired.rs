@@ -151,10 +151,7 @@ pub(super) fn native_lnum(a: super::ValueRef<'_>) -> i32 {
     unsafe { tv_get_lnum(a.as_ptr()) }
 }
 pub(super) fn native_delete_line(n: i32) {
-    // SAFETY: Deletes 1-based line `n` from `curbuf` on the editor main thread.
-    unsafe {
-        ml_delete_flags(n, ML_DEL_MESSAGE);
-    }
+    ml_delete_flags(n, ML_DEL_MESSAGE);
 }
 pub(super) fn native_replace(line: i32, text: &core::ffi::CStr, copy: bool) -> i32 {
     // SAFETY: `text` is a valid NUL-terminated replacement string on the editor main thread.

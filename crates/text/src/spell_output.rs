@@ -592,8 +592,7 @@ fn ex_dump(forceit: bool) {
     if no_spell_check() {
         return;
     }
-    // SAFETY: Opens scratch dump buffer on the main editor thread.
-    let opened = unsafe { ex_dump_open_new_buf() };
+    let opened = ex_dump_open_new_buf();
     if !opened {
         return;
     }

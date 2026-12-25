@@ -42,7 +42,7 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_rt_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32;
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry;
-    pub fn reovim_upcall_rt_estack_pop();
+    pub safe fn reovim_upcall_rt_estack_pop();
     pub fn reovim_upcall_rt_estack_push_ufunc(ufunc: *mut c_void, lnum: i32);
     pub fn reovim_upcall_rt_estack_sfile(which: i32) -> *mut u8;
     pub fn reovim_upcall_rt_get_lib_dir() -> *mut u8;
@@ -112,6 +112,9 @@ mod test_stubs {
     ) {
     }
 
+    #[unsafe(no_mangle)]
+    pub extern "C-unwind" fn reovim_upcall_rt_estack_pop() {}
+
     macro_rules! stub_zero {
         ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[unsafe(no_mangle)]
@@ -135,7 +138,6 @@ mod test_stubs {
         reovim_upcall_rt_do_source(*mut u8, bool, i32, *mut i32) -> i32;
         reovim_upcall_rt_do_source_str(*const u8, *mut u8) -> i32;
         reovim_upcall_rt_estack_push(i32, *mut u8, i32) -> *mut StackEntry;
-        reovim_upcall_rt_estack_pop();
         reovim_upcall_rt_estack_push_ufunc(*mut c_void, i32);
         reovim_upcall_rt_estack_sfile(i32) -> *mut u8;
         reovim_upcall_rt_get_lib_dir() -> *mut u8;

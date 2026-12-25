@@ -52,7 +52,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
-    pub fn reovim_upcall_rt_estack_pop();
+    pub safe fn reovim_upcall_rt_estack_pop();
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
@@ -169,7 +169,7 @@ unsafe extern "C-unwind" {
         col_out: *mut i32,
     ) -> bool;
     pub safe fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
-    pub fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
+    pub safe fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_tv_list_append_string(
         list: *mut c_void,
         s: *const u8,
@@ -201,14 +201,14 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
     pub safe fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
     pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
-    pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
+    pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
-    pub fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);
+    pub safe fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);
     pub fn reovim_upcall_l3_out_do_search(pattern: *const u8, len: usize) -> i32;
     pub safe fn reovim_upcall_l2_undo_msg_start();
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub safe fn reovim_upcall_l2_undo_msg_end() -> bool;
-    pub fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
+    pub safe fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
 }
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).

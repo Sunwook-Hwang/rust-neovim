@@ -53,13 +53,18 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l2s_appended_lines_mark(lnum: i32, count: i32);
     pub fn reovim_upcall_l2s_deleted_lines_mark(lnum: i32, count: i32);
-    pub fn reovim_upcall_l2s_inserted_bytes(lnum: i32, start_col: i32, old_col: i32, new_col: i32);
+    pub safe fn reovim_upcall_l2s_inserted_bytes(
+        lnum: i32,
+        start_col: i32,
+        old_col: i32,
+        new_col: i32,
+    );
 
     // --- memline & memfile ---
     pub fn reovim_upcall_l2s_ml_get(n: i32) -> *mut u8;
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
+    pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_increment_skip(p: *mut Position) -> i32;
     pub fn reovim_upcall_l2s_ml_decrement_skip(p: *mut Position) -> i32;
     pub fn reovim_upcall_l2s_ml_append_current(n: i32, text: *mut u8, len: i32, flags: i32) -> i32;
