@@ -102,11 +102,6 @@ pub(super) struct SyncModifiers<const N: usize>(pub(super) [Modifier; N]);
 // SAFETY: `Modifier` entries point only to immutable `'static` C command-modifier strings.
 unsafe impl<const N: usize> Sync for SyncModifiers<N> {}
 
-#[repr(transparent)]
-struct SyncStrings<const N: usize>([*mut u8; N]);
-// SAFETY: `SyncStrings` stores static NUL-terminated filetype script name pointers read-only.
-unsafe impl<const N: usize> Sync for SyncStrings<N> {}
-
 type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 
 pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
@@ -138,11 +133,6 @@ fn borrowed_cstr(text: &CStr) -> ApiString {
         data: text.as_ptr().cast_mut().cast(),
         size: text.to_bytes().len(),
     }
-}
-
-#[inline(always)]
-const fn cstr_mut_ptr(text: &'static CStr) -> *mut u8 {
-    text.as_ptr().cast::<u8>().cast_mut()
 }
 
 #[inline(always)]
@@ -243,18 +233,33 @@ fn ffu_cb_ptr() -> *mut Callback {
 }
 
 #[inline]
-fn filetype_detect_ptr() -> *mut i32 {
-    EX_DOCMD_STATE.with(|s| s.filetype_detect.as_ptr())
+fn filetype_detect() -> i32 {
+    EX_DOCMD_STATE.with(|s| s.filetype_detect.get())
 }
 
 #[inline]
-fn filetype_plugin_ptr() -> *mut i32 {
-    EX_DOCMD_STATE.with(|s| s.filetype_plugin.as_ptr())
+fn set_filetype_detect(value: i32) {
+    EX_DOCMD_STATE.with(|s| s.filetype_detect.set(value));
 }
 
 #[inline]
-fn filetype_indent_ptr() -> *mut i32 {
-    EX_DOCMD_STATE.with(|s| s.filetype_indent.as_ptr())
+fn filetype_plugin() -> i32 {
+    EX_DOCMD_STATE.with(|s| s.filetype_plugin.get())
+}
+
+#[inline]
+fn set_filetype_plugin(value: i32) {
+    EX_DOCMD_STATE.with(|s| s.filetype_plugin.set(value));
+}
+
+#[inline]
+fn filetype_indent() -> i32 {
+    EX_DOCMD_STATE.with(|s| s.filetype_indent.get())
+}
+
+#[inline]
+fn set_filetype_indent(value: i32) {
+    EX_DOCMD_STATE.with(|s| s.filetype_indent.set(value));
 }
 
 #[inline]
@@ -1160,14 +1165,14 @@ pub(super) static reovim_ex_operation_ids: [i32; 18] = [
 pub(super) static reovim_ex_navigation_ids: [i32; 19] = [
     25, 42, 79, 311, 181, 459, 461, 458, 466, 460, 464, 465, 463, 454, 0, 2, -13821, 10, 462,
 ];
-static reovim_ex_setting_files: SyncStrings<6> = SyncStrings([
-    cstr_mut_ptr(c"filetype.lua filetype.vim"),
-    cstr_mut_ptr(c"ftplugin.vim"),
-    cstr_mut_ptr(c"indent.vim"),
-    cstr_mut_ptr(c"ftplugof.vim"),
-    cstr_mut_ptr(c"indoff.vim"),
-    cstr_mut_ptr(c"ftoff.vim"),
-]);
+const SETTING_FILES: [&CStr; 6] = [
+    c"filetype.lua filetype.vim",
+    c"ftplugin.vim",
+    c"indent.vim",
+    c"ftplugof.vim",
+    c"indoff.vim",
+    c"ftoff.vim",
+];
 static reovim_ex_setting_ids: [i32; 2] = [57, 35];
 pub(super) static reovim_ex_display_ids: [i32; 6] = [432, 434, 50, 40, 20, 105];
 static reovim_ex_feature_ids: [i32; 3] = [17, 166, 165];
@@ -1254,24 +1259,32 @@ pub(crate) mod setting_native {
         msg_ext_set_kind(kind)
     }
     #[inline(always)]
-    pub(crate) fn detect() -> *mut i32 {
-        filetype_detect_ptr()
+    pub(crate) fn detect() -> i32 {
+        filetype_detect()
     }
     #[inline(always)]
-    pub(crate) fn plugin() -> *mut i32 {
-        filetype_plugin_ptr()
+    pub(crate) fn set_detect(value: i32) {
+        set_filetype_detect(value);
     }
     #[inline(always)]
-    pub(crate) fn indent() -> *mut i32 {
-        filetype_indent_ptr()
+    pub(crate) fn plugin() -> i32 {
+        filetype_plugin()
     }
     #[inline(always)]
-    pub(crate) fn files() -> *const *mut u8 {
-        reovim_ex_setting_files.0.as_ptr()
+    pub(crate) fn set_plugin(value: i32) {
+        set_filetype_plugin(value);
     }
     #[inline(always)]
-    pub(crate) fn ids() -> *const i32 {
-        reovim_ex_setting_ids.as_ptr()
+    pub(crate) fn indent() -> i32 {
+        filetype_indent()
+    }
+    #[inline(always)]
+    pub(crate) fn set_indent(value: i32) {
+        set_filetype_indent(value);
+    }
+    #[inline(always)]
+    pub(crate) fn file(i: usize) -> &'static CStr {
+        SETTING_FILES[i]
     }
     pub(crate) fn id(i: usize) -> i32 {
         reovim_ex_setting_ids[i]

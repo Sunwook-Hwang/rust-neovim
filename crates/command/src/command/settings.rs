@@ -2,7 +2,7 @@
 use super::ex_docmd_retired::setting_native as sn;
 use super::ranges::Exarg;
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::reovim_xfree,
     completion::reovim_script_get,
     garray::string_len,
     message::{FormatArg, semsg_fmt, smsg_fmt},
@@ -84,9 +84,13 @@ pub(crate) fn parse_setfiletype_fallback(arg: &[u8]) -> (bool, usize) {
 }
 
 fn source(i: usize) {
-    // SAFETY: Caller passes a valid index into the static filetype runtime script table.
+    // SAFETY: `sn::file(i)` is a static NUL-terminated script name and `source_runtime_vim_lua`
+    // only reads it via `CStr::from_ptr`.
     unsafe {
-        super::ex_docmd_retired::source_runtime_vim_lua(*sn::files().add(i), sn::RUNTIME_FLAGS);
+        super::ex_docmd_retired::source_runtime_vim_lua(
+            sn::file(i).as_ptr().cast_mut().cast(),
+            sn::RUNTIME_FLAGS,
+        );
     }
 }
 pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
@@ -103,14 +107,14 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
                     0,
                     c"filetype detection:%s  plugin:%s  indent:%s",
                     &[
-                        FormatArg::from_ptr(if *sn::detect() == 1 { on } else { off }),
-                        FormatArg::from_ptr(if *sn::plugin() == 1 {
-                            if *sn::detect() == 1 { on } else { dormant }
+                        FormatArg::from_ptr(if sn::detect() == 1 { on } else { off }),
+                        FormatArg::from_ptr(if sn::plugin() == 1 {
+                            if sn::detect() == 1 { on } else { dormant }
                         } else {
                             off
                         }),
-                        FormatArg::from_ptr(if *sn::indent() == 1 {
-                            if *sn::detect() == 1 { on } else { dormant }
+                        FormatArg::from_ptr(if sn::indent() == 1 {
+                            if sn::detect() == 1 { on } else { dormant }
                         } else {
                             off
                         }),
@@ -122,16 +126,16 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
                 indent,
                 detect_now,
             } => {
-                if !detect_now || *sn::detect() != 1 {
+                if !detect_now || sn::detect() != 1 {
                     source(0);
-                    *sn::detect() = 1;
+                    sn::set_detect(1);
                     if plugin {
                         source(1);
-                        *sn::plugin() = 1;
+                        sn::set_plugin(1);
                     }
                     if indent {
                         source(2);
-                        *sn::indent() = 1;
+                        sn::set_indent(1);
                     }
                 }
                 if detect_now {
@@ -147,15 +151,15 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
                 if plugin || indent {
                     if plugin {
                         source(3);
-                        *sn::plugin() = 0;
+                        sn::set_plugin(0);
                     }
                     if indent {
                         source(4);
-                        *sn::indent() = 0;
+                        sn::set_indent(0);
                     }
                 } else {
                     source(5);
-                    *sn::detect() = 0;
+                    sn::set_detect(0);
                 }
             }
             FiletypeAction::Invalid { offset } => {
@@ -167,30 +171,20 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
         }
     }
 }
-/// # Safety
-/// Filetype state is mutable across runtime sourcing; writes retain original ordering.
 pub extern "C-unwind" fn reovim_filetype_maybe_enable() {
-    // SAFETY: Main-thread filetype detection globals are initialized.
-    unsafe {
-        if *sn::detect() == -1 {
-            source(0);
-            *sn::detect() = 1;
-        }
+    if sn::detect() == -1 {
+        source(0);
+        sn::set_detect(1);
     }
 }
-/// # Safety
-/// Plugin/indent state is reread after each runtime callback.
 pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
-    // SAFETY: Main-thread filetype plugin/indent globals are initialized.
-    unsafe {
-        if *sn::plugin() == -1 {
-            source(1);
-            *sn::plugin() = 1;
-        }
-        if *sn::indent() == -1 {
-            source(2);
-            *sn::indent() = 1;
-        }
+    if sn::plugin() == -1 {
+        source(1);
+        sn::set_plugin(1);
+    }
+    if sn::indent() == -1 {
+        source(2);
+        sn::set_indent(1);
     }
 }
 pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
