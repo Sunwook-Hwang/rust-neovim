@@ -26,7 +26,7 @@ use crate::upcalls::{
 };
 use core::{ptr, sync::atomic::Ordering};
 use reovim_base::{
-    Position, allocation, live_state, text,
+    Position, allocation, live_state,
     typed_refs::{LiveWindowMut, win},
 };
 use std::ffi::{CStr, CString};
@@ -40,81 +40,77 @@ const SMT_ALL: i32 = 0;
 
 /// Show the numbered list of suggestions and return the number the user picked.
 fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
-    // SAFETY: `sug` holds valid suggestion entries and `badptr`.
-    unsafe {
-        let flags = sps_flags.load(Ordering::Relaxed);
-        let bad_ptr = if sug.badline.is_empty() {
-            c"".as_ptr().cast()
-        } else {
-            sug.badline.as_ptr()
-        };
-        let rl = sugcmd_choose_begin(sug.badlen, bad_ptr);
-        let badline = sug.badline_bytes();
-        let count = sug.ga.len();
-        let mut text = Vec::with_capacity(IOSIZE);
-        let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
-            text.truncate(IOSIZE - 1);
-            text.push(0);
-            if let Some(from) = mirror_from {
-                text::reovim_text_reverse(text.as_mut_ptr().add(from), ptr::null_mut());
-            }
-            sugcmd_msg_puts(
-                core::ffi::CStr::from_bytes_until_nul(text)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-            );
-            text.clear();
-        };
-        for (i, stp) in sug.ga.iter().enumerate() {
-            let word = stp.word_bytes();
-            let mut wcopy = word[..word.len().min(MAXWLEN)].to_vec();
-            let el = sug.badlen - stp.orglen;
-            if el > 0 && stp.wordlen + el <= MAXWLEN as i32 {
-                wcopy.truncate(stp.wordlen as usize);
-                let rest = badline
-                    .get(stp.orglen.max(0) as usize..)
-                    .and_then(|s| s.get(..el as usize))
-                    .unwrap_or(&[]);
-                wcopy.extend_from_slice(rest);
-            }
-            if let Some(nul) = wcopy.iter().position(|b| *b == 0) {
-                wcopy.truncate(nul);
-            }
-            text.extend_from_slice(format!("{:2}", i + 1).as_bytes());
-            put(&mut text, rl.then_some(0));
-            text.extend_from_slice(b" \"");
-            text.extend_from_slice(&wcopy);
+    let flags = sps_flags.load(Ordering::Relaxed);
+    let bad_ptr = if sug.badline.is_empty() {
+        c"".as_ptr().cast()
+    } else {
+        sug.badline.as_ptr()
+    };
+    // SAFETY: `bad_ptr` is a valid NUL-terminated string for `sugcmd_choose_begin`.
+    let rl = unsafe { sugcmd_choose_begin(sug.badlen, bad_ptr) };
+    let badline = sug.badline_bytes();
+    let count = sug.ga.len();
+    let mut text = Vec::with_capacity(IOSIZE);
+    let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
+        text.truncate(IOSIZE - 1);
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        if let Some(from) = mirror_from
+            && let Some(tail) = text[..end].get_mut(from..)
+        {
+            tail.reverse();
+        }
+        sugcmd_msg_puts(&text[..end]);
+        text.clear();
+    };
+    for (i, stp) in sug.ga.iter().enumerate() {
+        let word = stp.word_bytes();
+        let mut wcopy = word[..word.len().min(MAXWLEN)].to_vec();
+        let el = sug.badlen - stp.orglen;
+        if el > 0 && stp.wordlen + el <= MAXWLEN as i32 {
+            wcopy.truncate(stp.wordlen as usize);
+            let rest = badline
+                .get(stp.orglen.max(0) as usize..)
+                .and_then(|s| s.get(..el as usize))
+                .unwrap_or(&[]);
+            wcopy.extend_from_slice(rest);
+        }
+        if let Some(nul) = wcopy.iter().position(|b| *b == 0) {
+            wcopy.truncate(nul);
+        }
+        text.extend_from_slice(format!("{:2}", i + 1).as_bytes());
+        put(&mut text, rl.then_some(0));
+        text.extend_from_slice(b" \"");
+        text.extend_from_slice(&wcopy);
+        text.push(b'"');
+        put(&mut text, None);
+
+        if sug.badlen < stp.orglen {
+            let replaced = badline.iter().take(stp.orglen.max(0) as usize);
+            text.extend_from_slice(b" < \"");
+            text.extend(replaced.take_while(|&&b| b != 0));
             text.push(b'"');
             put(&mut text, None);
-
-            if sug.badlen < stp.orglen {
-                let replaced = badline.iter().take(stp.orglen.max(0) as usize);
-                text.extend_from_slice(b" < \"");
-                text.extend(replaced.take_while(|&&b| b != 0));
-                text.push(b'"');
-                put(&mut text, None);
-            }
-            if verbose_level > 0 {
-                let line = if flags & (SPS_DOUBLE | SPS_BEST) != 0 {
-                    format!(
-                        " ({}{} - {})",
-                        if stp.salscore { "s " } else { "" },
-                        stp.score,
-                        stp.altscore
-                    )
-                } else {
-                    format!(" ({})", stp.score)
-                };
-                text.extend_from_slice(line.as_bytes());
-                sugcmd_msg_advance(30);
-                put(&mut text, rl.then_some(1));
-            }
-            if !ui_has(4) || i != count - 1 {
-                msg_putchar(i32::from(b'\n'));
-            }
         }
-        sugcmd_choose_prompt(count as i32, msg_scroll_save)
+        if verbose_level > 0 {
+            let line = if flags & (SPS_DOUBLE | SPS_BEST) != 0 {
+                format!(
+                    " ({}{} - {})",
+                    if stp.salscore { "s " } else { "" },
+                    stp.score,
+                    stp.altscore
+                )
+            } else {
+                format!(" ({})", stp.score)
+            };
+            text.extend_from_slice(line.as_bytes());
+            sugcmd_msg_advance(30);
+            put(&mut text, rl.then_some(1));
+        }
+        if !ui_has(4) || i != count - 1 {
+            msg_putchar(i32::from(b'\n'));
+        }
     }
+    sugcmd_choose_prompt(count as i32, msg_scroll_save)
 }
 
 fn curwin<'a>() -> LiveWindowMut<'a> {
@@ -287,9 +283,7 @@ fn suggest_at_cursor(count: i32) {
     curwin().write(win::SPELL, old_spell);
 }
 
-/// # Safety
-/// Live editor state satisfies the `z=` command contract.
-pub unsafe extern "C-unwind" fn suggest(count: i32) {
+pub extern "C-unwind" fn suggest(count: i32) {
     suggest_at_cursor(count);
 }
 

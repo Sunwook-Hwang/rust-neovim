@@ -401,14 +401,13 @@ pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_advance(col: i32) {
     crate::message::reovim_msg_advance(col);
 }
 
-/// # Safety
 /// Prompts the user to pick a suggestion number and restores message scroll state.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_choose_prompt")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
+pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
     count: i32,
     msg_scroll_save: i32,
 ) -> i32 {
-    // SAFETY: uses global prompt upcall and message host.
+    // SAFETY: the prompt gets no callback data and a local `mouse_used`; the row count is a global.
     unsafe {
         let mut mouse_used = false;
         reovim_base::editor_globals::set_cmdmsg_rl(false);
