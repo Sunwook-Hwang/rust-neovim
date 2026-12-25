@@ -2245,7 +2245,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 break 'translate;
             }
             let lv = match resolved {
-                Ok(lv) if !(lv.is_place() && (lead > 2 || lv.is_range())) => lv,
+                Ok(lv) if !(lv.is_value() && (lead > 2 || lv.is_range())) => lv,
                 Err(LvalueError::NameExpansion) => {
                     *cursor = end;
                     break 'translate;
@@ -2260,7 +2260,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     break 'translate;
                 }
             };
-            if lv.is_place() {
+            if lv.is_value() {
                 // The value there, and the dictionary it is in.
                 let (value, in_dict) = match &lv.target {
                     Target::Item { dict, item } => (Some(&(**item).value), Some((dict, *item))),
@@ -2269,7 +2269,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                         let list = safe_tv::list_ref(list.as_ref());
                         (list.and_then(|list| list.items.get(*at)), None)
                     }
-                    Target::Lua(value) => (Some(&**value), None),
+                    Target::Lua(value) | Target::Variable(value) => (Some(&**value), None),
                     _ => (None, None),
                 };
                 if let (Some(out), Some(value)) = (dict.as_mut(), value)

@@ -740,6 +740,8 @@ fn resolve_subscripts(
         {
             Target::Variable(value)
         }
+        // `name..` leads to the value of the variable, which has to be a Funcref then.
+        None if matches!(purpose, Purpose::Find) => Target::Variable(value),
         None => Target::Whole,
     };
     Ok((target, ran_script))
@@ -839,6 +841,11 @@ impl LValue<'_> {
                 | Target::BlobIndex { .. }
                 | Target::BlobRange { .. }
         )
+    }
+
+    /// Whether a subscript, or the dot of `name..` and `name.=`, led to a value: a variable too then.
+    pub(super) const fn is_value(&self) -> bool {
+        self.is_place() || matches!(self.target, Target::Variable(_))
     }
 
     pub(super) const fn is_range(&self) -> bool {
