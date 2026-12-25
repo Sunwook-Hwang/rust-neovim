@@ -110,12 +110,8 @@ export!(reovim_search_find_match_default, (oap: *mut c_void, initial: i32) -> *m
     super::reovim_findmatchlimit(oap, initial, 0, 0)
 });
 pub fn reovim_search_line_white(line: i32) -> bool {
-    let buf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: Reads NUL-terminated line `line` from the live current buffer on the main thread.
-    unsafe {
-        let p = crate::storage::memline::native::ml_get_buf(buf, line);
-        is_line_white(CStr::from_ptr(p.cast()).to_bytes())
-    }
+    crate::value::window::host::curbuf_live()
+        .is_none_or(|buf| crate::storage::memline::native::with_buf_line(buf, line, is_line_white))
 }
 export!(reovim_search_copy_line, (line: i32, buffer: *mut u8) -> *mut u8, {
     let buf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
