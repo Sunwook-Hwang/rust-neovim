@@ -66,14 +66,12 @@ fn request_size(kind: i32) -> usize {
 }
 
 pub fn reset_tty_mode() -> i32 {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_tty_reset_mode() }
+    ffi::uv_tty_reset_mode()
 }
 
 #[cfg(windows)]
 pub fn set_tty_vterm_state(state: i32) {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_tty_set_vterm_state(state) }
+    ffi::uv_tty_set_vterm_state(state)
 }
 
 /// The `uv_loop_t` of an editor Loop: its first field, so the same address.

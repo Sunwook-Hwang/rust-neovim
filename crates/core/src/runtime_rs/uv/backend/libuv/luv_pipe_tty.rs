@@ -56,8 +56,7 @@ pub fn pipe_fds(read_flags: i32, write_flags: i32) -> Result<[i32; 2], i32> {
 }
 
 pub fn tty_reset_mode() -> i32 {
-    // SAFETY: The libuv call takes no pointers or ownership.
-    unsafe { uv::uv_tty_reset_mode() }
+    uv::uv_tty_reset_mode()
 }
 
 pub unsafe fn tty_winsize(h: *mut c_void) -> Result<(i32, i32), i32> {
@@ -72,8 +71,7 @@ pub unsafe fn tty_winsize(h: *mut c_void) -> Result<(i32, i32), i32> {
 }
 
 pub fn tty_set_vterm_state(state: i32) {
-    // SAFETY: the only caller supplies one of the two uv_tty_vtermstate_t values.
-    unsafe { uv::uv_tty_set_vterm_state(state) };
+    uv::uv_tty_set_vterm_state(state);
 }
 
 pub fn tty_get_vterm_state() -> Result<i32, i32> {

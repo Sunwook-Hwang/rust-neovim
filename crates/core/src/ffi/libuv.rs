@@ -414,7 +414,7 @@ unsafe extern "C" {
     pub fn uv_pipe_pending_count(handle: *mut c_void) -> i32;
     pub fn uv_pipe_pending_type(handle: *mut c_void) -> i32;
     pub fn uv_pipe_chmod(handle: *mut c_void, flags: i32) -> i32;
-    pub fn uv_tty_set_vterm_state(state: i32);
+    pub safe fn uv_tty_set_vterm_state(state: i32);
     pub fn uv_tty_get_vterm_state(state: *mut i32) -> i32;
     pub fn uv_fs_access(
         loop_: *mut c_void,
@@ -541,7 +541,7 @@ unsafe extern "C" {
     pub fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
     pub fn uv_tty_get_winsize(handle: *mut c_void, width: *mut i32, height: *mut i32) -> i32;
     pub fn uv_tty_init(loop_: *mut c_void, tty: *mut c_void, fd: i32, readable: i32) -> i32;
-    pub fn uv_tty_reset_mode() -> i32;
+    pub safe fn uv_tty_reset_mode() -> i32;
     pub fn uv_tty_set_mode(tty: *mut c_void, mode: i32) -> i32;
     pub fn uv_write(
         req: *mut c_void,
