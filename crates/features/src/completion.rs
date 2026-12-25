@@ -2,7 +2,7 @@
 pub mod ex_getln_retired;
 pub mod retired;
 use crate::allocation::reovim_xstrdup as copy_text;
-use crate::options::{bytes, field, load};
+use crate::options::{OptionKind, bytes, field, ids, load};
 use crate::safe_facade::{DictMut, DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
 use crate::value::TypedPayload;
@@ -995,17 +995,7 @@ safe_export!(reovim_cmdline_paste_str, (text:*const u8,literally:bool) -> (), {
 });
 
 fn option_hidden(index: i32) -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        if index == -1 {
-            return false;
-        }
-        let option = crate::options::retired::get_option(index);
-        let default = field::<crate::options::OptionValue>(option, crate::options::OPTION_DEFAULT);
-        load::<bool>(option, crate::options::OPTION_IMMUTABLE)
-            && load::<*mut c_void>(option, crate::options::OPTION_VAR)
-                == ptr::addr_of_mut!((*default).data).cast()
-    }
+    index != -1 && crate::options::retired::get_option(index).is_hidden()
 }
 /// Finds the start offset of the last option token in `:set` arguments.
 /// Returns `Err(input.len())` when the line ends with an unescaped space.
@@ -1212,8 +1202,8 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:&Expand,argument:&CStr,option_fl
                 return;
             }
             let option = crate::options::retired::get_option(index);
-            flags = load::<u32>(option,crate::options::OPTION_FLAGS);
-            if load::<i32>(option,crate::options::OPTION_TYPE) == 0 {
+            flags = option.flags();
+            if option.kind() == OptionKind::Boolean {
                 xp.context.set(expand::NOTHING);
                 return;
             }
@@ -1235,24 +1225,27 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:&Expand,argument:&CStr,option_fl
     *state.index = if terminal { -1 } else { index };
     xp.pattern.set(value_ptr);
     *state.start_column = value_ptr.offset_from(xp.line.get()) as i32;
-    let option = crate::options::retired::get_option(index);
-    let variable = load::<*const c_void>(option,crate::options::OPTION_VAR);
-    let special = core::slice::from_raw_parts(crate::options::host::option_completion_variables(),12);
-    for (variable_index,kind) in [(0,expand::OWNSYNTAX),(1,expand::FILETYPE),(2,expand::KEYMAP)] {
-        if variable == special[variable_index] { xp.context.set(kind); return; }
+    match index {
+        ids::K_OPT_SYNTAX => { xp.context.set(expand::OWNSYNTAX); return; }
+        ids::K_OPT_FILETYPE => { xp.context.set(expand::FILETYPE); return; }
+        ids::K_OPT_KEYMAP => { xp.context.set(expand::KEYMAP); return; }
+        _ => {}
     }
+    // A terminal option has no row.
+    let option = (!terminal).then(|| crate::options::retired::get_option(index));
+    let has_values = option.is_some_and(|option| option.expand.is_some());
     if subtract { xp.context.set(expand::SETTING_SUBTRACT); return; }
-    if *state.index != -1 && !load::<*mut c_void>(crate::options::retired::get_option(*state.index),crate::options::OPTION_EXPAND_CALLBACK).is_null() {
+    if has_values {
         xp.context.set(expand::STRING_SETTING);
     } else if *xp.pattern.get() == 0 {
         xp.context.set(expand::OLD_SETTING);
         return;
     } else { xp.context.set(expand::NOTHING); }
-    if terminal || load::<i32>(option,crate::options::OPTION_TYPE) == 1 { return; }
+    if option.is_none_or(|option| option.kind() == OptionKind::Number) { return; }
     if flags & 1 != 0 {
-        let directory = special[3..10].contains(&variable);
+        let directory = matches!(index, ids::K_OPT_BACKUPDIR | ids::K_OPT_DIRECTORY | ids::K_OPT_PATH | ids::K_OPT_PACKPATH | ids::K_OPT_RUNTIMEPATH | ids::K_OPT_CDPATH | ids::K_OPT_VIEWDIR);
         xp.context.set(if directory { expand::DIRECTORIES } else { expand::FILES });
-        xp.backslash.set(if variable == special[5] || variable == special[8] || (!directory && variable == special[10]) { 2 } else { 1 });
+        xp.backslash.set(if matches!(index, ids::K_OPT_PATH | ids::K_OPT_CDPATH | ids::K_OPT_TAGS) { 2 } else { 1 });
         if flags & (1<<10) != 0 { xp.backslash.set(xp.backslash.get() | 4); }
     }
     if flags & (1 | (1<<10) | (1<<25)) != 0 {
@@ -1268,10 +1261,10 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:&Expand,argument:&CStr,option_fl
         }
     }
     if flags & (1<<13) != 0 { xp.pattern.set(end); }
-    if variable == special[11] {
+    if index == ids::K_OPT_SPELLSUGGEST {
         let pattern = xp.pattern.get();
         if bytes(pattern).starts_with(b"file:") { xp.pattern.set(pattern.add(5)); }
-        else if !load::<*mut c_void>(crate::options::retired::get_option(*state.index),crate::options::OPTION_EXPAND_CALLBACK).is_null() {
+        else if has_values {
             xp.context.set(expand::STRING_SETTING);
         }
     }
@@ -1442,9 +1435,9 @@ safe_export!(reovim_ExpandSettings, (xp:&Expand,expression:*mut crate::regex::Ma
             }
             for index in 0..crate::options::OPTION_COUNT as i32 {
                 let option = crate::options::retired::get_option(index);
-                let text = load::<*mut u8>(option, crate::options::OPTION_NAME);
+                let text = option.name.as_ptr().cast::<u8>().cast_mut();
                 if option_hidden(index) { continue; }
-                if bool_only && load::<i32>(option, crate::options::OPTION_TYPE) != 0 { continue; }
+                if bool_only && option.kind() != OptionKind::Boolean { continue; }
                 let score = crate::options::host::fuzzy_string_match(text, pattern);
                 if score != i32::MIN {
                     buf.push(FuzzyMatchEntry::new(
@@ -1472,15 +1465,14 @@ safe_export!(reovim_ExpandSettings, (xp:&Expand,expression:*mut crate::regex::Ma
             }
             for index in 0..crate::options::OPTION_COUNT as i32 {
                 let option = crate::options::retired::get_option(index);
-                let text = load::<*mut u8>(option, crate::options::OPTION_NAME);
+                let text = option.name.as_ptr().cast::<u8>().cast_mut();
                 if option_hidden(index) { continue; }
-                if bool_only && load::<i32>(option, crate::options::OPTION_TYPE) != 0 { continue; }
+                if bool_only && option.kind() != OptionKind::Boolean { continue; }
                 let matched = crate::regex::reovim_vim_regexec_string(expression, text, 0, false);
                 if matched {
                     buf.push(copy_text(text));
                 } else {
-                    let short = load::<*mut u8>(option, crate::options::OPTION_SHORTNAME);
-                    if !short.is_null() && crate::regex::reovim_vim_regexec_string(expression, short, 0, false) {
+                    if option.short_name.is_some_and(|short| crate::regex::reovim_vim_regexec_string(expression, short.as_ptr().cast::<u8>().cast_mut(), 0, false)) {
                         buf.push(copy_text(text));
                     }
                 }

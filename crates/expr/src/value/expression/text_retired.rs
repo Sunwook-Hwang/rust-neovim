@@ -89,23 +89,12 @@ pub(super) static TYPE_NAMES: [TypeNamePtr; 14] = [
     TypeNamePtr(c"float".as_ptr().cast()),
 ];
 
-fn option_string(opt_idx: i32) -> *const u8 {
-    // SAFETY: `opt_idx` is a valid global string option index on the editor main thread.
-    unsafe {
-        let opt = crate::options::retired::get_option(opt_idx);
-        let varp = *(opt
-            .cast::<u8>()
-            .add(crate::options::OPTION_VAR)
-            .cast::<*const *const u8>());
-        *varp
-    }
-}
-
-pub(super) fn text_option(kind: i32) -> *const u8 {
+/// The option that says which characters are identifier (0), printable (1) or file name characters.
+pub(super) fn text_option(kind: i32) -> reovim_base::option_values::OptionTextRef {
     match kind {
-        0 => option_string(K_OPT_ISIDENT),
-        1 => option_string(K_OPT_ISPRINT),
-        _ => option_string(K_OPT_ISFNAME),
+        0 => reovim_base::option_values::ISIDENT.read(),
+        1 => reovim_base::option_values::ISPRINT.read(),
+        _ => reovim_base::option_values::ISFNAME.read(),
     }
 }
 

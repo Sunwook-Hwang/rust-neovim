@@ -6,6 +6,7 @@
     unused_imports
 )]
 use core::ffi::c_void;
+use reovim_base::option_table::VimOption;
 use reovim_base::options_consts::*;
 use reovim_state::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use reovim_state::value::abi_types::{CommandContextRule, CommandExprAst, PopupItem};
@@ -78,12 +79,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_or_c_free_all_options() {
     }
 }
 #[unsafe(export_name = "reovim_upcall_opt_or_c_get_option")]
-pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void {
+pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption {
     crate::options::option_retired::c_get_option(index)
-}
-#[unsafe(export_name = "reovim_upcall_opt_or_c_get_option_sctx")]
-pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option_sctx(index: i32) -> *mut OptionContext {
-    crate::options::option_retired::c_get_option_sctx(index)
 }
 #[unsafe(export_name = "reovim_upcall_opt_or_c_is_option_hidden")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool {

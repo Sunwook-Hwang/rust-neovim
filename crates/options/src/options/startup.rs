@@ -3,24 +3,24 @@ use super::*;
 use crate::typed_refs::{BufferRef, buf};
 option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     super::option_retired::langmap_init();
-    lifecycle::reovim_own_hidden_defaults();
+    lifecycle::own_hidden_defaults();
     initial::reovim_set_init_default_shell();
     initial::reovim_set_init_default_backupskip();
     initial::reovim_set_init_default_cdpath();
-    let indices = super::option_retired::STARTUP_INDICES.as_ptr();
+    let indices = &super::option_retired::STARTUP_INDICES;
     let buffer_sentinels = super::option_retired::STARTUP_SENTINELS.as_ptr();
     let backup=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(c"backup".as_ptr().cast(),2,true);let length=bytes(backup).len();
     let backup=crate::allocation::xrealloc(backup.cast(),length+3).cast::<u8>();
     ptr::copy(backup,backup.add(2),length+1);ptr::copy_nonoverlapping(b".,".as_ptr(),backup,2);
-    lifecycle::reovim_set_string_default(*indices,backup,true);
+    lifecycle::change_option_default(indices[0],DefaultValue::Text(OptionText::from_raw(backup)));
     for (slot,name) in [(1,c"view"),(2,c"swap"),(3,c"undo")] {
         let value=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(name.as_ptr().cast(),2,true);
-        lifecycle::reovim_set_string_default(*indices.add(slot),value,true);
+        lifecycle::change_option_default(indices[slot],DefaultValue::Text(OptionText::from_raw(value)));
     }
     let runtime=crate::upcalls_l4_eval::reovim_upcall_l4e_runtimepath_default(clean);
     if !runtime.is_null() {
-        lifecycle::reovim_set_string_default(*indices.add(4),runtime,true);
-        lifecycle::reovim_set_string_default(*indices.add(5),runtime,false);
+        lifecycle::change_option_default(indices[5],DefaultValue::Text(OptionText::copy_of(bytes(runtime))));
+        lifecycle::change_option_default(indices[4],DefaultValue::Text(OptionText::from_raw(runtime)));
     }
     reovim_set_options_default(0);
     let cur_buf = BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf());
@@ -35,11 +35,11 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     crate::upcalls_l3::reovim_upcall_l3_spell_table_init();
     initial::reovim_set_init_expand_env();
     if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
-        reovim_set_option_value_give_err(*indices.add(6),OptionValue{kind:0,data:OptionData{boolean:0}},0);
+        reovim_set_option_value_give_err(indices[6],OptionValue{kind:0,data:OptionData{boolean:0}},0);
     }
     crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(*crate::value::window::host::current_buf());
     if crate::environment::access::reovim_os_env_exists(c"MLTERM".as_ptr().cast(),false) {
-        reovim_set_option_value_give_err(*indices.add(7),OptionValue{kind:0,data:OptionData{boolean:1}},0);
+        reovim_set_option_value_give_err(indices[7],OptionValue{kind:0,data:OptionData{boolean:1}},0);
     }
     reovim_didset_options2();
     crate::environment::locale::lang_init();
@@ -54,7 +54,7 @@ option_safe!(reovim_set_init_2,(headless:bool) -> (),{
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     let index=super::option_retired::STARTUP_INDICES[8];
     if !lifecycle::reovim_option_was_set(index) {reovim_base::option_values::WINDOW.set(*crate::value::window::host::rows() as i64-1);}
-    lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *crate::value::window::host::rows() as i64-1}});
+    lifecycle::change_option_default(index,DefaultValue::Number(*crate::value::window::host::rows() as i64-1));
 });
 option_safe!(reovim_set_init_3, () -> (), {
     crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
@@ -99,7 +99,10 @@ option_safe!(reovim_set_init_3, () -> (), {
                     },
                 };
                 reovim_set_option_direct(index, value, 0, crate::options::NO_SCRIPT_ID);
-                lifecycle::reovim_change_option_default(index, reovim_optval_copy(value));
+                lifecycle::change_option_default(
+                    index,
+                    DefaultValue::Text(OptionText::copy_of(text.to_bytes())),
+                );
             }
         }
     }
@@ -112,23 +115,11 @@ option_safe!(reovim_set_init_3, () -> (), {
     lifecycle::reovim_set_title_defaults();
 });
 option_safe!(reovim_free_all_options, () -> (), {
-    for index in 0..super::OPTION_COUNT as i32 {
-        let hidden = lifecycle::reovim_is_option_hidden(index);
-        if if reovim_option_is_global_only(index) || hidden {
-            !hidden
-        } else {
-            !reovim_option_is_window_local(index)
-        } {
-            let variable =
-                load::<*mut c_void>(lifecycle::reovim_get_option(index), super::OPTION_VAR);
-            reovim_optval_free(reovim_optval_from_varp(index, variable));
+    for option in &super::option_retired::table::OPTIONS {
+        if let OptionVariable::Text(text) = option.variable {
+            drop(text.replace(OptionText::unset()));
         }
-        if lifecycle::default_is_owned(index) {
-            reovim_optval_free(load(
-                lifecycle::reovim_get_option(index),
-                super::OPTION_DEFAULT,
-            ));
-        }
+        option.default.release();
     }
     // Only `free_all_options` (EXITFREE) calls this; the host entries were NULL otherwise.
     #[cfg(feature = "exitfree")]

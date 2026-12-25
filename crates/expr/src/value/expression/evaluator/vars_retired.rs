@@ -27,8 +27,7 @@ pub(crate) unsafe extern "C" fn builtin_lookup(name: *const u8) -> *const Builti
 }
 /// `mpack_parser_init()` over the evaluator's parser view.
 pub(crate) use crate::mpack::parser_init as mpack_parser_init;
-use crate::options::option_retired::c_get_option as get_option;
-pub(super) use crate::options::option_retired::c_get_option_sctx as get_option_sctx;
+pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
@@ -449,8 +448,7 @@ pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evalu
 pub(crate) use crate::value::control::reovim_value_item_lock as reovim_evaluator_item_lock;
 
 pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
-    // SAFETY: `opt_idx` is a valid option descriptor index with flags at byte offset 16.
-    unsafe { (*get_option(opt_idx).cast::<u8>().add(16).cast::<u32>() & OPT_FLAG_FUNC) != 0 }
+    get_option(opt_idx).flags() & OPT_FLAG_FUNC != 0
 }
 
 pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;

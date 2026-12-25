@@ -1498,17 +1498,13 @@ fn init_buf_chartab(
 /// `buffer` must be a valid buffer pointer on the editor main thread.
 pub unsafe extern "C" fn reovim_buf_init_chartab(buffer: *mut c_void, global: bool) -> i32 {
     let uhex = retired::text_uhex();
-    // SAFETY: `buffer`, `G_CHARTAB`, `CHARTAB_INITIALIZED`, and global option strings obey main-thread invariants.
-    let (Some(mut live_buf), chartab, initialized, global_opts) = (unsafe {
+    let texts = [0, 1, 2].map(retired::text_option);
+    // SAFETY: `buffer`, `G_CHARTAB` and `CHARTAB_INITIALIZED` obey main-thread invariants.
+    let (Some(mut live_buf), chartab, initialized) = (unsafe {
         (
             crate::typed_refs::LiveBufferMut::from_raw(buffer),
             &mut *host::chartab().cast::<[u8; 256]>(),
             &mut *host::initialized(),
-            [
-                core::ffi::CStr::from_ptr(retired::text_option(0).cast()).to_bytes(),
-                core::ffi::CStr::from_ptr(retired::text_option(1).cast()).to_bytes(),
-                core::ffi::CStr::from_ptr(retired::text_option(2).cast()).to_bytes(),
-            ],
         )
     }) else {
         return 0;
@@ -1519,7 +1515,7 @@ pub unsafe extern "C" fn reovim_buf_init_chartab(buffer: *mut c_void, global: bo
         chartab,
         initialized,
         uhex,
-        global_opts,
+        texts.each_ref().map(|text| text.to_bytes()),
     ))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1699,11 +1695,13 @@ pub unsafe extern "C" fn reovim_parse_isopt(
     if check_only {
         return 1;
     }
-    let target = if option == retired::text_option(0) {
+    let is_value_of =
+        |kind| core::ptr::eq(option, retired::text_option(kind).as_ptr().cast::<u8>());
+    let target = if is_value_of(0) {
         IsOptTarget::Ident
-    } else if option == retired::text_option(1) {
+    } else if is_value_of(1) {
         IsOptTarget::Print
-    } else if option == retired::text_option(2) {
+    } else if is_value_of(2) {
         IsOptTarget::Fname
     } else {
         IsOptTarget::Keyword

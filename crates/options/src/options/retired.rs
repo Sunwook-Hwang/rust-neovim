@@ -145,26 +145,6 @@ pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
     reovim_base::option_values::REVINS.as_ptr().cast(),
     reovim_base::option_values::PASTE.as_ptr().cast(),
 ]);
-/// `static const void *const reovim_option_completion_variables[]`: &p_syn, &p_ft, &p_keymap,
-/// &p_bdir, &p_dir, &p_path, &p_pp, &p_rtp, &p_cdpath, &p_vdir, &p_tags, &p_sps.
-static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
-    reovim_base::option_values::SYNTAX.as_ptr().cast(),
-    reovim_base::option_values::FILETYPE.as_ptr().cast(),
-    reovim_base::option_values::KEYMAP.as_ptr().cast(),
-    reovim_base::option_values::BACKUPDIR.as_ptr().cast(),
-    reovim_base::option_values::DIRECTORY.as_ptr().cast(),
-    reovim_base::option_values::PATH.as_ptr().cast(),
-    reovim_base::option_values::PACKPATH.as_ptr().cast(),
-    reovim_base::option_values::RUNTIMEPATH.as_ptr().cast(),
-    reovim_base::option_values::CDPATH.as_ptr().cast(),
-    reovim_base::option_values::VIEWDIR.as_ptr().cast(),
-    reovim_base::option_values::TAGS.as_ptr().cast(),
-    reovim_base::option_values::SPELLSUGGEST
-        .as_ptr()
-        .cast_const()
-        .cast(),
-]);
-
 // Immutable tables (values of the C initializers; `kOptCount` = 374,
 // `CMD_SIZE` = 557).
 const OPTION_COUNT: usize = super::ids::K_OPT_COUNT;
@@ -1230,10 +1210,6 @@ pub(super) mod host_fns {
             0
         }
         test_prop
-    }
-    #[inline(always)]
-    pub fn option_completion_variables() -> *const *const c_void {
-        COMPLETION_VARIABLES.0.as_ptr()
     }
     #[inline(always)]
     pub(crate) fn option_trailing_error() -> *const u8 {

@@ -360,9 +360,9 @@ impl OptionNames {
     }
 }
 
-/// Rust bytes literal expression for a NUL-terminated C string.
+/// Rust `&CStr` literal for the text of a C string.
 pub fn rust_cstr(bytes: &[u8]) -> String {
-    let mut out = String::from("b\"");
+    let mut out = String::from("c\"");
     for &b in bytes {
         match b {
             b'"' => out.push_str("\\\""),
@@ -371,17 +371,26 @@ pub fn rust_cstr(bytes: &[u8]) -> String {
             _ => write!(out, "\\x{b:02x}").unwrap(),
         }
     }
-    out.push_str("\\0\".as_ptr().cast_mut()");
+    out.push('"');
     out
 }
 
-fn opt_type_enum(opt_type: &str) -> &'static str {
-    match opt_type {
-        "boolean" => "kOptValTypeBoolean",
-        "number" => "kOptValTypeNumber",
-        "string" => "kOptValTypeString",
-        other => panic!("unknown option type: {other}"),
-    }
+/// `VimOption::variable` of an option that has a global value.
+pub fn global_variable(full_name: &str) -> String {
+    format!(
+        "reovim_base::option_values::{}.variable()",
+        full_name.to_ascii_uppercase()
+    )
+}
+
+/// `VimOption::default` of a string option.
+pub fn text_default(text: &[u8]) -> String {
+    format!("OptionDefault::text({})", rust_cstr(text))
+}
+
+/// `VimOption::default` of a boolean or number option; `kind` is the constructor.
+pub fn plain_default(kind: &str, value: i64) -> String {
+    format!("OptionDefault::{kind}({value})")
 }
 
 fn opt_scope_enum(scope: &str) -> &'static str {
@@ -393,25 +402,11 @@ fn opt_scope_enum(scope: &str) -> &'static str {
     }
 }
 
-fn render_opt_val(val: &LuaValue, names: &OptionNames) -> String {
+fn render_default(val: &LuaValue, names: &OptionNames) -> String {
     match val {
-        LuaValue::Bool(b) => {
-            let kind = names.number("kOptValTypeBoolean");
-            let num = i32::from(*b);
-            format!("OptionValue {{ kind: {kind}, data: OptionData {{ boolean: {num} }} }}")
-        }
-        LuaValue::Int(n) => {
-            let kind = names.number("kOptValTypeNumber");
-            format!("OptionValue {{ kind: {kind}, data: OptionData {{ number: {n} }} }}")
-        }
-        LuaValue::Str(bytes) => {
-            let kind = names.number("kOptValTypeString");
-            format!(
-                "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
-                rust_cstr(bytes),
-                bytes.len()
-            )
-        }
+        LuaValue::Bool(b) => plain_default("boolean", i64::from(*b)),
+        LuaValue::Int(n) => plain_default("number", *n),
+        LuaValue::Str(bytes) => text_default(bytes),
         LuaValue::Call(func, args) if func == "macros" => {
             assert_eq!(args.len(), 2, "macros(expr, type)");
             let expr = match &args[0] {
@@ -422,28 +417,20 @@ fn render_opt_val(val: &LuaValue, names: &OptionNames) -> String {
                 LuaValue::Str(b) => std::str::from_utf8(b).expect("macro type utf-8"),
                 other => panic!("macros arg 2: {other:?}"),
             };
-            let kind = names.number(opt_type_enum(ty));
             match ty {
                 "string" => {
                     let (bytes, rest) = names.string(expr);
                     assert!(rest.is_empty(), "macros string remainder: {rest}");
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
-                        rust_cstr(&bytes),
-                        bytes.len()
-                    )
+                    text_default(&bytes)
                 }
-                "number" => {
-                    let num = names.number(expr);
-                    format!("OptionValue {{ kind: {kind}, data: OptionData {{ number: {num} }} }}")
-                }
+                "number" => plain_default(ty, names.number(expr)),
                 "boolean" => {
                     let num = match expr {
                         "true" => 1,
                         "false" => 0,
                         other => names.number(other),
                     };
-                    format!("OptionValue {{ kind: {kind}, data: OptionData {{ boolean: {num} }} }}")
+                    plain_default(ty, num)
                 }
                 other => panic!("unknown macros type: {other}"),
             }
@@ -519,15 +506,13 @@ pub fn generate_options_from_lua_with_resolver(
         let abbreviation = o.get_str("abbreviation");
         entry.insert("fullname".into(), rust_cstr(full_name.as_bytes()));
         if let Some(abbr) = &abbreviation {
-            entry.insert("shortname".into(), rust_cstr(abbr.as_bytes()));
+            entry.insert(
+                "shortname".into(),
+                format!("Some({})", rust_cstr(abbr.as_bytes())),
+            );
         }
 
         let opt_type = o.get_str("type").expect("type");
-        entry.insert(
-            "type".into(),
-            names.number(opt_type_enum(&opt_type)).to_string(),
-        );
-
         // Flags
         let mut flags: i64 = 0;
         if let Some(list_kind) = o.get_str("list") {
@@ -665,25 +650,11 @@ pub fn generate_options_from_lua_with_resolver(
             let is_window_local = scopes.len() == 1 && scopes[0] == "win";
             let immutable = o.get_bool("immutable").unwrap_or(false);
             if is_window_local {
-                entry.insert("var".into(), "ptr::null_mut()".into());
-            } else if let Some(varname) = o.get_str("varname") {
-                let expr = if resolver.has_any_statics() && !resolver.is_sync_cell_static(&varname)
-                {
-                    // Typed storage: `p_ai` is `option_values::AUTOINDENT`.
-                    format!(
-                        "reovim_base::option_values::{}.as_ptr().cast()",
-                        full_name.to_ascii_uppercase()
-                    )
-                } else {
-                    variables.insert(varname.clone());
-                    static_mut_ptr_expr(&varname, resolver)
-                };
-                entry.insert("var".into(), expr);
+                entry.insert("var".into(), "OptionVariable::None".into());
+            } else if o.get_str("varname").is_some() {
+                entry.insert("var".into(), global_variable(&full_name));
             } else if immutable {
-                entry.insert(
-                    "var".into(),
-                    format!("unsafe {{ (&raw mut OPTIONS[{idx}].def_val.data).cast() }}"),
-                );
+                entry.insert("var".into(), "OptionVariable::Default".into());
             } else {
                 panic!("Option {full_name} must be immutable or have a variable");
             }
@@ -709,10 +680,7 @@ pub fn generate_options_from_lua_with_resolver(
                 entry.insert("opt_expand_cb".into(), "None".into());
             }
         } else {
-            entry.insert(
-                "var".into(),
-                format!("unsafe {{ (&raw mut OPTIONS[{idx}].def_val.data).cast() }}"),
-            );
+            entry.insert("var".into(), "OptionVariable::Default".into());
             entry.insert("immutable".into(), "true".into());
         }
 
@@ -736,7 +704,17 @@ pub fn generate_options_from_lua_with_resolver(
                 scalar => Some(scalar),
             };
             if let Some(val) = selected {
-                entry.insert("def_val".into(), render_opt_val(val, &names));
+                let default = render_default(val, &names);
+                let constructor = match opt_type.as_str() {
+                    "string" => "OptionDefault::text(",
+                    "number" => "OptionDefault::number(",
+                    _ => "OptionDefault::boolean(",
+                };
+                assert!(
+                    default.starts_with(constructor),
+                    "the default of the {opt_type} option {full_name} is {default}"
+                );
+                entry.insert("def_val".into(), default);
             }
         }
 
@@ -907,39 +885,40 @@ pub fn render_options_rs_with_resolver(
     }
     writeln!(
         code,
-        "#[allow(clippy::manual_c_str_literals)]\npub(super) static mut OPTIONS: [VimOption; {}] = [",
+        "pub(crate) static OPTIONS: [VimOption; {}] = [",
         entries.len()
     )
     .unwrap();
-    let defaults = [
-        ("fullname", "ptr::null_mut()"),
-        ("shortname", "ptr::null_mut()"),
-        ("flags", "0"),
-        ("type", "0"),
-        ("scope_flags", "0"),
-        ("var", "ptr::null_mut()"),
-        ("flags_var", "None"),
-        ("scope_idx", "[0, 0, 0]"),
-        ("immutable", "false"),
-        ("values", "&[]"),
-        ("opt_did_set_cb", "None"),
-        ("opt_expand_cb", "None"),
-        (
-            "def_val",
-            "OptionValue { kind: 0, data: OptionData { number: 0 } }",
-        ),
+    // The generator's name of a field, the field of `VimOption`, its value when it is not given.
+    let fields = [
+        ("fullname", "name", None),
+        ("shortname", "short_name", Some("None")),
+        ("scope_flags", "scopes", None),
+        ("var", "variable", None),
+        ("flags_var", "flags_word", Some("None")),
+        ("scope_idx", "scope_indices", None),
+        ("immutable", "immutable", Some("false")),
+        ("values", "values", Some("&[]")),
+        ("opt_did_set_cb", "did_set", Some("None")),
+        ("opt_expand_cb", "expand", Some("None")),
+        ("def_val", "default", None),
     ];
-    for mut entry in entries {
-        code.push_str("    VimOption {\n");
-        for (field, default) in defaults {
-            let value = entry.remove(field).unwrap_or_else(|| default.to_owned());
-            let field = if field == "type" { "kind" } else { field };
+    for (index, mut entry) in entries.into_iter().enumerate() {
+        let flags = entry.remove("flags").unwrap_or_else(|| "0".to_owned());
+        writeln!(
+            code,
+            "    VimOption {{\n        index: {index},\n        flags: AtomicU32::new({flags}),"
+        )
+        .unwrap();
+        for (key, field, default) in fields {
+            let value = entry
+                .remove(key)
+                .or_else(|| default.map(str::to_owned))
+                .unwrap_or_else(|| panic!("option {index} has no {key}"));
             writeln!(code, "        {field}: {value},").unwrap();
         }
         assert!(entry.is_empty(), "unhandled options[] fields {entry:?}");
-        code.push_str(
-            "        script_ctx: OptionContext { id: 0, sequence: 0, line: 0, channel: 0 },\n    },\n",
-        );
+        code.push_str("        context: ContextCell::new(),\n    },\n");
     }
     code.push_str("];\n");
     code

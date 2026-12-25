@@ -714,7 +714,8 @@ fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
 fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     use build_codegen::options::{
         Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua,
-        render_options_rs, render_value_tables, rust_cstr,
+        global_variable, plain_default, render_options_rs, render_value_tables, rust_cstr,
+        text_default,
     };
 
     let root = repo_root();
@@ -746,6 +747,7 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     let mut entries: Vec<BTreeMap<String, String>> = Vec::new();
     let (mut variables, mut functions) = (BTreeSet::new(), BTreeMap::new());
     let mut scope = None;
+    let mut full_name = String::new();
     for line in text[start..].lines().skip(1).map(str::trim) {
         if line.starts_with('#') {
             assert!(conditionals.directive(line, |n| plat.eval(n)));
@@ -787,26 +789,27 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
             .and_then(|l| l.split_once('='))
             .unwrap();
         let rust = match field {
-            "fullname" | "shortname" => rust_cstr(&names.string(value).0),
+            "fullname" => {
+                full_name = String::from_utf8(names.string(value).0).unwrap();
+                rust_cstr(full_name.as_bytes())
+            }
+            "shortname" => format!("Some({})", rust_cstr(&names.string(value).0)),
+            // The type is the type of the default.
+            "type" => continue,
             // `values` is a `&[&CStr]`: its length is the slice's.
             "values_len" => continue,
             "values" if value == "NULL" => continue,
-            "type" | "flags" | "scope_flags" => names.number(value).to_string(),
+            "flags" | "scope_flags" => names.number(value).to_string(),
             "immutable" => value.to_owned(),
             "flags_var" if value == "NULL" => "None".into(),
-            "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "var" if value == "NULL" => "OptionVariable::None".into(),
+            "var" if value.starts_with("&options[") => "OptionVariable::Default".into(),
+            "var" => global_variable(&full_name),
             "values" => value.to_ascii_uppercase(),
-            "flags_var" | "var" => {
+            "flags_var" => {
                 let place = value.strip_prefix('&').unwrap();
-                if let Some(index) = place
-                    .strip_prefix("options[")
-                    .and_then(|p| p.strip_suffix("].def_val.data"))
-                {
-                    format!("unsafe {{ (&raw mut OPTIONS[{index}].def_val.data).cast() }}")
-                } else {
-                    variables.insert(place.to_owned());
-                    format!("(&raw mut {place}).cast()")
-                }
+                variables.insert(place.to_owned());
+                format!("(&raw mut {place}).cast()")
             }
             "opt_did_set_cb" | "opt_expand_cb" if value == "NULL" => "None".into(),
             "opt_did_set_cb" | "opt_expand_cb" => {
@@ -819,17 +822,12 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
                     .trim_start_matches('{')
                     .trim_end_matches('}')
                     .trim();
-                let (kind, data) = value.split_once(',').unwrap();
-                let kind = names.number(kind.trim().strip_prefix(".type = ").unwrap());
+                let (_, data) = value.split_once(',').unwrap();
                 let data = data.trim();
                 if let Some(text) = data.strip_prefix(".data.string = { .data = ") {
                     let (bytes, rest) = names.string(text);
                     assert!(rest.starts_with(", .size = sizeof("));
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
-                        rust_cstr(&bytes),
-                        bytes.len()
-                    )
+                    text_default(&bytes)
                 } else {
                     let (member, number) = data.split_once(" = ").unwrap();
                     let number = match number.trim() {
@@ -838,9 +836,7 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
                         number => names.number(number),
                     };
                     let member = member.strip_prefix(".data.").unwrap();
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ {member}: {number} }} }}"
-                    )
+                    plain_default(member, number)
                 }
             }
             other => panic!("unexpected field {other}"),

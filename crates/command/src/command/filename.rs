@@ -1010,10 +1010,10 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
             Value::unknown(),
         ];
         native::set_textlock(native::textlock() + 1);
-        let context = super::ex_docmd_retired::get_option_sctx(id(35));
-        if !context.is_null() {
-            *native::context() = *context.cast();
-        }
+        let option = super::ex_docmd_retired::get_option(id(35));
+        native::context()
+            .cast::<crate::options::OptionContext>()
+            .write(option.context.get());
         let cb = reovim_find_callback();
         let mut result = Value::unknown();
         let status = native::callback_call(cb, 2, args.as_mut_ptr(), &raw mut result);

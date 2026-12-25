@@ -1811,7 +1811,7 @@ pub(super) use crate::event::rpc_channel::retired::rpc_send_call;
 pub(super) use crate::fold::retired::entry_foldCreate as foldCreate;
 pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
 pub(super) use crate::fold::retired::entry_opFoldRange as opFoldRange;
-pub(super) use crate::options::option_retired::c_get_option_sctx as get_option_sctx;
+pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_get_scrolloff_value as get_scrolloff_value;
 pub(super) use crate::paths::file_search::find_file_in_path;
 pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;

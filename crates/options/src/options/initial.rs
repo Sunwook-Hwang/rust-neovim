@@ -54,8 +54,8 @@ option_cb!(reovim_set_init_default_shell,()->(),{
         if source.contains(&b' ') {
             let text=crate::allocation::xmalloc(source.len()+3).cast::<u8>();
             *text=b'"';ptr::copy_nonoverlapping(source.as_ptr(),text.add(1),source.len());*text.add(source.len()+1)=b'"';*text.add(source.len()+2)=0;
-            lifecycle::reovim_set_string_default(SHELL_INDEX,text,true);
-        }else {lifecycle::reovim_set_string_default(SHELL_INDEX,shell,false);}
+            lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::from_raw(text)));
+        }else {lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::copy_of(source)));}
         crate::allocation::xfree(shell.cast());
     }
 });
@@ -68,7 +68,7 @@ option_cb!(reovim_set_init_default_cdpath,()->(),{
         else {if matches!(character,b' '|b',') {*text.add(length)=b'\\';length+=1;}*text.add(length)=character;length+=1;}
     }
     *text.add(length)=0;
-    lifecycle::reovim_change_option_default(CDPATH_INDEX,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:length}}});
+    lifecycle::change_option_default(CDPATH_INDEX,DefaultValue::Text(OptionText::from_raw(text)));
     crate::allocation::xfree(value.cast());
 });
 option_cb!(reovim_set_init_default_backupskip,()->(),{
@@ -82,7 +82,7 @@ option_cb!(reovim_set_init_default_backupskip,()->(),{
             item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
             if !trailing {item.extend_from_slice(bytes(SEPARATOR));}
             item.push(b'*');let length=item.len();item.push(0);
-            let flags=load::<u32>(lifecycle::reovim_get_option(BACKUP_INDEX),super::OPTION_FLAGS);
+            let flags=lifecycle::reovim_get_option(BACKUP_INDEX).flags();
             if reovim_find_dup_item(output.as_ptr(),item.as_ptr(),length,flags).is_null() {
                 output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
             }
@@ -91,18 +91,19 @@ option_cb!(reovim_set_init_default_backupskip,()->(),{
     }
     drop(item);
     if output.len()>1 {
-        let text=duplicate_option_text(&output[..output.len()-1]);lifecycle::reovim_set_string_default(BACKUP_INDEX,text,true);
+        lifecycle::change_option_default(BACKUP_INDEX,DefaultValue::Text(OptionText::copy_of(&output[..output.len()-1])));
     }
 });
 option_cb!(reovim_set_init_expand_env,()->(),{
     for index in 0..super::OPTION_COUNT as i32 {
-        let option=lifecycle::reovim_get_option(index);let flags=load::<u32>(option,super::OPTION_FLAGS);
+        let option=lifecycle::reovim_get_option(index);let flags=option.flags();
         if flags&2!=0 {continue;}
-        let variable=load::<*mut c_void>(option,super::OPTION_VAR);
-        let text=if flags&(1<<15)!=0 && !variable.is_null() {crate::options::retired::translate(*variable.cast::<*const u8>()).cast_mut()}else{reovim_option_expand(index,ptr::null())};
+        let OptionVariable::Text(variable)=option.variable else {continue;};
+        let value=variable.read();
+        let text=if flags&(1<<15)!=0 {crate::options::retired::translate(value.as_ptr().cast()).cast_mut()}else{reovim_option_expand(index,ptr::null())};
         if !text.is_null() {
-            let copied=duplicate_option_text(bytes(text));let size=bytes(copied).len();reovim_set_option_varp(index,variable,OptionValue{kind:2,data:OptionData{string:OptionString{data:copied,size}}},true);
-            let copied=duplicate_option_text(bytes(text));let size=bytes(copied).len();lifecycle::reovim_change_option_default(index,OptionValue{kind:2,data:OptionData{string:OptionString{data:copied,size}}});
+            variable.set(bytes(text));
+            lifecycle::change_option_default(index,DefaultValue::Text(OptionText::copy_of(bytes(text))));
         }
     }
 });

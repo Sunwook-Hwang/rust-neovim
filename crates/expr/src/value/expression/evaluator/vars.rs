@@ -1633,15 +1633,10 @@ pub(super) fn let_option(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<
 fn adopt_option_context(which: usize) {
     // SAFETY: `which` is a valid index into `expr_options()` on the editor main thread.
     unsafe {
-        let context =
-            retired::get_option_sctx(*retired::var_runtime_host::expr_options().add(which));
-        if !context.is_null() {
-            ptr::copy_nonoverlapping(
-                context.cast(),
-                retired::var_runtime_host::script_context(),
-                1,
-            );
-        }
+        let option = retired::get_option(*retired::var_runtime_host::expr_options().add(which));
+        retired::var_runtime_host::script_context()
+            .cast::<crate::options::OptionContext>()
+            .write(option.context.get());
     }
 }
 variable!(reovim_vars_charconvert,(from:*const u8,to:*const u8,input:*const u8,output:*const u8)->i32,{

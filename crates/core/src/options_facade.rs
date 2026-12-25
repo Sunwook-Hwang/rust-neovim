@@ -10,6 +10,7 @@
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::value::abi_types::{CommandContextRule, CommandExprAst, PopupItem, SyncWrap};
 use core::ffi::{CStr, c_void};
+pub use reovim_base::option_table::{OptionKind, VimOption};
 pub use reovim_base::options_consts::*;
 
 #[allow(dead_code)]
@@ -257,7 +258,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
     pub use up::reovim_upcall_opt_or_c_free_all_options as c_free_all_options;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
-    pub use up::reovim_upcall_opt_or_c_get_option_sctx as c_get_option_sctx;
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
     pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;
     pub use up::reovim_upcall_opt_or_c_option_has_type as c_option_has_type;

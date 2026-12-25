@@ -25,8 +25,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub fn reovim_upcall_opt_or_c_free_all_options();
-    pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void;
-    pub safe fn reovim_upcall_opt_or_c_get_option_sctx(index: i32) -> *mut OptionContext;
+    pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
     pub fn reovim_upcall_opt_or_c_is_tty_option(name: *const u8) -> bool;
     pub safe fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool;
@@ -226,7 +225,6 @@ mod link_test_stubs_split {
     crate::upcall_link_test_stubs! {
         safe:
         reovim_upcall_opt_dump_set_option_copy_stats();
-        reovim_upcall_opt_or_c_get_option(i32) -> *mut c_void;
         reovim_upcall_opt_reovim_default_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_set_fileformat(i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_options_bin(i32, i32, i32, *const c_void);

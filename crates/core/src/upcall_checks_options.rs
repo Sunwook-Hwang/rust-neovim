@@ -39,8 +39,7 @@ check_upcall_opt!(
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_free_all_options, ());
-check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> *mut c_void);
-check_upcall_opt!(reovim_upcall_opt_or_c_get_option_sctx, (i32) -> *mut OptionContext);
+check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> &'static VimOption);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_tty_option, (*const u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_option_has_type, (i32, i32) -> bool);

@@ -1,5 +1,5 @@
 //! Embeds Neovim's metadata, builtin Lua modules, Ex command definitions,
-//! options table, API keysets/dispatch wrappers, and Lua API C bindings into
+//! option ids, API keysets/dispatch wrappers, and Lua API C bindings into
 //! the Rust core library.
 //!
 //! Pure-Rust codegen (reads directly from `spec/` and `runtime/lua/vim/`):
@@ -7,8 +7,8 @@
 //!   (replaces `gen_char_blob.lua` / `REOVIM_LUA_MODULES`)
 //! - `ex_cmds_defs.rs` <- `spec/ex_cmds.lua`
 //!   (replaces `gen_ex_cmds.lua` / `REOVIM_EX_CMDS_DEFS`)
-//! - `options_table.rs` <- `spec/options.lua` + native headers in `spec/`
-//!   (replaces `gen_options.lua` / `REOVIM_OPTIONS` + `options_enum.generated.h`)
+//! - `option_ids.rs` <- `spec/options.lua` + native headers in `spec/`
+//!   (replaces `options_enum.generated.h`; the options crate writes the table)
 //! - `api_keysets.rs` <- `spec/api/keysets_defs.h`
 //! - `api_dispatch_wrappers.rs` + `lua_api_bindings.rs` <- `spec/api/*`
 //!   (replaces `gen_api_dispatch.lua` / `REOVIM_API_DISPATCH_WRAPPERS` + `REOVIM_LUA_API_BINDINGS`)
@@ -109,7 +109,6 @@ fn main() {
         "REOVIM_KEYSETS_DEFS",
         "REOVIM_API_DISPATCH_WRAPPERS",
         "REOVIM_LUA_API_BINDINGS",
-        "REOVIM_OPTIONS",
         "REOVIM_EVAL_FUNCS",
     ] {
         println!("cargo:rerun-if-env-changed={var}");
@@ -132,7 +131,7 @@ fn main() {
     nvim_version(&out_dir);
     api_metadata(&out_dir, api_model.as_ref());
     lua_modules(&out_dir);
-    options_table(&out_dir, &resolver);
+    option_ids(&out_dir, &resolver);
     ex_cmds_defs(&out_dir);
     api_keysets(&out_dir, api_model.as_ref());
     api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
@@ -1621,213 +1620,26 @@ fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     Some(&s[i..j])
 }
 
-/// Writes `options_table.rs`: extern declarations of the C symbols `options[]` names and
-/// `OPTIONS`, the table, with `#if defined(...)` branches resolved for the target and
-/// macro-valued defaults resolved from the Native headers that define them.
-///
-/// Generates directly from `spec/options.lua` in pure Rust (replacing
-/// `gen_options.lua`), with fallback to `REOVIM_OPTIONS` when `spec/` is absent.
-fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
-    use build_codegen::options::{
-        Conditionals, OptionNames, TargetPlatform, generate_options_from_lua_with_resolver,
-        render_options_rs_with_resolver, rust_cstr,
-    };
+/// Writes `option_ids.rs`, the index of every option, from `spec/options.lua`. The table itself
+/// is written by the build script of the options crate.
+fn option_ids(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
+    use build_codegen::options::{TargetPlatform, generate_options_from_lua_with_resolver};
 
-    let target = out_dir.join("options_table.rs");
-    let ids_target = out_dir.join("option_ids.rs");
-    let plat = TargetPlatform::from_env_or_host();
     let native = spec_dir();
     let options_lua = native.join("options.lua");
-    if options_lua.is_file() {
-        println!("cargo:rerun-if-changed={}", options_lua.display());
-        let src = fs::read_to_string(&options_lua)
-            .unwrap_or_else(|e| panic!("read {}: {e}", options_lua.display()));
-        let (code, ids_code, watched) =
-            generate_options_from_lua_with_resolver(&src, &native, plat, resolver);
-        for file in watched {
-            println!("cargo:rerun-if-changed={}", file.display());
-        }
-        fs::write(target, code).expect("write options_table.rs");
-        fs::write(ids_target, ids_code).expect("write option_ids.rs");
-        return;
-    }
-
-    let Some(path) = env::var_os("REOVIM_OPTIONS") else {
-        fs::write(
-            target,
-            "pub(super) static mut OPTIONS: [VimOption; 0] = [];\n",
-        )
-        .expect("write options_table.rs");
-        fs::write(
-            ids_target,
-            "pub(crate) const K_OPT_INVALID: i32 = -1;\npub(crate) const K_OPT_COUNT: usize = 0;\n",
-        )
-        .expect("write option_ids.rs");
-        return;
-    };
-    let path = PathBuf::from(path);
-    let enum_path = path.with_file_name("options_enum.generated.h");
-    for file in [&path, &enum_path] {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
-    let (mut names, watched) = OptionNames::load_native(&native, plat);
+    println!("cargo:rerun-if-changed={}", options_lua.display());
+    let src = fs::read_to_string(&options_lua)
+        .unwrap_or_else(|e| panic!("read {}: {e}", options_lua.display()));
+    let (_, ids_code, watched) = generate_options_from_lua_with_resolver(
+        &src,
+        &native,
+        TargetPlatform::from_env_or_host(),
+        resolver,
+    );
     for file in watched {
         println!("cargo:rerun-if-changed={}", file.display());
     }
-    let mut enum_ids = String::from("pub(crate) const K_OPT_INVALID: i32 = -1;\n");
-    let mut enum_count: usize = 0;
-    for line in fs::read_to_string(&enum_path)
-        .expect("read options_enum.generated.h")
-        .lines()
-    {
-        if let Some((member, value)) = line.trim().trim_end_matches(',').split_once(" = ")
-            && let Ok(value) = value.parse::<i64>()
-        {
-            names.constants.insert(member.to_owned(), value);
-            if let Some(opt) = member.strip_prefix("kOpt")
-                && opt != "Invalid"
-                && value >= 0
-            {
-                let upper = opt.to_ascii_uppercase();
-                writeln!(enum_ids, "pub(crate) const K_OPT_{upper}: i32 = {value};").unwrap();
-                enum_count = enum_count.max(value as usize + 1);
-            }
-        }
-    }
-    writeln!(
-        enum_ids,
-        "pub(crate) const K_OPT_COUNT: usize = {enum_count};"
-    )
-    .unwrap();
-    fs::write(ids_target, enum_ids).expect("write option_ids.rs");
-    let text = fs::read_to_string(&path).expect("read REOVIM_OPTIONS");
-    let start = text
-        .find("static vimoption_T options[] = {")
-        .expect("options[]");
-    let mut conditionals = Conditionals::default();
-    let mut entries: Vec<BTreeMap<String, String>> = Vec::new();
-    let (mut variables, mut functions) = (BTreeSet::new(), BTreeMap::new());
-    let mut scope = None;
-    for line in text[start..].lines().skip(1).map(str::trim) {
-        if line.starts_with('#') {
-            assert!(
-                conditionals.directive(line, |n| plat.eval(n)),
-                "options[] directive {line}"
-            );
-            continue;
-        }
-        assert!(
-            conditionals.active().is_some(),
-            "undecided condition in options[]"
-        );
-        if conditionals.active() == Some(false) || line.is_empty() {
-            continue;
-        }
-        if line == "};" {
-            break;
-        }
-        if let Some(index) = line.strip_prefix('[').and_then(|l| l.strip_suffix("]={")) {
-            assert_eq!(index.parse::<usize>().expect("option index"), entries.len());
-            entries.push(Default::default());
-            continue;
-        }
-        let entry = entries.last_mut().expect("option entry");
-        if line == "}," || line == "}" {
-            scope = None;
-            continue;
-        }
-        if line == ".scope_idx={" {
-            scope = Some([String::new(), String::new(), String::new()]);
-            entry.insert("scope_idx".into(), String::new());
-            continue;
-        }
-        if let Some(slots) = scope.as_mut() {
-            let (slot, value) = line
-                .trim_end_matches(',')
-                .split_once(" = ")
-                .expect("scope_idx slot");
-            let slot = names.number(slot.trim_start_matches('[').trim_end_matches(']'));
-            slots[slot as usize] = names.number(value).to_string();
-            if !line.ends_with(',') {
-                entry.insert("scope_idx".into(), format!("[{}]", slots.join(", ")));
-            }
-            continue;
-        }
-        let (field, value) = line
-            .strip_prefix('.')
-            .and_then(|l| l.strip_suffix(','))
-            .and_then(|l| l.split_once('='))
-            .unwrap_or_else(|| panic!("options[] line {line}"));
-        let rust = match field {
-            "fullname" | "shortname" => rust_cstr(&names.string(value).0),
-            "values_len" => continue,
-            "type" | "flags" | "scope_flags" => names.number(value).to_string(),
-            "immutable" => value.to_owned(),
-            "values" if value == "NULL" => "&[]".into(),
-            "flags_var" if value == "NULL" => "None".into(),
-            "var" if value == "NULL" => "ptr::null_mut()".into(),
-            "values" => value.to_ascii_uppercase(),
-            "flags_var" | "var" => {
-                let place = value.strip_prefix('&').expect("variable address");
-                if let Some(index) = place
-                    .strip_prefix("options[")
-                    .and_then(|p| p.strip_suffix("].def_val.data"))
-                {
-                    format!("unsafe {{ (&raw mut OPTIONS[{index}].def_val.data).cast() }}")
-                } else {
-                    variables.insert(place.to_owned());
-                    if resolver.is_sync_cell_static(place) {
-                        format!("{place}.get().cast()")
-                    } else {
-                        format!("(&raw mut {place}).cast()")
-                    }
-                }
-            }
-            "opt_did_set_cb" | "opt_expand_cb" if value == "NULL" => "None".into(),
-            "opt_did_set_cb" | "opt_expand_cb" => {
-                functions.insert(value.to_owned(), field == "opt_did_set_cb");
-                format!("Some({value})")
-            }
-            "def_val" => {
-                let value = value
-                    .trim()
-                    .trim_start_matches('{')
-                    .trim_end_matches('}')
-                    .trim();
-                let (kind, data) = value.split_once(',').expect("def_val");
-                let kind =
-                    names.number(kind.trim().strip_prefix(".type = ").expect("def_val type"));
-                let data = data.trim();
-                if let Some(text) = data.strip_prefix(".data.string = { .data = ") {
-                    let (bytes, rest) = names.string(text);
-                    assert!(rest.starts_with(", .size = sizeof("), "def_val size {rest}");
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
-                        rust_cstr(&bytes),
-                        bytes.len()
-                    )
-                } else {
-                    let (member, number) = data.split_once(" = ").expect("def_val data");
-                    let number = match number.trim() {
-                        "true" => 1,
-                        "false" => 0,
-                        number => names.number(number),
-                    };
-                    let member = member.strip_prefix(".data.").expect("def_val member");
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ {member}: {number} }} }}"
-                    )
-                }
-            }
-            _ => panic!("options[] field {field}"),
-        };
-        assert!(
-            entry.insert(field.to_owned(), rust).is_none(),
-            "duplicate options[] field {field}"
-        );
-    }
-    let code = render_options_rs_with_resolver(entries, &variables, &functions, resolver);
-    fs::write(target, code).expect("write options_table.rs");
+    fs::write(out_dir.join("option_ids.rs"), ids_code).expect("write option_ids.rs");
 }
 
 /// Writes `eval_funcs.rs` from `funcs.generated.h`: `FUNCTIONS`, the `functions[]` table in

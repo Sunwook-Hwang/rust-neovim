@@ -85,8 +85,6 @@ pub struct OptionCompletionState {
 // SAFETY: `OptionCompletionState` is only accessed on the main editor thread.
 unsafe impl Sync for OptionCompletionState {}
 
-/// `offsetof(vimoption_T, var)`
-pub const OPTION_VAR: usize = 32;
 /// `offsetof(buf_T, b_p_script_ctx)`
 pub const BUFFER_SCRIPT_CONTEXTS: usize = 7896;
 /// `sizeof(reovim_status_option_error)`
@@ -107,10 +105,6 @@ pub const SESSION_INDEX: i32 = 253;
 pub const FILEFORMATS_INDEX: i32 = 95;
 /// `kOptFileformat`
 pub const FILEFORMAT_INDEX: i32 = 94;
-/// `offsetof(vimoption_T,flags)`
-pub const OPTION_FLAGS: usize = 16;
-/// `offsetof(vimoption_T,flags_var)`
-pub const OPTION_FLAGS_VAR: usize = 40;
 /// `ARRAY_SIZE(reovim_string_option_indices)`
 pub const STRING_OPTION_COUNT: usize = 17;
 /// `kOptAmbiwidth`
@@ -157,10 +151,6 @@ pub const WINDOW_VIRTUAL_FLAGS: usize = 968;
 pub const WINDOW_VIRTUAL_COLUMN: usize = 596;
 /// `offsetof(synblock_T,b_p_spo_flags)`
 pub const SYNTAX_SPELL_FLAGS: usize = 1120;
-/// `offsetof(vimoption_T,type)`
-pub const OPTION_TYPE: usize = 20;
-/// `offsetof(vimoption_T,scope_flags)`
-pub const OPTION_SCOPES: usize = 24;
 /// `offsetof(buf_T,b_changed)`
 pub const BUFFER_CHANGED: usize = 208;
 /// `K_KENTER`
@@ -209,10 +199,6 @@ pub const WINDOW_FILL_CHAR_STATE: usize = 280;
 pub const BUFFER_STRINGS_BEFORE_CINO_COUNT: usize = 29;
 /// `ARRAY_SIZE(reovim_buffer_strings_after_cino)`
 pub const BUFFER_STRINGS_AFTER_CINO_COUNT: usize = 28;
-/// `offsetof(vimoption_T,immutable)`
-pub const OPTION_IMMUTABLE: usize = 72;
-/// `offsetof(vimoption_T,def_val)`
-pub const OPTION_DEFAULT: usize = 112;
 /// `MAXPATHL`
 pub const PATH_CAPACITY: usize = 4096;
 /// `kOptModeline`
@@ -265,8 +251,6 @@ pub const COMMENTS_INDEX: i32 = 48;
 pub const IO_CAPACITY: usize = 1025;
 /// `kOptStatusline`
 pub const STATUSLINE_INDEX: i32 = 294;
-/// `sizeof(vimoption_T)`
-pub const OPTION_SIZE: usize = 160;
 /// `kOptCount`
 pub const OPTION_COUNT: usize = 374;
 /// `sizeof(winopt_T)`
@@ -303,14 +287,6 @@ pub const SCROLL_INDEX: i32 = 243;
 pub const MIN_COLUMNS: i32 = 12;
 /// `K_ZERO`
 pub const ZERO_KEY: i32 = -22783;
-/// `offsetof(vimoption_T,fullname)`
-pub const OPTION_NAME: usize = 0;
-/// `offsetof(vimoption_T,opt_did_set_cb)`
-pub const OPTION_SET_CALLBACK: usize = 96;
-/// `offsetof(vimoption_T,script_ctx)`
-pub const OPTION_CONTEXT: usize = 136;
-/// `offsetof(vimoption_T,scope_idx)`
-pub const OPTION_SCOPE_INDICES: usize = 48;
 /// `offsetof(buf_T,b_p_syn)`
 pub const BUFFER_SYNTAX_OPTION: usize = 10688;
 /// `offsetof(buf_T,b_p_ft)`
@@ -357,10 +333,6 @@ pub const BUFFER_UNDO_FILE: usize = 10936;
 pub const WINDOW_INDEX: i32 = 358;
 /// `STATUS_HEIGHT`
 pub const STATUS_HEIGHT: i32 = 1;
-/// `offsetof(vimoption_T,shortname)`
-pub const OPTION_SHORTNAME: usize = 8;
-/// `offsetof(vimoption_T,opt_expand_cb)`
-pub const OPTION_EXPAND_CALLBACK: usize = 104;
 /// `offsetof(expand_T,xp_line)`
 pub const EXPAND_LINE: usize = 112;
 /// `offsetof(expand_T,xp_shell)`
