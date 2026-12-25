@@ -510,30 +510,6 @@ fn color_index_to_cstr(index: i32, value: i32, hex: &mut [u8; 8]) -> Option<&cor
     }
 }
 
-/// # Safety
-/// Hex buffer has eight writable bytes; nonnegative index names a native color.
-pub unsafe extern "C" fn reovim_coloridx_to_name(
-    index: i32,
-    value: i32,
-    hex: *mut u8,
-) -> *const u8 {
-    // SAFETY: Nonnegative `index` is within `host::colors()`; `hex` has 8 writable bytes for `-2`.
-    unsafe {
-        match classify_color_index(index) {
-            ColorIndexTarget::TableIndex(i) => retired::color_name_table[i].name.as_ptr().cast(),
-            ColorIndexTarget::None => ptr::null(),
-            ColorIndexTarget::Fg => c"fg".as_ptr().cast(),
-            ColorIndexTarget::Bg => c"bg".as_ptr().cast(),
-            ColorIndexTarget::Hex => {
-                let encoded = host::format_hex_bytes(value);
-                ptr::copy_nonoverlapping(encoded.as_ptr(), hex, encoded.len());
-                hex
-            }
-            ColorIndexTarget::Invalid => std::process::abort(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HighlightCompletionEntry {
     Group(i32),
@@ -771,7 +747,15 @@ pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: 
                     (g.rgb_bg_index, g.rgb_bg)
                 }
             };
-            return reovim_coloridx_to_name(index, value, host::color_scratch());
+            let mut hex = [0u8; 8];
+            let Some(cstr) = color_index_to_cstr(index, value, &mut hex) else {
+                return ptr::null();
+            };
+            if index == -2 {
+                ptr::copy_nonoverlapping(hex.as_ptr(), host::color_scratch(), hex.len());
+                return host::color_scratch();
+            }
+            return cstr.as_ptr().cast();
         }
         if matches!(
             query.channel,
