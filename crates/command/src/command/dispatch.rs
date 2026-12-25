@@ -2,7 +2,7 @@
 use super::{
     ex_docmd_retired::dispatch_native as native,
     filename::reovim_expand_filename,
-    operations::{cursor, reovim_ex_print},
+    operations::reovim_ex_print,
     ranges::{
         Exarg, lines, reovim_cmd_correct_range, reovim_cmd_invalid_range, reovim_cmd_parse_count,
         reovim_cmd_shift_args,
@@ -124,114 +124,126 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
         }
     }
 }
-/// # Safety
-/// Exarg points inside a live command line; current buffer/window fields remain Native-owned.
-pub unsafe extern "C-unwind" fn reovim_range_without_command(e: *mut Exarg) -> *mut u8 {
-    unsafe {
-        let mut error = ptr::null_mut();
-        if *(*e).cmd == b'|'
-            || (reovim_base::editor_globals::exmode_active()
-                && (*e).cmd != native::exmode_plus().add(1))
-        {
-            (*e).cmdidx = id(5);
-            (*e).argt = id(6) as u32;
-            error = reovim_cmd_invalid_range(e);
+pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> *mut u8 {
+    let mut error = ptr::null_mut();
+    let raw = e.as_mut_ptr();
+    // SAFETY: `cmd` of a live `ExCommand` points into its NUL-terminated command line.
+    if unsafe { *(*raw).cmd } == b'|'
+        || (reovim_base::editor_globals::exmode_active()
+            && e.cmd != native::exmode_plus().wrapping_add(1))
+    {
+        e.set_cmdidx(id(5));
+        // SAFETY: `ExCommand` upholds the live `Exarg` contract for range validation/correction.
+        unsafe {
+            let raw = e.as_mut_ptr();
+            (*raw).argt = id(6) as u32;
+            error = reovim_cmd_invalid_range(raw);
             if error.is_null() {
-                reovim_cmd_correct_range(e);
-                super::operations::reovim_ex_print(&mut ExCommand::new(&mut *e));
-            }
-        } else if (*e).addr_count != 0 {
-            (*e).line2 = (*e).line2.min(lines());
-            if (*e).line2 < 0 {
-                error = dispatch_error_text(0).as_ptr().cast_mut().cast();
-            } else {
-                (*cursor()).line = if (*e).line2 == 0 { 1 } else { (*e).line2 };
-                crate::command::ex_docmd_retired::beginline(id(7));
+                reovim_cmd_correct_range(raw);
             }
         }
-        error
+        if error.is_null() {
+            reovim_ex_print(e);
+        }
+    } else if e.addr_count != 0 {
+        let line2 = e.line2.min(lines());
+        e.set_line2(line2);
+        if line2 < 0 {
+            error = dispatch_error_text(0).as_ptr().cast_mut().cast();
+        } else {
+            if let Some(mut win) = crate::value::window::host::curwin_live_mut() {
+                let mut pos = win.read(reovim_state::typed_refs::win::CURSOR);
+                pos.line = if line2 == 0 { 1 } else { line2 };
+                win.write(reovim_state::typed_refs::win::CURSOR, pos);
+            }
+            crate::command::ex_docmd_retired::beginline(id(7));
+        }
     }
+    error
 }
 /// # Safety
-/// Builtin table entries have validated callable signatures; Native preview IDs and user-command services remain synchronous.
-pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
-    result: *mut i32,
-    e: *mut Exarg,
-    error: *mut *const u8,
+/// `cmdlinep`, `args` and `arglens` of `e` follow the contract of the live command line.
+pub(crate) unsafe fn reovim_execute_cmd_body(
+    result: &mut i32,
+    e: &mut ExCommand<'_>,
+    error: &mut *const u8,
     preview: bool,
 ) -> i32 {
+    // SAFETY: `ExCommand` upholds the live `Exarg` contract for filename/buffer/command dispatch.
     unsafe {
-        if (*e).argt & id(8) as u32 != 0 && reovim_expand_filename(e, (*e).cmdlinep, error) == 0 {
+        let raw = e.as_mut_ptr();
+        if (*raw).argt & id(8) as u32 != 0
+            && reovim_expand_filename(raw, (*raw).cmdlinep, error) == 0
+        {
             return 0;
         }
-        if (*e).argt & id(9) as u32 != 0
-            && *(*e).arg != 0
-            && (*e).addr_count == 0
-            && (*e).cmdidx >= 0
+        if (*raw).argt & id(9) as u32 != 0
+            && *(*raw).arg != 0
+            && (*raw).addr_count == 0
+            && (*raw).cmdidx >= 0
         {
-            if (*e).args.is_null() {
+            if (*raw).args.is_null() {
                 let mut p;
-                if (10..13).any(|i| (*e).cmdidx == id(i)) {
-                    p = crate::text::reovim_text_skip_escaped((*e).arg);
+                if (10..13).any(|i| (*raw).cmdidx == id(i)) {
+                    p = crate::text::reovim_text_skip_escaped((*raw).arg);
                 } else {
-                    p = (*e).arg.add(string_len((*e).arg));
-                    while p > (*e).arg && matches!(*p.sub(1), b' ' | b'\t') {
+                    p = (*raw).arg.add(string_len((*raw).arg));
+                    while p > (*raw).arg && matches!(*p.sub(1), b' ' | b'\t') {
                         p = p.sub(1);
                     }
                 }
-                (*e).line2 = super::ex_docmd_retired::buflist_findpat(
-                    (*e).arg,
+                (*raw).line2 = super::ex_docmd_retired::buflist_findpat(
+                    (*raw).arg,
                     p,
-                    (*e).argt & id(13) as u32 != 0,
+                    (*raw).argt & id(13) as u32 != 0,
                     false,
                     false,
                 );
-                (*e).addr_count = 1;
-                (*e).arg = crate::text::reovim_text_skipwhite(p);
+                (*raw).addr_count = 1;
+                (*raw).arg = crate::text::reovim_text_skipwhite(p);
             } else {
-                (*e).line2 = super::ex_docmd_retired::buflist_findpat(
-                    *(*e).args,
-                    (*(*e).args).add(*(*e).arglens),
-                    (*e).argt & id(13) as u32 != 0,
+                (*raw).line2 = super::ex_docmd_retired::buflist_findpat(
+                    *(*raw).args,
+                    (*(*raw).args).add(*(*raw).arglens),
+                    (*raw).argt & id(13) as u32 != 0,
                     false,
                     false,
                 );
-                (*e).addr_count = 1;
-                reovim_cmd_shift_args(e);
+                (*raw).addr_count = 1;
+                reovim_cmd_shift_args(raw);
             }
-            if (*e).line2 < 0 {
+            if (*raw).line2 < 0 {
                 return 0;
             }
         }
-        if (*e).cmdidx == id(14) && (*native::modifiers()).error_silent > 0 {
+        if (*raw).cmdidx == id(14) && (*native::modifiers()).error_silent > 0 {
             reovim_base::editor_globals::set_emsg_silent(
                 (reovim_base::editor_globals::emsg_silent() - (*native::modifiers()).error_silent)
                     .max(0),
             );
             (*native::modifiers()).error_silent = 0;
         }
-        if (*e).cmdidx < 0 {
-            *result = super::ex_docmd_retired::do_ucmd(e.cast(), preview);
-        } else {
-            (*e).errmsg = ptr::null_mut();
-            let definition = &super::lookup::commands()[(*e).cmdidx as usize];
-            let mut command = ExCommand::new(&mut *e);
-            if !preview {
-                super::handlers::run(definition.handler, &mut command);
-            } else if let Some(callback) = definition.preview {
-                *result = super::handlers::preview(
-                    callback,
-                    &mut command,
-                    super::ex_docmd_retired::cmdpreview_get_ns(),
-                    native::preview_buffer(),
-                );
-            }
-            if !(*e).errmsg.is_null() {
-                *error = (*e).errmsg;
-            }
+        if (*raw).cmdidx < 0 {
+            *result = super::ex_docmd_retired::do_ucmd(raw.cast(), preview);
+            return 1;
         }
-        1
+        (*raw).errmsg = ptr::null_mut();
     }
+    let definition = &super::lookup::commands()[e.cmdidx as usize];
+    if !preview {
+        super::handlers::run(definition.handler, e);
+    } else if let Some(callback) = definition.preview {
+        *result = super::handlers::preview(
+            callback,
+            e,
+            super::ex_docmd_retired::cmdpreview_get_ns(),
+            native::preview_buffer(),
+        );
+    }
+    if !e.errmsg.is_null() {
+        *error = e.errmsg;
+    }
+    1
 }
 /// # Safety
 /// CmdParseInfo begins with Native cmdmod_T; raw copies preserve potentially inactive regex capture bytes without reading them.
@@ -285,7 +297,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
             }
             reovim_cmd_correct_range(e);
             if (*e).cmdidx == id(23) && (*e).addr_count > 0 {
-                error = reovim_range_without_command(e);
+                error = reovim_range_without_command(&mut ExCommand::new(&mut *e));
                 break 'execute;
             }
             if ((*e).argt & id(24) as u32 != 0 || (*e).addr_count >= 2)
@@ -309,7 +321,12 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 break 'execute;
             }
             (*e).cstack = (&raw mut stack).cast();
-            reovim_execute_cmd_body(&mut result, e, &mut error, preview);
+            reovim_execute_cmd_body(
+                &mut result,
+                &mut ExCommand::new(&mut *e),
+                &mut error,
+                preview,
+            );
         }
         if !error.is_null() && *error != 0 {
             crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));

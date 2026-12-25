@@ -24,6 +24,7 @@ use crate::{
     text::reovim_text_skipwhite,
 };
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 fn error_text(kind: i32) -> *const u8 {
     match kind {
         0 => c"E464: Ambiguous use of user-defined command"
@@ -150,14 +151,14 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             e.cmd = super::colon_white(e.cmd, true);
             if *e.cmd == 0 || *e.cmd == b'"' {
                 if e.skip == 0 {
-                    error = reovim_range_without_command(&mut e);
+                    error = reovim_range_without_command(&mut ExCommand::new(&mut e));
                 }
                 break 'command;
             }
             e.nextcmd = reovim_cmd_check_nextcmd(e.cmd);
             if !e.nextcmd.is_null() {
                 if e.skip == 0 {
-                    error = reovim_range_without_command(&mut e);
+                    error = reovim_range_without_command(&mut ExCommand::new(&mut e));
                 }
                 break 'command;
             }
@@ -404,7 +405,9 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 break 'command;
             }
             let mut result = 0;
-            if reovim_execute_cmd_body(&mut result, &mut e, &mut error, false) == 0 {
+            if reovim_execute_cmd_body(&mut result, &mut ExCommand::new(&mut e), &mut error, false)
+                == 0
+            {
                 break 'command;
             }
             if reovim_base::editor_globals::need_rethrow() {
