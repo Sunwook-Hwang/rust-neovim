@@ -4,7 +4,6 @@ use super::{
     operations::{mkdtemp, os_mkdir, os_rmdir},
     os_getperm, os_isdir,
 };
-use crate::allocation::reovim_xstrdup;
 use crate::environment::{access::env_exists, reovim_expand_env};
 use crate::fileio::retired::{
     MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, TempLogEvent, temp_log as log, temp_mask,
@@ -230,8 +229,7 @@ pub(crate) fn next_name() -> Option<CString> {
 /// `vim_tempname()`: [`next_name`] as an allocated string, or null.
 pub fn tempname() -> *mut u8 {
     next_name().map_or(ptr::null_mut(), |name| {
-        // SAFETY: `name` is NUL-terminated.
-        unsafe { reovim_xstrdup(name.as_ptr().cast()) }
+        crate::value::duplicate_bytes(name.to_bytes())
     })
 }
 
