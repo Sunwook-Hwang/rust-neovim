@@ -2635,8 +2635,9 @@ pub mod tab_scope;
 pub use consts::*;
 mod refs;
 pub use frame::{
-    reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
-    reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,
+    WriteName, reovim_buf_write, reovim_do_modelines, reovim_fileinfo,
+    reovim_goto_tabpage_lastused, reovim_may_make_initial_scroll_size_snapshot,
+    reovim_scroll_to_fraction,
 };
 pub(crate) use refs::*;
 pub mod control;

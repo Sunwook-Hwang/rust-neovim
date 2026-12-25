@@ -132,15 +132,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
         let (Some(orig), Some(new)) = (TempFile::new(), TempFile::new()) else {
             return;
         };
-        let buf = *crate::value::window::host::current_buf();
+        let Some(buf) = crate::value::window::host::curbuf_live_mut() else {
+            return;
+        };
+        let last = buf.as_ref().line_count();
         if window::reovim_buf_write(
             buf,
-            orig.as_ptr(),
-            ptr::null_mut(),
+            window::WriteName::File(orig.as_cstr()),
+            None,
             1,
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                .read(reovim_state::typed_refs::buf::LINES),
-            ptr::null_mut::<c_void>(),
+            last,
+            None,
             false,
             false,
             false,

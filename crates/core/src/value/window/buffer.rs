@@ -2277,6 +2277,7 @@ fn setfname(
     };
     let mut full: *mut u8 = full_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let mut short: *mut u8 = short_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let renamed = BufferNumber::of(live_buf.as_ref());
     // SAFETY: `live_buf` is a live writable `buf_T` and `full`/`short` are null or NUL-terminated on the main thread.
     unsafe {
         let mut id = BufferFileId::default();
@@ -2322,6 +2323,11 @@ fn setfname(
                     false,
                     false,
                 );
+                // The autocommands may have wiped out the buffer that gets the name.
+                if !renamed.is_live() {
+                    crate::allocation::xfree(full.cast());
+                    return 0;
+                }
             }
             let copied = crate::allocation::reovim_xstrdup(short);
             let copied_len = CStr::from_ptr(copied.cast()).to_bytes_with_nul().len();

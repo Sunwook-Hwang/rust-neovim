@@ -211,6 +211,7 @@ pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
         if original != curbuf_live().as_ptr() || crate::ex_eval::aborting() {
             return 0;
         }
+        let renamed = BufferNumber::of(curbuf_live());
         let (full, short, display, has_display) = {
             let mut cur = curbuf_live_mut();
             let full = cur.read(buf::FULL_NAME);
@@ -228,9 +229,14 @@ pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
             true,
         ) == 0
         {
-            let mut cur = curbuf_live_mut();
-            cur.write(buf::FULL_NAME, full);
-            cur.write(buf::SFNAME, short);
+            // Wiping out an old buffer with the new name can wipe out this one as well.
+            if let Some(mut renamed) = renamed.get_mut() {
+                renamed.write(buf::FULL_NAME, full);
+                renamed.write(buf::SFNAME, short);
+            } else {
+                reovim_xfree(full.cast());
+                reovim_xfree(short.cast());
+            }
             return 0;
         }
         {

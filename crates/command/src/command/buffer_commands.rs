@@ -129,7 +129,7 @@ fn confirmed() -> bool {
 /// # Safety
 /// Native buffer remains live until a write callback; buffer references track deletion.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, force: bool) -> i32 {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe {
         let Some(live_b) = LiveBuffer::from_raw(b) else {
@@ -156,7 +156,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, forc
 /// # Safety
 /// Traversal follows Native restart semantics when autocommands delete a buffer.
 pub(crate) extern "C-unwind" fn reovim_cmd_autowrite_all() {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     // SAFETY: Main-thread buffer list and write globals are initialized.
     unsafe {
         if (!reovim_base::option_values::AUTOWRITE.get()
@@ -184,7 +184,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_autowrite_all() {
     }
 }
 fn count_named_changed_buffers() -> usize {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     host::buffers_live_iter()
         .filter(|live_p| host::is_buffer_changed(*live_p) && !live_p.read(buf::FULL_NAME).is_null())
         .count()
@@ -195,7 +195,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
     b: *mut c_void,
     flags: i32,
 ) -> bool {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe {
         let force = flags & 4 != 0;
@@ -234,7 +234,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
 /// # Safety
 /// Dialog callbacks follow the original Native buffer lifetime and overwrite contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void, all: bool) {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread; buffer refs guard reentry.
     unsafe {
         let mut text = [0u8; 1000];
@@ -347,24 +347,24 @@ fn push_unique_buf_nr(numbers: &mut Vec<i32>, number: i32) {
 /// # Safety
 /// Buffer names and line count are reread before entering the Native write service.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, force: bool) -> i32 {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     let old = host::curbuf_live().map(LiveBuffer::raw);
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
-    let result = unsafe {
-        let live_b = LiveBuffer::from_raw(b).expect("write_all buf non-null");
-        super::ex_cmds_retired::buf_write(
-            b,
-            live_b.read(buf::FULL_NAME),
-            live_b.read(buf::FNAME),
-            1,
-            live_b.line_count(),
-            ptr::null_mut(),
-            false,
-            force,
-            true,
-            false,
-        )
-    };
+    let live_b = unsafe { LiveBufferMut::from_raw(b) }.expect("write_all buf non-null");
+    let last = live_b.as_ref().line_count();
+    let shown = WriteName::shown(live_b.as_ref());
+    let result = super::ex_cmds_retired::buf_write(
+        live_b,
+        WriteName::BufferFull,
+        Some(shown),
+        1,
+        last,
+        None,
+        false,
+        force,
+        true,
+        false,
+    );
     if host::curbuf_live().map(LiveBuffer::raw) != old {
         crate::message::reovim_msg_source(id(1));
         buffer_message(BufferMessage::EnteredOtherBuffer);
@@ -405,7 +405,7 @@ fn find_buffer_tab_win(target: LiveBuffer<'_>) -> Option<(TabpageId, LiveWindow<
     Some((tab, window))
 }
 fn collect_changed_check_buf_nrs() -> Vec<i32> {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     let count = host::buffers_live_iter().count();
     if count == 0 {
         return Vec::new();
@@ -440,7 +440,7 @@ fn collect_changed_check_buf_nrs() -> Vec<i32> {
 /// # Safety
 /// Snapshot buffer numbers survive callback deletion; refs guard later dereferences.
 pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     let numbers = collect_changed_check_buf_nrs();
     if numbers.is_empty() {
         return false;
@@ -675,7 +675,7 @@ pub(crate) fn reovim_ex_perldo(e: &mut ExCommand<'_>) {
 /// # Safety
 /// Argument list and Native window references follow drop-command reentry contracts.
 pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:drop`.
     unsafe {
         super::ex_cmds_retired::set_arglist(e.arg);
@@ -793,7 +793,7 @@ fn listdo_step_limit_reached(
 /// # Safety
 /// Iterator nodes are validated or replaced after commands that may close windows/buffers.
 pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
-    use crate::value::window::host;
+    use crate::value::window::{WriteName, host};
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argdo`/`:bufdo`/`:windo`/`:tabdo`/`:cdo`/`:ldo`.
     unsafe {
         if host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {

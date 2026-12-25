@@ -9,7 +9,7 @@ use crate::{
     options::{field, strings::reovim_free_string_option},
     os_shell::reovim_call_shell as call_shell,
     upcalls_l4_eval::reovim_upcall_l4e_append_redir as append_redir,
-    value::window::{control::frames_locked, reovim_buf_write},
+    value::window::{WriteName, control::frames_locked, reovim_buf_write},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -18,7 +18,7 @@ use core::{
 use reovim_base::diff_external::{
     build_diff_command_buf, is_external_diff_header, normalize_write_end,
 };
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 #[repr(C)]
 pub(super) struct Input {
@@ -109,18 +109,20 @@ pub(super) fn reovim_diff_write(
         if set_empty {
             *flags |= 1;
         }
-        let result = reovim_buf_write(
-            buf,
-            input.filename,
-            ptr::null_mut(),
-            start,
-            write_end,
-            ptr::null_mut(),
-            false,
-            false,
-            false,
-            true,
-        );
+        let result = LiveBufferMut::from_raw(buf).map_or(0, |buf| {
+            reovim_buf_write(
+                buf,
+                WriteName::File(CStr::from_ptr(input.filename.cast())),
+                None,
+                start,
+                write_end,
+                None,
+                false,
+                false,
+                false,
+                true,
+            )
+        });
         *h.modifiers = i32::from(had_modifiers);
         reovim_free_string_option(*format);
         *format = saved_format;

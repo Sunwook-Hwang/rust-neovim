@@ -8,6 +8,7 @@ use super::{
     write_commands::{make_parent_dir, reovim_write_disabled, reovim_write_writable},
 };
 use crate::allocation::reovim_xfree;
+use crate::value::window::WriteName;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -226,40 +227,46 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
     // SAFETY: The argument is NUL-terminated, and the current buffer and its names are live at
     // every step: they are read again after each callback.
     unsafe {
-        let mut name = ptr::null_mut();
-        let mut full = e.arg;
-        let mut allocated = ptr::null_mut();
+        // The names that are written to, unless they are the buffer's own. They are copies: the
+        // questions to the user and the autocommands can change or remove the names of the buffer.
+        let mut argument = None;
         let mut alternate = BufferNumber::NONE;
         // The buffer whose own names are used: the questions to the user can wipe it out.
         let mut named = BufferNumber::NONE;
-        let own_names: [Option<std::ffi::CString>; 2];
         let mut result = 0;
         if reovim_write_disabled() {
             return 0;
         }
         'write: {
-            let other = if *full == 0 {
+            let other = if e.arg().is_empty() {
                 if e.cmdidx == id(6) {
                     write_ctrl_error(5, crate::message::FormatArg::Null, 0);
                     break 'write;
                 }
                 false
             } else {
-                name = full;
-                allocated = super::ex_cmds_retired::fix_fname(full);
-                if !allocated.is_null() {
-                    full = allocated;
-                }
-                crate::storage::buffer_retired::otherfile(full)
+                let name = e.arg_cstr().to_owned();
+                let expanded = super::ex_cmds_retired::fix_fname(e.arg);
+                let full = if expanded.is_null() {
+                    name.clone()
+                } else {
+                    CStr::from_ptr(expanded.cast()).to_owned()
+                };
+                reovim_xfree(expanded.cast());
+                let other =
+                    crate::storage::buffer_retired::otherfile(full.as_ptr().cast_mut().cast());
+                argument = Some((full, name));
+                other
             };
-            if other {
+            if other && let Some((full, name)) = &argument {
+                let full = full.as_ptr().cast_mut().cast();
                 let other_buffer = if reovim_base::option_values::CPOPTIONS
                     .read()
                     .to_bytes()
                     .contains(&(id(7) as u8))
                     || e.cmdidx == id(6)
                 {
-                    super::ex_cmds_retired::setaltfname(full, name, 1)
+                    super::ex_cmds_retired::setaltfname(full, name.as_ptr().cast_mut().cast(), 1)
                 } else {
                     super::ex_cmds_retired::buflist_findname(full)
                 };
@@ -283,20 +290,17 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
             {
                 break 'write;
             }
-            if !other {
+            let (full, mut name) = if other && let Some((full, name)) = argument {
+                (full, Some(name))
+            } else {
                 let current = crate::command::ranges::live_buffer();
                 named = BufferNumber::of(current);
-                own_names = [buf::FULL_NAME, buf::FNAME]
-                    .map(|field| current.read_cstr(field).map(CStr::to_owned));
-                [full, name] = own_names.each_ref().map(|name| {
-                    name.as_ref()
-                        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
-                });
-                if full.is_null() || name.is_null() {
+                let copy = |field| current.read_cstr(field).map(CStr::to_owned);
+                let (Some(full), Some(name)) = (copy(buf::FULL_NAME), copy(buf::FNAME)) else {
                     // The question about 'readonly' was open and the current buffer is another one
                     // now, without a name.
                     break 'write;
-                }
+                };
                 if (e.line1 != 1 || e.line2 != lines())
                     && e.forceit == 0
                     && e.append == 0
@@ -312,12 +316,13 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                         break 'write;
                     }
                 }
-            }
+                (full, Some(name))
+            };
             if allow_overwrite(
                 e,
                 crate::command::ranges::live_buffer(),
-                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-                CStr::from_ptr(full.cast()),
+                name.as_deref(),
+                &full,
                 other,
             ) {
                 if !other && !named.is_live() {
@@ -326,9 +331,8 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                     );
                     break 'write;
                 }
-                if e.cmdidx == id(6)
-                    && let Some(other_buffer) = alternate.get()
-                {
+                let mut names_changed = false;
+                if e.cmdidx == id(6) && alternate.is_live() {
                     let original = super::ranges::cur_buffer();
                     crate::autocmd::apply_autocmds(
                         id(8),
@@ -337,32 +341,43 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                         false,
                         super::ranges::cur_buffer(),
                     );
-                    crate::autocmd::apply_autocmds(
-                        id(8),
-                        ptr::null(),
-                        ptr::null(),
-                        false,
-                        other_buffer.as_ptr(),
-                    );
+                    if let Some(other_buffer) = alternate.get() {
+                        crate::autocmd::apply_autocmds(
+                            id(8),
+                            ptr::null(),
+                            ptr::null(),
+                            false,
+                            other_buffer.as_ptr(),
+                        );
+                    }
                     if super::ranges::cur_buffer() != original || crate::ex_eval::aborting() {
                         break 'write;
                     }
-                    let Some(alt_ref) = alternate.get().map(LiveBuffer::raw) else {
-                        break 'write;
-                    };
-                    let cur_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    if let Some(alt_ref) = alternate.get().map(LiveBuffer::raw) {
+                        let cur_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            super::ranges::cur_buffer(),
+                        );
+                        for field in [
+                            reovim_state::typed_refs::buf::FNAME,
+                            reovim_state::typed_refs::buf::FULL_NAME,
+                            reovim_state::typed_refs::buf::SFNAME,
+                        ] {
+                            let theirs = alt_ref.read(field);
+                            alt_ref.write(field, cur_ref.read(field));
+                            cur_ref.write(field, theirs);
+                        }
+                        super::ex_cmds_retired::buf_name_changed(super::ranges::cur_buffer());
+                    } else if crate::value::window::frame::direct::setfname(
+                        // The buffer that held the new name is gone: there is none to exchange with.
+                        // As in nvim only the full name is left.
                         super::ranges::cur_buffer(),
-                    );
-                    for field in [
-                        reovim_state::typed_refs::buf::FNAME,
-                        reovim_state::typed_refs::buf::FULL_NAME,
-                        reovim_state::typed_refs::buf::SFNAME,
-                    ] {
-                        name = alt_ref.read(field);
-                        alt_ref.write(field, cur_ref.read(field));
-                        cur_ref.write(field, name);
+                        full.as_ptr().cast_mut().cast(),
+                        ptr::null_mut(),
+                        true,
+                    ) == 0
+                    {
+                        break 'write;
                     }
-                    super::ex_cmds_retired::buf_name_changed(super::ranges::cur_buffer());
                     crate::autocmd::apply_autocmds(
                         id(9),
                         ptr::null(),
@@ -370,17 +385,19 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                         false,
                         super::ranges::cur_buffer(),
                     );
-                    crate::autocmd::apply_autocmds(
-                        id(9),
-                        ptr::null(),
-                        ptr::null(),
-                        false,
-                        alt_ref.as_ptr(),
-                    );
-                    let Some(alt_ref) = alternate.get().map(LiveBuffer::raw) else {
-                        break 'write;
-                    };
-                    if alt_ref.read(reovim_state::typed_refs::buf::LISTED) == 0 {
+                    if let Some(alt) = alternate.get() {
+                        crate::autocmd::apply_autocmds(
+                            id(9),
+                            ptr::null(),
+                            ptr::null(),
+                            false,
+                            alt.as_ptr(),
+                        );
+                    }
+                    // Without the buffer with the old name there is only the file left to write.
+                    if let Some(alt_ref) = alternate.get().map(LiveBuffer::raw)
+                        && alt_ref.read(reovim_state::typed_refs::buf::LISTED) == 0
+                    {
                         alt_ref.write(reovim_state::typed_refs::buf::LISTED, 1);
                         crate::autocmd::apply_autocmds(
                             id(10),
@@ -407,22 +424,34 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                         }
                         crate::value::window::frame::direct::do_modelines(0);
                     }
+                    // The autocommands may have changed the names, or have removed them.
                     name = crate::command::ranges::live_buffer()
-                        .read(reovim_state::typed_refs::buf::SFNAME);
+                        .read_cstr(buf::SFNAME)
+                        .map(CStr::to_owned);
+                    names_changed = true;
                 }
-                if !make_parent_dir(e, CStr::from_ptr(name.cast())) {
+                if !make_parent_dir(e, name.as_deref().unwrap_or(&full)) {
                     break 'write;
                 }
+                let current = crate::command::ranges::live_buffer();
+                let (full, name) = if names_changed {
+                    let short = name.is_some().then_some(WriteName::BufferShort);
+                    (WriteName::File(&full), short)
+                } else if named.names(Some(current)) {
+                    (WriteName::BufferFull, Some(WriteName::shown(current)))
+                } else {
+                    (WriteName::File(&full), name.as_deref().map(WriteName::File))
+                };
                 let missing = crate::command::ranges::live_buffer()
                     .read(reovim_state::typed_refs::buf::FULL_NAME)
                     .is_null();
                 result = super::ex_cmds_retired::buf_write(
-                    super::ranges::cur_buffer(),
+                    crate::command::ranges::live_buffer_mut(),
                     full,
                     name,
                     e.line1,
                     e.line2,
-                    e.as_mut_ptr().cast(),
+                    Some(&**e),
                     e.append != 0,
                     e.forceit != 0,
                     true,
@@ -440,7 +469,6 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 }
             }
         }
-        reovim_xfree(allocated.cast());
         result
     }
 }
@@ -487,35 +515,27 @@ pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
             let Some(live) = LiveBuffer::from_raw(buffer) else {
                 break;
             };
-            let full_name = buf_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
-            let fname = buf_ref.read(reovim_state::typed_refs::buf::FNAME);
-            if full_name.is_null() {
-                write_ctrl_error(
-                    8,
-                    crate::message::FormatArg::Null,
-                    i64::from(buf_ref.read(reovim_state::typed_refs::buf::NUMBER)),
-                );
+            let held = BufferNumber::of(live);
+            let copy = |field| live.read_cstr(field).map(CStr::to_owned);
+            let (full_name, fname) = (copy(buf::FULL_NAME), copy(buf::FNAME));
+            if full_name.is_none() {
+                write_ctrl_error(8, crate::message::FormatArg::Null, i64::from(live.number()));
+            }
+            // The questions to the user can wipe the buffer out.
+            let written = full_name.is_some_and(|full_name| {
+                allow_readonly(e, live)
+                    && held.get().is_some_and(|live| {
+                        allow_overwrite(e, live, fname.as_deref(), &full_name, false)
+                    })
+                    && make_parent_dir(e, fname.as_deref().unwrap_or(&full_name))
+                    && held.is_live()
+                    && reovim_cmd_write_all(buffer, e.forceit != 0) != 0
+            });
+            if !written {
                 errors += 1;
-            } else if !allow_readonly(e, live)
-                || !allow_overwrite(
-                    e,
-                    live,
-                    (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
-                    CStr::from_ptr(full_name.cast()),
-                    false,
-                )
-            {
-                errors += 1;
-            } else {
-                let held = BufferNumber::of_opt(LiveBuffer::from_raw(buffer));
-                if !make_parent_dir(e, CStr::from_ptr(fname.cast()))
-                    || reovim_cmd_write_all(buffer, e.forceit != 0) == 0
-                {
-                    errors += 1;
-                }
-                if !held.is_live() {
-                    buffer = *super::ranges::first_buffer();
-                }
+            }
+            if !held.is_live() {
+                buffer = *super::ranges::first_buffer();
             }
             e.set_forceit(force);
             buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)

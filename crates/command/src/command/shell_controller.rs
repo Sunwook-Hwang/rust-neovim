@@ -307,12 +307,12 @@ fn reovim_do_filter(
             reovim_base::editor_globals::adjust_no_wait_return(1);
             if !itmp.is_null()
                 && super::ex_cmds_retired::buf_write(
-                    super::ranges::cur_buffer(),
-                    itmp,
-                    ptr::null_mut(),
+                    super::ranges::live_buffer_mut(),
+                    crate::value::window::WriteName::File(CStr::from_ptr(itmp.cast())),
+                    None,
                     first,
                     last,
-                    e.as_mut_ptr().cast(),
+                    Some(&**e),
                     false,
                     false,
                     false,

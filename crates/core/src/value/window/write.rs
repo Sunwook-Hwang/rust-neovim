@@ -647,10 +647,7 @@ fn buf_write_do_post_autocmds(
 #[allow(clippy::too_many_arguments)]
 fn buf_write_do_autocmds(
     live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
-    filename: &mut *mut u8,
-    short_name: &mut *mut u8,
-    full_name: &mut *mut u8,
-    short_name_cstr: Option<&CStr>,
+    name: &CStr,
     start: i32,
     end: &mut i32,
     live_args: Option<&crate::value::abi_types::Exarg>,
@@ -667,15 +664,10 @@ fn buf_write_do_autocmds(
     let old_count = live_buf.line_count();
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
     let empty_memline = !live_buf.is_loaded();
-    let name = *short_name;
-    let full_alias = *full_name == live_buf.read(buf::FULL_NAME);
-    let short_alias = name == live_buf.read(buf::SFNAME);
-    let filename_full_alias = *filename == live_buf.read(buf::FULL_NAME);
-    let filename_short_alias = *filename == live_buf.read(buf::SFNAME);
     let reference = BufferNumber::of(live_buf);
-    // SAFETY: `live_buf` is a live `buf_T`, `short_name_cstr` is a valid C string, and editor globals are accessed on the main thread.
+    // SAFETY: `live_buf` is a live `buf_T`, and editor globals are accessed on the main thread.
     unsafe {
-        let name_cstr = short_name_cstr;
+        let name_cstr = Some(name);
         let (did_command, nofile_error) = super::host::with_aucmd_buf(live_buf, || {
             let mut did_command = false;
             let mut nofile_error = false;
@@ -838,18 +830,6 @@ fn buf_write_do_autocmds(
                     return 0;
                 }
             }
-        }
-        if full_alias {
-            *full_name = live_buf.read(buf::FULL_NAME);
-        }
-        if short_alias {
-            *short_name = live_buf.read(buf::SFNAME);
-        }
-        if filename_full_alias {
-            *filename = live_buf.read(buf::FULL_NAME);
-        }
-        if filename_short_alias {
-            *filename = live_buf.read(buf::SFNAME);
         }
         2
     }
@@ -1140,11 +1120,47 @@ fn write_message_append(io_buf: &mut [u8], text: &CStr) {
     let length = CStr::from_bytes_until_nul(io_buf).map_or(io_buf.len(), |s| s.to_bytes().len());
     fileinfo_append(&mut io_buf[length..], text.to_bytes());
 }
+/// A name of the file that [`buf_write_entry`] writes a buffer to.
+#[derive(Clone, Copy)]
+pub enum WriteName<'a> {
+    /// The full name of the buffer: when an autocommand changes it, the file with the new name is
+    /// written.
+    BufferFull,
+    /// The short name of the buffer, likewise.
+    BufferShort,
+    /// This file, whatever happens to the names of the buffer.
+    File(&'a CStr),
+}
+
+impl WriteName<'_> {
+    /// The name that `buffer` is shown with.
+    pub fn shown(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> Self {
+        use reovim_base::typed_refs::buf;
+        if buffer.read(buf::FNAME) == buffer.read(buf::FULL_NAME) {
+            Self::BufferFull
+        } else {
+            Self::BufferShort
+        }
+    }
+
+    /// The text of the name now; none when the buffer has no such name (any more).
+    fn text(self, buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> Option<std::ffi::CString> {
+        use reovim_base::typed_refs::buf;
+        match self {
+            Self::BufferFull => buffer.read_cstr(buf::FULL_NAME),
+            Self::BufferShort => buffer.read_cstr(buf::SFNAME),
+            Self::File(name) => Some(name),
+        }
+        .map(CStr::to_owned)
+    }
+}
+
+/// Writes the lines `start` to `end` of a buffer to a file; 0 when that fails.
 #[allow(clippy::too_many_arguments)]
-fn buf_write(
-    live_buf_arg: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
-    filename_cstr: Option<&CStr>,
-    short_name_cstr: Option<&CStr>,
+pub fn buf_write(
+    live_buf_init_mut: reovim_base::typed_refs::LiveBufferMut<'_>,
+    full: WriteName<'_>,
+    short: Option<WriteName<'_>>,
     mut start: i32,
     mut end: i32,
     live_args: Option<&crate::value::abi_types::Exarg>,
@@ -1154,25 +1170,20 @@ fn buf_write(
     filtering: bool,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
-    let Some(live_buf_init_mut) = live_buf_arg else {
-        return 0;
-    };
-    let Some(fname_init) = filename_cstr.filter(|s| !s.to_bytes().is_empty()) else {
-        return 0;
-    };
     let live_buf_init = live_buf_init_mut.as_ref();
+    let Some(full_text) = full.text(live_buf_init).filter(|name| !name.is_empty()) else {
+        return 0;
+    };
     if !live_buf_init.is_loaded() {
         super::host::write_initial_error(false);
         return 0;
     }
-    if fname_init.to_bytes().len() >= crate::value::window::PATH_SIZE {
+    if full_text.as_bytes().len() >= crate::value::window::PATH_SIZE {
         super::host::write_initial_error(true);
         return 0;
     }
     let mut buffer = live_buf_init_mut.as_ptr();
-    let mut filename: *mut u8 = fname_init.as_ptr().cast_mut().cast();
-    let mut short_name: *mut u8 =
-        short_name_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let short_text = short.and_then(|name| Some((name, name.text(live_buf_init)?)));
     let args = live_args.map_or(ptr::null_mut(), |args| ptr::from_ref(args).cast_mut().cast());
     let mut status = 1;
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
@@ -1185,7 +1196,7 @@ fn buf_write(
     };
     let mut state = WriteBuffer::new(super::WRITE_BUFFER_SIZE as usize);
     reovim_base::editor_globals::set_ex_no_reprint(true);
-    // SAFETY: `live_buf_init_mut`, `fname_init`, `short_name_cstr`, and `live_args` are validated live inputs on the main thread.
+    // SAFETY: `live_buf_init_mut` and `live_args` are validated live inputs on the main thread, and the names are owned here.
     unsafe {
         if super::host::write_check_secure() {
             return 0;
@@ -1203,8 +1214,10 @@ fn buf_write(
             && reovim_base::option_values::CPOPTIONS.has_flag(b'F')
         {
             if crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
-                filename.cast_const().cast(),
-                short_name.cast_const().cast(),
+                full_text.as_ptr().cast(),
+                short_text
+                    .as_ref()
+                    .map_or(ptr::null(), |(_, name)| name.as_ptr().cast()),
             ) == 0
             {
                 return 0;
@@ -1214,17 +1227,13 @@ fn buf_write(
         let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
             return 0;
         };
-        if short_name.is_null() {
-            short_name = filename;
-        }
-        let mut full_name = filename;
-        #[cfg(unix)]
-        {
-            filename = short_name;
-        }
+        let (short, short_text) = short_text.unwrap_or_else(|| (full, full_text.clone()));
         let original_name = live_buf.read(buf::FULL_NAME);
         let overwriting = !original_name.is_null()
-            && super::host::compare_filename(full_name, original_name) == 0;
+            && super::host::compare_filename(
+                full_text.as_ptr().cast_mut().cast(),
+                original_name,
+            ) == 0;
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let original_start = live_buf.read(buf::OP_START);
         let original_end = live_buf.read(buf::OP_END);
@@ -1236,13 +1245,9 @@ fn buf_write(
         end_position.line = end;
         end_position.col = 0;
         live_buf.write(buf::OP_END, end_position);
-        let short_name_cstr = (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast()));
         let event_status = buf_write_do_autocmds(
             live_buf.as_ref(),
-            &mut filename,
-            &mut short_name,
-            &mut full_name,
-            short_name_cstr,
+            &short_text,
             start,
             &mut end,
             live_args,
@@ -1257,6 +1262,22 @@ fn buf_write(
         if event_status != 2 {
             return event_status;
         }
+        // The autocommands may have changed or removed the names of the buffer.
+        let (full_text, short_text) =
+            (full.text(live_buf.as_ref()), short.text(live_buf.as_ref()));
+        let nameless = if cfg!(unix) {
+            short_text.is_none()
+        } else {
+            full_text.is_none()
+        };
+        let (full_text, short_text) =
+            (full_text.unwrap_or_default(), short_text.unwrap_or_default());
+        let full_name: *mut u8 = full_text.as_ptr().cast_mut().cast();
+        let short_name: *mut u8 = short_text.as_ptr().cast_mut().cast();
+        #[cfg(unix)]
+        let filename = short_name;
+        #[cfg(not(unix))]
+        let mut filename = full_name;
         if super::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0 {
             live_buf.write(buf::OP_START, original_start);
             live_buf.write(buf::OP_END, original_end);
@@ -1507,7 +1528,11 @@ fn buf_write(
                     loop {
                         let dst_cstr = CStr::from_ptr(destination.cast());
                         descriptor = crate::runtime_rs::uv::error::UvError::status(
-                            crate::runtime_rs::uv::fs::open(dst_cstr, open_flags, mode),
+                            if nameless && destination == filename {
+                                Err(crate::runtime_rs::uv::error::UvError::INVALID)
+                            } else {
+                                crate::runtime_rs::uv::fs::open(dst_cstr, open_flags, mode)
+                            },
                         );
                         if descriptor >= 0 {
                             break;
@@ -2111,46 +2136,8 @@ fn buf_write(
         status
     }
 }
-export!(
-    entry_custom "buf_write",
-    buf_write_entry,
-    (
-        buffer: *mut c_void,
-        filename: *mut u8,
-        short_name: *mut u8,
-        start: i32,
-        end: i32,
-        args: *mut c_void,
-        append: bool,
-        force: bool,
-        reset_changed: bool,
-        filtering: bool
-    ) -> i32,
-    {
-        // SAFETY: Caller passes a live writable `buf_T*`, optional NUL-terminated paths, and optional `exarg_T*` on the main thread.
-        let (live_buf, fname, sname, live_args) = unsafe {
-            (
-                reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
-                (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
-                (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast())),
-                args.cast::<crate::value::abi_types::Exarg>().as_ref(),
-            )
-        };
-        buf_write(
-            live_buf,
-            fname,
-            sname,
-            start,
-            end,
-            live_args,
-            append,
-            force,
-            reset_changed,
-            filtering,
-        )
-    }
-);
-pub use buf_write_entry as reovim_buf_write;
+pub use buf_write as buf_write_entry;
+pub use buf_write as reovim_buf_write;
 
 #[cfg(test)]
 mod write_layout_tests {
