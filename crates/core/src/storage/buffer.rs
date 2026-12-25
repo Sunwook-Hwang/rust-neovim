@@ -1,12 +1,9 @@
 //! Complete the remaining buffer predicates, changedtick initialization and thin entry points.
-use crate::{
-    allocation::reovim_xfree,
-    value::{
-        Dict, DictItem, TypedPayload, Value, reovim_tv_dict_add,
-        window::{
-            reovim_buf_set_changedtick, reovim_buflist_findfmark, reovim_buflist_setfpos,
-            reovim_do_buffer_ext, reovim_otherfile_buf,
-        },
+use crate::value::{
+    Dict, DictItem, TypedPayload, Value, reovim_tv_dict_add,
+    window::{
+        reovim_buf_set_changedtick, reovim_buflist_findfmark, reovim_buflist_setfpos,
+        reovim_do_buffer_ext, reovim_otherfile_buf,
     },
 };
 use core::{ffi::c_void, ptr};
@@ -194,15 +191,6 @@ pub extern "C" fn reovim_buffer_dispatch(
 }
 
 pub use reovim_buffer_dispatch as do_buffer;
-
-/// Frees the title and icon during shutdown; the slots are null afterwards.
-pub extern "C" fn reovim_buffer_free_titles() {
-    for icon in [false, true] {
-        let slot = super::buffer_retired::reovim_buffer_last_title_value(icon);
-        // SAFETY: the static slot is null or owns its string, and gives it up before the free.
-        unsafe { reovim_xfree(slot.replace(ptr::null_mut()).cast::<c_void>()) };
-    }
-}
 
 pub extern "C" fn reovim_buffer_highest_number() -> i32 {
     super::buffer_retired::top_number_load() - 1
