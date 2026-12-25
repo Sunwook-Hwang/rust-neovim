@@ -132,6 +132,10 @@ impl Stack {
             buffer: 0,
         }
     }
+
+    pub(super) fn new_scratch() -> Self {
+        Self::with_capacity(StackKind::Scratch as i32, 1)
+    }
 }
 /// A quickfix/location stack that a command works on.
 ///

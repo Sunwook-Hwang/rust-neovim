@@ -19,7 +19,7 @@ pub(super) fn window_stack(w: LiveWindow<'_>) -> *mut Stack {
     }
 }
 
-fn stack(w: Option<LiveWindow<'_>>) -> *mut Stack {
+pub(super) fn stack_for_window(w: Option<LiveWindow<'_>>) -> *mut Stack {
     w.map_or_else(retired::global_stack_ptr, window_stack)
 }
 
@@ -127,30 +127,21 @@ fn entry(ent: &Entry, list: *mut Values) -> i32 {
 }
 
 pub(crate) fn reovim_qf_export_errors(
-    mut s: *mut Stack,
-    w: Option<LiveWindow<'_>>,
+    stack: &Stack,
     mut index: i32,
     selected: i32,
     list: *mut Values,
 ) -> i32 {
-    if s.is_null() {
-        s = stack(w);
-        if s.is_null() {
-            return 0;
-        }
-    }
     if selected < 0 {
         return 1;
     }
-    // SAFETY: `s` is a non-null live `Stack` on the editor main thread.
-    let stack_mut = unsafe { &mut *s };
     if index == -1 {
-        index = stack_mut.current;
+        index = stack.current;
     }
-    if index < 0 || index >= stack_mut.count {
+    if index < 0 || index >= stack.count {
         return 0;
     }
-    let Some(l) = stack_mut.get_mut(index as usize) else {
+    let Some(l) = stack.get(index as usize) else {
         return 0;
     };
     if l.count <= 0 {
@@ -210,9 +201,9 @@ fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
             format = ptr.cast_mut();
         }
         let list = value::reovim_tv_list_alloc(-3);
-        let s = super::reovim_qf_alloc_stack(2, 1);
+        let mut s = Stack::new_scratch();
         if control::reovim_qf_initialize(
-            s,
+            &mut s,
             0,
             ptr::null(),
             ptr::null_mut(),
@@ -225,10 +216,9 @@ fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
             ptr::null_mut(),
         ) > 0
         {
-            reovim_qf_export_errors(s, None, 0, 0, list);
-            super::reovim_qf_free_list((*s).list_ptr_mut(0));
+            reovim_qf_export_errors(&s, 0, 0, list);
         }
-        super::reovim_qf_free_stack(s);
+        s.clear_lists();
         out.add_list_ptr("items", list);
         1
     }
@@ -383,7 +373,7 @@ pub(crate) fn reovim_qf_query_properties(
             return lines(what_ref, di, out);
         }
         if w.is_some() {
-            s = stack(w);
+            s = stack_for_window(w);
         }
         let local = w.is_some();
         let mask = query_flags(what_ref, local);
@@ -403,7 +393,8 @@ pub(crate) fn reovim_qf_query_properties(
                 || buffer_number_val(s_ref),
             );
         }
-        let l = &mut *(*s).list_ptr_mut(selected);
+        let stack_mut = &mut *s;
+        let selected_idx = selected as usize;
         let mut eidx = 0;
         if let Some(idx_val) = what_ref.find("idx") {
             let Some(n) = idx_val.as_number() else {
@@ -415,26 +406,35 @@ pub(crate) fn reovim_qf_query_properties(
         for bit in [1, 4, 8, 2, 16, 32, 64, 128, 256, 512, 1024, 2048] {
             if status == 1 && (mask & bit) != 0 && (bit != 512 || local) {
                 status = match bit {
-                    1 => i32::from(out.add_cstr_ptr("title", l.title)),
                     4 => i32::from(out.add_number("nr", selected.wrapping_add(1) as i64)),
-                    8 => i32::from(out.add_number("winid", winid(Some(&*s)) as i64)),
+                    8 => i32::from(out.add_number("winid", winid(Some(stack_mut)) as i64)),
                     2 => {
                         let list = value::reovim_tv_list_alloc(-3);
-                        reovim_qf_export_errors(s, None, selected, eidx, list);
+                        reovim_qf_export_errors(stack_mut, selected, eidx, list);
                         out.add_list_ptr("items", list);
                         1
                     }
-                    16 => write_context(l, out),
-                    32 => i32::from(out.add_number("id", l.id as i64)),
-                    64 => write_entry_index(l, eidx, out),
-                    128 => i32::from(out.add_number("size", l.count as i64)),
-                    256 => i32::from(out.add_number("changedtick", l.changed as i64)),
-                    512 => i32::from(out.add_number("filewinid", filewinid_val(w, &*s) as i64)),
-                    1024 => {
-                        i32::from(out.add_number("qfbufnr", buffer_number_val(Some(&*s)) as i64))
+                    512 => {
+                        i32::from(out.add_number("filewinid", filewinid_val(w, stack_mut) as i64))
                     }
-                    2048 => write_callback(l, out),
-                    _ => unreachable!(),
+                    1024 => i32::from(
+                        out.add_number("qfbufnr", buffer_number_val(Some(stack_mut)) as i64),
+                    ),
+                    _ => {
+                        let Some(l) = stack_mut.slot_mut(selected_idx) else {
+                            break;
+                        };
+                        match bit {
+                            1 => i32::from(out.add_cstr_ptr("title", l.title)),
+                            16 => write_context(l, out),
+                            32 => i32::from(out.add_number("id", l.id as i64)),
+                            64 => write_entry_index(l, eidx, out),
+                            128 => i32::from(out.add_number("size", l.count as i64)),
+                            256 => i32::from(out.add_number("changedtick", l.changed as i64)),
+                            2048 => write_callback(l, out),
+                            _ => unreachable!(),
+                        }
+                    }
                 };
             }
         }
