@@ -238,12 +238,15 @@ pub(crate) fn insert(
 }
 
 /// Releases `prog` back to the cache if cached, or frees it immediately if uncached.
+///
+/// An owner in thread-local storage can drop its program at exit, after the cache is gone. Whether
+/// the cache held the program is then unknown, so it stays allocated.
 pub(crate) fn release_or_free(prog: *mut Prog) {
     if prog.is_null() {
         return;
     }
-    let cached = PROG_CACHE.with_borrow_mut(|c| c.release(prog));
-    if !cached {
+    let cached = PROG_CACHE.try_with(|c| c.borrow_mut().release(prog));
+    if cached == Ok(false) {
         free_prog_raw(prog);
     }
 }

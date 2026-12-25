@@ -487,6 +487,44 @@ impl<T: Clone> DerefMut for SharedList<T> {
     }
 }
 
+/// Owned compiled Vim regexp freed via `syn_hf::regfree` on drop.
+/// Uses `Cell` because `vim_regexec_multi` may swap the engine pointer in place.
+struct SynProg(Cell<*mut c_void>);
+
+impl SynProg {
+    /// Compiles a `:syntax` pattern with 'magic' and an empty 'cpoptions', as Vim does.
+    fn compile(pattern: &core::ffi::CStr) -> Option<Self> {
+        // SAFETY: main editor thread; `pattern` is NUL-terminated.
+        let prog = unsafe {
+            let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+            crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1).cast::<c_void>()
+        };
+        (!prog.is_null()).then(|| Self(Cell::new(prog)))
+    }
+
+    #[inline]
+    fn as_ptr(&self) -> *mut c_void {
+        self.0.get()
+    }
+
+    #[inline]
+    fn set_ptr(&self, ptr: *mut c_void) {
+        self.0.set(ptr);
+    }
+}
+
+impl Drop for SynProg {
+    fn drop(&mut self) {
+        let ptr = self.0.get();
+        if !ptr.is_null() {
+            // SAFETY: `self` owns a valid compiled regexp allocation on the main thread.
+            unsafe {
+                syn_hf::regfree(ptr.cast());
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct SynBlockStore {
     patterns: SharedList<SynPattern>,
@@ -496,6 +534,7 @@ struct SynBlockStore {
     keywords_ic: KeywordTable<KeywordEntry>,
     states: SynStatePool,
     linecont_pattern: Option<std::ffi::CString>,
+    linecont_prog: Option<Rc<SynProg>>,
 }
 
 thread_local! {
@@ -602,7 +641,7 @@ pub struct SynPattern {
     next_list: Option<IdList>,
     syn: SpSyn,
     pattern: Option<std::ffi::CString>,
-    prog: Cell<*mut c_void>,
+    prog: Option<Rc<SynProg>>,
     time: Cell<SynTime>,
 }
 impl SynPattern {
@@ -632,7 +671,7 @@ impl Default for SynPattern {
             next_list: None,
             syn: SpSyn::default(),
             pattern: None,
-            prog: Cell::new(ptr::null_mut()),
+            prog: None,
             time: Cell::default(),
         }
     }
@@ -657,7 +696,7 @@ pub struct SynBlock {
     sync_maxlines: i32,
     sync_linebreaks: i32,
     _linecont_pattern: *mut u8,
-    linecont_prog: *mut c_void,
+    _linecont_prog: *mut c_void,
     linecont_time: SynTime,
     linecont_ic: i32,
     topgroup: i32,
@@ -674,14 +713,13 @@ pub struct SynBlock {
 impl SynBlock {
     /// Installs the `:syntax sync linecont` pattern; false when it does not compile.
     fn set_linecont(&mut self, pattern: &core::ffi::CStr) -> bool {
-        let prog = compile_syn_pattern(pattern);
-        if prog.is_null() {
+        let Some(prog) = SynProg::compile(pattern) else {
             return false;
-        }
-        with_store_mut(block_key(self), |store| {
+        };
+        let _old = with_store_mut(block_key(self), |store| {
             store.linecont_pattern = Some(pattern.to_owned());
+            store.linecont_prog.replace(Rc::new(prog))
         });
-        self.linecont_prog = prog;
         self.linecont_ic = self.ic;
         self.linecont_time.clear();
         true
@@ -690,16 +728,12 @@ impl SynBlock {
         with_store(block_key(self), |store| store.linecont_pattern.is_some()).unwrap_or(false)
     }
     fn clear_linecont(&mut self) {
-        SYN_STORES.with(|stores| {
-            if let Some(store) = stores.borrow_mut().get_mut(&block_key(self)) {
-                store.linecont_pattern = None;
-            }
+        let _prog = SYN_STORES.with(|stores| {
+            let mut map = stores.borrow_mut();
+            let store = map.get_mut(&block_key(self))?;
+            store.linecont_pattern = None;
+            store.linecont_prog.take()
         });
-        // SAFETY: `linecont_prog` is null or a compiled regexp this block owns (`set_linecont`).
-        unsafe {
-            syn_hf::regfree(self.linecont_prog.cast());
-        }
-        self.linecont_prog = ptr::null_mut();
     }
     fn clear_isk(&mut self) {
         let block_ptr: *mut SynBlock = self;
@@ -1158,6 +1192,7 @@ fn syn_stack_free_block(block: &mut SynBlock) {
             && store.keywords.is_empty()
             && store.keywords_ic.is_empty()
             && store.linecont_pattern.is_none()
+            && store.linecont_prog.is_none()
         {
             map.remove(&key);
         }
@@ -2275,27 +2310,30 @@ fn match_syn_pattern(
     line: i32,
     column: i32,
 ) -> bool {
+    let Some(prog) = pat.prog.as_deref() else {
+        return false;
+    };
     m.ic = pat.ic;
-    m.prog = pat.prog.get().cast();
+    m.prog = prog.as_ptr().cast();
     let mut time = pat.time.get();
     let matched = syn_regexec(m, line, (column - pat.offsets[6]).max(0), &mut time);
-    pat.prog.set(m.prog.cast());
+    prog.set_ptr(m.prog.cast());
     pat.time.set(time);
     matched
 }
 fn syn_match_linecont(line: i32) -> i32 {
-    let (prog, ic, mut time) =
-        with_active_block(|block| (block.linecont_prog, block.linecont_ic, block.linecont_time));
-    if prog.is_null() {
+    let (key, ic, mut time) =
+        with_active_block(|block| (block_key(block), block.linecont_ic, block.linecont_time));
+    let Some(prog) = with_store(key, |store| store.linecont_prog.clone()).flatten() else {
         return 0;
-    }
+    };
     let mut m = empty_multi_match();
     let chartab_guard = ChartabGuard::install();
     m.ic = ic;
-    m.prog = prog.cast();
+    m.prog = prog.as_ptr().cast();
     let result = syn_regexec(&mut m, line, 0, &mut time);
+    prog.set_ptr(m.prog.cast());
     with_active_block(|block| {
-        block.linecont_prog = m.prog.cast();
         block.linecont_time = time;
     });
     drop(chartab_guard);
@@ -2770,15 +2808,6 @@ fn skip_pattern(line: &core::ffi::CStr, from: usize, delim: u8) -> usize {
     };
     end as usize - begin as usize
 }
-/// Compiles a `:syntax` pattern with 'magic' and an empty 'cpoptions', as Vim does.
-fn compile_syn_pattern(pattern: &core::ffi::CStr) -> *mut c_void {
-    // SAFETY: main editor thread; `pattern`
-    // is NUL-terminated.
-    unsafe {
-        let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-        crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1).cast()
-    }
-}
 /// The NUL-terminated suffix of `line` starting at `off` (`off <= line.to_bytes().len()`).
 fn c_suffix(line: &core::ffi::CStr, off: usize) -> &core::ffi::CStr {
     core::ffi::CStr::from_bytes_with_nul(&line.to_bytes_with_nul()[off..])
@@ -2845,17 +2874,6 @@ fn redraw_curwin_later(kind: i32) {
         crate::screen::redraw_live_later(&mut win, kind);
     }
 }
-fn syn_clear_pattern_entry(pat: &SynPattern) {
-    // SAFETY: `pat` owns a valid compiled regexp allocation on the main thread.
-    unsafe {
-        syn_hf::regfree(pat.prog.get().cast());
-    }
-}
-fn syn_clear_pattern(block: &SynBlock, index: i32) {
-    with_patterns(block_key(block), |pats| {
-        syn_clear_pattern_entry(&pats[index as usize]);
-    });
-}
 /// Sentinel `SynPattern.sync_idx` value meaning `grouphere NONE` / `groupthere NONE` (no target).
 const NONE_IDX: i32 = -2;
 
@@ -2881,11 +2899,10 @@ fn syn_remove_pattern(block: &mut SynBlock, index: i32) {
     if is_fold {
         block.folditems -= 1;
     }
-    syn_clear_pattern(block, index);
-    let new_len = with_store_mut(key, |store| {
+    let (new_len, _removed) = with_store_mut(key, |store| {
         let new_len = remove_pattern_at_slice(&mut store.patterns, index as usize);
-        store.patterns.truncate(new_len);
-        new_len
+        let removed = store.patterns.pop();
+        (new_len, removed)
     });
     block.patterns.len = new_len as i32;
 }
@@ -2923,7 +2940,7 @@ fn clear_keywtab(block: &mut SynBlock) -> Vec<KeywordEntry> {
 
 fn syntax_clear(block: &mut SynBlock) {
     let key = block_key(block);
-    let (patterns, _clusters) = with_store_mut(key, |store| {
+    let (_patterns, _clusters) = with_store_mut(key, |store| {
         (
             mem::take(&mut store.patterns),
             mem::take(&mut store.clusters),
@@ -2937,9 +2954,6 @@ fn syntax_clear(block: &mut SynBlock) {
     block.spell = 0;
     block.containedin = 0;
     block.conceal = 0;
-    for pat in patterns.iter().rev() {
-        syn_clear_pattern_entry(pat);
-    }
     block.patterns.len = 0;
     block.clusters.len = 0;
     block.spell_cluster = 0;
@@ -5231,14 +5245,8 @@ fn get_syn_pattern(cmd: CmdArg<'_>, at: Option<usize>, pat: &mut SynPattern) -> 
         return None;
     }
     pat.pattern = std::ffi::CString::new(&text[from + 1..end]).ok();
-    let prog = pat
-        .pattern
-        .as_deref()
-        .map_or(ptr::null_mut(), compile_syn_pattern);
-    pat.prog.set(prog);
-    if prog.is_null() {
-        return None;
-    }
+    let prog = SynProg::compile(pat.pattern.as_deref()?)?;
+    pat.prog = Some(Rc::new(prog));
     pat.ic = with_window_block(|block| block.ic);
     pat.time.set(SynTime::default());
     let mut end = end + 1;
@@ -6002,7 +6010,6 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 }
             }
         }
-        syn_clear_pattern_entry(&value);
         if rest.is_none() {
             syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
         }
@@ -6215,9 +6222,6 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
             }
         }
         if !success {
-            for (_, entry_pattern) in lists.iter().flatten() {
-                syn_clear_pattern_entry(entry_pattern);
-            }
             if missing {
                 syn_hf::error(syn_hf::SynError::NotEnoughRegionArgs, cmd.line);
             } else if illegal || rest.is_none() {
@@ -7169,7 +7173,7 @@ mod tests {
                 cont_in_list: None,
             },
             pattern: None,
-            prog: Cell::new(ptr::null_mut()),
+            prog: None,
             time: Cell::default(),
         }
     }
@@ -7309,7 +7313,7 @@ mod tests {
             sync_maxlines: 0,
             sync_linebreaks: 0,
             _linecont_pattern: ptr::null_mut(),
-            linecont_prog: ptr::null_mut(),
+            _linecont_prog: ptr::null_mut(),
             linecont_time: SynTime {
                 total: 0,
                 slowest: 0,
@@ -7787,7 +7791,7 @@ mod tests {
                 cont_in_list: None,
             },
             pattern: None,
-            prog: Cell::new(core::ptr::null_mut()),
+            prog: None,
             time: Cell::new(SynTime {
                 total: 0,
                 slowest: 0,
@@ -7833,7 +7837,7 @@ mod tests {
                 cont_in_list: None,
             },
             pattern: None,
-            prog: Cell::new(core::ptr::null_mut()),
+            prog: None,
             time: Cell::new(SynTime {
                 total: 0,
                 slowest: 0,
@@ -7875,7 +7879,7 @@ mod tests {
         assert!(pat.next_list.is_none());
         assert!(pat.pattern.is_none());
         assert!(pat.pattern_bytes().is_empty());
-        assert!(pat.prog.get().is_null());
+        assert!(pat.prog.is_none());
         assert!(pat.syn.cont_in_list.is_none());
 
         let pat_with_str = SynPattern {
