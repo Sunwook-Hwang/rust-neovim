@@ -246,14 +246,8 @@ fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
     }
 }
 fn hl_name(name: String, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
-    // SAFETY: `name.data` is NUL-terminated and highlight lookup runs on the main thread.
-    let (id, name_bytes) = unsafe {
-        let c_name = CStr::from_ptr(name.data.cast());
-        (
-            highlight_group::reovim_syn_name2id_len(name.data, c_name.count_bytes()),
-            c_name.to_bytes(),
-        )
-    };
+    let name_bytes = helpers::text_bytes(&name);
+    let id = highlight_group::lookup_slice(name_bytes);
     if id == 0 {
         invalid(e, c"highlight name", Some(name_bytes), 0, true);
         return Dict {
@@ -362,14 +356,14 @@ fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error
         invalid(e, c"option name", Some(b"<empty>"), 0, true);
         return NIL;
     }
-    // SAFETY: `name.data` is NUL-terminated and option lookups run on the main thread.
+    let name_bytes = helpers::text_bytes(&name);
+    let idx = options::lookup::find(name_bytes);
+    if idx == -1 {
+        invalid(e, c"option name", Some(name_bytes), 0, true);
+        return NIL;
+    }
+    // SAFETY: `idx` is a valid option index and `from` matches `scope` on the main thread.
     unsafe {
-        let name_bytes = CStr::from_ptr(name.data.cast()).to_bytes();
-        let idx = options::lookup::find(name_bytes);
-        if idx == -1 {
-            invalid(e, c"option name", Some(name_bytes), 0, true);
-            return NIL;
-        }
         let mut value = options::OptionValue {
             kind: -1,
             data: options::OptionData { number: 0 },
@@ -400,14 +394,14 @@ fn set_option(
         invalid(e, c"option name", Some(b"<empty>"), 0, true);
         return;
     }
-    // SAFETY: `name.data` is NUL-terminated and option mutation runs on the main thread.
+    let name_bytes = helpers::text_bytes(&name);
+    let idx = options::lookup::find(name_bytes);
+    if idx == -1 {
+        invalid(e, c"option name", Some(name_bytes), 0, true);
+        return;
+    }
+    // SAFETY: `name.data` is NUL-terminated, `idx` is valid, and option mutation runs on the main thread.
     unsafe {
-        let name_bytes = CStr::from_ptr(name.data.cast()).to_bytes();
-        let idx = options::lookup::find(name_bytes);
-        if idx == -1 {
-            invalid(e, c"option name", Some(name_bytes), 0, true);
-            return;
-        }
         let mut invalid_type = false;
         let value_ = options::reovim_object_as_optval(value, &mut invalid_type);
         if invalid_type {
