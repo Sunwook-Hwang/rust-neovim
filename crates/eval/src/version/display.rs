@@ -1,7 +1,6 @@
 //! Version messages, column-major argument lists, and the startup introduction.
 use crate::{
     message::{msg_putchar, reovim_msg_ext_set_kind as msg_ext_set_kind},
-    text::vim_strsize,
     upcalls_l4_display::{
         reovim_upcall_l4d_hg_syn_id2attr as syn_id2attr,
         reovim_upcall_l4d_hg_syn_name2id as syn_name2id,
@@ -36,8 +35,7 @@ fn should_wrap_message(
 fn version_msg_wrap(s: &CStr, wrap: bool) {
     let columns = crate::value::window::host::columns_val();
     let first_byte = s.to_bytes().first().copied();
-    // SAFETY: `s` is a valid NUL-terminated `&CStr` and editor option/width statics are live.
-    let width = unsafe { vim_strsize(text(s)) } + if wrap { 2 } else { 0 };
+    let width = crate::value::expression::text::strsize(s) + if wrap { 2 } else { 0 };
     let got_int = reovim_base::editor_globals::got_int();
     if should_wrap_message(
         got_int,
@@ -104,8 +102,9 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
         let mut cstrs = Vec::with_capacity(count);
         let mut widths = Vec::with_capacity(count);
         for &ptr in raw_items {
-            cstrs.push(CStr::from_ptr(ptr.cast()));
-            widths.push(vim_strsize(ptr));
+            let cstr = CStr::from_ptr(ptr.cast());
+            cstrs.push(cstr);
+            widths.push(crate::value::expression::text::strsize(cstr));
         }
         let Some((width, cols, rows)) = compute_column_grid(&widths, current, columns) else {
             for (i, &s) in cstrs.iter().enumerate() {
@@ -402,10 +401,10 @@ pub(super) fn reovim_do_intro_line(
 ) {
     let columns = crate::value::window::host::columns_val();
     let spans = plan_intro_spans(msg.to_bytes(), logo, crate::value::mbyte::arabic_shaping());
-    // SAFETY: `msg` and the highlight group literals are valid NUL-terminated `&CStr`s on the main thread.
-    let (msg_width, identifier, nontext, special, string) = unsafe {
+    let msg_width = crate::value::expression::text::strsize(msg);
+    // SAFETY: The highlight group literals are valid NUL-terminated `&CStr`s on the main thread.
+    let (identifier, nontext, special, string) = unsafe {
         (
-            vim_strsize(text(msg)),
             syn_id2attr(syn_name2id(text(c"Identifier"))),
             syn_id2attr(syn_name2id(text(c"NonText"))),
             syn_id2attr(syn_name2id(text(c"Special"))),
