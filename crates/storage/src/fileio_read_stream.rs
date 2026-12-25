@@ -91,6 +91,9 @@ fn shift_bom_prefix(buf: &mut [u8], bom_len: usize) {
     buf.copy_within(bom_len.., 0);
 }
 
+/// Bytes read at once, besides what is left of a line that started in an earlier block.
+const BLOCK: isize = 0x10000;
+
 /// Scales the raw read budget so in-place decoding into `capacity` bytes cannot overflow.
 #[inline]
 fn scaled_read_budget(capacity: isize, has_iconv: bool, fio: i32) -> isize {
@@ -253,6 +256,8 @@ struct FastPathEncoding {
     bom_len: usize,
     enc: FastPathEnc,
     next_cursor: PendingEncodings,
+    /// `++enc=ucs-bom` of a text without BOM: there is nothing to convert from.
+    not_converted: bool,
 }
 
 #[cfg(unix)]
@@ -273,6 +278,7 @@ impl FastPathEncoding {
             current.write(buf::BOM, 1);
             current.write(buf::START_BOM, 1);
         }
+        stream.state.not_converted |= self.not_converted;
         // SAFETY: `reovim_xmemdupz` / `reovim_xfree` transfer ownership of NUL-terminated
         // `stream.state.encoding` buffers on the editor main thread.
         unsafe {
@@ -540,7 +546,7 @@ impl<'a> Stream<'a> {
                 reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
             let b = &mut self.block;
             if !self.reuse {
-                b.size = (0x10000 + b.linerest).min(0x100000);
+                b.size = (BLOCK + b.linerest).min(0x100000);
             }
             if block_size_overflows(b.size, b.linerest) {
                 self.state.splits += 1;
@@ -693,6 +699,15 @@ impl<'a> Stream<'a> {
         self.rewind = true;
     }
 
+    /// The text of the first block of a read of `text`. 'fileformat' is decided from it, however
+    /// much of the file is at hand.
+    #[cfg(unix)]
+    fn first_block<'t>(&self, text: &'t [u8], bom_len: usize) -> &'t [u8] {
+        let budget = scaled_read_budget(BLOCK, self.state.iconv != NO_ICONV, self.fio) as usize;
+        let block = &text[..text.len().min(budget)];
+        &block[bom_len.min(block.len())..]
+    }
+
     #[cfg(unix)]
     fn probe_fast_path_encoding(
         &self,
@@ -703,6 +718,7 @@ impl<'a> Stream<'a> {
             bom_len: 0,
             enc: FastPathEnc::Unchanged,
             next_cursor: self.next,
+            not_converted: false,
         };
         let has_bom = current.read(buf::BOM) == 0;
         // SAFETY: `self.state.encoding` is a valid NUL-terminated C string on the main thread.
@@ -727,6 +743,7 @@ impl<'a> Stream<'a> {
                         enc.enc = FastPathEnc::Static(cstr);
                     }
                 } else if self.fio == UCS_BOM {
+                    enc.not_converted = self.forced;
                     if self.forced || enc.next_cursor.is_empty() {
                         if reovim_fileio_need_conversion(c"".as_ptr().cast()) {
                             return None;
@@ -873,7 +890,7 @@ impl<'a> Stream<'a> {
         let mut formats_copy = self.input.formats;
         let was_unknown = self.state.format == read_lines::UNKNOWN;
         let mut fmt = if was_unknown {
-            formats_copy.detect(&body[..body.len().min(0x10000)], false)
+            formats_copy.detect(self.first_block(raw, enc.bom_len), false)
         } else {
             self.state.format
         };
@@ -921,7 +938,7 @@ impl<'a> Stream<'a> {
         current: LiveBuffer<'_>,
         file_size: u64,
     ) -> Option<LargeFilePlan> {
-        let mut probe = [0u8; 65536];
+        let mut probe = [0u8; BLOCK as usize];
         let probe_len = (file_size as usize).min(probe.len());
         let mut got = 0usize;
         while got < probe_len {
@@ -937,11 +954,10 @@ impl<'a> Stream<'a> {
         let head = &probe[..got];
         let enc = self.probe_fast_path_encoding(current, head)?;
 
-        let head_body = &head[enc.bom_len.min(head.len())..];
         let mut formats_copy = self.input.formats;
         let was_unknown = self.state.format == read_lines::UNKNOWN;
         let mut fmt = if was_unknown {
-            formats_copy.detect(head_body, false)
+            formats_copy.detect(self.first_block(head, enc.bom_len), false)
         } else {
             self.state.format
         };
