@@ -1538,9 +1538,6 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
                 &mut walk,
                 &mut |l| retired::plines_win_nofold(window, l),
                 &mut |fold, offset| {
-                    if !did_one {
-                        parse_markers(w);
-                    }
                     delete_markers(window, fold, recursive, offset);
                 },
             );
@@ -2015,16 +2012,6 @@ fn scan_fold_marker_level(
     }
 }
 
-fn parse_markers(window: reovim_state::typed_refs::LiveWindow<'_>) {
-    let fmr = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
-    let (start_len, end_offset, end_len) =
-        parse_foldmarker_option(fmr).unwrap_or((fmr.len(), fmr.len(), 0));
-    retired::set_markers(
-        start_len,
-        fmr.as_ptr().wrapping_add(end_offset).cast_mut(),
-        end_len,
-    );
-}
 /// Pure Safe Rust builder for appending a fold marker (wrapped in `commentstring` when
 /// not already inside a comment) to a line slice. Returns `(new_line, added_bytes)`.
 fn build_line_with_marker(
@@ -2147,7 +2134,6 @@ fn create_markers(window: *mut c_void, start: Position, end: Position) {
         retired::reovim_fold_native_marker_error();
         return;
     }
-    parse_markers(w);
     let (start_marker, end_marker) = fold_marker_slices(w);
     add_marker(buffer, start, start_marker);
     add_marker(buffer, end, end_marker);

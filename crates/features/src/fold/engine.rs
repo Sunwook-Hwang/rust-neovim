@@ -561,7 +561,6 @@ pub(super) fn update(
     let getter;
     if window_method(w.as_ref(), 2, b'r') {
         getter = Getter::Marker;
-        parse_markers(w.as_ref());
         if top > 1 {
             let previous = level_safe(FoldList::from_window(w.as_ref()), top - 1);
             info.line = top - 1;

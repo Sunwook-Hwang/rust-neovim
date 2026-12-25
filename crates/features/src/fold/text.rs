@@ -232,7 +232,6 @@ fn cleanup(buf: &mut [u8]) {
         return;
     };
     let cms = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
-    parse_markers(live_win);
     let (start_marker, end_marker) = fold_marker_slices(live_win);
     let arabic = reovim_base::live_state::arabic_shaping();
     cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {

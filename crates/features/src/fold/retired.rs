@@ -55,9 +55,6 @@ pub(super) struct FoldRuntimeState {
     invalid_bot: Cell<i32>,
     prev_lnum: Cell<i32>,
     prev_lnum_lvl: Cell<i32>,
-    fold_start_marker_len: Cell<usize>,
-    fold_end_marker: Cell<*mut u8>,
-    fold_end_marker_len: Cell<usize>,
     text_state: Cell<TextState>,
 }
 
@@ -69,9 +66,6 @@ impl FoldRuntimeState {
             invalid_bot: Cell::new(0),
             prev_lnum: Cell::new(0),
             prev_lnum_lvl: Cell::new(-1),
-            fold_start_marker_len: Cell::new(0),
-            fold_end_marker: Cell::new(ptr::null_mut()),
-            fold_end_marker_len: Cell::new(0),
             text_state: Cell::new(TextState {
                 error: false,
                 window: ptr::null_mut(),
@@ -135,25 +129,6 @@ pub(super) fn set_prev_level(line: i32, level: i32) {
 #[inline]
 pub(super) fn clear_prev_level() {
     FOLD_STATE.with(|s| s.prev_lnum.set(0));
-}
-
-#[inline]
-pub(super) fn start_marker_len() -> usize {
-    FOLD_STATE.with(|s| s.fold_start_marker_len.get())
-}
-
-#[inline]
-pub(super) fn end_marker() -> (*mut u8, usize) {
-    FOLD_STATE.with(|s| (s.fold_end_marker.get(), s.fold_end_marker_len.get()))
-}
-
-#[inline]
-pub(super) fn set_markers(start_len: usize, end_ptr: *mut u8, end_len: usize) {
-    FOLD_STATE.with(|s| {
-        s.fold_start_marker_len.set(start_len);
-        s.fold_end_marker.set(end_ptr);
-        s.fold_end_marker_len.set(end_len);
-    });
 }
 
 #[inline]
