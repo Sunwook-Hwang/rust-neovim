@@ -73,11 +73,6 @@ pub struct Message {
     pub capacity: usize,
     pub items: *mut Chunk,
 }
-#[repr(C)]
-pub struct Builder {
-    pub array: Array,
-    pub initial: [Object; 16],
-}
 // `HLF_E` and script ID constants.
 /// `HLF_E` (highlight_defs.h).
 const HLF_E: i32 = 6;
@@ -875,17 +870,6 @@ pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
     let size = truncate_at_nul(unsafe { core::slice::from_raw_parts(p, n) }).len();
     String { data: p, size }
 }
-fn take_builder(arena: Option<&mut Arena>, b: &mut Builder) -> Array {
-    // SAFETY: `b.array.items` holds `b.array.size` initialized `Object`s.
-    unsafe {
-        let src = array_items(&b.array);
-        let result = arena_array_of(arena, src);
-        if b.array.items != ptr::addr_of_mut!(b.initial).cast() {
-            allocation::reovim_xfree(b.array.items.cast());
-        }
-        result
-    }
-}
 fn split_line_spans(bytes: &[u8], crlf: bool, mut push_span: impl FnMut((usize, usize))) {
     let mut i = 0;
     while i < bytes.len() {
@@ -996,12 +980,9 @@ fn replace_nul_with_newline(bytes: &mut [u8]) {
 /// # Safety
 /// Retains Neovim's `string_to_array` C entry point contract (`s` is valid for `s.size` bytes, `arena` is null or valid writable `Arena`).
 pub unsafe extern "C" fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
-    // SAFETY: `s.data` is valid for `s.size` bytes when non-empty, and `arena` is null or an
-    // exclusively owned live `Arena`.
-    let (input, arena) = unsafe {
-        let input = string_bytes(&s);
-        (input, arena.as_mut())
-    };
+    let input = string_bytes(&s);
+    // SAFETY: `arena` is null or an exclusively owned live `Arena`.
+    let arena = unsafe { arena.as_mut() };
     lines_of(input, crlf, arena)
 }
 /// Splits `input` into lines (embedded NULs become `'\n'`) as an `Array` of strings in `arena`
@@ -1085,10 +1066,8 @@ pub unsafe extern "C" fn free_object(o: Object) {
 pub unsafe extern "C" fn free_array(a: Array) {
     // SAFETY: `a.items` owns `a.size` initialized `Object`s allocated on the canonical heap.
     unsafe {
-        if a.size > 0 {
-            for &item in core::slice::from_raw_parts(a.items, a.size) {
-                free_object(item);
-            }
+        for &item in array_items(&a) {
+            free_object(item);
         }
         allocation::reovim_xfree(a.items.cast());
     }
@@ -1098,11 +1077,9 @@ pub unsafe extern "C" fn free_array(a: Array) {
 pub unsafe extern "C" fn free_dict(d: Dict) {
     // SAFETY: `d.items` owns `d.size` initialized `Pair`s allocated on the canonical heap.
     unsafe {
-        if d.size > 0 {
-            for &pair in core::slice::from_raw_parts(d.items, d.size) {
-                allocation::reovim_xfree(pair.key.data.cast());
-                free_object(pair.value);
-            }
+        for &pair in dict_pairs(&d) {
+            allocation::reovim_xfree(pair.key.data.cast());
+            free_object(pair.value);
         }
         allocation::reovim_xfree(d.items.cast());
     }
@@ -1164,16 +1141,16 @@ pub unsafe extern "C" fn copy_object(o: Object, arena: *mut Arena) -> Object {
 /// # Safety
 /// Retains Neovim's `copy_array` C entry point contract (`a.items` has `a.size` initialized `Object`s and `arena` is null or valid writable).
 pub unsafe extern "C" fn copy_array(a: Array, arena: *mut Arena) -> Array {
-    // SAFETY: `a.items` has `a.size` initialized `Object`s; `arena_array` zero-initializes `a.size` slots.
+    let src = array_items(&a);
+    // SAFETY: `src` has initialized `Object`s; `arena_array` zero-initializes `src.len()` slots.
     unsafe {
-        let mut result = arena_array(arena, a.size);
-        if a.size > 0 {
-            let src = core::slice::from_raw_parts(a.items, a.size);
-            let dst = core::slice::from_raw_parts_mut(result.items, a.size);
+        let mut result = arena_array(arena, src.len());
+        if !src.is_empty() && !result.items.is_null() {
+            let dst = core::slice::from_raw_parts_mut(result.items, src.len());
             for (slot, &item) in dst.iter_mut().zip(src.iter()) {
                 *slot = copy_object(item, arena);
             }
-            result.size = a.size;
+            result.size = src.len();
         }
         result
     }
@@ -1181,12 +1158,12 @@ pub unsafe extern "C" fn copy_array(a: Array, arena: *mut Arena) -> Array {
 /// # Safety
 /// Retains Neovim's `copy_dict` C entry point contract (`d.items` has `d.size` initialized `Pair`s and `arena` is null or valid writable).
 pub unsafe extern "C" fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
-    // SAFETY: `d.items` has `d.size` initialized `Pair`s; `arena_dict` zero-initializes `d.size` slots.
+    let src = dict_pairs(&d);
+    // SAFETY: `src` has initialized `Pair`s; `arena_dict` zero-initializes `src.len()` slots.
     unsafe {
-        let mut result = arena_dict(arena, d.size);
-        if d.size > 0 {
-            let src = core::slice::from_raw_parts(d.items, d.size);
-            let dst = core::slice::from_raw_parts_mut(result.items, d.size);
+        let mut result = arena_dict(arena, src.len());
+        if !src.is_empty() && !result.items.is_null() {
+            let dst = core::slice::from_raw_parts_mut(result.items, src.len());
             for (slot, &pair) in dst.iter_mut().zip(src.iter()) {
                 let key = copy_string(pair.key, arena);
                 *slot = Pair {
@@ -1194,7 +1171,7 @@ pub unsafe extern "C" fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
                     value: copy_object(pair.value, arena),
                 };
             }
-            result.size = d.size;
+            result.size = src.len();
         }
         result
     }
@@ -1207,19 +1184,13 @@ pub unsafe extern "C" fn luarefs_object(o: Object) {
         match ApiValue::decode(&o) {
             Some(ApiValue::LuaRef(r)) => crate::upcalls::reovim_lua_free_ref(r),
             Some(ApiValue::ScriptRef(Some((engine, id)))) => crate::script::free_ref(engine, id),
-            Some(ApiValue::Array(a)) => luarefs_array(*a),
+            Some(ApiValue::Array(a)) => {
+                for &item in array_items(a) {
+                    luarefs_object(item);
+                }
+            }
             Some(ApiValue::Dict(d)) => luarefs_dict(*d),
             _ => {}
-        }
-    }
-}
-unsafe fn luarefs_array(a: Array) {
-    // SAFETY: `a.items` has `a.size` initialized `Object`s.
-    unsafe {
-        if a.size > 0 {
-            for &item in core::slice::from_raw_parts(a.items, a.size) {
-                luarefs_object(item);
-            }
         }
     }
 }
@@ -1228,10 +1199,8 @@ unsafe fn luarefs_array(a: Array) {
 pub unsafe extern "C" fn luarefs_dict(d: Dict) {
     // SAFETY: `d.items` has `d.size` initialized `Pair`s.
     unsafe {
-        if d.size > 0 {
-            for &pair in core::slice::from_raw_parts(d.items, d.size) {
-                luarefs_object(pair.value);
-            }
+        for &pair in dict_pairs(&d) {
+            luarefs_object(pair.value);
         }
     }
 }
@@ -1665,11 +1634,11 @@ pub(crate) fn mark(
     col: i64,
     err: &mut Error,
 ) -> bool {
-    if name.data.is_null() || name.size == 0 {
+    let Some(&mark_char) = string_bytes(&name).first() else {
         return false;
-    }
-    // SAFETY: `buf` or `curbuf` is a live `buf_T`, and `name.data` has at least 1 byte.
-    unsafe {
+    };
+    // SAFETY: `buf` or `curbuf` is a live `buf_T`.
+    let (deleting, ok) = unsafe {
         let Some(live_buf) = (match buf {
             Some(b) => LiveBuffer::from_raw(b.as_ptr()),
             None => crate::value::window::host::curbuf_live(),
@@ -1690,19 +1659,19 @@ pub(crate) fn mark(
             col,
             extra: 0,
         };
-        let mark_char = *name.data;
         let ok = crate::value::marks::reovim_setmark_pos(
             mark_char as i32,
             &mut position,
             live_buf.number(),
             ptr::null_mut(),
         ) != 0;
-        if !ok {
-            let out = format_mark_error(deleting, mark_char);
-            set_error(err, 0, &out);
-        }
-        ok
+        (deleting, ok)
+    };
+    if !ok {
+        let out = format_mark_error(deleting, mark_char);
+        set_error(err, 0, &out);
     }
+    ok
 }
 fn default_statusline_hl_name(has_win: bool, is_current: bool, bar: bool) -> &'static CStr {
     if !has_win {
@@ -1835,47 +1804,11 @@ pub use copy_object as reovim_api_copy_object_native;
 
 // `api/private/helpers.c` is not compiled under REOVIM_RUST_CORE: its Host table, metadata
 // state and C entry points live here.
-const IOSIZE: usize = 1024 + 1;
 static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
 use crate::ffi::libc_ext::vsnprintf;
 
-pub use cstr as entry_cstr_to_string;
-/// # Safety
-/// Retains Neovim's `cbuf_to_string` C entry point contract.
-pub unsafe extern "C" fn entry_cbuf_to_string(p: *const u8, n: usize) -> String {
-    let slice = if n == 0 || p.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
-        unsafe { core::slice::from_raw_parts(p, n) }
-    };
-    cbuf_slice(slice)
-}
-pub use arena_array as entry_arena_array;
-pub use arena_dict as entry_arena_dict;
-pub use arena_string as entry_arena_string;
-pub use lines as entry_string_to_array;
-/// # Safety
-/// Retains Neovim's `arena_take_arraybuilder` C entry point contract.
-pub unsafe extern "C" fn entry_arena_take_arraybuilder(
-    arena: *mut Arena,
-    b: *mut Builder,
-) -> Array {
-    // SAFETY: Caller supplies null or valid writable `Arena` and valid writable `Builder`.
-    unsafe { take_builder(arena.as_mut(), &mut *b) }
-}
-pub use clear_error as entry_api_clear_error;
-pub use free_array as entry_api_free_array;
-pub use free_dict as entry_api_free_dict;
-pub use free_object as entry_api_free_object;
-/// Retains Neovim's `api_metadata` C entry point.
-pub extern "C" fn entry_api_metadata() -> Object {
-    metadata_cached()
-}
-pub use copy_array as entry_copy_array;
-pub use copy_dict as entry_copy_dict;
 pub use copy_object as entry_copy_object;
-pub use copy_string as entry_copy_string;
+pub use free_array as entry_api_free_array;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
 pub use luarefs_object as entry_api_luarefs_free_object;
 /// # Safety
