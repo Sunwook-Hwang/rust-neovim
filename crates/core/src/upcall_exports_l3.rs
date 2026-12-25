@@ -672,7 +672,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> b
     // SAFETY: Mirrors the original `spell::output::ex_dump` option and buffer setup.
     unsafe {
         let language = crate::options::reovim_get_option_value(OPT_SPELLLANG, 2);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"new");
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"new".as_ptr().cast());
         crate::options::reovim_set_option_value_give_err(
             OPT_SPELL,
             crate::options::OptionValue {

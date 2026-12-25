@@ -2328,13 +2328,13 @@ fn filter_map_eval_body<const MODE: i32>(
 ) -> bool {
     *newtv = empty_value();
     let result = if MODE == 3 && expr.kind == STRING {
-        let command = TypvalRef::from_ref(expr).as_str_ptr().map(|text| {
-            // SAFETY: the text of a String value is NUL-terminated and lives as long as `expr`.
-            unsafe { CStr::from_ptr(text.cast()) }
-        });
-        crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(
-            command.unwrap_or_default(),
-        );
+        let cmd = TypvalRef::from_ref(expr)
+            .as_str_ptr()
+            .unwrap_or(ptr::null());
+        // SAFETY: `cmd` is null or a NUL-terminated Vimscript command string from `expr`.
+        unsafe {
+            crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(cmd);
+        }
         reovim_base::editor_globals::did_emsg() == 0
     } else {
         let mut argv = [e.read_var(0), e.read_var(1), empty_value()];

@@ -307,13 +307,13 @@ pub extern "C-unwind" fn reovim_qf_view(split: bool) {
         let curwin_line = host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
         if split {
             jump::reovim_qf_jump_new(s, 0, curwin_line, 0, true);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps");
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps".as_ptr().cast());
             return;
         }
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(if is_ll {
-            c".ll"
+            c".ll".as_ptr().cast()
         } else {
-            c".cc"
+            c".cc".as_ptr().cast()
         });
     }
 }

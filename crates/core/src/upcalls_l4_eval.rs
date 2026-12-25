@@ -100,6 +100,7 @@ unsafe extern "C-unwind" {
     ) -> N;
     pub fn reovim_upcall_l4e_append_redir(a: *mut u8, b: usize, c: U, d: U);
     pub fn reovim_upcall_l4e_ex_file(a: *mut Exarg);
+    pub fn reovim_upcall_l4e_do_cmdline_cmd(a: U) -> N;
     pub fn reovim_upcall_l4e_do_exedit(a: *mut Exarg, b: V);
     pub fn reovim_upcall_l4e_ex_errmsg(a: U, b: U) -> *mut u8;
     pub fn reovim_upcall_l4e_cmd_find_nextcmd(a: U) -> *mut u8;
@@ -426,7 +427,6 @@ unsafe extern "C-unwind" {
 
 // References of callbacks and functions: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
-    pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
     pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
@@ -444,10 +444,6 @@ mod link_test_stubs {
     pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l4e_t_chartab() -> U {
         static CHARTAB: reovim_base::SyncCell<[u8; 256]> = reovim_base::SyncCell::new([0; 256]);
         CHARTAB.get().cast()
-    }
-    #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_do_cmdline_cmd(_: &core::ffi::CStr) -> N {
-        0
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {
@@ -570,6 +566,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_do_cmdline(*mut u8, Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, V, N) -> N;
+        reovim_upcall_l4e_do_cmdline_cmd(U) -> N;
         reovim_upcall_l4e_do_ecmd(N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;

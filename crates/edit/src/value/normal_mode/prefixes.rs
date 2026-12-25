@@ -46,7 +46,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
             }
             Some(b'r') => nv_vreplace(cap),
             Some(b'&') => {
-                crate::value::normal_mode::retired::do_cmdline_cmd(c"%s//~/&");
+                crate::value::normal_mode::retired::do_cmdline_cmd(c"%s//~/&".as_ptr().cast());
             }
             Some(b'v') => nv_gv_cmd(cap),
             Some(b'V') => reovim_base::editor_globals::set_visual_reselect(0),

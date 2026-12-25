@@ -10,7 +10,7 @@ use super::{
     reovim_help_find_tags, reovim_help_heuristic, reovim_help_language,
     reovim_help_local_additions, reovim_help_prepare_buffer,
 };
-use crate::command::ranges::Exarg;
+use crate::command::{ranges::Exarg, services::reovim_do_cmdline_cmd};
 use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
 use crate::garray::string_len;
 use core::{

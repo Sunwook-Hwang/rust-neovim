@@ -151,7 +151,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
                 core::ptr::null(),
             ) {
                 crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
-                    c":doau filetypedetect BufRead",
+                    c":doau filetypedetect BufRead".as_ptr().cast(),
                 );
             }
         }

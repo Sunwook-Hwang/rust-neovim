@@ -727,7 +727,10 @@ pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
     emsg_cstr(changelist_error_message(change_count, count1));
 }
 pub(in crate::value::normal_mode) fn suspend() {
-    do_cmdline_cmd(c"st");
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
+    unsafe {
+        do_cmdline_cmd(c"st".as_ptr().cast());
+    }
 }
 pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
     start_redo(count, old_redo) != 0

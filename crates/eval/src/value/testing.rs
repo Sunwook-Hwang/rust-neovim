@@ -88,12 +88,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
         reovim_base::editor_globals::set_called_vim_beep(false);
         reovim_base::editor_globals::set_suppress_errthrow(true);
         reovim_base::editor_globals::set_emsg_silent(0);
-        // Without a text the command is empty: it still clears the error of the wrong type.
-        retired::do_cmdline_cmd(if command.is_null() {
-            c""
-        } else {
-            core::ffi::CStr::from_ptr(command.cast())
-        });
+        retired::do_cmdline_cmd(command);
         if if no_beep {
             reovim_base::editor_globals::called_vim_beep()
         } else {
@@ -734,12 +729,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         reovim_base::editor_globals::set_in_assert_fails(true);
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let command = retired::tv_get_string_chk(args);
-        // Without a text the command is empty: it still clears the error of the wrong type.
-        retired::do_cmdline_cmd(if command.is_null() {
-            c""
-        } else {
-            core::ffi::CStr::from_ptr(command.cast())
-        });
+        retired::do_cmdline_cmd(command);
         reovim_base::editor_globals::set_trylevel(saved);
         reovim_base::editor_globals::set_suppress_errthrow(false);
         let mut wrong = 0;

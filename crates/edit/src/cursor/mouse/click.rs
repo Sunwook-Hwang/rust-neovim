@@ -653,7 +653,9 @@ pub unsafe fn reovim_do_mouse(
                     c".cc"
                 } else {
                     c".ll"
-                },
+                }
+                .as_ptr()
+                .cast(),
             );
             with_mouse_state(|s| s.got_click = false);
         } else if reovim_base::editor_globals::mod_mask() & 4 != 0

@@ -421,7 +421,10 @@ fn keyword_prefix(
     if count != 0 && !man {
         out.extend_from_slice(format!(".,.+{}", count - 1).as_bytes());
     }
-    crate::value::normal_mode::retired::do_cmdline_cmd(c"tabnew");
+    // SAFETY: Static NUL-terminated `"tabnew"` command on the main editor thread.
+    unsafe {
+        crate::value::normal_mode::retired::do_cmdline_cmd(c"tabnew".as_ptr().cast());
+    }
     out.extend_from_slice(b"terminal ");
     out.extend_from_slice(if count == 0 && program == b"man -s" {
         b"man"
@@ -621,9 +624,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
         } else {
             command.push(0);
             reovim_base::editor_globals::set_g_tag_at_cursor(1);
-            crate::value::normal_mode::retired::do_cmdline_cmd(
-                core::ffi::CStr::from_bytes_until_nul(&command).unwrap_or_default(),
-            );
+            crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr());
             reovim_base::editor_globals::set_g_tag_at_cursor(0);
             if keyword && !ex && !help {
                 reovim_base::editor_globals::set_restart_edit(i32::from(b'i'));

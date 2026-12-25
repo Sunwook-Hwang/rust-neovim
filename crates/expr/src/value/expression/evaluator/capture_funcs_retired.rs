@@ -10,7 +10,10 @@ pub(crate) const LIST_FLAGS: i32 = 0x02 | 0x01 | 0x04 | 0x08;
 
 /// `do_cmdline_cmd(command)`.
 pub(super) fn reovim_capture_command(command: &core::ffi::CStr) {
-    do_cmdline_cmd(command);
+    // SAFETY: `command` is a valid NUL-terminated Ex command C string on the editor main thread.
+    unsafe {
+        do_cmdline_cmd(command.as_ptr().cast());
+    }
 }
 /// Runs the lines of the List `cookie` walks as Ex commands.
 pub(super) fn reovim_capture_lines(cookie: &mut ListLineCookie) {

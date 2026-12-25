@@ -73,11 +73,14 @@ pub(super) fn handle_tag(tag: Option<&CStr>) {
     cmd.extend_from_slice(tag_bytes);
     let mut cmd_buf = [0u8; host::IOSIZE];
     crate::message::copy_fixed_message(&mut cmd_buf, &cmd);
-    do_cmdline_cmd(CStr::from_bytes_until_nul(&cmd_buf).unwrap_or_default());
-    host::startup_time_msg(c"jumping to tag");
-    if reovim_base::editor_globals::swap_exists_did_quit() {
-        ui_call_error_exit(1);
-        super::getout(1);
+    // SAFETY: `cmd_buf` is NUL-terminated and runs on the editor main thread during startup.
+    unsafe {
+        do_cmdline_cmd(cmd_buf.as_ptr());
+        host::startup_time_msg(c"jumping to tag");
+        if reovim_base::editor_globals::swap_exists_did_quit() {
+            ui_call_error_exit(1);
+            super::getout(1);
+        }
     }
 }
 
@@ -112,11 +115,14 @@ pub(super) fn read_stdin() {
             let curbuf_after =
                 crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
             let empty = buf_is_empty(curbuf_after);
-            let run =
-                |text: String| do_cmdline_cmd(&std::ffi::CString::new(text).unwrap_or_default());
-            run(format!("silent! buffer {initial_handle}"));
+            let mut command = [0u8; 100];
+            let text = format!("silent! buffer {initial_handle}");
+            crate::message::copy_fixed_message(&mut command, text.as_bytes());
+            do_cmdline_cmd(command.as_ptr());
             if empty {
-                run(format!("silent! bwipeout! {stdin_handle}"));
+                let text = format!("silent! bwipeout! {stdin_handle}");
+                crate::message::copy_fixed_message(&mut command, text.as_bytes());
+                do_cmdline_cmd(command.as_ptr());
             }
         } else {
             set_buflisted(1);
@@ -125,8 +131,8 @@ pub(super) fn read_stdin() {
                 && buf_is_empty(curbuf_after.as_ptr())
                 && !curbuf_after.read(buf::NEXT).is_null()
             {
-                do_cmdline_cmd(c"silent! bnext");
-                do_cmdline_cmd(c"silent! bwipeout 1");
+                do_cmdline_cmd(c"silent! bnext".as_ptr().cast());
+                do_cmdline_cmd(c"silent! bwipeout 1".as_ptr().cast());
             }
         }
         reovim_base::editor_globals::set_no_wait_return(0);

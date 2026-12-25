@@ -119,7 +119,7 @@ pub(crate) fn reovim_free_all_mem() {
         block_autocmds();
         reovim_base::option_values::EQUALALWAYS.set(false);
         if reovim_base::tabpage_store::count() > 1 {
-            do_cmdline_cmd(c"tabonly!");
+            do_cmdline_cmd(c"tabonly!".as_ptr().cast());
         }
         spell_free_all();
         ex_comclear(ptr::null_mut());
@@ -129,7 +129,7 @@ pub(crate) fn reovim_free_all_mem() {
         .is_null()
         {
             for command in [c"aunmenu *", c"tlunmenu *", c"menutranslate clear"] {
-                do_cmdline_cmd(command);
+                do_cmdline_cmd(command.as_ptr().cast());
             }
             map_clear_mode(
                 *crate::startup::globals_retired::curbuf
@@ -148,7 +148,7 @@ pub(crate) fn reovim_free_all_mem() {
                 true,
             );
             for command in [c"breakdel *", c"profdel *", c"set keymap="] {
-                do_cmdline_cmd(command);
+                do_cmdline_cmd(command.as_ptr().cast());
             }
         }
         free_titles();
