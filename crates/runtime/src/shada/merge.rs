@@ -75,7 +75,6 @@ impl WriterState {
         }
     }
 }
-use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 use crate::upcalls_l3::{
     reovim_upcall_l3_get_search_pattern_timestamp as get_search_pattern_timestamp,
     reovim_upcall_l3_search_pattern_cleared as search_pattern_cleared,
@@ -129,8 +128,9 @@ fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
         } else {
             let curwin = crate::value::window::host::curwin_live().map(|w| w.raw());
             for buf in crate::value::window::host::buffers_live_iter() {
-                let path = buf.read(buf::FULL_NAME);
-                if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
+                if let Some(path) = buf.read_cstr(buf::FULL_NAME)
+                    && crate::path_fnamecmp_cstr(fname_cstr, path) == 0
+                {
                     let found = mark_get(buf.raw(), curwin, 0, i32::from(m.name));
                     if found.is_some_and(|found| found.timestamp >= entry.timestamp) {
                         return;

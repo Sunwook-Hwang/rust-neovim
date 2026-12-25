@@ -67,12 +67,11 @@ fn reovim_add_pack_plugins(opt: bool, files: &[&CStr], all: bool, mode: PackMode
             super::retired::with_rtp(|rtp_cstr| {
                 let mut rtp = rtp_cstr.to_bytes();
                 while !rtp.is_empty() {
-                    let (_, consumed) = copy_option_part_bytes(rtp, b",", &mut buf);
+                    let (n, consumed) = copy_option_part_bytes(rtp, b",", &mut buf);
                     let skip = skip_to_option_part_offset(&rtp[consumed..]);
                     rtp = &rtp[consumed + skip..];
-                    // SAFETY: `buf` holds a NUL-terminated option part and `file` is a valid `CStr`.
-                    if unsafe { crate::paths::native::fnamecmp(buf.as_ptr(), file.as_ptr().cast()) }
-                        == 0
+                    if let Ok(entry) = CStr::from_bytes_until_nul(&buf[..=n])
+                        && crate::path_fnamecmp_cstr(entry, file) == 0
                     {
                         present = true;
                         break;

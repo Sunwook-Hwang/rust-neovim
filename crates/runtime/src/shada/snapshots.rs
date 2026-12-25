@@ -25,7 +25,6 @@ pub(super) struct Layout {
     pub(super) timestamp: usize,
     pub(super) reg_index: fn(i32) -> i32,
 }
-use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 use crate::value::control::clear::tv_clear;
 use reovim_state::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
@@ -83,9 +82,9 @@ fn reovim_shada_find_buffer(
     }
     let mut found = BufferNumber::NONE;
     for buf in crate::value::window::host::buffers_live_iter() {
-        let path = buf.read(buf::FULL_NAME);
-        // SAFETY: `filename` and non-null `buf::FULL_NAME` are valid NUL-terminated paths on the main thread.
-        if !path.is_null() && unsafe { path_fnamecmp(filename.as_ptr().cast(), path) } == 0 {
+        if let Some(path) = buf.read_cstr(buf::FULL_NAME)
+            && crate::path_fnamecmp_cstr(filename, path) == 0
+        {
             found = BufferNumber::of(buf);
             break;
         }
