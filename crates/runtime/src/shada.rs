@@ -16,7 +16,7 @@ pub(crate) fn write_file(path: *const c_char, nomerge: bool) -> i32 {
     write_file::reovim_shada_write_file(name, nomerge, &mut part)
 }
 use crate::{
-    allocation::{xfree, xmemdupz, xstrdup},
+    allocation::{xfree, xstrdup},
     decoration::ApiString,
     environment::{
         expand::expand_env_owned, home::home_replace, stdpaths::stdpaths_user_state_subpath,

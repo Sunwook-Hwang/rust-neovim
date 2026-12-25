@@ -28,11 +28,9 @@ impl AdditionalBuf {
         if self.count == 0 {
             return ptr::null_mut();
         }
-        let mut raw = Vec::with_capacity(8 + self.bytes.len());
-        raw.extend_from_slice(&self.count.to_ne_bytes());
-        raw.extend_from_slice(&(self.bytes.len() as u32).to_ne_bytes());
-        raw.extend_from_slice(&self.bytes);
-        dupz_bytes(&raw).cast()
+        let size = self.bytes.len() as u32;
+        let head = [self.count.to_ne_bytes(), size.to_ne_bytes()];
+        dup_parts(&[head.as_flattened(), &self.bytes, b"\0"]).cast()
     }
 }
 
@@ -95,16 +93,26 @@ enum Error {
     BufferFile,
     ExtraBytes,
 }
-pub(super) fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates a NUL-terminated copy.
-    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+/// The `parts` one behind the other in one `xmalloc` block of their size.
+fn dup_parts(parts: &[&[u8]]) -> *mut u8 {
+    let len = parts.iter().map(|part| part.len()).sum();
+    // SAFETY: `xmalloc` returns `len` writable bytes, and the parts together have `len`.
+    unsafe {
+        let start = xmalloc(len).cast::<u8>();
+        let mut end = start;
+        for part in parts {
+            ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
+            end = end.add(part.len());
+        }
+        start
+    }
 }
-fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
-    let mut buf = Vec::with_capacity(bytes.len() + 2);
-    buf.extend_from_slice(bytes);
-    buf.push(0);
-    buf.push(sep);
-    dupz_bytes(&buf)
+pub(super) fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
+    dup_parts(&[bytes, b"\0"])
+}
+/// A history line as the editor keeps it: the text, its NUL and the separator behind that.
+pub(super) fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
+    dup_parts(&[bytes, &[0, sep]])
 }
 fn dup_api_string(bytes: &[u8]) -> ApiString {
     ApiString {
@@ -625,7 +633,7 @@ impl<'a> Reader<'a> {
                 };
                 *h = History {
                     kind,
-                    text: dupz_with_sep(s, separator),
+                    text: ptr::null_mut(),
                     bytes: s.into(),
                     separator,
                 };

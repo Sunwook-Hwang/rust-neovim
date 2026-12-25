@@ -39,6 +39,7 @@ pub(super) struct Mark {
 #[derive(Clone)]
 pub(super) struct History {
     pub kind: u8,
+    /// The line of the editor; null for one from a file, which gets its own when the editor takes it.
     pub text: *mut u8,
     /// The text, shared with the list that finds an entry by it.
     pub bytes: Rc<[u8]>,
@@ -560,7 +561,11 @@ pub(super) fn reovim_shada_hms_to_he_array(p: &mut Merger, out: &mut [HistoryEnt
         let EntryData::History(ref h) = e.data else {
             continue;
         };
-        let text = h.text;
+        let text = if h.text.is_null() {
+            super::parse::dupz_with_sep(&h.bytes, h.separator)
+        } else {
+            h.text
+        };
         let length = h.bytes.len();
         let extra = e.extra;
         let timestamp = e.timestamp;
