@@ -211,11 +211,16 @@ pub(super) fn validate_statusline(value: &[u8], keys: &[u8]) -> Result<(), Statu
                 if value.get(i).copied() == Some(b'}') {
                     return Err(StatuslineError::IllegalChar(b'}'));
                 }
-                while i < value.len() && (value[i] != b'}' || value[i - 1] != b'%') {
+                // Up to the `}` behind a `%`.
+                loop {
+                    let Some(brace) = memchr::memchr(b'}', &value[i..]) else {
+                        return Err(StatuslineError::UnclosedExpression);
+                    };
+                    i += brace;
+                    if value[i - 1] == b'%' {
+                        break;
+                    }
                     i += 1;
-                }
-                if i >= value.len() {
-                    return Err(StatuslineError::UnclosedExpression);
                 }
             } else if value.get(i).copied() != Some(b'}') {
                 match value[i..].iter().position(|&ch| ch == b'}') {
@@ -716,6 +721,13 @@ mod tests {
         assert_eq!(validate_statusline(b"%f %(%l/%L%)", keys), Ok(()));
         assert_eq!(validate_statusline(b"%{v:lnum}", keys), Ok(()));
         assert_eq!(validate_statusline(b"%{%v:lnum%}", keys), Ok(()));
+        assert_eq!(validate_statusline(b"%{%a}b%}%f", keys), Ok(()));
+        for unclosed in [&b"%{%"[..], b"%{%a", b"%{%a}", b"%{%a}b}"] {
+            assert_eq!(
+                validate_statusline(unclosed, keys),
+                Err(StatuslineError::UnclosedExpression)
+            );
+        }
         assert_eq!(
             validate_statusline(b"%{%}", keys),
             Err(StatuslineError::IllegalChar(b'}'))

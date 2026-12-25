@@ -322,6 +322,7 @@ dependencies = [
 name = "reovim-options"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
  "reovim-state",
 ]

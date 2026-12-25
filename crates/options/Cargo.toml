@@ -5,5 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
+memchr = "2.8"
 reovim-base = { path = "../base" }
 reovim-state = { path = "../state" }
