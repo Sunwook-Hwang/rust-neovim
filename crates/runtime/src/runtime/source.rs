@@ -1,9 +1,9 @@
 //! Select and source runtime and package files, preserving runtimepath and packpath order.
-use super::search::reovim_do_in_cached_path;
+use super::search::{Visit, reovim_do_in_cached_path, search_path};
 use crate::value::abi_types::Exarg;
 use core::{
     ffi::{CStr, c_void},
-    ptr, slice,
+    ptr,
 };
 
 pub(super) type Callback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
@@ -85,8 +85,9 @@ pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
     do_in_runtimepath(
         CStr::from_bytes_until_nul(arg).ok(),
         flags,
-        reovim_source_callback,
-        ptr::null_mut(),
+        &mut |files, all| {
+            source_all(files, all, ptr::null_mut());
+        },
     );
 }
 
@@ -119,19 +120,20 @@ pub(super) fn reovim_set_context_in_runtime_cmd(
     *pattern = rest.as_ptr().cast_mut().cast();
 }
 
-fn source_matching(files: &[*mut u8], all: bool, cookie: *mut c_void, ext: Option<&CStr>) -> bool {
+fn source_matching(files: &[&CStr], all: bool, cookie: *mut c_void, ext: Option<&CStr>) -> bool {
     let mut sourced = false;
-    // SAFETY: Each pointer in `files` is a valid NUL-terminated path and `cookie` is forwarded to `reovim_do_source`.
+    // SAFETY: Each `CStr` in `files` is a valid NUL-terminated path and `cookie` is forwarded to `reovim_do_source`.
     unsafe {
         for &name in files {
+            let raw = name.as_ptr().cast_mut().cast();
             let matches = if let Some(ext) = ext {
-                crate::paths::native::path_with_extension(name, ext.as_ptr().cast())
+                crate::paths::native::path_with_extension(raw, ext.as_ptr().cast())
             } else {
-                !crate::paths::native::path_with_extension(name, c"vim".as_ptr().cast())
-                    && !crate::paths::native::path_with_extension(name, c"lua".as_ptr().cast())
+                !crate::paths::native::path_with_extension(raw, c"vim".as_ptr().cast())
+                    && !crate::paths::native::path_with_extension(raw, c"lua".as_ptr().cast())
             };
             if matches {
-                super::commands::reovim_do_source(name, false, 0, cookie.cast());
+                super::commands::reovim_do_source(raw, false, 0, cookie.cast());
                 sourced = true;
                 if !all {
                     break;
@@ -142,7 +144,7 @@ fn source_matching(files: &[*mut u8], all: bool, cookie: *mut c_void, ext: Optio
     sourced
 }
 
-pub(super) fn source_vim_lua(files: &[*mut u8], all: bool, cookie: *mut c_void) -> bool {
+pub(super) fn source_vim_lua(files: &[&CStr], all: bool, cookie: *mut c_void) -> bool {
     let vim = source_matching(files, all, cookie, Some(c"vim"));
     if vim && !all {
         return true;
@@ -151,25 +153,7 @@ pub(super) fn source_vim_lua(files: &[*mut u8], all: bool, cookie: *mut c_void) 
     vim || lua
 }
 
-pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
-    count: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    // SAFETY: `files` points to `count` valid NUL-terminated path pointers.
-    let files = unsafe { slice::from_raw_parts(files, count.max(0) as usize) };
-    source_vim_lua(files, all, cookie)
-}
-
-pub(super) unsafe extern "C" fn reovim_source_callback(
-    count: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    // SAFETY: `files` points to `count` valid NUL-terminated path pointers.
-    let files = unsafe { slice::from_raw_parts(files, count.max(0) as usize) };
+pub(super) fn source_all(files: &[&CStr], all: bool, cookie: *mut c_void) -> bool {
     let known = source_vim_lua(files, all, cookie);
     if known && !all {
         return true;
@@ -185,20 +169,11 @@ pub(super) fn reovim_do_in_path_and_pp(
     path: &CStr,
     name: Option<&CStr>,
     flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
+    visit: &mut Visit<'_>,
 ) -> i32 {
-    let raw_name = |s: Option<&CStr>| s.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
     let mut done = 0;
     if flags & NO_RTP == 0 {
-        done = super::search::reovim_do_in_path(
-            path.as_ptr().cast(),
-            c"".as_ptr().cast(),
-            raw_name(non_empty_cstr(name)),
-            flags,
-            callback,
-            cookie,
-        );
+        done = i32::from(search_path(path, c"", non_empty_cstr(name), flags, visit));
     }
     let (start, short_start) = if flags & AFTER != 0 {
         (c"pack/*/start/*/after/", c"start/*/after/")
@@ -215,36 +190,30 @@ pub(super) fn reovim_do_in_path_and_pp(
                 if done != 0 && flags & ALL == 0 {
                     break;
                 }
-                done |= super::search::reovim_do_in_path(
-                    packpath.as_ptr().cast(),
-                    part.as_ptr().cast(),
-                    raw_name(name),
-                    search_flags,
-                    callback,
-                    cookie,
-                );
+                done |= i32::from(search_path(&packpath, part, name, search_flags, visit));
             }
         }
     }
     done
 }
 
-pub(super) fn do_in_runtimepath(
-    name: Option<&CStr>,
-    mut flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
+pub(super) fn do_in_runtimepath(name: Option<&CStr>, mut flags: i32, visit: &mut Visit<'_>) -> i32 {
     let mut done = 0;
     if flags & NO_RTP == 0 {
-        done = reovim_do_in_cached_path(non_empty_cstr(name), flags, callback, cookie);
+        done = reovim_do_in_cached_path(non_empty_cstr(name), flags, visit);
         flags = (flags & !START) | NO_RTP;
     }
     if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
         let rtp = super::retired::rtp_cstring();
-        done |= reovim_do_in_path_and_pp(&rtp, name, flags, callback, cookie);
+        done |= reovim_do_in_path_and_pp(&rtp, name, flags, visit);
     }
     done
+}
+
+fn do_in_runtimepath_raw(name: *mut u8, flags: i32, visit: &mut Visit<'_>) -> i32 {
+    // SAFETY: `name` is null or a valid NUL-terminated C string on the main thread.
+    let name_opt = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
+    do_in_runtimepath(name_opt, flags, visit)
 }
 
 pub(crate) fn reovim_do_in_runtimepath(
@@ -253,33 +222,34 @@ pub(crate) fn reovim_do_in_runtimepath(
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
-    // SAFETY: `name` is null or a valid NUL-terminated C string on the main thread.
-    let name_opt = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
-    do_in_runtimepath(name_opt, flags, callback, cookie)
+    do_in_runtimepath_raw(name, flags, &mut |files, all| {
+        let ptrs: Vec<*mut u8> = files.iter().map(|s| s.as_ptr().cast_mut().cast()).collect();
+        // SAFETY: `callback` takes `cookie` and an array of NUL-terminated paths it only reads.
+        unsafe {
+            callback(ptrs.len() as i32, ptrs.as_ptr().cast_mut(), all, cookie);
+        }
+    })
 }
 
 pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
-    reovim_do_in_runtimepath(name, flags, reovim_source_callback, ptr::null_mut())
+    do_in_runtimepath_raw(name, flags, &mut |files, all| {
+        source_all(files, all, ptr::null_mut());
+    })
 }
 pub(crate) fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
-    reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
+    do_in_runtimepath_raw(name, flags, &mut |files, all| {
+        source_vim_lua(files, all, ptr::null_mut());
+    })
 }
 pub(super) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
-    do_in_runtimepath(
-        Some(name),
-        flags,
-        reovim_source_callback_vim_lua,
-        ptr::null_mut(),
-    )
+    do_in_runtimepath(Some(name), flags, &mut |files, all| {
+        source_vim_lua(files, all, ptr::null_mut());
+    })
 }
 pub(super) fn reovim_source_in_path_vim_lua(path: &CStr, name: &CStr, flags: i32) -> i32 {
-    reovim_do_in_path_and_pp(
-        path,
-        Some(name),
-        flags,
-        reovim_source_callback_vim_lua,
-        ptr::null_mut(),
-    )
+    reovim_do_in_path_and_pp(path, Some(name), flags, &mut |files, all| {
+        source_vim_lua(files, all, ptr::null_mut());
+    })
 }
 
 #[cfg(test)]

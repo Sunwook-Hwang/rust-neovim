@@ -1,5 +1,5 @@
 //! Resolve Vimscript autoload names and remember scripts already requested by the editor.
-use super::source::{START, do_in_runtimepath, reovim_source_callback};
+use super::source::{START, do_in_runtimepath, source_all};
 use crate::allocation::xmemdupz;
 use core::{ffi::CStr, slice};
 use std::{
@@ -57,12 +57,9 @@ pub(crate) fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) 
     path.push(0);
     let mut sid = 0_i32;
     CStr::from_bytes_with_nul(&path).is_ok_and(|cstr| {
-        do_in_runtimepath(
-            Some(cstr),
-            START,
-            reovim_source_callback,
-            (&raw mut sid).cast(),
-        ) != 0
+        do_in_runtimepath(Some(cstr), START, &mut |files, all| {
+            source_all(files, all, (&raw mut sid).cast());
+        }) != 0
     })
 }
 

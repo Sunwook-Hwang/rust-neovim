@@ -1,6 +1,7 @@
 //! Manage the main-thread runtime search cache and its locked worker-thread copy.
 use crate::message;
 use core::{
+    ffi::CStr,
     ptr,
     sync::atomic::{AtomicI8, AtomicU64, Ordering},
 };
@@ -53,8 +54,8 @@ impl Item {
     }
 
     #[inline]
-    pub(super) fn as_mut_c_ptr(&self) -> *mut u8 {
-        self.path.as_ptr().cast_mut()
+    pub(super) fn as_c_str(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.path).unwrap_or(c"")
     }
 
     #[inline]

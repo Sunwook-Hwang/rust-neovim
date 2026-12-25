@@ -2,10 +2,7 @@
 use super::{
     cache::reovim_update_runtime_search_path_thread,
     search::{path_limit, reovim_do_in_path, visit_files},
-    source::{
-        AFTER, ALL, Callback, reovim_source_callback_vim_lua, reovim_source_in_path_vim_lua,
-        source_runtime_vim_lua,
-    },
+    source::{AFTER, ALL, Callback, reovim_source_in_path_vim_lua, source_runtime_vim_lua},
 };
 use crate::{
     allocation::xfree, upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
