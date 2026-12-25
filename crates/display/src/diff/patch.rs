@@ -14,29 +14,38 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    ptr,
+    ptr::{self, NonNull},
 };
 use std::ffi::CString;
 
-struct TempFile(*mut u8);
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is null or a heap-allocated NUL-terminated path from `vim_tempname`.
+struct TempFile {
+    raw: NonNull<u8>,
+    path: CString,
+}
+impl TempFile {
+    fn new() -> Option<Self> {
+        // SAFETY: `vim_tempname` returns null or a caller-owned NUL-terminated heap path.
         unsafe {
-            if !self.0.is_null() {
-                os_remove(CStr::from_ptr(self.0.cast()));
-            }
-            xfree(self.0.cast());
+            let raw = NonNull::new(vim_tempname())?;
+            let path = CStr::from_ptr(raw.as_ptr().cast()).to_owned();
+            Some(Self { raw, path })
         }
     }
+    fn as_ptr(&self) -> *mut u8 {
+        self.raw.as_ptr()
+    }
+    fn as_cstr(&self) -> &CStr {
+        &self.path
+    }
+    fn as_bytes(&self) -> &[u8] {
+        self.path.as_bytes()
+    }
 }
-
-fn bytes<'a>(name: *const u8) -> &'a [u8] {
-    if name.is_null() {
-        &[]
-    } else {
-        // SAFETY: Non-null `name` is a valid NUL-terminated C string live for `'a`.
-        unsafe { CStr::from_ptr(name.cast()).to_bytes() }
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        os_remove(&self.path);
+        // SAFETY: `self.raw` was allocated by `vim_tempname` and is freed once on drop.
+        unsafe { xfree(self.raw.as_ptr().cast()) };
     }
 }
 fn error(code: i32) {
@@ -53,31 +62,43 @@ fn enter_tempdir() -> Option<CString> {
     Some(current.to_owned())
 }
 
-fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
-    // SAFETY: Caller passes live `Exarg` and valid NUL-terminated `orig`/`new` paths.
+fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
+    // SAFETY: `arg`, `orig`, and `new` are valid NUL-terminated paths; `full` and `escaped` are
+    // freed locally before returning.
     unsafe {
+        let arg_ptr: *const u8 = arg.as_ptr().cast();
         #[cfg(unix)]
-        let full = crate::paths::full_name_save((*e).arg, false);
+        let full = crate::paths::full_name_save(arg_ptr, false);
         #[cfg(unix)]
-        let patch = if full.is_null() { (*e).arg } else { full };
+        let patch = if full.is_null() {
+            arg_ptr
+        } else {
+            full.cast_const()
+        };
         #[cfg(not(unix))]
-        let patch = (*e).arg;
+        let patch = arg_ptr;
         let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(patch, true, true);
         #[cfg(unix)]
         let directory = enter_tempdir();
         if reovim_base::option_values::PATCHEXPR.first_byte() != 0 {
-            // The argument may have changed during directory handling.
-            #[cfg(unix)]
-            let patch = if full.is_null() { (*e).arg } else { full };
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_patch(orig, patch, new);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_patch(
+                orig.as_ptr().cast_const(),
+                patch,
+                new.as_ptr().cast_const(),
+            );
         } else {
+            let escaped_bytes = if escaped.is_null() {
+                &[][..]
+            } else {
+                CStr::from_ptr(escaped.cast()).to_bytes()
+            };
             let mut command = [
                 b"patch -o ".as_slice(),
-                bytes(new),
+                new.as_bytes(),
                 b" ",
-                bytes(orig),
+                orig.as_bytes(),
                 b" < ",
-                bytes(escaped),
+                escaped_bytes,
                 b"\0",
             ]
             .concat();
@@ -96,10 +117,10 @@ fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
             xfree(full.cast());
         }
         xfree(escaped.cast());
-        for suffix in [b".orig".as_slice(), b".rej"] {
-            if let Ok(left) = CString::new([bytes(new), suffix].concat()) {
-                os_remove(&left);
-            }
+    }
+    for suffix in [b".orig".as_slice(), b".rej"] {
+        if let Ok(left) = CString::new([new.as_bytes(), suffix].concat()) {
+            os_remove(&left);
         }
     }
 }
@@ -108,15 +129,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();
-        let orig = TempFile(vim_tempname());
-        let new = TempFile(vim_tempname());
-        if orig.0.is_null() || new.0.is_null() {
+        let (Some(orig), Some(new)) = (TempFile::new(), TempFile::new()) else {
             return;
-        }
+        };
         let buf = *crate::value::window::host::current_buf();
         if window::reovim_buf_write(
             buf,
-            orig.0,
+            orig.as_ptr(),
             ptr::null_mut(),
             1,
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
@@ -130,8 +149,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
         {
             return;
         }
-        apply(e, orig.0, new.0);
-        if !has_nonempty_file(CStr::from_ptr(new.0.cast())) {
+        let arg = if (*e).arg.is_null() {
+            c""
+        } else {
+            CStr::from_ptr((*e).arg.cast())
+        };
+        apply(arg, &orig, &new);
+        if !has_nonempty_file(new.as_cstr()) {
             error(6);
             return;
         }
@@ -140,8 +164,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
         )
         .read(reovim_state::typed_refs::buf::FNAME)
         .cast_const();
-        let name = (!fname.is_null()).then(|| [bytes(fname), b".new\0"].concat());
-        if windows::open_patch(e, old, new.0)
+        let name = (!fname.is_null())
+            .then(|| [CStr::from_ptr(fname.cast()).to_bytes(), b".new\0"].concat());
+        if windows::open_patch(e, old, new.as_ptr())
             && let Some(mut name) = name
         {
             (*e).arg = name.as_mut_ptr();

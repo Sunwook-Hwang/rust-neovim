@@ -149,21 +149,21 @@ fn parse_provider_line_result(status: bool, items: &[ApiObject]) -> Option<Resul
 }
 
 /// Safe slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
-fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
+fn native_vec_slice<T>(vec: &NativeVec<T>) -> &[T] {
     if vec.size == 0 || vec.items.is_null() {
         &[]
     } else {
-        // SAFETY: Caller guarantees `vec.items` is valid for `vec.size` initialized `T` elements.
+        // SAFETY: `vec.items` is valid for `vec.size` initialized `T` elements for the borrow of `vec`.
         unsafe { core::slice::from_raw_parts(vec.items, vec.size) }
     }
 }
 
 /// Safe mutable slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
-pub(crate) fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
+fn native_vec_slice_mut<T>(vec: &mut NativeVec<T>) -> &mut [T] {
     if vec.size == 0 || vec.items.is_null() {
         &mut []
     } else {
-        // SAFETY: Caller guarantees `vec.items` is uniquely valid for `vec.size` initialized `T` elements.
+        // SAFETY: `vec.items` is uniquely valid for `vec.size` initialized `T` elements for the borrow of `vec`.
         unsafe { core::slice::from_raw_parts_mut(vec.items, vec.size) }
     }
 }
@@ -199,37 +199,6 @@ impl DecorProviders {
         crate::startup::globals_retired::display_tick
             .get()
             .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn running(&self) -> *mut bool {
-        crate::startup::globals_retired::decor_state
-            .get()
-            .wrapping_byte_add(core::mem::offset_of!(DecorState, running_provider))
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_end(&self) -> *const i32 {
-        crate::startup::globals_retired::decor_state
-            .get()
-            .cast_const()
-            .wrapping_byte_add(core::mem::offset_of!(DecorState, current_end))
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn future_begin(&self) -> *const i32 {
-        crate::startup::globals_retired::decor_state
-            .get()
-            .cast_const()
-            .wrapping_byte_add(core::mem::offset_of!(DecorState, future_begin))
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ranges_size(&self) -> *const usize {
-        crate::startup::globals_retired::decor_state
-            .get()
-            .cast_const()
-            .wrapping_byte_add(core::mem::offset_of!(DecorState, indices.size))
             .cast()
     }
     #[inline]
@@ -476,7 +445,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
     // SAFETY: Caller passes a live `win_T` and `decor_state`/`textlock` are process-lifetime main-thread globals.
     unsafe {
         let win = LiveWindow::from_raw(window).expect("non-null window");
-        debug_assert!(*h.current_end() == 0 && *h.future_begin() == *h.ranges_size() as i32);
+        debug_assert!(with_decor_state(
+            |s| s.current_end == 0 && s.future_begin == s.indices.size as i32
+        ));
         if crate::decoration_provider::provider_count() > 0
             || crate::decoration_provider::has_native_on_win()
         {
@@ -550,7 +521,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
     // SAFETY: Caller passes a live `win_T` and `decor_state.running_provider` is a main-thread global.
     unsafe {
         let win = LiveWindow::from_raw(window).expect("non-null window");
-        *h.running() = true;
+        with_decor_state(|s| s.running_provider = true);
         let mut i = 0;
         while i < crate::decoration_provider::provider_count() {
             let line_ref = crate::decoration_provider::with_provider(i, |p| {
@@ -579,7 +550,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
             }
             i += 1;
         }
-        *h.running() = false;
+        with_decor_state(|s| s.running_provider = false);
     }
     crate::key_trace::record_decor_line(trace_t0);
 }
@@ -596,7 +567,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
     // SAFETY: Caller passes a live `win_T` and `decor_state`/`textlock` are process-lifetime main-thread globals.
     unsafe {
         let win = LiveWindow::from_raw(window).expect("non-null window");
-        *h.running() = true;
+        with_decor_state(|s| s.running_provider = true);
         let mut i = 0;
         while i < crate::decoration_provider::provider_count() {
             let range_ref = crate::decoration_provider::with_provider(i, |p| {
@@ -659,7 +630,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
             *h.textlock() -= 1;
             let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
         }
-        *h.running() = false;
+        with_decor_state(|s| s.running_provider = false);
     }
 }
 fn providers_invoke_buf(buf: LiveBuffer<'_>) {
@@ -718,9 +689,8 @@ fn providers_invoke_end() {
 pub extern "C" fn reovim_decor_providers_invoke_end() {
     providers_invoke_end();
 }
-/// # Safety
-/// Host points to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
+/// Invalidates all decoration provider highlight caches and re-resolves the active namespace.
+pub extern "C" fn reovim_decor_provider_invalidate_hl() {
     crate::decoration_provider::invalidate_all_provider_hl_caches();
     if reovim_base::editor_globals::ns_hl_active() != 0 {
         reovim_base::editor_globals::set_ns_hl_active(-1);
@@ -812,18 +782,6 @@ impl Decorations {
         crate::decoration_retired::set_pending_sign_head(index);
     }
     #[inline(always)]
-    pub(crate) fn running(&self) -> *const bool {
-        crate::startup::globals_retired::decor_state
-            .get()
-            .cast_const()
-            .wrapping_byte_add(core::mem::offset_of!(DecorState, running_provider))
-            .cast()
-    }
-    #[inline(always)]
-    pub fn win_min_sign_width(&self) -> usize {
-        676
-    }
-    #[inline(always)]
     pub fn buf_sign_count(&self) -> usize {
         12440
     }
@@ -834,10 +792,6 @@ impl Decorations {
     #[inline(always)]
     pub fn buf_marktree(&self) -> usize {
         12504
-    }
-    #[inline(always)]
-    pub fn win_conceallevel(&self) -> usize {
-        1128
     }
     #[inline(always)]
     pub fn buf_sign_auto(&self) -> usize {
@@ -861,14 +815,14 @@ const INVALID_DECOR: u32 = u32::MAX;
 #[inline]
 fn decor_items_slice<'a>() -> &'a [SignHighlight] {
     // SAFETY: `Decorations.items()` points to the live `decor_items` `NativeVec` on the main thread.
-    let vec = unsafe { &*Decorations.items() };
+    let vec: &'a NativeVec<SignHighlight> = unsafe { &*Decorations.items() };
     native_vec_slice(vec)
 }
 
 #[inline]
 fn decor_items_slice_mut<'a>() -> &'a mut [SignHighlight] {
     // SAFETY: `Decorations.items()` points to the live `decor_items` `NativeVec` on the main thread.
-    let vec = unsafe { &mut *Decorations.items() };
+    let vec: &'a mut NativeVec<SignHighlight> = unsafe { &mut *Decorations.items() };
     native_vec_slice_mut(vec)
 }
 
@@ -930,7 +884,7 @@ pub fn decor_put_sh(item: SignHighlight) -> u32 {
     }
 }
 /// # Safety
-/// Host points to native decoration storage.
+/// Host points to native decoration storage, and `item.sign_name`/`item.url` obey `SignHighlight` ownership invariants.
 pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
     decor_put_sh(item)
 }
@@ -1010,10 +964,9 @@ fn decor_free(decor: InlineDecoration) {
         return;
     };
     let h = &Decorations;
-    // SAFETY: `decor.ext == true` tags `ext`, and `running`/`vt` remain live on the main thread.
-    let running = unsafe {
-        let running = *h.running();
-        if running {
+    if with_decor_state(|s| s.running_provider) {
+        // SAFETY: `decor.ext == true` tags `ext`, and its `VirtText` nodes remain live on the main thread.
+        unsafe {
             let mut vt = ext.virtual_text;
             while !vt.is_null() {
                 if (*vt).next.is_null() {
@@ -1024,9 +977,6 @@ fn decor_free(decor: InlineDecoration) {
                 vt = (*vt).next;
             }
         }
-        running
-    };
-    if running {
         let items = decor_items_slice_mut();
         let mut index = ext.sign_index;
         while index != INVALID_DECOR {
@@ -3088,7 +3038,8 @@ const VIRT_TEXT_POS_CSTRS: [&core::ffi::CStr; 6] = [
     c"win_col",
 ];
 
-/// Populates `dict` with legacy decoration fields for `decor` (caller must provide enough capacity).
+/// Populates `dict` with legacy decoration fields for `decor`.
+/// Panics if `dict` lacks capacity for the populated entries.
 pub fn decor_to_dict_legacy(
     dict: &mut ApiDict,
     decor: InlineDecoration,
