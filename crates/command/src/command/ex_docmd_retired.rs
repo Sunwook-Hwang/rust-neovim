@@ -24,7 +24,7 @@ pub(super) use crate::{
         ranges::Exarg,
     },
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
-    garray::{GArray, string_len},
+    garray::GArray,
     options::{OptionData, OptionString, OptionValue},
     regex::Prog,
     value::{
@@ -145,18 +145,14 @@ const fn modifier(name: &'static CStr, minimum: i32, count: i32) -> Modifier {
 }
 
 #[inline(always)]
-fn borrowed(text: *const u8) -> ApiString {
-    if text.is_null() {
-        return ApiString {
+fn borrowed_opt_cstr(text: Option<&CStr>) -> ApiString {
+    text.map_or(
+        ApiString {
             data: ptr::null_mut(),
             size: 0,
-        };
-    }
-    ApiString {
-        data: text.cast_mut(),
-        // SAFETY: Caller passes a valid non-null NUL-terminated byte string.
-        size: unsafe { string_len(text) },
-    }
+        },
+        borrowed_cstr,
+    )
 }
 
 pub(super) use crate::ex_cmds_table::{CMDIDXS1, CMDIDXS2, CMDNAMES, COMMAND_COUNT};
@@ -930,18 +926,12 @@ impl UiLuaCommand {
     }
 }
 
-pub(super) extern "C-unwind" fn reovim_ui_command_lua(
-    kind: i32,
-    mods: *const u8,
-    modslen: usize,
-    arg: *const u8,
-    err: *mut ApiError,
-) {
+pub(super) fn reovim_ui_command_lua(kind: i32, mods: &[u8], arg: &CStr, err: &mut ApiError) {
     let command = UiLuaCommand::from_raw(kind);
-    let arg_obj = api_object_str(borrowed(arg));
+    let arg_obj = api_object_str(borrowed_cstr(arg));
     let mods_obj = api_object_str(ApiString {
-        data: mods.cast_mut(),
-        size: modslen,
+        data: mods.as_ptr().cast_mut(),
+        size: mods.len(),
     });
     let (mut items, count) = match command {
         UiLuaCommand::CheckHealth => ([mods_obj, arg_obj], 2),
@@ -1014,8 +1004,13 @@ pub(super) fn reovim_ui_command_error(error: UiCommandError<'_>) {
     }
 }
 
-pub(crate) extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
-    set_option_direct(OPT_EVENTIGNORE, string_optval(borrowed(value)), 0, SID_NONE);
+pub(crate) fn reovim_dispatch_eventignore(value: Option<&CStr>) {
+    set_option_direct(
+        OPT_EVENTIGNORE,
+        string_optval(borrowed_opt_cstr(value)),
+        0,
+        SID_NONE,
+    );
 }
 
 pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
@@ -1900,9 +1895,12 @@ mod tests {
 
     #[test]
     fn safe_constructors_and_skip_flags_match_expected_invariants() {
-        let null_str = borrowed(ptr::null());
+        let null_str = borrowed_opt_cstr(None);
         assert!(null_str.data.is_null());
         assert_eq!(null_str.size, 0);
+        let some_str = borrowed_opt_cstr(Some(c"all"));
+        assert!(!some_str.data.is_null());
+        assert_eq!(some_str.size, 3);
 
         let ex = empty_exarg();
         assert!(ex.arg.is_null());

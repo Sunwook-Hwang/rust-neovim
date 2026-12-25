@@ -184,7 +184,7 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
             len = super::ex_docmd_retired::add_current_win_cmd_modifiers(&mut mods, &mut multi);
             assert!(len < mods.len());
         }
-        super::ex_docmd_retired::reovim_ui_command_lua(0, mods.as_ptr(), len, e.arg, &mut error);
+        super::ex_docmd_retired::reovim_ui_command_lua(0, &mods[..len], e.arg_cstr(), &mut error);
         if error.kind == -1 {
             return;
         }
@@ -209,7 +209,7 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
 }
 pub(crate) fn reovim_ex_lsp(e: &mut ExCommand<'_>) {
     let mut error = empty_error();
-    super::ex_docmd_retired::reovim_ui_command_lua(1, ptr::null(), 0, e.arg, &mut error);
+    super::ex_docmd_retired::reovim_ui_command_lua(1, &[], e.arg_cstr(), &mut error);
     // SAFETY: `error` was filled by the call above; its message is NUL-terminated when set and freed once.
     unsafe {
         if error.kind != -1 {

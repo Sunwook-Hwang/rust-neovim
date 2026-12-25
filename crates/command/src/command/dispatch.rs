@@ -15,7 +15,10 @@ use crate::{
     garray::string_len,
     regex::Match,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 use reovim_features::ex_command::ExCommand;
 #[repr(C)]
 pub struct NativeModifiers {
@@ -79,7 +82,7 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
                     .as_ptr()
                     .cast(),
             );
-            super::ex_docmd_retired::reovim_dispatch_eventignore(c"all".as_ptr().cast());
+            super::ex_docmd_retired::reovim_dispatch_eventignore(Some(c"all"));
         }
     }
 }
@@ -96,7 +99,9 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
             (*mods).sandbox = 0;
         }
         if !(*mods).saved_eventignore.is_null() {
-            super::ex_docmd_retired::reovim_dispatch_eventignore((*mods).saved_eventignore);
+            super::ex_docmd_retired::reovim_dispatch_eventignore(Some(CStr::from_ptr(
+                (*mods).saved_eventignore.cast(),
+            )));
             crate::options::strings::free_string_option((*mods).saved_eventignore);
             (*mods).saved_eventignore = ptr::null_mut();
         }
