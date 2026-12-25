@@ -119,8 +119,10 @@ pub(crate) unsafe extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
         1
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_has_conpty_working() -> bool {
+pub(crate) extern "C" fn reovim_os_has_conpty_working() -> bool {
     static WORKING: OnceLock<bool> = OnceLock::new();
+    // SAFETY: `OnceLock::get_or_init` synchronizes initialization so `reovim_os_dyn_conpty_init`
+    // runs at most once to populate the ConPTY function pointers from `kernel32.dll`.
     *WORKING.get_or_init(|| unsafe { reovim_os_dyn_conpty_init() != 0 })
 }
 fn coord(width: u16, height: u16) -> Coord {
@@ -130,15 +132,23 @@ fn coord(width: u16, height: u16) -> Coord {
         y: height as i16,
     }
 }
-unsafe fn pipe(name: *mut *mut u8, direction: &str, count: u32, attrs: &mut Attributes) -> Handle {
+fn pipe(direction: &str, count: u32) -> (*mut u8, Handle) {
+    let text = format!(
+        r"\\.\pipe\nvim-term-{direction}-{}-{count}",
+        std::process::id()
+    );
+    let mut attrs = Attributes {
+        len: size_of::<Attributes>() as u32,
+        descriptor: ptr::null_mut(),
+        inherit: 0,
+    };
+    // SAFETY: `text` is a valid UTF-8 string; `xmemdupz` returns a NUL-terminated heap copy
+    // suitable for `CreateNamedPipeA`, and `attrs` is a valid default-security `Attributes`.
     unsafe {
-        let text = format!(
-            r"\\.\pipe\nvim-term-{direction}-{}-{count}",
-            std::process::id()
-        );
-        *name = xmemdupz(text.as_ptr().cast(), text.len()).cast();
+        let name = xmemdupz(text.as_ptr().cast(), text.len()).cast::<u8>();
         // Duplex byte pipe, first instance, blocking, with one server instance.
-        CreateNamedPipeA(*name, 0x80003, 0, 1, 0, 0, 30000, attrs)
+        let handle = CreateNamedPipeA(name, 0x80003, 0, 1, 0, 0, 30000, &mut attrs);
+        (name, handle)
     }
 }
 unsafe fn init_attributes(p: Handle) -> Result<(), (&'static CStr, u32)> {
@@ -182,17 +192,15 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
     unsafe {
         let count = COUNT.load(Ordering::Relaxed);
         let p = xcalloc(1, reovim_conpty_layout.size);
-        let mut attrs = Attributes {
-            len: size_of::<Attributes>() as u32,
-            descriptor: ptr::null_mut(),
-            inherit: 0,
-        };
-        let from = pipe(input, "in", count, &mut attrs);
+        let (in_name, from) = pipe("in", count);
+        *input = in_name;
         let mut to = INVALID;
         let result = if from == INVALID {
             Err((c"create input pipe failed", GetLastError()))
         } else {
-            to = pipe(output, "out", count, &mut attrs);
+            let (out_name, handle) = pipe("out", count);
+            *output = out_name;
+            to = handle;
             if to == INVALID {
                 Err((c"create output pipe failed", GetLastError()))
             } else if (*pCreatePseudoConsole.get()).unwrap()(
