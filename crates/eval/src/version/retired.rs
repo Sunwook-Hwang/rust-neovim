@@ -25,8 +25,11 @@ use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start
 
 pub use crate::value::abi_types::{Versions, longVersion};
 
+const VERSION_BUILDTYPE: &CStr = c"Build type: Release";
+const VIM_VERSIONS: [&CStr; 5] = [c"8.1", c"8.2", c"9.0", c"9.1", c"9.2"];
+
 pub static version_buildtype: SyncCell<*mut u8> =
-    SyncCell::new(c"Build type: Release".as_ptr().cast_mut().cast());
+    SyncCell::new(VERSION_BUILDTYPE.as_ptr().cast_mut().cast());
 
 /// `rvim <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
 /// version stay Neovim's for plugin compatibility.
@@ -181,26 +184,10 @@ pub extern "C-unwind" fn list_lua_version() {
 }
 
 pub extern "C-unwind" fn list_version() {
-    // SAFETY: Version strings remain live static C strings on the main thread.
-    let (long, build_type, versions) = unsafe {
-        let ver_ptrs = *Versions.get();
-        let versions = [
-            CStr::from_ptr(ver_ptrs[0].cast()),
-            CStr::from_ptr(ver_ptrs[1].cast()),
-            CStr::from_ptr(ver_ptrs[2].cast()),
-            CStr::from_ptr(ver_ptrs[3].cast()),
-            CStr::from_ptr(ver_ptrs[4].cast()),
-        ];
-        (
-            CStr::from_ptr((*longVersion.get()).cast()),
-            CStr::from_ptr((*version_buildtype.get()).cast()),
-            versions,
-        )
-    };
     let info = VersionInfo {
-        long,
-        build_type,
-        versions,
+        long: crate::NVIM_LONG_VERSION,
+        build_type: VERSION_BUILDTYPE,
+        versions: VIM_VERSIONS,
         cflags: None,
         sys_vimrc: Some(c"$VIM/sysinit.vim"),
         vim_dir: Some(reovim_base::editor_globals::DEFAULT_VIM_DIR),
