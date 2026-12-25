@@ -51,50 +51,6 @@ fn lines() -> i32 {
 }
 
 #[inline]
-fn global_rw_at<T: Copy, const N: usize, const OFFSET: usize>(
-    slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-    write: Option<T>,
-) -> T {
-    // A `T` that does not fit the slot is a build error, never a runtime abort (#145).
-    const {
-        assert!(OFFSET + size_of::<T>() <= N);
-        assert!(align_of::<T>() <= 8 && OFFSET.is_multiple_of(align_of::<T>()));
-    };
-    // SAFETY: Single-threaded editor runtime; `slot` is 8-byte aligned `Align8<N>` and bounds/alignment were checked at compile time.
-    unsafe {
-        let ptr = slot.get().cast::<u8>().add(OFFSET).cast::<T>();
-        if let Some(val) = write {
-            ptr.replace(val)
-        } else {
-            *ptr
-        }
-    }
-}
-
-#[inline]
-fn read_global<T: Copy, const N: usize>(
-    slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-) -> T {
-    global_rw_at::<T, N, 0>(slot, None)
-}
-
-#[inline]
-fn write_global<T: Copy, const N: usize>(
-    slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-    value: T,
-) {
-    let _ = global_rw_at::<T, N, 0>(slot, Some(value));
-}
-
-#[inline]
-fn swap_global<T: Copy, const N: usize>(
-    slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-    value: T,
-) -> T {
-    global_rw_at::<T, N, 0>(slot, Some(value))
-}
-
-#[inline]
 fn visual_pos() -> Position {
     reovim_base::editor_globals::VISUAL.get()
 }
