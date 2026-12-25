@@ -87,7 +87,7 @@ entry!("hl_blend_attrs",entry_hl_blend_attrs,(back_attr:i32,front_attr:i32,throu
     super::hl_blend_attrs(back_attr,front_attr,through));
 safe_entry!("syn_attr2entry",entry_syn_attr2entry,(attr:i32)->HlAttrs,super::syn_attr2entry_safe(attr));
 entry!("hl_get_attr_by_id",entry_hl_get_attr_by_id,(attr_id:i64,rgb:bool,arena:*mut Arena,
-    err:*mut ApiError)->ApiDict,super::hl_get_attr_by_id(attr_id,rgb,arena,err));
+    err:*mut ApiError)->ApiDict,super::hl_get_attr_by_id_safe(attr_id,rgb,arena.as_mut(),&mut *err));
 entry!("hlattrs2dict",entry_hlattrs2dict,(hl:*mut ApiDict,hl_attrs:*mut ApiDict,ae:HlAttrs,
     use_rgb:bool,short_keys:bool)->(),dictionary::hlattrs2dict(hl,hl_attrs,ae,use_rgb,short_keys));
 entry!("dict2hlattrs",entry_dict2hlattrs,(dict:*mut KeyHighlight,use_rgb:bool,link_id:*mut i32,
@@ -96,4 +96,4 @@ entry!("dict2hlattrs",entry_dict2hlattrs,(dict:*mut KeyHighlight,use_rgb:bool,li
 entry!("object_to_color",entry_object_to_color,(val:ApiObject,key:*mut u8,rgb:bool,
     err:*mut ApiError)->i32,dictionary::object_to_color(val,key,rgb,err));
 entry!("hl_inspect",entry_hl_inspect,(attr:i32,arena:*mut Arena)->ApiArray,
-    super::hl_inspect(attr,arena));
+    super::hl_inspect_safe(attr,arena.as_mut()));

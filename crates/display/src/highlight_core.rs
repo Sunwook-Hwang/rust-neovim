@@ -13,7 +13,7 @@ use ::core::{
     mem, ptr,
     sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
 };
-use reovim_state::highlight::{HlAttrs, combine, reovim_hl_blend, reovim_hl_force_colors};
+use reovim_state::highlight::{HlAttrs, blend, combine, force_colors};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -832,18 +832,6 @@ pub fn syn_attr2entry_safe(id: i32) -> HlAttrs {
 pub extern "C" fn syn_attr2entry(id: i32) -> HlAttrs {
     syn_attr2entry_safe(id)
 }
-/// # Safety
-/// `arena` is null or a live `Arena` owning the returned dictionary; `error` is a live `ApiError`.
-pub unsafe extern "C" fn hl_get_attr_by_id(
-    id: i64,
-    rgb: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiDict {
-    // SAFETY: Caller passes null or a live `arena` and a live `error`.
-    let (arena, error) = unsafe { (arena.as_mut(), &mut *error) };
-    hl_get_attr_by_id_safe(id, rgb, arena, error)
-}
 /// The attribute dictionary of attribute `id`, allocated in `arena` (the editor heap when `None`).
 pub fn hl_get_attr_by_id_safe(
     id: i64,
@@ -968,16 +956,13 @@ pub fn get_colors_force_safe(mut attrs: HlAttrs) -> HlAttrs {
     let normal_bg = reovim_base::editor_globals::normal_bg();
 
     let dark_bg = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
-    // SAFETY: `attrs` is a valid mutable `HlAttrs` reference and colors are plain integers.
-    unsafe {
-        reovim_hl_force_colors(
-            &mut attrs,
-            normal_fg,
-            normal_bg,
-            reovim_base::editor_globals::normal_sp(),
-            dark_bg,
-        );
-    }
+    force_colors(
+        &mut attrs,
+        normal_fg,
+        normal_bg,
+        reovim_base::editor_globals::normal_sp(),
+        dark_bg,
+    );
     attrs
 }
 pub extern "C" fn get_colors_force(attrs: HlAttrs) -> HlAttrs {
@@ -1007,18 +992,13 @@ pub fn hl_blend_attrs_safe(back: i32, front: i32, through: &mut bool) -> i32 {
     let forced_front = get_colors_force_safe(raw_front);
     let raw_back = syn_attr2entry_safe(back);
     let forced_back = get_colors_force_safe(raw_back);
-    let mut attrs = empty_attrs();
-    // SAFETY: All `HlAttrs` references are live local stack variables.
-    unsafe {
-        reovim_hl_blend(
-            &raw_back,
-            &raw_front,
-            &forced_back,
-            &forced_front,
-            is_through,
-            &mut attrs,
-        );
-    }
+    let attrs = blend(
+        &raw_back,
+        &raw_front,
+        &forced_back,
+        &forced_front,
+        is_through,
+    );
     let id = get_attr_entry_safe(entry(attrs, if is_through { 6 } else { 5 }, back, front));
     if id > 0 {
         ATTR_TABLE
@@ -1143,12 +1123,6 @@ pub fn dump_hl_inspect_stats() {
     }
 }
 
-/// # Safety
-/// `arena` is null or a live `Arena` that outlives the returned inspection array.
-pub unsafe extern "C" fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
-    // SAFETY: Caller passes null or a live, exclusively borrowed `arena`.
-    hl_inspect_safe(id, unsafe { arena.as_mut() })
-}
 /// The inspection array of attribute `id`, allocated in `arena` (the editor heap when `None`).
 pub fn hl_inspect_safe(id: i32, mut arena: Option<&mut Arena>) -> ApiArray {
     HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
