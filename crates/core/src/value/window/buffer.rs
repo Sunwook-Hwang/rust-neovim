@@ -3363,9 +3363,11 @@ fn close_buffer(
     if (delete || wipe) && !can_unload_buffer(Some(live_buf.as_ref())) {
         return false;
     }
-    // Who has no window to close can only wipe out a buffer that is in none: the command-line window
-    // may have been moved to another tab page or be the last window, and would show a freed buffer.
-    if wipe
+    // Who wipes a buffer out without a window to close can only do so when it is in none: the
+    // command-line window may have been moved to another tab page or be the last window, and would show
+    // a freed buffer. When only 'bufhidden' is "wipe", the caller gives back the count of a window that
+    // changes to another buffer next (`:new` splits first), and the count must go down.
+    if action == super::WIPE_ACTION
         && live_win_arg.is_none()
         && live_buf.read(buf::WINDOWS) > 0
         && is_in_a_window(live_buf.as_ref())
