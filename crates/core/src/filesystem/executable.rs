@@ -3,10 +3,6 @@ use super::{fileinfo, reovim_fs_modes};
 use crate::decoration::ApiString;
 use crate::environment::access::getenv_bytes;
 #[cfg(windows)]
-use crate::options::{OptionHost, reovim_copy_option_part};
-#[cfg(windows)]
-use crate::text::{length, reovim_text_strlcpy};
-#[cfg(windows)]
 use crate::text_unicode::mb_strnicmp;
 use core::ffi::CStr;
 use std::ffi::CString;
@@ -32,7 +28,6 @@ const ENV_SEP: u8 = b';';
 const ENV_SEP: u8 = b':';
 #[cfg(windows)]
 use crate::ffi::libc_ext::_close;
-#[cfg(windows)]
 #[cfg(windows)]
 use crate::runtime_rs::uv::legacy;
 use crate::runtime_rs::uv::{error::UvResult, os};
@@ -95,9 +90,11 @@ fn absolute_name(name: &CStr) -> CString {
 
 fn has_dir_component(path: &CStr) -> bool {
     let bytes = path.to_bytes();
+    let arabic = crate::value::mbyte::arabic_shaping();
     tail_dir_offset(bytes, crate::paths::native::is_separator, |tail| {
-        // SAFETY: `tail` is a non-empty subslice of NUL-terminated `path`.
-        unsafe { crate::paths::native::character_len(tail.as_ptr()) }
+        crate::grapheme::cluster_len_slice::<false>(tail, arabic, |c1, c2, st| {
+            reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
+        })
     }) != 0
 }
 
@@ -176,70 +173,63 @@ fn is_executable(name: &CStr) -> bool {
 
 #[cfg(windows)]
 fn shell_contains(token: &[u8]) -> bool {
-    // SAFETY: Reads the global `'shell'` option pointer on the main thread.
-    unsafe {
-        CStr::from_ptr(
-            crate::paths::path_tail(reovim_base::option_values::SHELL.read().as_ptr().cast())
-                .cast(),
-        )
-        .to_bytes()
-        .windows(token.len())
-        .any(|s| s == token)
-    }
+    let shell = reovim_base::option_values::SHELL.read();
+    let bytes = shell.to_bytes();
+    let tail = &bytes[reovim_base::paths::tail_start_offset(
+        bytes,
+        reovim_base::paths::HOST_PATH_FLAGS,
+        |b| b.is_ascii_alphabetic(),
+    )..];
+    tail.windows(token.len()).any(|s| s == token)
 }
 
 /// `found` for the program `name`, or for the one $PATHEXT makes of it.
 #[cfg(windows)]
 fn with_executable<T>(name: &CStr, found: impl Fn(&CStr) -> T) -> Option<T> {
-    let name_ptr = name.as_ptr().cast::<u8>();
-    // SAFETY: Called on the main thread with a valid NUL-terminated `name` and `MAXPATHL` `os_buf`.
-    unsafe {
-        let scratch = crate::startup::globals_retired::os_buf.get().cast::<u8>();
-        let scratch_size = MAXPATHL;
-        let separators = c";".as_ptr().cast::<u8>();
-        let unix_shell =
-            !shell_contains(b"powershell") && !shell_contains(b"pwsh") && shell_contains(b"sh");
-        let bytes = name.to_bytes();
-        let suffix = bytes.iter().rposition(|&b| b == b'.').map(|i| &bytes[i..]);
-        reovim_text_strlcpy(scratch, name_ptr, scratch_size);
-        let used = length(scratch);
-        let mut extension =
-            crate::environment::reovim_os_getenv_noalloc(c"PATHEXT".as_ptr().cast());
-        if extension.is_null() {
-            extension = c".com;.exe;.bat;.cmd".as_ptr().cast_mut().cast();
-        }
-        while *extension != 0 {
-            if *extension == b'.' && (*extension.add(1) == 0 || *extension.add(1) == ENV_SEP) {
-                if is_executable(name) {
-                    return Some(found(name));
-                }
-                extension = extension.add(1);
-                if *extension != 0 {
-                    extension = extension.add(1);
-                }
-                continue;
+    let unix_shell =
+        !shell_contains(b"powershell") && !shell_contains(b"pwsh") && shell_contains(b"sh");
+    let bytes = name.to_bytes();
+    let suffix = bytes.iter().rposition(|&b| b == b'.').map(|i| &bytes[i..]);
+    let mut scratch = vec![0u8; MAXPATHL];
+    let used = bytes.len().min(MAXPATHL - 1);
+    scratch[..used].copy_from_slice(&bytes[..used]);
+    scratch[used] = 0;
+
+    let pathext_owned = getenv_bytes(c"PATHEXT");
+    let mut extension: &[u8] = pathext_owned.as_deref().unwrap_or(b".com;.exe;.bat;.cmd");
+    while !extension.is_empty() {
+        if extension[0] == b'.' && extension.get(1).is_none_or(|&b| b == ENV_SEP) {
+            if is_executable(name) {
+                return Some(found(name));
             }
-            let previous = extension;
-            let n = reovim_copy_option_part(
-                &mut extension,
-                scratch.add(used),
-                scratch_size - used,
-                separators.cast_mut(),
-            );
-            if n != 0 {
-                let matches = suffix
-                    .is_some_and(|s| s.len() == n && mb_strnicmp(s.as_ptr(), previous, n) == 0);
-                let scratch_cstr = CStr::from_ptr(scratch.cast());
-                if (matches || unix_shell) && is_executable(name) {
-                    return Some(found(name));
-                }
-                if is_executable(scratch_cstr) {
-                    return Some(found(scratch_cstr));
-                }
+            extension = &extension[1..];
+            if !extension.is_empty() {
+                extension = &extension[1..];
+            }
+            continue;
+        }
+        let previous = extension;
+        let (n, consumed) =
+            reovim_base::text::copy_option_part_bytes(extension, &[ENV_SEP], &mut scratch[used..]);
+        extension = &extension[consumed..];
+        if n != 0 {
+            let matches = suffix.is_some_and(|s| {
+                s.len() == n
+                    && previous.len() >= n
+                    // SAFETY: `s` and `previous` each have at least `n` readable bytes.
+                    && unsafe { mb_strnicmp(s.as_ptr(), previous.as_ptr(), n) == 0 }
+            });
+            if (matches || unix_shell) && is_executable(name) {
+                return Some(found(name));
+            }
+            if let Ok(scratch_cstr) = CStr::from_bytes_until_nul(&scratch)
+                && is_executable(scratch_cstr)
+            {
+                return Some(found(scratch_cstr));
             }
         }
-        None
     }
+    None
 }
 /// `found` for the program `name`.
 #[cfg(not(windows))]
@@ -279,13 +269,9 @@ fn in_path<T>(name: &CStr, found: impl Fn(&CStr) -> T) -> Option<T> {
     let dirs = getenv_bytes(c"PATH")?;
     let name_bytes = name.to_bytes();
     #[cfg(windows)]
-    // SAFETY: Static NUL-terminated env var name.
-    let prepend = !unsafe {
-        crate::environment::reovim_os_env_exists(
-            c"NoDefaultCurrentDirectoryInExePath".as_ptr().cast(),
-            false,
-        )
-    } && shell_contains(b"cmd.exe");
+    let prepend =
+        !crate::environment::access::env_exists(c"NoDefaultCurrentDirectoryInExePath", false)
+            && shell_contains(b"cmd.exe");
     #[cfg(not(windows))]
     let prepend = false;
     find_executable_in_path_bytes(

@@ -5,7 +5,7 @@ use super::{
     os_getperm, os_isdir,
 };
 use crate::allocation::reovim_xmemdupz;
-use crate::environment::{reovim_expand_env, reovim_os_env_exists, reovim_os_get_username};
+use crate::environment::{access::env_exists, reovim_expand_env, reovim_os_get_username};
 use crate::fileio::retired::{
     MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, TempLogEvent, temp_log as log, temp_mask,
     vim_tempdir_dp,
@@ -69,17 +69,18 @@ fn open_dir() {
     let Some(dir) = TEMP_DIR.with(|cell| cell.borrow().dir.clone()) else {
         return;
     };
-    // SAFETY: `vim_tempdir_dp` is main-thread module state and `dir` is NUL-terminated.
+    if !vim_tempdir_dp
+        .load(core::sync::atomic::Ordering::Relaxed)
+        .is_null()
+    {
+        return;
+    }
+    // SAFETY: `dir` is NUL-terminated; `opendir` returns null or a valid `DIR*` for `temp_lock`.
     unsafe {
-        if vim_tempdir_dp
-            .load(core::sync::atomic::Ordering::Relaxed)
-            .is_null()
-        {
-            let dir = crate::ffi::libc_ext::opendir(dir.as_ptr().cast());
-            if !dir.is_null() {
-                vim_tempdir_dp.store(dir, core::sync::atomic::Ordering::Relaxed);
-                crate::fileio::retired::temp_lock(dir);
-            }
+        let dp = crate::ffi::libc_ext::opendir(dir.as_ptr().cast());
+        if !dp.is_null() {
+            vim_tempdir_dp.store(dp, core::sync::atomic::Ordering::Relaxed);
+            crate::fileio::retired::temp_lock(dp);
         }
     }
 }
@@ -89,103 +90,114 @@ fn open_dir() {}
 
 fn set(name: &CStr) -> bool {
     let mut tmp = vec![0u8; MAXPATHL + 2];
-    // SAFETY: `name` is a valid NUL-terminated CStr; `tmp` has capacity `MAXPATHL + 2`.
-    unsafe {
-        crate::paths::native::full_into(name.as_ptr().cast(), tmp.as_mut_ptr(), MAXPATHL);
-        let len = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes().len();
-        let trailing_sep =
-            (!crate::paths::native::after_separator(tmp.as_ptr(), tmp.as_ptr().add(len)))
-                .then(crate::paths::native::native_separator);
-        TEMP_DIR.with(|cell| cell.borrow_mut().set_dir(&tmp[..len], trailing_sep));
-        open_dir();
-    }
+    crate::paths::resolve::full_name_into(
+        name,
+        &mut tmp[..MAXPATHL],
+        false,
+        crate::paths::HOST_PATH_FLAGS,
+    );
+    let len = CStr::from_bytes_until_nul(&tmp).map_or(0, |s| s.to_bytes().len());
+    let trailing_sep =
+        (!reovim_base::paths::ends_with_separator(&tmp[..len], crate::paths::HOST_PATH_FLAGS))
+            .then(crate::paths::native::native_separator);
+    TEMP_DIR.with(|cell| cell.borrow_mut().set_dir(&tmp[..len], trailing_sep));
+    open_dir();
     true
 }
 
 fn make() {
-    // SAFETY: Creates the editor's private temp directory on the main thread using valid local buffers.
+    let mut username = [0u8; 40];
+    // SAFETY: `username` is a writable 40-byte stack buffer.
     unsafe {
-        let mut username = [0u8; 40];
         reovim_os_get_username(username.as_mut_ptr(), username.len());
-        for byte in &mut username {
-            if matches!(*byte, b'/' | b'\\') {
-                *byte = b'_';
-            }
+    }
+    for byte in &mut username {
+        if matches!(*byte, b'/' | b'\\') {
+            *byte = b'_';
         }
-        let user_cstr = CStr::from_ptr(username.as_ptr().cast());
-        let user = user_cstr.to_bytes();
-        let user_str = user_cstr.to_str().unwrap_or("");
-        let capacity = TEMP_FILE_PATH_MAXLEN;
-        let mask = temp_mask(0o077);
-        let mut tmp = vec![0u8; capacity];
-        let data = tmp.as_mut_ptr();
-        let append_sep = |n: &mut usize| {
-            if !crate::paths::native::after_separator(data, data.add(*n)) {
-                *data.add(*n) = crate::paths::native::native_separator();
-                *n += 1;
-                *data.add(*n) = 0;
-            }
+    }
+    let user_cstr = CStr::from_bytes_until_nul(&username).unwrap_or(c"");
+    let user = user_cstr.to_bytes();
+    let user_str = user_cstr.to_str().unwrap_or("");
+    let capacity = TEMP_FILE_PATH_MAXLEN;
+    let mask = temp_mask(0o077);
+    let mut tmp = vec![0u8; capacity];
+    let append_sep = |buf: &mut [u8], n: &mut usize| {
+        if !reovim_base::paths::ends_with_separator(&buf[..*n], crate::paths::HOST_PATH_FLAGS) {
+            buf[*n] = crate::paths::native::native_separator();
+            *n += 1;
+            buf[*n] = 0;
+        }
+    };
+    for &dir in &TEMP_CANDIDATES {
+        // SAFETY: `dir` is a static NUL-terminated C string from `TEMP_CANDIDATES`,
+        // and `tmp` has `capacity` writable bytes.
+        let (mut n, dir_cstr) = unsafe {
+            (
+                reovim_expand_env(dir, tmp.as_mut_ptr(), (capacity - 64) as i32),
+                CStr::from_ptr(dir.cast()),
+            )
         };
-        for &dir in &TEMP_CANDIDATES {
-            let mut n = reovim_expand_env(dir, data, (capacity - 64) as i32);
-            if !CStr::from_bytes_until_nul(&tmp).is_ok_and(os_isdir) {
-                if CStr::from_ptr(dir.cast()) == c"$TMPDIR" {
-                    let event = if reovim_os_env_exists(c"TMPDIR".as_ptr().cast(), true) {
-                        TempLogEvent::TmpdirNotDir
-                    } else {
-                        TempLogEvent::TmpdirUnset
-                    };
-                    let data_str = CStr::from_ptr(data.cast()).to_str().unwrap_or("");
-                    log(event, data_str, user_str);
-                }
+        if !CStr::from_bytes_until_nul(&tmp).is_ok_and(os_isdir) {
+            if dir_cstr == c"$TMPDIR" {
+                let event = if env_exists(c"TMPDIR", true) {
+                    TempLogEvent::TmpdirNotDir
+                } else {
+                    TempLogEvent::TmpdirUnset
+                };
+                let data_str = CStr::from_bytes_until_nul(&tmp)
+                    .unwrap_or(c"")
+                    .to_str()
+                    .unwrap_or("");
+                log(event, data_str, user_str);
+            }
+            continue;
+        }
+        append_sep(&mut tmp, &mut n);
+        {
+            let mut rest = &mut tmp[n..];
+            rest.write_all(b"nvim.").unwrap();
+            rest.write_all(user).unwrap();
+            rest.write_all(&[0]).unwrap();
+        }
+        n += 5 + user.len();
+        let root = CStr::from_bytes_until_nul(&tmp).unwrap_or(c"");
+        os_mkdir(root, 0o700);
+        let owned = file_owned(root);
+        let is_dir = os_isdir(root);
+        let perm = if cfg!(unix) { os_getperm(root) } else { 0o700 };
+        if is_dir && owned && (perm & 0o777) == 0o700 {
+            append_sep(&mut tmp, &mut n);
+        } else {
+            let data_str = root.to_str().unwrap_or("");
+            if !owned {
+                log(TempLogEvent::RootNotOwned, data_str, user_str);
+            } else if !is_dir {
+                log(TempLogEvent::RootNotDir, data_str, user_str);
+            }
+            if (perm & 0o777) != 0o700 {
+                log(TempLogEvent::RootBadPerms(perm), data_str, user_str);
+            }
+            n -= user.len();
+        }
+        tmp[n..n + 7].copy_from_slice(b"XXXXXX\0");
+        let template_cstr = CStr::from_bytes_until_nul(&tmp[..=n + 6]).unwrap_or(c"");
+        match mkdtemp(template_cstr) {
+            Err(result) => {
+                let data_str = template_cstr.to_str().unwrap_or("");
+                log(TempLogEvent::CreateFailed(result), data_str, user_str);
                 continue;
             }
-            append_sep(&mut n);
-            {
-                let mut rest = &mut tmp[n..];
-                rest.write_all(b"nvim.").unwrap();
-                rest.write_all(user).unwrap();
-                rest.write_all(&[0]).unwrap();
-            }
-            n += 5 + user.len();
-            let root = CStr::from_bytes_until_nul(&tmp).unwrap_or(c"");
-            os_mkdir(root, 0o700);
-            let owned = file_owned(root);
-            let is_dir = os_isdir(root);
-            let perm = if cfg!(unix) { os_getperm(root) } else { 0o700 };
-            if is_dir && owned && (perm & 0o777) == 0o700 {
-                append_sep(&mut n);
-            } else {
-                let data_str = CStr::from_ptr(data.cast()).to_str().unwrap_or("");
-                if !owned {
-                    log(TempLogEvent::RootNotOwned, data_str, user_str);
-                } else if !is_dir {
-                    log(TempLogEvent::RootNotDir, data_str, user_str);
+            Ok(created_nul) => {
+                let created_cstr = CStr::from_bytes_until_nul(&created_nul).unwrap_or(c"");
+                if set(created_cstr) {
+                    break;
                 }
-                if (perm & 0o777) != 0o700 {
-                    log(TempLogEvent::RootBadPerms(perm), data_str, user_str);
-                }
-                n -= user.len();
-            }
-            tmp[n..n + 7].copy_from_slice(b"XXXXXX\0");
-            let template_cstr = CStr::from_bytes_until_nul(&tmp[..=n + 6]).unwrap_or(c"");
-            match mkdtemp(template_cstr) {
-                Err(result) => {
-                    let data_str = template_cstr.to_str().unwrap_or("");
-                    log(TempLogEvent::CreateFailed(result), data_str, user_str);
-                    continue;
-                }
-                Ok(created_nul) => {
-                    let created_cstr = CStr::from_bytes_until_nul(&created_nul).unwrap_or(c"");
-                    if set(created_cstr) {
-                        break;
-                    }
-                    os_rmdir(created_cstr);
-                }
+                os_rmdir(created_cstr);
             }
         }
-        temp_mask(mask);
     }
+    temp_mask(mask);
 }
 
 /// Makes the private temp directory when there is none, or when somebody removed it.
@@ -213,14 +225,12 @@ pub fn get() -> Option<CString> {
 
 /// `vim_tempname()`: a fresh name inside the private temp directory.
 pub unsafe fn tempname() -> *mut u8 {
-    // SAFETY: Ensures `TEMP_DIR` is initialized and returns a caller-owned NUL-terminated copy.
-    unsafe {
-        ensure();
-        let Some(name) = TEMP_DIR.with(|cell| cell.borrow_mut().next_tempname_bytes()) else {
-            return ptr::null_mut();
-        };
-        reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast()
-    }
+    ensure();
+    let Some(name) = TEMP_DIR.with(|cell| cell.borrow_mut().next_tempname_bytes()) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `name` is a valid byte slice; `reovim_xmemdupz` allocates a caller-owned NUL-terminated copy.
+    unsafe { reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast() }
 }
 
 #[cfg(test)]

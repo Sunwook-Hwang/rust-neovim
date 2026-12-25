@@ -188,6 +188,38 @@ fn separator(c: u16) -> bool {
     c == u16::from(b'/') || c == u16::from(b'\\')
 }
 
+/// Returns the end index of each path prefix in `wide` (excluding drive / UNC root)
+/// whose length is strictly less than `limit`.
+fn reparse_prefix_ends(wide: &[u16], limit: usize) -> Vec<usize> {
+    let mut start = if wide.len() >= 3
+        && u8::try_from(wide[0]).is_ok_and(|b| b.is_ascii_alphabetic())
+        && wide[1] == u16::from(b':')
+        && separator(wide[2])
+    {
+        3
+    } else if wide.len() >= 2 && separator(wide[0]) && separator(wide[1]) {
+        2
+    } else {
+        0
+    };
+    let mut ends = Vec::new();
+    while start < wide.len() {
+        let mut end = start;
+        while end < wide.len() && !separator(wide[end]) {
+            end += 1;
+        }
+        if end >= limit {
+            break;
+        }
+        ends.push(end);
+        if end == wide.len() {
+            break;
+        }
+        start = end + 1;
+    }
+    ends
+}
+
 pub(crate) unsafe fn reovim_os_is_reparse_point_include(
     path: *const u8,
     limit: usize,
@@ -201,35 +233,23 @@ pub(crate) unsafe fn reovim_os_is_reparse_point_include(
             crate::message::semsg_bytes(format!("utf8_to_utf16 failed: {result}").as_bytes());
             return false;
         }
-        let mut start = wide;
-        if u8::try_from(*wide).is_ok_and(|b| b.is_ascii_alphabetic())
-            && *wide.add(1) == u16::from(b':')
-            && separator(*wide.add(2))
-        {
-            start = wide.add(3);
-        } else if separator(*wide) && separator(*wide.add(1)) {
-            start = wide.add(2);
+        let mut wide_len = 0;
+        while *wide.add(wide_len) != 0 {
+            wide_len += 1;
         }
+        let wide_buf = core::slice::from_raw_parts_mut(wide, wide_len + 1);
         let mut found = false;
-        while *start != 0 {
-            let mut end = start;
-            while *end != 0 && !separator(*end) {
-                end = end.add(1);
-            }
-            if end.offset_from(wide) as usize >= limit {
-                break;
-            }
+        for end in reparse_prefix_ends(&wide_buf[..wide_len], limit) {
             // The converted name is private to this call. Terminate each prefix
             // temporarily so the native lookup sees precisely that component.
-            let saved = *end;
-            *end = 0;
-            let attributes = GetFileAttributesW(wide);
-            *end = saved;
-            found = attributes != invalid && attributes & reparse != 0;
-            if found || saved == 0 {
+            let saved = wide_buf[end];
+            wide_buf[end] = 0;
+            let attributes = GetFileAttributesW(wide_buf.as_ptr());
+            wide_buf[end] = saved;
+            if attributes != invalid && attributes & reparse != 0 {
+                found = true;
                 break;
             }
-            start = end.add(1);
         }
         xfree(wide.cast());
         found
@@ -238,4 +258,28 @@ pub(crate) unsafe fn reovim_os_is_reparse_point_include(
 
 pub unsafe extern "C" fn os_is_reparse_point_include(path: *const u8) -> bool {
     unsafe { reovim_os_is_reparse_point_include(path, 260, u32::MAX, 0x0400) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reparse_prefix_ends;
+
+    #[test]
+    fn reparse_prefix_ends_skips_roots_and_honors_limit() {
+        let to_u16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(
+            reparse_prefix_ends(&to_u16(r"C:\a\bb\c"), 260),
+            vec![4, 7, 9]
+        );
+        assert_eq!(reparse_prefix_ends(&to_u16(r"C:\a\bb\c"), 7), vec![4]);
+        assert_eq!(
+            reparse_prefix_ends(&to_u16(r"\\srv\share"), 260),
+            vec![5, 11]
+        );
+        assert_eq!(
+            reparse_prefix_ends(&to_u16(r"C:\"), 260),
+            Vec::<usize>::new()
+        );
+        assert_eq!(reparse_prefix_ends(&[], 260), Vec::<usize>::new());
+    }
 }
