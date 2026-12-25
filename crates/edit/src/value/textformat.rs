@@ -555,7 +555,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
         curwin_live_mut().write(win::LINEBREAK, has_lbr);
 
         if !format_only && haveto_redraw {
-            crate::cursor::viewport::scroll::update_topline_win(crate::cursor::curwin());
+            crate::cursor::viewport::scroll::update_topline(crate::cursor::curwin());
             retired::redraw_curbuf_later(retired::UPD_VALID);
         }
     }

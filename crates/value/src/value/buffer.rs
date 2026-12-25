@@ -474,9 +474,9 @@ pub fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
                     wm.write(win::CURSOR, cursor);
                 }
             });
-            let cur_win = crate::value::window::host::curwin_live()
-                .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
+            if let Some(cur_win) = crate::value::window::host::curwin_live() {
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
+            }
             retired::deleted_lines_mark(first, count);
             ret.set_number(0);
         }
@@ -564,11 +564,9 @@ fn set_buffer_lines(
                         line_cstr.as_bytes().len() as i32,
                     );
                     if current
-                        && crate::value::window::host::curwin_live()
-                            .is_some_and(|w| w.read(win::CURSOR).line == line_number)
+                        && let Some(cur_win) = crate::value::window::host::curwin_live()
+                        && cur_win.read(win::CURSOR).line == line_number
                     {
-                        let cur_win = crate::value::window::host::curwin_live()
-                            .map_or(ptr::null_mut(), LiveWindow::as_ptr);
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
                     }
                     result.set_number(0);
@@ -598,9 +596,10 @@ fn set_buffer_lines(
                     wm.write(win::CURSOR, cursor);
                 }
             });
-            let cur_win = cur_w.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cur_win);
+            if let Some(cur_win) = cur_w {
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cur_win);
+            }
         }
     }
     succeeded
@@ -915,7 +914,7 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                 let mut cursor = cw.read(win::CURSOR);
                 cursor.col = column;
                 cw.write(win::CURSOR, cursor);
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cw.as_ptr());
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cw.as_ref());
             }
             retired::native_changed_lines(
                 live_buf.as_ref(),

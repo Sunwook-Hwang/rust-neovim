@@ -3464,7 +3464,7 @@ safe_export!(reovim_set_search_match, (position:*mut crate::value::mbyte::Positi
     let count = curbuf_live().expect("curbuf is non-null").line_count();
     if (*position).line > count {
         (*position).line = count;
-        crate::options::host::search_column_advance(curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr), i32::MAX);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(curwin_live().expect("curwin is non-null"), i32::MAX);
     }
 });
 
@@ -3492,7 +3492,7 @@ safe_export!(reovim_finish_incsearch_highlighting, (escaped:bool,state:*mut c_vo
     reovim_base::editor_globals::set_highlight_match(0);
     reovim_base::editor_globals::set_search_first_line(0); reovim_base::editor_globals::set_search_last_line(i32::MAX);
     reovim_base::editor_globals::set_magic_overruled(load(state,*offsets.add(4)));
-    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win_ptr);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin_live().expect("curwin is non-null"));
     crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all();
     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
     if update { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen(); }
@@ -3556,12 +3556,12 @@ safe_export!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*m
         field(state, *offsets.add(3)),
         true,
     );
-    crate::options::host::search_changed_line(win_ptr); crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(win_ptr);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_cline_bef_curs(curwin_live().expect("curwin is non-null")); crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(curwin_live().expect("curwin is non-null"));
     let mut end = curwin_live().expect("curwin is non-null").read(win::CURSOR);
     if found != 0 {
         *field::<crate::value::mbyte::Position>(state,*offsets.add(6)) = end;
         reovim_set_search_match(curwin_live_mut().expect("curwin is non-null").field_ptr(win::CURSOR));
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win_ptr);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin_live().expect("curwin is non-null"));
         *field::<crate::value::mbyte::Position>(state,*offsets.add(7)) = curwin_live().expect("curwin is non-null").read(win::CURSOR);
         curwin_live_mut().expect("curwin is non-null").write(win::CURSOR, end);
         end = load(state,*offsets.add(7));
@@ -3573,7 +3573,7 @@ safe_export!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*m
         }
         line.replace_byte(skip+length,next);
     }
-    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win_ptr);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin_live().expect("curwin is non-null"));
     if reovim_base::option_values::RULER.get()
         && let Some(mut win) = curwin_live_mut()
         && (win.as_ref().status_height() > 0 || crate::value::window::reovim_global_stl_height() > 0)
@@ -4568,8 +4568,8 @@ safe_export!(reovim_cmdpreview_restore_state, (info:*mut c_void) -> (), {
             preview_copy_view(window,field(saved,*layout.add(24)),true);
             win_mut.write(win::CURSORLINE, load(saved,*layout.add(25)));
             win_mut.write(win::CURSORCOLUMN, load(saved,*layout.add(26)));
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(win_mut.as_ref());
         }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(window);
     }
     ptr::copy_nonoverlapping(field::<u8>(info,*layout.add(3)),crate::options::host::cmdpreview_modifiers().cast(),*layout.add(7));
     reovim_base::option_values::HLSEARCH.set(load::<bool>(info,*layout.add(2)));
@@ -4979,7 +4979,7 @@ safe_export!(reovim_may_do_command_line_next_incsearch, (first:i32,count:i32,sta
             win.write(win::CURSOR, start.read());
             win.as_ptr()
         };
-        crate::options::host::search_changed_line(win_ptr);crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(win_ptr);crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win_ptr);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_cline_bef_curs(curwin_live().expect("curwin is non-null"));crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(curwin_live().expect("curwin is non-null"));crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin_live().expect("curwin is non-null"));
         reovim_base::editor_globals::set_highlight_match(1);
         preview_copy_view(win_ptr,field(state,*offsets.add(3)),false);
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win_ptr, 40);
@@ -6115,7 +6115,7 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
         curwin.write(win::CURSOR, cursor);
     }
     let curwin_ptr = curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(curwin_ptr);crate::options::host::cmdline_ui_hide(false);crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin_ptr, 35);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(curwin_live().expect("curwin is non-null"));crate::options::host::cmdline_ui_hide(false);crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin_ptr, 35);
     reovim_base::editor_globals::set_exmode_active(false);*crate::options::host::state().cast_mut()=constants[7];crate::options::host::set_mouse();crate::upcalls_l5_input::reovim_upcall_l5i_nm_clear_showcmd();
     reovim_base::editor_globals::set_cmdwin_result(0);crate::completion::ex_getln_retired::c_reovim_cmdwin_trigger_event(reovim_base::editor_globals::cmdwin_type(),true);
     if reovim_base::editor_globals::restart_edit()!=0 { crate::options::host::stuff_character(keys[1]); }

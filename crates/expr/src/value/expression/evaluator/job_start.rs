@@ -217,7 +217,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 if width == 0 {
                     width = cur_win
                         .view_width()
-                        .wrapping_sub(funcs_retired::native::win_col_off(cur_win.as_ptr().cast()))
+                        .wrapping_sub(funcs_retired::native::win_col_off(cur_win))
                         .max(0) as u16;
                 }
                 if height == 0 {

@@ -761,6 +761,12 @@ impl<'a> EvalArgs<'a> {
         self.args.get(idx).map(ValueRef)
     }
 
+    /// Whether argument `idx` has type `ty`; a mismatch is reported to the user.
+    #[inline]
+    pub fn check(self, idx: usize, ty: arg_check::ArgType) -> bool {
+        ty.check_slot(self.args, idx)
+    }
+
     /// Returns the `idx`-th argument converted via [`ValueRef::number_or_zero`], or `0` if absent.
     #[inline]
     pub fn number_or_zero(self, idx: usize) -> i64 {

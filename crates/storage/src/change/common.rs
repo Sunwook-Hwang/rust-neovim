@@ -92,7 +92,8 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
         {
             retired::check_visual_pos();
         }
-        for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
+        for window in reovim_base::live_state::all_windows() {
+            let win = window.raw();
             let win_ptr = win.as_ptr();
             if win.read(win::BUFFER) == buffer {
                 let redraw = win.field(win::REDRAW_TYPE);
@@ -110,13 +111,13 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                     && (last < top
                         || (top >= line
                             && top < end
-                            && retired::linetabsize_eol(win_ptr, top)
-                                <= *skip + retired::sms_marker_overlap(win_ptr, -1)))
+                            && retired::linetabsize_eol(window, top)
+                                <= *skip + retired::sms_marker_overlap(window, -1)))
                 {
                     *skip = 0;
                 }
                 retired::foldUpdate(win_ptr, line, last);
-                let has_folding = retired::has_folding(win_ptr) != 0;
+                let has_folding = retired::has_folding(window);
                 let folded = has_folding
                     && retired::fold(
                         win_ptr,
@@ -141,9 +142,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 if win.read(win::CURSOR).line == last {
                     win.write(win::CLINE_FOLDED, folded);
                 }
-                views::invalidate_window(win.as_live(), line, column, end, extra);
+                views::invalidate_window(window, line, column, end, extra);
                 if has_folding {
-                    retired::set_topline(win_ptr, win.read(win::TOPLINE));
+                    retired::set_topline(window, win.read(win::TOPLINE));
                 }
                 if win.read(win::RELATIVENUMBER) != 0 && extra != 0 {
                     win.write(win::LAST_CURSOR_LNUM_RNU, 0);

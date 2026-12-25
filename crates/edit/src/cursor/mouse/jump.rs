@@ -283,8 +283,7 @@ pub fn reovim_jump_to_mouse(mut flags: i32, inclusive: Option<&mut bool>, button
                 }
             }
             let w = curwin();
-            // SAFETY: `w` is the current window.
-            unsafe { super::super::viewport::reovim_check_topfill(w.as_ptr(), false) };
+            super::super::viewport::check_topfill(w, false);
             win_flags_and_not(
                 w,
                 crate::cursor::VALID_WROW
@@ -323,8 +322,7 @@ pub fn reovim_jump_to_mouse(mut flags: i32, inclusive: Option<&mut bool>, button
                 }
             }
             let w = curwin();
-            // SAFETY: `w` is the current window.
-            unsafe { super::super::viewport::reovim_check_topfill(w.as_ptr(), false) };
+            super::super::viewport::check_topfill(w, false);
             win_redraw(w, 10);
             win_flags_and_not(
                 w,

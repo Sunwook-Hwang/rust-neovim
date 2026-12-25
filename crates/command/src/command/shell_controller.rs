@@ -264,7 +264,7 @@ fn reovim_do_filter(
         (*cursor()).line = first;
         (*cursor()).col = 0;
         super::ex_cmds_retired::changed_line_abv_curs();
-        super::ex_cmds_retired::invalidate_botline_win(super::ranges::cur_window());
+        super::ex_cmds_retired::invalidate_botline_win(super::ranges::live_window());
         let mut restore_cursor = false;
         'filter: {
             if output {

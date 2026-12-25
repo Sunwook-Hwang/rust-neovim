@@ -3,9 +3,7 @@ pub mod click;
 pub mod control;
 pub mod jump;
 pub mod retired;
-use super::viewport::{
-    buffer, position, reovim_win_col_off as col_off, reovim_win_col_off2 as col_off2,
-};
+use super::viewport::{buffer, col_off, col_off2, position};
 use super::{field, load, plines};
 pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;

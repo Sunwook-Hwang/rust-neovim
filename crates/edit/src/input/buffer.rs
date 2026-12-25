@@ -711,8 +711,7 @@ pub fn reovim_openscript(name: &CStr, directly: bool) {
     reovim_base::editor_globals::set_finish_op(false);
     let old_script = retired::with_getchar_state(|s| s.curscript);
     loop {
-        // SAFETY: the current window is live between two commands.
-        unsafe { host::update_topline() };
+        host::update_topline();
         crate::value::normal_mode::state::reovim_normal_cmd(&mut operator, false);
         reovim_vpeekc();
         if retired::with_getchar_state(|s| s.curscript < old_script) {

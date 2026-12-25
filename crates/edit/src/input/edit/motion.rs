@@ -236,7 +236,7 @@ fn go_to_line(line: i32, update_topline: bool) {
     let win = current();
     super::lifecycle::advance(win, win.curswant());
     if update_topline {
-        crate::cursor::viewport::scroll::update_topline_win(win);
+        crate::cursor::viewport::scroll::update_topline(win);
     }
 }
 

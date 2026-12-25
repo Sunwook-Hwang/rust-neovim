@@ -280,7 +280,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                 crate::cursor::curwin(),
                 reovim_state::typed_refs::win::WCOL,
             );
-            validate_column(*crate::input::buffer::buffer_hf::current_window());
+            validate_column(crate::cursor::curwin());
             let column = super::ui::reovim_get_nolist_virtcol();
             let tab = crate::regex::reovim_tabstop_at(
                 column,
@@ -333,24 +333,18 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                         .read(reovim_state::typed_refs::win::TOPLINE),
                 ) {
                     (*s).old_top_line = last;
-                    set_top(
-                        *crate::input::buffer::buffer_hf::current_window(),
-                        (*s).old_top_line + 1,
-                    );
+                    set_top(crate::cursor::curwin(), (*s).old_top_line + 1);
                 } else {
+                    let window = crate::cursor::curwin();
                     set_top(
-                        *crate::input::buffer::buffer_hf::current_window(),
-                        *(*crate::input::buffer::buffer_hf::current_window())
-                            .cast::<u8>()
-                            .add(crate::input::edit::movement::TOP_LINE_OFFSET)
-                            .cast::<i32>()
-                            + 1,
+                        window,
+                        window.read(reovim_state::typed_refs::win::TOPLINE) + 1,
                     );
                 }
             }
         }
         if (*s).count <= 1 {
-            crate::cursor::viewport::scroll::update_top(crate::cursor::curwin());
+            crate::cursor::viewport::scroll::update_topline(crate::cursor::curwin());
         }
         (*s).did_backspace = false;
         if (*s).count <= 1 {
@@ -492,6 +486,6 @@ pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
     }
 }
 
-pub(crate) use crate::cursor::viewport::reovim_set_topline as set_top;
-pub(crate) use crate::cursor::viewport::reovim_validate_cursor_col as validate_column;
 pub(crate) use crate::cursor::viewport::scroll::reovim_do_check_cursorbind as cursorbind;
+pub(crate) use crate::cursor::viewport::set_topline as set_top;
+pub(crate) use crate::cursor::viewport::validate_cursor_col as validate_column;

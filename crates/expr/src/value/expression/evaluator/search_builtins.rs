@@ -486,7 +486,7 @@ fn reovim_search_common(
                 funcs_retired::native::setpcmark();
             }
             write_cursor(position);
-            funcs_retired::native::check_cursor(curwin_ptr().cast());
+            funcs_retired::native::check_cursor(crate::value::window::host::curwin());
         }
     }
     let mut returned = 0;

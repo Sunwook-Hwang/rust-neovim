@@ -309,17 +309,17 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 && reovim_base::editor_globals::global_busy() == 0
                 && (*e).addr_type == id(25)
             {
-                super::ex_docmd_retired::hasFolding(
-                    super::ranges::cur_window().cast(),
+                crate::fold::has_folding(
+                    super::ranges::live_window(),
                     (*e).line1,
-                    ptr::addr_of_mut!((*e).line1),
-                    ptr::null_mut(),
+                    Some(&mut (*e).line1),
+                    None,
                 );
-                super::ex_docmd_retired::hasFolding(
-                    super::ranges::cur_window().cast(),
+                crate::fold::has_folding(
+                    super::ranges::live_window(),
                     (*e).line2,
-                    ptr::null_mut(),
-                    ptr::addr_of_mut!((*e).line2),
+                    None,
+                    Some(&mut (*e).line2),
                 );
             }
             if reovim_cmd_parse_count(e, &mut error, true) == 0 {

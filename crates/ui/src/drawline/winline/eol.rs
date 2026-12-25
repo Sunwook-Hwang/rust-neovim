@@ -100,7 +100,7 @@ pub(super) fn reovim_winline_eol_finish(
     unsafe {
         line.virtual_column = line
             .virtual_column
-            .max(start_column + line.column - column_offset(w.as_ptr()));
+            .max(start_column + line.column - column_offset(w.as_live()));
         line.column -= line.bogus_columns;
         line.bogus_columns = 0;
         crate::drawline::reovim_advance_color_col(line, line.virtual_column - line.conceal_offset);

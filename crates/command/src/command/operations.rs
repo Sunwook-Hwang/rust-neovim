@@ -617,8 +617,7 @@ fn put(e: &mut ExCommand<'_>, indent: bool) {
     e.set_forceit(spec.forceit);
     set_current_cursor_line(spec.line);
     let regname = e.regname;
-    // SAFETY: The current window is live.
-    unsafe { crate::value::window::host::check_cursor_col(curwin_live().as_ptr()) };
+    crate::value::window::host::check_cursor_col(curwin_live());
     // SAFETY: A null register record makes `do_put` read `regname`.
     unsafe {
         super::ex_docmd_retired::do_put(

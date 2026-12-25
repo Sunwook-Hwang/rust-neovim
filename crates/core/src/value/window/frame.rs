@@ -1713,113 +1713,109 @@ fn compute_overflow_skipcol(
 
 fn scroll_to_fraction_live(live_win: &mut LiveWindowMut<'_>, previous_height: i32) {
     use reovim_base::typed_refs::win;
-    let window = live_win.as_ptr();
     let is_curwin = super::host::curwin_live().is_some_and(|cw| cw.raw() == live_win.raw());
-    // SAFETY: `live_win` is a live writable `win_T` on the editor main thread.
-    unsafe {
-        let height = live_win.read(win::VIEW_HEIGHT);
-        let buf_lines = live_win.as_ref().buffer().map_or(0, |b| b.line_count());
-        if height > 0
-            && (live_win.read(win::SCROLLBIND) == 0 || is_curwin)
-            && (height < buf_lines || live_win.read(win::TOPLINE) > 1)
-        {
-            let cursor = live_win.read(win::CURSOR);
-            let mut line = cursor.line.max(1);
-            let mut row = (live_win.read(win::FRACTION) * height - 1) / super::FRACTION_MULT;
-            live_win.write(win::WROW, row);
-            let mut line_size = crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_col(
-                window,
+    let height = live_win.read(win::VIEW_HEIGHT);
+    let buf_lines = live_win.as_ref().buffer().map_or(0, |b| b.line_count());
+    if height > 0
+        && (live_win.read(win::SCROLLBIND) == 0 || is_curwin)
+        && (height < buf_lines || live_win.read(win::TOPLINE) > 1)
+    {
+        let cursor = live_win.read(win::CURSOR);
+        let mut line = cursor.line.max(1);
+        let mut row = (live_win.read(win::FRACTION) * height - 1) / super::FRACTION_MULT;
+        live_win.write(win::WROW, row);
+        let mut line_size = crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_col(
+            live_win.as_ref(),
+            line,
+            cursor.col as isize,
+        ) - 1;
+        let mut screen_line = row - line_size;
+        if screen_line >= 0 {
+            let rows = crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win(
+                live_win.as_ref(),
                 line,
-                cursor.col as isize,
-            ) - 1;
-            let mut screen_line = row - line_size;
-            if screen_line >= 0 {
-                let rows =
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win(window, line, false);
-                let view_height = live_win.read(win::VIEW_HEIGHT);
-                if screen_line > view_height - rows {
-                    screen_line = view_height - rows;
-                    row -= rows - line_size;
-                    live_win.write(win::WROW, row);
+                false,
+            );
+            let view_height = live_win.read(win::VIEW_HEIGHT);
+            if screen_line > view_height - rows {
+                screen_line = view_height - rows;
+                row -= rows - line_size;
+                live_win.write(win::WROW, row);
+            }
+        }
+        if screen_line < 0 {
+            row = line_size;
+            let view_height = live_win.read(win::VIEW_HEIGHT);
+            let view_width = live_win.read(win::VIEW_WIDTH);
+            // The column offset is asked for only when the line does not fit: the number column
+            // keeps the width found for its line count, and this window may get its options
+            // (`style=minimal` clears 'statuscolumn') after its size.
+            let first_width = if row >= view_height {
+                view_width
+                    - crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(live_win.as_ref())
+            } else {
+                0
+            };
+            let cont_width = if row > view_height && first_width > 0 {
+                first_width
+                    + crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off2(live_win.as_ref())
+            } else {
+                0
+            };
+            let (new_row, added_skipcol) =
+                compute_overflow_skipcol(row, view_height, first_width, cont_width);
+            row = new_row;
+            live_win.write(win::WROW, row);
+            if added_skipcol != 0 {
+                let skip = live_win.read(win::SKIPCOL);
+                live_win.write(win::SKIPCOL, skip + added_skipcol);
+            }
+        } else if screen_line > 0 {
+            while screen_line > 0 && line > 1 {
+                eval_retired::has_folding(live_win.as_ref(), line, Some(&mut line), None);
+                if line == 1 {
+                    line_size = i32::from(!super::host::conceal_line(live_win.as_ref(), line - 1));
+                    screen_line -= 1;
+                    break;
                 }
+                line -= 1;
+                line_size = if line == live_win.read(win::TOPLINE) {
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_nofill(
+                        live_win.as_ref(),
+                        line,
+                        true,
+                    ) + live_win.read(win::TOPFILL)
+                } else {
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win(
+                        live_win.as_ref(),
+                        line,
+                        true,
+                    )
+                };
+                screen_line -= line_size;
             }
             if screen_line < 0 {
-                row = line_size;
-                let view_height = live_win.read(win::VIEW_HEIGHT);
-                let view_width = live_win.read(win::VIEW_WIDTH);
-                // The column offset is asked for only when the line does not fit: the number column
-                // keeps the width found for its line count, and this window may get its options
-                // (`style=minimal` clears 'statuscolumn') after its size.
-                let first_width = if row >= view_height {
-                    view_width - crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window)
-                } else {
-                    0
-                };
-                let cont_width = if row > view_height && first_width > 0 {
-                    first_width + crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off2(window)
-                } else {
-                    0
-                };
-                let (new_row, added_skipcol) =
-                    compute_overflow_skipcol(row, view_height, first_width, cont_width);
-                row = new_row;
-                live_win.write(win::WROW, row);
-                if added_skipcol != 0 {
-                    let skip = live_win.read(win::SKIPCOL);
-                    live_win.write(win::SKIPCOL, skip + added_skipcol);
-                }
+                eval_retired::has_folding(live_win.as_ref(), line, None, Some(&mut line));
+                line += 1;
+                let wrow = live_win.read(win::WROW);
+                live_win.write(win::WROW, wrow - (line_size + screen_line));
             } else if screen_line > 0 {
-                while screen_line > 0 && line > 1 {
-                    crate::value::window::eval_retired::reovim_window_folding(
-                        window,
-                        line,
-                        &mut line,
-                        ptr::null_mut(),
-                    );
-                    if line == 1 {
-                        line_size =
-                            i32::from(!super::host::conceal_line(live_win.as_ref(), line - 1));
-                        screen_line -= 1;
-                        break;
-                    }
-                    line -= 1;
-                    line_size = if line == live_win.read(win::TOPLINE) {
-                        crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_nofill(
-                            window, line, true,
-                        ) + live_win.read(win::TOPFILL)
-                    } else {
-                        crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win(window, line, true)
-                    };
-                    screen_line -= line_size;
-                }
-                if screen_line < 0 {
-                    crate::value::window::eval_retired::reovim_window_folding(
-                        window,
-                        line,
-                        ptr::null_mut(),
-                        &mut line,
-                    );
-                    line += 1;
-                    let wrow = live_win.read(win::WROW);
-                    live_win.write(win::WROW, wrow - (line_size + screen_line));
-                } else if screen_line > 0 {
-                    line = 1;
-                    let wrow = live_win.read(win::WROW);
-                    live_win.write(win::WROW, wrow - screen_line);
-                }
+                line = 1;
+                let wrow = live_win.read(win::WROW);
+                live_win.write(win::WROW, wrow - screen_line);
             }
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(window, line);
         }
-        if is_curwin {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_curs_columns(window, i32::from(false));
-        }
-        if previous_height > 0 {
-            let wrow = live_win.read(win::WROW);
-            live_win.write(win::PREV_FRACTION_ROW, wrow);
-        }
-        redraw_level_live(Some(live_win.as_ref()), super::UPDATE_SOME);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(window);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(live_win.as_ref(), line);
     }
+    if is_curwin {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_curs_columns(live_win.as_ref(), false);
+    }
+    if previous_height > 0 {
+        let wrow = live_win.read(win::WROW);
+        live_win.write(win::PREV_FRACTION_ROW, wrow);
+    }
+    redraw_level_live(Some(live_win.as_ref()), super::UPDATE_SOME);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(live_win.as_ref());
 }
 fn scroll_to_fraction(live_win: Option<LiveWindowMut<'_>>, previous_height: i32) {
     if let Some(mut live_win) = live_win {
@@ -1846,7 +1842,6 @@ fn win_set_inner_size(mut live_win: Option<LiveWindowMut<'_>>, valid_cursor: boo
 }
 pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cursor: bool) {
     use reovim_base::typed_refs::{buf, win};
-    let window = live_win.as_ptr();
     let is_curwin = super::host::curwin_live().is_some_and(|cw| cw.raw() == live_win.raw());
     let keep_cursor_or_float =
         super::host::split_keep_byte() == b'c' || live_win.as_ref().is_floating();
@@ -1865,7 +1860,7 @@ pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cur
         if height != previous_height {
             if height > 0 && valid_cursor {
                 if is_curwin && keep_cursor_or_float {
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(window);
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(live_win.as_ref());
                 }
                 if live_win.read(win::VIEW_HEIGHT) != previous_height {
                     return;
@@ -1886,12 +1881,14 @@ pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cur
             live_win.write(win::VIEW_WIDTH, width);
             live_win.write(win::LINES_VALID, 0);
             if valid_cursor {
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(
+                    live_win.as_ref(),
+                );
                 super::host::invalidate_botline_win_live(live_win.as_ref());
                 if is_curwin && keep_cursor_or_float {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_curs_columns(
-                        window,
-                        i32::from(true),
+                        live_win.as_ref(),
+                        true,
                     );
                 }
             }
@@ -4375,7 +4372,7 @@ pub fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
             && !invalid
             && let Some(cw) = super::host::curwin_live()
         {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cw.as_ptr());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cw);
         }
         if let Some(target_buf) = target_win.buffer()
             && Some(target_buf.raw()) != super::host::curbuf_live().map(LiveBuffer::raw)
@@ -4389,7 +4386,7 @@ pub fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
             }
         }
         super::host::set_current_win_and_buf(target_win);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(target_win);
         if !crate::value::window::eval_retired::reovim_window_virtual_active(wp)
             && let Some(mut dst_win) = find_curtab_win_mut(wp_ref)
         {
@@ -5080,7 +5077,9 @@ fn win_set_buf(
         if result == 0 && !error_ptr.is_null() && (*error_ptr).kind == super::ERROR_NONE {
             eval_retired::reovim_api_indirect_reovim_window_switch_error(error_ptr.cast(), handle);
         }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*super::host::current_win());
+        if let Some(current) = super::host::curwin_live() {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(current);
+        }
         restore_win_noblock(&mut switch, true);
     }
 }
@@ -6438,7 +6437,7 @@ fn window_goto_file(command: i32, count: i32) {
             let mut cursor = cur_win.read(reovim_base::typed_refs::win::CURSOR);
             cursor.line = line;
             cur_win.write(reovim_base::typed_refs::win::CURSOR, cursor);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(cur_win.as_ptr());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(cur_win.as_ref());
             super::host::begin_start_line();
         }
         crate::allocation::xfree(filename.cast());
@@ -6975,19 +6974,7 @@ fn text_screenpos(
     row: &mut i32,
     start: &mut i32,
 ) {
-    let (mut col, mut end) = (0, 0);
-    // SAFETY: `window` is a live `win_T` and output references are valid on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_textpos2screenpos(
-            window.as_ptr(),
-            position,
-            row,
-            start,
-            &mut col,
-            &mut end,
-            true,
-        );
-    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_textpos2screenpos(window, position, row, start);
 }
 
 pub mod direct {

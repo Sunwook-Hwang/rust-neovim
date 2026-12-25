@@ -187,11 +187,11 @@ impl Question<'_> {
         // An empty match at the start of the line shows as one column.
         search_match_endcol.set_int(0, if rows == 0 && end == 0 { 1 } else { end });
         editor_globals::set_highlight_match(1);
+        update_topline(super::ranges::live_window());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(super::ranges::live_window());
         // SAFETY: The current window is live.
         unsafe {
             use crate::upcalls_l6_screen as screen;
-            update_topline(cur_window());
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cur_window());
             screen::reovim_upcall_l6s_redraw_later(cur_window(), REDRAW_SOME_VALID);
             screen::reovim_upcall_l6s_show_cursor_info_later(true);
             crate::upcalls_ui::reovim_upcall_l6s_update_screen();

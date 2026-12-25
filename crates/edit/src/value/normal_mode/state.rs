@@ -354,7 +354,7 @@ fn normal_check_safe_state() {
 
 fn fold_any_current_win() -> bool {
     crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        crate::cursor::retired::any_fold(w.as_ref())
+        crate::fold::any_folding(w.as_ref())
     })
 }
 

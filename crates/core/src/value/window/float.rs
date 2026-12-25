@@ -155,10 +155,7 @@ pub fn win_place_float_again(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>)
 
 #[inline]
 fn validate_cursor_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
-    // SAFETY: `win` is a live `win_T` on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win.as_ptr());
-    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win);
 }
 
 #[inline]
@@ -327,7 +324,8 @@ export!(
     { win_float_remove(bang, count) }
 );
 
-fn win_check_anchored_floats_live(anchor_win: reovim_base::typed_refs::LiveWindow<'_>) {
+/// Mark the floats anchored to `anchor_win` as moved.
+pub fn win_check_anchored_floats(anchor_win: reovim_base::typed_refs::LiveWindow<'_>) {
     let handle = anchor_win.handle();
     let mut cur = super::host::lastwin_live_mut();
     while let Some(mut win) = cur {
@@ -349,11 +347,10 @@ export!(
     {
         // SAFETY: Caller guarantees `anchor` is a live `win_T*` for the duration of this call.
         if let Some(anchor_win) = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(anchor) } {
-            win_check_anchored_floats_live(anchor_win);
+            win_check_anchored_floats(anchor_win);
         }
     }
 );
-pub use entry_win_check_anchored_floats as reovim_win_check_anchored_floats;
 
 fn reconfig_float_list(windows: &[WindowRef]) {
     for &wref in windows {

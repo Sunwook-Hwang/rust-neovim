@@ -268,6 +268,4 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as search_cursor_character;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as set_mouse;
     host_forward!(search_cursor_text() -> *mut u8 => crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr);
-    host_forward!(search_changed_line(a0: *mut c_void) => crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_cline_bef_curs);
-    host_forward!(search_column_advance(a0: *mut c_void, a1: i32) -> i32 => crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance);
 }

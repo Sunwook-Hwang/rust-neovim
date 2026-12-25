@@ -698,14 +698,12 @@ pub(super) fn update(
     let changed_setting =
         retired::fold_changed() && w.read(reovim_state::typed_refs::win::FOLDENABLE) != 0;
     if changed_setting || end != bottom {
-        // SAFETY: `window` is a live `win_T` on the main thread.
-        unsafe {
-            if changed_setting {
-                super::retired::changed_window_setting(window);
-            }
-            if end != bottom {
-                retired::redraw_win_range_later(window, top, end);
-            }
+        if changed_setting {
+            super::retired::changed_window_setting(w.as_ref());
+        }
+        if end != bottom {
+            // SAFETY: `window` is a live `win_T` on the main thread.
+            unsafe { retired::redraw_win_range_later(window, top, end) };
         }
     }
     retired::clear_invalid_range();

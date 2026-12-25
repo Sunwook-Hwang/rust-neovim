@@ -1024,13 +1024,11 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn validate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(win.as_ptr()) };
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(win);
     }
     #[inline]
     pub(crate) fn invalidate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(win.as_ptr()) };
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(win);
     }
     #[inline]
     pub(crate) fn scrolloff_live(win: reovim_base::typed_refs::LiveWindow<'_>) -> i64 {

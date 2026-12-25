@@ -350,11 +350,11 @@ fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
             if visual == VISUAL_COLUMN
                 && let Some(curwin) = window::host::curwin_live()
             {
-                retired::coladvance(curwin.as_ptr(), column - 1);
+                retired::coladvance(curwin, column - 1);
             }
             if let Some(mut curwin) = window::host::curwin_live_mut() {
                 curwin.write(win::SET_CURSWANT, 1);
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(curwin.as_ptr());
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(curwin.as_ref());
             }
             false
         } else {

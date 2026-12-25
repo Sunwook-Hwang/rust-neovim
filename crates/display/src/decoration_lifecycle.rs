@@ -68,6 +68,5 @@ pub fn hl_group_name(id: i32, name: bool) -> ApiObject {
 }
 /// Whether lines of `window` can be hidden: it has folds, or 'conceallevel' is 2 or more.
 pub fn lines_concealed(window: LiveWindow<'_>) -> bool {
-    crate::fold::retired::entry_hasAnyFolding(window.as_ptr()) != 0
-        || window.read(win::CONCEAL) >= 2
+    crate::fold::any_folding(window) || window.read(win::CONCEAL) >= 2
 }

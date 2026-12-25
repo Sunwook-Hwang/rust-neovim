@@ -129,10 +129,10 @@ pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index
                 }
                 reovim_base::editor_globals::set_visual_active(true);
                 reovim_base::editor_globals::set_visual_reselect(1);
-                check_cursor(curwin.as_ptr());
+                check_cursor(curwin.as_ref());
                 reovim_base::editor_globals::VISUAL.set(curwin.as_ref().cursor());
                 curwin.set_cursor(end);
-                check_cursor(curwin.as_ptr());
+                check_cursor(curwin.as_ref());
                 if reovim_base::option_values::SELECTION.first_byte() == b'e'
                     && cursor_character() != 0
                 {

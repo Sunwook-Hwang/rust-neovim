@@ -6,10 +6,10 @@ fn visual() {
     let Some(mut cw) = crate::value::window::host::curwin_live_mut() else {
         return;
     };
-    if !reovim_base::editor_globals::visual_active() || fold_any_live(cw.as_ref()) == 0 {
+    if !reovim_base::editor_globals::visual_active() || !any_folding(cw.as_ref()) {
         return;
     }
-    let w = cw.as_ptr();
+    let w = cw.as_ref();
     let mut visual = reovim_base::editor_globals::VISUAL.get();
     let mut cursor = cw.read(reovim_state::typed_refs::win::CURSOR);
     let end_folded = {
@@ -20,10 +20,10 @@ fn visual() {
         } else {
             (&mut cursor, &mut visual)
         };
-        if has_fold(w, start.line, Some(&mut start.line), None, true, None) {
+        if has_folding(w, start.line, Some(&mut start.line), None) {
             start.col = 0;
         }
-        let end_folded = has_fold(w, end.line, None, Some(&mut end.line), true, None);
+        let end_folded = has_folding(w, end.line, None, Some(&mut end.line));
         if end_folded {
             end.col = retired::ml_get_len(end.line);
             if end.col > 0 && reovim_base::option_values::SELECTION.first_byte() == b'o' {
@@ -55,15 +55,7 @@ pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
         return None;
     }
     let (mut first, mut last) = (0, 0);
-    has_fold(
-        w.as_ptr(),
-        line,
-        Some(&mut first),
-        Some(&mut last),
-        false,
-        None,
-    )
-    .then_some((first, last))
+    has_fold(w, line, Some(&mut first), Some(&mut last), false, None).then_some((first, last))
 }
 pub(super) fn reovim_fold_script_level(args: *mut c_void, result: *mut c_void) {
     // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.

@@ -1048,7 +1048,7 @@ fn minimal_style(wref: LiveWindow<'_>) {
     unsafe {
         window::reovim_win_set_minimal_style(win);
         crate::value::window::eval_retired::reovim_buffer_didset_options(win, true);
-        crate::cursor::viewport::reovim_changed_window_setting(win);
+        crate::cursor::viewport::changed_window_setting(wref);
     }
 }
 fn open_window(bid: i32, enter: bool, o: &Options, e: &mut Error) -> i32 {

@@ -224,11 +224,14 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked_msg();
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut c_void) -> *mut c_void;
-    pub fn reovim_upcall_l5c_check_cursor(wp: *mut c_void);
-    pub fn reovim_upcall_l5c_check_cursor_col(wp: *mut c_void);
-    pub fn reovim_upcall_l5c_coladvance(wp: *mut c_void, wcol: i32) -> i32;
+    pub safe fn reovim_upcall_l5c_check_cursor(a: reovim_base::typed_refs::LiveWindow<'_>);
+    pub safe fn reovim_upcall_l5c_check_cursor_col(a: reovim_base::typed_refs::LiveWindow<'_>);
+    pub safe fn reovim_upcall_l5c_coladvance(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+        b: i32,
+    ) -> i32;
     pub safe fn reovim_upcall_l5c_getviscol() -> i32;
-    pub fn reovim_upcall_l5c_check_cursor_lnum(wp: *mut c_void);
+    pub safe fn reovim_upcall_l5c_check_cursor_lnum(a: reovim_base::typed_refs::LiveWindow<'_>);
     pub fn reovim_upcall_l5c_check_pos(buf: *mut c_void, pos: *mut reovim_base::Position);
     pub safe fn reovim_upcall_l5e_m_adjust(l1: i32, l2: i32, amt: i32, amt_after: i32, ext: i32);
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
@@ -281,14 +284,28 @@ unsafe extern "C-unwind" {
         d: *mut i32,
         e: *mut i32,
     );
-    pub fn reovim_upcall_l5c_linetabsize_eol(a: *mut c_void, b: i32) -> i32;
+    pub safe fn reovim_upcall_l5c_linetabsize_eol(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+        b: i32,
+    ) -> i32;
     pub fn reovim_upcall_l5c_win_chartabsize(a: *mut c_void, b: *mut u8, c: i32) -> i32;
-    pub fn reovim_upcall_l5c_invalidate_botline_win(a: *mut c_void);
-    pub fn reovim_upcall_l5c_changed_line_abv_curs_win(a: *mut c_void);
-    pub fn reovim_upcall_l5c_changed_cline_bef_curs(a: *mut c_void);
-    pub fn reovim_upcall_l5c_set_topline(a: *mut c_void, b: i32);
-    pub fn reovim_upcall_l5c_approximate_botline_win(a: *mut c_void);
-    pub fn reovim_upcall_l5c_sms_marker_overlap(a: *mut c_void, b: i32) -> i32;
+    pub safe fn reovim_upcall_l5c_invalidate_botline_win(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+    );
+    pub safe fn reovim_upcall_l5c_changed_line_abv_curs_win(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+    );
+    pub safe fn reovim_upcall_l5c_changed_cline_bef_curs(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+    );
+    pub safe fn reovim_upcall_l5c_set_topline(a: reovim_base::typed_refs::LiveWindow<'_>, b: i32);
+    pub safe fn reovim_upcall_l5c_approximate_botline_win(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+    );
+    pub safe fn reovim_upcall_l5c_sms_marker_overlap(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+        b: i32,
+    ) -> i32;
     pub safe fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
     pub safe fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
     pub fn reovim_upcall_l5e_i_copy_indent(a: i32, b: *mut u8) -> bool;
@@ -341,7 +358,9 @@ unsafe extern "C-unwind" {
         undo: i32,
     );
     pub fn reovim_upcall_feat_fold_update(wp: *mut c_void, top: i32, bot: i32);
-    pub fn reovim_upcall_feat_fold_has_any_folding(wp: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_feat_fold_has_any_folding(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
     pub fn reovim_upcall_feat_fold_has_folding_win(
         wp: *mut c_void,
         line: i32,

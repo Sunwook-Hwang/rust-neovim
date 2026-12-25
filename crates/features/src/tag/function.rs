@@ -165,7 +165,9 @@ pub(crate) fn reovim_tag_function(
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>() = saved;
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*super::retired::curwin_ptr());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
+            crate::value::window::host::curwin(),
+        );
         (*dict).refs -= 1;
         if !called {
             return 0;

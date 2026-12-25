@@ -41,7 +41,7 @@ fn resolve_virtcol_bounds(
     // writes into stack locals `first` and `last`.
     let computed = unsafe {
         if check_win_cursor {
-            funcs_retired::native::check_cursor(window.as_ptr().cast());
+            funcs_retired::native::check_cursor(window);
         }
         if let Some((mut pos_val, file)) = position::var2fpos(pos_arg, false, false, window)
             && pos_val.line <= buf_line_count

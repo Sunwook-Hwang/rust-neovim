@@ -29,7 +29,7 @@ pub(super) const MODE_INSERT: i32 = 16;
 use reovim_base::live_state::current_buffer_ptr as current;
 
 /// The current window; every caller runs after startup created one.
-fn curwin<'a>() -> LiveWindow<'a> {
+pub(crate) fn curwin<'a>() -> LiveWindow<'a> {
     reovim_base::live_state::current_window().expect("curwin must be live")
 }
 
@@ -459,7 +459,7 @@ pub fn delete_lines(count: i32, undo: bool) {
         }
         let n = memline::reovim_ml_delete_range(current(), first, count, 1);
         window_cursor::set_cursor_col(0);
-        retired::check_cursor_lnum(reovim_base::live_state::current_window_ptr());
+        retired::check_cursor_lnum(curwin());
         reovim_change_line_marks(first, n, true);
     }
 }

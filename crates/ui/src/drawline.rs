@@ -241,8 +241,8 @@ pub(crate) fn screen_host() -> *const Screen {
 pub(crate) fn grid_host() -> *const crate::grid::controller::GridCtl {
     &crate::grid::controller::GridCtl
 }
-pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
-use crate::cursor::viewport::reovim_win_col_off2 as column_offset2;
+pub(crate) use crate::cursor::viewport::col_off as column_offset;
+use crate::cursor::viewport::col_off2 as column_offset2;
 
 use crate::screen::load;
 fn window_attribute(win: LiveWindow<'_>, kind: i32) -> i32 {
@@ -628,19 +628,13 @@ pub(crate) fn reovim_get_extra_buf(size: usize) -> *mut u8 {
 }
 pub(crate) use advance_color as reovim_advance_color_col;
 pub(crate) fn reovim_margin_columns_win(win: WindowRef) -> (i32, i32) {
-    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let (live_win, offset, offset2) = unsafe {
-        (
-            win.as_live(),
-            column_offset(win_ptr),
-            column_offset2(win_ptr),
-        )
-    };
+    let live_win = unsafe { win.as_live() };
+    let (offset, offset2) = (column_offset(live_win), column_offset2(live_win));
     let width1 = live_win.read(win::VIEW_WIDTH) - offset;
     let width2 = width1 + offset2;
     let column = live_win.read(win::VIRTUAL_COLUMN);
-    MARGIN_CACHE.with_borrow_mut(|cache| cache.resolve(win_ptr.addr(), column, width1, width2))
+    MARGIN_CACHE.with_borrow_mut(|cache| cache.resolve(win.as_ptr().addr(), column, width1, width2))
 }
 pub(crate) fn reovim_draw_col_buf(
     win: LiveWindow<'_>,
@@ -999,7 +993,7 @@ pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, of
     let win_ptr = win.as_ptr();
     let offset = offset.max(1);
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let end = unsafe {
+    unsafe {
         let buffer = win.as_live().read(win::BUFFER);
         let text = crate::value::window::eval_retired::reovim_buffer_get_line(buffer, line);
         let length =
@@ -1027,10 +1021,9 @@ pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, of
             end_row,
             end_col,
         );
+        crate::cursor::viewport::validate_vcol(win.as_live());
         end
-    };
-    Screen.validate_virtual_column(win);
-    end
+    }
 }
 pub(crate) fn reovim_decor_providers_setup(
     rows: i32,
@@ -1043,12 +1036,12 @@ pub(crate) fn reovim_decor_providers_setup(
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     let (live_win, off1, off2) = unsafe {
         let live_win = win.as_live();
-        let off1 = column_offset(win_ptr);
-        let off2 = column_offset2(win_ptr);
+        let off1 = column_offset(live_win);
+        let off2 = column_offset2(live_win);
         crate::decoration::reovim_decor_providers_invoke_line(win_ptr, line - 1);
         (live_win, off1, off2)
     };
-    Screen.validate_virtual_column(win);
+    crate::cursor::viewport::validate_vcol(live_win);
     let width = live_win.read(win::VIEW_WIDTH) - off1;
     let remaining = if live_win.read(win::WRAP) != 0 {
         let continuation = width + off2;
@@ -1108,7 +1101,7 @@ pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap
             );
             let mut count = crate::value::indent::reovim_get_breakindent_win(win_ptr, text);
             if line.row == line.start_row {
-                count -= column_offset2(win_ptr);
+                count -= column_offset2(live_win);
                 if line.extra_count < 0 {
                     count = 0;
                 }

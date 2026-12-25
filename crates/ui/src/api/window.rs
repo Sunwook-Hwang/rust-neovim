@@ -382,12 +382,8 @@ fn set_cursor(id: i32, coords: Option<(i64, i64)>, e: &mut Error) {
     w.write(win_fields::SET_CURSWANT, 1);
     {
         let _switch_guard = SwitchWinGuard::enter(w.as_ref());
-        let cur_win = window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-        // SAFETY: `cur_win` is the active window switched into by `SwitchWinGuard`.
-        unsafe {
-            cursor::viewport::scroll::reovim_update_topline(cur_win);
-            cursor::viewport::reovim_validate_cursor(cur_win);
-        }
+        cursor::viewport::scroll::update_topline(window::host::curwin());
+        cursor::viewport::validate_cursor_win(window::host::curwin());
     }
     redraw_window_later(&mut w, 10);
     w.set_redr_status(true);

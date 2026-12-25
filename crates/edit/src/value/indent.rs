@@ -31,8 +31,8 @@ mod host {
             .cast()
     }
     pub(super) use crate::cursor::plines::chartabsize;
-    pub(super) use crate::cursor::viewport::reovim_win_col_off as col_off;
-    pub(super) use crate::cursor::viewport::reovim_win_col_off2 as col_off2;
+    pub(super) use crate::cursor::viewport::col_off;
+    pub(super) use crate::cursor::viewport::col_off2;
     #[inline]
     pub(super) fn vcol(a0: &mut Position) -> i32 {
         let mut col = 0;
@@ -631,8 +631,8 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
     // SAFETY: `WindowRef` guarantees `w` and its buffer are live; `line_cstr` is NUL-terminated.
     unsafe {
         let b = win.read(reovim_state::typed_refs::win::BUFFER);
-        let effective = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - host::col_off(w)
-            + host::col_off2(w);
+        let effective = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - host::col_off(win)
+            + host::col_off2(win);
         let column = win.read(reovim_state::typed_refs::win::BRIOPT_VCOL);
         let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
         let live_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live();
@@ -741,7 +741,7 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
             };
             (indent, cache.list)
         });
-        let mut bri = indent + host::col_off2(w);
+        let mut bri = indent + host::col_off2(win);
         if listopt > 0 {
             bri += list;
         }

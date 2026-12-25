@@ -341,7 +341,7 @@ pub(crate) fn reovim_tag_control(
                             crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(&raw mut mark);
                         }
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
-                            *crate::value::window::host::current_win(),
+                            crate::value::window::host::curwin(),
                         );
                         if reovim_base::editor_globals::FDO_FLAGS.get() & super::jump::FOLD_TAG != 0
                             && typed

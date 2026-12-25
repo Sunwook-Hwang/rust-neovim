@@ -869,7 +869,7 @@ pub fn reovim_storage_goto_byte(count: i32) {
             pos.line = cur_buf.line_count();
             win_mut.write(win::CURSOR, pos);
             win_mut.write(win::CURSWANT, i32::MAX);
-            super::native::coladvance(win_mut.as_ptr(), i32::MAX);
+            super::native::coladvance(win_mut.as_ref(), i32::MAX);
         } else {
             win_mut.write(
                 win::CURSOR,

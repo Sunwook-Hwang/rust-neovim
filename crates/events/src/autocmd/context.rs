@@ -273,7 +273,7 @@ fn restore(save: &mut AutoCommandSave) {
             }
             unstash_directories(save.directories);
             reovim_base::editor_globals::set_visual_active(save.visual);
-            super::retired::check_cursor(*current);
+            super::retired::check_cursor(crate::value::window::host::curwin());
             let lines = *field::<i32>(*buffer, BUFFER[3]);
             if *field::<i32>(*current, WINDOW[7]) > lines {
                 *field::<i32>(*current, WINDOW[7]) = lines;
@@ -300,11 +300,11 @@ fn restore(save: &mut AutoCommandSave) {
                 *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
                 *PREVIOUS = super::retired::win_find_by_handle(save.previous_window);
                 reovim_base::editor_globals::set_visual_active(save.visual);
-                super::retired::check_cursor(*current);
+                super::retired::check_cursor(crate::value::window::host::curwin());
             }
         }
         reovim_base::editor_globals::set_visual_active(save.visual);
-        super::retired::check_cursor(*current);
+        super::retired::check_cursor(crate::value::window::host::curwin());
         if reovim_base::editor_globals::visual_active() {
             let mut visual = reovim_base::editor_globals::VISUAL.get();
             super::retired::check_pos(*buffer, &mut visual);

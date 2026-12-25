@@ -1565,8 +1565,8 @@ option_cb!(reovim_did_set_virtualedit, (args:&mut OptionSet<'_>) -> *const u8, {
         let Some(parsed)=string_flags(value,VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
         store(parsed);
         if value!=args.old.text(){
-            crate::value::window::host::validate_virtual_column(window);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(window,WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_COLUMN));
+            crate::value::window::host::validate_virtual_column(args.window.as_ref());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(args.window.as_ref(),args.window.read(win::VIRTUAL_COLUMN));
         }
     }
     ptr::null()
@@ -2728,7 +2728,7 @@ export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:
     if flags & (1<<6) != 0 || all { reovim_base::editor_globals::set_redraw_tabline(true); }
     if flags & ((1<<8)|(1<<9)) != 0 || all {
         if flags & (1<<22) != 0 { crate::value::window::eval_retired::reovim_window_redraw_level(window,40); }
-        else { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
+        else if let Some(window) = LiveWindow::from_raw(window) { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
     }
     if flags & (1<<9) != 0 { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40); }
     if all { crate::options::host::all_redraw(40); }
@@ -4037,7 +4037,7 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
                 return None;
             }
             if reovim_base::option_values::SPLITKEEP.first_byte() == b'c' {
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*crate::value::window::host::current_win());
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(crate::value::window::host::curwin_live()?);
             }
             *WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::REDR_STATUS) = true;
             reovim_base::editor_globals::set_redraw_tabline(true);
@@ -4103,7 +4103,7 @@ option_cb!(reovim_did_set_arabic, (args:&mut OptionSet<'_>) -> *const u8, {
     let rightleft = field::<i32>(window,crate::options::RIGHTLEFT_WINDOW);
     if load::<i32>(window,ARABIC_WINDOW) != 0 {
         if !reovim_base::option_values::TERMBIDI.get() {
-            if *rightleft == 0 { *rightleft = 1; crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
+            if *rightleft == 0 { *rightleft = 1; crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(args.window.as_ref()); }
             if !reovim_base::option_values::ARABICSHAPE.get() { reovim_base::option_values::ARABICSHAPE.set(true); crate::options::host::all_redraw(40); }
         }
         if reovim_base::option_values::ENCODING.read().to_bytes() != b"utf-8" {
@@ -4118,7 +4118,7 @@ option_cb!(reovim_did_set_arabic, (args:&mut OptionSet<'_>) -> *const u8, {
     } else {
         if !reovim_base::option_values::TERMBIDI.get() && *rightleft != 0 {
             *rightleft = 0;
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(args.window.as_ref());
         }
         let buffer = WindowRef::from_raw_unchecked(window).read(win::BUFFER);
         *BufferRef::from_raw_unchecked(buffer).field(buf::INSERT_MODE) = 0;

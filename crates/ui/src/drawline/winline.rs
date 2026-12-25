@@ -542,7 +542,6 @@ pub(super) fn reovim_winline_finish_row(
     // SAFETY: `win` is a live `WindowRef`, `line`/`status`/`state` are valid, and screen buffers fit `view_width`.
     unsafe {
         let live_win = win.as_live();
-        let screen = &*screen_host();
         let view = win
             .field(win_fields::GRIDVIEW)
             .cast::<crate::grid::controller::View>();
@@ -629,7 +628,7 @@ pub(super) fn reovim_winline_finish_row(
                 live_win.view_height(),
                 ATTENTION_HIGHLIGHT,
             );
-            screen.set_empty_rows(win, line.row);
+            crate::cursor::viewport::empty_rows(live_win, line.row);
             line.row = end_row;
         }
         if line.row == end_row {
@@ -911,7 +910,7 @@ pub(super) fn reovim_winline_highlights(
             status.signs = line.sign_attributes;
             status.line = n;
             status.fold = line.fold;
-            status.width = column_offset(w)
+            status.width = column_offset(live_win)
                 - i32::from(w == *globals::cmdwin_win.get().cast_const().cast::<*mut c_void>());
             status.sign_cursorline = if cursorline() {
                 line.sign_cursorline_attribute

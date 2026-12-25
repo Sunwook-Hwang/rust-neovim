@@ -57,8 +57,7 @@ fn highlight_group() -> i32 {
 }
 
 fn update_topline() {
-    // SAFETY: The current window is live.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cur_window()) }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(super::ranges::live_window());
 }
 
 /// The text of the preview window: each line that has a replacement once, after its number.

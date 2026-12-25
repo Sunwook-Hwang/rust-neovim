@@ -8,7 +8,7 @@ use crate::{
     autocmd::context::is_aucmd_win,
     cursor::{
         shape::Entry,
-        viewport::{scroll::curs_columns, set_topline, win_col_off},
+        viewport::{col_off, scroll::curs_columns, set_topline},
     },
     event::{
         multiqueue as q,
@@ -303,8 +303,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspen
 }
 pub unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
     let h = retired::refresh_host();
-    // SAFETY: Caller passes a live `Terminal` (`TermData`) on the main thread, and all live
-    // windows visited by `windows` are valid for `win_col_off`.
+    // SAFETY: Caller passes a live `Terminal` (`TermData`) on the main thread.
     unsafe {
         if !reovim_terminal_running(term) {
             return;
@@ -318,7 +317,7 @@ pub unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
                 && let Some(buf) = win.buffer()
                 && buf.read(buf::TERMINAL) == term
             {
-                let avail_w = (win.view_width() - win_col_off(win.as_ptr())).max(0) as u16;
+                let avail_w = (win.view_width() - col_off(win)).max(0) as u16;
                 w = w.max(avail_w);
                 height = i32::from(height).max(win.view_height()) as u16;
             }
@@ -373,7 +372,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
         curwin.write(win::CURSOR, pos);
         let top = (n - curwin.as_ref().view_height() + 1).max(1);
         if top != curwin.as_ref().topline() {
-            set_topline(curwin.as_ptr(), top);
+            set_topline(curwin.as_ref(), top);
         }
         let in_terminal_mode = *STATE & 0x80 != 0;
         if reovim_terminal_suspended(term) && in_terminal_mode {
@@ -428,7 +427,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
                         pos.line = n;
                         win.write(win::CURSOR, pos);
                         let top = (n - win.as_ref().view_height() + 1).max(1);
-                        set_topline(win.as_ptr(), top);
+                        set_topline(win.as_ref(), top);
                     } else {
                         pos.line = pos.line.min(n);
                         win.write(win::CURSOR, pos);
@@ -493,7 +492,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
                     && win.as_ref().leftcol() != 0
                 {
                     win.write(win::LEFTCOL, 0i32);
-                    curs_columns(win.as_ptr(), 1);
+                    curs_columns(win.as_ref(), true);
                 }
             });
         }

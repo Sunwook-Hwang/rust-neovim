@@ -950,13 +950,8 @@ pub fn reovim_mark_view_restore(m: Option<&Mark>) {
     let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
         return;
     };
-    let w_ptr = curwin.as_ptr();
-    // SAFETY: `w_ptr` is the live `curwin` pointer and `top >= 1`.
-    let has_fold = unsafe {
-        host::topline(w_ptr, top);
-        m.view.skipcol > 0
-            && crate::fold::reovim_fold_has(w_ptr, top, ptr::null_mut(), ptr::null_mut())
-    };
+    host::topline(curwin.as_ref(), top);
+    let has_fold = m.view.skipcol > 0 && crate::fold::has_folding(curwin.as_ref(), top, None, None);
     let skip = if m.view.skipcol > 0
         && !has_fold
         && m.view.skipcol < crate::cursor::plines::linetabsize_eol(curwin.as_ref(), top)
@@ -2553,7 +2548,7 @@ pub mod direct {
 pub mod host {
     pub use super::retired::host_retired::*;
     pub(crate) use crate::cursor::plines::linetabsize_eol as tabsize;
-    pub use crate::cursor::viewport::reovim_set_topline as topline;
+    pub use crate::cursor::viewport::set_topline as topline;
 }
 
 #[cfg(test)]

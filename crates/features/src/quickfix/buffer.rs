@@ -40,7 +40,7 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
         )
         .field(reovim_state::typed_refs::win::CURSWANT) = 0;
         crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
-            *crate::value::window::host::current_win(),
+            crate::value::window::host::curwin(),
         );
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
             *crate::value::window::host::current_win(),

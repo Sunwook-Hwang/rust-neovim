@@ -264,7 +264,7 @@ macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:
 }}
 type Window = *mut c_void;
 safe_entry!("copyFoldingState",entry_copyFoldingState,(from:Window,to:Window)->(),reovim_fold_copy_state(from,to));
-safe_entry!("hasAnyFolding",entry_hasAnyFolding,(w:Window)->i32,fold_any_internal(w));
+safe_entry!("hasAnyFolding",entry_hasAnyFolding,(w:Window)->i32,i32::from(any_folding(live_window(w))));
 safe_entry!("hasFolding",entry_hasFolding,(w:Window,line:i32,first:*mut i32,last:*mut i32)->bool,fold_has_internal(w,line,first,last));
 safe_entry!("hasFoldingWin",entry_hasFoldingWin,(w:Window,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,
     fold_has_window_internal(w,line,first,last,cache,info));

@@ -312,7 +312,7 @@ pub(super) fn reovim_qf_display_jump(
         let mut buf = render::ScratchBuf::take();
         if reovim_base::editor_globals::msg_scrolled() == 0 {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
-                *crate::value::window::host::current_win(),
+                crate::value::window::host::curwin(),
             );
             if reovim_base::editor_globals::must_redraw() != 0 {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();

@@ -1118,7 +1118,7 @@ fn compute_wrapped_line_count(col: i64, width: i32, width2: i32) -> i32 {
 }
 
 #[inline(never)]
-fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i32>) -> i32 {
+pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i32>) -> i32 {
     let text = line(win, n);
     let mut scratch = crate::input::empty_character_size_context();
     let fast_type = init(&mut scratch, win, n, text);

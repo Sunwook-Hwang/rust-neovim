@@ -27,7 +27,7 @@ pub fn reovim_edit_putchar(character: i32, highlight: bool) {
     if shown.read(win::GRID_CHARS).is_null() && !message::default_grid_has_chars() {
         return;
     }
-    viewport::scroll::update_top(curwin());
+    viewport::scroll::update_topline(curwin());
     viewport::validate_cursor_win(curwin());
     let attr = if highlight {
         message::default_hl_at(HIGHLIGHT_SPECIAL)
@@ -106,7 +106,7 @@ pub fn reovim_display_dollar(column: i32) {
         utf_head_off_slice(line, column as usize)
     });
     set_cursor_col(column - head as i32);
-    viewport::scroll::columns_win(curwin(), false);
+    viewport::scroll::curs_columns(curwin(), false);
     if let Some(shown) = current_window()
         && shown.read(win::WCOL) < shown.read(win::VIEW_WIDTH)
     {

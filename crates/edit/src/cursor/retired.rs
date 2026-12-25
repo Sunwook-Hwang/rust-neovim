@@ -7,7 +7,6 @@ use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
 use core::ffi::{c_char, c_void};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef};
 
-use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
 pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
 pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
@@ -17,10 +16,6 @@ const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
 
 // Static C callbacks of the retired file whose C signature differs from the host field.
-/// `static bool reovim_cursor_anyfold(void *w) { return hasAnyFolding(w); }`
-pub(crate) fn any_fold(window: LiveWindow<'_>) -> bool {
-    hasAnyFolding(window.as_ptr()) != 0
-}
 /// `static void reovim_cursor_redraw(void *w) { redraw_later(w, UPD_NOT_VALID); }`
 pub(crate) fn redraw(window: LiveWindow<'_>) {
     // UPD_NOT_VALID

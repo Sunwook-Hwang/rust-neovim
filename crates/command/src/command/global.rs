@@ -189,9 +189,9 @@ fn run_on_line(command: &LineCommand, line: i32) {
 /// Runs `command` on every marked line, then puts the cursor and the messages in order. The line
 /// count is reported when the commands stayed in this buffer.
 pub(super) fn run_on_marked(mut marked: MarkedLines, command: &LineCommand) {
-    use super::display::check_cursor;
     use super::ex_cmds_retired::{changed_line_abv_curs, printing_native};
     use super::ex_docmd_retired::{beginline, os_breakcheck, setpcmark};
+    use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     use reovim_base::editor_globals as globals;
 
     let original = live_buffer().as_ptr();
@@ -214,7 +214,7 @@ pub(super) fn run_on_marked(mut marked: MarkedLines, command: &LineCommand) {
     if printing_native::need_begin() {
         beginline(BL_SOL_FIX);
     } else {
-        check_cursor(live_window().as_ptr());
+        check_cursor(live_window());
     }
     changed_line_abv_curs();
     if globals::msg_col() == 0 && globals::msg_scrolled() == 0 {

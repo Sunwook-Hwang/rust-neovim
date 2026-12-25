@@ -268,7 +268,7 @@ pub(crate) fn reovim_win_line(
         } else if line_drawn {
             // Without a provider to call, the cursor's column must still be settled here, as
             // `decor_providers_setup` does: once the line is drawn the closed fold decides it.
-            crate::drawline::Screen.validate_virtual_column(win_ref);
+            crate::cursor::viewport::validate_vcol(win_ref.as_live());
         }
         crate::decoration::decor_redraw_line(win_ref.as_live(), n - 1);
         let mut has_decor = crate::decoration::decor_has_more_decorations(n - 1);

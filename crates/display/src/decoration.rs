@@ -451,7 +451,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
         if crate::decoration_provider::provider_count() > 0
             || crate::decoration_provider::has_native_on_win()
         {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(win.as_ptr());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(win);
         }
         let buffer = win.buffer().expect("non-null window buffer");
         let bottom = win.botline().min(buffer.line_count());
@@ -1145,9 +1145,7 @@ pub(crate) fn redraw_sign(
             let mut cur = LiveWindow::from_raw(*crate::value::window::host::first_win());
             while let Some(win) = cur {
                 if win.buffer().is_some_and(|b| b.raw() == buffer.raw()) {
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(
-                        win.as_ptr(),
-                    );
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
                 }
                 cur = win.next();
             }

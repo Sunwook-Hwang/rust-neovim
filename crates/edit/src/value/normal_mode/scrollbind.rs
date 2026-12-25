@@ -131,15 +131,15 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                         let delta =
                             clamp_scrollbind_delta(load::<i32>(win_ptr, bind_pos), current, max);
                         if delta > 0 {
-                            scroll::reovim_scrollup(win_ptr, delta, false);
+                            scroll::scroll_up(win_ref, delta, false);
                         } else {
-                            scroll::reovim_scrolldown(win_ptr, -delta, 0);
+                            scroll::scroll_down(win_ref, -delta, false);
                         }
                     }
                     // diff_set_topline may update diffs and run editor callbacks.
                     let current = *crate::value::normal_mode::host::current_win();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(current, 10);
-                    scroll::reovim_cursor_correct(current);
+                    scroll::cursor_correct(crate::cursor::curwin());
                     *crate::cursor::curwin()
                         .field_ptr(reovim_state::typed_refs::win::REDR_STATUS) = true;
                 }

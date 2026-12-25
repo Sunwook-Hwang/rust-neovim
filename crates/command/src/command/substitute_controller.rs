@@ -1,7 +1,7 @@
 //! Substitute execution: what is asked for, the matches, and what is left to do after them.
 use super::{
     buffer_commands::modifier_flags,
-    ex_cmds_retired::{changed_window_setting, coladvance, hasAnyFolding, printing_native},
+    ex_cmds_retired::{changed_window_setting, coladvance, printing_native},
     line_editing::{LineChange, after_change},
     line_pattern::{Deadline, LastPattern, LinePattern, Purpose},
     printing::{
@@ -242,18 +242,13 @@ impl Substitution {
 
 /// Puts the cursor at the end of its line.
 fn to_line_end() {
-    // SAFETY: The current window is live.
-    unsafe { coladvance(cur_window(), MAXCOL) };
+    coladvance(super::ranges::live_window(), MAXCOL);
 }
 
 /// Has the current window drawn again if it has folds, which the prompts may have opened.
 fn redraw_folds() {
-    let window = cur_window();
-    // SAFETY: The current window is live.
-    unsafe {
-        if hasAnyFolding(window) != 0 {
-            changed_window_setting(window);
-        }
+    if crate::fold::any_folding(super::ranges::live_window()) {
+        changed_window_setting(super::ranges::live_window());
     }
 }
 

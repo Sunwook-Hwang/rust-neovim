@@ -122,8 +122,8 @@ fn pum_grid() -> *mut Grid {
     globals_retired::pum_grid.get().cast()
 }
 use crate::cursor::plines::plines_range as line_height;
-use crate::cursor::viewport::reovim_validate_cheight as validate_height;
-use crate::cursor::viewport::reovim_validate_cursor_col as validate_column;
+use crate::cursor::viewport::validate_cursor_col as validate_column;
+use crate::cursor::viewport::validate_height;
 const EXARG_SIZE: usize = 192;
 const FUZZY_FLAG: u32 = 128;
 const COMMAND_MODE: i32 = 8;
@@ -529,7 +529,7 @@ fn vertical(
                     0
                 } else if let Some(win_ref) = target {
                     // The callback may change editor state; borrow only after it returns.
-                    validate_height(win_ref.as_ptr());
+                    validate_height(win_ref.as_live());
                     let live_win = win_ref.as_live();
                     3.min(
                         live_win.read(win::CLINE_ROW) + live_win.read(win::CLINE_HEIGHT)
@@ -1501,7 +1501,7 @@ pub unsafe fn reovim_pum_display(
                 state.visible.set(true);
                 state.drawn.set(true);
                 let current = crate::value::window::host::curwin_live().expect("live curwin");
-                validate_column(current.as_ptr());
+                validate_column(current);
                 let current = crate::value::window::host::curwin_live().expect("live curwin");
                 let command =
                     *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
@@ -2337,19 +2337,17 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                         .expect("live curwin")
                                         .set_redr_status(false);
                                 }
-                                let cur_ptr = crate::value::window::host::curwin_live()
-                                    .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                                crate::cursor::viewport::reovim_validate_cursor(cur_ptr);
+                                crate::cursor::viewport::validate_cursor_win(
+                                    crate::value::window::host::curwin(),
+                                );
                                 if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
                                 {
                                     crate::screen::redraw_live_later(&mut cw, REDRAW_SOME_VALID);
                                 }
                                 if resized && valid_window(saved_window) {
                                     with_no_u_sync(|| enter_window(saved_window, true));
-                                    crate::screen::Screen.update_topline(
-                                        crate::value::window::host::curwin_live()
-                                            .expect("live curwin")
-                                            .raw(),
+                                    crate::cursor::viewport::scroll::update_topline(
+                                        crate::value::window::host::curwin(),
                                     );
                                 }
                                 update_screen_while_hidden(s);

@@ -300,23 +300,20 @@ fn buflist_getfpos() {
     let mut cursor = cur_win.read(win::CURSOR);
     cursor.line = position.line;
     cur_win.write(win::CURSOR, cursor);
-    // SAFETY: `cur_win` is the live current `win_T` on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(cur_win.as_ptr());
-        if super::host::start_of_line_val() {
-            let mut cursor = cur_win.read(win::CURSOR);
-            cursor.col = 0;
-            cur_win.write(win::CURSOR, cursor);
-        } else {
-            let mut cursor = cur_win.read(win::CURSOR);
-            cursor.col = position.col;
-            cur_win.write(win::CURSOR, cursor);
-            super::host::check_cursor_col(cur_win.as_ptr());
-            let mut cursor = cur_win.read(win::CURSOR);
-            cursor.extra = 0;
-            cur_win.write(win::CURSOR, cursor);
-            cur_win.write(win::SET_CURSWANT, 1);
-        }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(cur_win.as_ref());
+    if super::host::start_of_line_val() {
+        let mut cursor = cur_win.read(win::CURSOR);
+        cursor.col = 0;
+        cur_win.write(win::CURSOR, cursor);
+    } else {
+        let mut cursor = cur_win.read(win::CURSOR);
+        cursor.col = position.col;
+        cur_win.write(win::CURSOR, cursor);
+        super::host::check_cursor_col(cur_win.as_ref());
+        let mut cursor = cur_win.read(win::CURSOR);
+        cursor.extra = 0;
+        cur_win.write(win::CURSOR, cursor);
+        cur_win.write(win::SET_CURSWANT, 1);
     }
     if super::host::jump_options_val() & super::JUMP_VIEW != 0 {
         super::host::restore_mark_view(mark);
@@ -1752,8 +1749,7 @@ pub fn get_rel_pos(live_win: Option<LiveWindow<'_>>, out: &mut [u8]) -> i32 {
     };
     let top = w.read(win::TOPLINE);
     let fill = w.read(win::TOPFILL);
-    // SAFETY: `w` is a live `win_T` on the editor main thread.
-    let win_fill = unsafe { super::host::get_window_fill(w.as_ptr(), top) };
+    let win_fill = super::host::get_window_fill(w, top);
     let line_count = w.buffer().map_or(0, LiveBuffer::line_count);
     let (above, below) =
         compute_rel_pos_counts(top, fill, win_fill, line_count, w.read(win::BOTLINE));
@@ -1996,8 +1992,7 @@ pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i
         live_mark
     });
     let swb = super::host::switchbuf_flags_val();
-    // SAFETY: Called on the editor main thread with valid buffer list and current window.
-    let success = unsafe {
+    let success = {
         if options & super::GETFILE_SWITCH != 0
             && swbuf_goto_win_with_buf(buffer).is_null()
             && swb
@@ -2042,7 +2037,7 @@ pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i
             let mut pos = cur_win.read(win::CURSOR);
             pos.col = col;
             cur_win.write(win::CURSOR, pos);
-            super::host::check_cursor_col(cur_win.as_ptr());
+            super::host::check_cursor_col(cur_win.as_ref());
             let mut pos = cur_win.read(win::CURSOR);
             pos.extra = 0;
             cur_win.write(win::CURSOR, pos);
@@ -3985,7 +3980,7 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 ruler,
             );
             if !ruler {
-                super::host::validate_virtual_column(cur_win.as_ptr());
+                super::host::validate_virtual_column(cur_win);
                 let cur_win = super::host::curwin_live().expect("live curwin");
                 let cursor = cur_win.read(win::CURSOR);
                 length += col_print_slice(

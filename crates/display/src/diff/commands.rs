@@ -137,7 +137,7 @@ fn finish() {
             reovim_ex_diffupdate(false);
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
-            *crate::value::window::host::current_win(),
+            crate::value::window::host::curwin(),
         );
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
         if current_diff(|diff| diff.blocks.is_empty()) {

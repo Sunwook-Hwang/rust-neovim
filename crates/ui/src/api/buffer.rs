@@ -540,7 +540,6 @@ fn get_text(
     out
 }
 fn fix_cursor(win: &mut LiveWindowMut<'_>, lo: i32, hi: i32, extra: i32) {
-    let raw_win = win.as_ptr();
     let mut pos = win.read(win_fields::CURSOR);
     let in_range = pos.line >= lo;
     let check_lnum = in_range && pos.line < hi && extra < 0;
@@ -552,18 +551,15 @@ fn fix_cursor(win: &mut LiveWindowMut<'_>, lo: i32, hi: i32, extra: i32) {
         let valid = win.read(win_fields::VALID);
         win.write(win_fields::VALID, valid & !64i32);
     }
-    // SAFETY: `win` is a live window on the main thread.
-    unsafe {
-        if in_range {
-            if check_lnum {
-                cursor::check_cursor_lnum(win.as_ref());
-            }
-            cursor::check_cursor_col(win.as_ref());
-            cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
-            cursor::viewport::scroll::reovim_update_topline(raw_win);
-        } else {
-            cursor::viewport::reovim_invalidate_botline_win(raw_win);
+    if in_range {
+        if check_lnum {
+            cursor::check_cursor_lnum(win.as_ref());
         }
+        cursor::check_cursor_col(win.as_ref());
+        cursor::viewport::changed_cline_bef_curs(win.as_ref());
+        cursor::viewport::scroll::update_topline(win.as_ref());
+    } else {
+        cursor::viewport::invalidate_botline_win(win.as_ref());
     }
 }
 fn adjust_position_for_text_edit(
@@ -640,7 +636,6 @@ fn fix_columns(
     let Some(buf) = win.as_ref().buffer() else {
         return;
     };
-    let raw_win = win.as_ptr();
     let is_curwin =
         crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.as_ref().raw());
     let mut cursor_pos = win.read(win_fields::CURSOR);
@@ -672,8 +667,8 @@ fn fix_columns(
         // The column check reads the window's cursor: it must already hold the new position.
         win.write(win_fields::CURSOR, cursor_pos);
         cursor::check_cursor_col(win.as_ref());
-        cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
-        cursor::viewport::reovim_invalidate_botline_win(raw_win);
+        cursor::viewport::changed_cline_bef_curs(win.as_ref());
+        cursor::viewport::invalidate_botline_win(win.as_ref());
     }
 }
 fn mutate_after_undo(

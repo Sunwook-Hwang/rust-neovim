@@ -391,9 +391,8 @@ pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
             curwin.write(win::CURSOR, pos);
         }
         if let Some(curwin) = host::curwin_live() {
-            let win_ptr = curwin.as_ptr();
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(win_ptr);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(win_ptr);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(curwin);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(curwin);
         }
     }
 }

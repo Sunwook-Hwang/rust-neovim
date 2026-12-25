@@ -357,12 +357,14 @@ unsafe extern "C-unwind" {
     ) -> crate::script::api_object::ApiDict;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_ucmds_ptr() -> *mut crate::garray::GArray;
-    pub fn reovim_upcall_feat_fold_has_any_folding(win: *mut core::ffi::c_void) -> i32;
-    pub fn reovim_upcall_feat_fold_has_folding(
-        win: *mut core::ffi::c_void,
+    pub safe fn reovim_upcall_feat_fold_has_any_folding(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
+    pub safe fn reovim_upcall_feat_fold_has_folding(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
         line: i32,
-        first: *mut i32,
-        last: *mut i32,
+        first: Option<&mut i32>,
+        last: Option<&mut i32>,
     ) -> bool;
     pub fn reovim_upcall_feat_fold_has_folding_win(
         win: *mut core::ffi::c_void,
@@ -710,8 +712,8 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_feat_fold_has_any_folding(*mut core::ffi::c_void) -> i32;
-        reovim_upcall_feat_fold_has_folding(*mut core::ffi::c_void, i32, *mut i32, *mut i32) -> bool;
+        reovim_upcall_feat_fold_has_any_folding(reovim_base::typed_refs::LiveWindow<'_>) -> bool;
+        reovim_upcall_feat_fold_has_folding(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>) -> bool;
         reovim_upcall_feat_fold_has_folding_win(*mut core::ffi::c_void, i32, *mut i32, *mut i32, bool, *mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_method_manual(*mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_update(*mut core::ffi::c_void, i32, i32);

@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     allocation::xstrdup,
     autocmd::dispatch::direct::has_event,
-    cursor::{shape::parse_shape_opt, viewport::validate_cursor},
+    cursor::{shape::parse_shape_opt, viewport::validate_cursor_win},
     input::{
         buffer::{map_execute_lua, paste_repeat},
         state::{VimState, may_trigger_modechanged, state_enter, state_handle_k_event},
@@ -330,9 +330,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
         }
         refresh::reovim_terminal_check_refresh();
         refresh::reovim_terminal_check_cursor();
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        validate_cursor(curwin);
+        validate_cursor_win(crate::value::window::host::curwin());
         {
             let _retain = requests::TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
             if has_event(h.text) && curbuf_changed_since_last_check() {
@@ -348,9 +346,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
             return 0;
         }
         refresh::reovim_terminal_check_cursor();
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        validate_cursor(curwin);
+        validate_cursor_win(crate::value::window::host::curwin());
         show_cursor_info_later(false);
         if reovim_base::editor_globals::must_redraw() != 0 {
             update_screen();

@@ -158,7 +158,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
         *win_ref.field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
         fold::update_all(&mut win_ref.as_live_mut());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win_ref.as_live());
         horizontal_scroll(true);
         *field::<i32>(win, h.saved) = 1;
         reovim_set_diff_option(win, true);
@@ -245,7 +245,9 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
                 }
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::TOPFILL) = 0;
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live(),
+                );
                 if !LiveWindow::from_raw(win).is_some_and(reovim_diff_buf_adjust) {
                     (diff_update_host().files.error)(4);
                 }
@@ -283,7 +285,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
     unsafe {
         let old = *crate::value::window::host::current_win();
         let old_buffer = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(old);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
+            crate::value::window::host::curwin(),
+        );
         window::reovim_set_fraction(*crate::value::window::host::current_win());
         if !split_window() {
             return;

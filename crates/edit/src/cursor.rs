@@ -6,6 +6,7 @@ pub mod shape;
 pub mod shape_retired;
 pub mod upcall_exports;
 pub mod viewport;
+pub(crate) use crate::fold::has_folding;
 use crate::input::edit::text::CharacterSizeContext;
 use crate::value::mbyte::Position;
 use crate::value::operators::XmallocLineBuf;
@@ -706,18 +707,6 @@ fn win_sidescrolloff_value(w: LiveWindow<'_>) -> i64 {
 }
 
 #[inline]
-fn has_folding(
-    w: LiveWindow<'_>,
-    line: i32,
-    first: Option<&mut i32>,
-    last: Option<&mut i32>,
-) -> bool {
-    let first_ptr = first.map_or(ptr::null_mut(), |r| r);
-    let last_ptr = last.map_or(ptr::null_mut(), |r| r);
-    crate::fold::retired::entry_hasFolding(w.as_ptr(), line, first_ptr, last_ptr)
-}
-
-#[inline]
 fn editor_state() -> i32 {
     crate::input::state::reovim_get_real_state()
 }
@@ -918,7 +907,7 @@ pub fn reovim_coladvance(w: LiveWindow<'_>, wcol: i32) -> i32 {
 }
 pub fn get_cursor_rel_lnum(w: LiveWindow<'_>, line: i32) -> i32 {
     let cur = cursor_pos(w).line;
-    if line == cur || !crate::cursor::retired::any_fold(w) {
+    if line == cur || !crate::fold::any_folding(w) {
         return line - cur;
     }
     count_folded_lines(cur, line, |from| {

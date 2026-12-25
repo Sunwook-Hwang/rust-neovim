@@ -87,7 +87,6 @@ pub(crate) fn invalidate_window(
     mut end: i32,
     extra: i32,
 ) {
-    let win = window.as_ptr();
     let cursor = window.read(win::CURSOR);
     if let Some(buf) = window.buffer()
         && ((extra < 0 && window.read(win::WRAP) != 0 && retired::metadata(buf, 1) != 0)
@@ -96,23 +95,19 @@ pub(crate) fn invalidate_window(
         end += 1;
     }
     let held = window.with_known_lines(|known| known.text_changed(line, end, extra));
-    // SAFETY: `window` is a live `win_T`, `w_buffer` is a live buffer, and the Native
-    // cursor/botline callbacks accept it.
-    unsafe {
-        if cursor.line <= line && held.is_some_and(|first| cursor.line > first) {
-            retired::changed_line_abv_curs_win(win);
-        }
-        if cursor.line > line {
-            retired::changed_line_abv_curs_win(win);
-        } else if cursor.line == line && cursor.col >= col {
-            retired::changed_cline_bef_curs(win);
-        }
-        if window.read(win::BOTLINE) >= line {
-            if extra < 0 {
-                retired::invalidate_botline_win(win);
-            } else {
-                retired::approximate_botline_win(win);
-            }
+    if cursor.line <= line && held.is_some_and(|first| cursor.line > first) {
+        retired::changed_line_abv_curs_win(window);
+    }
+    if cursor.line > line {
+        retired::changed_line_abv_curs_win(window);
+    } else if cursor.line == line && cursor.col >= col {
+        retired::changed_cline_bef_curs(window);
+    }
+    if window.read(win::BOTLINE) >= line {
+        if extra < 0 {
+            retired::invalidate_botline_win(window);
+        } else {
+            retired::approximate_botline_win(window);
         }
     }
 }
@@ -126,12 +121,9 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
     end: i32,
     extra: i32,
 ) {
-    // SAFETY: Caller guarantees tab/window chains and `b` remain live on the main thread.
-    unsafe {
-        for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
-            if win.read(win::BUFFER) == b {
-                invalidate_window(win.as_live(), line, col, end, extra);
-            }
+    for win in reovim_base::live_state::all_windows() {
+        if win.read(win::BUFFER) == b {
+            invalidate_window(win, line, col, end, extra);
         }
     }
 }

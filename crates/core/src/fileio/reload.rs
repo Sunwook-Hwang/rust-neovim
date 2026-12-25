@@ -190,8 +190,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             cur_w.write(wf::TOPLINE, old_top.min(lines(*current)));
             cur_w.write(wf::CURSOR, old_cursor);
         }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*win);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*win);
+        if let Some(cur_w) = LiveWindow::from_raw(*win) {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(cur_w);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cur_w);
+        }
         if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
             cur_b.write(bf::KEEP_FILETYPE, false);
         }

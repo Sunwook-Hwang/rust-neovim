@@ -277,8 +277,7 @@ fn finish_yank(o: &OperatorArguments, message: bool, motion: i32, line_count: us
             line_count
         };
         if reported > reovim_base::option_values::REPORT.get() as usize {
-            // SAFETY: the current window is live.
-            unsafe { update_top(reovim_base::live_state::current_window_ptr()) };
+            update_top(crate::cursor::curwin());
             if reovim_base::editor_globals::must_redraw() != 0 {
                 update_screen();
             }
@@ -480,7 +479,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
     }
 }
 
-pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;
+pub(crate) use crate::cursor::viewport::scroll::update_topline as update_top;
 
 /// Shows the characters of `line` that fit into `room` cells.
 fn show_clusters(line: &[u8], room: &mut i32) {

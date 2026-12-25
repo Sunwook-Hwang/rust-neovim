@@ -122,7 +122,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             } else {
                 ptr::null_mut()
             };
-            retired::check_cursor_lnum(curwin);
+            retired::check_cursor_lnum(crate::change::curwin());
             for i in 0..new_size {
                 let (line, text) = (top + i, text_at(i));
                 if empty && line == 0 {
@@ -191,7 +191,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             retired::update_unload(buf.as_ptr(), true);
         }
         set_cursor(new_cursor);
-        retired::check_cursor_lnum(curwin);
+        retired::check_cursor_lnum(crate::change::curwin());
         (*header).entry = new_list;
         (*header).flags = new_flags;
         if old_flags & 2 != 0 {
@@ -231,7 +231,10 @@ pub fn undo_apply(undo: bool, event: bool) {
                 if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
                     && (*header).cursor_column >= 0
                 {
-                    crate::upcalls::reovim_upcall_l5c_coladvance(curwin, (*header).cursor_column);
+                    crate::upcalls::reovim_upcall_l5c_coladvance(
+                        crate::change::curwin(),
+                        (*header).cursor_column,
+                    );
                 } else {
                     update_cursor(|pos| pos.extra = 0);
                 }
@@ -242,7 +245,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             set_cursor_col(0);
             update_cursor(|pos| pos.extra = 0);
         }
-        crate::upcalls::reovim_upcall_l5c_check_cursor(curwin);
+        crate::upcalls::reovim_upcall_l5c_check_cursor(crate::change::curwin());
         buf.write(buf::U_SEQ_CUR, (*header).sequence);
         if undo {
             buf.write(

@@ -192,9 +192,9 @@ impl Reader {
                         };
                     cur_w.write(win::CURSOR, cursor);
                 }
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(
-                    *crate::value::window::host::current_win(),
-                );
+                if let Some(cur_w) = crate::value::window::host::curwin_live() {
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(cur_w);
+                }
                 crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(5);
                 if super::retired::cmdmod() & crate::value::window::LOCK_MARKS_FLAG == 0
                     && let Some(mut cur) =

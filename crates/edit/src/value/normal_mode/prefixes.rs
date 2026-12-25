@@ -1,7 +1,7 @@
 //! Dispatch Normal g and z commands against live windows and operator state.
 use super::*;
 use crate::{
-    cursor::{mouse::control::Command, plines, viewport},
+    cursor::{curwin, mouse::control::Command, plines, viewport},
     fold,
 };
 
@@ -269,14 +269,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
         let pos = || cursor();
         let enabled = || field::<i32>(win(), crate::fold::host::enabled());
         let level = || field::<i64>(win(), crate::fold::host::foldlevel());
-        let folded = || {
-            crate::value::window::eval_retired::reovim_window_folding(
-                win(),
-                pos().line,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        };
+        let folded = || crate::fold::has_folding(curwin(), pos().line, None, None);
         let count = cap.count_one;
         let dispatch = if code == super::KEYPAD_ENTER as i32 {
             Some(13)
@@ -290,13 +283,13 @@ pub fn reovim_nv_zet(cap: &mut Command) {
         match dispatch {
             Some(b'+' | 10 | 13 | b't' | b'.' | b'z' | b'^' | b'-' | b'b') => {
                 if key == Some(b'+') && cap.count == 0 {
-                    viewport::reovim_validate_botline_win(win());
+                    viewport::validate_botline_win(curwin());
                     let below = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                         .read(reovim_state::typed_refs::win::BOTLINE);
                     set_cursor_line(below.min(line_count()));
                 } else if key == Some(b'^') {
                     if cap.count != 0 {
-                        viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true);
+                        viewport::scroll::scroll_cursor_bot(curwin(), 0, true);
                         set_cursor_line(
                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                                 .read(reovim_state::typed_refs::win::TOPLINE),
@@ -312,12 +305,12 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                 }
                 match dispatch {
                     Some(b'.' | b'z') => {
-                        viewport::scroll::reovim_scroll_cursor_halfway(win(), true, false)
+                        viewport::scroll::scroll_cursor_halfway(curwin(), true, false)
                     }
                     Some(b'^' | b'-' | b'b') => {
-                        viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true)
+                        viewport::scroll::scroll_cursor_bot(curwin(), 0, true)
                     }
-                    _ => viewport::scroll::reovim_scroll_cursor_top(win(), 0, 1),
+                    _ => viewport::scroll::scroll_cursor_top(curwin(), 0, true),
                 }
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win(), 10);
                 crate::value::window::reovim_set_fraction(win());
@@ -369,7 +362,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     } else {
                         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                             .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-                            - viewport::reovim_win_col_off(win());
+                            - viewport::col_off(curwin());
                         (i64::from(col)
                             .saturating_add(siso)
                             .saturating_sub(i64::from(width))
@@ -419,7 +412,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             Some(b'E') => {
                 if fold::reovim_fold_method_manual(win()) {
                     fold::reovim_fold_clear(win());
-                    viewport::reovim_changed_window_setting(win());
+                    viewport::changed_window_setting(curwin());
                 } else if fold::reovim_fold_method_marker(win()) {
                     crate::value::normal_mode::retired::deleteFold(
                         win(),
@@ -522,14 +515,17 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                             != 0
                     {
                         *field(other, crate::fold::host::enabled()) = *enabled();
-                        viewport::reovim_changed_window_setting(other);
+                        viewport::changed_window_setting(
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
+                                .as_live(),
+                        );
                     }
                     other = reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
                         .read(reovim_state::typed_refs::win::NEXT)
                         .cast();
                 }
             }
-            viewport::reovim_changed_window_setting(win());
+            viewport::changed_window_setting(curwin());
         }
         if old_level != *level() {
             fold::reovim_fold_new_level();

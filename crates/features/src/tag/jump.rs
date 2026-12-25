@@ -298,7 +298,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                     reovim_base::option_values::IGNORECASE.set(old_ic);
                     reovim_base::option_values::SMARTCASE.set(old_scs);
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
-                        *crate::value::window::host::current_win(),
+                        crate::value::window::host::curwin(),
                     );
                 } else {
                     let old_secure = reovim_base::editor_globals::secure();
@@ -339,7 +339,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                         ))
                         .line;
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(
-                            *crate::value::window::host::current_win(),
+                            crate::value::window::host::curwin(),
                             line,
                         );
                     }
@@ -352,7 +352,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                     && crate::value::window::control::reovim_win_valid(saved_window)
                 {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
-                        *crate::value::window::host::current_win(),
+                        crate::value::window::host::curwin(),
                     );
                     crate::value::window::eval_retired::reovim_window_redraw_level(
                         *crate::value::window::host::current_win(),

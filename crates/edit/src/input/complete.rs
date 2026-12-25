@@ -2349,9 +2349,8 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn cursor_columns(win: WindowRef, may_scroll: i32) {
-        // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-        unsafe { crate::cursor::viewport::scroll::reovim_curs_columns(win.as_ptr(), may_scroll) }
+    pub(super) fn cursor_columns(win: LiveWindow<'_>, may_scroll: bool) {
+        crate::cursor::viewport::scroll::curs_columns(win, may_scroll);
     }
 
     #[inline]
@@ -7894,7 +7893,7 @@ fn ins_compl_show_statusmsg() {
                 host::show_match_reference(n, compl_state(|s| s.matches.get()));
                 reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[3]);
                 if reovim_base::editor_globals::dollar_vcol() >= 0 {
-                    host::cursor_columns(curwin().raw(), 0);
+                    host::cursor_columns(curwin(), false);
                 }
             }
         }

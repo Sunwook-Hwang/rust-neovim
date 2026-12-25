@@ -3062,12 +3062,12 @@ pub unsafe fn reovim_do_search(
             dir = if dir == 47 { 63 } else { 47 };
         }
         let fold = crate::upcalls_features::reovim_upcall_feat_fold_has_folding;
-        let win_ptr = curwin_ptr();
+        let current = crate::value::window::host::curwin_live().expect("live curwin");
         if dir == 47 {
-            if fold(win_ptr, pos.line, ptr::null_mut(), &mut pos.line) {
+            if fold(current, pos.line, None, Some(&mut pos.line)) {
                 pos.col = i32::MAX - 2;
             }
-        } else if fold(win_ptr, pos.line, &mut pos.line, ptr::null_mut()) {
+        } else if fold(current, pos.line, Some(&mut pos.line), None) {
             pos.col = 0;
         }
         if reovim_base::editor_globals::no_hlsearch() && options & 0x400 == 0 {
@@ -3310,7 +3310,8 @@ pub unsafe fn reovim_do_search(
                 let recompute = count != 1
                     || has_offset
                     || (retired::fold_flags_val() & FOLD_SEARCH == 0
-                        && fold(curwin_ptr(), cur.line, ptr::null_mut(), ptr::null_mut()));
+                        && crate::value::window::host::curwin_live()
+                            .is_some_and(|w| fold(w, cur.line, None, None)));
                 cmdline_search_stat(
                     dir,
                     &mut pos,

@@ -827,32 +827,26 @@ pub(crate) fn compare_text(a: &CStr, b: &CStr) -> i32 {
 pub(crate) fn reovim_ex_change(e: &mut ExCommand<'_>) {
     let buf_ref = curbuf_live();
     let auto = buf_ref.read(buf::AUTOINDENT) != 0;
-    let win_ptr = curwin_live().as_ptr();
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:change`.
-    unsafe {
-        if e.line2 >= e.line1
-            && crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0
-        {
-            return;
-        }
-        if if e.forceit != 0 { !auto } else { auto } {
-            super::ex_cmds_retired::set_append_indent(super::ex_cmds_retired::get_indent_lnum(
-                e.line1,
-            ));
-        }
-        let mut line = e.line2;
-        while line >= e.line1 {
-            if buf_ref.has_no_lines() {
-                break;
-            }
-            crate::storage::memline::reovim_ml_delete_current(e.line1, 0);
-            line -= 1;
-        }
-        super::ex_cmds_retired::check_cursor_lnum(win_ptr);
-        crate::storage::change::reovim_change_line_marks(e.line1, e.line2 - line, true);
-        e.set_line2(e.line1);
-        super::line_editing::reovim_ex_append(e);
+    if e.line2 >= e.line1
+        && crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0
+    {
+        return;
     }
+    if if e.forceit != 0 { !auto } else { auto } {
+        super::ex_cmds_retired::set_append_indent(super::ex_cmds_retired::get_indent_lnum(e.line1));
+    }
+    let mut line = e.line2;
+    while line >= e.line1 {
+        if buf_ref.has_no_lines() {
+            break;
+        }
+        crate::storage::memline::reovim_ml_delete_current(e.line1, 0);
+        line -= 1;
+    }
+    super::ex_cmds_retired::check_cursor_lnum(curwin_live());
+    crate::storage::change::reovim_change_line_marks(e.line1, e.line2 - line, true);
+    e.set_line2(e.line1);
+    super::line_editing::reovim_ex_append(e);
 }
 
 /// `:s/\n//`: joins the lines of the range instead of substituting in each.

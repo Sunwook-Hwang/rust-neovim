@@ -343,7 +343,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             if line != 0 {
                 set_current_cursor_line(line);
             }
-            super::ex_cmds_retired::check_cursor_lnum(curwin_live().as_ptr());
+            super::ex_cmds_retired::check_cursor_lnum(curwin_live());
             crate::command::ex_docmd_retired::beginline(id(11));
             id(9)
         } else {

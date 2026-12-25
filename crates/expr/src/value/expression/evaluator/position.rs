@@ -184,19 +184,13 @@ pub(crate) fn var2fpos(
             return Some((position, write_fnum.then_some(file)));
         }
         NamePosTarget::WindowTop => {
-            // SAFETY: `window` is live, on the editor main thread.
-            unsafe {
-                check_cursor(window.as_ptr());
-                update_top(window.as_ptr());
-            }
+            check_cursor(window);
+            update_top(window);
             line_start(window.topline().max(1))
         }
         NamePosTarget::WindowBottom => {
-            // SAFETY: `window` is live, on the editor main thread.
-            unsafe {
-                check_cursor(window.as_ptr());
-                validate_bottom(window.as_ptr());
-            }
+            check_cursor(window);
+            validate_bottom(window);
             line_start((window.botline() - 1).max(0))
         }
         NamePosTarget::LastLine => line_start(buffer.line_count()),

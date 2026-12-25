@@ -969,7 +969,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                     }
                 }
                 if e.cmdidx == id(4) && execute {
-                    crate::command::ex_docmd_retired::validate_cursor(window());
+                    crate::command::ex_docmd_retired::validate_cursor(super::ranges::live_window());
                     if host::curwin_live().is_some_and(|cw| cw.read(win::SCROLLBIND) != 0) {
                         crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(true);
                     }

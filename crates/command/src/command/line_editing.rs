@@ -481,7 +481,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
     // SAFETY: The current window is live and `line` is in its buffer.
     unsafe {
         (*cursor()).line = line;
-        check_cursor_lnum(super::ranges::cur_window());
+        check_cursor_lnum(super::ranges::live_window());
         crate::command::ex_docmd_retired::beginline(IDS[12]);
     }
     reovim_base::editor_globals::set_need_wait_return(false);

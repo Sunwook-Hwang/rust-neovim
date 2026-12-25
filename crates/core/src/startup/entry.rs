@@ -431,9 +431,9 @@ fn enter(luaf: Option<&CStr>, remote: bool) {
         }
         set_reg_var(get_default_register_name());
         if host::entry_scrollbound_diff() {
-            let curwin =
-                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            update_topline(curwin);
+            if let Some(curwin) = crate::value::window::host::curwin_live() {
+                update_topline(curwin);
+            }
             check_scrollbind(0, 0);
             host::startup_time_msg(c"diff scrollbinding");
         }

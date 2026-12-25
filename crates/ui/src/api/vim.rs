@@ -1729,7 +1729,7 @@ fn redraw_status(wref: LiveWindow<'_>, opts: &RedrawOptions, flush: &mut bool) {
         let mut wmut = wref.raw().as_live_mut();
         if opts.statuscolumn && !wref.read_cstr_bytes(win::STATUSCOLUMN).is_empty() {
             wmut.write(win::NRWIDTH_LINES, 0);
-            crate::cursor::viewport::reovim_changed_window_setting(win);
+            crate::cursor::viewport::changed_window_setting(wref);
         }
         let view = wref
             .field_ptr(win::GRIDVIEW)
@@ -1804,7 +1804,6 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
     }
     // SAFETY: Screen/window/buffer redraw globals run on the main thread.
     unsafe {
-        let s = Screen;
         let has_valid = present & vim_hf::redraw_bits()[2] != 0;
         let has_range = present & vim_hf::redraw_bits()[3] != 0;
         if has_valid {
@@ -1886,8 +1885,8 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             && !*vim_hf::command_preview()
             && let Some(cw) = crate::value::window::host::curwin_live()
         {
-            crate::cursor::viewport::reovim_validate_cursor(cw.as_ptr());
-            s.update_topline(cw.raw());
+            crate::cursor::viewport::validate_cursor_win(cw);
+            crate::cursor::viewport::scroll::update_topline(cw);
             screen::reovim_update_screen();
         }
         if opts.cursor {
@@ -2083,9 +2082,8 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
         let mut options = ptr::read(vim_hf::terminal_callbacks());
         options.data = ch;
         if let Some(cwin) = crate::value::window::host::curwin_live() {
-            options.width = (cwin.view_width()
-                - crate::cursor::viewport::reovim_win_col_off(cwin.as_ptr()))
-            .max(0) as u16;
+            options.width =
+                (cwin.view_width() - crate::cursor::viewport::col_off(cwin)).max(0) as u16;
             options.height = cwin.view_height() as u16;
         }
         options.force_crlf = opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf;
@@ -2311,7 +2309,7 @@ fn eval_statusline(
         let maximum = if opts.present & vim_hf::statusline_bits()[2] != 0 {
             opts.max_width as i32
         } else if line != 0 {
-            crate::cursor::viewport::reovim_win_col_off(win)
+            crate::cursor::viewport::col_off(win_live)
         } else if opts.tabline || (!opts.winbar && window::reovim_global_stl_height() > 0) {
             crate::value::window::host::columns_val()
         } else {

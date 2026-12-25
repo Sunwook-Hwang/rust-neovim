@@ -1191,7 +1191,7 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
             let mut pos = win.read(reovim_state::typed_refs::win::CURSOR);
             pos.line = line;
             win.write(reovim_state::typed_refs::win::CURSOR, pos);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(win.as_ptr());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(win.as_ref());
             crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1);
         } else {
             let live_buf = buffer.as_live();

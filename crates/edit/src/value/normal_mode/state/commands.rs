@@ -212,17 +212,13 @@ fn normal_finish_command(s: &mut NormalState) {
         if s.toplevel
             && crate::cursor::curwin().read(reovim_state::typed_refs::win::SCROLLBIND) != 0
         {
-            crate::cursor::viewport::reovim_validate_cursor(
-                *crate::value::normal_mode::host::current_win(),
-            );
+            crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
             scrollbind::do_check_scrollbind(true);
         }
         if s.toplevel
             && crate::cursor::curwin().read(reovim_state::typed_refs::win::CURSORBIND) != 0
         {
-            crate::cursor::viewport::reovim_validate_cursor(
-                *crate::value::normal_mode::host::current_win(),
-            );
+            crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
             crate::cursor::viewport::scroll::reovim_do_check_cursorbind();
         }
         let resume_edit = || {

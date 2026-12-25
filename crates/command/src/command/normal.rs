@@ -193,7 +193,7 @@ fn current_cursor_line() -> i32 {
 }
 
 #[inline]
-fn set_cursor_position(line: i32, reset_col: bool) -> *mut c_void {
+fn set_cursor_position(line: i32, reset_col: bool) {
     let mut cw = crate::value::window::host::curwin_live_mut().expect("curwin is non-null");
     let mut pos = cw.read(win::CURSOR);
     pos.line = line;
@@ -201,7 +201,6 @@ fn set_cursor_position(line: i32, reset_col: bool) -> *mut c_void {
         pos.col = 0;
     }
     cw.write(win::CURSOR, pos);
-    cw.as_ptr()
 }
 /// What `:normal` and a menu command put back when their keys are done.
 pub struct SavedState {
@@ -334,11 +333,10 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
 }
 pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
     let old_len = typeahead_len();
-    let wp = set_cursor_position(e.line2, false);
+    set_cursor_position(e.line2, false);
     let register = resolve_at_register(e.arg());
-    // SAFETY: `wp` is the current window, and 'cpoptions' is null or NUL-terminated.
-    let executed = unsafe {
-        crate::value::window::host::check_cursor_col(wp);
+    crate::value::window::host::check_cursor_col(super::ranges::live_window());
+    let executed = {
         let option = cpoptions_has_flag(
             reovim_base::option_values::CPOPTIONS.read().to_bytes(),
             id(0) as u8,
@@ -366,24 +364,20 @@ fn typeahead_len() -> i32 {
     reovim_base::key_input::with(|keys| keys.typeahead.len())
 }
 pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
-    // SAFETY: Main-thread typeahead and interrupt globals are initialized.
-    unsafe {
-        let mut op = OperatorArguments::empty();
-        reovim_base::editor_globals::set_finish_op(false);
-        loop {
-            let available = !super::ex_docmd_retired::stuff_empty()
-                || ((typed || super::ex_docmd_retired::typebuf_typed() == 0)
-                    && typeahead_len() > 0)
-                || (peek && {
-                    let c = super::ex_docmd_retired::vpeekc();
-                    c != 0 && c != 3
-                });
-            if !available || reovim_base::editor_globals::got_int() {
-                break;
-            }
-            super::ex_docmd_retired::update_topline_cursor();
-            super::ex_docmd_retired::normal_cmd(&mut op, true);
+    let mut op = OperatorArguments::empty();
+    reovim_base::editor_globals::set_finish_op(false);
+    loop {
+        let available = !super::ex_docmd_retired::stuff_empty()
+            || ((typed || super::ex_docmd_retired::typebuf_typed() == 0) && typeahead_len() > 0)
+            || (peek && {
+                let c = super::ex_docmd_retired::vpeekc();
+                c != 0 && c != 3
+            });
+        if !available || reovim_base::editor_globals::got_int() {
+            break;
         }
+        super::ex_docmd_retired::update_topline_cursor();
+        super::ex_docmd_retired::normal_cmd(&mut op, true);
     }
 }
 /// Puts a copy of `keys` before the typeahead. The borrow ends here, before the keys run.
@@ -435,10 +429,9 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
         let remap = if e.forceit != 0 { id(6) } else { id(7) };
         loop {
             if e.addr_count != 0 {
-                let wp = set_cursor_position(e.line1, true);
+                set_cursor_position(e.line1, true);
                 e.set_line1(e.line1 + 1);
-                // SAFETY: `wp` is the current window.
-                unsafe { super::ex_docmd_retired::check_cursor_moved(wp) };
+                super::ex_docmd_retired::check_cursor_moved(super::ranges::live_window());
             }
             let cmd_bytes = escaped_bytes.unwrap_or_else(|| e.arg());
             insert_normal_keys(cmd_bytes, remap, false);
@@ -448,8 +441,7 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
             }
         }
     }
-    // SAFETY: The current window is live.
-    unsafe { super::ex_docmd_retired::update_topline_cursor() };
+    super::ex_docmd_retired::update_topline_cursor();
     restore_current_state(saved);
     reovim_base::editor_globals::add_ex_normal_busy(-1);
     super::ex_docmd_retired::setmouse();
@@ -496,9 +488,8 @@ pub extern "C" fn reovim_ex_syncbind() {
                 if w.read(win::SCROLLBIND) != 0
                     && let Some(b) = w.buffer()
                 {
-                    let y =
-                        super::ex_docmd_retired::plines_m_win_fill(w.as_ptr(), 1, b.line_count())
-                            - super::ex_docmd_retired::get_scrolloff_value(cw.as_ptr()) as i32;
+                    let y = super::ex_docmd_retired::plines_m_win_fill(w, 1, b.line_count())
+                        - super::ex_docmd_retired::get_scrolloff_value(cw.as_ptr()) as i32;
                     top = top.min(y);
                 }
             }
@@ -510,13 +501,13 @@ pub extern "C" fn reovim_ex_syncbind() {
                 let wp = w.as_ptr();
                 let y = top - super::ex_docmd_retired::get_vtopline(w.as_ref());
                 if y > 0 {
-                    super::ex_docmd_retired::scrollup(wp, y, true);
+                    super::ex_docmd_retired::scrollup(w.as_ref(), y, true);
                 } else {
-                    super::ex_docmd_retired::scrolldown(wp, -y, 1);
+                    super::ex_docmd_retired::scrolldown(w.as_ref(), -y, true);
                 }
                 w.write(win::SCROLLBIND_POS, top);
                 redraw_later(wp, id(8));
-                super::ex_docmd_retired::cursor_correct(wp);
+                super::ex_docmd_retired::cursor_correct(w.as_ref());
                 w.set_redr_status(true);
             }
             next_win = w.into_next();

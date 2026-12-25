@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     cursor::{
         mouse::control::{Command, do_mousescroll},
-        viewport::win_col_off,
+        viewport::col_off,
     },
     input::buffer::{OperatorArguments, ins_char_typebuf, ungetchars},
     screen::redraw_later,
@@ -221,7 +221,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 && row >= 0
                 && (grid > 1 || row + read::<i32>(win, h.winbar) < read::<i32>(win, h.height))
             {
-                let offset = win_col_off(win);
+                let offset = col_off(found);
                 if col >= offset && (grid > 1 || col < read::<i32>(win, h.width)) {
                     if let Some((button, pressed)) = button(c) {
                         let mut modifiers = 0;

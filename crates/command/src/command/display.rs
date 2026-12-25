@@ -26,11 +26,6 @@ pub(crate) fn command_mode() -> i32 {
 pub(crate) fn preview() -> bool {
     crate::startup::globals_retired::cmdpreview.flag(0)
 }
-#[inline(always)]
-pub(crate) fn check_cursor(wp: *mut c_void) {
-    // SAFETY: `wp` is a live `win_T*` on the editor main thread.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
-}
 use super::ranges::cur_window as window;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_display_ids[i]
@@ -85,11 +80,8 @@ pub(crate) fn reovim_ex_redraw(e: &mut ExCommand<'_>) {
         return;
     }
     with_redrawing(|| {
-        // SAFETY: The current window is live.
-        unsafe {
-            super::ex_docmd_retired::validate_cursor(window());
-            super::ex_docmd_retired::update_topline(window());
-        }
+        super::ex_docmd_retired::validate_cursor(super::ranges::live_window());
+        super::ex_docmd_retired::update_topline(super::ranges::live_window());
         if e.forceit != 0 {
             ui::reovim_upcall_l6s_redraw_all_later(id(3));
             reovim_base::editor_globals::set_redraw_cmdline(true);
@@ -142,18 +134,15 @@ pub(crate) fn reovim_ex_mode(e: &mut ExCommand<'_>) {
         crate::message::emsg_cstr(c"E359: Screen mode setting not supported");
     }
 }
-/// # Safety
-/// Current window is reacquired after cursor/topline callbacks.
-pub unsafe extern "C" fn reovim_update_topline_cursor() {
-    // SAFETY: Main-thread `curwin` is live across cursor and topline callbacks.
-    unsafe {
-        self::check_cursor(window());
-        super::ex_docmd_retired::update_topline(window());
-        if crate::command::ranges::live_window().read(reovim_state::typed_refs::win::WRAP) == 0 {
-            super::ex_docmd_retired::validate_cursor(window());
-        }
-        super::ex_docmd_retired::update_curswant();
+/// The current window is looked up again after each step: a fold or a decoration may run Lua.
+pub extern "C" fn reovim_update_topline_cursor() {
+    use super::ranges::live_window;
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(live_window());
+    super::ex_docmd_retired::update_topline(live_window());
+    if live_window().read(reovim_state::typed_refs::win::WRAP) == 0 {
+        super::ex_docmd_retired::validate_cursor(live_window());
     }
+    super::ex_docmd_retired::update_curswant();
 }
 /// Restores the exiting flag and clears `v:exitreason`.
 pub fn reovim_not_exiting(saved: bool) {

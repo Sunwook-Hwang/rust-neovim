@@ -459,18 +459,18 @@ pub extern "C-unwind" fn reovim_upcall_l2_fold_clone(
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_any_folding")]
 pub extern "C-unwind" fn reovim_upcall_feat_fold_has_any_folding(
-    win: *mut core::ffi::c_void,
-) -> i32 {
-    crate::fold::retired::entry_hasAnyFolding(win)
+    win: reovim_state::typed_refs::LiveWindow<'_>,
+) -> bool {
+    crate::fold::any_folding(win)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_folding")]
 pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding(
-    win: *mut core::ffi::c_void,
+    win: reovim_state::typed_refs::LiveWindow<'_>,
     line: i32,
-    first: *mut i32,
-    last: *mut i32,
+    first: Option<&mut i32>,
+    last: Option<&mut i32>,
 ) -> bool {
-    crate::fold::retired::entry_hasFolding(win, line, first, last)
+    crate::fold::has_folding(win, line, first, last)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_folding_win")]
 pub extern "C-unwind" fn reovim_upcall_feat_fold_has_folding_win(

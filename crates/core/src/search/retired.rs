@@ -284,12 +284,12 @@ pub(super) fn prepare_path_window(action: PathPrepareAction) {
             PathPrepareAction::ClearScrollCursorBind => unreachable!(),
             PathPrepareAction::CheckCursor => {
                 if let Some(cw) = crate::value::window::host::curwin_live() {
-                    dn_check_cursor(cw.as_ptr() as _);
+                    dn_check_cursor(cw);
                 }
             }
             PathPrepareAction::ValidateAndRedraw => {
                 if let Some(cw) = crate::value::window::host::curwin_live() {
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw.as_ptr());
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw);
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                         cw.as_ptr(),
                         UPD_VALID,

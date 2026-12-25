@@ -334,7 +334,10 @@ pub extern "C" fn reovim_diff_redraw(folds: bool) {
                             max_other = true;
                         }
                     }
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(win, false);
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live(),
+                        false,
+                    );
                 }
             }
             win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)

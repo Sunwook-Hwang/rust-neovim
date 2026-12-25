@@ -855,8 +855,7 @@ fn get_win_info_live(
 ) -> Option<DictMut<'static>> {
     let mut d = DictMut::alloc()?;
     host::validate_botline_win_live(wp);
-    // SAFETY: `wp` is a liveness-validated `win_T` on the editor main thread.
-    let textoff = unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp.as_ptr()) };
+    let textoff = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp);
     d.add_number(b"tabnr", i64::from(tab));
     d.add_number(b"winnr", i64::from(win));
     d.add_number(b"winid", i64::from(wp.handle()));
@@ -1159,8 +1158,7 @@ fn current_win_screen_coord(is_row: bool) -> i64 {
     let Some(wp) = host::curwin_live() else {
         return 1;
     };
-    // SAFETY: `wp` is the live current window on the editor main thread.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(wp.as_ptr()) };
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(wp);
     let val = if is_row {
         wp.read(reovim_base::typed_refs::win::WROW)
     } else {
@@ -1280,8 +1278,7 @@ pub fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
         wp.write(win::SET_CURSWANT, 0);
     }
     if let Some(n) = d.get_number(b"topline") {
-        // SAFETY: `wp` is the live current window on the editor main thread.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(wp.as_ptr(), n as i32) };
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(wp.as_ref(), n as i32);
     }
     if let Some(n) = d.get_number(b"topfill") {
         wp.write(win::TOPFILL, n as i32);
@@ -1292,21 +1289,16 @@ pub fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     if let Some(n) = d.get_number(b"skipcol") {
         wp.write(win::SKIPCOL, n as i32);
     }
-    let w_ptr = wp.as_ptr();
     let height = wp.read(win::HEIGHT);
     let width = wp.read(win::WIDTH);
     host::check_cursor_live(wp.as_ref());
     win_new_height_live(&mut wp, height);
     win_new_width_live(&mut wp, width);
-    // SAFETY: `w_ptr` is the live current window on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(w_ptr);
-    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(wp.as_ref());
     if let (Some(mut curwin), Some(curbuf)) = (host::curwin_live_mut(), host::curbuf_live()) {
         let clamped = clamp_topline(curwin.read(win::TOPLINE), curbuf.line_count());
         curwin.write(win::TOPLINE, clamped);
-        // SAFETY: `curwin` is the live current window on the editor main thread.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(curwin.as_ptr(), true) };
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(curwin.as_ref(), true);
     }
 }
 // DEFAULT_MAXPATHL in the pinned editor; unusual larger host paths use heap storage.
@@ -2751,7 +2743,7 @@ pub use frame::{reovim_buf_hide, reovim_curbuf_reusable, reovim_maketitle};
 
 pub use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
 
-pub use frame::reovim_win_check_anchored_floats;
+pub use frame::win_check_anchored_floats;
 
 pub use frame::reovim_win_float_update_statusline;
 
@@ -2768,22 +2760,12 @@ pub mod host {
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill as get_window_fill;
     #[inline]
     pub(crate) fn scroll_halfway(win: LiveWindow<'_>) {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_scroll_cursor_halfway(
-                win.as_ptr(),
-                false,
-                false,
-            );
-        }
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_scroll_cursor_halfway(win, false, false);
     }
 
     #[inline]
     pub(crate) fn check_cursor_live(win: LiveWindow<'_>) {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(win.as_ptr());
-        }
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(win);
     }
 
     #[inline]
@@ -2914,6 +2896,12 @@ pub mod host {
     #[inline]
     pub fn curwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         live_global(current_win())
+    }
+
+    /// The current window; every caller runs after startup created one.
+    #[inline]
+    pub fn curwin<'a>() -> reovim_base::typed_refs::LiveWindow<'a> {
+        curwin_live().expect("live curwin")
     }
 
     /// The current window, `None` before there is one.

@@ -31,6 +31,7 @@ macro_rules! export {
 }
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
 // these Rust owners. Word motions run them per character, so they call them directly.
+use crate::cursor::has_folding;
 use crate::cursor::reovim_dec_cursor as dec_cursor;
 use crate::cursor::reovim_gchar_cursor as gchar_cursor;
 use crate::cursor::reovim_inc_cursor as inc_cursor;
@@ -72,18 +73,6 @@ use crate::value::operators::{cpo, cpo_has};
 #[inline]
 fn selection_first_byte() -> u8 {
     reovim_base::option_values::SELECTION.first_byte()
-}
-
-#[inline]
-fn has_folding(
-    w: LiveWindow<'_>,
-    line: i32,
-    first: Option<&mut i32>,
-    last: Option<&mut i32>,
-) -> bool {
-    let first_ptr = first.map_or(ptr::null_mut(), |r| r);
-    let last_ptr = last.map_or(ptr::null_mut(), |r| r);
-    crate::fold::retired::entry_hasFolding(w.as_ptr(), line, first_ptr, last_ptr)
 }
 
 #[inline]

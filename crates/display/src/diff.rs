@@ -211,17 +211,18 @@ fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void) {
             to_win.write(win::TOPFILL, 0);
         }
         to_win.write(win::TOPLINE, new_topline);
-        let to_line_ptr = to_win.field_ptr(win::TOPLINE);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to, false);
-        let current_to_line = to_win.as_ref().read(win::TOPLINE);
-        crate::value::window::eval_retired::reovim_window_folding(
-            to,
-            current_to_line,
-            to_line_ptr,
-            ptr::null_mut(),
-        );
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to_win.as_ref());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to_win.as_ref());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to_win.as_ref(), false);
+        let mut topline = to_win.read(win::TOPLINE);
+        if crate::value::window::eval_retired::has_folding(
+            to_win.as_ref(),
+            topline,
+            Some(&mut topline),
+            None,
+        ) {
+            to_win.write(win::TOPLINE, topline);
+        }
     }
 }
 

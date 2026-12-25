@@ -169,7 +169,6 @@ pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool
     // SAFETY: `live_win` is a live `win_T` whose `w_p_eiw` field is a valid NUL-terminated C string.
     unsafe { event_ignored(window_resize_event_id(resize), eiw) }
 }
-pub use hasFolding as reovim_window_folding;
 pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
     // SAFETY: Caller passes a valid `Terminal*`.
     unsafe { terminal_check_size(terminal) }
@@ -653,7 +652,7 @@ pub(crate) use crate::paths::file_search::grab_file_name;
 pub use crate::paths::retired::entry_fix_fname as fix_fname;
 pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
-pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
+pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as has_folding;
 pub use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_add_quoted_fname as add_quoted_fname,

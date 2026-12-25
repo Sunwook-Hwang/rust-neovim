@@ -778,8 +778,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line() {
         cur.col = col;
         cur.line = line;
         win.write(win::CURSOR, cur);
-        // SAFETY: `win.as_ptr()` is live `curwin` after updating `win::CURSOR`.
-        unsafe { retired::check_cursor_col(win.as_ptr()) };
+        retired::check_cursor_col(win.as_ref());
     }
 }
 

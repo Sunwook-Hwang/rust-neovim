@@ -1097,7 +1097,7 @@ fn each_window(mut visit: impl FnMut(LiveWindow<'_>)) {
     }
 }
 
-use crate::cursor::viewport::reovim_changed_window_setting as changed_window;
+use crate::cursor::viewport::changed_window_setting as changed_window;
 
 fn notify_window_if_has_namespace(win: LiveWindow<'_>, ns: u32) {
     let Some(buf) = win.buffer() else {
@@ -1108,7 +1108,7 @@ fn notify_window_if_has_namespace(win: LiveWindow<'_>, ns: u32) {
         let map = field::<Map>(buf.as_ptr(), crate::extmark::NAMESPACE);
         if !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
         {
-            changed_window(win.as_ptr());
+            changed_window(win);
         }
     }
 }

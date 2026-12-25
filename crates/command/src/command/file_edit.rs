@@ -500,13 +500,15 @@ pub unsafe fn reovim_do_ecmd(
                     let position = cursor();
                     (*position).line = new_line;
                     (*position).col = new_column;
-                    super::display::check_cursor(super::ranges::cur_window());
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
+                        super::ranges::live_window(),
+                    );
                 } else if new_line > 0 {
                     (*cursor()).line = new_line;
-                    super::ex_cmds_retired::check_cursor_lnum(super::ranges::cur_window());
+                    super::ex_cmds_retired::check_cursor_lnum(super::ranges::live_window());
                     if saved_column >= 0 && !reovim_base::option_values::STARTOFLINE.get() {
                         (*cursor()).col = saved_column;
-                        super::ex_cmds_retired::check_cursor_col(super::ranges::cur_window());
+                        super::ex_cmds_retired::check_cursor_col(super::ranges::live_window());
                         (*cursor()).extra = 0;
                         WindowRef::from_raw_unchecked(super::ranges::cur_window())
                             .write(win::SET_CURSWANT, 1);
@@ -564,13 +566,13 @@ pub unsafe fn reovim_do_ecmd(
                         *local_so = 999;
                     }
                 }
-                super::ex_docmd_retired::update_topline(super::ranges::cur_window());
+                super::ex_docmd_retired::update_topline(super::ranges::live_window());
                 let cur_win = WindowRef::from_raw_unchecked(super::ranges::cur_window());
                 let cur_topline = cur_win.read(win::TOPLINE);
                 cur_win.write(
                     win::SCROLLBIND_POS,
                     super::ex_cmds_retired::plines_m_win_fill(
-                        super::ranges::cur_window(),
+                        super::ranges::live_window(),
                         1,
                         cur_topline,
                     ),

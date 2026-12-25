@@ -925,7 +925,7 @@ pub(in crate::value::normal_mode) fn visual_start_redraw() {
 }
 pub(in crate::value::normal_mode) fn topline() {
     if let Some(win) = crate::value::window::host::curwin_live() {
-        crate::cursor::viewport::scroll::update_topline_win(win);
+        crate::cursor::viewport::scroll::update_topline(win);
     }
 }
 pub(in crate::value::normal_mode) fn end_visual_save() {

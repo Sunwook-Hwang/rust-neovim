@@ -162,12 +162,9 @@ pub(crate) fn reovim_ex_foldopen(e: &mut ExCommand<'_>) {
 /// `:folddoopen` and `:folddoclosed`.
 pub(crate) fn reovim_ex_folddo(e: &mut ExCommand<'_>) {
     let want_folded = e.cmdidx == id(2);
-    let win = window();
+    let win = super::ranges::live_window();
     let lines: Vec<i32> = (e.line1..=e.line2)
-        .filter(|&line| {
-            super::ex_docmd_retired::hasFolding(win, line, ptr::null_mut(), ptr::null_mut())
-                == want_folded
-        })
+        .filter(|&line| crate::fold::has_folding(win, line, None, None) == want_folded)
         .collect();
     run_on_marked(MarkedLines::mark(&lines), &LineCommand::new(e.arg()));
 }

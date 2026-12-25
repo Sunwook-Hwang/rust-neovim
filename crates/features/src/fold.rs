@@ -126,6 +126,11 @@ impl<'a> FoldList<'a> {
     }
 
     #[inline]
+    const fn is_empty(&self) -> bool {
+        self.0.len <= 0
+    }
+
+    #[inline]
     fn as_slice(&self) -> &'a [Fold] {
         &self.slots()[..self.0.len.max(0) as usize]
     }
@@ -697,25 +702,15 @@ pub(crate) fn reovim_fold_copy_state(from: *mut c_void, to: *mut c_void) {
 }
 export!(fold_clear_internal,reovim_fold_clear,(window:*mut c_void)->(),{let mut w=live_window_mut(window);let ga=&mut *w.field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();delete_tree_safe(&mut FoldListMut::from_mut(ga));w.write(reovim_state::typed_refs::win::FOLDINVALID,false);});
 safe_query_export!(pub(crate) reovim_fold_init,(window:*mut c_void)->(),{live_window_mut(window).field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>().write(new_garray(mem::size_of::<Fold>() as i32,10))});
-pub(super) fn fold_any_live(w: reovim_state::typed_refs::LiveWindow<'_>) -> i32 {
-    let Some(buffer) = w.buffer() else {
-        return 0;
-    };
-    i32::from(
+/// Whether `w` may have folds: they are on, and its method makes them or some were made by hand.
+pub fn any_folding(w: reovim_state::typed_refs::LiveWindow<'_>) -> bool {
+    w.buffer().is_some_and(|buffer| {
         buffer
             .read(reovim_state::typed_refs::buf::TERMINAL)
             .is_null()
             && w.read(reovim_state::typed_refs::win::FOLDENABLE) != 0
-            && (!window_method(w, 3, b'u') || !FoldList::from_window(w).as_slice().is_empty()),
-    )
-}
-pub(crate) fn fold_any_internal(window: *mut c_void) -> i32 {
-    fold_any_live(live_window(window))
-}
-/// # Safety
-/// Actual Native fold/window storage and allocator obey their original contracts.
-pub unsafe fn reovim_fold_any(window: *mut c_void) -> i32 {
-    fold_any_internal(window)
+            && (!window_method(w, 3, b'u') || !FoldList::from_window(w).is_empty())
+    })
 }
 pub fn reovim_fold_method_manual(window: *mut c_void) -> bool {
     method(window, 3, b'u')
@@ -909,8 +904,7 @@ fn manual_window(
         &mut state,
     );
     if found_fold && state.done & 1 != 0 {
-        // SAFETY: `window` is a live `win_T` on the editor main thread.
-        unsafe { retired::changed_window_setting(window) };
+        retired::changed_window_setting(w.as_ref());
     }
     if found_fold {
         w.write(reovim_state::typed_refs::win::FOLD_MANUAL, true);
@@ -932,8 +926,7 @@ fn new_level_window(window: *mut c_void) {
         }
         w.write(reovim_state::typed_refs::win::FOLD_MANUAL, false);
     }
-    // SAFETY: `window` is a live `win_T` on the editor main thread.
-    unsafe { retired::changed_window_setting(window) };
+    retired::changed_window_setting(w.as_ref());
 }
 pub(super) fn fold_level(line: i32) -> i32 {
     let window = host::current_window();
@@ -946,7 +939,7 @@ pub(super) fn fold_level(line: i32) -> i32 {
     } else if line >= inv_top && line <= inv_bot {
         return -1;
     }
-    if fold_any_internal(window) == 0 {
+    if !any_folding(live_window(window)) {
         0
     } else {
         fold_level_window(window, line)
@@ -961,7 +954,25 @@ pub(crate) fn fold_deepest_window_internal(window: *mut c_void) -> i32 {
 pub unsafe fn reovim_fold_deepest_window(window: *mut c_void) -> i32 {
     fold_deepest_window_internal(window)
 }
-safe_query_export!(pub reovim_fold_check_close,()->(),{if reovim_base::option_values::FOLDCLOSE.first_byte()!=0&& let Some(mut cw)=crate::value::window::host::curwin_live_mut(){let window=cw.as_ptr();check_update(window);let cursor_line=cw.read(reovim_state::typed_refs::win::CURSOR).line;let foldlevel=cw.read(reovim_state::typed_refs::win::FOLDLEVEL) as i32;if close_recursive_safe(FoldListMut::from_window(&mut cw).as_mut_slice(),cursor_line,foldlevel){retired::changed_window_setting(window);}}});
+/// `'foldclose'`: closes the folds the cursor is not in.
+pub fn reovim_fold_check_close() {
+    if reovim_base::option_values::FOLDCLOSE.first_byte() == 0 {
+        return;
+    }
+    let Some(mut cw) = crate::value::window::host::curwin_live_mut() else {
+        return;
+    };
+    check_update(cw.as_ptr());
+    let cursor_line = cw.read(reovim_state::typed_refs::win::CURSOR).line;
+    let foldlevel = cw.read(reovim_state::typed_refs::win::FOLDLEVEL) as i32;
+    if close_recursive_safe(
+        FoldListMut::from_window(&mut cw).as_mut_slice(),
+        cursor_line,
+        foldlevel,
+    ) {
+        retired::changed_window_setting(cw.as_ref());
+    }
+}
 
 use crate::value::mbyte::Position;
 #[repr(C)]
@@ -976,15 +987,14 @@ pub struct FoldInfo {
 /// folds, answer here without entering the general search below.
 #[inline]
 fn has_fold(
-    window: *mut c_void,
+    window: reovim_state::typed_refs::LiveWindow<'_>,
     line: i32,
     first_out: Option<&mut i32>,
     last_out: Option<&mut i32>,
     cache: bool,
     info: Option<&mut FoldInfo>,
 ) -> bool {
-    let no_folds = !live_window(window).read(reovim_state::typed_refs::win::FOLDINVALID)
-        && fold_any_internal(window) == 0;
+    let no_folds = !window.read(reovim_state::typed_refs::win::FOLDINVALID) && !any_folding(window);
     if no_folds {
         if let Some(info) = info {
             info.level = 0;
@@ -1056,28 +1066,27 @@ fn find_fold_in_tree_safe(
 
 #[inline(never)]
 fn find_fold(
-    window: *mut c_void,
+    window: reovim_state::typed_refs::LiveWindow<'_>,
     line: i32,
     first_out: Option<&mut i32>,
     last_out: Option<&mut i32>,
     cache: bool,
     info: Option<&mut FoldInfo>,
 ) -> bool {
-    check_update(window);
-    if fold_any_internal(window) == 0 {
+    check_update(window.as_ptr());
+    if !any_folding(window) {
         if let Some(info) = info {
             info.level = 0;
         }
         return false;
     }
-    let mut w = live_window_mut(window);
+    let mut w = live_window_mut(window.as_ptr());
     let foldlevel = w.read(reovim_state::typed_refs::win::FOLDLEVEL);
     let foldminlines = w.read(reovim_state::typed_refs::win::FOLDMINLINES);
     let mut folded = false;
     let mut first = 0;
     let mut last = 0;
-    // SAFETY: `window` is a live `win_T` with valid `w_folds` tree on the main thread.
-    let search = unsafe {
+    let search = {
         if cache && let Some(entry) = w.as_ref().with_known_lines(|known| known.holding(line)) {
             first = entry.line;
             last = entry.fold_end;
@@ -1130,7 +1139,14 @@ fn find_fold(
 fn fold_info(window: *mut c_void, line: i32) -> FoldInfo {
     let mut info = FoldInfo::default();
     let mut last = 0;
-    if has_fold(window, line, None, Some(&mut last), false, Some(&mut info)) {
+    if has_fold(
+        live_window(window),
+        line,
+        None,
+        Some(&mut last),
+        false,
+        Some(&mut info),
+    ) {
         info.lines = last - line + 1;
     }
     info
@@ -1179,24 +1195,25 @@ fn repeat(position: Position, count: i32, opening: bool) {
         }
     }
 }
-export!(fold_has_window_internal,reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),cache,info.as_mut())});
+export!(fold_has_window_internal,reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(live_window(window),line,first.as_mut(),last.as_mut(),cache,info.as_mut())});
 /// First and last line of the closed fold in `window` that holds `line`, if there is one.
 pub fn closed_fold(
     window: reovim_state::typed_refs::LiveWindow<'_>,
     line: i32,
 ) -> Option<(i32, i32)> {
     let (mut first, mut last) = (line, line);
-    has_fold(
-        window.as_ptr(),
-        line,
-        Some(&mut first),
-        Some(&mut last),
-        true,
-        None,
-    )
-    .then_some((first, last))
+    has_folding(window, line, Some(&mut first), Some(&mut last)).then_some((first, last))
 }
-export!(fold_has_internal,reovim_fold_has,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),true,None)});
+/// Whether `line` is in a closed fold of `window`; `first` and `last` then get the fold's range.
+pub fn has_folding(
+    window: reovim_state::typed_refs::LiveWindow<'_>,
+    line: i32,
+    first: Option<&mut i32>,
+    last: Option<&mut i32>,
+) -> bool {
+    has_fold(window, line, first, last, true, None)
+}
+export!(fold_has_internal,reovim_fold_has,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32)->bool,{has_folding(live_window(window),line,first.as_mut(),last.as_mut())});
 /// # Safety
 /// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for `crates/ui` caller.
 pub unsafe fn reovim_fold_info(window: *mut c_void, line: i32) -> FoldInfo {
@@ -1209,7 +1226,7 @@ pub(crate) fn reovim_fold_adjust_cursor(window: *mut c_void) {
     let mut w = live_window_mut(window);
     let mut pos = w.read(reovim_state::typed_refs::win::CURSOR);
     let cur = pos.line;
-    if has_fold(window, cur, Some(&mut pos.line), None, true, None) {
+    if has_folding(w.as_ref(), cur, Some(&mut pos.line), None) {
         w.write(reovim_state::typed_refs::win::CURSOR, pos);
     }
 }
@@ -1231,7 +1248,7 @@ pub fn reovim_fold_open_cursor() {
     };
     let cw_ptr = cw.as_ptr();
     check_update(cw_ptr);
-    if fold_any_internal(cw_ptr) != 0 {
+    if any_folding(live_window(cw_ptr)) {
         loop {
             let mut done = 0;
             let pos = cw.read(reovim_state::typed_refs::win::CURSOR);
@@ -1286,24 +1303,20 @@ pub(crate) fn reovim_fold_range(
             extra: 0,
         };
         if opening != 0 && recursive == 0 {
-            has_fold(
-                host::current_window(),
+            has_folding(
+                live_window(host::current_window()),
                 line,
                 None,
                 Some(&mut next),
-                true,
-                None,
             );
         }
         manual(pos, opening != 0, recursive != 0, Some(&mut done));
         if opening == 0 && recursive == 0 {
-            has_fold(
-                host::current_window(),
+            has_folding(
+                live_window(host::current_window()),
                 line,
                 None,
                 Some(&mut next),
-                true,
-                None,
             );
         }
         line = next + 1;
@@ -1413,8 +1426,7 @@ fn create_fold(window: *mut c_void, mut start: Position, mut end: Position) {
     if !use_level {
         w.write(reovim_state::typed_refs::win::FOLD_MANUAL, true);
     }
-    // SAFETY: `window` is a live `win_T` on the editor main thread.
-    unsafe { retired::changed_window_setting(window) };
+    retired::changed_window_setting(w.as_ref());
 }
 
 #[derive(Clone, Copy)]
@@ -1517,7 +1529,7 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
                 },
                 0,
                 &mut walk,
-                &mut |l| retired::plines_win_nofold(window, l),
+                &mut |l| retired::plines_win_nofold(live_window(window), l),
                 &mut |fold, offset| {
                     delete_markers(window, fold, recursive, offset);
                 },
@@ -1531,7 +1543,7 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
                         last_line = last_line.max(span_end);
                     }
                     did_one = true;
-                    retired::changed_window_setting(window);
+                    retired::changed_window_setting(live_window(window));
                 }
             }
         }
@@ -1541,7 +1553,7 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
                 retired::redraw_buf_later(buf_ptr, UPD_INVERTED);
             }
         } else {
-            retired::check_cursor_col(window);
+            retired::check_cursor_col(live_window(window));
         }
         if last_line > 0 {
             retired::changed_lines(buf_ptr, first_line, 0, last_line, 0, false);
@@ -1789,8 +1801,7 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
                 foldlevel,
                 foldminlines,
             },
-            // SAFETY: `cw_ptr` is the live `curwin` on the main thread.
-            |l| unsafe { retired::plines_win_nofold(cw_ptr, l) },
+            |l| retired::plines_win_nofold(live_window(cw_ptr), l),
         );
         if found_line != cursor.line {
             if result == 0 {

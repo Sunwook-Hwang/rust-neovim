@@ -92,8 +92,7 @@ fn list2fpos(
 
 #[inline]
 fn check_cursor_win(win: LiveWindow<'_>) {
-    // SAFETY: `win` is a live `win_T*` on the editor main thread.
-    unsafe { check_cursor(win.as_ptr()) };
+    check_cursor(win);
 }
 
 fn ml_find_line_or_offset_buf(buf: LiveBuffer<'_>, line: i32, offset: Option<&mut i32>) -> i32 {

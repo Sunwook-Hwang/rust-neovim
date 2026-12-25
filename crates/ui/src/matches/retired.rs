@@ -5,7 +5,7 @@
 //! (checked by `tests/misc_retired_match_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{builtins, clear_matches};
-use crate::fold::retired::entry_hasFolding as hasFolding;
+use crate::fold::has_folding;
 pub(super) use crate::startup::globals_retired::curwin;
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
@@ -45,12 +45,7 @@ pub static reovim_match_error_texts: [&core::ffi::CStr; 16] = [
 
 /// The static C callback `reovim_match_folding`, ported.
 pub(super) fn reovim_match_folding(win: LiveWindow<'_>, line: i32) -> bool {
-    hasFolding(
-        win.as_ptr(),
-        line,
-        core::ptr::null_mut(),
-        core::ptr::null_mut(),
-    )
+    has_folding(win, line, None, None)
 }
 /// The ported static callback, for `tests/misc_retired_match_verify.py`.
 #[repr(transparent)]

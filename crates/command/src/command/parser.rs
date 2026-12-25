@@ -478,10 +478,10 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                     if (*e).skip == 0 {
                         (*cursor()).line = (*e).line2;
                         if (*e).line2 > 0 {
-                            native::check_cursor(super::ranges::cur_window());
+                            native::check_cursor(super::ranges::live_window());
                         } else {
                             crate::value::window::host::check_cursor_col(
-                                super::ranges::cur_window(),
+                                super::ranges::live_window(),
                             );
                         }
                         check = true;
@@ -500,7 +500,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
             1
         };
         if check {
-            native::check_cursor(super::ranges::cur_window());
+            native::check_cursor(super::ranges::live_window());
         }
         result
     }
@@ -900,11 +900,11 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         && matches!(sign, b'-' | b'+')
                         && address_count >= 2
                     {
-                        crate::command::ex_docmd_retired::hasFolding(
-                            super::ranges::cur_window().cast(),
+                        crate::fold::has_folding(
+                            super::ranges::live_window(),
                             line,
-                            ptr::null_mut(),
-                            &mut line,
+                            None,
+                            Some(&mut line),
                         );
                     }
                     if sign == b'-' {

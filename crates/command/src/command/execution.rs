@@ -282,17 +282,17 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 && reovim_base::editor_globals::global_busy() == 0
                 && AddrDomain::from_raw(e.addr_type) == Some(AddrDomain::Lines)
             {
-                crate::command::ex_docmd_retired::hasFolding(
-                    super::ranges::cur_window().cast(),
+                crate::fold::has_folding(
+                    super::ranges::live_window(),
                     e.line1,
-                    &mut e.line1,
-                    ptr::null_mut(),
+                    Some(&mut e.line1),
+                    None,
                 );
-                crate::command::ex_docmd_retired::hasFolding(
-                    super::ranges::cur_window().cast(),
+                crate::fold::has_folding(
+                    super::ranges::live_window(),
                     e.line2,
-                    ptr::null_mut(),
-                    &mut e.line2,
+                    None,
+                    Some(&mut e.line2),
                 );
             }
             if super::filename::may_run_program(e.cmdidx) {
