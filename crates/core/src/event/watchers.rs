@@ -2,10 +2,10 @@
 use super::{loop_state::LiveEventLoop, multiqueue as q, runtime};
 use crate::runtime_rs::uv::legacy;
 use core::{
+    cell::{Cell, UnsafeCell},
     ffi::c_void,
-    marker::PhantomData,
     mem::{MaybeUninit, offset_of},
-    ptr::{self, NonNull},
+    ptr,
 };
 pub type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type SignalCallback = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
@@ -14,46 +14,39 @@ fn should_skip_blockable_tick(blockable: bool, queue_is_empty: impl FnOnce() -> 
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
 struct WatcherCommon<Cb: Copy> {
-    data: *mut c_void,
-    cb: Option<Cb>,
-    close_cb: Option<TimeCallback>,
-    events: *mut q::Queue,
+    data: Cell<*mut c_void>,
+    cb: Cell<Option<Cb>>,
+    close_cb: Cell<Option<TimeCallback>>,
+    events: Cell<*mut q::Queue>,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
 struct TimeFields {
     common: WatcherCommon<TimeCallback>,
-    blockable: bool,
-}
-
-impl From<TimeFields> for WatcherCommon<TimeCallback> {
-    fn from(f: TimeFields) -> Self {
-        f.common
-    }
+    blockable: Cell<bool>,
 }
 
 #[repr(C)]
 struct TimeWatcher {
-    uv: [MaybeUninit<u8>; runtime::TIME_DATA],
+    uv: UnsafeCell<[MaybeUninit<u8>; runtime::TIME_DATA]>,
     fields: TimeFields,
 }
 
 #[repr(C)]
 struct SignalWatcher {
-    uv: [MaybeUninit<u8>; runtime::SIGNAL_DATA],
+    uv: UnsafeCell<[MaybeUninit<u8>; runtime::SIGNAL_DATA]>,
     fields: WatcherCommon<SignalCallback>,
 }
 
 trait WatcherKind: Sized {
     type Callback: Copy;
-    type Fields: Copy + Into<WatcherCommon<Self::Callback>>;
+    type Fields;
     const FIELDS_OFFSET: usize;
     const INIT_UV: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
     const STOP_UV: unsafe extern "C" fn(*mut c_void) -> i32;
     const CLOSE_TRAMPOLINE: unsafe extern "C" fn(*mut c_void);
+    fn common(&self) -> &WatcherCommon<Self::Callback>;
     fn init_fields(events: *mut q::Queue, data: *mut c_void) -> Self::Fields;
 }
 
@@ -64,15 +57,18 @@ impl WatcherKind for TimeWatcher {
     const INIT_UV: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 = legacy::init_timer;
     const STOP_UV: unsafe extern "C" fn(*mut c_void) -> i32 = legacy::stop_timer;
     const CLOSE_TRAMPOLINE: unsafe extern "C" fn(*mut c_void) = legacy::time_watcher_closed;
+    fn common(&self) -> &WatcherCommon<TimeCallback> {
+        &self.fields.common
+    }
     fn init_fields(events: *mut q::Queue, data: *mut c_void) -> Self::Fields {
         TimeFields {
             common: WatcherCommon {
-                data,
-                cb: None,
-                close_cb: None,
-                events,
+                data: Cell::new(data),
+                cb: Cell::new(None),
+                close_cb: Cell::new(None),
+                events: Cell::new(events),
             },
-            blockable: false,
+            blockable: Cell::new(false),
         }
     }
 }
@@ -84,12 +80,15 @@ impl WatcherKind for SignalWatcher {
     const INIT_UV: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 = legacy::init_signal;
     const STOP_UV: unsafe extern "C" fn(*mut c_void) -> i32 = legacy::stop_signal;
     const CLOSE_TRAMPOLINE: unsafe extern "C" fn(*mut c_void) = legacy::signal_watcher_closed;
+    fn common(&self) -> &WatcherCommon<SignalCallback> {
+        &self.fields
+    }
     fn init_fields(events: *mut q::Queue, data: *mut c_void) -> Self::Fields {
         WatcherCommon {
-            data,
-            cb: None,
-            close_cb: None,
-            events,
+            data: Cell::new(data),
+            cb: Cell::new(None),
+            close_cb: Cell::new(None),
+            events: Cell::new(events),
         }
     }
 }
@@ -108,109 +107,91 @@ const _: () = {
     assert!(offset_of!(SignalWatcher, fields.events) == runtime::SIGNAL_EVENTS);
 };
 
-/// Borrowed typed handle over a live native watcher (`TimeWatcher` or `SignalWatcher`).
-struct LiveWatcher<'a, W> {
-    ptr: NonNull<W>,
-    _life: PhantomData<&'a mut W>,
-}
+mod sealed {
+    use core::{ffi::c_void, ptr::NonNull};
 
-impl<W> Copy for LiveWatcher<'_, W> {}
-impl<W> Clone for LiveWatcher<'_, W> {
-    #[inline(always)]
-    fn clone(&self) -> Self {
-        *self
+    /// Borrowed typed handle over a live native watcher (`TimeWatcher` or `SignalWatcher`).
+    pub(super) struct LiveWatcher<'a, W> {
+        inner: &'a W,
+    }
+
+    impl<W> Copy for LiveWatcher<'_, W> {}
+    impl<W> Clone for LiveWatcher<'_, W> {
+        #[inline(always)]
+        fn clone(&self) -> Self {
+            *self
+        }
+    }
+
+    impl<'a, W> LiveWatcher<'a, W> {
+        /// # Safety
+        /// If non-null, `ptr` must point to a live, initialized native watcher `W` for `'a`.
+        #[inline(always)]
+        pub(super) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+            NonNull::new(ptr.cast::<W>()).map(|p| Self {
+                // SAFETY: Caller guarantees `ptr` points to a live, initialized `W` for `'a`.
+                inner: unsafe { &*p.as_ptr() },
+            })
+        }
+
+        #[inline(always)]
+        pub(super) const fn raw(self) -> &'a W {
+            self.inner
+        }
     }
 }
+use sealed::LiveWatcher;
 
 type LiveTimeWatcher<'a> = LiveWatcher<'a, TimeWatcher>;
 type LiveSignalWatcher<'a> = LiveWatcher<'a, SignalWatcher>;
 
 impl<'a, W: WatcherKind> LiveWatcher<'a, W> {
-    /// # Safety
-    /// If non-null, `ptr` must point to a live, initialized native watcher `W` for `'a`.
-    #[inline(always)]
-    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr.cast::<W>()).map(|ptr| Self {
-            ptr,
-            _life: PhantomData,
-        })
-    }
-
     #[inline(always)]
     fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr().cast()
+        ptr::from_ref(self.raw()).cast_mut().cast()
     }
 
     #[inline(always)]
     fn uv_ptr(self) -> *mut c_void {
         // Compile-time assertions above guarantee `uv` starts at offset 0 of `W`.
-        self.ptr.as_ptr().cast()
-    }
-
-    #[inline(always)]
-    fn fields_ptr<T>(self) -> *mut T {
-        self.ptr.as_ptr().wrapping_byte_add(W::FIELDS_OFFSET).cast()
-    }
-
-    #[inline(always)]
-    fn fields(self) -> W::Fields {
-        // SAFETY: `LiveWatcher` points to an initialized `W` on the event loop thread; `W::Fields` is `Copy`.
-        unsafe { self.fields_ptr::<W::Fields>().read() }
-    }
-
-    #[inline(always)]
-    fn common(self) -> WatcherCommon<W::Callback> {
-        self.fields().into()
-    }
-
-    #[inline(always)]
-    fn write_common(self, common: WatcherCommon<W::Callback>) {
-        // SAFETY: `WatcherCommon` starts at `W::FIELDS_OFFSET` past `uv`; `ptr::write` forms no `&mut` borrow.
-        unsafe {
-            self.fields_ptr::<WatcherCommon<W::Callback>>()
-                .write(common)
-        };
+        self.as_ptr()
     }
 
     #[inline(always)]
     fn data(self) -> *mut c_void {
-        self.common().data
+        self.raw().common().data.get()
     }
 
     #[inline(always)]
     fn cb(self) -> Option<W::Callback> {
-        self.common().cb
+        self.raw().common().cb.get()
     }
 
     #[inline(always)]
     fn set_cb(self, cb: Option<W::Callback>) {
-        let mut c = self.common();
-        c.cb = cb;
-        self.write_common(c);
+        self.raw().common().cb.set(cb);
     }
 
     #[inline(always)]
     fn close_cb(self) -> Option<TimeCallback> {
-        self.common().close_cb
+        self.raw().common().close_cb.get()
     }
 
     #[inline(always)]
     fn set_close_cb(self, close_cb: Option<TimeCallback>) {
-        let mut c = self.common();
-        c.close_cb = close_cb;
-        self.write_common(c);
+        self.raw().common().close_cb.set(close_cb);
     }
 
     #[inline(always)]
     fn events(self) -> *mut q::Queue {
-        self.common().events
+        self.raw().common().events.get()
     }
 }
 
 impl<'a> LiveTimeWatcher<'a> {
     #[inline(always)]
     fn is_blockable(self) -> bool {
-        self.fields().blockable
+        self.raw().fields.blockable.get()
     }
 }
 
@@ -465,10 +446,14 @@ mod tests {
         assert_eq!(SignalWatcher::FIELDS_OFFSET, runtime::SIGNAL_DATA);
         let data = ptr::without_provenance_mut(0x5678);
         let time = TimeWatcher::init_fields(ptr::null_mut(), data);
-        assert_eq!(time.common.data, data);
-        assert!(time.common.cb.is_none() && time.common.close_cb.is_none() && !time.blockable);
+        assert_eq!(time.common.data.get(), data);
+        assert!(
+            time.common.cb.get().is_none()
+                && time.common.close_cb.get().is_none()
+                && !time.blockable.get()
+        );
         let sig = SignalWatcher::init_fields(ptr::null_mut(), data);
-        assert_eq!(sig.data, data);
-        assert!(sig.cb.is_none() && sig.close_cb.is_none());
+        assert_eq!(sig.data.get(), data);
+        assert!(sig.cb.get().is_none() && sig.close_cb.get().is_none());
     }
 }
