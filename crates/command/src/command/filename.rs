@@ -405,6 +405,18 @@ fn format_makeprg_command(program: &[u8], arg: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Whether the command is one of the four of `:grep`.
+#[inline]
+fn is_grep(cmdidx: i32) -> bool {
+    cmdidx == id(0) || cmdidx == id(1) || cmdidx == id(2) || cmdidx == id(3)
+}
+
+/// Whether [`reovim_replace_makeprg`] can have something to do: every command asks this.
+#[inline]
+pub fn may_run_program(cmdidx: i32) -> bool {
+    is_grep(cmdidx) || cmdidx == id(4) || cmdidx == id(5)
+}
+
 /// # Safety
 /// Program options are read before message callbacks; new cmdline owns its terminated command.
 pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
@@ -415,8 +427,8 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
     // SAFETY: `e`, `arg`, and `*cmdline` are valid NUL-terminated command pointers on the main thread.
     unsafe {
         let cmdidx = (*e).cmdidx;
-        let grep = (0..4).any(|i| cmdidx == id(i));
-        if (grep || cmdidx == id(4) || cmdidx == id(5)) && native::grep_internal(cmdidx) == 0 {
+        let grep = is_grep(cmdidx);
+        if may_run_program(cmdidx) && native::grep_internal(cmdidx) == 0 {
             let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
             let local = cur.read_cstr_bytes(FieldOffset::new(if grep {
                 crate::value::window::CLEANUP_B_P_GP

@@ -95,6 +95,17 @@ pub(crate) fn match_modifier_name(input: &[u8], mod_name: &[u8], minimum: i32) -
     }
 }
 
+/// Whether a byte can be in a command name. Every command looks at every byte of its name.
+const IS_NAME_BYTE: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < table.len() {
+        table[byte] = (byte as u8).is_ascii_alphanumeric();
+        byte += 1;
+    }
+    table
+};
+
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
@@ -112,7 +123,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 *full = 1;
             }
         } else {
-            let cmd_bytes = super::arguments::leading_and_next(p, |b| b.is_ascii_alphanumeric());
+            let cmd_bytes = super::arguments::leading_and_next(p, |b| IS_NAME_BYTE[usize::from(b)]);
             let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
             p = p.add(scanned_len);
             (*eap).flags |= extra_flags;

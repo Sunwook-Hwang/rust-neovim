@@ -304,7 +304,9 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     &mut e.line2,
                 );
             }
-            tail = reovim_replace_makeprg(&mut e, tail, cmdline);
+            if super::filename::may_run_program(e.cmdidx) {
+                tail = reovim_replace_makeprg(&mut e, tail, cmdline);
+            }
             if tail.is_null() {
                 break 'command;
             }
