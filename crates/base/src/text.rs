@@ -122,6 +122,36 @@ pub use entry_skiptohex as reovim_text_skiptohex;
 pub use entry_skiptowhite as reovim_text_skiptowhite;
 pub use entry_skipwhite as reovim_text_skipwhite;
 
+/// Copies the value of `:set opt=value` up to the first unescaped blank, dropping
+/// the backslash of each escaped character. Returns the copy and the bytes consumed.
+///
+/// The value is copied in runs: a character never has an ASCII byte after its first
+/// byte, so only blanks and backslashes have to be looked for.
+pub fn copy_option_value(input: &[u8]) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(input.len());
+    let mut pos = 0;
+    loop {
+        let rest = &input[pos..];
+        let run = rest
+            .iter()
+            .position(|b| matches!(b, b' ' | b'\t' | b'\\'))
+            .unwrap_or(rest.len());
+        out.extend_from_slice(&rest[..run]);
+        pos += run;
+        match rest[run..] {
+            [b'\\', escaped, ..] => {
+                out.push(escaped);
+                pos += 2;
+            }
+            [b'\\'] => {
+                out.push(b'\\');
+                pos += 1;
+            }
+            _ => return (out, pos),
+        }
+    }
+}
+
 /// Length of the leading word of `bytes` up to unescaped white space (`skiptowhite_esc`).
 #[inline]
 pub fn skip_escaped_offset(bytes: &[u8]) -> usize {
@@ -1716,6 +1746,21 @@ mod striequal_tests {
             Some((0, 20, 0, u64::MAX, false))
         );
         assert_eq!(str2nr_compute(b"12x", 0, true, true), None);
+    }
+
+    #[test]
+    fn option_value_is_copied_up_to_an_unescaped_blank() {
+        for (input, value, consumed) in [
+            (&b"foo\\ bar baz"[..], &b"foo bar"[..], 8),
+            (&b""[..], &b""[..], 0),
+            (&b" a"[..], &b""[..], 0),
+            (&b"a\tb"[..], &b"a"[..], 1),
+            (&b"a\\\\\\\tb\\"[..], &b"a\\\tb\\"[..], 7),
+            ("\\é\u{301}x\\ ü y".as_bytes(), "é\u{301}x ü".as_bytes(), 10),
+            (&b"\xc3 z"[..], &b"\xc3"[..], 1),
+        ] {
+            assert_eq!(copy_option_value(input), (value.to_vec(), consumed));
+        }
     }
 
     #[test]

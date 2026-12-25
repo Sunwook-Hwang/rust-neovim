@@ -1578,31 +1578,9 @@ fn cstr_prefix_equal(left: &[u8], right: &[u8]) -> bool {
         left.starts_with(prefix)
     }
 }
-fn copy_option_value_with(
-    input: &[u8],
-    mut cluster_len: impl FnMut(&[u8]) -> usize,
-) -> (Vec<u8>, usize) {
-    let mut out = Vec::with_capacity(input.len());
-    let mut pos = 0usize;
-    while let Some(&b) = input.get(pos) {
-        if matches!(b, b' ' | b'\t') {
-            break;
-        }
-        if b == b'\\' && pos + 1 < input.len() {
-            pos += 1;
-        }
-        let len = cluster_len(&input[pos..]).max(1).min(input.len() - pos);
-        out.extend_from_slice(&input[pos..pos + len]);
-        pos += len;
-    }
-    (out, pos)
-}
-
 export!(reovim_stropt_copy_value, (original:*const u8, argument:*mut *mut u8, operation:i32, _flags:u32) -> *mut u8, {
     let source = *argument;
-    let (copied, consumed) = copy_option_value_with(bytes(source), |slice| {
-        crate::options::host::cluster_length(slice.as_ptr()).max(1) as usize
-    });
+    let (copied, consumed) = reovim_base::text::copy_option_value(bytes(source));
     *argument = source.add(consumed);
     let extra = if operation != 0 { bytes(original).len() + 1 } else { 0 };
     duplicate_option_text_with_capacity(&copied, copied.len() + 1 + extra)
@@ -1971,9 +1949,7 @@ export!(reovim_stropt_get_newval, (_next:i32, index:i32, argument:*mut *mut u8, 
         argument_value = c":help".as_ptr().cast_mut().cast();
         save
     } else { ptr::null_mut() };
-    let (mut value_vec, consumed) = copy_option_value_with(bytes(argument_value), |slice| {
-        crate::options::host::cluster_length(slice.as_ptr()).max(1) as usize
-    });
+    let (mut value_vec, consumed) = reovim_base::text::copy_option_value(bytes(argument_value));
     argument_value = argument_value.add(consumed);
     if op == 0 || flags & OPTION_COMMA != 0 {
         value_vec.push(0);
@@ -4500,11 +4476,11 @@ mod optval_tests {
         DiffoptSuboption, NumberRule, NumberRuleContext, NumberRuleError, OP_ADD, OP_PREPEND,
         OP_REMOVE, OPTION_COMMA, OPTION_FLAG_LIST, OPTION_ONE_COMMA, OptionString, OptionValue,
         ShadaError, ZERO_KEY, advance_set_operator_tail, api_option_string,
-        api_option_string_object, append_item_bytes, apply_number_option_op,
-        copy_option_value_with, cstr_prefix_equal, diffopt_suboption_kind, display_width_with,
-        every_cluster_single_cell_with, find_key_item_range, find_tty_option_end_offset,
-        for_each_escaped_comma_item, format_set_error_into, format_spelllang_runtime_glob,
-        is_set_all_keyword, is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
+        api_option_string_object, append_item_bytes, apply_number_option_op, cstr_prefix_equal,
+        diffopt_suboption_kind, display_width_with, every_cluster_single_cell_with,
+        find_key_item_range, find_tty_option_end_offset, for_each_escaped_comma_item,
+        format_set_error_into, format_spelllang_runtime_glob, is_set_all_keyword,
+        is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
         parse_encoded_hex_escape, parse_option_op, parse_option_prefix, parse_rulerformat_width,
         parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes, remove_dup_ascii_flags,
         remove_dup_flags_vec, remove_key_item_bytes, resolve_boolean_option_value, string_flags,
@@ -4616,10 +4592,6 @@ mod optval_tests {
 
     #[test]
     fn safe_stropt_and_keymatch_helpers() {
-        let (copied, consumed) = copy_option_value_with(b"foo\\ bar baz", |_| 1);
-        assert_eq!(copied, b"foo bar");
-        assert_eq!(consumed, 8);
-
         assert_eq!(
             stropt_concat_with_comma_bytes(b"a,", b"b", OP_ADD, OPTION_ONE_COMMA),
             b"a,b"
