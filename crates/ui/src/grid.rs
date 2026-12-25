@@ -22,35 +22,59 @@ pub(crate) fn update_cells(
     end: usize,
     force: bool,
 ) -> GridDelta {
+    vcols[start..end].copy_from_slice(&next_vcols[start..end]);
+    let attrs = &mut attrs[start..end];
+    let next_chars = &next_chars[start..end];
+    let next_attrs = &next_attrs[start..end];
+    if !force && chars[start..end] == *next_chars && *attrs == *next_attrs {
+        return GridDelta {
+            start: -1,
+            end: 0,
+            clear_next: false,
+        };
+    }
+    write_cells(
+        &mut chars[start..],
+        attrs,
+        next_chars,
+        next_attrs,
+        start,
+        force,
+    )
+}
+
+/// Writes the cells that differ (all of them with `force`) and tells which columns they cover.
+/// Every slice begins at column `start`; `chars` goes on to the end of the row, the others stop where
+/// `next_chars` stops.
+fn write_cells(
+    chars: &mut [u32],
+    attrs: &mut [i32],
+    next_chars: &[u32],
+    next_attrs: &[i32],
+    start: usize,
+    force: bool,
+) -> GridDelta {
+    let cells = next_chars.len();
+    let (chars, after) = chars.split_at_mut(cells);
+    let (attrs, next_attrs) = (&mut attrs[..cells], &next_attrs[..cells]);
     let mut delta = GridDelta {
         start: -1,
         end: 0,
         clear_next: false,
     };
-    if !force
-        && chars[start..end] == next_chars[start..end]
-        && attrs[start..end] == next_attrs[start..end]
-    {
-        vcols[start..end].copy_from_slice(&next_vcols[start..end]);
-        return delta;
-    }
-    vcols[start..end].copy_from_slice(&next_vcols[start..end]);
-    let mut col = start;
-    while col < end {
-        let wide = col + 1 < end && next_chars[col + 1] == 0;
-        let cells = if wide { 2 } else { 1 };
+    let mut col = 0;
+    while col < cells {
+        let wide = col + 1 < cells && next_chars[col + 1] == 0;
+        let next = col + if wide { 2 } else { 1 };
         if force
             || next_chars[col] != chars[col]
             || next_attrs[col] != attrs[col]
             || (wide && chars[col + 1] != 0)
         {
             if delta.start == -1 {
-                delta.start = col as c_int;
+                delta.start = (start + col) as c_int;
             }
-            delta.end = (col + cells) as c_int;
-            if col + cells == end && end < chars.len() && chars[end] == 0 {
-                delta.clear_next = true;
-            }
+            delta.end = (start + next) as c_int;
             chars[col] = next_chars[col];
             attrs[col] = next_attrs[col];
             if wide {
@@ -58,8 +82,10 @@ pub(crate) fn update_cells(
                 attrs[col + 1] = next_attrs[col];
             }
         }
-        col += cells;
+        col = next;
     }
+    delta.clear_next =
+        delta.start != -1 && delta.end == (start + cells) as c_int && after.first() == Some(&0);
     delta
 }
 
