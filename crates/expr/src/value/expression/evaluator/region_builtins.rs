@@ -276,7 +276,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         }
         *BUFFER = buffer;
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
-            cw.write(win::BUFFER, buffer.cast());
+            cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(buffer.cast()));
         }
         let curwin_ptr =
             crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
@@ -393,7 +393,7 @@ fn for_each_region_line(
         }
         *BUFFER = saved;
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
-            cw.write(win::BUFFER, saved.cast());
+            cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(saved.cast()));
         }
         reovim_base::editor_globals::set_virtual_op(virtual_saved);
     }

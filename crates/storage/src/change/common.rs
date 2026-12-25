@@ -30,15 +30,16 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
     unsafe {
         let buffer = buf_ref.as_ptr();
         notify::reovim_change_modified(buffer);
-        for win in reovim_base::live_state::windows().map(|win| win.raw()) {
-            if win.read(win::BUFFER) == buffer
-                && win.read(win::DIFF) != 0
-                && retired::diff_internal() != 0
-            {
-                if let Some(tab) = reovim_base::live_state::current_tab() {
-                    tab.update_diff(|diff| diff.update = true);
+        let mut in_diff_mode = false;
+        buf_ref.for_each_window(|win| in_diff_mode |= win.read(win::DIFF) != 0);
+        if in_diff_mode && retired::diff_internal() != 0 {
+            for win in reovim_base::live_state::windows() {
+                if win.buffer() == Some(buf_ref) && win.read(win::DIFF) != 0 {
+                    if let Some(tab) = reovim_base::live_state::current_tab() {
+                        tab.update_diff(|diff| diff.update = true);
+                    }
+                    retired::diff_update_line(line);
                 }
-                retired::diff_update_line(line);
             }
         }
         if reovim_base::live_state::command_modifiers() & KEEP_JUMPS == 0 {
@@ -71,17 +72,16 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             });
             let index = newest.index as i32;
             if newest.added {
-                for win in reovim_base::live_state::all_windows().map(|win| win.raw()) {
-                    if win.read(win::BUFFER) == buffer {
-                        let at = win.field(win::CHANGELIST_INDEX);
-                        if newest.shifted && *at > 0 {
-                            *at -= 1;
-                        }
-                        if *at == index {
-                            *at += 1;
-                        }
+                buf_ref.for_each_window(|win| {
+                    let mut at = win.read(win::CHANGELIST_INDEX);
+                    if newest.shifted && at > 0 {
+                        at -= 1;
                     }
-                }
+                    if at == index {
+                        at += 1;
+                    }
+                    win.write(win::CHANGELIST_INDEX, at);
+                });
             }
             if is_current {
                 current.write(win::CHANGELIST_INDEX, index + 1);
@@ -92,7 +92,18 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
         {
             retired::check_visual_pos();
         }
-        for window in reovim_base::live_state::all_windows() {
+        // The current window has a part below that asks for `line` as the windows before it left it.
+        let is_current = super::curwin().read(win::BUFFER) == buffer;
+        let mut shown = buf_ref.windows();
+        let mut every = reovim_base::live_state::all_windows();
+        let windows = core::iter::from_fn(|| {
+            if is_current {
+                shown.next()
+            } else {
+                every.next()
+            }
+        });
+        for window in windows {
             let win = window.raw();
             let win_ptr = win.as_ptr();
             if win.read(win::BUFFER) == buffer {

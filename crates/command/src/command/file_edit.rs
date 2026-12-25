@@ -319,8 +319,12 @@ pub unsafe fn reovim_do_ecmd(
                                     .read(win::BUFFER)
                                     .is_null()
                             {
+                                // nvim keeps the address of a buffer that was wiped out here.
+                                let was = BufferRef::from_raw(was_buffer)
+                                    .filter(|_| super::ex_cmds_retired::buf_valid(was_buffer));
                                 WindowRef::from_raw_unchecked(old_window)
-                                    .write(win::BUFFER, was_buffer);
+                                    .as_live_mut()
+                                    .set_buffer(was);
                             }
                             auto_buffer = true;
                         } else {
@@ -337,7 +341,9 @@ pub unsafe fn reovim_do_ecmd(
                                     BufferRef::from_raw_unchecked(buffer).field(buf::SYNBLOCK),
                                 );
                             }
-                            cur_win.write(win::BUFFER, buffer);
+                            cur_win
+                                .as_live_mut()
+                                .set_buffer(BufferRef::from_raw(buffer));
                             *super::ranges::buffer() = buffer;
                             let buf_ref = BufferRef::from_raw_unchecked(buffer);
                             buf_ref.write(buf::WINDOWS, buf_ref.read(buf::WINDOWS) + 1);
@@ -427,10 +433,8 @@ pub unsafe fn reovim_do_ecmd(
             crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
-                for window in reovim_base::live_state::all_windows() {
-                    if window.read(win::BUFFER) == super::ranges::cur_buffer() {
-                        super::ex_cmds_retired::foldUpdateAll(window.as_ptr());
-                    }
+                for window in crate::command::ranges::live_buffer().windows() {
+                    super::ex_cmds_retired::foldUpdateAll(window.as_ptr());
                 }
                 crate::value::window::frame::direct::do_autochdir();
                 let position = *cursor();

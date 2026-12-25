@@ -399,16 +399,10 @@ pub(crate) fn reovim_ex_checktime(e: &mut ExCommand<'_>) {
 fn argument_count() -> i32 {
     super::ranges::win_arglist_len(window())
 }
-fn find_buffer_tab_win<'a>(target: BufferRef) -> Option<(TabpageId, LiveWindow<'a>)> {
-    for t in TabpageId::all() {
-        if let Some(w) = t
-            .windows()
-            .find(|w| w.buffer().is_some_and(|b| b.raw() == target))
-        {
-            return Some((t, w));
-        }
-    }
-    None
+fn find_buffer_tab_win(target: LiveBuffer<'_>) -> Option<(TabpageId, LiveWindow<'_>)> {
+    let window = target.windows().next()?;
+    let tab = TabpageId::all().find(|tab| tab.windows().any(|other| other == window))?;
+    Some((tab, window))
 }
 fn collect_changed_check_buf_nrs() -> Vec<i32> {
     use crate::value::window::host;
@@ -511,7 +505,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
         }
         let mut live = true;
         if Some(found_live.raw()) != host::curbuf_live().map(LiveBuffer::raw)
-            && let Some((t, w)) = find_buffer_tab_win(found_live.raw())
+            && let Some((t, w)) = find_buffer_tab_win(found_live)
         {
             let held = BufferNumber::of(found_live);
             crate::value::window::goto_tabpage_win(t, w.raw());
@@ -709,7 +703,8 @@ pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
             &[]
         };
         let fnum = entries.first().map_or(0, |entry| entry.fnum);
-        if let Some(target) = BufferRef::from_raw(crate::value::window::reovim_buflist_findnr(fnum))
+        if let Some(target) =
+            LiveBuffer::from_raw(crate::value::window::reovim_buflist_findnr(fnum))
             && let Some((t, w)) = find_buffer_tab_win(target)
         {
             crate::value::window::goto_tabpage_win(t, w.raw());

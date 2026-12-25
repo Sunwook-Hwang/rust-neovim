@@ -139,11 +139,9 @@ use super::helpers::{
 use crate::screen::load as read;
 
 fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWindowMut<'_>)) {
-    reovim_base::live_state::for_each_window_mut(|win| {
-        if win.as_ref().buffer().is_some_and(|wb| wb.raw() == b.raw()) {
-            f(win);
-        }
-    });
+    for mut win in b.windows_mut() {
+        f(&mut win);
+    }
 }
 
 fn ensure_loaded_live<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {

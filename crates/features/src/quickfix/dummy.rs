@@ -194,25 +194,16 @@ pub(crate) fn wipe_stack(s: *mut Stack) {
                 .field(reovim_state::typed_refs::buf::WINDOWS)
                 == 0
         {
-            let null = (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::BUFFER))
-            .is_null();
-            if null {
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                )
-                .field(reovim_state::typed_refs::win::BUFFER) =
-                    *crate::value::window::host::current_buf();
+            let bare =
+                window::host::curwin_live_mut().filter(|win| win.as_ref().buffer().is_none());
+            let null = bare.is_some();
+            if let Some(mut win) = bare {
+                win.set_buffer(window::host::curbuf_live().map(LiveBuffer::raw));
             }
             window::reovim_close_buffer(ptr::null_mut(), b, FLAGS[4], false, false);
             (*s).buffer = 0;
-            if null {
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                )
-                .field(reovim_state::typed_refs::win::BUFFER) = ptr::null_mut();
+            if null && let Some(mut win) = window::host::curwin_live_mut() {
+                win.set_buffer(None);
             }
         }
     }

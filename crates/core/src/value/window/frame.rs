@@ -752,6 +752,7 @@ pub fn win_append(after: Option<WindowId>, window: WindowId, tab: Option<Tabpage
     }
     set_successor(after, Some(window), tab);
     set_predecessor(before, Some(window), tab);
+    window.set_listed(true);
 }
 
 /// Takes `window` off the list of `tab`, `None` for the current tab page.
@@ -760,6 +761,7 @@ pub fn win_remove(window: WindowId, tab: Option<TabpageId>) {
         return;
     };
     let (prev, next) = (live.read(win::PREV), live.read(win::NEXT));
+    window.set_listed(false);
     set_successor(prev, next, tab);
     set_predecessor(next, prev, tab);
     if tab.is_none()
@@ -905,13 +907,10 @@ fn check_lnums_both(current: bool, nested: bool) {
     let Some(cur_buf) = super::host::curbuf_live() else {
         return;
     };
-    let cur_buf_ref = cur_buf.raw();
     let cur_win_ref = super::host::curwin_live().map(|w| w.raw());
     let lines = cur_buf.line_count();
-    reovim_base::tabpage_store::visit_windows(|live_wp| {
-        if (current || Some(live_wp.raw()) != cur_win_ref)
-            && live_wp.as_ref().buffer().map(|b| b.raw()) == Some(cur_buf_ref)
-        {
+    cur_buf.for_each_window(|live_wp| {
+        if current || Some(live_wp.raw()) != cur_win_ref {
             let mut cursor = live_wp.read(win::CURSOR);
             let mut top = live_wp.as_ref().topline();
             if !nested {
@@ -938,30 +937,27 @@ pub fn reovim_check_lnums_both(current: bool, nested: bool) {
 }
 fn reset_lnums() {
     use reovim_base::typed_refs::win;
-    let cur_buf_ref = super::host::curbuf_live().map(|b| b.raw());
-    reovim_base::tabpage_store::visit_windows(|live_wp| {
-        if live_wp.as_ref().buffer().map(|b| b.raw()) == cur_buf_ref {
-            let corrected = live_wp.read(win::CORRECTED_CURSOR);
-            let cursor = live_wp.read(win::CURSOR);
-            let saved = live_wp.read(win::SAVED_CURSOR);
-            if (corrected.line, corrected.col, corrected.extra)
-                == (cursor.line, cursor.col, cursor.extra)
-                && saved.line != 0
-            {
-                live_wp.write(win::CURSOR, saved);
-            }
-            let top = live_wp.read(win::SAVED_TOPLINE);
-            if live_wp.read(win::CORRECTED_TOPLINE) == live_wp.as_ref().topline() && top != 0 {
-                live_wp.write(win::TOPLINE, top);
-            }
-            if live_wp
-                .as_ref()
-                .buffer()
-                .is_some_and(|b| top > b.line_count())
-            {
-                let valid = live_wp.as_ref().valid() & !0x80;
-                live_wp.write(win::VALID, valid);
-            }
+    let Some(cur_buf) = super::host::curbuf_live() else {
+        return;
+    };
+    let lines = cur_buf.line_count();
+    cur_buf.for_each_window(|live_wp| {
+        let corrected = live_wp.read(win::CORRECTED_CURSOR);
+        let cursor = live_wp.read(win::CURSOR);
+        let saved = live_wp.read(win::SAVED_CURSOR);
+        if (corrected.line, corrected.col, corrected.extra)
+            == (cursor.line, cursor.col, cursor.extra)
+            && saved.line != 0
+        {
+            live_wp.write(win::CURSOR, saved);
+        }
+        let top = live_wp.read(win::SAVED_TOPLINE);
+        if live_wp.read(win::CORRECTED_TOPLINE) == live_wp.as_ref().topline() && top != 0 {
+            live_wp.write(win::TOPLINE, top);
+        }
+        if top > lines {
+            let valid = live_wp.as_ref().valid() & !0x80;
+            live_wp.write(win::VALID, valid);
         }
     });
 }
@@ -3238,7 +3234,7 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
     // SAFETY: `new_win` is a newly allocated `win_T` and `old_win` is a live `win_T` on the main thread.
     unsafe {
         let mut live_buf = LiveBufferMut::from_raw(old_win.read(win::BUFFER)).expect("win buffer");
-        new_win.write(win::BUFFER, live_buf.as_ptr());
+        new_win.set_buffer(Some(live_buf.raw()));
         new_win.write(win::SYNTAX, live_buf.field_ptr(buf::SYNBLOCK));
         live_buf.write(buf::WINDOWS, live_buf.read(buf::WINDOWS) + 1);
         new_win.write(win::CURSOR, old_win.read(win::CURSOR));
@@ -3727,9 +3723,7 @@ fn win_unclose_buffer(
     };
     match w.as_ref().buffer() {
         None => {
-            let first_buf_ptr =
-                super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-            w.write(win::BUFFER, first_buf_ptr);
+            w.set_buffer(super::host::firstbuf_live().map(LiveBuffer::raw));
             if let Some(mut fb) = w.linked_mut::<BufferTag>(win::BUFFER) {
                 let count = fb.read(buf::WINDOWS);
                 fb.write(buf::WINDOWS, count + 1);
@@ -4080,7 +4074,7 @@ fn win_alloc_firstwin(old: Option<LiveWindow<'_>>) -> i32 {
                 let Some(mut cb) = LiveBufferMut::from_raw(new_buf_ptr) else {
                     return 0;
                 };
-                cw.write(win::BUFFER, cb.as_ptr());
+                cw.set_buffer(Some(cb.raw()));
                 cw.write(win::SYNTAX, cb.field_ptr(buf::SYNBLOCK));
                 cb.write(buf::WINDOWS, 1);
                 cw.write(win::ALIST, super::GLOBAL_ALIST);
@@ -4536,7 +4530,7 @@ pub fn close_others(message: i32, force: i32) {
                 && reovim_base::live_state::current_tab()
                     .is_some_and(|ct| super::tabpage_win_valid(ct, w_ref))
             {
-                live_win.write(win::BUFFER, ptr::null_mut());
+                live_win.set_buffer(None);
                 win_close(Some(live_win.as_ref()), false, false);
                 window = next;
                 continue;
@@ -5346,7 +5340,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
             if let Some(mut cw) = super::host::curwin_live_mut()
                 && cw.read(win::BUFFER).is_null()
             {
-                cw.write(win::BUFFER, *super::host::current_buf());
+                cw.set_buffer(super::host::curbuf_live().map(LiveBuffer::raw));
             }
             super::host::exit_editor();
         }

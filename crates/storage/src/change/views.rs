@@ -112,19 +112,10 @@ pub(crate) fn invalidate_window(
     }
 }
 
-/// # Safety
-/// Native tab/window chains remain live and next links are read after each cache invalidation callback.
-pub unsafe extern "C" fn reovim_change_invalidate_buffer(
-    b: *mut c_void,
-    line: i32,
-    col: i32,
-    end: i32,
-    extra: i32,
-) {
-    for win in reovim_base::live_state::all_windows() {
-        if win.read(win::BUFFER) == b {
-            invalidate_window(win, line, col, end, extra);
-        }
+/// Marks the lines `line..end` as changed in every window that shows `buffer`.
+pub fn invalidate_buffer(buffer: LiveBuffer<'_>, line: i32, col: i32, end: i32, extra: i32) {
+    for win in buffer.windows() {
+        invalidate_window(win, line, col, end, extra);
     }
 }
 

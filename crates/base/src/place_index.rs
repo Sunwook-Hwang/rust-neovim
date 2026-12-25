@@ -1,8 +1,8 @@
 //! Address of each live object of a store, by ID.
 //!
 //! A store keeps its objects in an arena behind a `RefCell`. The walks over windows ask for one window
-//! per step and run at every autocommand, so they read this table instead: one bounds check and one
-//! comparison of generations, without a borrow.
+//! per step, so they read this table instead: one bounds check and one comparison of generations,
+//! without a borrow.
 
 use core::cell::Cell;
 use core::ffi::c_void;

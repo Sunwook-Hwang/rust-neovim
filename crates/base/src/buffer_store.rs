@@ -19,8 +19,11 @@ use crate::buffer_marks::{BufferMark, BufferMarks};
 use crate::change_list::{ChangeList, ExtraFields, Newest};
 use crate::handle_index::HandleIndex;
 use crate::line_shift::LineShift;
-use crate::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf};
-use crate::{Mark, Position};
+use crate::typed_refs::{
+    self, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    WindowRef, WindowTag, buf, win,
+};
+use crate::{Mark, Position, live_state, tabpage_store};
 
 /// Bytes of `buf_T` in nvim's layout.
 const C_SIZE: usize = 12_752;
@@ -28,6 +31,11 @@ const C_SIZE: usize = 12_752;
 /// The state of a buffer, in the place that nvim's `b_changelist` has after [`buf::ID`]. Private: the
 /// one way to a state is [`LiveBuffer::with_state`].
 const STATE: FieldOffset<BufferTag, Option<&'static BufferState>> = FieldOffset::new(1592);
+
+/// The state that lists a window in [`BufferState::windows`], behind [`win::IS_LISTED`]. Written with
+/// that list and nowhere else.
+const SHOWN_IN: FieldOffset<WindowTag, Option<&'static BufferState>> =
+    FieldOffset::new(crate::window_store::C_SIZE + 16);
 
 /// One buffer.
 struct Buffer {
@@ -49,6 +57,9 @@ struct BufferState {
     owner: Cell<Option<BufferId>>,
     changes: RefCell<ChangeList>,
     marks: RefCell<BufferMarks>,
+    /// The windows that show this buffer and are in the window list of a tab page. `b_nwindows` counts
+    /// less while a window closes.
+    windows: RefCell<WindowList>,
 }
 
 impl BufferState {
@@ -63,7 +74,11 @@ impl BufferState {
             owner,
             changes,
             marks,
+            windows,
         } = self;
+        for window in windows.borrow_mut().windows.drain(..) {
+            typed_refs::listed_window_mut(window).write(SHOWN_IN, None);
+        }
         owner.take();
         changes.take();
         marks.borrow_mut().clear();
@@ -191,6 +206,155 @@ impl LiveBuffer<'_> {
     #[inline]
     pub fn mark_position(self, mark: BufferMark) -> Position {
         self.with_state(|state| state.marks.borrow().position(mark))
+    }
+}
+
+/// The windows that show a buffer.
+#[derive(Default)]
+struct WindowList {
+    windows: Vec<WindowRef>,
+    /// The [`tabpage_store::order_version`] for which `windows` is in tab page order. Nothing after a
+    /// window came: a window changes its place among the others by leaving the list and coming back.
+    ordered_at: Option<u32>,
+}
+
+impl BufferState {
+    /// The window behind `last` on the list, and its slot. The body of a walk can take `last` off the
+    /// list: the next one is then in its slot.
+    #[inline]
+    fn window_after(&self, last: Option<(usize, WindowRef)>) -> Option<(usize, WindowRef)> {
+        let windows = &self.windows.borrow().windows;
+        let slot = match last {
+            None => 0,
+            Some((slot, last)) if windows.get(slot) == Some(&last) => slot + 1,
+            Some((slot, last)) => windows
+                .iter()
+                .position(|&window| window == last)
+                .map_or(slot, |at| at + 1),
+        };
+        Some((slot, *windows.get(slot)?))
+    }
+
+    /// Puts the list of windows into tab page order, with a walk over all windows if it is not.
+    fn order_windows(&self, buffer: LiveBuffer<'_>) {
+        let mut list = self.windows.borrow_mut();
+        if list.windows.len() < 2 {
+            return;
+        }
+        let version = tabpage_store::order_version();
+        if list.ordered_at != Some(version) {
+            list.windows.clear();
+            list.windows.extend(
+                live_state::all_windows()
+                    .filter(|window| window.buffer() == Some(buffer))
+                    .map(LiveWindow::raw),
+            );
+            list.ordered_at = Some(version);
+        }
+    }
+}
+
+impl<'a> LiveBuffer<'a> {
+    /// Calls `visit` for the windows of all tab pages that show this buffer, in no particular order.
+    /// Their list is held meanwhile: `visit` reads and writes window fields only. See
+    /// [`Self::windows`] for a body that does more.
+    pub fn for_each_window(self, mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
+        #[cfg(debug_assertions)]
+        self.check_windows();
+        self.with_state(|state| {
+            for &window in state.windows.borrow().windows.iter() {
+                visit(&mut typed_refs::listed_window_mut(window));
+            }
+        });
+    }
+
+    /// Whether a window of any tab page shows this buffer.
+    pub fn is_shown(self) -> bool {
+        #[cfg(debug_assertions)]
+        self.check_windows();
+        self.with_state(|state| !state.windows.borrow().windows.is_empty())
+    }
+
+    /// The windows of all tab pages that show this buffer, in tab page order. The body may close the
+    /// window it gets or show another buffer in it.
+    pub fn windows(self) -> impl Iterator<Item = LiveWindow<'a>> {
+        #[cfg(debug_assertions)]
+        self.check_windows();
+        let state = BufferState::of(self.read(buf::ID), self.read(STATE));
+        if let Some(state) = state {
+            state.order_windows(self);
+        }
+        let mut last = None;
+        core::iter::from_fn(move || {
+            last = Some(state?.window_after(last)?);
+            last.map(|(_, window)| typed_refs::listed_window(window))
+        })
+    }
+
+    /// [`Self::windows`] with field write access.
+    pub fn windows_mut(self) -> impl Iterator<Item = LiveWindowMut<'a>> {
+        self.windows()
+            .map(|window| typed_refs::listed_window_mut(window.raw()))
+    }
+
+    /// The list of windows says the same as a walk over all of them.
+    #[cfg(debug_assertions)]
+    fn check_windows(self) {
+        let (mut listed, ordered_at) = self.with_state(|state| {
+            let list = state.windows.borrow();
+            (list.windows.clone(), list.ordered_at)
+        });
+        let mut walked: Vec<WindowRef> = live_state::all_windows()
+            .filter(|window| window.buffer() == Some(self))
+            .map(LiveWindow::raw)
+            .collect();
+        if ordered_at != Some(tabpage_store::order_version()) {
+            listed.sort_unstable_by_key(|window| window.as_ptr());
+            walked.sort_unstable_by_key(|window| window.as_ptr());
+        }
+        assert_eq!(
+            listed,
+            walked,
+            "windows of buffer {}",
+            self.read(buf::NUMBER)
+        );
+    }
+}
+
+impl LiveWindowMut<'_> {
+    /// The window shows `buffer` from now on.
+    pub fn set_buffer(&mut self, buffer: Option<BufferRef>) {
+        self.write(
+            win::BUFFER,
+            buffer.map_or(ptr::null_mut(), BufferRef::as_ptr),
+        );
+        self.update_shown_buffer();
+    }
+
+    /// Puts the window on the list of the buffer it shows and takes it off the one it was on.
+    pub(crate) fn update_shown_buffer(&mut self) {
+        let window = self.as_ref();
+        let old = window.read(SHOWN_IN);
+        let new = window
+            .buffer()
+            .filter(|_| window.read(win::IS_LISTED))
+            .and_then(|buffer| BufferState::of(buffer.read(buf::ID), buffer.read(STATE)));
+        if old.map(ptr::from_ref) == new.map(ptr::from_ref) {
+            return;
+        }
+        let window = self.raw();
+        if let Some(old) = old {
+            old.windows
+                .borrow_mut()
+                .windows
+                .retain(|&other| other != window);
+        }
+        if let Some(new) = new {
+            let mut list = new.windows.borrow_mut();
+            list.windows.push(window);
+            list.ordered_at = None;
+        }
+        self.write(SHOWN_IN, new);
     }
 }
 
@@ -344,6 +508,7 @@ pub fn set_entering(buffer: BufferNumber) -> BufferNumber {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arena::{TabpageId, WindowId};
 
     fn is_live(buffer: BufferId) -> bool {
         STORE.with_borrow(|buffers| buffers.contains(buffer))
@@ -421,6 +586,100 @@ mod tests {
         assert!(answers(Some(next), held));
         assert!(!answers(None, held) && !answers(Some(next), None));
         next.free();
+    }
+
+    /// Puts `windows` into the window list of the current tab page, which this test makes.
+    fn list_windows(windows: &[WindowId]) {
+        for pair in windows.windows(2) {
+            pair[0]
+                .live_mut()
+                .expect("a window")
+                .set_next(Some(pair[1]));
+        }
+        live_state::set_first_window(windows.first().copied());
+        for window in windows {
+            window.set_listed(true);
+        }
+    }
+
+    #[test]
+    fn a_buffer_knows_the_listed_windows_that_show_it() {
+        let buffers = [BufferId::alloc(), BufferId::alloc()];
+        let [first, second] = buffers.map(|id| BufferRef::from_raw(id.as_ptr()).expect("a buffer"));
+        let state = |id| STORE.with_borrow(|all| all.get(id).expect("a live buffer").state);
+        let shown = |id| state(id).windows.borrow().windows.clone();
+        let windows = [WindowId::alloc(), WindowId::alloc()];
+        let [mut one, mut two] = windows.map(|id| id.live_mut().expect("a window"));
+
+        one.set_buffer(Some(first));
+        assert!(shown(buffers[0]).is_empty(), "not in a window list yet");
+        list_windows(&windows);
+        two.set_buffer(Some(first));
+        assert_eq!(shown(buffers[0]), [one.raw(), two.raw()]);
+        one.set_buffer(Some(second));
+        assert_eq!(shown(buffers[0]), [two.raw()]);
+        assert_eq!(shown(buffers[1]), [one.raw()]);
+        one.set_buffer(None);
+        assert!(shown(buffers[1]).is_empty());
+
+        // A window that waits for the end of the autocommands is not shown any more.
+        one.set_buffer(Some(first));
+        windows[0].free_later();
+        assert_eq!(shown(buffers[0]), [two.raw()]);
+        crate::window_store::free_closed();
+
+        // The state of a wiped out buffer goes to the next one without its windows.
+        buffers[0].free();
+        let next = BufferId::alloc();
+        assert!(shown(next).is_empty());
+        two.set_buffer(BufferRef::from_raw(next.as_ptr()));
+        assert_eq!(shown(next), [two.raw()]);
+        windows[1].free();
+        assert!(shown(next).is_empty());
+        live_state::set_first_window(None);
+        next.free();
+        buffers[1].free();
+    }
+
+    #[test]
+    fn a_walk_over_the_windows_of_a_buffer_has_their_order_and_goes_on_when_one_leaves() {
+        let buffer_id = BufferId::alloc();
+        let buffer = BufferRef::from_raw(buffer_id.as_ptr()).expect("a buffer");
+        let ids = [(); 4].map(|()| WindowId::alloc());
+        let tab = TabpageId::alloc(1);
+        tab.insert_at(0);
+        tab.set_first_win(Some(ids[0]));
+        list_windows(&ids);
+        for at in [2, 0, 3, 1] {
+            let mut window = ids[at].live_mut().expect("a window");
+            window.set_buffer(Some(buffer));
+        }
+        let walk = || {
+            let window = ids[3].live().expect("a window");
+            window.buffer().expect("a buffer").windows()
+        };
+        let mut seen = Vec::new();
+        for window in walk() {
+            seen.push(window.id());
+            if window.id() == Some(ids[1]) {
+                let mut left = ids[1].live_mut().expect("a window");
+                left.set_buffer(None);
+            }
+        }
+        assert_eq!(seen, ids.map(Some));
+
+        // A window that comes back is in its place again, not at the end.
+        ids[1]
+            .live_mut()
+            .expect("a window")
+            .set_buffer(Some(buffer));
+        let order: Vec<_> = walk().map(LiveWindow::id).collect();
+        assert_eq!(order, ids.map(Some));
+
+        ids.into_iter().for_each(WindowId::free);
+        tab.free();
+        live_state::set_first_window(None);
+        buffer_id.free();
     }
 
     #[test]

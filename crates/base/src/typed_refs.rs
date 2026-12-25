@@ -1804,10 +1804,15 @@ pub mod win {
     /// The ID of the window itself, behind the fields of nvim.
     pub const ID: FieldOffset<WindowTag, Option<WindowId>> =
         FieldOffset::new(crate::window_store::C_SIZE);
+    /// Whether the window is in the window list of a tab page. Only the window store writes it.
+    pub(crate) const IS_LISTED: FieldOffset<WindowTag, bool> =
+        FieldOffset::new(crate::window_store::C_SIZE + 8);
     /// The window links are IDs, not the pointers nvim keeps here.
     pub const NEXT: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_NEXT);
     pub const PREV: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_PREV);
     pub const HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HANDLE);
+    /// Read this with [`super::LiveWindow::buffer`] and write it with
+    /// [`super::LiveWindowMut::set_buffer`], which also tells the buffer.
     pub const BUFFER: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_BUFFER);
     pub const TOPLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_TOPLINE);
     pub const BOTLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_BOTLINE);

@@ -1181,8 +1181,8 @@ fn redraw(
                         true,
                     );
                     if lines || vt.position == 2 {
-                        crate::storage::change::views::reovim_change_invalidate_buffer(
-                            buffer.as_ptr(),
+                        crate::storage::change::views::invalidate_buffer(
+                            buffer,
                             lnum,
                             if lines { 0 } else { col1 },
                             lnum + 1,
@@ -1229,19 +1229,14 @@ pub unsafe extern "C" fn reovim_decor_redraw(
     redraw(&Decorations, buf, row1, row2, col1, decor);
 }
 fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: bool) {
-    for win in reovim_base::live_state::all_windows() {
-        if win.buffer().is_some_and(|b| b.raw() == buffer.raw())
-            && win.read(win::MIN_SIGN_WIDTH) == -2
+    buffer.for_each_window(|win| {
+        if win.read(win::MIN_SIGN_WIDTH) == -2
             && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
             && (unplace || win.read(win::NRWIDTH_WIDTH) < 2)
         {
-            // SAFETY: The window is listed, so it is live, and nothing else borrows it here.
-            let window = unsafe { LiveWindowMut::from_raw(win.as_ptr()) };
-            window
-                .expect("a listed window")
-                .write(win::NRWIDTH_LINES, 0);
+            win.write(win::NRWIDTH_LINES, 0);
         }
-    }
+    });
 }
 pub(crate) fn put_sign(
     h: &Decorations,

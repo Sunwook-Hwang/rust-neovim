@@ -82,14 +82,15 @@ pub(super) fn apply(
                         .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false));
                 } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
                     // Ignored when every window that shows the buffer ignores the event.
-                    win_ignore = !reovim_base::live_state::all_windows().any(|win| {
-                        win.buffer().is_some_and(|b| b.as_ptr() == buf) && {
-                            let eiw = *field::<*mut u8>(win.as_ptr(), WINDOW[1]);
-                            !super::groups::opt_cstr(eiw).is_some_and(|s| {
-                                super::is_event_ignored(event, s.to_bytes(), false)
+                    win_ignore =
+                        !reovim_base::typed_refs::LiveBuffer::from_raw(buf).is_some_and(|buffer| {
+                            buffer.windows().any(|win| {
+                                let eiw = *field::<*mut u8>(win.as_ptr(), WINDOW[1]);
+                                !super::groups::opt_cstr(eiw).is_some_and(|s| {
+                                    super::is_event_ignored(event, s.to_bytes(), false)
+                                })
                             })
-                        }
-                    });
+                        });
                 }
             }
             if win_ignore {

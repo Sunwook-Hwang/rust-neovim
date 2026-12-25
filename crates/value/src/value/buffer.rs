@@ -269,11 +269,9 @@ fn get_buffer_info_windows_live(
                 windows.append_number(i64::from(handle));
             }
         } else {
-            all_windows(|w| {
-                if w.buffer() == Some(live_buf) {
-                    windows.append_number(i64::from(w.handle()));
-                }
-            });
+            for w in live_buf.windows() {
+                windows.append_number(i64::from(w.handle()));
+            }
         }
     });
     if retired::native_has_signs(live_buf)
@@ -457,42 +455,17 @@ pub fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         for _ in first..=last {
             retired::native_delete_line(first);
         }
-        all_windows_mut(|wm| {
-            if let Some(wb) = wm.as_ref().buffer()
-                && wb == live_b
-            {
-                let mut cursor = wm.read(win::CURSOR);
-                cursor.line =
-                    adjust_cursor_after_delete(cursor.line, first, last, count, wb.line_count());
-                wm.write(win::CURSOR, cursor);
-            }
+        let line_count = live_b.line_count();
+        live_b.for_each_window(|wm| {
+            let mut cursor = wm.read(win::CURSOR);
+            cursor.line = adjust_cursor_after_delete(cursor.line, first, last, count, line_count);
+            wm.write(win::CURSOR, cursor);
         });
         if let Some(cur_win) = crate::value::window::host::curwin_live() {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
         }
         retired::deleted_lines_mark(first, count);
         ret.set_number(0);
-    }
-}
-
-fn all_windows_mut(mut visit: impl FnMut(&mut reovim_base::typed_refs::LiveWindowMut<'_>)) {
-    let cur_tab = reovim_base::live_state::current_tab();
-    let mut tab = reovim_base::tabpage_store::first();
-    while let Some(live_tab) = tab {
-        if tab == cur_tab {
-            let mut win = crate::value::window::host::firstwin_live_mut();
-            while let Some(mut live_win) = win {
-                visit(&mut live_win);
-                win = live_win.into_next();
-            }
-        } else {
-            let mut win = live_tab.first_win_mut();
-            while let Some(mut live_win) = win {
-                visit(&mut live_win);
-                win = live_win.into_next();
-            }
-        }
-        tab = live_tab.next();
     }
 }
 
@@ -575,12 +548,8 @@ fn set_buffer_lines(
         retired::appended_lines_mark(append_number, added);
         let cur_b = crate::value::window::host::curbuf_live();
         let cur_w = crate::value::window::host::curwin_live();
-        all_windows_mut(|wm| {
-            let window = wm.as_ref();
-            if let Some(wb) = window.buffer()
-                && wb == live_target
-                && (Some(wb) != cur_b || Some(window) == cur_w)
-            {
+        live_target.for_each_window(|wm| {
+            if Some(live_target) != cur_b || Some(wm.as_ref()) == cur_w {
                 let mut cursor = wm.read(win::CURSOR);
                 cursor.line = adjust_cursor_after_append(cursor.line, append_number, added);
                 wm.write(win::CURSOR, cursor);

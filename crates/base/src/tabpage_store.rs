@@ -27,6 +27,8 @@ struct TabOrder<T> {
     tabs: Vec<T>,
     /// Slot of the last lookup. A walk looks up neighbours, so it stays linear.
     hint: Cell<usize>,
+    /// Grows when tab pages change their order or a new one comes between them.
+    version: u32,
 }
 
 impl<T: Copy + Eq> TabOrder<T> {
@@ -34,6 +36,7 @@ impl<T: Copy + Eq> TabOrder<T> {
         Self {
             tabs: Vec::new(),
             hint: Cell::new(0),
+            version: 0,
         }
     }
 
@@ -57,6 +60,7 @@ impl<T: Copy + Eq> TabOrder<T> {
 
     /// Lists `tab` so that it gets `slot`, or the last slot when there are fewer tab pages.
     fn insert_at(&mut self, slot: usize, tab: T) {
+        self.version = self.version.wrapping_add(1);
         debug_assert!(!self.tabs.contains(&tab));
         self.tabs.insert(slot.min(self.tabs.len()), tab);
     }
@@ -85,6 +89,7 @@ impl<T: Copy + Eq> TabOrder<T> {
         } else {
             self.tabs[from..count].rotate_left(1);
         }
+        self.version = self.version.wrapping_add(1);
         true
     }
 }
@@ -195,6 +200,11 @@ std::thread_local! {
     };
 }
 
+/// A number that changes when the tab pages change their order or a new one is listed.
+pub(crate) fn order_version() -> u32 {
+    STORE.with_borrow(|store| store.order.version)
+}
+
 /// Number of tab pages.
 pub fn count() -> usize {
     STORE.with_borrow(|store| store.order.tabs.len())
@@ -229,32 +239,14 @@ pub(crate) fn first_windows() -> impl Iterator<Item = Option<WindowId>> {
     .fuse()
 }
 
-/// Calls `visit` for the windows of every tab page, in tab page order. The list of tab pages is held
-/// meanwhile, for walks that run at each autocommand: `visit` reads and writes window fields only.
-/// See [`live_state::for_each_window_mut`] for a body that does more.
-pub fn visit_windows(visit: impl FnMut(&mut LiveWindowMut<'_>)) {
-    STORE.with_borrow(|store| {
-        let (current, first) = (current(), live_state::first_window_id());
-        // The list of the current tab page is not in its own record.
-        let lists = store.order.tabs.iter().map(|&tab| {
-            if Some(tab) == current {
-                first
-            } else {
-                store.arena.get(tab)?.fields.first_win
-            }
-        });
-        crate::window_store::visit_lists(lists, visit);
-    });
-}
-
-/// [`visit_windows`] for one tab page.
+/// Calls `visit` for the windows of `tab`, first to last. It reads and writes window fields only.
 pub fn visit_windows_of(tab: TabpageId, visit: impl FnMut(&mut LiveWindowMut<'_>)) {
     let first = if current() == Some(tab) {
         live_state::first_window_id()
     } else {
         tab.first_win_id()
     };
-    crate::window_store::visit_lists(core::iter::once(first), visit);
+    crate::window_store::visit_list(first, visit);
 }
 
 /// Leftmost tab page.

@@ -61,7 +61,7 @@ const fn empty_exarg() -> Exarg {
 }
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
     use reovim_base::typed_refs::{
-        LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf as bf, win as wf,
+        BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf as bf, win as wf,
     };
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
@@ -107,12 +107,12 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             if !backup.is_null() && buf == *current {
                 *current = backup;
                 if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
-                    cur_w.write(wf::BUFFER, backup);
+                    cur_w.set_buffer(BufferRef::from_raw(backup));
                 }
                 saved = lifecycle::reovim_storage_open(*current);
                 *current = buf;
                 if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
-                    cur_w.write(wf::BUFFER, buf);
+                    cur_w.set_buffer(BufferRef::from_raw(buf));
                 }
             }
             let backup_live = LiveBuffer::from_raw(backup);
@@ -196,15 +196,12 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
             cur_b.write(bf::KEEP_FILETYPE, false);
         }
-        let cur_win_buf =
-            LiveWindow::from_raw(*win).map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
-        reovim_base::live_state::for_each_window_mut(|window| {
-            if window.read(wf::BUFFER) == cur_win_buf
-                && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window.as_ptr())
-            {
-                crate::upcalls_l2::reovim_upcall_l2_fold_update_all(window);
+        let cur_win_buf = LiveWindow::from_raw(*win).and_then(LiveWindow::buffer);
+        for mut window in cur_win_buf.into_iter().flat_map(LiveBuffer::windows_mut) {
+            if !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window.as_ptr()) {
+                crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut window);
             }
-        });
+        }
         if let Some(mut cur_b) = LiveBufferMut::from_raw(*current)
             && mode == cur_b.read(bf::ORIG_MODE)
         {

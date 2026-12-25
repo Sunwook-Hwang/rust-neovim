@@ -2128,12 +2128,8 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         {
             super::host::reset_syntax(cw.as_ptr());
         }
-        for tp in TabpageId::all() {
-            for w in tp.windows() {
-                if w.read(win::BUFFER) == buffer {
-                    super::host::clear_folds(w.as_ptr());
-                }
-            }
+        for w in buf_mut.as_ref().windows() {
+            super::host::clear_folds(w.as_ptr());
         }
         if !buf_mut.read(buf::TERMINAL).is_null() {
             crate::value::window::eval_retired::reovim_window_block(true);
@@ -2275,7 +2271,7 @@ fn setfname(
     short_cstr: Option<&CStr>,
     message: bool,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
+    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
     let Some(mut live_buf) = live_buf else {
         return 0;
     };
@@ -2312,11 +2308,7 @@ fn setfname(
             if let Some(other_buf) = LiveBuffer::from_raw(other)
                 && other != live_buf.as_ptr()
             {
-                let in_use = TabpageId::all().any(|live_tab| {
-                    live_tab.windows()
-                        .any(|live_win| live_win.read(win::BUFFER) == other)
-                });
-                if !other_buf.read(buf::MEMFILE).is_null() || in_use {
+                if !other_buf.read(buf::MEMFILE).is_null() || other_buf.is_shown() {
                     if message {
                         super::host::duplicate_buffer_name_error();
                     }
@@ -2365,7 +2357,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             crate::value::window::eval_retired::end_visual_mode();
         }
         if let Some(mut cur_win) = super::host::curwin_live_mut() {
-            cur_win.write(win::BUFFER, buffer);
+            cur_win.set_buffer(live_buf.map(reovim_base::typed_refs::LiveBuffer::raw));
         }
         *super::host::current_buf() = buffer;
         if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
@@ -3324,10 +3316,7 @@ fn resolve_close_buffer_actions(
 
 /// Whether a window of any tab page shows the buffer.
 fn is_in_a_window(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    use reovim_base::typed_refs::win;
-    TabpageId::all()
-        .flat_map(|tab| core::iter::successors(first_win_of_tab(tab), |w| w.next()))
-        .any(|w| w.read(win::BUFFER) == buffer.as_ptr())
+    buffer.is_shown()
 }
 
 fn close_buffer(
@@ -3485,7 +3474,7 @@ fn close_buffer(
             && (!live_buf.read(buf::PREV).is_null() || !live_buf.read(buf::NEXT).is_null())
         {
             if clear_window_buffer && let Some(mut w) = LiveWindowMut::from_raw(window) {
-                w.write(win::BUFFER, ptr::null_mut());
+                w.set_buffer(None);
             }
             let buf_nr = live_buf.read(buf::NUMBER);
             for live_tab in TabpageId::all() {
@@ -3526,7 +3515,7 @@ fn close_buffer(
             }
             buf_clear_file_live(&mut live_buf);
             if clear_window_buffer && let Some(mut w) = LiveWindowMut::from_raw(window) {
-                w.write(win::BUFFER, ptr::null_mut());
+                w.set_buffer(None);
             }
             if delete {
                 live_buf.write(buf::LISTED, 0);

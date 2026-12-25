@@ -16,7 +16,7 @@ use reovim_base::live_state;
 use reovim_base::{
     arena::TabpageId,
     editor_globals,
-    typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut},
+    typed_refs::{BufferRef, LiveBuffer, LiveWindow, LiveWindowMut},
 };
 use std::{cell::RefCell, ffi::CString};
 #[repr(C)]
@@ -171,7 +171,9 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             *current = win;
         } else {
             save.window_index = index as i32;
-            *field::<*mut c_void>(temporary, crate::autocmd::engine::WINDOW[0]) = buf;
+            if let Some(mut window) = LiveWindowMut::from_raw(temporary) {
+                window.set_buffer(BufferRef::from_raw(buf));
+            }
             *field::<*mut c_void>(temporary, WINDOW[1]) = buf.cast::<u8>().add(BUFFER[1]).cast();
             *field::<i32>(buf, engine::BUFFER[4]) += 1;
             super::retired::win_init_empty(temporary);
@@ -293,7 +295,9 @@ fn restore(save: &mut AutoCommandSave) {
                     }
                     *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
                     *buffer = prepared;
-                    *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]) = *buffer;
+                    if let Some(mut window) = LiveWindowMut::from_raw(*current) {
+                        window.set_buffer(BufferRef::from_raw(prepared));
+                    }
                     *field::<i32>(*buffer, engine::BUFFER[4]) += 1;
                 }
                 *current = saved;

@@ -410,31 +410,25 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
             return;
         };
         let n = live_buf.as_ref().line_count();
-        reovim_base::live_state::for_each_window_mut(|win| {
-            if win
-                .as_ref()
-                .buffer()
-                .is_some_and(|b| b.raw() == live_buf.raw())
+        for mut win in live_buf.as_ref().windows_mut() {
+            if crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.raw())
+                && reovim_terminal_is_focused(term)
             {
-                if crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.raw())
-                    && reovim_terminal_is_focused(term)
-                {
-                    reovim_terminal_check_cursor();
+                reovim_terminal_check_cursor();
+            } else {
+                let mut pos = win.as_ref().read(win::CURSOR);
+                if n == pos.line + added {
+                    pos.line = n;
+                    win.write(win::CURSOR, pos);
+                    let top = (n - win.as_ref().view_height() + 1).max(1);
+                    set_topline(win.as_ref(), top);
                 } else {
-                    let mut pos = win.as_ref().read(win::CURSOR);
-                    if n == pos.line + added {
-                        pos.line = n;
-                        win.write(win::CURSOR, pos);
-                        let top = (n - win.as_ref().view_height() + 1).max(1);
-                        set_topline(win.as_ref(), top);
-                    } else {
-                        pos.line = pos.line.min(n);
-                        win.write(win::CURSOR, pos);
-                    }
-                    mb_check_adjust_col(win.as_ptr());
+                    pos.line = pos.line.min(n);
+                    win.write(win::CURSOR, pos);
                 }
+                mb_check_adjust_col(win.as_ptr());
             }
-        });
+        }
         live_buf.with_marks(|marks| {
             let last_cursor = marks.position_mut(BufferMark::LAST_CURSOR);
             if n == last_cursor.line + added {
@@ -483,17 +477,12 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
         reovim_terminal_refresh_screen(term, buf);
         reovim_terminal_adjust_topline_cursor(term, buf, live_buf.line_count() - n);
         if resized {
-            reovim_base::live_state::for_each_window_mut(|win| {
-                if win
-                    .as_ref()
-                    .buffer()
-                    .is_some_and(|b| b.raw() == live_buf.raw())
-                    && win.as_ref().leftcol() != 0
-                {
+            for mut win in live_buf.windows_mut() {
+                if win.as_ref().leftcol() != 0 {
                     win.write(win::LEFTCOL, 0i32);
                     curs_columns(win.as_ref(), true);
                 }
-            });
+            }
         }
         q::reovim_multiqueue_move_events(*t.events, read(term, h.events));
     }

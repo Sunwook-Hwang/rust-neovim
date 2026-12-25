@@ -28,16 +28,14 @@ use super::ex_cmds_retired::{
 };
 
 fn move_folds(first: i32, last: i32, dest: i32) {
-    for win in reovim_base::live_state::all_windows() {
-        if win.read(win::BUFFER) == super::ranges::cur_buffer() {
-            foldMoveRange(
-                win.as_ptr(),
-                win.field_ptr(win::FOLDS).cast::<crate::garray::GArray>(),
-                first,
-                last,
-                dest,
-            );
-        }
+    for win in super::ranges::live_buffer().windows() {
+        foldMoveRange(
+            win.as_ptr(),
+            win.field_ptr(win::FOLDS).cast::<crate::garray::GArray>(),
+            first,
+            last,
+            dest,
+        );
     }
 }
 

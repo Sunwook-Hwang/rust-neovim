@@ -88,7 +88,7 @@ macro_rules! entry {
 entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
 entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
 entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
-entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),views::reovim_change_invalidate_buffer(buf,lnum,col,lnume,xtra));
+entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),if let Some(buf)=LiveBuffer::from_raw(buf) { views::invalidate_buffer(buf,lnum,col,lnume,xtra); });
 entry!(safe "changed_bytes",changed_bytes,(lnum:i32,col:i32),views::changed_bytes(lnum,col));
 entry!(safe "inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::inserted_bytes(lnum,start_col,old_col,new_col));
 entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));

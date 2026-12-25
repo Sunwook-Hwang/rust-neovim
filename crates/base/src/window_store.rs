@@ -28,9 +28,10 @@ pub(crate) const C_SIZE: usize = 10_992;
 /// One window.
 #[repr(C)]
 struct Window {
-    /// The fields that are still read by offset, and behind them [`typed_refs::win::ID`].
+    /// The fields that are still read by offset, and behind them [`typed_refs::win::ID`],
+    /// [`typed_refs::win::IS_LISTED`] and what `buffer_store` keeps of the shown buffer.
     /// A C handle to the window is the address of this block, so it must stay first.
-    c_fields: UnsafeCell<[u64; C_SIZE / 8 + 1]>,
+    c_fields: UnsafeCell<[u64; C_SIZE / 8 + 3]>,
     match_ids: MatchIds,
     clicks: WindowClicks,
     tags: TagStack,
@@ -66,9 +67,9 @@ impl MatchIds {
 std::thread_local! {
     static DEFAULT_CONFIG: Rc<FloatConfig> = Rc::new(FloatConfig::default());
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
-    /// Windows closed while an autocommand runs that may still read them.
     /// Where the C block of each window is.
     static PLACES: PlaceIndex<WindowTag> = const { PlaceIndex::new() };
+    /// Windows closed while an autocommand runs that may still read them.
     static FREE_LATER: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -152,19 +153,14 @@ pub fn fit_drawn_lines(window: &mut LiveWindowMut<'_>, rows: i32) {
     });
 }
 
-/// Calls `visit` for the windows of each list, from the first window named to the last.
-pub(crate) fn visit_lists(
-    lists: impl Iterator<Item = Option<WindowId>>,
-    mut visit: impl FnMut(&mut LiveWindowMut<'_>),
-) {
+/// Calls `visit` for the window `first` and the ones behind it.
+pub(crate) fn visit_list(first: Option<WindowId>, mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
     PLACES.with(|places| {
-        for first in lists {
-            let mut next = first;
-            while let Some(raw) = next.and_then(|id| WindowRef::from_raw(places.get(id))) {
-                let mut window = typed_refs::listed_window_mut(raw);
-                visit(&mut window);
-                next = window.read(typed_refs::win::NEXT);
-            }
+        let mut next = first;
+        while let Some(raw) = next.and_then(|id| WindowRef::from_raw(places.get(id))) {
+            let mut window = typed_refs::listed_window_mut(raw);
+            visit(&mut window);
+            next = window.read(typed_refs::win::NEXT);
         }
     });
 }
@@ -182,7 +178,7 @@ impl WindowId {
         let facts = config.facts();
         let id = STORE.with_borrow_mut(|windows| {
             windows.insert_with_id(|_| Window {
-                c_fields: UnsafeCell::new([0; C_SIZE / 8 + 1]),
+                c_fields: UnsafeCell::new([0; C_SIZE / 8 + 3]),
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
                 tags: TagStack::default(),
@@ -211,6 +207,7 @@ impl WindowId {
     /// Drops the window and everything it still owns.
     #[track_caller]
     pub fn free(self) {
+        self.set_listed(false);
         PLACES.with(|places| places.unlist(self));
         // What a window owns is plain data: dropping it does not come back to the store.
         if !STORE.with_borrow_mut(|windows| windows.discard(self)) {
@@ -220,7 +217,19 @@ impl WindowId {
 
     /// Frees the window when the running autocommands are done: see [`free_closed`].
     pub fn free_later(self) {
+        self.set_listed(false);
         FREE_LATER.with_borrow_mut(|windows| windows.push(self));
+    }
+
+    /// To be called when the window enters or leaves the window list of a tab page: a buffer knows
+    /// the listed windows that show it, see [`LiveBuffer::for_each_window`].
+    ///
+    /// [`LiveBuffer::for_each_window`]: typed_refs::LiveBuffer::for_each_window
+    pub fn set_listed(self, listed: bool) {
+        if let Some(mut window) = self.live_mut() {
+            window.write(win::IS_LISTED, listed);
+            window.update_shown_buffer();
+        }
     }
 
     /// The window behind the C handle `window`, `None` when it was freed.
