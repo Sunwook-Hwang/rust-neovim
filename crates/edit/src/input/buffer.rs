@@ -1677,35 +1677,6 @@ fn typebuf_leading_key(bytes: &[u8]) -> i32 {
     }
 }
 
-/// Pure-Rust equivalent of libc `atoi` for parsing Lua callback reference IDs.
-fn parse_c_atoi(bytes: &[u8]) -> i32 {
-    let mut i = 0;
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-        i += 1;
-    }
-    let mut neg = false;
-    if i < bytes.len() {
-        match bytes[i] {
-            b'-' => {
-                neg = true;
-                i += 1;
-            }
-            b'+' => {
-                i += 1;
-            }
-            _ => {}
-        }
-    }
-    let mut acc: i32 = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        acc = acc
-            .wrapping_mul(10)
-            .wrapping_add(i32::from(bytes[i] - b'0'));
-        i += 1;
-    }
-    if neg { acc.wrapping_neg() } else { acc }
-}
-
 /// Validate `getchar()`/`getcharstr()` `"cursor"` option values (`"hide"`, `"keep"`, `"msg"`).
 fn parse_getchar_cursor_option(text: &[u8]) -> Option<u8> {
     match text {
@@ -2210,7 +2181,7 @@ export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     if aborted || discard {
         return !aborted;
     }
-    let reference = parse_c_atoi(&buf[..len]);
+    let reference = reovim_base::text::atoi(&buf[..len]);
     if may_repeat {
         reovim_base::editor_globals::set_repeat_luaref(reference);
     }
@@ -2888,16 +2859,12 @@ mod tests {
     }
 
     #[test]
-    fn typebuf_leading_key_and_parse_c_atoi_and_trimmed_recorded() {
+    fn typebuf_leading_key_and_trimmed_recorded() {
         assert_eq!(typebuf_leading_key(b"x"), i32::from(b'x'));
         // K_SPECIAL + KS_MODIFIER + Ctrl(4) + 'n' -> Ctrl-N (14)
         assert_eq!(typebuf_leading_key(&[128, 252, 4, b'n']), 14);
         // Too short to fold
         assert_eq!(typebuf_leading_key(&[128, 252, 4]), 128);
-
-        assert_eq!(parse_c_atoi(b"  -123abc"), -123);
-        assert_eq!(parse_c_atoi(b"+45"), 45);
-        assert_eq!(parse_c_atoi(b""), 0);
 
         assert_eq!(trimmed_recorded_len(b"abc\x0fxy", 2, true), 3);
         assert_eq!(trimmed_recorded_len(b"abc\x0fxy", 2, false), 4);

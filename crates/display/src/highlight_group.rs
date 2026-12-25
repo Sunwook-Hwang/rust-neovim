@@ -2623,18 +2623,6 @@ pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_mode_uses_syn_
 pub use reovim_init_highlight as init_highlight;
 pub use reovim_name_to_color as name_to_color;
 
-/// Parses a non-negative ASCII integer prefix matching `atoi` on a digit-leading argument.
-fn parse_cterm_color_number(bytes: &[u8]) -> i32 {
-    let mut acc: i64 = 0;
-    for &b in bytes {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    acc as i32
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CtermColorArg {
     Number(i32),
@@ -2645,7 +2633,7 @@ enum CtermColorArg {
 
 fn classify_cterm_color_arg(arg: &[u8]) -> CtermColorArg {
     if arg.first().is_some_and(u8::is_ascii_digit) {
-        CtermColorArg::Number(parse_cterm_color_number(arg))
+        CtermColorArg::Number(reovim_base::text::atoi(arg))
     } else if arg.eq_ignore_ascii_case(b"fg") {
         CtermColorArg::NormalFg
     } else if arg.eq_ignore_ascii_case(b"bg") {
@@ -2799,14 +2787,6 @@ mod tests {
                 list_highlights: true,
             }
         );
-    }
-
-    #[test]
-    fn parse_cterm_color_number_stops_at_non_digit() {
-        assert_eq!(parse_cterm_color_number(b"0"), 0);
-        assert_eq!(parse_cterm_color_number(b"255"), 255);
-        assert_eq!(parse_cterm_color_number(b"42px"), 42);
-        assert_eq!(parse_cterm_color_number(b""), 0);
     }
 
     #[test]

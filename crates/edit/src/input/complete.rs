@@ -3249,31 +3249,7 @@ fn compl_page_count(pum_height: i32) -> i32 {
 /// Matches C `atoi` semantics on the bytes after the first `^`.
 fn parse_cpt_max_matches(part: &[u8]) -> Option<i32> {
     let caret = part.iter().position(|&b| b == b'^')?;
-    let mut rest = &part[caret + 1..];
-    while let Some(&b) = rest.first() {
-        if b.is_ascii_whitespace() {
-            rest = &rest[1..];
-        } else {
-            break;
-        }
-    }
-    let (neg, rest) = match rest.first() {
-        Some(&b'-') => (true, &rest[1..]),
-        Some(&b'+') => (false, &rest[1..]),
-        _ => (false, rest),
-    };
-    let mut val: i64 = 0;
-    for &b in rest {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        val = val.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    Some(if neg {
-        val.wrapping_neg() as i32
-    } else {
-        val as i32
-    })
+    Some(reovim_base::text::atoi(&part[caret + 1..]))
 }
 
 pub fn reovim_vim_is_ctrl_x_key(key: i32) -> bool {

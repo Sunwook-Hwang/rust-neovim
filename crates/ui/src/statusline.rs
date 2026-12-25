@@ -3068,11 +3068,7 @@ fn parse_all_ascii_digits_i32(bytes: &[u8]) -> Option<i32> {
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let mut acc: i32 = 0;
-    for &b in bytes {
-        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
-    }
-    Some(acc)
+    Some(reovim_base::text::atoi(bytes))
 }
 
 /// Formats `%y` (`[filetype]\0`) or `%Y` (`,FILETYPE\0`) into `out` (max 70 bytes),

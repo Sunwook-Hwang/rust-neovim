@@ -1949,17 +1949,6 @@ fn find_fold_marker_span(line: &[u8], marker: &[u8], comment: &[u8]) -> Option<(
     Some((column, length))
 }
 
-fn parse_ascii_digits(bytes: &[u8]) -> i32 {
-    let mut value: i32 = 0;
-    for &byte in bytes {
-        if !byte.is_ascii_digit() {
-            break;
-        }
-        value = value.wrapping_mul(10).wrapping_add(i32::from(byte - b'0'));
-    }
-    value
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FoldMarkerScan {
     level: i32,
@@ -1983,7 +1972,7 @@ fn scan_fold_marker_level(
         if !start_marker.is_empty() && rest.starts_with(start_marker) {
             i += start_marker.len();
             if line.get(i).is_some_and(u8::is_ascii_digit) {
-                let number = parse_ascii_digits(&line[i..]);
+                let number = reovim_base::text::atoi(&line[i..]);
                 if number > 0 {
                     level = number;
                     next_level = number;
@@ -1997,7 +1986,7 @@ fn scan_fold_marker_level(
         } else if !end_marker.is_empty() && rest.starts_with(end_marker) {
             i += end_marker.len();
             if line.get(i).is_some_and(u8::is_ascii_digit) {
-                let number = parse_ascii_digits(&line[i..]);
+                let number = reovim_base::text::atoi(&line[i..]);
                 if number > 0 {
                     level = number;
                     next_level = (number - 1).min(initial);

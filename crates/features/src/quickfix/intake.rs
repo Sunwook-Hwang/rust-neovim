@@ -40,11 +40,7 @@ fn parse_buffer_arg(arg: &[u8]) -> BufferArgTarget {
     if !arg[digits_end..].iter().all(|&b| matches!(b, b' ' | b'\t')) {
         return BufferArgTarget::Invalid;
     }
-    let mut n: i32 = 0;
-    for &b in &arg[..digits_end] {
-        n = n.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
-    }
-    BufferArgTarget::Number(n)
+    BufferArgTarget::Number(reovim_base::text::atoi(&arg[..digits_end]))
 }
 
 fn validate_line_range(

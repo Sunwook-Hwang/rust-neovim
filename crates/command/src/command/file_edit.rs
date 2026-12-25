@@ -18,26 +18,6 @@ use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::typed_refs::LiveBuffer;
 use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 use std::ffi::CString;
-/// Parse a signed ASCII decimal integer after skipping C whitespace (` `, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
-pub(crate) fn parse_atol_bytes(bytes: &[u8]) -> i64 {
-    let trimmed = bytes
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
-        .map_or(&b""[..], |i| &bytes[i..]);
-    let (neg, rest) = match trimmed.first() {
-        Some(b'-') => (true, &trimmed[1..]),
-        Some(b'+') => (false, &trimmed[1..]),
-        _ => (false, trimmed),
-    };
-    let mut acc = 0i64;
-    for &b in rest {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    if neg { acc.wrapping_neg() } else { acc }
-}
 fn id(index: usize) -> i32 {
     native::id(index)
 }
@@ -180,7 +160,7 @@ pub unsafe fn reovim_do_ecmd(
                             0
                         } else {
                             let bytes = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
-                            (parse_atol_bytes(bytes) as i32).max(1)
+                            (reovim_base::text::atol(bytes) as i32).max(1)
                         };
                         let added = crate::value::window::frame::direct::buflist_new(
                             full,
@@ -628,19 +608,3 @@ pub unsafe fn reovim_do_ecmd(
 }
 
 pub(crate) use self::reovim_do_ecmd as do_ecmd;
-
-#[cfg(test)]
-mod tests {
-    use super::parse_atol_bytes;
-
-    #[test]
-    fn parse_atol_bytes_handles_whitespace_signs_and_suffixes() {
-        assert_eq!(parse_atol_bytes(b""), 0);
-        assert_eq!(parse_atol_bytes(b"   \t\n\r\x0b\x0c42abc"), 42);
-        assert_eq!(parse_atol_bytes(b"+17"), 17);
-        assert_eq!(parse_atol_bytes(b" -99 "), -99);
-        assert_eq!(parse_atol_bytes(b"abc"), 0);
-        assert_eq!(parse_atol_bytes(b"-"), 0);
-        assert_eq!(parse_atol_bytes(b"0"), 0);
-    }
-}

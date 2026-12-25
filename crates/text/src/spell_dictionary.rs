@@ -571,7 +571,6 @@ mod spell_safe_helper_tests {
         SyllableTooLong, compound_pair_matches, encode_latin1_flags_utf8, match_region_code,
         matches_compound_rule, parse_syllable_items,
     };
-    use crate::spell_affix::parse_c_atoi_bytes;
     use crate::spell_characters::byte_in_cstr_bytes;
     use crate::spell_file_read::is_spell_add_filename;
     use crate::spell_lookup::cstr_prefix_eq;
@@ -618,10 +617,6 @@ mod spell_safe_helper_tests {
         assert!(contains_double_caret(b"ab^^cd"));
         assert!(!contains_double_caret(b"a^b^c"));
         assert!(!contains_double_caret(b"^"));
-
-        assert_eq!(parse_c_atoi_bytes(b"  -15x"), -15);
-        assert_eq!(parse_c_atoi_bytes(b"+42"), 42);
-        assert_eq!(parse_c_atoi_bytes(b"abc"), 0);
 
         assert!(matches_compound_rule(b"ab/[cd]e", b"a"));
         assert!(matches_compound_rule(b"ab/[cd]e", b"ce"));

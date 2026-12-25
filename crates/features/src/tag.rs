@@ -171,30 +171,6 @@ struct TagExtraFields {
     line: i32,
 }
 
-fn parse_decimal_prefix(bytes: &[u8]) -> i32 {
-    let mut rest = bytes;
-    while let Some(&b) = rest.first() {
-        if matches!(b, b' ' | b'\t') {
-            rest = &rest[1..];
-        } else {
-            break;
-        }
-    }
-    let (neg, rest) = match rest.first() {
-        Some(b'-') => (true, &rest[1..]),
-        Some(b'+') => (false, &rest[1..]),
-        _ => (false, rest),
-    };
-    let mut value = 0i32;
-    for &b in rest {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        value = value.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
-    }
-    if neg { value.wrapping_neg() } else { value }
-}
-
 fn field_value_end(bytes: &[u8], start: usize) -> usize {
     bytes[start..]
         .iter()
@@ -220,7 +196,7 @@ fn parse_extra_fields(rest: &[u8]) -> TagExtraFields {
             let start = pos + 10;
             fields.user_data = Some((start, field_value_end(rest, start)));
         } else if slice.starts_with(b"line:") {
-            fields.line = parse_decimal_prefix(&rest[pos + 5..]);
+            fields.line = reovim_base::text::atoi(&rest[pos + 5..]);
         }
         if fields.kind.is_some() && fields.user_data.is_some() {
             break;

@@ -10,32 +10,6 @@ pub(crate) fn has_wsl() -> bool {
     features_funcs_retired::has_wsl_cached()
 }
 
-/// Pure Safe Rust `atol`-compatible ASCII decimal parser (leading whitespace, optional sign, digits).
-pub fn parse_c_atol_bytes(bytes: &[u8]) -> i64 {
-    let trimmed = bytes
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
-        .map_or(&[][..], |i| &bytes[i..]);
-    let (neg, rest) = match trimmed {
-        [b'-', tail @ ..] => (true, tail),
-        [b'+', tail @ ..] => (false, tail),
-        _ => (false, trimmed),
-    };
-    let mut acc: i64 = 0;
-    for &b in rest {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    if neg { acc.wrapping_neg() } else { acc }
-}
-
-/// Pure Safe Rust `atoi`-compatible ASCII decimal parser.
-pub fn parse_c_atoi_bytes(bytes: &[u8]) -> i32 {
-    parse_c_atol_bytes(bytes) as i32
-}
-
 /// Parsed `has('patch-X.Y.Z')` or `has('patchN')` query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatchQuery {
@@ -55,7 +29,7 @@ pub fn parse_patch_feature_bytes(name: &[u8]) -> Option<PatchQuery> {
             if !b.is_ascii_digit() {
                 break;
             }
-            major = major.wrapping_mul(10).wrapping_add(u64::from(b - b'0'));
+            major = major.saturating_mul(10).saturating_add(u64::from(b - b'0'));
             idx += 1;
         }
         if name.get(idx) == Some(&b'.')
@@ -63,8 +37,8 @@ pub fn parse_patch_feature_bytes(name: &[u8]) -> Option<PatchQuery> {
             && name.get(idx + 2) == Some(&b'.')
             && name.get(idx + 3).is_some_and(u8::is_ascii_digit)
         {
-            let minor = parse_c_atoi_bytes(&name[idx + 1..]);
-            let patch = parse_c_atoi_bytes(&name[idx + 3..]);
+            let minor = reovim_base::text::atoi(&name[idx + 1..]);
+            let patch = reovim_base::text::atoi(&name[idx + 3..]);
             return Some(PatchQuery::Versioned {
                 patch,
                 version: (major as i32).wrapping_mul(100).wrapping_add(minor),
@@ -72,7 +46,7 @@ pub fn parse_patch_feature_bytes(name: &[u8]) -> Option<PatchQuery> {
         }
         None
     } else if name[5].is_ascii_digit() {
-        Some(PatchQuery::Legacy(parse_c_atoi_bytes(&name[5..])))
+        Some(PatchQuery::Legacy(reovim_base::text::atoi(&name[5..])))
     } else {
         None
     }

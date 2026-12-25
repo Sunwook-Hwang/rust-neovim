@@ -330,30 +330,6 @@ const SCORE_ICASE: i32 = 52;
 /// Set while a 'spellsuggest' expression runs, to avoid recursion.
 static EXPR_BUSY: AtomicBool = AtomicBool::new(false);
 
-/// C `atoi`: optional blanks and sign, then digits.
-fn atoi(text: &[u8]) -> i32 {
-    let mut it = text
-        .iter()
-        .copied()
-        .skip_while(|b| matches!(b, b' ' | b'\t' | b'\n' | 11 | 12 | b'\r'))
-        .peekable();
-    let negative = match it.peek() {
-        Some(b'-') => {
-            it.next();
-            true
-        }
-        Some(b'+') => {
-            it.next();
-            false
-        }
-        _ => false,
-    };
-    let mut n = 0i64;
-    for b in it.take_while(u8::is_ascii_digit) {
-        n = n.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    (if negative { n.wrapping_neg() } else { n }) as i32
-}
 /// Find spell suggestions for the word at the start of `bad` and leave them in `su`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn find_suggest(
@@ -489,7 +465,7 @@ pub(crate) fn find_suggest(
                 // Use list of suggestions in a file.
                 suggest_file(su_ref, &CString::new(&item[5..]).unwrap_or_default());
             } else if item.starts_with(b"timeout:") {
-                spell_suggest_timeout.store(atoi(&item[8..]), Ordering::Relaxed);
+                spell_suggest_timeout.store(reovim_base::text::atoi(&item[8..]), Ordering::Relaxed);
             } else if !did_intern {
                 // Use internal method once.
                 suggest_intern(su_ref, interactive);

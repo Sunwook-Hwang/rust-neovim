@@ -63,16 +63,6 @@ fn starts_with_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.len() >= needle.len() && haystack[..needle.len()].eq_ignore_ascii_case(needle)
 }
 
-fn parse_digits_i32(input: &[u8]) -> (i32, &[u8]) {
-    let mut n: i32 = 0;
-    let mut i = 0usize;
-    while i < input.len() && input[i].is_ascii_digit() {
-        n = n.wrapping_mul(10).wrapping_add(i32::from(input[i] - b'0'));
-        i += 1;
-    }
-    (n, &input[i..])
-}
-
 fn apply_attrs(
     attrs: &[u8],
     round: u8,
@@ -100,8 +90,8 @@ fn apply_attrs(
             if !ap.first().is_some_and(u8::is_ascii_digit) {
                 return Err(ParseError::DigitExpected);
             }
-            let (n, rest) = parse_digits_i32(ap);
-            ap = rest;
+            let (n, digits) = reovim_base::text::getdigits_i32_bytes(ap, false, 0);
+            ap = &ap[digits..];
             if length == 3 {
                 if n == 0 {
                     return Err(ParseError::IllegalPercentage);

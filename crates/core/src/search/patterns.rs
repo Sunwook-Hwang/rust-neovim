@@ -2933,16 +2933,9 @@ fn parse_search_offset(bytes: &[u8], allow_esb: bool) -> (bool, bool, i64, usize
         let has_digits =
             bytes[i].is_ascii_digit() || bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
         if has_digits {
-            let mut j = if bytes[i].is_ascii_digit() { i } else { i + 1 };
-            let mut val = 0i64;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                val = val
-                    .wrapping_mul(10)
-                    .wrapping_add(i64::from(bytes[j] - b'0'));
-                j += 1;
-            }
-            amount = if neg { val.wrapping_neg() } else { val };
-            i = j;
+            let (number, consumed, _) = reovim_base::text::try_getdigits_bytes(&bytes[i..]);
+            amount = number;
+            i += consumed;
         } else {
             amount = if neg { -1 } else { 1 };
             i += 1;

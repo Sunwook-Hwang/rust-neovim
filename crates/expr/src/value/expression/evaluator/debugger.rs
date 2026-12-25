@@ -203,7 +203,7 @@ fn check_backtrace_level() {
 /// Pure Safe Rust debugger backtrace level update (`+N` or negative adjusts relative to `current`).
 #[inline]
 pub fn next_backtrace_level(current: i32, arg: &[u8]) -> i32 {
-    let level = super::features::parse_c_atoi_bytes(arg);
+    let level = reovim_base::text::atoi(arg);
     if arg.first() == Some(&b'+') || level < 0 {
         current.wrapping_add(level)
     } else {
@@ -630,7 +630,7 @@ pub fn parse_break_spec(arg: &[u8], allow_here_expr: bool) -> Option<ParsedBreak
 
     let line = if allow_here_expr && rest.first().is_some_and(u8::is_ascii_digit) {
         let digits_end = super::skip_ascii_digits_bytes(rest);
-        let parsed = super::features::parse_c_atoi_bytes(&rest[..digits_end]);
+        let parsed = reovim_base::text::atoi(&rest[..digits_end]);
         rest = skip_ascii_white(&rest[digits_end..]);
         parsed
     } else {
@@ -836,7 +836,7 @@ pub(crate) fn reovim_debug_delete(command: &ExCommand) {
     }
 
     let remove_idx = if arg_bytes.first().is_some_and(u8::is_ascii_digit) {
-        let number = super::features::parse_c_atoi_bytes(arg_bytes);
+        let number = reovim_base::text::atoi(arg_bytes);
         retired::with_table(table, |entries| {
             find_delete_index(
                 entries.iter().map(|e| &e.key),

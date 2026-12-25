@@ -332,14 +332,7 @@ fn parse_shada_parameter_int(shada: &[u8], kind: u8) -> i32 {
     if !rest.first().is_some_and(u8::is_ascii_digit) {
         return -1;
     }
-    let mut acc: i32 = 0;
-    for &b in rest {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
-    }
-    acc
+    reovim_base::text::atoi(rest)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

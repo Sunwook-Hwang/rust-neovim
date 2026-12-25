@@ -1,6 +1,5 @@
 //! Ex sign parsing/completion and list traversals retain the original mutation order.
 use super::*;
-use crate::api::command::parse_c_atoi;
 use crate::{
     text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white},
     value::abi_types::Exarg,
@@ -85,7 +84,7 @@ fn parse_sign_define_arg(arg: &[u8]) -> Option<SignDefineArg> {
         });
     }
     arg.strip_prefix(b"priority=")
-        .map(|rest| SignDefineArg::Priority(parse_c_atoi(rest)))
+        .map(|rest| SignDefineArg::Priority(reovim_base::text::atoi(rest)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -450,7 +449,7 @@ fn parse_sign_place_args(cmd: i32, input: &[u8], initial_id: i32) -> Result<Pars
         let val_tail = &input[pos..];
         match key {
             SignPlaceKey::Line => {
-                out.line = Some(parse_c_atoi(val_tail));
+                out.line = Some(reovim_base::text::atoi(val_tail));
                 let (_, next) = scan_sign_word(val_tail);
                 pos += next;
             }
@@ -466,7 +465,7 @@ fn parse_sign_place_args(cmd: i32, input: &[u8], initial_id: i32) -> Result<Pars
                 pos += next;
             }
             SignPlaceKey::Priority => {
-                out.priority = Some(parse_c_atoi(val_tail));
+                out.priority = Some(reovim_base::text::atoi(val_tail));
                 let (_, next) = scan_sign_word(val_tail);
                 pos += next;
             }

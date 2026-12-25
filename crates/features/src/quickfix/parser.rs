@@ -415,35 +415,6 @@ pub(crate) fn append_cstr_bounded(dst: &mut [u8], src: &[u8]) -> usize {
     new_len
 }
 
-/// Pure Safe Rust replacement for C `atol(p) as i32` on a NUL-terminated byte slice.
-pub(crate) fn parse_c_i32(bytes: &[u8]) -> i32 {
-    let mut idx = 0;
-    while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-        idx += 1;
-    }
-    let neg = if idx < bytes.len() && bytes[idx] == b'-' {
-        idx += 1;
-        true
-    } else {
-        if idx < bytes.len() && bytes[idx] == b'+' {
-            idx += 1;
-        }
-        false
-    };
-    let mut acc: i64 = 0;
-    while idx < bytes.len() && bytes[idx].is_ascii_digit() {
-        acc = acc
-            .wrapping_mul(10)
-            .wrapping_add(i64::from(bytes[idx] - b'0'));
-        idx += 1;
-    }
-    if neg {
-        acc.wrapping_neg() as i32
-    } else {
-        acc as i32
-    }
-}
-
 /// Pure Safe Rust bounded C-string copy into a NUL-terminated buffer (`dst`),
 /// stopping at the first NUL byte in `src` or `dst.len() - 1`.
 pub(crate) fn copy_cstr_bounded(dst: &mut [u8], src: &[u8]) -> usize {
@@ -541,17 +512,22 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
                 }
             }
             1 => {
-                let n = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
+                let n = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
                 if crate::value::window::reovim_buflist_findnr(n).is_null() {
                     return false;
                 }
                 f.buffer = n;
             }
-            2 => f.number = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            3 => f.line = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            4 => f.end_line = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            5 => f.column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            6 => f.end_column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            2 => f.number = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            3 => f.line = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            4 => {
+                f.end_line = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
+            }
+            5 => f.column = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            6 => {
+                f.end_column =
+                    reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
+            }
             7 => f.kind = *p as i8,
             8 => {
                 let Some(span) = span else {
@@ -567,7 +543,7 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
                 f.visual = true;
             }
             11 => {
-                f.column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
+                f.column = reovim_base::text::atoi(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
                 f.visual = true;
             }
             12 => {
@@ -685,7 +661,7 @@ pub(super) fn parse_fields(
 mod tests {
     use super::{
         EfmError, EfmState, append_cstr_bounded, compile_efm_pattern, copy_cstr_bounded,
-        efm_part_length, format_search_pattern, parse_c_i32, pointer_visual_column,
+        efm_part_length, format_search_pattern, pointer_visual_column,
     };
 
     #[test]
@@ -761,13 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_c_i32_and_copy_cstr_bounded_match_c_semantics() {
-        assert_eq!(parse_c_i32(b""), 0);
-        assert_eq!(parse_c_i32(b"42"), 42);
-        assert_eq!(parse_c_i32(b" \t+123abc"), 123);
-        assert_eq!(parse_c_i32(b" -99:rest"), -99);
-        assert_eq!(parse_c_i32(b"abc"), 0);
-
+    fn copy_cstr_bounded_matches_c_semantics() {
         let mut dst = [0xAAu8; 6];
         assert_eq!(copy_cstr_bounded(&mut dst, b"hello"), 5);
         assert_eq!(&dst, b"hello\0");

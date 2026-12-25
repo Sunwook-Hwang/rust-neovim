@@ -390,11 +390,7 @@ enum TagLocationTarget {
 /// (`atoi` semantics on leading ASCII digits) or a `\V`-escaped search pattern NUL-terminated.
 fn parse_tag_location_command(raw_cmd: &[u8], max_cmd_size: usize) -> TagLocationTarget {
     if raw_cmd.first().is_some_and(u8::is_ascii_digit) {
-        let mut n: i32 = 0;
-        for &b in raw_cmd.iter().take_while(|b| b.is_ascii_digit()) {
-            n = n.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
-        }
-        return TagLocationTarget::Line(n);
+        return TagLocationTarget::Line(reovim_base::text::atoi(raw_cmd));
     }
     let line_end = raw_cmd
         .iter()

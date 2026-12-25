@@ -1535,12 +1535,22 @@ pub fn menu_is_separator_bytes(name: &[u8]) -> bool {
 pub fn try_getdigits_bytes(bytes: &[u8]) -> (i64, usize, bool) {
     let ws = bytes
         .iter()
-        .position(|b| !b.is_ascii_whitespace())
+        .position(|b| !matches!(b, b'\t'..=b'\r' | b' '))
         .unwrap_or(bytes.len());
     let Some((val, consumed, overflow)) = parse_decimal_i64(&bytes[ws..]) else {
         return (0, 0, true);
     };
     (val, ws + consumed, !overflow)
+}
+
+/// C `atol`: a number that does not fit is the nearest one that does.
+pub fn atol(bytes: &[u8]) -> i64 {
+    try_getdigits_bytes(bytes).0
+}
+
+/// C `atoi`, which is the low half of what `atol` gives: -1 for a number that does not fit there.
+pub fn atoi(bytes: &[u8]) -> i32 {
+    atol(bytes) as i32
 }
 
 /// Pure Safe Rust `getdigits` matching Neovim's signed `i64` digit parser.
@@ -1623,6 +1633,12 @@ mod striequal_tests {
             (7, 20)
         );
         assert_eq!(getdigits_i64_bytes(b"+99!", false, 0), (99, 3));
+        assert_eq!(atol(b" \t\n\r\x0b\x0c-42abc"), -42);
+        assert_eq!(atol(b"-"), 0);
+        assert_eq!(atol(b"-9223372036854775809"), i64::MIN);
+        assert_eq!(atoi(b"+17"), 17);
+        assert_eq!(atoi(b"4294967361"), 65);
+        assert_eq!(atoi(b"9223372036854775808"), -1);
 
         assert!(menu_is_separator_bytes(b"-sep-"));
         assert!(menu_is_separator_bytes(b"-"));

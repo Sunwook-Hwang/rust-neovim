@@ -44,15 +44,6 @@ fn parser_error_text(kind: i32) -> *const u8 {
         _ => c"E1247: Line number out of range".as_ptr().cast(),
     }
 }
-/// Parses a leading unsigned ASCII decimal integer with wrapping `i64 -> i32` semantics
-/// matching C `atoi` on non-negative digit prefixes.
-pub(crate) fn parse_ascii_decimal(bytes: &[u8]) -> i32 {
-    let mut acc: i64 = 0;
-    for &b in bytes.iter().take_while(|b| b.is_ascii_digit()) {
-        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    acc as i32
-}
 fn id(i: usize) -> i32 {
     native::id(i)
 }
@@ -244,7 +235,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                     }
                     (*mods).verbose = if (*(*e).cmd).is_ascii_digit() {
                         let bytes = super::arguments::leading((*e).cmd, |b| b.is_ascii_digit());
-                        parse_ascii_decimal(bytes).wrapping_add(1)
+                        reovim_base::text::atoi(bytes).wrapping_add(1)
                     } else {
                         2
                     };
@@ -1086,17 +1077,3 @@ b",@###############################i                                            
 b"n@@@@@@@#########################+                                                                   `##\0",
 b"`      `.:.`.,:iii;;;;;;;;iii;;;:`       `.``                                                        `nW\0",
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::parse_ascii_decimal;
-
-    #[test]
-    fn parse_ascii_decimal_handles_prefixes_and_non_digits() {
-        assert_eq!(parse_ascii_decimal(b""), 0);
-        assert_eq!(parse_ascii_decimal(b"verbose"), 0);
-        assert_eq!(parse_ascii_decimal(b"0"), 0);
-        assert_eq!(parse_ascii_decimal(b"15verbose"), 15);
-        assert_eq!(parse_ascii_decimal(b"0042 foo"), 42);
-    }
-}

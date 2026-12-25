@@ -3233,9 +3233,9 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
 pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {
     match bytes.first().copied() {
         Some(ch) if !ch.is_ascii_digit() && ch != b'-' => {
-            (Some(ch), super::features::parse_c_atol_bytes(&bytes[1..]))
+            (Some(ch), reovim_base::text::atol(&bytes[1..]))
         }
-        _ => (None, super::features::parse_c_atol_bytes(bytes)),
+        _ => (None, reovim_base::text::atol(bytes)),
     }
 }
 

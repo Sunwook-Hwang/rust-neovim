@@ -171,30 +171,6 @@ impl Drop for AffFile {
 
 use reovim_base::libc_ext::fclose;
 
-/// Pure Safe Rust `atoi`-compatible ASCII decimal parser (leading whitespace, optional sign, digits).
-pub fn parse_c_atoi_bytes(bytes: &[u8]) -> i32 {
-    let trimmed = bytes
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
-        .map_or(&[][..], |i| &bytes[i..]);
-    let (neg, rest) = match trimmed {
-        [b'-', tail @ ..] => (true, tail),
-        [b'+', tail @ ..] => (false, tail),
-        _ => (false, trimmed),
-    };
-    let mut acc: i64 = 0;
-    for &b in rest {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
-    }
-    if neg {
-        acc.wrapping_neg() as i32
-    } else {
-        acc as i32
-    }
-}
 pub(crate) fn strlen(s: *const u8) -> usize {
     crate::terminated::prefix(s, usize::MAX).len()
 }
@@ -1018,7 +994,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 v.push(b'+');
                 flags = Some(v);
             } else if rule(c"COMPOUNDRULES", 2) {
-                if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
+                if reovim_base::text::atoi(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
                     message(M_COMPOUNDRULES, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
             } else if rule(c"COMPOUNDRULE", 2) {
@@ -1032,7 +1008,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                     v.extend_from_slice(item1);
                 }
             } else if rule(c"COMPOUNDWORDMAX", 2) && compmax == 0 {
-                compmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
+                compmax = reovim_base::text::atoi(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compmax == 0 {
                     message(
                         M_COMPOUNDWORDMAX,
@@ -1042,12 +1018,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                     );
                 }
             } else if rule(c"COMPOUNDMIN", 2) && compminlen == 0 {
-                compminlen = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
+                compminlen = reovim_base::text::atoi(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compminlen == 0 {
                     message(M_COMPOUNDMIN, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
             } else if rule(c"COMPOUNDSYLMAX", 2) && compsylmax == 0 {
-                compsylmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
+                compsylmax = reovim_base::text::atoi(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compsylmax == 0 {
                     message(M_COMPOUNDSYLMAX, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
@@ -1060,7 +1036,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             } else if rule(c"CHECKCOMPOUNDTRIPLE", 1) {
                 compoptions |= COMP_CHECKTRIPLE;
             } else if rule(c"CHECKCOMPOUNDPATTERN", 2) {
-                if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
+                if reovim_base::text::atoi(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
                     message(
                         M_CHECKCOMPOUNDPATTERN,
                         Some(fname_cstr),
@@ -1177,7 +1153,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                     }
                 }
                 cur_key = Some((is_prefix, key_vec));
-                aff_todo = parse_c_atoi_bytes(CStr::from_ptr(items[3].cast()).to_bytes());
+                aff_todo = reovim_base::text::atoi(CStr::from_ptr(items[3].cast()).to_bytes());
             } else if is_affix
                 && aff_todo > 0
                 && cur_key.as_ref().is_some_and(|(_, k)| {

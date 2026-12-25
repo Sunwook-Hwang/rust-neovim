@@ -3034,8 +3034,7 @@ mod safe_helper_tests {
         environment::{proftime_from_words, proftime_to_seconds, proftime_to_words},
         features::{
             FeatureQuery, PatchQuery, classify_feature_query_bytes, has_static_feature_bytes,
-            parse_c_atoi_bytes, parse_c_atol_bytes, parse_patch_feature_bytes,
-            provider_feature_alias,
+            parse_patch_feature_bytes, provider_feature_alias,
         },
         is_valid_varname_bytes,
         lifecycle::format_source_name_line_bytes,
@@ -3303,11 +3302,6 @@ mod safe_helper_tests {
         assert_eq!(count_nonoverlapping_bytes(b"ababa", b"aba"), 1);
         assert_eq!(count_nonoverlapping_bytes(b"banana", b"a"), 3);
         assert_eq!(count_nonoverlapping_bytes(b"abc", b""), 0);
-
-        assert_eq!(parse_c_atoi_bytes(b"  -42abc"), -42);
-        assert_eq!(parse_c_atoi_bytes(b"+17"), 17);
-        assert_eq!(parse_c_atoi_bytes(b"xyz"), 0);
-        assert_eq!(parse_c_atol_bytes(b" \t9000000000x"), 9_000_000_000);
 
         assert_eq!(
             parse_patch_feature_bytes(b"patch-8.2.1234"),

@@ -347,17 +347,6 @@ pub(crate) mod host {
         }
     }
 }
-/// Parse leading ASCII decimal digits into `i32` (wrapping on overflow, matching C `atoi` for digits).
-fn parse_ascii_digits_i32(bytes: &[u8]) -> i32 {
-    let mut acc: i32 = 0;
-    for &b in bytes {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
-    }
-    acc
-}
 
 /// Resolve an automatic (`-1`) register motion type for `str_to_reg` from the input slice and list flag.
 fn resolve_str_to_reg_motion(motion: i32, list: bool, text: &[u8]) -> i32 {
@@ -787,7 +776,7 @@ export!(reovim_write_reg_contents_ex,(name:i32,text:*const u8,length:isize,appen
     if name==47 {crate::search::patterns::reovim_set_last_search_pat(text, 0, 1, true);return;}
     if name==35 {
         let buffer=if (*text).is_ascii_digit() {
-            let number=parse_ascii_digits_i32(core::slice::from_raw_parts(text,length));let buffer=host::buffer_number(number);
+            let number=reovim_base::text::atoi(core::slice::from_raw_parts(text,length));let buffer=host::buffer_number(number);
             if buffer.is_null() {host::missing_buffer(number);}buffer
         } else {host::buffer_number(host::buffer_pattern(text,text.add(length),true,false,false))};
         if !buffer.is_null() {
@@ -1198,11 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_ascii_digits_and_motion_resolution() {
-        assert_eq!(parse_ascii_digits_i32(b"42foo"), 42);
-        assert_eq!(parse_ascii_digits_i32(b"0"), 0);
-        assert_eq!(parse_ascii_digits_i32(b"abc"), 0);
-
+    fn motion_resolution() {
         assert_eq!(resolve_str_to_reg_motion(2, false, b"hi\n"), 2);
         assert_eq!(resolve_str_to_reg_motion(-1, true, b"hi"), 1);
         assert_eq!(resolve_str_to_reg_motion(-1, false, b"hi\n"), 1);

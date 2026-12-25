@@ -5,7 +5,7 @@ use std::ffi::CString;
 
 /// `atoi()` of environment variable `name`, or `fallback` when it is unset.
 fn env_number(name: &str, fallback: i32) -> i32 {
-    env(name).map_or(fallback, |text| crate::api::command::parse_c_atoi(&text))
+    env(name).map_or(fallback, |text| reovim_base::text::atoi(&text))
 }
 
 /// `$TERM`; on Windows, falling back to a guess from the console.

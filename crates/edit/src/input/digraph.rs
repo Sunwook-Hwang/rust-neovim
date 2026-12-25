@@ -382,26 +382,13 @@ fn parse_next_digraph_entry(input: &[u8]) -> Option<DigraphParseStep> {
     if i >= input.len() || !input[i].is_ascii_digit() {
         return Some(DigraphParseStep::ExpectedNumber);
     }
-    let mut acc: i32 = 0;
-    let mut overflow = false;
-    while i < input.len() && input[i].is_ascii_digit() {
-        let d = (input[i] - b'0') as i32;
-        if !overflow {
-            match acc.checked_mul(10).and_then(|v| v.checked_add(d)) {
-                Some(v) => acc = v,
-                None => overflow = true,
-            }
-        }
-        i += 1;
-    }
-    if overflow {
-        return Some(DigraphParseStep::ExpectedNumber);
-    }
+    let (code, digits) = reovim_base::text::getdigits_i64_bytes(&input[i..], false, 0);
     Some(DigraphParseStep::Entry {
         first,
         second,
-        code: acc,
-        next_pos: i,
+        // The low half of a larger number, as in nvim.
+        code: code as i32,
+        next_pos: i + digits,
     })
 }
 
