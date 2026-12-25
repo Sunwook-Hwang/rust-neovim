@@ -470,6 +470,22 @@ pub fn find_special_key_slice(
     Some((c, mods, after, did_simplify))
 }
 
+#[inline]
+fn cluster_len_with_arabic(tail: &[u8], bounded: bool, arabic: bool) -> usize {
+    let breaks =
+        |a, b, state: &mut i32| crate::utf8proc::grapheme_break_stateful(a, b, Some(state));
+    if bounded {
+        grapheme::cluster_len_slice::<true>(tail, arabic, breaks)
+    } else {
+        grapheme::cluster_len_slice::<false>(tail, arabic, breaks)
+    }
+}
+
+#[inline]
+fn cluster_len_default(tail: &[u8], bounded: bool) -> usize {
+    cluster_len_with_arabic(tail, bounded, crate::live_state::arabic_shaping())
+}
+
 /// # Safety
 /// `*srcp` is readable for `len` bytes; `srcp`, `modp` are writable; `did` is null or writable.
 pub unsafe fn reovim_find_special_key(
@@ -489,18 +505,7 @@ pub unsafe fn reovim_find_special_key(
         let Some((c, mods, after, simplified)) = find_special_key_slice(
             bytes,
             flags,
-            |tail, bounded| {
-                if bounded {
-                    grapheme::reovim_utfc_ptr2len_len(
-                        tail.as_ptr(),
-                        tail.len() as i32,
-                        retired::host::compose_fn(),
-                    ) as usize
-                } else {
-                    grapheme::reovim_utfc_ptr2len(tail.as_ptr(), retired::host::compose_fn())
-                        as usize
-                }
-            },
+            cluster_len_default,
             |tail| {
                 let mut val = 0u64;
                 let n = number(tail, &mut val);
@@ -553,19 +558,10 @@ pub fn trans_special_slice(
     escape: bool,
     dst: &mut [u8],
 ) -> Option<(usize, usize)> {
-    let breaks =
-        |a, b, state: &mut i32| crate::utf8proc::grapheme_break_stateful(a, b, Some(state));
     let (c, mods, after, _) = find_special_key_slice(
         src,
         flags,
-        |tail, bounded| {
-            let arabic = crate::live_state::arabic_shaping();
-            if bounded {
-                grapheme::cluster_len_slice::<true>(tail, arabic, breaks)
-            } else {
-                grapheme::cluster_len_slice::<false>(tail, arabic, breaks)
-            }
-        },
+        cluster_len_default,
         |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
         || retired::host::message(c"E474: Invalid argument"),
     )?;
@@ -603,6 +599,7 @@ fn replace_termcodes_inner<const BULK: bool>(
         let out = core::slice::from_raw_parts_mut(out_ptr, capacity);
         let mut n = 0usize;
         let mut i = 0usize;
+        let arabic = crate::live_state::arabic_shaping();
         while i < len {
             if !allocated && n + 64 > capacity {
                 return ptr::null_mut();
@@ -706,12 +703,8 @@ fn replace_termcodes_inner<const BULK: bool>(
                 }
             }
             // A bounded API string may contain NUL: consume it instead of stalling.
-            let count = (grapheme::reovim_utfc_ptr2len_len(
-                from.add(i),
-                (len - i) as i32,
-                retired::host::compose_fn(),
-            )
-            .max(1) as usize)
+            let count = cluster_len_with_arabic(&src_bytes[i..], true, arabic)
+                .max(1)
                 .min(len - i);
             for &ch in &src_bytes[i..i + count] {
                 if ch == 128 {

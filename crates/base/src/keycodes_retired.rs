@@ -5,11 +5,6 @@ use super::*;
 
 use crate::upcalls::{reovim_upcall_l4e_v_get_var_value as get_var_value, vim_isprintc};
 
-unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
-    // SAFETY: link-time upcall into `reovim-core` `utf_composinglike`.
-    unsafe { crate::upcalls::reovim_upcall_l0_utf_composinglike(p1, p2, state) }
-}
-
 static MOD_MASK_TABLE: [Modifier; 10] = [
     Modifier {
         mask: 8,
@@ -1201,10 +1196,6 @@ pub(crate) mod host {
     #[inline(always)]
     pub(crate) fn print(c: i32) -> bool {
         vim_isprintc(c)
-    }
-    #[inline(always)]
-    pub(crate) fn compose_fn() -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
-        utf_composinglike
     }
     #[inline(always)]
     pub(crate) fn malloc(size: usize) -> *mut c_void {
