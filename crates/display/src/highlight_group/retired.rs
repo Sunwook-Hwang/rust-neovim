@@ -7,15 +7,14 @@
 use super::{ColorName, Group};
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict;
 use crate::{
-    allocation::Arena, autocmd::apply_autocmds, decoration::ApiString, garray::GArray,
-    startup::globals_retired,
+    allocation::Arena, autocmd::apply_autocmds, decoration::ApiString, startup::globals_retired,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
     value::abi_types::ScriptContext, value::abi_types::exestack,
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
-    ffi::{CStr, c_long, c_void},
+    ffi::{c_long, c_void},
     ptr, slice,
 };
 use std::collections::HashMap;
@@ -57,8 +56,6 @@ const EXPAND_NOTHING: i32 = 0;
 const EXPAND_HIGHLIGHT: i32 = 13;
 const HLATTRS_DICT_SIZE: usize = 24;
 
-const SCTX_SID: usize = 0;
-const SCTX_LNUM: usize = 8;
 const XP_PATTERN: usize = 0;
 const XP_CONTEXT: usize = 8;
 const WIN_NS_HL_ACTIVE: usize = 32;
@@ -66,10 +63,6 @@ const MSG_GRID_BLENDING: usize = 58;
 const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 const ESTACK_NAME: usize = 8;
-
-const fn s(text: &CStr) -> *const u8 {
-    text.as_ptr().cast()
-}
 
 // Thread-local highlight-group state previously held in `static mut` globals.
 
@@ -3308,10 +3301,6 @@ pub(super) mod host_fns {
         globals_retired::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn script_line() -> usize {
-        SCTX_LNUM
-    }
-    #[inline(always)]
     pub(crate) fn had_both() -> bool {
         HAD_BOTH.with(Cell::get)
     }
@@ -3412,10 +3401,6 @@ pub(super) mod host_fns {
         unsafe { reovim_api_direct_arena_dict(a0.cast(), a1) }
     }
     #[inline(always)]
-    pub(crate) fn script_id() -> usize {
-        SCTX_SID
-    }
-    #[inline(always)]
     pub(crate) fn background_index() -> i32 {
         K_OPT_BACKGROUND
     }
@@ -3425,31 +3410,21 @@ pub(super) mod host_fns {
     }
 }
 
-// All 31 non-static C entry points of `highlight_group.c`, re-exported directly.
+// Live C entry points of `highlight_group.c` re-exported for cross-module callers.
 pub use super::{
     boundary::{
         reovim_group_get_highlight_name as get_highlight_name,
         reovim_group_highlight_exists as highlight_exists,
-        reovim_group_highlight_group_name as highlight_group_name,
-        reovim_group_highlight_link_id as highlight_link_id,
-        reovim_group_highlight_num_groups as highlight_num_groups,
-        reovim_group_syn_get_final_id as syn_get_final_id, reovim_group_syn_id2attr as syn_id2attr,
-        reovim_group_syn_id2name as syn_id2name,
-        reovim_group_syn_init_cmdline_highlight as syn_init_cmdline_highlight,
-        reovim_group_syn_name2attr as syn_name2attr, reovim_group_syn_name2id as syn_name2id,
+        reovim_group_syn_get_final_id as syn_get_final_id,
     },
-    reovim_coloridx_to_name as coloridx_to_name, reovim_do_highlight as do_highlight,
-    reovim_get_highlight_name_ext as get_highlight_name_ext,
+    reovim_do_highlight as do_highlight, reovim_get_highlight_name_ext as get_highlight_name_ext,
     reovim_highlight_attr_set_all as highlight_attr_set_all,
     reovim_highlight_changed as highlight_changed, reovim_highlight_color as highlight_color,
-    reovim_highlight_has_attr as highlight_has_attr, reovim_init_highlight as init_highlight,
-    reovim_load_colors as load_colors, reovim_name_to_color as name_to_color,
-    reovim_name_to_ctermcolor as name_to_ctermcolor, reovim_ns_get_hl_defs as ns_get_hl_defs,
-    reovim_restore_cterm_colors as restore_cterm_colors,
+    reovim_highlight_has_attr as highlight_has_attr, reovim_load_colors as load_colors,
+    reovim_name_to_color as name_to_color, reovim_name_to_ctermcolor as name_to_ctermcolor,
     reovim_set_context_in_highlight_cmd as set_context_in_highlight_cmd,
     reovim_set_hl_group as set_hl_group, reovim_syn_check_group as syn_check_group,
-    reovim_syn_list_header as syn_list_header, reovim_syn_name2id_len as syn_name2id_len,
-    reovim_syn_ns_get_final_id as syn_ns_get_final_id, reovim_syn_ns_id2attr as syn_ns_id2attr,
+    reovim_syn_name2id_len as syn_name2id_len, reovim_syn_ns_id2attr as syn_ns_id2attr,
 };
 
 #[cfg(test)]
