@@ -16,34 +16,36 @@ e!(reovim_upcall_l4e_put_eol, (a: V) -> N, crate::ex_session::reovim_put_eol(a))
 e!(reovim_upcall_l4e_put_line, (a: V, b: U) -> N, crate::ex_session::reovim_put_line(a, b));
 
 use crate::value::abi_types::CommandExprAst;
-use crate::viml::{self as vl, expressions::retired as vler, retired as vlr};
+use crate::viml as vl;
 
 #[unsafe(export_name = "reovim_upcall_l4e_viml_free_ast")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_free_ast(a: CommandExprAst) {
     // SAFETY: Caller obeys target L4 viml ABI contract.
     unsafe {
-        vler::viml_pexpr_free_ast(core::mem::transmute::<CommandExprAst, vl::expressions::Ast>(a))
+        vl::expressions::reovim_viml_free_ast(core::mem::transmute::<
+            CommandExprAst,
+            vl::expressions::Ast,
+        >(a))
     }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_viml_parse")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_parse(a: V, b: N) -> CommandExprAst {
     // SAFETY: Caller obeys target L4 viml ABI contract.
     unsafe {
-        core::mem::transmute::<vl::expressions::Ast, CommandExprAst>(vler::viml_pexpr_parse(
-            a.cast(),
-            b,
-        ))
+        core::mem::transmute::<vl::expressions::Ast, CommandExprAst>(
+            vl::expressions::reovim_viml_parse(a.cast(), b),
+        )
     }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_viml_destroy")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_destroy(a: V) {
     // SAFETY: Caller obeys target L4 viml ABI contract.
-    unsafe { vlr::viml_parser_destroy(a.cast()) }
+    unsafe { vl::reovim_viml_destroy(a.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_viml_init_simple")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_init_simple(a: V, b: V, c: V) {
     // SAFETY: Caller obeys target L4 viml ABI contract.
-    unsafe { vl::reovim_viml_init(a.cast(), vlr::parser_simple_get_line, b, c.cast()) }
+    unsafe { vl::reovim_viml_init(a.cast(), vl::reovim_viml_simple_line, b, c.cast()) }
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_list_version")]
