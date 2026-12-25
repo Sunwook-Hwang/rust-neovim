@@ -35,6 +35,7 @@ use super::{
 };
 use crate::lua::stack::{LuaStack, SafeLuaFn};
 use core::ffi::{CStr, c_void};
+use std::borrow::Cow;
 
 const LUA_REGISTRYINDEX: i32 = -10000;
 const LUA_NOREF: i32 = -2;
@@ -594,17 +595,39 @@ fn unpacker_unpack_str(lua: LuaStack, u: &mut UnpackerState, buf: &[u8]) -> (i32
 // Packer core (enter / exit / unparse into Vec<u8>)
 // ---------------------------------------------------------------------------
 
-/// Adds the bytes of a string to the message. nvim keeps the message in the memory of Lua, so a string
-/// that does not fit is a Lua error.
-fn append(lua: LuaStack, out: &mut Vec<u8>, bytes: &[u8]) {
-    let fits = bytes.len() <= out.capacity() - out.len();
-    if !fits && reovim_base::allocation::fallible(|| out.try_reserve(bytes.len())).is_err() {
-        lua.raise_error("not enough memory");
-    }
-    out.extend_from_slice(bytes);
+/// Why a value was not packed. The entry points raise it after the packer and its buffer are gone:
+/// a frame that still owns something is one more stop of the unwinding.
+enum PackError {
+    TooDeep,
+    Message(Cow<'static, str>),
 }
 
-fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut Vec<u8>) -> i32 {
+impl AsRef<[u8]> for PackError {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::TooDeep => b"object was too deep to pack",
+            Self::Message(text) => text.as_bytes(),
+        }
+    }
+}
+
+/// Adds the bytes of a string to the message. nvim keeps the message in the memory of Lua, so a string
+/// that does not fit is a Lua error.
+fn append(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), PackError> {
+    let fits = bytes.len() <= out.capacity() - out.len();
+    if !fits && reovim_base::allocation::fallible(|| out.try_reserve(bytes.len())).is_err() {
+        return Err(PackError::Message("not enough memory".into()));
+    }
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn packer_unparse(
+    lua: LuaStack,
+    p: &mut PackerState,
+    root_idx: i32,
+    out: &mut Vec<u8>,
+) -> Result<(), PackError> {
     lua.check_stack(16);
     let base_top = lua.get_top();
     if p.reg != LUA_NOREF && p.mtdict != LUA_NOREF {
@@ -624,7 +647,7 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
         if !have_value {
             let Some(top) = p.frames.last_mut() else {
                 lua.set_top(base_top);
-                return MPACK_OK;
+                return Ok(());
             };
             match top {
                 PackFrame::Array {
@@ -725,7 +748,7 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
             && p.frames.len() >= limit
         {
             lua.set_top(base_top);
-            return MPACK_NOMEM;
+            return Err(PackError::TooDeep);
         }
 
         let ty = lua.type_at(-1);
@@ -757,12 +780,12 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
                     && p.frames.len() + 1 >= limit
                 {
                     lua.set_top(base_top);
-                    return MPACK_NOMEM;
+                    return Err(PackError::TooDeep);
                 }
                 let tok = if is_bin { pack_bin(len) } else { pack_str(len) };
                 let _ = write_token(&tok, out);
                 if len > 0 {
-                    append(lua, out, &bytes[..len as usize]);
+                    append(out, &bytes[..len as usize])?;
                 }
                 lua.pop(1);
             }
@@ -786,12 +809,15 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
                             || !(0.0..=127.0).contains(&ext)
                             || (ext as i32) as f64 != ext
                         {
-                            lua.raise_error(
-                                "the first result from ext packer must be an integer between 0 and 127",
-                            );
+                            return Err(PackError::Message(
+                                "the first result from ext packer must be an integer between 0 and 127"
+                                    .into(),
+                            ));
                         }
                         if !lua.is_string(-1) {
-                            lua.raise_error("the second result from ext packer must be a string");
+                            return Err(PackError::Message(
+                                "the second result from ext packer must be a string".into(),
+                            ));
                         }
                         let bytes = lua.bytes_at(-1);
                         let len = bytes.len().min(u32::MAX as usize) as u32;
@@ -800,12 +826,12 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
                             && p.frames.len() + 1 >= limit
                         {
                             lua.set_top(base_top);
-                            return MPACK_NOMEM;
+                            return Err(PackError::TooDeep);
                         }
                         let tok = pack_ext(ext as i32, len);
                         let _ = write_token(&tok, out);
                         if len > 0 {
-                            append(lua, out, &bytes[..len as usize]);
+                            append(out, &bytes[..len as usize])?;
                         }
                         // Pop: ext_str, ext_type, ext_table, metatable, table.
                         lua.pop(5);
@@ -898,8 +924,9 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
                 lua.pop(1);
             }
             other => {
-                let msg = format!("can't serialize object of type {other}");
-                lua.raise_error(&msg);
+                return Err(PackError::Message(
+                    format!("can't serialize object of type {other}").into(),
+                ));
             }
         }
     }
@@ -1064,7 +1091,11 @@ extern "C-unwind" fn lmpack_packer_pack(lua: LuaStack) -> i32 {
         }
         let mut out = Vec::with_capacity(128);
         p.packing = true;
-        let _ = packer_unparse(lua, p, 2, &mut out);
+        if let Err(error @ PackError::Message(_)) = packer_unparse(lua, p, 2, &mut out) {
+            // `packing` stays set, as in nvim: the error leaves the call before it is reset.
+            drop(out);
+            lua.raise_error(error);
+        }
         p.packing = false;
         lua.push_bytes(&out);
         1
@@ -1274,6 +1305,7 @@ extern "C-unwind" fn lmpack_unpack(lua: LuaStack) -> i32 {
         presize_budget: 0,
     };
     let (result, consumed) = unpacker_parse_slice(lua, &mut u, slice);
+    drop(u);
     if result == MPACK_NOMEM {
         lua.raise_error("object was too deep to unpack");
     }
@@ -1293,6 +1325,14 @@ extern "C-unwind" fn lmpack_pack(lua: LuaStack) -> i32 {
     if lua.get_top() != 1 {
         lua.raise_error("expecting exactly 1 argument");
     }
+    match pack_argument(lua) {
+        Ok(()) => 1,
+        Err(error) => lua.raise_error(error),
+    }
+}
+
+/// Packs argument 1 and pushes the message.
+fn pack_argument(lua: LuaStack) -> Result<(), PackError> {
     let mut p = PackerState {
         frames: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
         max_depth: Some(MPACK_MAX_OBJECT_DEPTH as usize),
@@ -1304,12 +1344,9 @@ extern "C-unwind" fn lmpack_pack(lua: LuaStack) -> i32 {
         is_bin_fn: LUA_NOREF,
     };
     let mut out = Vec::with_capacity(128);
-    let result = packer_unparse(lua, &mut p, 1, &mut out);
-    if result == MPACK_NOMEM {
-        lua.raise_error("object was too deep to pack");
-    }
+    packer_unparse(lua, &mut p, 1, &mut out)?;
     lua.push_bytes(&out);
-    1
+    Ok(())
 }
 
 const UNPACKER_METHODS: &[(&CStr, SafeLuaFn)] = &[

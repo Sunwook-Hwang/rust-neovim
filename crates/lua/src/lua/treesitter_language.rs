@@ -25,76 +25,65 @@ pub(super) fn reovim_ts_language_check(lua: LuaStack, index: i32) -> TsLanguageR
     }
 }
 
-fn load_language_object(lua: LuaStack, path: &[u8], name: &[u8], symbol: &[u8]) -> TsLanguageRef {
-    let path_cstr = std::ffi::CString::new(path).unwrap_or_else(|_| {
-        lua.raise_error(
-            [
-                b"Failed to load parser for language '",
-                name,
-                b"': invalid path",
-            ]
-            .concat(),
-        );
-    });
+fn load_language_object(path: &[u8], name: &[u8], symbol: &[u8]) -> Result<TsLanguageRef, Vec<u8>> {
+    let path_cstr = std::ffi::CString::new(path).map_err(|_| {
+        [
+            b"Failed to load parser for language '",
+            name,
+            b"': invalid path",
+        ]
+        .concat()
+    })?;
     let mut symbol_buf = Vec::with_capacity(12 + symbol.len() + 1);
     symbol_buf.extend_from_slice(b"tree_sitter_");
     symbol_buf.extend_from_slice(symbol);
-    let symbol_cstr = std::ffi::CString::new(symbol_buf).unwrap_or_else(|_| {
-        lua.raise_error("Failed to load parser: invalid symbol");
-    });
+    let symbol_cstr = std::ffi::CString::new(symbol_buf)
+        .map_err(|_| b"Failed to load parser: invalid symbol".to_vec())?;
 
     // SAFETY: `path_cstr` and `symbol_cstr` are NUL-terminated; the loaded parser symbol
     // implements the Tree-sitter `extern "C" fn() -> *mut TSLanguage` ABI.
     unsafe {
-        let mut library = match DynamicLibrary::open(&path_cstr) {
-            Ok(library) => library,
-            Err(error) => {
-                let msg = [
-                    b"Failed to load parser for language '",
-                    name,
-                    b"': uv_dlopen: ",
-                    error.to_bytes(),
-                ]
-                .concat();
-                drop(error);
-                lua.raise_error(&msg);
-            }
-        };
-        let address = match library.symbol(&symbol_cstr) {
-            Ok(address) => address,
-            Err(error) => {
-                let msg = [b"Failed to load parser: uv_dlsym: ", error.to_bytes()].concat();
-                drop(library);
-                lua.raise_error(&msg);
-            }
-        };
+        let mut library = DynamicLibrary::open(&path_cstr).map_err(|error| {
+            [
+                b"Failed to load parser for language '",
+                name,
+                b"': uv_dlopen: ",
+                error.to_bytes(),
+            ]
+            .concat()
+        })?;
+        let address = library
+            .symbol(&symbol_cstr)
+            .map_err(|error| [b"Failed to load parser: uv_dlsym: ", error.to_bytes()].concat())?;
         let parser: unsafe extern "C" fn() -> *mut c_void = core::mem::transmute(address);
         let language = parser();
         if language.is_null() {
-            drop(library);
-            lua.raise_error([b"Failed to load parser ", path, b": internal error"].concat());
+            return Err([b"Failed to load parser ", path, b": internal error"].concat());
         }
         library.keep_loaded();
-        TsLanguageRef::from_raw(language)
+        Ok(TsLanguageRef::from_raw(language))
     }
 }
 
 pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
-    let path = lua.check_lstring(1).to_vec();
-    let name = lua.check_lstring(2).to_vec();
+    let path = lua.check_lstring(1);
+    let name = lua.check_lstring(2);
     let symbol = if !wasm && lua.get_top() >= 3 && lua.type_at(3) != NIL {
-        lua.check_lstring(3).to_vec()
+        lua.check_lstring(3)
     } else {
-        name.clone()
+        name
     };
-    if retired::reovim_ts_language_contains(&name) {
+    if retired::reovim_ts_language_contains(name) {
         lua.push_bool(true);
         return 1;
     }
     let language = if wasm {
         runtime::reovim_ts_load_wasm(lua)
     } else {
-        load_language_object(lua, &path, &name, &symbol)
+        match load_language_object(path, name, symbol) {
+            Ok(language) => language,
+            Err(message) => lua.raise_error(message),
+        }
     };
     let version = language.abi_version();
     if !(retired::TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION
@@ -107,9 +96,11 @@ pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
             retired::TREE_SITTER_LANGUAGE_VERSION,
             version
         );
-        lua.raise_error([b"ABI version mismatch for ", &path[..], versions.as_bytes()].concat());
+        let message = [b"ABI version mismatch for ", path, versions.as_bytes()].concat();
+        drop(versions);
+        lua.raise_error(message);
     }
-    retired::reovim_ts_language_insert(&name, language);
+    retired::reovim_ts_language_insert(name, language);
     lua.push_bool(true);
     1
 }

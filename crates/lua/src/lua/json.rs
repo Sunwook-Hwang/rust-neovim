@@ -1389,6 +1389,14 @@ fn encode_value(
 }
 
 extern "C-unwind" fn json_encode(lua: LuaStack) -> i32 {
+    match encode_argument(lua) {
+        Ok(()) => 1,
+        Err(message) => lua.raise_error(message),
+    }
+}
+
+/// Pushes the JSON text of argument 1. The buffers are gone before the caller raises the error.
+fn encode_argument(lua: LuaStack) -> Result<(), String> {
     let mut escape_slash = false;
     let mut indent_bytes: Option<Vec<u8>> = None;
     let mut sort_keys = false;
@@ -1467,12 +1475,7 @@ extern "C-unwind" fn json_encode(lua: LuaStack) -> i32 {
         lua.push_bytes(&guard.0);
     }
 
-    drop(guard);
-    drop(indent_bytes);
-    if let Err(err) = result {
-        lua.raise_error(&err);
-    }
-    1
+    result
 }
 
 // ============================================================================
@@ -1684,7 +1687,7 @@ extern "C-unwind" fn json_decode(lua: LuaStack) -> i32 {
     };
 
     if let Err(err) = result {
-        lua.raise_error(&err);
+        lua.raise_error(err);
     }
     1
 }

@@ -370,7 +370,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
         }
         match parse_diff_options(lua, 3) {
             Ok(opts) => opts,
-            Err(msg) => lua.raise_error(&msg),
+            Err(msg) => lua.raise_error(msg),
         }
     } else {
         ParsedDiffOptions::default()
@@ -479,7 +479,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
     };
 
     if let Some(msg) = err_msg {
-        lua.raise_error(&msg);
+        lua.raise_error(msg);
     }
     match opts.mode {
         DiffMode::Unified | DiffMode::Indices => 1,

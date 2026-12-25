@@ -251,23 +251,28 @@ unsafe fn nlua_api_prologue(
 #[cold]
 #[inline(never)]
 fn nlua_api_error_cold(lua: LuaStack, err: &mut ApiError, err_param: Option<&[u8]>) -> i32 {
+    lua.push_where(1);
+    let mut parts = 2;
+    if let Some(param) = err_param {
+        lua.push_bytes(b"Invalid '");
+        lua.push_bytes(param);
+        lua.push_bytes(b"': ");
+        parts += 3;
+    }
     // SAFETY: `err.message` is null or a valid NUL-terminated heap string; `api_clear_error`
     // frees it and resets `err.kind = -1`.
-    let msg = unsafe {
+    unsafe {
         // The message may quote the caller's own bytes, which need not be UTF-8.
-        let raw_msg = if err.message.is_null() {
+        lua.push_bytes(if err.message.is_null() {
             &[]
         } else {
             core::ffi::CStr::from_ptr(err.message.cast()).to_bytes()
-        };
-        let formatted = match err_param {
-            Some(param) => [b"Invalid '", param, b"': ", raw_msg].concat(),
-            None => raw_msg.to_vec(),
-        };
+        });
         api_clear_error(err);
-        formatted
-    };
-    lua.raise_error(&msg);
+    }
+    lua.concat(parts);
+    // Nothing is owned here: a frame with something to drop is one more stop of the unwinding.
+    lua.rethrow_error()
 }
 
 #[inline(always)]

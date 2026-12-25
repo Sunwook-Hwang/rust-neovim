@@ -355,10 +355,15 @@ impl LuaStack {
         self.push_singleton_ref(nlua_get_nil_ref);
     }
 
-    #[inline]
+    /// Raises `msg` with the place of the caller in front. Give an owned message by value: it is
+    /// dropped here, before Lua unwinds. A frame that still owns something is one more stop of the
+    /// unwinding, which costs as much as half of the whole error. Always inlined for the same
+    /// reason: a frame of its own is one more to unwind.
+    #[inline(always)]
     pub(crate) fn raise_error(self, msg: impl AsRef<[u8]>) -> ! {
         self.push_where(1);
         self.push_bytes(msg.as_ref());
+        drop(msg);
         self.concat(2);
         self.rethrow_error();
         unreachable!("lua_error never returns")
@@ -706,7 +711,7 @@ impl LuaStack {
     #[inline(never)]
     pub(crate) fn raise_fast_api_disabled(self, name: &str) -> ! {
         let msg = format_fast_api_disabled(name);
-        self.raise_error(&msg);
+        self.raise_error(msg);
     }
 
     /// Registers safe `LuaStack` functions onto the table at top of stack.
