@@ -1,6 +1,5 @@
 //! Ex sign parsing/completion and list traversals retain the original mutation order.
 use super::*;
-use crate::text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white};
 use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -655,6 +654,42 @@ pub fn get_sign_name(_expand: &reovim_base::expand::Expand, index: i32) -> *mut 
     }
 }
 
+/// Pure Safe Rust scanner for `:sign` command-line completion (`set_context_in_sign_cmd`).
+/// Returns `None` when still completing the subcommand word, or `Some((pattern_offset, target))`.
+fn resolve_sign_cmd_context(arg: &[u8]) -> Option<(usize, SignExpandTarget)> {
+    let skip_white = |mut i: usize| {
+        while i < arg.len() && matches!(arg[i], b' ' | b'\t') {
+            i += 1;
+        }
+        i
+    };
+    let end_word = |mut i: usize| {
+        while i < arg.len() && !matches!(arg[i], b' ' | b'\t') {
+            i += 1;
+        }
+        i
+    };
+    let end = end_word(0);
+    if end == arg.len() {
+        return None;
+    }
+    let cmd = sign_cmd_idx_bytes(&arg[..end]);
+    let begin = skip_white(end);
+    let begin_byte = arg.get(begin).copied().unwrap_or(0);
+    let mut p = begin;
+    let mut last;
+    loop {
+        p = skip_white(p);
+        last = p;
+        p = end_word(p);
+        if p == arg.len() {
+            break;
+        }
+    }
+    let (pattern_offset, target) = classify_sign_completion(cmd, begin_byte, &arg[last..]);
+    Some((last + pattern_offset, target))
+}
+
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8) {
@@ -671,36 +706,38 @@ pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut 
         *context = host_expand_contexts()[0];
         set_sign_expand_state(0);
         *pattern = arg;
-        let end = end_word(arg);
-        if *end == 0 {
-            return;
-        }
-        let len = end.offset_from(arg).max(0) as usize;
-        let cmd = sign_cmd_idx_bytes(core::slice::from_raw_parts(arg, len));
-        let begin = white(end);
-        let mut p = begin;
-        let mut last;
-        loop {
-            p = white(p);
-            last = p;
-            p = end_word(p);
-            if *p == 0 {
-                break;
+        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
+        if let Some((pattern_offset, target)) = resolve_sign_cmd_context(arg_bytes) {
+            *pattern = arg.add(pattern_offset);
+            match target {
+                SignExpandTarget::State(state) => set_sign_expand_state(state),
+                SignExpandTarget::Context(idx) => *context = host_expand_contexts()[idx],
             }
-        }
-        let last_bytes = CStr::from_ptr(last.cast()).to_bytes();
-        let (pattern_offset, target) = classify_sign_completion(cmd, *begin, last_bytes);
-        *pattern = last.add(pattern_offset);
-        match target {
-            SignExpandTarget::State(state) => set_sign_expand_state(state),
-            SignExpandTarget::Context(idx) => *context = host_expand_contexts()[idx],
         }
     }
 }
 
 #[cfg(test)]
 mod signs_commands_safe_tests {
-    use super::{SignExpandTarget, classify_sign_completion};
+    use super::{SignExpandTarget, classify_sign_completion, resolve_sign_cmd_context};
+
+    #[test]
+    fn resolve_sign_cmd_context_splits_command_and_last_argument() {
+        assert_eq!(resolve_sign_cmd_context(b""), None);
+        assert_eq!(resolve_sign_cmd_context(b"define"), None);
+        assert_eq!(
+            resolve_sign_cmd_context(b"define foo texthl=Error"),
+            Some((18, SignExpandTarget::Context(2)))
+        );
+        assert_eq!(
+            resolve_sign_cmd_context(b"place 1 line=2 name=bar"),
+            Some((20, SignExpandTarget::State(5)))
+        );
+        assert_eq!(
+            resolve_sign_cmd_context(b"place "),
+            Some((6, SignExpandTarget::State(3)))
+        );
+    }
 
     #[test]
     fn classify_sign_completion_covers_define_place_and_unplace() {

@@ -5,10 +5,7 @@
 //! function (checked by `tests/misc_retired_sign_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Definition, builtins, commands};
-use crate::{
-    value::abi_types::Exarg,
-    value::{List, Value},
-};
+use crate::value::{List, Value};
 use core::ffi::c_void;
 
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
