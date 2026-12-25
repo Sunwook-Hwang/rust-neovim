@@ -141,25 +141,22 @@ impl RemoteUi {
         if self.packer.start.is_null() {
             return 0;
         }
-        // SAFETY: `packer.cursor` stays within the `packer.start..=packer.end` allocation.
-        unsafe { self.packer.cursor.offset_from(self.packer.start) as usize }
+        debug_assert!(self.packer.cursor.addr() >= self.packer.start.addr());
+        self.packer.cursor.addr() - self.packer.start.addr()
     }
 
     fn with_packer<R>(&mut self, f: impl FnOnce(&mut MpackWriter<'_>) -> R) -> R {
         debug_assert!(!self.packer.start.is_null());
+        debug_assert!(self.packer.end.addr() >= self.packer.start.addr());
         let pos = self.packer_pos();
+        let cap = self.packer.end.addr() - self.packer.start.addr();
         // SAFETY: Active `packer` block spans `start..end`.
-        let buf = unsafe {
-            let cap = self.packer.end.offset_from(self.packer.start) as usize;
-            slice::from_raw_parts_mut(self.packer.start, cap)
-        };
+        let buf = unsafe { slice::from_raw_parts_mut(self.packer.start, cap) };
         let mut writer = MpackWriter::at(buf, pos);
         let out = f(&mut writer);
         let new_pos = writer.written();
-        // SAFETY: `MpackWriter` bounds-checks all writes within `buf` (`start..end`).
-        unsafe {
-            self.packer.cursor = self.packer.start.add(new_pos);
-        }
+        debug_assert!(new_pos <= cap);
+        self.packer.cursor = self.packer.start.wrapping_add(new_pos);
         out
     }
 }
@@ -479,12 +476,10 @@ fn finish_event(ui: &mut RemoteUi) {
 
 fn alloc(ui: &mut RemoteUi) {
     // SAFETY: `reovim_alloc_block` returns a `UI_BUF_SIZE`-byte block owned by `ui.packer`.
-    unsafe {
-        let block = allocation::reovim_alloc_block().cast::<u8>();
-        ui.packer.start = block;
-        ui.packer.cursor = block;
-        ui.packer.end = block.add(UI_BUF_SIZE);
-    }
+    let block = unsafe { allocation::reovim_alloc_block().cast::<u8>() };
+    ui.packer.start = block;
+    ui.packer.cursor = block;
+    ui.packer.end = block.wrapping_add(UI_BUF_SIZE);
 }
 
 // Deferred stream callback has no context argument; use the canonical Native allocation owner.
@@ -1159,21 +1154,15 @@ const fn classify_incoming_event(
 }
 
 fn decode_incoming_event(
-    name: *mut u8,
+    name: &CStr,
     args: Array,
     ext_linegrid: bool,
     ext_wildmenu: bool,
     ext_popupmenu: bool,
     wildmenu_active: bool,
-) -> DecodedEvent<'static> {
-    // SAFETY: Caller supplies a NUL-terminated static or live `name`.
-    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
-    let action = classify_incoming_event(
-        name_cstr.to_bytes(),
-        ext_linegrid,
-        ext_wildmenu,
-        wildmenu_active,
-    );
+) -> DecodedEvent<'_> {
+    let action =
+        classify_incoming_event(name.to_bytes(), ext_linegrid, ext_wildmenu, wildmenu_active);
     let arg_slice = helpers::array_items(&args);
     let decode_chunks = |chunks: Arg<'_>| -> Vec<(i32, Object)> {
         let chunk = |chunk| match Arg::from(chunk).elements() {
@@ -1190,14 +1179,14 @@ fn decode_incoming_event(
         IncomingEventAction::CmdlineFirstArg => {
             if arg_slice.is_empty() {
                 DecodedEvent::CmdlineFirstArg {
-                    name: name_cstr,
+                    name,
                     chunks: Vec::new(),
                     rest: Vec::new(),
                     empty_args: true,
                 }
             } else {
                 DecodedEvent::CmdlineFirstArg {
-                    name: name_cstr,
+                    name,
                     chunks: decode_chunks(Arg::from(&arg_slice[0])),
                     rest: arg_slice[1..].to_vec(),
                     empty_args: false,
@@ -1210,10 +1199,7 @@ fn decode_incoming_event(
                 .iter()
                 .map(|line| decode_chunks(line.into()))
                 .collect();
-            DecodedEvent::CmdlineBlockShow {
-                name: name_cstr,
-                blocks,
-            }
+            DecodedEvent::CmdlineBlockShow { name, blocks }
         }
         IncomingEventAction::PopupmenuShow => {
             if let [items, selected_obj, _, _, grid, ..] = arg_slice
@@ -1235,7 +1221,7 @@ fn decode_incoming_event(
         IncomingEventAction::PassthroughStatic(static_name) => {
             DecodedEvent::Passthrough { name: static_name }
         }
-        IncomingEventAction::PassthroughIncoming => DecodedEvent::Passthrough { name: name_cstr },
+        IncomingEventAction::PassthroughIncoming => DecodedEvent::Passthrough { name },
     }
 }
 
@@ -1295,8 +1281,10 @@ fn dispatch_decoded_event(ui: &mut RemoteUi, decoded: DecodedEvent<'_>, raw_args
 }
 
 pub(crate) fn event(ui: &mut RemoteUi, name: *mut u8, args: Array) {
+    // SAFETY: Caller supplies a NUL-terminated live `name` string for the duration of `event`.
+    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
     let decoded = decode_incoming_event(
-        name,
+        name_cstr,
         args,
         ui.extensions[5],
         ui.extensions[3],
@@ -1653,15 +1641,17 @@ fn set_option(
         }
     }
     if let Some(s) = outcome.term_name {
-        // SAFETY: `s` is a valid `ApiString` and `reovim_set_tty_option` runs on the main thread.
+        let term_bytes = helpers::text_bytes(&s);
+        let string = helpers::alloc_nul_bytes(term_bytes);
+        // SAFETY: `string` is a freshly allocated NUL-terminated copy of `s` and
+        // `reovim_set_tty_option` runs on the main thread.
         unsafe {
-            let string = helpers::string_cstr(s);
             crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
             if !ui.term_name.is_null() {
                 allocation::reovim_xfree(ui.term_name.cast());
             }
-            ui.term_name = helpers::string_cstr(s);
         }
+        ui.term_name = helpers::alloc_nul_bytes(term_bytes);
     }
     match outcome.effect {
         UiOptionEffect::None => false,
@@ -1874,10 +1864,9 @@ fn broadcast(_id: u64, content: String, _e: &mut ApiError) {
 type ApiError = crate::decoration::ApiError;
 macro_rules! entry {
     ($symbol:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
+        /// Retains the retired C entry point's ABI with no caller safety preconditions.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
+        pub extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
             $body
         }
     };
@@ -1917,7 +1906,7 @@ entry!(remote_ui_cursor_goto,(ui:*mut RemoteUi,row:i64,col:i64)->(),cursor(&mut 
 entry!(remote_ui_put,(ui:*mut RemoteUi,cell:*const u8)->(),put_cell_bytes(&mut *ui, CStr::from_ptr(cell.cast()).to_bytes()));
 entry!(remote_ui_raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),{
     let ncells = (end - start).max(0) as usize;
-    let (chunk_slice, attrs_slice) = if ncells == 0 {
+    let (chunk_slice, attrs_slice) = if ncells == 0 || chunk.is_null() || attrs.is_null() {
         (&[][..], &[][..])
     } else {
         (slice::from_raw_parts(chunk, ncells), slice::from_raw_parts(attrs, ncells))
