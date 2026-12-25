@@ -79,14 +79,8 @@ impl ForItems {
 
     /// Gives the variables of `header` the next item; false when there is none or that failed.
     pub(super) fn assign_next(&mut self, header: &CStr) -> bool {
-        // SAFETY: The state is live until `drop`, and `header` ends in a NUL.
-        unsafe {
-            l4e::reovim_upcall_l4e_x_iteration_next(
-                ptr::null(),
-                self.0.as_ptr(),
-                header.as_ptr().cast_mut().cast(),
-            )
-        }
+        // SAFETY: The state is live until `drop`.
+        unsafe { l4e::reovim_upcall_l4e_x_iteration_next(self.0.as_ptr(), header) }
     }
 }
 

@@ -154,27 +154,22 @@ pub fn reovim_ex_else(command: &mut ExCommand<'_>) {
     }
 }
 
-/// Gives the loop variables of the innermost `:for` their next items. `None` when `skip` only
-/// parses the command, or it failed.
-fn next_items(command: &mut ExCommand<'_>, skip: bool, again: bool) -> Option<bool> {
-    let items = if again {
-        command
-            .conditionals()
-            .top_mut()
-            .and_then(|level| level.items.take())
-    } else {
-        Some(ForItems::of(command, skip).ok()?)
-    };
+/// Gives the loop variables of `command` the next of `items`, which are gone when there is none or
+/// that failed. `None` when the loop is skipped.
+fn next_items(
+    command: &mut ExCommand<'_>,
+    skip: bool,
+    items: &mut Option<ForItems>,
+) -> Option<bool> {
     if skip {
         return None;
     }
-    // The items are out of the stack while the assignment runs.
-    let Some(mut items) = items else {
-        return Some(false);
-    };
-    let assigned = items.assign_next(command.arg_cstr());
-    if assigned && let Some(level) = command.conditionals().top_mut() {
-        level.items = Some(items);
+    let header = command.arg_cstr();
+    let assigned = items
+        .as_mut()
+        .is_some_and(|items| items.assign_next(header));
+    if !assigned {
+        *items = None;
     }
     Some(assigned)
 }
@@ -189,17 +184,27 @@ pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
     }
     // A loop that jumped back here is still open.
     let again = stack.loop_flags & loop_flag::HAD_LOOP != 0;
-    if again {
-        set_top_flags(command, kind);
-    } else {
+    if !again {
         stack.push(Conditional::new(kind));
         stack.loop_level += 1;
     }
-    let skip = command.conditionals().skips();
+    let skip = stack.skips();
+    // The items are out of the stack while the assignment runs.
+    let mut items = None;
+    if again && let Some(level) = stack.top_mut() {
+        level.flags = kind;
+        items = level.items.take();
+    }
     let result = if is_while {
         condition(command, skip)
+    } else if again {
+        next_items(command, skip, &mut items)
     } else {
-        next_items(command, skip, again)
+        items = ForItems::of(command, skip).ok();
+        items
+            .is_some()
+            .then(|| next_items(command, skip, &mut items))
+            .flatten()
     };
     let stack = command.conditionals();
     if result == Some(true) {
@@ -213,6 +218,7 @@ pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
         } else {
             flag::TRUE
         };
+        level.items = items;
     }
 }
 
@@ -283,7 +289,9 @@ pub fn reovim_ex_endwhile(command: &mut ExCommand<'_>) {
         } else if flags & flag::FINALLY != 0 {
             command.set_error(c"E600: Missing :endtry");
         }
+        command.conditionals().loop_flags |= loop_flag::HAD_ENDLOOP;
     } else {
+        stack.loop_flags |= loop_flag::HAD_ENDLOOP;
         if flags & kind == 0 {
             command.set_error(if flags & flag::WHILE != 0 {
                 c"E732: Using :endfor with :while"
@@ -295,7 +303,6 @@ pub fn reovim_ex_endwhile(command: &mut ExCommand<'_>) {
             debug_skipped(command);
         }
     }
-    command.conditionals().loop_flags |= loop_flag::HAD_ENDLOOP;
 }
 
 pub fn reovim_ex_throw(command: &mut ExCommand<'_>) {

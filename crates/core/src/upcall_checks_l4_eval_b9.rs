@@ -37,7 +37,7 @@ c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
 c!(reovim_upcall_l4e_x_eval0, (CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N);
 c!(reovim_upcall_l4e_x_eval_to_string_skip, (CV, *mut u8, V, B) -> *mut u8);
 c!(reovim_upcall_l4e_x_iteration_eval, (CV, U, *mut B, V, *mut EvalArg) -> V);
-c!(reovim_upcall_l4e_x_iteration_next, (CV, V, *mut u8) -> B);
+c!("Rust" reovim_upcall_l4e_x_iteration_next, (V, &core::ffi::CStr) -> B);
 c!(reovim_upcall_l4e_x_iteration_free, (CV, V));
 c!(reovim_upcall_l4e_x_free_for_info, (V));
 c!(reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);

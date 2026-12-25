@@ -48,7 +48,7 @@ e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: 
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
 e!(reovim_upcall_l4e_x_iteration_eval, (_h: CV, arg: U, error: *mut B, cmd: V, ctx: *mut EvalArg) -> V, Box::into_raw(ei::reovim_iteration_eval(core::ffi::CStr::from_ptr(arg.cast()), &mut *error, cmd.cast::<crate::value::abi_types::ExCommand>().as_mut(), &mut *ctx)).cast());
-e!(reovim_upcall_l4e_x_iteration_next, (_h: CV, state: V, arg: *mut u8) -> B, ei::reovim_iteration_next(&mut *state.cast(), core::ffi::CStr::from_ptr(arg.cast())));
+e!("Rust" reovim_upcall_l4e_x_iteration_next, (state: V, header: &core::ffi::CStr) -> B, ei::reovim_iteration_next(&mut *state.cast(), header));
 e!(reovim_upcall_l4e_x_iteration_free, (_h: CV, state: V), ei::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
 e!(reovim_upcall_l4e_x_free_for_info, (state: V), ei::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
 e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));

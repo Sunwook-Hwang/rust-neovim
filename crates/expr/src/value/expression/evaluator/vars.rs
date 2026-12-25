@@ -308,6 +308,7 @@ impl Variable {
 }
 /// Finds the scope of `name` and the variable, if there is one. `None` when no variable can have
 /// this name.
+#[inline]
 fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
     let (text, len) = (name.as_ptr().cast::<u8>(), name.count_bytes());
     let (mut key, mut dict) = (ptr::null(), ptr::null_mut());

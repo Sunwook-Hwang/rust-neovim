@@ -347,7 +347,6 @@ unsafe extern "C-unwind" {
         cmd: V,
         ctx: *mut EvalArg,
     ) -> V;
-    pub fn reovim_upcall_l4e_x_iteration_next(_h: CV, state: V, arg: *mut u8) -> B;
     pub fn reovim_upcall_l4e_x_iteration_free(_h: CV, state: V);
     pub fn reovim_upcall_l4e_x_free_for_info(state: V);
     pub fn reovim_upcall_l4e_x_user_call_func(
@@ -395,6 +394,7 @@ unsafe extern "C-unwind" {
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
+    pub fn reovim_upcall_l4e_x_iteration_next(state: V, header: &core::ffi::CStr) -> B;
     pub fn reovim_upcall_l4e_v_heredoc(a: V, b: *mut u8, c: B) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
@@ -507,7 +507,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_eval0(CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N;
         reovim_upcall_l4e_x_eval_to_string_skip(CV, *mut u8, V, B) -> *mut u8;
         reovim_upcall_l4e_x_iteration_eval(CV, U, *mut B, V, *mut EvalArg) -> V;
-        reovim_upcall_l4e_x_iteration_next(CV, V, *mut u8) -> B;
+        reovim_upcall_l4e_x_iteration_next(V, &core::ffi::CStr) -> B;
         reovim_upcall_l4e_x_iteration_free(CV, V);
         reovim_upcall_l4e_x_free_for_info(V);
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;
