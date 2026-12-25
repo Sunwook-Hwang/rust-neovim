@@ -574,14 +574,24 @@ export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->us
     }
     let consumed=text.offset_from(keys.data) as usize;reovim_process_ctrl_c();consumed
 });
-export!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
+fn check_multiclick(code: i32, grid: i32, row: i32, column: i32, skip: &mut bool) -> u8 {
     let (mask, should_skip) = MOUSE_CLICKS_STATE.with_borrow_mut(|clicks| {
-        clicks.record_click(code, grid, row, column, os_hf::clock(), reovim_base::option_values::MOUSETIME.get())
+        clicks.record_click(
+            code,
+            grid,
+            row,
+            column,
+            os_hf::clock(),
+            reovim_base::option_values::MOUSETIME.get(),
+        )
     });
     if should_skip {
         *skip = true;
     }
     mask
+}
+export!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
+    check_multiclick(code, grid, row, column, &mut *skip)
 });
 export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->u32,h,{
     let size_usize = size as usize;
@@ -625,9 +635,9 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
     }
     size
 });
-export!(safe reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column:i32)->(),h,{
+pub fn reovim_input_enqueue_mouse(code: i32, modifier: u8, grid: i32, row: i32, column: i32) {
     let mut skip = false;
-    let modifier = modifier | reovim_check_multiclick(code, grid, row, column, &mut skip);
+    let modifier = modifier | check_multiclick(code, grid, row, column, &mut skip);
     if skip {
         return;
     }
@@ -635,8 +645,8 @@ export!(safe reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,c
     reovim_base::editor_globals::set_mouse_grid(grid);
     reovim_base::editor_globals::set_mouse_row(row);
     reovim_base::editor_globals::set_mouse_col(column);
-    reovim_input_enqueue_raw(bytes.as_ptr(), len);
-});
+    OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(&bytes[..len]));
+}
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events) { return 1; }
     if milliseconds == 0 && !with_os_state(|s| s.eof) && crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {

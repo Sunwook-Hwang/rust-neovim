@@ -466,7 +466,9 @@ fn duplicate(text: &[u8]) -> *mut u8 {
     XmallocLineBuf::from_slice(text).into_xmalloc_cstr()
 }
 export!(safe reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
-export!(safe reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
+pub fn reovim_get_y_register(index: i32) -> *mut YankRegister {
+    reg_hf::registers().wrapping_add(index as usize)
+}
 pub fn reovim_get_y_previous() -> *mut YankRegister {
     previous_reg_get()
 }
@@ -593,12 +595,22 @@ export!(reovim_op_reg_set,(name:i8,value:YankRegister,unnamed:bool)->bool,h,{
     let target=reg_hf::registers().add(index as usize);reovim_free_register(target);*target=value;
     if unnamed {previous_reg_set(target);}true
 });
-export!(safe reovim_op_reg_get,(name:i8)->*const YankRegister,h,{
-    let index=index(name as i32);if index== -1 {ptr::null()} else {reg_hf::registers().add(index as usize)}
-});
-export!(safe reovim_op_reg_set_previous,(name:i8)->bool,h,{
-    let index=index(name as i32);if index== -1 {return false;}previous_reg_set(reg_hf::registers().add(index as usize));true
-});
+pub fn reovim_op_reg_get(name: i8) -> *const YankRegister {
+    let index = index(name as i32);
+    if index == -1 {
+        ptr::null()
+    } else {
+        reg_hf::registers().wrapping_add(index as usize)
+    }
+}
+pub fn reovim_op_reg_set_previous(name: i8) -> bool {
+    let index = index(name as i32);
+    if index == -1 {
+        return false;
+    }
+    previous_reg_set(reg_hf::registers().wrapping_add(index as usize));
+    true
+}
 export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
     if (*register).motion==2 {
         let mut width=0usize;
