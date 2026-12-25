@@ -541,8 +541,6 @@ pub const BUFFER_FORWARD: i32 = 1;
 pub const UNLOAD_BUFFER_ACTION: i32 = 2;
 /// `offsetof(buf_T,b_last_changedtick_pum)`
 pub const BUFFER_LAST_POPUP_TICK: usize = 264;
-/// `offsetof(memfile_T,mf_dirty)`
-pub const MEMFILE_DIRTY: usize = 172;
 /// `BF_NEVERLOADED`
 pub const BUFFER_NEVERLOADED_FLAG: i32 = 4;
 /// `VALID_TOPLINE`
@@ -960,10 +958,6 @@ pub const BUFFER_LAST_TICK: usize = 248;
 pub const BUFFER_LAST_INSERT_TICK: usize = 256;
 /// `BF_CHECK_RO`
 pub const BUFFER_CHECK_READONLY_FLAG: i32 = 2;
-/// `MF_DIRTY_YES`
-pub const MEMFILE_DIRTY_YES: i32 = 1;
-/// `MF_DIRTY_YES_NOSYNC`
-pub const MEMFILE_DIRTY_NOSYNC: i32 = 2;
 /// `READ_NOFILE`
 pub const BUFFER_READ_NOFILE: i32 = 256;
 /// `CMOD_LOCKMARKS`

@@ -1,13 +1,12 @@
 //! Swap-file lifecycle and portable header fields compose the Rust block tree.
-use super::*;
-use crate::allocation::reovim_xstrdup;
+use super::{selection::select_swap, *};
+use crate::value::abi_types::VIM_VERSION;
+use crate::{allocation::reovim_xstrdup, upcalls_l5_input::reovim_upcall_l5i_os_char_avail};
 use core::ffi::CStr;
+use memfile::{BlockNr, Dirty, MemFile, OpenMode, SwapError, SwapNames};
 use reovim_base::text::option_parts;
-use reovim_base::typed_refs::{
-    FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfile, MemfileTag, buf,
-    memfile as memfile_fields, win,
-};
-use std::os::unix::ffi::OsStrExt;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
 #[repr(C)]
 #[derive(Default)]
 pub struct FileStat {
@@ -19,12 +18,6 @@ pub struct FileStat {
 }
 /// `MAXPATHL`.
 pub(crate) const PATH_CAPACITY: usize = 4096;
-
-#[inline(always)]
-pub(crate) fn version() -> *const *mut u8 {
-    crate::value::abi_types::Versions.get().cast_const().cast()
-}
-use lines as line_state;
 
 #[inline]
 fn nul_terminated_prefix(bytes: &[u8]) -> &[u8] {
@@ -151,12 +144,18 @@ pub(super) fn reovim_storage_add_encoding(zero: &mut ZeroBlock, buf_ref: LiveBuf
     );
 }
 pub(super) fn reovim_storage_directory_flag(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
-    let mf_name = buf_ref
-        .read_linked::<MemfileTag>(buf::MEMFILE)
-        .map_or(ptr::null_mut(), |mf| mf.read(memfile_fields::FNAME));
+    let mf_name = swap_file_name(buf_ref);
     let full_name = buf_ref.read(buf::FULL_NAME);
-    // SAFETY: `mf_name` and `full_name` are null or valid NUL-terminated paths from live buffer/memfile fields.
-    let same_dir = unsafe { super::native::same_directory(mf_name, full_name) };
+    // SAFETY: both are null or NUL-terminated paths, `mf_name` a copy and `full_name` of a live buffer.
+    let same_dir = unsafe {
+        super::native::same_directory(
+            mf_name
+                .map_or(ptr::null(), |name| name.as_ptr())
+                .cast_mut()
+                .cast(),
+            full_name,
+        )
+    };
     set_directory_flag(&mut zero.filename, same_dir);
 }
 pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut LiveBufferMut<'_>) {
@@ -244,283 +243,309 @@ impl BufferSweepMode {
     }
 }
 
-/// # Safety
-/// Buffer memfile is initialized; updates retain block lock and dirty ordering.
-pub unsafe extern "C-unwind" fn reovim_storage_update_header(b: *mut c_void, what: i32) {
-    // SAFETY: Caller passes a live `buf_T` with an initialized memline.
-    unsafe {
-        let Some(mut buf_mut) = LiveBufferMut::from_raw(b) else {
-            return;
-        };
-        let m = buf_mut.read(buf::MEMFILE).cast::<memfile::MemFile>();
-        if m.is_null() {
-            return;
-        }
-        let block = memfile::reovim_mf_get(m, 0, 1);
-        if block.is_null() {
-            return;
-        }
-        let zero = &mut *(*block).data.cast::<ZeroBlock>();
-        if zero.id != *b"b0" {
-            super::native::storage_error(super::native::StorageError::Block0Missing);
-        } else {
-            match HeaderUpdateKind::from_raw(what) {
-                HeaderUpdateKind::HeaderName => reovim_storage_header_name(zero, &mut buf_mut),
-                HeaderUpdateKind::DirectoryFlag => {
-                    reovim_storage_directory_flag(zero, buf_mut.as_ref());
-                }
+/// A copy of the name of the swap file, for calls that can change or close the swap file.
+pub(super) fn swap_file_name(buf_ref: LiveBuffer<'_>) -> Option<CString> {
+    Some(buffer_file(&buf_ref)?.name()?.to_owned())
+}
+
+fn has_open_swap_file(buf_mut: &LiveBufferMut<'_>) -> bool {
+    buffer_file(&buf_mut.as_ref()).is_some_and(MemFile::is_open)
+}
+
+/// `:noswapfile` is in effect.
+fn is_swap_forbidden() -> bool {
+    crate::value::window::host::command_flags_val() & 0x2000 != 0
+}
+
+fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateKind) {
+    let Some(id) = get_block(buf_mut, 0, 1) else {
+        return;
+    };
+    // The updates run editor code, so they work on a copy; block 0 stays locked meanwhile.
+    let zero = buffer_file(&buf_mut.as_ref())
+        .and_then(|file| ZeroBlock::read(file.block(id).data()))
+        .filter(zero_block_has_valid_id);
+    if let Some(mut zero) = zero {
+        match what {
+            HeaderUpdateKind::HeaderName => reovim_storage_header_name(&mut zero, buf_mut),
+            HeaderUpdateKind::DirectoryFlag => {
+                reovim_storage_directory_flag(&mut zero, buf_mut.as_ref());
             }
         }
-        memfile::reovim_mf_put(m, block, true, false);
+        if let Some(file) = &mut lines_mut(buf_mut).file {
+            zero.write(file.block_mut(id).data_mut());
+        }
+    } else {
+        super::native::storage_error(super::native::StorageError::Block0Missing);
+    }
+    put_block(buf_mut, id, true, false);
+}
+
+/// # Safety
+/// `b` is null or a live buffer that is not borrowed, used on the main thread.
+pub unsafe extern "C-unwind" fn reovim_storage_update_header(b: *mut c_void, what: i32) {
+    // SAFETY: Caller passes a live `buf_T` or null.
+    if let Some(mut buf_mut) = unsafe { LiveBufferMut::from_raw(b) } {
+        update_header(&mut buf_mut, HeaderUpdateKind::from_raw(what));
     }
 }
+
+fn fileformat(buf_ref: LiveBuffer<'_>) -> i32 {
+    // SAFETY: `buf_ref` is a live buffer.
+    unsafe { crate::options::option_retired::c_get_fileformat(buf_ref.as_ptr()) }
+}
+
+/// Block 0 of a buffer that is being opened.
+fn new_zero_block(buf_mut: &mut LiveBufferMut<'_>, page_size: u32) -> ZeroBlock {
+    let mut z = ZeroBlock::empty();
+    init_zero_block_magic(&mut z);
+    copy_cstr_truncated(&mut z.version[4..], VIM_VERSION.to_bytes());
+    z.page_size = long_to_le4(i64::from(page_size));
+    if !buf_mut.read(buf::SPELL) {
+        let fileformat = fileformat(buf_mut.as_ref());
+        let changed = buf_mut.read(buf::CHANGED) != 0;
+        set_dirty_and_fileformat(&mut z.filename, changed, fileformat, false);
+        reovim_storage_header_name(&mut z, buf_mut);
+        // SAFETY: `z.user` has room for 40 bytes.
+        unsafe { super::native::os_get_username(z.user.as_mut_ptr(), 40) };
+        z.user[39] = 0;
+        reovim_base::environment_identity::write_hostname(&mut z.hostname);
+        z.hostname[39] = 0;
+        z.pid = long_to_le4(reovim_base::environment_identity::os_get_pid());
+    }
+    z
+}
+
+/// Adds the first blocks to the empty memfile of `buf_mut`. The error is the block that is missing.
+fn add_blocks(buf_mut: &mut LiveBufferMut<'_>) -> Result<(), FirstBlock> {
+    let file = lines_mut(buf_mut)
+        .file
+        .as_deref_mut()
+        .ok_or(FirstBlock::Header)?;
+    let page_size = file.page_size();
+    let header = file.new_block(false, 1);
+    if file.block(header).number() != BlockNr(0) {
+        return Err(FirstBlock::Header);
+    }
+    let zero = new_zero_block(buf_mut, page_size);
+    let file = lines_mut(buf_mut)
+        .file
+        .as_deref_mut()
+        .ok_or(FirstBlock::Header)?;
+    zero.write(file.block_mut(header).data_mut());
+    put_block(buf_mut, header, true, false);
+    if !buf_mut.read(buf::HELP) && !buf_mut.read(buf::SPELL) {
+        memfile::sync(buf_mut, 0);
+    }
+    let file = lines_mut(buf_mut)
+        .file
+        .as_deref_mut()
+        .ok_or(FirstBlock::Pointer)?;
+    add_first_blocks(file)
+}
+
+pub(super) fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
+    let l = lines_mut(buf_mut);
+    l.stack = None;
+    l.top = 0;
+    l.locked = None;
+    l.number = 0;
+    l.byte_offset = 0;
+    l.chunks = None;
+    l.chunk_count = 0;
+    if is_swap_forbidden() {
+        buf_mut.write(buf::SWAPFILE, 0);
+    }
+    let may_swap = buf_mut.read(buf::TERMINAL).is_null()
+        && reovim_base::option_values::UPDATECOUNT.get() != 0
+        && buf_mut.read(buf::SWAPFILE) != 0;
+    buf_mut.write(buf::MAY_SWAP, may_swap);
+    let file = MemFile::open(None, OpenMode::Create).ok().map(Box::new);
+    let l = lines_mut(buf_mut);
+    l.file = file;
+    if l.file.is_none() {
+        return false;
+    }
+    l.open_without_lines();
+    let added = add_blocks(buf_mut);
+    if let Err(missing) = added {
+        super::native::storage_error(super::native::StorageError::BlockMissing(missing));
+        if let Some(Err(error)) = take_memfile(buf_mut).map(|file| file.close(true)) {
+            error.report();
+        }
+    }
+    added.is_ok()
+}
+
 /// # Safety
-/// Live buffer can receive a new memline; allocated blocks have at least one Native page.
+/// `b` is a live buffer without a memline that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
     // SAFETY: Caller passes a live writable `buf_T` on the main thread.
-    unsafe {
-        let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
-        let l = &mut *line_state(b);
-        l.capacity = 0;
-        l.stack = ptr::null_mut();
-        l.top = 0;
-        l.locked = ptr::null_mut();
-        l.number = 0;
-        l.byte_offset = 0;
-        l.chunks = None;
-        l.chunk_count = 0;
-        if crate::value::window::host::command_flags_val() & 0x2000 != 0 {
-            buf_mut.write(buf::SWAPFILE, 0);
-        }
-        let may_swap = buf_mut.read(buf::TERMINAL).is_null()
-            && reovim_base::option_values::UPDATECOUNT.get() != 0
-            && buf_mut.read(buf::SWAPFILE) != 0;
-        buf_mut.write(buf::MAY_SWAP, may_swap);
-        let m = memfile::reovim_mf_open(ptr::null_mut(), 0);
-        if m.is_null() {
-            l.file = ptr::null_mut();
-            return 0;
-        }
-        l.file = m;
-        l.open_without_lines();
-        let mut block = memfile::reovim_mf_new(m, false, 1);
-        let mut missing_block: u8 = 0;
-        let mut failed = (*block).number != 0;
-        if !failed {
-            let z = &mut *(*block).data.cast::<ZeroBlock>();
-            init_zero_block_magic(z);
-            let ver = CStr::from_ptr((*version()).cast()).to_bytes();
-            copy_cstr_truncated(&mut z.version[4..], ver);
-            z.page_size = long_to_le4(i64::from((*m).page_size));
-            let is_spell = buf_mut.read(buf::SPELL);
-            if !is_spell {
-                set_dirty_and_fileformat(
-                    &mut z.filename,
-                    buf_mut.read(buf::CHANGED) != 0,
-                    crate::options::option_retired::c_get_fileformat(b),
-                    false,
-                );
-                reovim_storage_header_name(z, &mut buf_mut);
-                super::native::os_get_username(z.user.as_mut_ptr(), 40);
-                z.user[39] = 0;
-                reovim_base::environment_identity::write_hostname(&mut z.hostname);
-                z.hostname[39] = 0;
-                z.pid = long_to_le4(reovim_base::environment_identity::os_get_pid());
-            }
-            memfile::reovim_mf_put(m, block, true, false);
-            if !buf_mut.read(buf::HELP) && !is_spell {
-                memfile::reovim_mf_sync(m, 0);
-            }
-            missing_block = 1;
-            block = reovim_ml_new_pointer(m);
-            assert!(!block.is_null());
-            failed = (*block).number != 1;
-            if !failed {
-                let p = &mut *(*block).data.cast::<PointerBlock>();
-                p.count = 1;
-                entries(p).write(Entry {
-                    number: 2,
-                    count: 1,
-                    old_line: 1,
-                    pages: 1,
-                });
-                memfile::reovim_mf_put(m, block, true, false);
-                missing_block = 2;
-                block = reovim_ml_new_data(m, false, 1);
-                failed = (*block).number != 2;
-                if !failed {
-                    let d_ptr = (*block).data.cast::<DataBlock>();
-                    let d = &mut *d_ptr;
-                    d.start -= 1;
-                    *indices(d_ptr) = d.start;
-                    d.free -= 5;
-                    d.count = 1;
-                    *d_ptr.cast::<u8>().add(d.start as usize) = 0;
-                    return 1;
-                }
-            }
-        }
-        if failed {
-            super::native::storage_error(super::native::StorageError::BlockMissing(missing_block));
-        }
-        memfile::reovim_mf_put(m, block, false, false);
-        memfile::reovim_mf_close(m, true);
-        (*line_state(b)).file = ptr::null_mut();
-        0
-    }
+    let mut buf_mut = unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer");
+    i32::from(open(&mut buf_mut))
 }
+
+/// Gives the memfile of `buf_mut`, which is in memory only, the new swap file `name`. An error was
+/// shown already.
+fn create_swap_file(buf_mut: &mut LiveBufferMut<'_>, name: CString) -> Result<(), SwapError> {
+    let names = SwapNames::new(name);
+    let Some(file) = &mut lines_mut(buf_mut).file else {
+        return Err(SwapError::NoFile);
+    };
+    let created = file.open_file(names);
+    if let Err(error) = &created {
+        error.report();
+    }
+    created
+}
+
 /// How many names another editor may take from under one buffer before the next directory is tried.
 const SWAP_RACES: u32 = 100;
 
 fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
-    let b = buf_mut.as_ptr();
-    // SAFETY: `buf_mut` guarantees a live writable `buf_T` owning a memfile on the main thread.
-    unsafe {
-        let m = buf_mut.read(buf::MEMFILE).cast::<memfile::MemFile>();
-        if m.is_null()
-            || (*m).fd >= 0
-            || buf_mut.read(buf::SWAPFILE) == 0
-            || crate::value::window::host::command_flags_val() & 0x2000 != 0
-            || !buf_mut.read(buf::TERMINAL).is_null()
-        {
-            return;
-        }
-        if buf_mut.read(buf::SPELL) {
-            let name = super::native::vim_tempname();
-            if !name.is_null() {
-                memfile::reovim_mf_open_file(m, name);
-            }
-            buf_mut.write(buf::MAY_SWAP, false);
-            return;
-        }
-        let directory = reovim_base::option_values::DIRECTORY.read();
-        let mut directories = option_parts(directory.to_bytes());
-        let mut found = false;
-        let mut lost_races = 0;
-        while !directories.rest().is_empty() {
-            let same_directory = directories.clone();
-            let name = super::native::find_swap_name(buf_mut, &mut directories, None, &mut found);
-            if name.is_null() {
-                continue;
-            }
-            let created = memfile::reovim_mf_open_file(m, name) == 1;
-            if !created && memfile::swap_name_taken(&*m) && lost_races < SWAP_RACES {
-                // Another editor was quicker with this name. nvim goes on to the next directory and
-                // stays without a swap file when there is none; the next name here is as good.
-                lost_races += 1;
-                directories = same_directory;
-                continue;
-            }
-            if created {
-                reovim_storage::large_file::reset_swap(buf_mut.as_ref());
-                (*m).dirty = 2;
-                reovim_storage_update_header(b, 1);
-                if memfile::reovim_mf_sync(m, 8) == 1 {
-                    memfile::reovim_mf_set_dirty(m);
-                    break;
-                }
-                memfile::reovim_mf_close_file(b, false);
-            }
-        }
-        if reovim_base::option_values::DIRECTORY.first_byte() != 0 && (*m).name.is_null() {
-            reovim_base::editor_globals::set_need_wait_return(true);
-            reovim_base::editor_globals::adjust_no_wait_return(1);
-            super::native::storage_error(super::native::StorageError::UnableToOpen(
-                buf_mut.as_ref(),
-            ));
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
+    if lines_mut(buf_mut).file.is_none()
+        || has_open_swap_file(buf_mut)
+        || buf_mut.read(buf::SWAPFILE) == 0
+        || is_swap_forbidden()
+        || !buf_mut.read(buf::TERMINAL).is_null()
+    {
+        return;
+    }
+    if buf_mut.read(buf::SPELL) {
+        if let Some(name) = crate::filesystem::tempdir::next_name() {
+            // An error leaves the blocks in memory, as nvim does.
+            let _ = create_swap_file(buf_mut, name);
         }
         buf_mut.write(buf::MAY_SWAP, false);
+        return;
     }
+    let directory = reovim_base::option_values::DIRECTORY.read();
+    let mut directories = option_parts(directory.to_bytes());
+    let mut found = false;
+    let mut lost_races = 0;
+    while !directories.rest().is_empty() {
+        let same_directory = directories.clone();
+        let Some(name) = select_swap(buf_mut, &mut directories, None, &mut found) else {
+            continue;
+        };
+        let created = create_swap_file(buf_mut, name);
+        if matches!(created, Err(SwapError::Taken)) && lost_races < SWAP_RACES {
+            // Another editor was quicker with this name. nvim goes on to the next directory and
+            // stays without a swap file when there is none; the next name here is as good.
+            lost_races += 1;
+            directories = same_directory;
+            continue;
+        }
+        if created.is_ok() {
+            reovim_storage::large_file::reset_swap(buf_mut.as_ref());
+            if let Some(file) = &mut lines_mut(buf_mut).file {
+                file.set_dirty(Dirty::NoSync);
+            }
+            update_header(buf_mut, HeaderUpdateKind::DirectoryFlag);
+            if memfile::sync(buf_mut, 8) {
+                if let Some(file) = &mut lines_mut(buf_mut).file {
+                    file.set_dirty_all();
+                }
+                break;
+            }
+            memfile::close_file(buf_mut, false);
+        }
+    }
+    if reovim_base::option_values::DIRECTORY.first_byte() != 0
+        && swap_file_name(buf_mut.as_ref()).is_none()
+    {
+        reovim_base::editor_globals::set_need_wait_return(true);
+        reovim_base::editor_globals::adjust_no_wait_return(1);
+        super::native::storage_error(super::native::StorageError::UnableToOpen(buf_mut.as_ref()));
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+    }
+    buf_mut.write(buf::MAY_SWAP, false);
 }
 /// # Safety
-/// The named buffer owns a memfile; directory discovery may call Native UI/autocommands.
+/// `b` is null or a live buffer that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_open_file(b: *mut c_void) {
     // SAFETY: Caller passes a live writable `buf_T` on the main thread.
     if let Some(mut buf_mut) = unsafe { LiveBufferMut::from_raw(b) } {
         open_file(&mut buf_mut);
     }
 }
-/// # Safety
-/// Named buffer memfile and filename allocations remain live through rename/discovery callbacks.
-pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T` owning its memfile on the main thread.
-    unsafe {
-        let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
-        let m = buf_mut.read(buf::MEMFILE).cast::<memfile::MemFile>();
-        if (*m).fd < 0 {
-            if reovim_base::option_values::UPDATECOUNT.get() != 0
-                && crate::value::window::host::command_flags_val() & 0x2000 == 0
-            {
-                open_file(&mut buf_mut);
-            }
-            return;
+
+fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
+    if !has_open_swap_file(buf_mut) {
+        if reovim_base::option_values::UPDATECOUNT.get() != 0 && !is_swap_forbidden() {
+            open_file(buf_mut);
         }
-        let mut success = false;
-        let directory = reovim_base::option_values::DIRECTORY.read();
-        let mut directories = option_parts(directory.to_bytes());
-        let mut found = false;
-        while !directories.rest().is_empty() {
-            let old_cstr =
-                (!(*m).name.is_null()).then(|| core::ffi::CStr::from_ptr((*m).name.cast()));
-            let name =
-                super::native::find_swap_name(&mut buf_mut, &mut directories, old_cstr, &mut found);
-            if name.is_null() {
-                continue;
-            }
-            if super::native::path_fnamecmp(name, (*m).name) == 0 {
-                reovim_xfree(name.cast());
-                success = true;
-                break;
-            }
-            if (*m).fd >= 0 {
-                crate::ffi::libc_ext::close((*m).fd);
-                (*m).fd = -1;
-            }
-            if super::native::vim_rename((*m).name, name) == 0 {
-                success = true;
-                memfile::reovim_mf_free_names(m);
-                memfile::reovim_mf_set_names(m, name);
-                reovim_storage_update_header(b, 1);
-                break;
-            }
-            reovim_xfree(name.cast());
+        return;
+    }
+    let mut success = false;
+    let directory = reovim_base::option_values::DIRECTORY.read();
+    let mut directories = option_parts(directory.to_bytes());
+    let mut found = false;
+    while !directories.rest().is_empty() {
+        // Finding a name runs autocommands, and renaming allocates.
+        let old = swap_file_name(buf_mut.as_ref());
+        let Some(name) = select_swap(buf_mut, &mut directories, old.as_deref(), &mut found) else {
+            continue;
+        };
+        let Some(old) = old else {
+            continue;
+        };
+        if super::native::same_name(&name, &old) {
+            success = true;
+            break;
         }
-        if (*m).fd == -1 {
-            (*m).fd =
-                crate::filesystem::descriptors::reovim_os_open((*m).name, memfile::flags()[2], 0);
-            if (*m).fd < 0 {
-                super::native::storage_error(super::native::StorageError::LostSwapFile);
-                return;
+        if let Some(file) = &mut lines_mut(buf_mut).file {
+            // As in nvim an error here is not shown.
+            let _ = file.close_descriptor();
+        }
+        if crate::fileio::retired::vim_rename_cstr(&old, &name, false, false) == 0 {
+            success = true;
+            let names = SwapNames::new(name);
+            if let Some(file) = &mut lines_mut(buf_mut).file {
+                file.set_names(names);
             }
-            crate::filesystem::descriptors::os_set_cloexec((*m).fd);
+            update_header(buf_mut, HeaderUpdateKind::DirectoryFlag);
+            break;
         }
-        if !success {
-            super::native::storage_error(super::native::StorageError::RenameFailed);
-        }
+    }
+    if let Some(file) = &mut lines_mut(buf_mut).file
+        && !file.is_open()
+        && !file.reopen_existing()
+    {
+        super::native::storage_error(super::native::StorageError::LostSwapFile);
+        return;
+    }
+    if !success {
+        super::native::storage_error(super::native::StorageError::RenameFailed);
     }
 }
+
 /// # Safety
-/// Live buffer owns its memline allocations and does not retain borrowed text after closure.
+/// `b` is a live buffer that is not borrowed, used on the main thread.
+pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T` on the main thread.
+    set_name(&mut unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer"));
+}
+
+pub(super) fn close(buf_mut: &mut LiveBufferMut<'_>, delete: bool) {
+    if lines_mut(buf_mut).file.is_none() {
+        return;
+    }
+    reovim_storage::large_file::detach(buf_mut.as_ptr());
+    let closed = take_memfile(buf_mut).map(|file| file.close(delete));
+    let flags = buf_mut.read(buf::FLAGS);
+    buf_mut.write(buf::FLAGS, flags & !1);
+    if let Some(Err(error)) = closed {
+        error.report();
+    }
+}
+
+/// # Safety
+/// `b` is a live buffer that is not borrowed and whose text nothing uses, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32) {
     // SAFETY: Caller passes a live writable `buf_T` owning its memline.
-    unsafe {
-        let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
-        let l = &mut *line_state(b);
-        if l.file.is_null() {
-            return;
-        }
-        reovim_storage::large_file::detach(b);
-        memfile::reovim_mf_close(l.file, delete != 0);
-        if l.number != 0 && l.cache_is(CacheFlags::OWNED) {
-            reovim_xfree(l.text.cast());
-        }
-        reovim_xfree(l.stack.cast());
-        l.chunks = None;
-        l.file = ptr::null_mut();
-        let flags = buf_mut.read(buf::FLAGS);
-        buf_mut.write(buf::FLAGS, flags & !1);
-    }
+    let mut buf_mut = unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer");
+    close(&mut buf_mut, delete != 0);
 }
 pub fn reovim_storage_all(mode: i32, delete: bool) {
     let sweep = BufferSweepMode::from_raw(mode, delete);
@@ -560,24 +585,21 @@ pub fn reovim_storage_check_swap(newfile: bool) {
     reovim_base::editor_globals::set_msg_silent(saved);
 }
 /// # Safety
-/// Buffer memfile and translation maps obey preservation contracts; interrupt state is restored with OR.
+/// `b` is null or a live buffer that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     b: *mut c_void,
     message: bool,
     fsync: bool,
 ) {
     // SAFETY: Caller passes a live `buf_T` (or null) on the editor main thread.
-    if let Some(live) = unsafe { LiveBuffer::from_raw(b) } {
-        preserve(live, message, fsync, false);
+    if let Some(mut live) = unsafe { LiveBufferMut::from_raw(b) } {
+        preserve(&mut live, message, fsync, false);
     }
 }
 
-pub(crate) fn preserve_before_write(b: LiveBuffer<'_>, fsync: bool) {
+pub(crate) fn preserve_before_write(b: &mut LiveBufferMut<'_>, fsync: bool) {
     preserve(b, false, fsync, true);
 }
-
-const MEMFILE_PAGE_SIZE: FieldOffset<MemfileTag, u32> =
-    FieldOffset::new(core::mem::offset_of!(memfile::MemFile, page_size));
 
 /// Writes the text of a buffer with a `LargeFileStore` to its swap file and returns the number of
 /// blocks in it. Returns `None` if that failed or `stop` interrupted it: the swap file then still
@@ -585,18 +607,21 @@ const MEMFILE_PAGE_SIZE: FieldOffset<MemfileTag, u32> =
 ///
 /// With `embed` recovery no longer needs the original file.
 fn sync_large_file(
-    buf: LiveBuffer<'_>,
-    mf: LiveMemfile<'_>,
+    buf_mut: &LiveBufferMut<'_>,
     embed: bool,
     mut stop: impl FnMut() -> bool,
 ) -> Option<i64> {
     use reovim_storage::large_file::{SwapStep, sync_swap_step};
-    let page = mf.read(MEMFILE_PAGE_SIZE) as usize;
+    let page = buffer_file(&buf_mut.as_ref())?.page_size() as usize;
     let interrupted = reovim_base::editor_globals::got_int();
     reovim_base::editor_globals::set_got_int(false);
     let step = loop {
-        let name = std::ffi::OsStr::from_bytes(mf.read_cstr_bytes(memfile_fields::FNAME));
-        let step = sync_swap_step(buf, name.as_ref(), page, embed);
+        // `stop` runs editor code that can rename or close the swap file.
+        let Some(name) = swap_file_name(buf_mut.as_ref()) else {
+            break SwapStep::More;
+        };
+        let name = std::ffi::OsStr::from_bytes(name.to_bytes());
+        let step = sync_swap_step(buf_mut.as_ref(), name.as_ref(), page, embed);
         if step != SwapStep::More || stop() || reovim_base::editor_globals::got_int() {
             break step;
         }
@@ -615,80 +640,71 @@ fn sync_large_file(
     }
 }
 
-fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bool) {
-    let b = live_b.as_ptr();
-    // SAFETY: `live_b` is a live `buf_T` with an initialized memline on the main thread.
-    unsafe {
-        let m = live_b.read(buf::MEMFILE).cast::<memfile::MemFile>();
-        let saved = reovim_base::editor_globals::got_int();
-        if m.is_null() || (*m).name.is_null() {
-            if message {
-                super::native::storage_error(super::native::StorageError::CannotPreserve);
-            }
-            return;
-        }
-        reovim_base::editor_globals::set_got_int(false);
-        reovim_ml_flush(b, false);
-        if reovim_storage::large_file::is_active(live_b) {
-            let (_, flags) = preserve_sync_flags(before_write, fsync, false);
-            let blocks = live_b
-                .read_linked::<MemfileTag>(buf::MEMFILE)
-                .and_then(|mf| {
-                    sync_large_file(live_b, mf, true, || {
-                        super::native::line_breakcheck();
-                        false
-                    })
-                });
-            let done = blocks.is_some_and(|blocks| {
-                (*m).infile = (*m).infile.max(blocks);
-                memfile::reovim_mf_sync(m, flags) == 1
-            });
-            reovim_base::editor_globals::set_got_int(
-                reovim_base::editor_globals::got_int() | saved,
-            );
-            if message {
-                super::native::storage_error(if done {
-                    super::native::StorageError::FilePreserved
-                } else {
-                    super::native::StorageError::PreserveFailed
-                });
-            }
-            return;
-        }
-        reovim_ml_find(b, 0, 2);
-        // The target file flush can cover a swap barrier only along the write path.
-        let (pass1_flags, pass2_flags) =
-            preserve_sync_flags(before_write, fsync, (*m).negative != 0);
-        let mut status = memfile::reovim_mf_sync(m, pass1_flags);
-        (*line_state(b)).top = 0;
-        if memfile::reovim_mf_need_translation(m) && !reovim_base::editor_globals::got_int() {
-            let mut n = 1;
-            let mut failed = false;
-            while memfile::reovim_mf_need_translation(m) && n <= live_b.line_count() {
-                if reovim_ml_find(b, n, 0x13).is_null() {
-                    status = 0;
-                    failed = true;
-                    break;
-                }
-                n = (*line_state(b)).high + 1;
-            }
-            if !failed {
-                reovim_ml_find(b, 0, 2);
-                if memfile::reovim_mf_sync(m, pass2_flags) == 0 {
-                    status = 0;
-                }
-                (*line_state(b)).top = 0;
-            }
-        }
-        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
-        if message {
-            super::native::storage_error(if status == 1 {
-                super::native::StorageError::FilePreserved
-            } else {
-                super::native::StorageError::PreserveFailed
-            });
-        }
+/// Writes the blocks of the memline after a `LargeFileStore` wrote the first `pages` pages.
+fn sync_behind(buf_mut: &mut LiveBufferMut<'_>, pages: i64, flags: i32) -> bool {
+    if let Some(file) = &mut lines_mut(buf_mut).file {
+        file.raise_infile(pages);
     }
+    memfile::sync(buf_mut, flags)
+}
+
+fn needs_translation(buf_mut: &LiveBufferMut<'_>) -> bool {
+    buffer_file(&buf_mut.as_ref()).is_some_and(MemFile::need_translation)
+}
+
+fn preserve(buf_mut: &mut LiveBufferMut<'_>, message: bool, fsync: bool, before_write: bool) {
+    let saved = reovim_base::editor_globals::got_int();
+    if swap_file_name(buf_mut.as_ref()).is_none() {
+        if message {
+            super::native::storage_error(super::native::StorageError::CannotPreserve);
+        }
+        return;
+    }
+    reovim_base::editor_globals::set_got_int(false);
+    ml_flush_live(buf_mut, false);
+    let done = if reovim_storage::large_file::is_active(buf_mut.as_ref()) {
+        let (_, flags) = preserve_sync_flags(before_write, fsync, false);
+        let blocks = sync_large_file(buf_mut, true, || {
+            super::native::line_breakcheck();
+            false
+        });
+        blocks.is_some_and(|blocks| sync_behind(buf_mut, blocks, flags))
+    } else {
+        preserve_blocks(buf_mut, fsync, before_write)
+    };
+    reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
+    if message {
+        super::native::storage_error(if done {
+            super::native::StorageError::FilePreserved
+        } else {
+            super::native::StorageError::PreserveFailed
+        });
+    }
+}
+
+/// Writes all blocks, the negative ones after giving them their pages.
+fn preserve_blocks(buf_mut: &mut LiveBufferMut<'_>, fsync: bool, before_write: bool) -> bool {
+    ml_find_live(buf_mut, 0, 2);
+    // The target file flush can cover a swap barrier only along the write path.
+    let has_negative =
+        buffer_file(&buf_mut.as_ref()).is_some_and(|file| file.negative_count() != 0);
+    let (pass1_flags, pass2_flags) = preserve_sync_flags(before_write, fsync, has_negative);
+    let done = memfile::sync(buf_mut, pass1_flags);
+    lines_mut(buf_mut).top = 0;
+    if !needs_translation(buf_mut) || reovim_base::editor_globals::got_int() {
+        return done;
+    }
+    let mut n = 1;
+    while needs_translation(buf_mut) && n <= buf_mut.read(buf::LINES) {
+        if ml_find_live(buf_mut, n, 0x13).is_none() {
+            return false;
+        }
+        n = lines_mut(buf_mut).high + 1;
+    }
+    ml_find_live(buf_mut, 0, 2);
+    let translated = memfile::sync(buf_mut, pass2_flags);
+    lines_mut(buf_mut).top = 0;
+    done && translated
 }
 pub(crate) fn close_all(delete_files: bool) {
     reovim_storage_all(1, delete_files);
@@ -700,106 +716,114 @@ pub(crate) fn close_notmod() {
 
 pub(crate) use reovim_storage_sync_all as sync_all;
 
+/// Whether the file of a buffer is no longer the one that was read.
+fn is_original_changed(buf_ref: LiveBuffer<'_>) -> bool {
+    CString::new(buf_ref.read_cstr_bytes(buf::FULL_NAME))
+        .ok()
+        .as_deref()
+        .and_then(super::native::storage_stat)
+        .is_none_or(|st| {
+            !stat_matches_recorded(
+                &st,
+                buf_ref.read(buf::MTIME_READ),
+                buf_ref.read(buf::MTIME_READ_NS),
+                buf_ref.read(buf::ORIG_SIZE),
+            )
+        })
+}
+
+/// Writes the swap files of all buffers. `check_file` preserves a buffer whose file changed,
+/// `check_char` stops when a character was typed.
+///
 /// # Safety
-/// Native buffers, file metadata and polling callbacks remain live throughout the ordered traversal.
+/// Called on the main thread while no buffer is borrowed.
 pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
     check_file: i32,
     check_char: i32,
     fsync: bool,
 ) {
-    // SAFETY: Called on the main thread while traversing the live buffer list.
-    unsafe {
-        for buf_ref in crate::value::window::host::buffers_live_iter() {
-            let b = buf_ref.as_ptr();
-            let Some(mf) = buf_ref.read_linked::<MemfileTag>(buf::MEMFILE) else {
-                continue;
-            };
-            if mf.read(memfile_fields::FNAME).is_null() {
-                continue;
-            }
-            let m = mf.as_ptr().cast::<memfile::MemFile>();
-            reovim_ml_flush(b, false);
-            reovim_ml_find(b, 0, 2);
-            let has_full_name = !buf_ref.read(buf::FULL_NAME).is_null();
-            if crate::value::window::host::is_buffer_changed(buf_ref)
-                && check_file != 0
-                && (memfile::reovim_mf_need_translation(m)
-                    || reovim_storage::large_file::swap_needs_original(buf_ref))
-                && has_full_name
-                && std::ffi::CString::new(buf_ref.read_cstr_bytes(buf::FULL_NAME))
-                    .ok()
-                    .as_deref()
-                    .and_then(super::native::storage_stat)
-                    .is_none_or(|st| {
-                        !stat_matches_recorded(
-                            &st,
-                            buf_ref.read(buf::MTIME_READ),
-                            buf_ref.read(buf::MTIME_READ_NS),
-                            buf_ref.read(buf::ORIG_SIZE),
-                        )
-                    })
-            {
-                preserve(buf_ref, false, fsync, false);
-                reovim_base::editor_globals::set_did_check_timestamps(false);
-                reovim_base::editor_globals::set_need_check_timestamps(true);
-            }
-            if let Some(mf_now) = buf_ref.read_linked::<MemfileTag>(buf::MEMFILE)
-                && mf_now.read(memfile_fields::DIRTY) == 1
-            {
-                let flags = sync_all_flags(
-                    check_char != 0,
-                    fsync,
-                    crate::value::window::host::is_buffer_changed(buf_ref),
-                );
-                let m = mf_now.as_ptr().cast::<memfile::MemFile>();
-                let blocks = if reovim_storage::large_file::is_active(buf_ref) {
-                    sync_large_file(buf_ref, mf_now, false, || {
-                        let typed = check_char != 0
-                            && crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail();
-                        if !typed {
-                            super::native::line_breakcheck();
-                        }
-                        typed
-                    })
-                } else {
-                    Some(0)
-                };
-                if let Some(blocks) = blocks {
-                    (*m).infile = (*m).infile.max(blocks);
-                    memfile::reovim_mf_sync(m, flags);
-                }
-                if check_char != 0 && crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail() {
-                    break;
-                }
-            }
+    for buf_ref in crate::value::window::host::buffers_live_iter() {
+        // SAFETY: `buf_ref` is a buffer of the buffer list, which nothing borrows.
+        let Some(mut buf_mut) = (unsafe { LiveBufferMut::from_raw(buf_ref.as_ptr()) }) else {
+            continue;
+        };
+        if !sync_buffer(&mut buf_mut, check_file != 0, check_char != 0, fsync) {
+            break;
         }
     }
 }
+
+/// Returns false if a character was typed.
+fn sync_buffer(
+    buf_mut: &mut LiveBufferMut<'_>,
+    check_file: bool,
+    check_char: bool,
+    fsync: bool,
+) -> bool {
+    if buffer_file(&buf_mut.as_ref()).is_none_or(|file| file.name().is_none()) {
+        return true;
+    }
+    ml_flush_live(buf_mut, false);
+    ml_find_live(buf_mut, 0, 2);
+    let buf_ref = buf_mut.as_ref();
+    if crate::value::window::host::is_buffer_changed(buf_ref)
+        && check_file
+        && (needs_translation(buf_mut) || reovim_storage::large_file::swap_needs_original(buf_ref))
+        && !buf_ref.read(buf::FULL_NAME).is_null()
+        && is_original_changed(buf_ref)
+    {
+        preserve(buf_mut, false, fsync, false);
+        reovim_base::editor_globals::set_did_check_timestamps(false);
+        reovim_base::editor_globals::set_need_check_timestamps(true);
+    }
+    if buffer_file(&buf_mut.as_ref()).is_none_or(|file| file.dirty() != Dirty::Yes) {
+        return true;
+    }
+    let changed = crate::value::window::host::is_buffer_changed(buf_mut.as_ref());
+    let flags = sync_all_flags(check_char, fsync, changed);
+    let blocks = if reovim_storage::large_file::is_active(buf_mut.as_ref()) {
+        sync_large_file(buf_mut, false, || {
+            let typed = check_char && reovim_upcall_l5i_os_char_avail();
+            if !typed {
+                super::native::line_breakcheck();
+            }
+            typed
+        })
+    } else {
+        Some(0)
+    };
+    if let Some(blocks) = blocks {
+        sync_behind(buf_mut, blocks, flags);
+    }
+    !(check_char && reovim_upcall_l5i_os_char_avail())
+}
+
+/// Writes the "changed" flag, 'fileformat' and 'fileencoding' to block 0, which is not locked for it.
+fn set_flags(buf_mut: &mut LiveBufferMut<'_>) {
+    let fileformat = fileformat(buf_mut.as_ref());
+    let zero = buffer_file(&buf_mut.as_ref()).and_then(|file| {
+        let id = file.find(BlockNr(0))?;
+        Some((id, ZeroBlock::read(file.block(id).data())?))
+    });
+    let Some((id, mut zero)) = zero else {
+        return;
+    };
+    let changed = buf_mut.read(buf::CHANGED) != 0;
+    set_dirty_and_fileformat(&mut zero.filename, changed, fileformat, true);
+    reovim_storage_add_encoding(&mut zero, buf_mut.as_ref());
+    if let Some(file) = &mut lines_mut(buf_mut).file {
+        let block = file.block_mut(id);
+        zero.write(block.data_mut());
+        block.mark_dirty();
+    }
+    memfile::sync(buf_mut, 8);
+}
+
 /// # Safety
-/// Header's map block is looked up without changing its lock state or hash order.
+/// `b` is a live buffer that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_set_flags(b: *mut c_void) {
     // SAFETY: Caller passes a live `buf_T` on the main thread.
-    unsafe {
-        let buf_ref = LiveBuffer::from_raw(b).expect("live buffer");
-        let m = buf_ref.read(buf::MEMFILE).cast::<memfile::MemFile>();
-        if m.is_null() {
-            return;
-        }
-        let block = memfile::lookup(&raw mut (*m).blocks, 0);
-        if block.is_null() {
-            return;
-        }
-        let z = &mut *(*block).data.cast::<ZeroBlock>();
-        set_dirty_and_fileformat(
-            &mut z.filename,
-            buf_ref.read(buf::CHANGED) != 0,
-            crate::options::option_retired::c_get_fileformat(b),
-            true,
-        );
-        reovim_storage_add_encoding(z, buf_ref);
-        (*block).flags |= 1;
-        memfile::reovim_mf_sync(m, 8);
-    }
+    set_flags(&mut unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer"));
 }
 pub fn reovim_storage_goto_byte(count: i32) {
     let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
@@ -1125,13 +1149,13 @@ mod tests {
             BufferSweepMode::CloseUnmodified
         );
 
-        let z = super::super::empty_zero_block();
+        let z = ZeroBlock::empty();
         assert_eq!(z.id, [0, 0]);
         assert_eq!(z.magic_long, 0);
         assert_eq!(z.filename[899], 0);
         assert!(!zero_block_header_matches(&z));
 
-        let mut valid = super::super::empty_zero_block();
+        let mut valid = ZeroBlock::empty();
         init_zero_block_magic(&mut valid);
         assert!(zero_block_header_matches(&valid));
         valid.filename[899] = 0x55;

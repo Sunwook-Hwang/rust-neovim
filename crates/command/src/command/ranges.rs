@@ -11,7 +11,7 @@ use core::{
     iter, mem, ptr, slice,
 };
 use reovim_base::arena::TabpageId;
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, alist, win};
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, win};
 
 #[inline(always)]
 pub(crate) fn first_buffer() -> *mut *mut c_void {
@@ -33,6 +33,11 @@ pub(crate) fn cur_buffer() -> *mut c_void {
 #[inline(always)]
 pub(crate) fn live_buffer<'a>() -> LiveBuffer<'a> {
     crate::value::window::host::curbuf_live().expect("curbuf is non-null")
+}
+/// The current buffer, for calls that load or change its lines.
+#[inline(always)]
+pub(crate) fn live_buffer_mut<'a>() -> LiveBufferMut<'a> {
+    crate::value::window::host::curbuf_live_mut().expect("curbuf is non-null")
 }
 /// The current window, for field reads.
 #[inline(always)]

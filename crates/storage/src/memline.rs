@@ -1,7 +1,7 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::chunk_index::{CHUNK_HALF, CHUNK_MAX, ChunkIndex, Extent, Located};
 use crate::large_file::{self, Replacements, StoreKey};
-use crate::memfile::{self, Block, MemFile};
+use crate::memfile::{Block, BlockId, BlockNr, Dirty, MemFile};
 use crate::upcalls::{
     reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_utf_head_off,
     reovim_upcall_l3_utfc_ptr2len, reovim_upcall_opt_reovim_get_fileformat,
@@ -12,17 +12,14 @@ use reovim_base::{
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     garray::string_len,
     text_unicode::utflen_slice,
-    typed_refs::{
-        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfileMut, MemfileTag,
-        buf,
-    },
+    typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf},
 };
 
 use core::{
     ffi::{CStr, c_void},
     mem,
     ops::Range,
-    ptr::{self, NonNull},
+    ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 mod lines;
@@ -54,7 +51,7 @@ pub const B_P_FIXEOL: usize = 10384;
 pub const B_P_BIN: usize = 10136;
 pub const B_P_EOL: usize = 10380;
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Stack {
     pub number: i64,
     pub low: i32,
@@ -87,10 +84,10 @@ pub struct DataBlock {
 }
 pub(crate) const DATA_HEADER_BYTES: usize = mem::offset_of!(DataBlock, indices);
 pub(crate) const POINTER_HEADER_BYTES: usize = mem::offset_of!(PointerBlock, entries);
+const ENTRY_BYTES: usize = mem::size_of::<Entry>();
 /// `offsetof(buf_T, b_ml)`.
 pub const LINES_OFFSET: usize = 8;
 const BUF_LINES_STRUCT: FieldOffset<BufferTag, Lines> = FieldOffset::new(LINES_OFFSET);
-const BUF_MEMFILE: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(memfile::BUFFER_MEMFILE);
 /// `offsetof(buf_T, b_prev_line_count)`.
 pub const PREVIOUS_LINES: usize = 12648;
 
@@ -102,9 +99,20 @@ pub(crate) fn current_live_mut<'a>() -> Option<LiveBufferMut<'a>> {
 
 /// Borrows the embedded [`Lines`] controller inside a live mutable buffer.
 #[inline]
-fn lines_mut<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Lines {
+pub fn lines_mut<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Lines {
     // SAFETY: `LiveBufferMut` guarantees `buf` is live for `'a` and `LINES_OFFSET` matches `buf_T.b_ml`.
     unsafe { &mut *buf.field_ptr(BUF_LINES_STRUCT) }
+}
+
+const BUF_FILE: FieldOffset<BufferTag, Option<Box<MemFile>>> =
+    FieldOffset::new(crate::memfile::BUFFER_MEMFILE);
+
+/// The memfile of a loaded buffer. Nothing that runs editor code or uses the editor's allocator may
+/// be called while it is borrowed.
+#[inline]
+pub fn buffer_file<'a>(buf: &'a LiveBuffer<'_>) -> Option<&'a MemFile> {
+    // SAFETY: the buffer is live and `b_ml.ml_mfp` is at this offset, as `Lines::file`.
+    unsafe { &*buf.field_ptr(BUF_FILE) }.as_deref()
 }
 
 #[inline]
@@ -157,6 +165,14 @@ fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]
     line[range.start..end].copy_from_slice(with);
 }
 
+/// An owned copy of the cached line.
+fn dup_cached(buf: &mut LiveBufferMut<'_>) -> *mut u8 {
+    // The allocator may release the blocks of `buf`, so its lines must not be borrowed meanwhile.
+    let text: *const [u8] = lines_mut(buf).cached_text();
+    // SAFETY: the cached line is an allocation or in the locked block; the allocator frees neither.
+    new_line(&[unsafe { &*text }])
+}
+
 #[inline]
 fn free_raw_bytes(ptr: *mut u8) {
     if !ptr.is_null() {
@@ -165,110 +181,185 @@ fn free_raw_bytes(ptr: *mut u8) {
     }
 }
 
-/// Non-`Copy` handle to a memfile `Block` currently locked in memory.
-struct BlockHandle {
-    ptr: NonNull<Block>,
+/// Reads the `N` bytes at `at` of a header.
+#[inline(always)]
+fn field<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    bytes[at..][..N].try_into().unwrap()
 }
 
-impl BlockHandle {
+/// The header of a data block, laid out in the swap file as [`DataBlock`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataHeader {
+    pub id: u16,
+    pub free: u32,
+    pub start: u32,
+    pub end: u32,
+    pub count: i64,
+}
+
+impl DataHeader {
+    /// Whatever the block says about itself; `None` if it is too short for a header.
     #[inline]
-    fn as_ptr(&self) -> *mut Block {
-        self.ptr.as_ptr()
+    pub fn read(block: &[u8]) -> Option<Self> {
+        let bytes = block.first_chunk::<DATA_HEADER_BYTES>()?;
+        Some(Self {
+            id: u16::from_ne_bytes(field(bytes, mem::offset_of!(DataBlock, id))),
+            free: u32::from_ne_bytes(field(bytes, mem::offset_of!(DataBlock, free))),
+            start: u32::from_ne_bytes(field(bytes, mem::offset_of!(DataBlock, start))),
+            end: u32::from_ne_bytes(field(bytes, mem::offset_of!(DataBlock, end))),
+            count: i64::from_ne_bytes(field(bytes, mem::offset_of!(DataBlock, count))),
+        })
     }
 
-    /// Locks and borrows the underlying `DataBlock` or `PointerBlock` header and body disjointly.
-    fn lock(&mut self) -> Option<LockedBlock<'_>> {
-        // SAFETY: `BlockHandle` guarantees `self.ptr` points to a live locked `memfile::Block`
-        // with an initialized `DataBlock` or `PointerBlock` payload whose bounds fit `block.data`.
-        unsafe {
-            let block = &mut *self.ptr.as_ptr();
-            let raw_data = block.data.cast::<u8>();
-            if raw_data.is_null() {
-                return None;
-            }
-            let block_number = block.number;
-            let block_pages = block.pages as i32;
-            let id = ptr::read(raw_data.cast::<u16>());
-            if id == DATA {
-                let end = ptr::read(raw_data.cast::<DataBlock>()).end as usize;
-                assert!(end >= DATA_HEADER_BYTES);
-                let raw = core::slice::from_raw_parts_mut(raw_data, end);
-                let (hdr_bytes, body) = raw.split_at_mut(DATA_HEADER_BYTES);
-                let header = &mut *hdr_bytes.as_mut_ptr().cast::<DataBlock>();
-                Some(LockedBlock::Data(LockedDataBlock {
-                    number: block_number,
-                    pages: block_pages,
-                    header,
-                    body,
-                }))
-            } else if id == POINTER {
-                let maximum = usize::from(ptr::read(raw_data.cast::<PointerBlock>()).maximum);
-                let total = POINTER_HEADER_BYTES + maximum * mem::size_of::<Entry>();
-                let raw = core::slice::from_raw_parts_mut(raw_data, total);
-                let (hdr_bytes, ent_bytes) = raw.split_at_mut(POINTER_HEADER_BYTES);
-                let header = &mut *hdr_bytes.as_mut_ptr().cast::<PointerBlock>();
-                let entries = core::slice::from_raw_parts_mut(
-                    ent_bytes.as_mut_ptr().cast::<Entry>(),
-                    maximum,
-                );
-                Some(LockedBlock::Pointer(LockedPointerBlock {
-                    number: block_number,
-                    header,
-                    entries,
-                }))
-            } else {
-                None
-            }
-        }
-    }
-
-    fn lock_data(&mut self) -> Option<LockedDataBlock<'_>> {
-        match self.lock()? {
-            LockedBlock::Data(db) => Some(db),
-            LockedBlock::Pointer(_) => None,
-        }
-    }
-
-    fn lock_pointer(&mut self) -> Option<LockedPointerBlock<'_>> {
-        match self.lock()? {
-            LockedBlock::Pointer(pb) => Some(pb),
-            LockedBlock::Data(_) => None,
-        }
+    /// Writes the fields and leaves the padding between them.
+    ///
+    /// # Panics
+    /// If the block is too short for a header.
+    #[inline]
+    pub fn write(self, block: &mut [u8]) {
+        let mut put = |at: usize, value: &[u8]| block[at..][..value.len()].copy_from_slice(value);
+        put(mem::offset_of!(DataBlock, id), &self.id.to_ne_bytes());
+        put(mem::offset_of!(DataBlock, free), &self.free.to_ne_bytes());
+        put(mem::offset_of!(DataBlock, start), &self.start.to_ne_bytes());
+        put(mem::offset_of!(DataBlock, end), &self.end.to_ne_bytes());
+        put(mem::offset_of!(DataBlock, count), &self.count.to_ne_bytes());
     }
 }
 
-struct LockedDataBlock<'a> {
+/// The header of a pointer block, laid out in the swap file as [`PointerBlock`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerHeader {
+    pub id: u16,
+    pub count: u16,
+    pub maximum: u16,
+}
+
+impl PointerHeader {
+    /// Whatever the block says about itself; `None` if it is too short for a header.
+    #[inline]
+    pub fn read(block: &[u8]) -> Option<Self> {
+        let bytes = block.first_chunk::<POINTER_HEADER_BYTES>()?;
+        Some(Self {
+            id: u16::from_ne_bytes(field(bytes, mem::offset_of!(PointerBlock, id))),
+            count: u16::from_ne_bytes(field(bytes, mem::offset_of!(PointerBlock, count))),
+            maximum: u16::from_ne_bytes(field(bytes, mem::offset_of!(PointerBlock, maximum))),
+        })
+    }
+
+    /// Writes the fields and leaves the padding behind them.
+    ///
+    /// # Panics
+    /// If the block is too short for a header.
+    #[inline]
+    pub fn write(self, block: &mut [u8]) {
+        let mut put =
+            |at: usize, value: u16| block[at..][..2].copy_from_slice(&value.to_ne_bytes());
+        put(mem::offset_of!(PointerBlock, id), self.id);
+        put(mem::offset_of!(PointerBlock, count), self.count);
+        put(mem::offset_of!(PointerBlock, maximum), self.maximum);
+    }
+}
+
+impl Entry {
+    #[inline]
+    pub fn read(bytes: &[u8; ENTRY_BYTES]) -> Self {
+        Self {
+            number: i64::from_ne_bytes(field(bytes, mem::offset_of!(Entry, number))),
+            count: i32::from_ne_bytes(field(bytes, mem::offset_of!(Entry, count))),
+            old_line: i32::from_ne_bytes(field(bytes, mem::offset_of!(Entry, old_line))),
+            pages: i32::from_ne_bytes(field(bytes, mem::offset_of!(Entry, pages))),
+        }
+    }
+
+    /// Writes the fields and leaves the padding behind them.
+    #[inline]
+    pub fn write(self, bytes: &mut [u8; ENTRY_BYTES]) {
+        let mut put = |at: usize, value: &[u8]| bytes[at..][..value.len()].copy_from_slice(value);
+        put(mem::offset_of!(Entry, number), &self.number.to_ne_bytes());
+        put(mem::offset_of!(Entry, count), &self.count.to_ne_bytes());
+        put(
+            mem::offset_of!(Entry, old_line),
+            &self.old_line.to_ne_bytes(),
+        );
+        put(mem::offset_of!(Entry, pages), &self.pages.to_ne_bytes());
+    }
+}
+
+/// A data block: its header and the bytes behind it up to its end. Offsets of lines count from
+/// the start of the block.
+pub struct LockedDataBlock<'a> {
     number: i64,
     pages: i32,
-    header: &'a mut DataBlock,
+    header: &'a mut [u8; DATA_HEADER_BYTES],
     body: &'a mut [u8],
 }
 
 impl<'a> LockedDataBlock<'a> {
+    /// `None` if the block is not a data block or does not hold what its header says.
+    #[inline]
+    pub fn new(block: &'a mut Block) -> Option<Self> {
+        let (number, pages) = (block.number().0, block.pages() as i32);
+        let data = block.data_mut();
+        let header = DataHeader::read(data)?;
+        if header.id != DATA {
+            return None;
+        }
+        let (header, body) = data
+            .get_mut(..header.end as usize)?
+            .split_first_chunk_mut()?;
+        Some(Self {
+            number,
+            pages,
+            header,
+            body,
+        })
+    }
+
     #[inline]
     fn addr_range(&self) -> (usize, usize) {
-        let start = (&raw const *self.header) as usize;
-        (start, start + self.header.end as usize)
+        let start = self.header.as_ptr() as usize;
+        (start, start + self.end() as usize)
     }
 
     #[inline]
     fn end(&self) -> u32 {
-        self.header.end
+        (DATA_HEADER_BYTES + self.body.len()) as u32
     }
 
     #[inline]
     fn free(&self) -> u32 {
-        self.header.free
+        u32::from_ne_bytes(field(self.header, mem::offset_of!(DataBlock, free)))
+    }
+
+    #[inline]
+    fn set_free(&mut self, free: u32) {
+        self.header[mem::offset_of!(DataBlock, free)..][..4].copy_from_slice(&free.to_ne_bytes());
     }
 
     #[inline]
     fn start(&self) -> u32 {
-        self.header.start
+        u32::from_ne_bytes(field(self.header, mem::offset_of!(DataBlock, start)))
     }
 
     #[inline]
-    fn count(&self) -> usize {
-        self.header.count.max(0) as usize
+    fn set_start(&mut self, start: u32) {
+        self.header[mem::offset_of!(DataBlock, start)..][..4].copy_from_slice(&start.to_ne_bytes());
+    }
+
+    #[inline]
+    fn stored_count(&self) -> i64 {
+        i64::from_ne_bytes(field(self.header, mem::offset_of!(DataBlock, count)))
+    }
+
+    #[inline]
+    fn set_count(&mut self, count: i64) {
+        self.header[mem::offset_of!(DataBlock, count)..][..8].copy_from_slice(&count.to_ne_bytes());
+    }
+
+    /// Number of lines.
+    #[inline]
+    pub fn count(&self) -> usize {
+        self.stored_count().max(0) as usize
     }
 
     #[inline]
@@ -291,7 +382,7 @@ impl<'a> LockedDataBlock<'a> {
     #[inline]
     fn line_end(&self, i: usize) -> usize {
         if i == 0 {
-            self.header.end as usize
+            self.end() as usize
         } else {
             (self.index(i - 1) & MASK) as usize
         }
@@ -304,8 +395,9 @@ impl<'a> LockedDataBlock<'a> {
         (start, end - start)
     }
 
+    /// Line `i` of the block with its NUL.
     #[inline]
-    fn line_bytes(&self, i: usize) -> &[u8] {
+    pub fn line_bytes(&self, i: usize) -> &[u8] {
         let (start, len) = self.line_span(i);
         let rel = start - DATA_HEADER_BYTES;
         &self.body[rel..rel + len]
@@ -384,7 +476,7 @@ impl<'a> LockedDataBlock<'a> {
         (count - 1, breaks, true)
     }
 
-    /// Replaces line `index` in place if `self.header.free >= extra`.
+    /// Replaces line `index` in place if `self.free() >= extra`.
     fn replace_in_place(
         &mut self,
         count: usize,
@@ -395,11 +487,11 @@ impl<'a> LockedDataBlock<'a> {
         let len_with_nul = new_bytes.len() as i32 + i32::from(write_nul_byte);
         let (start, old_len) = self.line_span(index);
         let extra = len_with_nul - old_len as i32;
-        if (self.header.free as i32) < extra {
+        if (self.free() as i32) < extra {
             return None;
         }
         if extra != 0 && index + 1 < count {
-            let src_rel = self.header.start as usize - DATA_HEADER_BYTES;
+            let src_rel = self.start() as usize - DATA_HEADER_BYTES;
             let end_rel = start - DATA_HEADER_BYTES;
             let dst_rel = (src_rel as isize - extra as isize) as usize;
             self.body.copy_within(src_rel..end_rel, dst_rel);
@@ -410,8 +502,8 @@ impl<'a> LockedDataBlock<'a> {
         }
         let updated_idx = self.index(index).wrapping_sub(extra as u32);
         self.set_index(index, updated_idx);
-        self.header.free = self.header.free.wrapping_sub(extra as u32);
-        self.header.start = self.header.start.wrapping_sub(extra as u32);
+        self.set_free(self.free().wrapping_sub(extra as u32));
+        self.set_start(self.start().wrapping_sub(extra as u32));
         let new_start = (start as isize - extra as isize) as usize;
         let write_rel = new_start - DATA_HEADER_BYTES;
         self.body[write_rel..write_rel + new_bytes.len()].copy_from_slice(new_bytes);
@@ -426,18 +518,18 @@ impl<'a> LockedDataBlock<'a> {
         let len = text.len();
         let len_u32 = len as u32;
         let needed = len_u32 + 4;
-        self.header.start = self.header.start.wrapping_sub(len_u32);
-        self.header.free = self.header.free.wrapping_sub(needed);
-        self.header.count += 1;
+        self.set_start(self.start().wrapping_sub(len_u32));
+        self.set_free(self.free().wrapping_sub(needed));
+        self.set_count(self.stored_count() + 1);
         let slot = (index + 1) as usize;
         let write_start = if count > index + 1 {
             let offset = if index < 0 {
-                self.header.end as usize
+                self.end() as usize
             } else {
                 (self.index(index as usize) & MASK) as usize
             };
-            let old_start_rel = self.header.start as usize + len - DATA_HEADER_BYTES;
-            let dst_rel = self.header.start as usize - DATA_HEADER_BYTES;
+            let old_start_rel = self.start() as usize + len - DATA_HEADER_BYTES;
+            let dst_rel = self.start() as usize - DATA_HEADER_BYTES;
             let end_rel = offset - DATA_HEADER_BYTES;
             self.body.copy_within(old_start_rel..end_rel, dst_rel);
             let chunks = self.indices_chunks_mut(count as usize + 1);
@@ -449,7 +541,7 @@ impl<'a> LockedDataBlock<'a> {
             }
             (offset - len) as u32
         } else {
-            self.header.start
+            self.start()
         };
         let write_rel = write_start as usize - DATA_HEADER_BYTES;
         self.body[write_rel..write_rel + len].copy_from_slice(text);
@@ -465,9 +557,9 @@ impl<'a> LockedDataBlock<'a> {
 
     fn prepend_raw_line(&mut self, text: &[u8], mark: bool) {
         let len = text.len() as u32;
-        self.header.start = self.header.start.wrapping_sub(len);
-        self.header.free = self.header.free.wrapping_sub(len + 4);
-        let s = self.header.start;
+        self.set_start(self.start().wrapping_sub(len));
+        self.set_free(self.free().wrapping_sub(len + 4));
+        let s = self.start();
         self.set_index(0, if mark { s | MARK } else { s });
         let rel = s as usize - DATA_HEADER_BYTES;
         self.body[rel..rel + text.len()].copy_from_slice(text);
@@ -475,16 +567,16 @@ impl<'a> LockedDataBlock<'a> {
 
     fn append_raw_line(&mut self, slot: usize, text: &[u8], mark: bool) {
         let len = text.len() as u32;
-        self.header.start = self.header.start.wrapping_sub(len);
-        self.header.free = self.header.free.wrapping_sub(len + 4);
-        let s = self.header.start;
+        self.set_start(self.start().wrapping_sub(len));
+        self.set_free(self.free().wrapping_sub(len + 4));
+        let s = self.start();
         self.set_index(slot, if mark { s | MARK } else { s });
         let rel = s as usize - DATA_HEADER_BYTES;
         self.body[rel..rel + text.len()].copy_from_slice(text);
     }
 
     fn delete_range_at(&mut self, blk_count: usize, index: usize, k: usize, total_bytes: u32) {
-        let text_start = self.header.start as usize;
+        let text_start = self.start() as usize;
         let lo_start = (self.index(index + k - 1) & MASK) as usize;
         let src_rel = text_start - DATA_HEADER_BYTES;
         let end_rel = lo_start - DATA_HEADER_BYTES;
@@ -499,37 +591,103 @@ impl<'a> LockedDataBlock<'a> {
                 .wrapping_add(total_bytes)
                 .to_ne_bytes();
         }
-        self.header.free = self.header.free.wrapping_add(total_bytes + 4 * k as u32);
-        self.header.start = self.header.start.wrapping_add(total_bytes);
-        self.header.count -= k as i64;
+        self.set_free(self.free().wrapping_add(total_bytes + 4 * k as u32));
+        self.set_start(self.start().wrapping_add(total_bytes));
+        self.set_count(self.stored_count() - k as i64);
     }
 }
 
-struct LockedPointerBlock<'a> {
+/// A pointer block: its header and room for the entries it can have.
+pub struct LockedPointerBlock<'a> {
     number: i64,
-    header: &'a mut PointerBlock,
-    entries: &'a mut [Entry],
+    count: usize,
+    header: &'a mut [u8; POINTER_HEADER_BYTES],
+    entries: &'a mut [[u8; ENTRY_BYTES]],
 }
 
 impl<'a> LockedPointerBlock<'a> {
+    /// `None` if the block is not a pointer block or does not hold what its header says.
     #[inline]
-    fn active_entries(&self) -> &[Entry] {
-        &self.entries[..usize::from(self.header.count)]
+    pub fn new(block: &'a mut Block) -> Option<Self> {
+        let number = block.number().0;
+        let data = block.data_mut();
+        let PointerHeader { id, count, maximum } = PointerHeader::read(data)?;
+        if id != POINTER || count > maximum {
+            return None;
+        }
+        let (header, entries) = data.split_first_chunk_mut()?;
+        let entries = entries.as_chunks_mut().0.get_mut(..usize::from(maximum))?;
+        Some(Self {
+            number,
+            count: usize::from(count),
+            header,
+            entries,
+        })
     }
 
     #[inline]
-    fn active_entries_mut(&mut self) -> &mut [Entry] {
-        let count = usize::from(self.header.count);
-        &mut self.entries[..count]
+    fn set_count(&mut self, count: usize) {
+        self.count = count;
+        self.header[mem::offset_of!(PointerBlock, count)..][..2]
+            .copy_from_slice(&(count as u16).to_ne_bytes());
     }
+
+    #[inline]
+    fn has_room(&self) -> bool {
+        self.count < self.entries.len()
+    }
+
+    /// The entries in use.
+    #[inline]
+    pub fn active_entries(&self) -> impl Iterator<Item = Entry> {
+        self.entries[..self.count].iter().map(Entry::read)
+    }
+
+    /// Changes entry `index`, which must be in use.
+    #[inline]
+    pub fn update_active(&mut self, index: usize, change: impl FnOnce(&mut Entry)) {
+        assert!(index < self.count);
+        self.update(index, change);
+    }
+
+    #[inline]
+    fn update(&mut self, index: usize, change: impl FnOnce(&mut Entry)) {
+        let bytes = &mut self.entries[index];
+        let mut entry = Entry::read(bytes);
+        change(&mut entry);
+        entry.write(bytes);
+    }
+
+    /// Makes entry `index` point to the `lines` lines below `child`; `old_line` 0 keeps the old
+    /// line number that the entry has.
+    fn point_to(&mut self, index: usize, child: Child, old_line: i32) {
+        self.update(index, |entry| {
+            entry.number = child.number;
+            entry.count = child.lines;
+            entry.pages = child.pages;
+            if old_line != 0 {
+                entry.old_line = old_line;
+            }
+        });
+    }
+}
+
+/// A block and how many lines are in it or below it.
+#[derive(Clone, Copy)]
+struct Child {
+    number: i64,
+    lines: i32,
+    pages: i32,
 }
 
 enum LockedBlock<'a> {
-    Data(LockedDataBlock<'a>),
+    Data,
     Pointer(LockedPointerBlock<'a>),
 }
 
-enum NewDataSize {
+/// Size of a new data block.
+#[derive(Clone, Copy, Debug)]
+pub enum NewDataSize {
     Pages(i64),
     MinBytes(i64),
 }
@@ -563,7 +721,7 @@ impl Lines {
     /// its block, or a line `n` that does not exist (`???`), is copied once, up to a NUL
     /// ([`line_text`]).
     fn splice_cached(&mut self, n: i32, range: Range<usize>, with: &[u8]) {
-        let exists = n <= self.count() && !self.file.is_null();
+        let exists = n <= self.count() && self.file.is_some();
         let owned = exists && self.number == n && self.cache_is(CacheFlags::OWNED);
         let old = match (exists, owned) {
             (false, _) => b"???",
@@ -634,44 +792,59 @@ impl Lines {
         &line[..line.len() - 1]
     }
 
-    fn stack_allocated_mut(&mut self) -> &mut [Stack] {
-        let cap = self.capacity.max(0) as usize;
-        if cap == 0 || self.stack.is_null() {
-            &mut []
+    /// Data block `id` of the file, which must be locked.
+    #[inline]
+    pub fn data_block(&mut self, id: BlockId) -> Option<LockedDataBlock<'_>> {
+        LockedDataBlock::new(self.file.as_deref_mut()?.block_mut(id))
+    }
+
+    /// Pointer block `id` of the file, which must be locked.
+    #[inline]
+    pub fn pointer_block(&mut self, id: BlockId) -> Option<LockedPointerBlock<'_>> {
+        LockedPointerBlock::new(self.file.as_deref_mut()?.block_mut(id))
+    }
+
+    fn data_blocks(&mut self, ids: [BlockId; 2]) -> Option<[LockedDataBlock<'_>; 2]> {
+        let [left, right] = self.file.as_deref_mut()?.blocks_mut(ids);
+        Some([LockedDataBlock::new(left)?, LockedDataBlock::new(right)?])
+    }
+
+    fn pointer_blocks(&mut self, ids: [BlockId; 2]) -> Option<[LockedPointerBlock<'_>; 2]> {
+        let [left, right] = self.file.as_deref_mut()?.blocks_mut(ids);
+        Some([
+            LockedPointerBlock::new(left)?,
+            LockedPointerBlock::new(right)?,
+        ])
+    }
+
+    /// Block `id` as what it is; `None` if it is neither a data nor a pointer block.
+    #[inline]
+    fn tree_block(&mut self, id: BlockId) -> Option<LockedBlock<'_>> {
+        let block = self.file.as_deref_mut()?.block_mut(id);
+        if DataHeader::read(block.data())?.id == DATA {
+            LockedDataBlock::new(block).map(|_| LockedBlock::Data)
         } else {
-            // SAFETY: `self.stack` is allocated for `self.capacity` zero-initialized `Stack` items.
-            unsafe { core::slice::from_raw_parts_mut(self.stack, cap) }
+            LockedPointerBlock::new(block).map(LockedBlock::Pointer)
         }
     }
 
+    fn stack_allocated_mut(&mut self) -> &mut [Stack] {
+        self.stack.as_deref_mut().map_or(&mut [], Vec::as_mut_slice)
+    }
+
     fn stack_slice_mut(&mut self) -> &mut [Stack] {
-        let len = self.top.max(0) as usize;
-        let allocated = self.stack_allocated_mut();
-        let cap = allocated.len();
-        &mut allocated[..len.min(cap)]
+        let top = self.top;
+        &mut self.stack_allocated_mut()[..top]
     }
 
     fn ensure_stack_slot(&mut self) -> usize {
         let top = self.top;
-        if top == self.capacity {
-            let old_cap = self.capacity.max(0) as usize;
-            let new_cap = (self.capacity + 5).max(0) as usize;
-            self.capacity += 5;
-            // SAFETY: `self.stack` is null or `reovim_xrealloc`-managed for `new_cap` `Stack` items.
-            self.stack = unsafe {
-                reovim_xrealloc(self.stack.cast(), mem::size_of::<Stack>() * new_cap).cast()
-            };
-            if let Some(tail) = self.stack_allocated_mut().get_mut(old_cap..new_cap) {
-                tail.fill(Stack {
-                    number: 0,
-                    low: 0,
-                    high: 0,
-                    index: 0,
-                });
-            }
+        let stack = self.stack.get_or_insert_default();
+        if top == stack.len() {
+            stack.resize(top + 5, Stack::default());
         }
         self.top += 1;
-        top as usize
+        top
     }
 
     /// Stops keeping the byte offsets of the lines.
@@ -681,74 +854,129 @@ impl Lines {
     }
 }
 
+/// Locks block `number` of the memfile. A swap file that cannot be read is reported.
 #[inline]
-fn mf_get(mf: &LiveMemfileMut<'_>, number: i64, pages: u32) -> Option<BlockHandle> {
-    // SAFETY: `mf.as_ptr()` is a live `MemFile` and returns null or a newly locked `Block`.
-    let ptr = unsafe { memfile::reovim_mf_get(mf.as_ptr().cast(), number, pages) };
-    NonNull::new(ptr).map(|ptr| BlockHandle { ptr })
+pub fn get_block(buf: &mut LiveBufferMut<'_>, number: i64, pages: u32) -> Option<BlockId> {
+    let result = lines_mut(buf)
+        .file
+        .as_deref_mut()?
+        .get(BlockNr(number), pages);
+    result.unwrap_or_else(|error| {
+        error.report();
+        None
+    })
 }
 
+/// Unlocks block `id`, or reports that it was not locked.
 #[inline]
-fn mf_put(mf: &mut LiveMemfileMut<'_>, handle: BlockHandle, dirty: bool, infile: bool) {
-    // SAFETY: `mf` is live and `handle` transfers back exclusive lock ownership of its `Block`.
-    unsafe { memfile::reovim_mf_put(mf.as_ptr().cast(), handle.as_ptr(), dirty, infile) };
-}
-
-#[inline]
-fn mf_free(mf: &mut LiveMemfileMut<'_>, handle: BlockHandle) {
-    // SAFETY: `mf` is live and `handle` transfers exclusive lock ownership to be freed.
-    unsafe { memfile::reovim_mf_free(mf.as_ptr().cast(), handle.as_ptr()) };
-}
-
-#[inline]
-fn mf_new_data(
-    mf: &mut LiveMemfileMut<'_>,
-    negative: bool,
-    size: NewDataSize,
-) -> Option<BlockHandle> {
-    // SAFETY: `mf` is live and `reovim_mf_new` returns a newly locked `DataBlock` allocation.
-    unsafe {
-        let m = &*mf.as_ptr().cast::<MemFile>();
-        let page = i64::from(m.page_size);
-        let pages = match size {
-            NewDataSize::Pages(pages) => {
-                assert!(pages >= 0);
-                pages
-            }
-            NewDataSize::MinBytes(needed) => (needed + DATA_HEADER_BYTES as i64 + page - 1) / page,
-        };
-        let block = memfile::reovim_mf_new(mf.as_ptr().cast(), negative, pages as u32);
-        let ptr = NonNull::new(block)?;
-        let d = (*block).data.cast::<DataBlock>();
-        let end = (pages as u32).wrapping_mul(m.page_size);
-        (*d).id = DATA;
-        (*d).start = end;
-        (*d).end = end;
-        (*d).free = datablock_initial_free(end);
-        (*d).count = 0;
-        Some(BlockHandle { ptr })
+pub fn put_block(buf: &mut LiveBufferMut<'_>, id: BlockId, dirty: bool, infile: bool) {
+    let result = lines_mut(buf)
+        .file
+        .as_deref_mut()
+        .map_or(Ok(()), |file| file.put(id, dirty, infile));
+    if let Err(error) = result {
+        error.report();
     }
 }
 
 #[inline]
-fn mf_new_pointer(mf: &mut LiveMemfileMut<'_>) -> Option<BlockHandle> {
-    // SAFETY: `mf` is live and `reovim_mf_new` returns a newly locked 1-page `PointerBlock`.
-    unsafe {
-        let block = memfile::reovim_mf_new(mf.as_ptr().cast(), false, 1);
-        let ptr = NonNull::new(block)?;
-        let m = &*mf.as_ptr().cast::<MemFile>();
-        let p = (*block).data.cast::<PointerBlock>();
-        (*p).id = POINTER;
-        (*p).count = 0;
-        (*p).maximum = pointer_block_max_entries(m.page_size);
-        Some(BlockHandle { ptr })
+fn free_block(buf: &mut LiveBufferMut<'_>, id: BlockId) {
+    if let Some(file) = &mut lines_mut(buf).file {
+        file.free(id);
     }
 }
 
-#[inline]
-fn mf_translate_delete(mf: &mut LiveMemfileMut<'_>, number: i64) -> i64 {
-    // SAFETY: `mf` is a live `MemFile` with a valid negative-number translation table.
-    unsafe { memfile::reovim_mf_translate_delete(mf.as_ptr().cast(), number) }
+/// A new locked data block without lines.
+pub fn new_data_block(file: &mut MemFile, negative: bool, size: NewDataSize) -> BlockId {
+    let page = i64::from(file.page_size());
+    let pages = match size {
+        NewDataSize::Pages(pages) => {
+            assert!(pages >= 0);
+            pages
+        }
+        NewDataSize::MinBytes(needed) => (needed + DATA_HEADER_BYTES as i64 + page - 1) / page,
+    };
+    let end = (pages as u32).wrapping_mul(file.page_size());
+    let id = file.new_block(negative, pages as u32);
+    DataHeader {
+        id: DATA,
+        free: datablock_initial_free(end),
+        start: end,
+        end,
+        count: 0,
+    }
+    .write(file.block_mut(id).data_mut());
+    id
+}
+
+/// A new locked pointer block of one page without entries.
+pub fn new_pointer_block(file: &mut MemFile) -> BlockId {
+    let maximum = pointer_block_max_entries(file.page_size());
+    let id = file.new_block(false, 1);
+    PointerHeader {
+        id: POINTER,
+        count: 0,
+        maximum,
+    }
+    .write(file.block_mut(id).data_mut());
+    id
+}
+
+/// Which of the first blocks of a new memfile did not get its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstBlock {
+    Header,
+    Pointer,
+    Data,
+}
+
+/// Adds the pointer block and the data block of a buffer with one empty line behind block 0. The
+/// data block stays locked.
+pub fn add_first_blocks(file: &mut MemFile) -> Result<(), FirstBlock> {
+    let pointer = new_pointer_block(file);
+    if file.block(pointer).number() != BlockNr(1) {
+        return Err(FirstBlock::Pointer);
+    }
+    let mut block = LockedPointerBlock::new(file.block_mut(pointer)).ok_or(FirstBlock::Pointer)?;
+    block.set_count(1);
+    let child = Child {
+        number: 2,
+        lines: 1,
+        pages: 1,
+    };
+    block.point_to(0, child, 1);
+    // It was locked by `new_pointer_block`.
+    let _ = file.put(pointer, true, false);
+    let data = new_data_block(file, false, NewDataSize::Pages(1));
+    if file.block(data).number() != BlockNr(2) {
+        return Err(FirstBlock::Data);
+    }
+    let mut block = LockedDataBlock::new(file.block_mut(data)).ok_or(FirstBlock::Data)?;
+    block.append_raw_line(0, b"\0", false);
+    block.set_count(1);
+    Ok(())
+}
+
+/// Ends the time in which the changes of `buf` are not written to its swap file.
+pub fn allow_sync(buf: &mut LiveBufferMut<'_>) {
+    if let Some(file) = &mut lines_mut(buf).file
+        && file.dirty() == Dirty::NoSync
+    {
+        file.set_dirty(Dirty::Yes);
+    }
+}
+
+/// Takes the memfile out of `buf` and frees what else its memline holds.
+pub fn take_memfile(buf: &mut LiveBufferMut<'_>) -> Option<Box<MemFile>> {
+    let l = lines_mut(buf);
+    let file = l.file.take()?;
+    l.locked = None;
+    if l.number != 0 && l.cache_is(CacheFlags::OWNED) {
+        l.free_cached_text();
+    }
+    l.stack = None;
+    l.chunks = None;
+    Some(file)
 }
 #[inline(always)]
 pub fn recursive() -> i32 {
@@ -913,11 +1141,11 @@ pub(crate) fn find_stack_level(stack: &[Stack], line: i32) -> Option<usize> {
 /// Returns `Some((entry_index, child_low, child_high))`.
 #[inline]
 pub(crate) fn find_pointer_entry(
-    entries: &[Entry],
+    entries: impl Iterator<Item = Entry>,
     mut low: i32,
     line: i32,
 ) -> Option<(usize, i32, i32)> {
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in entries.enumerate() {
         let count = entry.count;
         low += count;
         if low > line {
@@ -930,14 +1158,6 @@ pub(crate) fn find_pointer_entry(
 pub unsafe fn lines(b: *mut c_void) -> *mut Lines {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe { BufferRef::from_raw_unchecked(b).raw_field(LINES_OFFSET) }
-}
-pub unsafe fn indices(d: *mut DataBlock) -> *mut u32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { ptr::addr_of_mut!((*d).indices).cast() }
-}
-pub unsafe fn entries(p: *mut PointerBlock) -> *mut Entry {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { ptr::addr_of_mut!((*p).entries).cast() }
 }
 fn error_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
     let l = lines_mut(buf);
@@ -957,7 +1177,7 @@ pub(crate) fn ml_get_line_bytes<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &
 pub fn ml_line_mut<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> Option<&'a mut [u8]> {
     let text = ml_get_impl_live(buf, n, true);
     let l = lines_mut(buf);
-    let held = !l.file.is_null() && n <= l.count() && l.number == n.max(1) && l.text == text;
+    let held = l.file.is_some() && n <= l.count() && l.number == n.max(1) && l.text == text;
     let len = usize::try_from(l.text_length).ok()?;
     if !held || text.is_null() || len == 0 {
         return None;
@@ -991,7 +1211,7 @@ pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [
         ml_get_impl_live(buf, n, false);
     }
     let l = lines_mut(buf);
-    if l.file.is_null() {
+    if l.file.is_none() {
         return b"\0";
     }
     if n > l.count() {
@@ -1013,13 +1233,13 @@ pub(crate) fn head_offset(line: &[u8], at: usize) -> i32 {
 pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
-    if l.file.is_null() {
+    if l.file.is_none() {
         return new_line(&[b""]);
     }
     if n > l.count() {
         return new_line(&[b"???"]);
     }
-    new_line(&[l.cached_text()])
+    dup_cached(buf)
 }
 
 fn ml_get_impl_live(buf: &mut LiveBufferMut<'_>, n: i32, change: bool) -> *mut u8 {
@@ -1049,7 +1269,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
 /// Whether `reovim_ml_get_impl(.., n, false, ..)` would return the cached line as is.
 #[inline(always)]
 fn read_cache_hit(l: &Lines, n: i32) -> bool {
-    !l.file.is_null()
+    l.file.is_some()
         && n <= l.count()
         && l.number == n.max(1)
         && (!allocate_lines() || l.cache_is(CacheFlags::OWNED))
@@ -1093,7 +1313,7 @@ pub unsafe fn ml_get_with_length(b: *mut c_void, n: i32) -> (*mut u8, i32) {
 fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *mut u8 {
     {
         let l = lines_mut(buf);
-        if l.file.is_null() {
+        if l.file.is_none() {
             l.text_length = 1;
             return c"".as_ptr().cast_mut().cast();
         }
@@ -1129,7 +1349,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 !l.cache_is(CacheFlags::OWNED)
             };
             if need_dup {
-                let duped = new_line(&[lines_mut(buf).cached_text()]);
+                let duped = dup_cached(buf);
                 lines_mut(buf).text = duped;
             }
             lines_mut(buf).set_cache(CacheFlags::OWNED | CacheFlags::BLOCK_CHANGED);
@@ -1155,7 +1375,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
             }
         };
         ml_flush_live(buf, false);
-        let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
+        let Some(handle) = ml_find_live(buf, n, 0x13) else {
             if recursive() == 0 {
                 add_recursive(1);
                 ml_error(1, buf, i64::from(n));
@@ -1165,14 +1385,14 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         };
         let index = (n - lines_mut(buf).low) as usize;
         let (start, end) = {
-            let Some(db) = handle.lock_data() else {
+            let Some(db) = lines_mut(buf).data_block(handle) else {
                 return error_line(buf, n);
             };
             let (start, len) = db.line_span(index);
             (start, start + len)
         };
-        let text_ptr = handle
-            .lock_data()
+        let text_ptr = lines_mut(buf)
+            .data_block(handle)
             .map_or(ptr::null_mut(), |mut db| db.line_mut_ptr(start));
         let l = lines_mut(buf);
         l.text = text_ptr;
@@ -1194,7 +1414,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         ml_deleted_cached_line(buf);
     }
     if allocate_lines() && !lines_mut(buf).cache_is(CacheFlags::OWNED) {
-        let duped = new_line(&[lines_mut(buf).cached_text()]);
+        let duped = dup_cached(buf);
         let l = lines_mut(buf);
         l.text = duped;
         l.set_cache(CacheFlags::ALLOCATED);
@@ -1208,7 +1428,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
 fn ml_get_length_live(buf: &mut LiveBufferMut<'_>, n: i32) -> i32 {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
-    if l.file.is_null() {
+    if l.file.is_none() {
         return 0;
     }
     if n > l.count() {
@@ -1335,13 +1555,16 @@ pub unsafe extern "C" fn reovim_ml_flush_deleted(
     bytes
 }
 
-fn ml_find_live(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<BlockHandle> {
+/// Locks and returns the data block of line `n`, and unlocks the one that was locked. `action`:
+/// 0x11 a line is deleted from the block, 0x12 one is added, 0x13 neither; without 0x10 a block
+/// that is locked already is unlocked first, and 2 does only that.
+pub fn ml_find_live(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<BlockId> {
     if is_large_file(buf) {
         return None;
     }
     {
         let l = lines_mut(buf);
-        if !l.locked.is_null() {
+        if let Some(locked) = l.locked {
             if action & 0x10 != 0 && l.low <= n && l.high >= n {
                 if action == 0x12 {
                     l.added += 1;
@@ -1350,19 +1573,13 @@ fn ml_find_live(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<Bloc
                     l.added -= 1;
                     l.high -= 1;
                 }
-                return NonNull::new(l.locked).map(|ptr| BlockHandle { ptr });
+                return Some(locked);
             }
-            let locked = l.locked;
             let dirty = l.cache_is(CacheFlags::BLOCK_DIRTY);
             let dirty_mod = l.cache_is(CacheFlags::BLOCK_POSITIVE);
             let added = l.added;
-            l.locked = ptr::null_mut();
-            if let (Some(mut mf), Some(ptr)) = (
-                buf.linked_mut::<MemfileTag>(BUF_MEMFILE),
-                NonNull::new(locked),
-            ) {
-                mf_put(&mut mf, BlockHandle { ptr }, dirty, dirty_mod);
-            }
+            l.locked = None;
+            put_block(buf, locked, dirty, dirty_mod);
             if added != 0 {
                 ml_lineadd_live(buf, added);
             }
@@ -1388,97 +1605,76 @@ fn ml_find_live(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<Bloc
             number = frame_nr;
             low = frame_low;
             high = frame_high;
-            l.top = top as i32;
+            l.top = top;
         } else {
             l.top = 0;
         }
     } else {
         lines_mut(buf).top = 0;
     }
-    while let Some(mut handle) = buf
-        .linked_mut::<MemfileTag>(BUF_MEMFILE)
-        .and_then(|mf| mf_get(&mf, number, pages as u32))
-    {
+    while let Some(id) = get_block(buf, number, pages as u32) {
         if action == 0x12 {
             high += 1;
         } else if action == 0x11 {
             high -= 1;
         }
-        match handle.lock() {
-            Some(LockedBlock::Data(_)) => {
-                let block_ptr = handle.as_ptr();
-                let l = lines_mut(buf);
-                l.locked = block_ptr;
+        let l = lines_mut(buf);
+        match l.tree_block(id) {
+            Some(LockedBlock::Data) => {
+                l.locked = Some(id);
                 l.low = low;
                 l.high = high;
                 l.added = 0;
                 l.clear_cache(CacheFlags::BLOCK_CHANGED);
-                return Some(handle);
+                return Some(id);
             }
-            Some(LockedBlock::Pointer(mut pb)) => {
+            Some(LockedBlock::Pointer(pb)) => {
                 let found = find_pointer_entry(pb.active_entries(), low, n);
                 let Some((index, child_low, child_high)) = found else {
-                    let count = lines_mut(buf).count();
+                    let count = l.count();
                     if n > count {
                         ml_error(3, buf, i64::from(n - count));
                     } else {
                         ml_error(4, buf, number);
                     }
-                    if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                        mf_put(&mut mf, handle, false, false);
-                    }
+                    put_block(buf, id, false, false);
                     break;
                 };
-                let frame_nr = number;
-                let frame_low = low;
-                let frame_high = high;
-                let mut dirty = false;
-                let next_nr;
-                {
-                    let entry = &mut pb.active_entries_mut()[index];
-                    number = entry.number;
-                    pages = entry.pages;
-                    low = child_low;
-                    high = child_high;
-                    next_nr = number;
-                }
-                if next_nr < 0
-                    && let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE)
-                {
-                    let translated = mf_translate_delete(&mut mf, next_nr);
-                    if next_nr != translated {
-                        number = translated;
-                        pb.active_entries_mut()[index].number = number;
-                        dirty = true;
+                let entry = Entry::read(&pb.entries[index]);
+                let child = match &mut l.file {
+                    Some(file) if entry.number < 0 => {
+                        file.translate_delete(BlockNr(entry.number)).0
                     }
+                    _ => entry.number,
+                };
+                let added = match action {
+                    0x11 => -1,
+                    0x12 => 1,
+                    _ => 0,
+                };
+                let dirty = child != entry.number || added != 0;
+                if dirty && let Some(mut pb) = l.pointer_block(id) {
+                    pb.update_active(index, |entry| {
+                        entry.number = child;
+                        entry.count += added;
+                    });
                 }
-                if action == 0x11 {
-                    pb.active_entries_mut()[index].count -= 1;
-                    dirty = true;
-                } else if action == 0x12 {
-                    pb.active_entries_mut()[index].count += 1;
-                    dirty = true;
-                }
-
-                {
-                    let l = lines_mut(buf);
-                    let top = l.ensure_stack_slot();
-                    l.stack_slice_mut()[top] = Stack {
-                        number: frame_nr,
-                        low: frame_low,
-                        high: frame_high,
-                        index: index as i32,
-                    };
-                }
-                if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                    mf_put(&mut mf, handle, dirty, false);
-                }
+                let top = l.ensure_stack_slot();
+                l.stack_slice_mut()[top] = Stack {
+                    number,
+                    low,
+                    high,
+                    index: index as i32,
+                };
+                put_block(buf, id, dirty, false);
+                number = child;
+                pages = entry.pages;
+                low = child_low;
+                high = child_high;
             }
             None => {
                 ml_error(2, buf, 0);
-                if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                    mf_put(&mut mf, handle, false, false);
-                }
+                put_block(buf, id, false, false);
                 break;
             }
         }
@@ -1492,58 +1688,25 @@ fn ml_find_live(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<Bloc
     None
 }
 
-/// # Safety
-/// Tree stack and Native maps share live ownership; failed insertion/deletion restores original counts.
-pub unsafe extern "C-unwind" fn reovim_ml_find(b: *mut c_void, n: i32, action: i32) -> *mut Block {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return ptr::null_mut();
-    };
-    ml_find_live(&mut buf, n, action).map_or(ptr::null_mut(), |h| h.as_ptr())
-}
-
-fn ml_add_stack_live(buf: &mut LiveBufferMut<'_>) -> i32 {
-    lines_mut(buf).ensure_stack_slot() as i32
-}
-
-/// # Safety
-/// The stack is owned by the buffer; reallocation preserves the Native growth increment.
-pub unsafe extern "C" fn reovim_ml_add_stack(b: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return 0;
-    };
-    ml_add_stack_live(&mut buf)
-}
-
 fn ml_lineadd_live(buf: &mut LiveBufferMut<'_>, count: i32) {
-    let mut index = lines_mut(buf).top - 1;
-    while index >= 0 {
+    for index in (0..lines_mut(buf).top).rev() {
         let (frame_nr, branch_idx) = {
             let l = lines_mut(buf);
-            let frame = &l.stack_slice_mut()[index as usize];
+            let frame = &l.stack_slice_mut()[index];
             (frame.number, frame.index)
         };
-        let Some(mut handle) = buf
-            .linked_mut::<MemfileTag>(BUF_MEMFILE)
-            .and_then(|mf| mf_get(&mf, frame_nr, 1))
-        else {
+        let Some(handle) = get_block(buf, frame_nr, 1) else {
             break;
         };
-        let Some(mut pb) = handle.lock_pointer() else {
-            if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                mf_put(&mut mf, handle, false, false);
-            }
+        let Some(mut pb) = lines_mut(buf).pointer_block(handle) else {
+            put_block(buf, handle, false, false);
             ml_error(5, buf, 0);
             break;
         };
-        pb.active_entries_mut()[branch_idx as usize].count += count;
+        pb.update_active(branch_idx as usize, |entry| entry.count += count);
 
-        lines_mut(buf).stack_slice_mut()[index as usize].high += count;
-        if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-            mf_put(&mut mf, handle, true, false);
-        }
-        index -= 1;
+        lines_mut(buf).stack_slice_mut()[index].high += count;
+        put_block(buf, handle, true, false);
     }
 }
 
@@ -1575,7 +1738,7 @@ pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
     {
         let l = lines_mut(buf);
         if l.number == 0
-            || l.file.is_null()
+            || l.file.is_none()
             || !l.cache_is(CacheFlags::LINE_DIRTY)
             || l.text.is_null()
         {
@@ -1599,7 +1762,7 @@ pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
 #[inline]
 fn datablock_replace_in_place(
     buf: &mut LiveBufferMut<'_>,
-    handle: &mut BlockHandle,
+    handle: BlockId,
     n: i32,
     new_bytes: &[u8],
     write_nul_byte: bool,
@@ -1611,7 +1774,7 @@ fn datablock_replace_in_place(
     let count = (high - low + 1) as usize;
     let index = (n - low) as usize;
     let (dst, extra) = {
-        let mut db = handle.lock_data()?;
+        let mut db = lines_mut(buf).data_block(handle)?;
         let (_, old_len) = db.line_span(index);
         let len_with_nul = new_bytes.len() as i32 + i32::from(write_nul_byte);
         if (db.free() as i32) < len_with_nul - old_len as i32 {
@@ -1625,10 +1788,10 @@ fn datablock_replace_in_place(
     Some((dst, extra))
 }
 
-fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
+pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
     {
         let l = lines_mut(buf);
-        if l.number == 0 || l.file.is_null() {
+        if l.number == 0 || l.file.is_none() {
             return;
         }
     }
@@ -1662,15 +1825,17 @@ fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
             let l = lines_mut(buf);
             (l.number, l.text, l.cached_bytes().to_vec())
         };
-        if let Some(mut handle) = ml_find_live(buf, n, 0x13) {
-            let replaced = datablock_replace_in_place(buf, &mut handle, n, &cached_copy, false);
+        if let Some(handle) = ml_find_live(buf, n, 0x13) {
+            let replaced = datablock_replace_in_place(buf, handle, n, &cached_copy, false);
             if let Some((_, extra)) = replaced {
                 if extra != 0 {
                     update_chunk(buf, n, extra, 3);
                 }
             } else {
                 let index = (n - lines_mut(buf).low) as usize;
-                let marked = handle.lock_data().is_some_and(|db| db.is_marked(index));
+                let marked = lines_mut(buf)
+                    .data_block(handle)
+                    .is_some_and(|db| db.is_marked(index));
 
                 ml_append_live(buf, n, &cached_copy, if marked { 2 } else { 0 });
                 ml_delete_live(buf, n, 0);
@@ -1702,31 +1867,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool) {
     ml_flush_live(&mut buf, noalloc);
 }
 
-/// # Safety
-/// The page count fits the Native unsigned block size; the allocated block remains locked.
-pub unsafe extern "C" fn reovim_ml_new_data(
-    m: *mut MemFile,
-    negative: bool,
-    pages: i64,
-) -> *mut Block {
-    // SAFETY: Caller guarantees `m` is a live `MemFile*`.
-    let Some(mut mf) = (unsafe { LiveMemfileMut::from_raw(m.cast()) }) else {
-        return ptr::null_mut();
-    };
-    mf_new_data(&mut mf, negative, NewDataSize::Pages(pages))
-        .map_or(ptr::null_mut(), |h| h.as_ptr())
-}
-
-/// # Safety
-/// Native page size can hold the pointer header; the new block remains locked.
-pub unsafe extern "C" fn reovim_ml_new_pointer(m: *mut MemFile) -> *mut Block {
-    // SAFETY: Caller guarantees `m` is a live `MemFile*`.
-    let Some(mut mf) = (unsafe { LiveMemfileMut::from_raw(m.cast()) }) else {
-        return ptr::null_mut();
-    };
-    mf_new_pointer(&mut mf).map_or(ptr::null_mut(), |h| h.as_ptr())
-}
-
 /// Starts the replacement of line `n`: another edited line leaves the cache, and the text line `n`
 /// has now is counted as deleted. An edited line has it in the cache, its block still holds the
 /// text from before the edit, so this must come before the cached text is dropped.
@@ -1743,7 +1883,7 @@ fn ml_begin_replace(buf: &mut LiveBufferMut<'_>, n: i32) {
 fn ml_count_deleted_line(buf: &mut LiveBufferMut<'_>, n: i32) {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
-    if l.file.is_null() {
+    if l.file.is_none() {
         ml_deleted_len_live(buf, b"");
     } else if n > l.count() {
         ml_deleted_len_live(buf, b"???");
@@ -1831,7 +1971,7 @@ fn ml_prepare_in_place_replace(
     buf: &mut LiveBufferMut<'_>,
     n: i32,
     text_addr: usize,
-) -> Option<BlockHandle> {
+) -> Option<BlockId> {
     let count = lines_mut(buf).count();
     if n < 1 || n > count {
         // No block holds such a line: Native only caches the text, and reports it when it flushes.
@@ -1842,8 +1982,8 @@ fn ml_prepare_in_place_replace(
         l.free_cached_text();
         l.clear_cache(CacheFlags::OWNED);
     }
-    let mut handle = ml_find_live(buf, n, 0x13)?;
-    let aliases_block = handle.lock_data().is_none_or(|db| {
+    let handle = ml_find_live(buf, n, 0x13)?;
+    let aliases_block = lines_mut(buf).data_block(handle).is_none_or(|db| {
         let (blk_start, blk_end) = db.addr_range();
         text_addr >= blk_start && text_addr < blk_end
     });
@@ -1852,7 +1992,7 @@ fn ml_prepare_in_place_replace(
 
 fn ml_replace_in_place_commit(
     buf: &mut LiveBufferMut<'_>,
-    handle: &mut BlockHandle,
+    handle: BlockId,
     n: i32,
     new_bytes: &[u8],
 ) -> bool {
@@ -1861,8 +2001,8 @@ fn ml_replace_in_place_commit(
         // The byte offsets start with the first change of the text size that leaves the cache:
         // an edit undone before that leaves none, which line2byte() shows.
         let index = (n - l.low) as usize;
-        let same_size = handle
-            .lock_data()
+        let same_size = l
+            .data_block(handle)
             .is_some_and(|db| db.line_span(index).1 == new_bytes.len() + 1);
         if !same_size {
             return false;
@@ -1914,9 +2054,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         }
         ml_begin_replace(&mut buf, n);
         if in_place {
-            if let Some(mut handle) = ml_prepare_in_place_replace(&mut buf, n, text as usize) {
+            if let Some(handle) = ml_prepare_in_place_replace(&mut buf, n, text as usize) {
                 let new_slice = core::slice::from_raw_parts(text, length);
-                if ml_replace_in_place_commit(&mut buf, &mut handle, n, new_slice) {
+                if ml_replace_in_place_commit(&mut buf, handle, n, new_slice) {
                     return 1;
                 }
             }
@@ -1929,7 +2069,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
 fn ml_mark_live(buf: &mut LiveBufferMut<'_>, n: i32) {
     {
         let l = lines_mut(buf);
-        if n < 1 || n > l.count() || l.file.is_null() {
+        if n < 1 || n > l.count() || l.file.is_none() {
             return;
         }
     }
@@ -1940,11 +2080,11 @@ fn ml_mark_live(buf: &mut LiveBufferMut<'_>, n: i32) {
         lines_mut(buf).set_cache(CacheFlags::BLOCK_DIRTY);
         return;
     }
-    let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
+    let Some(handle) = ml_find_live(buf, n, 0x13) else {
         return;
     };
     let index = (n - lines_mut(buf).low) as usize;
-    if let Some(mut db) = handle.lock_data() {
+    if let Some(mut db) = lines_mut(buf).data_block(handle) {
         db.set_mark(index);
     }
     lines_mut(buf).set_cache(CacheFlags::BLOCK_DIRTY);
@@ -1959,7 +2099,7 @@ pub fn reovim_ml_mark(n: i32) {
 }
 
 fn ml_first_marked_live(buf: &mut LiveBufferMut<'_>) -> i32 {
-    if lines_mut(buf).file.is_null() {
+    if lines_mut(buf).file.is_none() {
         return 0;
     }
     let mut n = lowest();
@@ -1974,7 +2114,7 @@ fn ml_first_marked_live(buf: &mut LiveBufferMut<'_>) -> i32 {
         return found;
     }
     while n <= lines_mut(buf).count() {
-        let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
+        let Some(handle) = ml_find_live(buf, n, 0x13) else {
             return 0;
         };
         let (low, high) = {
@@ -1982,8 +2122,8 @@ fn ml_first_marked_live(buf: &mut LiveBufferMut<'_>) -> i32 {
             (l.low, l.high)
         };
         let count = (high - low + 1) as usize;
-        let found_idx = handle
-            .lock_data()
+        let found_idx = lines_mut(buf)
+            .data_block(handle)
             .and_then(|mut db| db.pop_first_marked(count, (n - low).max(0) as usize));
         if let Some(found_idx) = found_idx {
             let found_line = low + found_idx as i32;
@@ -2005,7 +2145,7 @@ pub fn reovim_ml_first_marked() -> i32 {
 }
 
 fn ml_clear_marked_live(buf: &mut LiveBufferMut<'_>) {
-    if lines_mut(buf).file.is_null() {
+    if lines_mut(buf).file.is_none() {
         return;
     }
     let mut n = lowest();
@@ -2018,7 +2158,7 @@ fn ml_clear_marked_live(buf: &mut LiveBufferMut<'_>) {
         return;
     }
     while n <= lines_mut(buf).count() {
-        let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
+        let Some(handle) = ml_find_live(buf, n, 0x13) else {
             return;
         };
         let (low, high) = {
@@ -2026,8 +2166,8 @@ fn ml_clear_marked_live(buf: &mut LiveBufferMut<'_>) {
             (l.low, l.high)
         };
         let count = (high - low + 1) as usize;
-        let cleared = handle
-            .lock_data()
+        let cleared = lines_mut(buf)
+            .data_block(handle)
             .is_some_and(|mut db| db.clear_marked(count, (n - low).max(0) as usize));
         if cleared {
             lines_mut(buf).set_cache(CacheFlags::BLOCK_DIRTY);
@@ -2060,6 +2200,92 @@ pub struct ZeroBlock {
     pub magic_short: i16,
     pub magic_char: i8,
 }
+
+const ZERO_BLOCK_BYTES: usize = mem::size_of::<ZeroBlock>();
+
+impl ZeroBlock {
+    /// The name of the original file. As in nvim a name that fills its field goes on in the number
+    /// behind it.
+    pub fn file_name(&self) -> Vec<u8> {
+        let name = self.filename.iter().copied();
+        name.chain(self.magic_long.to_ne_bytes())
+            .take_while(|&byte| byte != 0)
+            .collect()
+    }
+
+    /// A header of zeros.
+    pub const fn empty() -> Self {
+        Self {
+            id: [0; 2],
+            version: [0; 10],
+            page_size: [0; 4],
+            mtime: [0; 4],
+            inode: [0; 4],
+            pid: [0; 4],
+            user: [0; 40],
+            hostname: [0; 40],
+            filename: [0; 900],
+            magic_long: 0,
+            magic_int: 0,
+            magic_short: 0,
+            magic_char: 0,
+        }
+    }
+
+    /// Whatever block 0 says; `None` if it is too short for a header.
+    pub fn read(block: &[u8]) -> Option<Self> {
+        let bytes = block.first_chunk::<ZERO_BLOCK_BYTES>()?;
+        Some(Self {
+            id: field(bytes, mem::offset_of!(ZeroBlock, id)),
+            version: field(bytes, mem::offset_of!(ZeroBlock, version)),
+            page_size: field(bytes, mem::offset_of!(ZeroBlock, page_size)),
+            mtime: field(bytes, mem::offset_of!(ZeroBlock, mtime)),
+            inode: field(bytes, mem::offset_of!(ZeroBlock, inode)),
+            pid: field(bytes, mem::offset_of!(ZeroBlock, pid)),
+            user: field(bytes, mem::offset_of!(ZeroBlock, user)),
+            hostname: field(bytes, mem::offset_of!(ZeroBlock, hostname)),
+            filename: field(bytes, mem::offset_of!(ZeroBlock, filename)),
+            magic_long: i64::from_ne_bytes(field(bytes, mem::offset_of!(ZeroBlock, magic_long))),
+            magic_int: i32::from_ne_bytes(field(bytes, mem::offset_of!(ZeroBlock, magic_int))),
+            magic_short: i16::from_ne_bytes(field(bytes, mem::offset_of!(ZeroBlock, magic_short))),
+            magic_char: i8::from_ne_bytes(field(bytes, mem::offset_of!(ZeroBlock, magic_char))),
+        })
+    }
+
+    /// Writes the fields and leaves the padding behind them.
+    ///
+    /// # Panics
+    /// If the block is too short for a header.
+    pub fn write(&self, block: &mut [u8]) {
+        let mut put = |at: usize, value: &[u8]| block[at..][..value.len()].copy_from_slice(value);
+        put(mem::offset_of!(ZeroBlock, id), &self.id);
+        put(mem::offset_of!(ZeroBlock, version), &self.version);
+        put(mem::offset_of!(ZeroBlock, page_size), &self.page_size);
+        put(mem::offset_of!(ZeroBlock, mtime), &self.mtime);
+        put(mem::offset_of!(ZeroBlock, inode), &self.inode);
+        put(mem::offset_of!(ZeroBlock, pid), &self.pid);
+        put(mem::offset_of!(ZeroBlock, user), &self.user);
+        put(mem::offset_of!(ZeroBlock, hostname), &self.hostname);
+        put(mem::offset_of!(ZeroBlock, filename), &self.filename);
+        put(
+            mem::offset_of!(ZeroBlock, magic_long),
+            &self.magic_long.to_ne_bytes(),
+        );
+        put(
+            mem::offset_of!(ZeroBlock, magic_int),
+            &self.magic_int.to_ne_bytes(),
+        );
+        put(
+            mem::offset_of!(ZeroBlock, magic_short),
+            &self.magic_short.to_ne_bytes(),
+        );
+        put(
+            mem::offset_of!(ZeroBlock, magic_char),
+            &self.magic_char.to_ne_bytes(),
+        );
+    }
+}
+
 pub extern "C-unwind" fn reovim_ml_get(n: i32) -> *mut u8 {
     let Some(mut buf) = current_live_mut() else {
         return ptr::null_mut();
@@ -2177,8 +2403,8 @@ pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
 /// opened when it is the current one; the line cache and block stack of a closed one are freed memory.
 fn ensure_open(buf: &mut LiveBufferMut<'_>) -> bool {
     // SAFETY: Opening only needs a live current buffer, which it leaves in place.
-    !lines_mut(buf).file.is_null()
-        || (unsafe { reovim_upcall_l2_ml_open_buffer() } != 0 && !lines_mut(buf).file.is_null())
+    lines_mut(buf).file.is_some()
+        || (unsafe { reovim_upcall_l2_ml_open_buffer() } != 0 && lines_mut(buf).file.is_some())
 }
 
 /// Makes `text` line `n` of a buffer that mirrors something else (a terminal screen). A line that
@@ -2204,7 +2430,7 @@ pub fn ml_undone_to_no_lines(buf: &mut LiveBufferMut<'_>) {
 /// The buffer forgets its lines and its memfile, which another buffer owns now.
 pub fn ml_forget_lines(buf: &mut LiveBufferMut<'_>) {
     let l = lines_mut(buf);
-    l.file = ptr::null_mut();
+    l.file = None;
     l.open_without_lines();
 }
 
@@ -2220,8 +2446,8 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noal
     ml_begin_replace(buf, n);
     if !noalloc
         && !is_large_file(buf)
-        && let Some(mut handle) = ml_prepare_in_place_replace(buf, n, bytes.as_ptr() as usize)
-        && ml_replace_in_place_commit(buf, &mut handle, n, bytes)
+        && let Some(handle) = ml_prepare_in_place_replace(buf, n, bytes.as_ptr() as usize)
+        && ml_replace_in_place_commit(buf, handle, n, bytes)
     {
         return 1;
     }
@@ -2241,14 +2467,14 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
         let l = lines_mut(&mut buf);
         if l.number != n
             || l.cache_is(CacheFlags::OWNED)
-            || l.file.is_null()
+            || l.file.is_none()
             || l.text_length != expected_len
             || updates_active
         {
             return false;
         }
     }
-    let Some(mut handle) = ml_find_live(&mut buf, n, 0x13) else {
+    let Some(handle) = ml_find_live(&mut buf, n, 0x13) else {
         return false;
     };
     let (low, _high) = {
@@ -2257,7 +2483,7 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     };
     let index = (n - low) as usize;
     let old = {
-        let Some(mut db) = handle.lock_data() else {
+        let Some(mut db) = lines_mut(&mut buf).data_block(handle) else {
             return false;
         };
         let (start, old_len) = db.line_span(index);
@@ -2281,7 +2507,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
     let len = text.len() as i32;
     {
         let l = lines_mut(buf);
-        if n > l.count() || l.file.is_null() {
+        if n > l.count() || l.file.is_none() {
             return 0;
         }
     }
@@ -2319,7 +2545,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
     };
     let need_next_block = {
         let l_count = lines_mut(buf).count();
-        let Some(db) = handle.lock_data() else {
+        let Some(db) = lines_mut(buf).data_block(handle) else {
             return 0;
         };
         i64::from(db.free()) < needed && index == count - 1 && n < l_count
@@ -2344,12 +2570,12 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
         buf.write(buf::PREV_LINE_COUNT, cur_count);
     }
     lines_mut(buf).line_added();
-    let fits_in_block = handle
-        .lock_data()
+    let fits_in_block = lines_mut(buf)
+        .data_block(handle)
         .is_some_and(|db| i64::from(db.free()) >= needed);
     if fits_in_block {
         {
-            let Some(mut db) = handle.lock_data() else {
+            let Some(mut db) = lines_mut(buf).data_block(handle) else {
                 return 0;
             };
             db.insert_line_at(count, index, text, flags & 2 != 0);
@@ -2373,7 +2599,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                 data_moved = 0;
                 total_moved = 0;
             } else {
-                let Some(db) = handle.lock_data() else {
+                let Some(db) = lines_mut(buf).data_block(handle) else {
                     return 0;
                 };
                 data_moved = ((db.index(index as usize) & MASK) - db.start()) as i32;
@@ -2387,46 +2613,36 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                 }
             }
         }
-        let Some(new_handle) = buf
-            .linked_mut::<MemfileTag>(BUF_MEMFILE)
-            .and_then(|mut mf| mf_new_data(&mut mf, flags & 1 != 0, NewDataSize::MinBytes(needed)))
-        else {
+        let Some(file) = &mut lines_mut(buf).file else {
             return 0;
         };
-        assert_ne!(handle.as_ptr(), new_handle.as_ptr());
-        let (mut left_h, mut right_h, mut left_count, mut right_count) = if index < 0 {
+        let new_handle = new_data_block(file, flags & 1 != 0, NewDataSize::MinBytes(needed));
+        let (left_h, right_h, mut left_count, mut right_count) = if index < 0 {
             (new_handle, handle, 0, count)
         } else {
             (handle, new_handle, count, 0)
         };
-        let (mut left_nr, mut right_nr, mut left_pages, mut right_pages);
+        let (mut left, mut right);
         {
-            let Some(mut dl) = left_h.lock_data() else {
+            let Some([mut dl, mut dr]) = lines_mut(buf).data_blocks([left_h, right_h]) else {
                 return 0;
             };
-            let Some(mut dr) = right_h.lock_data() else {
-                return 0;
-            };
-            left_nr = dl.number;
-            right_nr = dr.number;
-            left_pages = dl.pages;
-            right_pages = dr.pages;
             if !in_left {
                 dr.prepend_raw_line(text, flags & 2 != 0);
                 right_count += 1;
             }
             if moved != 0 {
-                let dr_new_start = dr.header.start.wrapping_sub(data_moved as u32);
-                dr.header.start = dr_new_start;
-                dr.header.free = dr.header.free.wrapping_sub(total_moved as u32);
-                let dl_rel = dl.header.start as usize - DATA_HEADER_BYTES;
+                let dr_new_start = dr.start().wrapping_sub(data_moved as u32);
+                dr.set_start(dr_new_start);
+                dr.set_free(dr.free().wrapping_sub(total_moved as u32));
+                let dl_rel = dl.start() as usize - DATA_HEADER_BYTES;
                 let dr_rel = dr_new_start as usize - DATA_HEADER_BYTES;
                 let moved_bytes = data_moved as usize;
                 dr.body[dr_rel..dr_rel + moved_bytes]
                     .copy_from_slice(&dl.body[dl_rel..dl_rel + moved_bytes]);
-                let offset = dr_new_start.wrapping_sub(dl.header.start);
-                dl.header.start = dl.header.start.wrapping_add(data_moved as u32);
-                dl.header.free = dl.header.free.wrapping_add(total_moved as u32);
+                let offset = dr_new_start.wrapping_sub(dl.start());
+                dl.set_start(dl.start().wrapping_add(data_moved as u32));
+                dl.set_free(dl.free().wrapping_add(total_moved as u32));
                 for (to, from) in
                     (right_count as usize..).zip((index + 1) as usize..left_count as usize)
                 {
@@ -2439,8 +2655,18 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                 dl.append_raw_line(left_count as usize, text, flags & 2 != 0);
                 left_count += 1;
             }
-            dl.header.count = i64::from(left_count);
-            dr.header.count = i64::from(right_count);
+            dl.set_count(i64::from(left_count));
+            dr.set_count(i64::from(right_count));
+            left = Child {
+                number: dl.number,
+                lines: left_count,
+                pages: dl.pages,
+            };
+            right = Child {
+                number: dr.number,
+                lines: right_count,
+                pages: dr.pages,
+            };
         }
         let (mut old_left, mut old_right) = if index < 0 {
             (n + 1, 0)
@@ -2454,9 +2680,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
             lines_mut(buf).set_cache(CacheFlags::BLOCK_POSITIVE);
         }
         let new_put = if index < 0 { left_h } else { right_h };
-        if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-            mf_put(&mut mf, new_put, true, false);
-        }
+        put_block(buf, new_put, true, false);
         let lineadd = {
             let l = lines_mut(buf);
             let a = l.added;
@@ -2464,159 +2688,114 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
             a
         };
         ml_find_live(buf, 0, 2);
-        let mut stack_index = lines_mut(buf).top - 1;
-        while stack_index >= 0 {
+        let mut depth = lines_mut(buf).top;
+        while depth > 0 {
             let (frame_nr, branch) = {
                 let l = lines_mut(buf);
-                let frame = &l.stack_slice_mut()[stack_index as usize];
+                let frame = &l.stack_slice_mut()[depth - 1];
                 (frame.number, frame.index)
             };
-            let Some(mut ptr_h) = buf
-                .linked_mut::<MemfileTag>(BUF_MEMFILE)
-                .and_then(|mf| mf_get(&mf, frame_nr, 1))
-            else {
+            let Some(mut ptr_h) = get_block(buf, frame_nr, 1) else {
                 return 0;
             };
-            let room_in_parent = match ptr_h.lock_pointer() {
-                Some(pb) => pb.header.count < pb.header.maximum,
+            let room_in_parent = match lines_mut(buf).pointer_block(ptr_h) {
+                Some(pb) => pb.has_room(),
                 None => {
                     ml_error(7, buf, 0);
-                    if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                        mf_put(&mut mf, ptr_h, false, false);
-                    }
+                    put_block(buf, ptr_h, false, false);
                     return 0;
                 }
             };
             if room_in_parent {
                 {
-                    let Some(pb) = ptr_h.lock_pointer() else {
+                    let Some(mut pb) = lines_mut(buf).pointer_block(ptr_h) else {
                         return 0;
                     };
-                    let p_count = usize::from(pb.header.count);
+                    let p_count = pb.count;
                     let branch_u = branch as usize;
                     if branch_u + 1 < p_count {
                         pb.entries.copy_within(branch_u + 1..p_count, branch_u + 2);
                     }
-                    pb.header.count += 1;
-                    pb.entries[branch_u].count = left_count;
-                    pb.entries[branch_u].number = left_nr;
-                    pb.entries[branch_u].pages = left_pages;
-                    pb.entries[branch_u + 1].count = right_count;
-                    pb.entries[branch_u + 1].number = right_nr;
-                    pb.entries[branch_u + 1].pages = right_pages;
-                    if old_left != 0 {
-                        pb.entries[branch_u].old_line = old_left;
-                    }
-                    if old_right != 0 {
-                        pb.entries[branch_u + 1].old_line = old_right;
-                    }
+                    pb.set_count(p_count + 1);
+                    pb.point_to(branch_u, left, old_left);
+                    pb.point_to(branch_u + 1, right, old_right);
                 }
-                if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                    mf_put(&mut mf, ptr_h, true, false);
-                }
-                lines_mut(buf).top = stack_index + 1;
+                put_block(buf, ptr_h, true, false);
+                lines_mut(buf).top = depth;
                 if lineadd != 0 {
                     lines_mut(buf).top -= 1;
                     ml_lineadd_live(buf, lineadd);
                     let l = lines_mut(buf);
-                    let top = l.top as usize;
+                    let top = l.top;
                     l.top += 1;
                     l.stack_allocated_mut()[top].high += lineadd;
                 }
                 break;
             }
-            let mut np_h = loop {
-                let Some(mut new_pointer_h) = buf
-                    .linked_mut::<MemfileTag>(BUF_MEMFILE)
-                    .and_then(|mut mf| mf_new_pointer(&mut mf))
-                else {
+            let np_h = loop {
+                let Some(file) = &mut lines_mut(buf).file else {
                     return 0;
                 };
-                let is_root = ptr_h.lock_pointer().is_some_and(|p| p.number == 1);
-                if !is_root {
+                let new_pointer_h = new_pointer_block(file);
+                if file.block(ptr_h).number() != BlockNr(1) {
                     break new_pointer_h;
                 }
-                assert_ne!(ptr_h.as_ptr(), new_pointer_h.as_ptr());
                 let buf_total = lines_mut(buf).count();
                 {
-                    let Some(p) = ptr_h.lock_pointer() else {
+                    let Some([mut p, mut np]) =
+                        lines_mut(buf).pointer_blocks([ptr_h, new_pointer_h])
+                    else {
                         return 0;
                     };
-                    let Some(np) = new_pointer_h.lock_pointer() else {
-                        return 0;
-                    };
-                    let new_ptr_nr = np.number;
-                    let p_count = usize::from(p.header.count);
-                    np.header.count = p.header.count;
-                    np.entries[..p_count].copy_from_slice(&p.entries[..p_count]);
-                    p.header.count = 1;
-                    p.entries[0] = Entry {
-                        number: new_ptr_nr,
-                        count: buf_total,
-                        old_line: 1,
-                        pages: 1,
-                    };
+                    np.set_count(p.count);
+                    np.entries[..p.count].copy_from_slice(&p.entries[..p.count]);
+                    p.set_count(1);
+                    p.update(0, |entry| {
+                        *entry = Entry {
+                            number: np.number,
+                            count: buf_total,
+                            old_line: 1,
+                            pages: 1,
+                        };
+                    });
                 }
-                if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                    mf_put(&mut mf, ptr_h, true, false);
-                }
+                put_block(buf, ptr_h, true, false);
                 ptr_h = new_pointer_h;
-                lines_mut(buf).stack_allocated_mut()[stack_index as usize].index = 0;
-                stack_index += 1;
+                lines_mut(buf).stack_allocated_mut()[depth - 1].index = 0;
+                depth += 1;
             };
-            assert_ne!(ptr_h.as_ptr(), np_h.as_ptr());
-            let (next_left_nr, next_right_nr);
             {
-                let Some(p) = ptr_h.lock_pointer() else {
+                let Some([mut p, mut np]) = lines_mut(buf).pointer_blocks([ptr_h, np_h]) else {
                     return 0;
                 };
-                let Some(np) = np_h.lock_pointer() else {
-                    return 0;
-                };
-                next_left_nr = p.number;
-                next_right_nr = np.number;
                 let branch_u = branch as usize;
-                let total_moved_u = (i32::from(p.header.count) - branch - 1) as usize;
+                let total_moved_u = p.count - branch_u - 1;
                 if total_moved_u != 0 {
                     np.entries[..total_moved_u]
                         .copy_from_slice(&p.entries[branch_u + 1..branch_u + 1 + total_moved_u]);
-                    np.header.count = total_moved_u as u16;
-                    p.header.count = (p.header.count as i32 - (total_moved_u as i32 - 1)) as u16;
-                    p.entries[branch_u + 1].number = right_nr;
-                    p.entries[branch_u + 1].count = right_count;
-                    p.entries[branch_u + 1].pages = right_pages;
-                    if old_right != 0 {
-                        p.entries[branch_u + 1].old_line = old_right;
-                    }
+                    np.set_count(total_moved_u);
+                    p.set_count(p.count - (total_moved_u - 1));
+                    p.point_to(branch_u + 1, right, old_right);
                 } else {
-                    np.header.count = 1;
-                    np.entries[0].number = right_nr;
-                    np.entries[0].count = right_count;
-                    np.entries[0].pages = right_pages;
-                    np.entries[0].old_line = old_right;
+                    np.set_count(1);
+                    np.point_to(0, right, old_right);
                 }
-                p.entries[branch_u].number = left_nr;
-                p.entries[branch_u].count = left_count;
-                p.entries[branch_u].pages = left_pages;
-                if old_left != 0 {
-                    p.entries[branch_u].old_line = old_left;
-                }
+                p.point_to(branch_u, left, old_left);
                 old_left = 0;
                 old_right = 0;
-                right_count = np.active_entries().iter().map(|e| e.count).sum();
-                left_count = p.active_entries().iter().map(|e| e.count).sum();
+                let child = |block: &LockedPointerBlock<'_>| Child {
+                    number: block.number,
+                    lines: block.active_entries().map(|entry| entry.count).sum(),
+                    pages: 1,
+                };
+                right = child(&np);
+                left = child(&p);
             }
-            left_nr = next_left_nr;
-            right_nr = next_right_nr;
-            left_pages = 1;
-            right_pages = 1;
-            if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                mf_put(&mut mf, ptr_h, true, false);
-                mf_put(&mut mf, np_h, true, false);
-            }
-            stack_index -= 1;
+            put_block(buf, ptr_h, true, false);
+            put_block(buf, np_h, true, false);
+            depth -= 1;
         }
-        if stack_index < 0 {
+        if depth == 0 {
             ml_error(8, buf, 0);
             lines_mut(buf).top = 0;
         }
@@ -2651,7 +2830,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         lines_mut(buf).lost_last_line();
         return ret;
     }
-    if lines_mut(buf).file.is_null() {
+    if lines_mut(buf).file.is_none() {
         return 0;
     }
     if is_large_file(buf) {
@@ -2671,7 +2850,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         l.drop_chunks();
         return 1;
     }
-    let Some(mut handle) = ml_find_live(buf, n, 0x11) else {
+    let Some(handle) = ml_find_live(buf, n, 0x11) else {
         return 0;
     };
     let (count, index) = {
@@ -2685,7 +2864,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
     lines_mut(buf).lines_deleted(1);
     let need_utf_sizes = buf.read(buf::DELETED).utf_sizes_wanted();
     let (size, utf_sizes) = {
-        let Some(db) = handle.lock_data() else {
+        let Some(db) = lines_mut(buf).data_block(handle) else {
             return 0;
         };
         let line = db.line_bytes(index);
@@ -2699,16 +2878,14 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         ml_add_deleted(buf, size as usize - 1, utf_sizes);
     }
     if count == 1 {
-        lines_mut(buf).locked = ptr::null_mut();
-        if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-            mf_free(&mut mf, handle);
-        }
+        lines_mut(buf).locked = None;
+        free_block(buf, handle);
         if !collapse_empty_block_ancestors(buf) {
             return 0;
         }
     } else {
         {
-            let Some(mut db) = handle.lock_data() else {
+            let Some(mut db) = lines_mut(buf).data_block(handle) else {
                 return 0;
             };
             db.delete_range_at(count as usize, index, 1, size as u32);
@@ -2721,33 +2898,27 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
 }
 
 fn collapse_empty_block_ancestors(buf: &mut LiveBufferMut<'_>) -> bool {
-    let mut stack_index = lines_mut(buf).top - 1;
-    while stack_index >= 0 {
+    for index in (0..lines_mut(buf).top).rev() {
         let (frame_nr, p_idx) = {
             let l = lines_mut(buf);
-            let frame = &l.stack_slice_mut()[stack_index as usize];
+            let frame = &l.stack_slice_mut()[index];
             let (frame_nr, p_idx) = (frame.number, frame.index);
-            l.top = stack_index;
+            l.top = index;
             (frame_nr, p_idx)
         };
-        let Some(mut p_handle) = buf
-            .linked_mut::<MemfileTag>(BUF_MEMFILE)
-            .and_then(|mf| mf_get(&mf, frame_nr, 1))
-        else {
+        let Some(p_handle) = get_block(buf, frame_nr, 1) else {
             lines_mut(buf).top = 0;
             return false;
         };
         let p_count = {
-            let Some(pb) = p_handle.lock_pointer() else {
-                if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                    mf_put(&mut mf, p_handle, false, false);
-                }
+            let Some(mut pb) = lines_mut(buf).pointer_block(p_handle) else {
+                put_block(buf, p_handle, false, false);
                 ml_error(10, buf, 0);
                 lines_mut(buf).top = 0;
                 return false;
             };
-            pb.header.count -= 1;
-            let p_count = usize::from(pb.header.count);
+            let p_count = pb.count - 1;
+            pb.set_count(p_count);
             if p_count != 0 && p_count != p_idx as usize {
                 pb.entries
                     .copy_within(p_idx as usize + 1..p_count + 1, p_idx as usize);
@@ -2755,25 +2926,20 @@ fn collapse_empty_block_ancestors(buf: &mut LiveBufferMut<'_>) -> bool {
             p_count
         };
         if p_count == 0 {
-            if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                mf_free(&mut mf, p_handle);
-            }
+            free_block(buf, p_handle);
         } else {
-            if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                mf_put(&mut mf, p_handle, true, false);
-            }
+            put_block(buf, p_handle, true, false);
             let added = lines_mut(buf).added;
             if added != 0 {
                 ml_lineadd_live(buf, added);
                 let l = lines_mut(buf);
-                l.top = stack_index + 1;
-                l.stack_slice_mut()[stack_index as usize].high += added;
+                l.top = index + 1;
+                l.stack_slice_mut()[index].high += added;
             } else {
-                lines_mut(buf).top = stack_index + 1;
+                lines_mut(buf).top = index + 1;
             }
             return true;
         }
-        stack_index -= 1;
     }
     lines_mut(buf).top = 0;
     true
@@ -2840,7 +3006,7 @@ fn split_chunk(buf: &mut LiveBufferMut<'_>, at: Located) {
     let mut line = at.before.lines + 1;
     let mut first = Extent::default();
     while line < lines_mut(buf).count() && first.lines < CHUNK_HALF {
-        let Some(mut handle) = ml_find_live(buf, line, 0x13) else {
+        let Some(handle) = ml_find_live(buf, line, 0x13) else {
             lines_mut(buf).drop_chunks();
             return;
         };
@@ -2850,7 +3016,7 @@ fn split_chunk(buf: &mut LiveBufferMut<'_>, at: Located) {
         };
         let taken = (high - line + 1).min(CHUNK_HALF - first.lines);
         let index = (line - low) as usize;
-        let bytes = handle.lock_data().map_or(0, |db| {
+        let bytes = lines_mut(buf).data_block(handle).map_or(0, |db| {
             i64::from(db.range_bytes(index, index + taken as usize - 1))
         });
         first += Extent::new(taken, bytes);
@@ -2867,12 +3033,12 @@ fn split_last_line(buf: &mut LiveBufferMut<'_>, at: Located, line: i32) {
     let count = lines_mut(buf).count();
     let mut first = at.chunk;
     if line != count {
-        let Some(mut handle) = ml_find_live(buf, count, 0x13) else {
+        let Some(handle) = ml_find_live(buf, count, 0x13) else {
             lines_mut(buf).drop_chunks();
             return;
         };
-        let bytes = handle
-            .lock_data()
+        let bytes = lines_mut(buf)
+            .data_block(handle)
             .map_or(0, |db| db.line_span(db.count() - 1).1);
         first -= Extent::new(1, bytes as i64);
     }
@@ -2917,7 +3083,7 @@ fn ml_find_offset_live(
     {
         let l = lines_mut(buf);
         if l.chunks.is_none() || n < 0 {
-            if no_ff && !l.file.is_null() && matches!(n, 1 | 2) {
+            if no_ff && l.file.is_some() && matches!(n, 1 | 2) {
                 return n - 1;
             }
             return -1;
@@ -2965,12 +3131,12 @@ fn bytes_before_line(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<i64> {
         if line > lines_mut(buf).count() {
             return None;
         }
-        let mut handle = ml_find_live(buf, line, 0x13)?;
+        let handle = ml_find_live(buf, line, 0x13)?;
         let l = lines_mut(buf);
-        let last = l.high.min(n - 1);
-        let bytes = handle
-            .lock_data()?
-            .range_bytes((line - l.low) as usize, (last - l.low) as usize);
+        let (low, last) = (l.low, l.high.min(n - 1));
+        let bytes = l
+            .data_block(handle)?
+            .range_bytes((line - low) as usize, (last - low) as usize);
         l.chunks.as_mut()?.set_mark(text);
         text += Extent::new(last - line + 1, i64::from(bytes));
     }
@@ -2990,11 +3156,11 @@ fn find_line_at_byte(buf: &mut LiveBufferMut<'_>, offset: i64, dos: i64) -> Opti
         if line > lines_mut(buf).count() {
             return None;
         }
-        let mut handle = ml_find_live(buf, line, 0x13)?;
+        let handle = ml_find_live(buf, line, 0x13)?;
         let l = lines_mut(buf);
         let start = (line - l.low) as usize;
         let count = (l.high - l.low + 1) as usize;
-        let block = handle.lock_data()?;
+        let block = l.data_block(handle)?;
         let (index, passed_breaks, behind) =
             block.find_offset_in_block(count, start, offset - size, dos);
         let bytes = i64::from(block.range_bytes(start, index));
@@ -3058,7 +3224,7 @@ pub extern "C-unwind" fn reovim_ml_position_char(pos: &Position) -> i32 {
         return 0;
     }
     let l = lines_mut(&mut buf);
-    let bytes: &[u8] = if l.file.is_null() {
+    let bytes: &[u8] = if l.file.is_none() {
         b""
     } else if pos.line > l.count() {
         b"???"
@@ -3151,7 +3317,7 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
     while deleted < count {
         let (no_lines, cur_count, has_file) = {
             let l = lines_mut(buf);
-            (l.has_no_lines(), l.count(), !l.file.is_null())
+            (l.has_no_lines(), l.count(), l.file.is_some())
         };
         if no_lines || first > cur_count {
             break;
@@ -3167,7 +3333,7 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
         if !has_file {
             break;
         }
-        let Some(mut handle) = ml_find_live(buf, first, 0x01) else {
+        let Some(handle) = ml_find_live(buf, first, 0x01) else {
             break;
         };
         let (low, high) = {
@@ -3195,7 +3361,7 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
                     .is_none_or(|chunks| first + k > chunks.locate(first).next_line())
         };
         let (total_bytes, utf_sizes, straddle_sizes) = {
-            let Some(db) = handle.lock_data() else {
+            let Some(db) = lines_mut(buf).data_block(handle) else {
                 break;
             };
             let total_bytes = db.range_bytes(index as usize, (index + k - 1) as usize) as u32;
@@ -3239,15 +3405,13 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
             l.high -= k;
         }
         if k == blk_count {
-            lines_mut(buf).locked = ptr::null_mut();
-            if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {
-                mf_free(&mut mf, handle);
-            }
+            lines_mut(buf).locked = None;
+            free_block(buf, handle);
             if !collapse_empty_block_ancestors(buf) {
                 return deleted;
             }
         } else {
-            if let Some(mut db) = handle.lock_data() {
+            if let Some(mut db) = lines_mut(buf).data_block(handle) {
                 db.delete_range_at(blk_count as usize, index as usize, k as usize, total_bytes);
             }
             lines_mut(buf).set_cache(CacheFlags::BLOCK_CHANGED);
@@ -3299,7 +3463,7 @@ pub unsafe fn reovim_ml_append_bulk_lines(
         let Some(mut buf) = LiveBufferMut::from_raw(b) else {
             return 0;
         };
-        if lines_mut(&mut buf).file.is_null() {
+        if lines_mut(&mut buf).file.is_none() {
             if current_live_mut().is_some_and(|cur| cur.as_ptr() == b) {
                 if reovim_upcall_l2_ml_open_buffer() == 0 {
                     return 0;
@@ -3337,7 +3501,7 @@ fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags:
 
 /// Puts `text` behind line `n` of a buffer that has lines; false when there is no such line.
 pub(crate) fn append_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &CStr) -> bool {
-    !lines_mut(buf).file.is_null() && ml_append_flush_live(buf, n, text.to_bytes_with_nul(), 0) != 0
+    lines_mut(buf).file.is_some() && ml_append_flush_live(buf, n, text.to_bytes_with_nul(), 0) != 0
 }
 
 /// # Safety
@@ -3353,7 +3517,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_current(
         let Some(mut buf) = current_live_mut() else {
             return 0;
         };
-        if lines_mut(&mut buf).file.is_null() && reovim_upcall_l2_ml_open_buffer() == 0 {
+        if lines_mut(&mut buf).file.is_none() && reovim_upcall_l2_ml_open_buffer() == 0 {
             return 0;
         }
         if len == 0 {
@@ -3393,7 +3557,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
         let Some(mut buf) = LiveBufferMut::from_raw(b) else {
             return 0;
         };
-        if lines_mut(&mut buf).file.is_null() {
+        if lines_mut(&mut buf).file.is_none() {
             return 0;
         }
         if len == 0 {
@@ -3518,7 +3682,7 @@ pub fn ml_append_bulk_current(
     let mut buf = current_live_mut()?;
     {
         let l = lines_mut(&mut buf);
-        if l.file.is_null() || l.count() != 1 || !l.has_no_lines() || l.chunk_count == -1 {
+        if l.file.is_none() || l.count() != 1 || !l.has_no_lines() || l.chunk_count == -1 {
             return None;
         }
     }
@@ -3533,14 +3697,14 @@ pub fn ml_append_bulk_current(
     };
     let mut handle = ml_find_live(&mut buf, 1, 0x13)?;
     {
-        let db = handle.lock_data()?;
+        let mut db = lines_mut(&mut buf).data_block(handle)?;
         let initial_free = db.end().wrapping_sub(DATA_HEADER_BYTES as u32);
         if (first_len as u64).saturating_add(5) > u64::from(initial_free) {
             return None;
         }
-        db.header.start = db.end();
-        db.header.free = initial_free;
-        db.header.count = 0;
+        db.set_start(db.end());
+        db.set_free(initial_free);
+        db.set_count(0);
     }
     if lowest() != 0 && lowest() > 0 {
         set_lowest(1);
@@ -3564,7 +3728,7 @@ pub fn ml_append_bulk_current(
 
     loop {
         let overflow: Option<(usize, usize)> = {
-            let mut db = handle.lock_data()?;
+            let mut db = lines_mut(&mut buf).data_block(handle)?;
             let mut d_start = db.start();
             let mut d_free = db.free();
             let mut d_count = db.count();
@@ -3604,9 +3768,9 @@ pub fn ml_append_bulk_current(
                     break;
                 }
             }
-            db.header.start = d_start;
-            db.header.free = d_free;
-            db.header.count = d_count as i64;
+            db.set_start(d_start);
+            db.set_free(d_free);
+            db.set_count(d_count as i64);
             if let Some(chunks) = &mut lines_mut(&mut buf).chunks {
                 chunks.append(added);
             }
@@ -3673,17 +3837,15 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
     let mut buf = current_live_mut()?;
     {
         let l = lines_mut(&mut buf);
-        if l.file.is_null() || l.count() != 1 || !l.has_no_lines() {
+        if l.file.is_none() || l.count() != 1 || !l.has_no_lines() {
             return None;
         }
     }
     bump_edit_generation();
-    let raw = buf.as_ptr();
-    let file = lines_mut(&mut buf).file;
-    // SAFETY: `raw` is the live current buffer and owns `file`; the flush unlocks its data block.
-    unsafe {
-        reovim_ml_find(raw, 0, 2);
-        memfile::free_text_blocks(file);
+    // Unlocks the data block.
+    ml_find_live(&mut buf, 0, 2);
+    if let Some(file) = &mut lines_mut(&mut buf).file {
+        file.free_text_blocks();
     }
     let line_count = crate::large_file::attach(buf.as_ref(), idx);
     let l = lines_mut(&mut buf);
@@ -3696,32 +3858,265 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
 
 #[cfg(test)]
 mod tests {
-    fn cached_lines(count: i32, number: i32, file: *mut crate::memfile::MemFile) -> super::Lines {
-        super::Lines::cached(count, number, file)
+    use super::{
+        DATA, DATA_HEADER_BYTES, DataBlock, DataHeader, ENTRY_BYTES, Entry, LockedDataBlock,
+        LockedPointerBlock, NewDataSize, POINTER, POINTER_HEADER_BYTES, PointerBlock,
+        PointerHeader, new_data_block, new_pointer_block,
+    };
+    use crate::memfile::{MemFile, OpenMode};
+    use core::mem::offset_of;
+
+    fn memory_file() -> MemFile {
+        MemFile::open(None, OpenMode::Create).unwrap()
+    }
+
+    #[test]
+    fn headers_and_entries_have_the_layout_of_the_c_structs() {
+        assert_eq!(
+            (DATA_HEADER_BYTES, POINTER_HEADER_BYTES, ENTRY_BYTES),
+            (24, 8, 24)
+        );
+        let data = DataHeader {
+            id: DATA,
+            free: 0x0102_0304,
+            start: 0x0506_0708,
+            end: 0x090a_0b0c,
+            count: -2,
+        };
+        let mut bytes = [0xee; DATA_HEADER_BYTES];
+        data.write(&mut bytes);
+        assert_eq!(DataHeader::read(&bytes), Some(data));
+        let mut expected = [0xee; DATA_HEADER_BYTES];
+        expected[offset_of!(DataBlock, id)..][..2].copy_from_slice(&DATA.to_ne_bytes());
+        expected[offset_of!(DataBlock, free)..][..4].copy_from_slice(&data.free.to_ne_bytes());
+        expected[offset_of!(DataBlock, start)..][..4].copy_from_slice(&data.start.to_ne_bytes());
+        expected[offset_of!(DataBlock, end)..][..4].copy_from_slice(&data.end.to_ne_bytes());
+        expected[offset_of!(DataBlock, count)..][..8].copy_from_slice(&data.count.to_ne_bytes());
+        // The two bytes behind `id` are padding and stay.
+        assert_eq!(bytes, expected);
+        assert_eq!(bytes[2..4], [0xee; 2]);
+
+        let pointer = PointerHeader {
+            id: POINTER,
+            count: 3,
+            maximum: 170,
+        };
+        let mut bytes = [0xee; POINTER_HEADER_BYTES];
+        pointer.write(&mut bytes);
+        assert_eq!(PointerHeader::read(&bytes), Some(pointer));
+        assert_eq!(
+            bytes[offset_of!(PointerBlock, count)..][..2],
+            3u16.to_ne_bytes()
+        );
+        assert_eq!(
+            bytes[offset_of!(PointerBlock, maximum)..][..2],
+            170u16.to_ne_bytes()
+        );
+        assert_eq!(bytes[6..], [0xee; 2]);
+
+        let mut bytes = [0xee; ENTRY_BYTES];
+        Entry {
+            number: -7,
+            count: 11,
+            old_line: 12,
+            pages: 13,
+        }
+        .write(&mut bytes);
+        assert_eq!(
+            bytes[offset_of!(Entry, number)..][..8],
+            (-7i64).to_ne_bytes()
+        );
+        assert_eq!(bytes[offset_of!(Entry, count)..][..4], 11i32.to_ne_bytes());
+        assert_eq!(
+            bytes[offset_of!(Entry, old_line)..][..4],
+            12i32.to_ne_bytes()
+        );
+        assert_eq!(bytes[offset_of!(Entry, pages)..][..4], 13i32.to_ne_bytes());
+        assert_eq!(bytes[20..], [0xee; 4]);
+        let entry = Entry::read(&bytes);
+        assert_eq!(
+            (entry.number, entry.count, entry.old_line, entry.pages),
+            (-7, 11, 12, 13)
+        );
+    }
+
+    #[test]
+    fn new_blocks_hold_lines_and_entries() {
+        let mut file = memory_file();
+        let id = new_data_block(&mut file, true, NewDataSize::MinBytes(5000));
+        let block = file.block_mut(id);
+        assert_eq!((block.number().0, block.pages()), (-1, 2));
+        let mut data = LockedDataBlock::new(block).unwrap();
+        assert_eq!((data.start(), data.end(), data.free()), (8192, 8192, 8168));
+        data.insert_line_at(0, -1, b"two\0", false);
+        data.insert_line_at(1, -1, b"one\0", true);
+        assert_eq!((data.count(), data.free()), (2, 8168 - 16));
+        assert_eq!(
+            (data.line_bytes(0), data.line_bytes(1)),
+            (&b"one\0"[..], &b"two\0"[..])
+        );
+        assert!(data.is_marked(0) && !data.is_marked(1));
+        assert_eq!(
+            data.replace_in_place(2, 0, b"longer", true),
+            Some((8185, 3))
+        );
+        assert_eq!(
+            (data.line_bytes(0), data.line_bytes(1)),
+            (&b"longer\0"[..], &b"two\0"[..])
+        );
+        data.delete_range_at(2, 0, 1, 7);
+        assert_eq!((data.count(), data.line_bytes(0)), (1, &b"two\0"[..]));
+
+        let id = new_pointer_block(&mut file);
+        let mut pointer = LockedPointerBlock::new(file.block_mut(id)).unwrap();
+        assert_eq!((pointer.count, pointer.entries.len()), (0, 170));
+        pointer.set_count(1);
+        pointer.update_active(0, |entry| entry.count = 9);
+        let header = PointerHeader::read(file.block(id).data()).unwrap();
+        assert_eq!((header.id, header.count, header.maximum), (POINTER, 1, 170));
+        let pointer = LockedPointerBlock::new(file.block_mut(id)).unwrap();
+        assert_eq!(
+            super::find_pointer_entry(pointer.active_entries(), 1, 9),
+            Some((0, 1, 9))
+        );
+        assert_eq!(
+            super::find_pointer_entry(pointer.active_entries(), 1, 10),
+            None
+        );
+    }
+
+    #[test]
+    fn corrupt_blocks_are_refused() {
+        let mut file = memory_file();
+        let id = new_data_block(&mut file, false, NewDataSize::Pages(1));
+        let good = DataHeader::read(file.block(id).data()).unwrap();
+        let mut accepts = |header: DataHeader| {
+            header.write(file.block_mut(id).data_mut());
+            LockedDataBlock::new(file.block_mut(id)).is_some()
+        };
+        assert!(accepts(good));
+        assert!(!accepts(DataHeader {
+            id: POINTER,
+            ..good
+        }));
+        assert!(!accepts(DataHeader { id: 0, ..good }));
+        assert!(!accepts(DataHeader { end: 4097, ..good }));
+        assert!(!accepts(DataHeader { end: 23, ..good }));
+
+        let id = new_pointer_block(&mut file);
+        let good = PointerHeader::read(file.block(id).data()).unwrap();
+        let mut accepts = |header: PointerHeader| {
+            header.write(file.block_mut(id).data_mut());
+            LockedPointerBlock::new(file.block_mut(id)).is_some()
+        };
+        assert!(accepts(good));
+        assert!(!accepts(PointerHeader { id: DATA, ..good }));
+        assert!(!accepts(PointerHeader {
+            maximum: 171,
+            ..good
+        }));
+        assert!(!accepts(PointerHeader { count: 171, ..good }));
+
+        assert_eq!(DataHeader::read(&[0; DATA_HEADER_BYTES - 1]), None);
+        assert_eq!(PointerHeader::read(&[0; POINTER_HEADER_BYTES - 1]), None);
+    }
+
+    fn cached_lines(count: i32, number: i32, open: bool) -> super::Lines {
+        super::Lines::cached(count, number, open.then(|| Box::new(memory_file())))
+    }
+
+    #[test]
+    fn zero_block_keeps_its_place_in_block_0() {
+        use super::{ZERO_BLOCK_BYTES, ZeroBlock};
+        assert_eq!(ZERO_BLOCK_BYTES, 1024);
+        let mut raw = [0xEE_u8; ZERO_BLOCK_BYTES + 8];
+        raw[..2].copy_from_slice(b"b0");
+        raw[2..12].copy_from_slice(b"VIM 9.0\0\0\0");
+        raw[24..28].copy_from_slice(&4242_u32.to_le_bytes());
+        raw[68..73].copy_from_slice(b"host\0");
+        raw[108..116].copy_from_slice(b"/tmp/ab\0");
+        raw[1006] = 6;
+        raw[1008..1016].copy_from_slice(&0x3031_3233_i64.to_ne_bytes());
+        raw[1016..1020].copy_from_slice(&0x2021_2223_i32.to_ne_bytes());
+        raw[1020..1022].copy_from_slice(&0x1213_i16.to_ne_bytes());
+        raw[1022] = 0x55;
+
+        let zero = ZeroBlock::read(&raw).unwrap();
+        assert_eq!(zero.id, *b"b0");
+        assert_eq!(u32::from_le_bytes(zero.pid), 4242);
+        assert_eq!(&zero.hostname[..5], b"host\0");
+        assert_eq!(&zero.filename[..8], b"/tmp/ab\0");
+        assert_eq!(zero.filename[898], 6);
+        assert_eq!(super::zero_block_magic_wrong(&zero), 0);
+
+        // The writer puts every field back and touches neither the padding nor the rest.
+        let mut written = [0xEE_u8; ZERO_BLOCK_BYTES + 8];
+        zero.write(&mut written);
+        assert_eq!(written, raw);
+        assert!(ZeroBlock::read(&raw[..ZERO_BLOCK_BYTES - 1]).is_none());
+    }
+
+    #[test]
+    fn first_blocks_hold_one_empty_line() {
+        let mut file = memory_file();
+        file.new_block(false, 1);
+        assert_eq!(super::add_first_blocks(&mut file), Ok(()));
+        let pointer = file.find(super::BlockNr(1)).unwrap();
+        let entries: Vec<_> = super::LockedPointerBlock::new(file.block_mut(pointer))
+            .unwrap()
+            .active_entries()
+            .map(|e| (e.number, e.count, e.old_line, e.pages))
+            .collect();
+        assert_eq!(entries, [(2, 1, 1, 1)]);
+        let data = file.find(super::BlockNr(2)).unwrap();
+        let end = file.page_size();
+        let block = super::LockedDataBlock::new(file.block_mut(data)).unwrap();
+        assert_eq!((block.count(), block.start()), (1, end - 1));
+        assert_eq!(block.free(), end - 5 - super::DATA_HEADER_BYTES as u32);
+        assert_eq!(block.line_bytes(0), b"\0");
+
+        // Without block 0 the numbers are wrong.
+        assert_eq!(
+            super::add_first_blocks(&mut memory_file()),
+            Err(super::FirstBlock::Pointer)
+        );
+    }
+
+    #[test]
+    fn stack_grows_and_keeps_its_frames() {
+        let mut lines = cached_lines(1, 0, false);
+        for i in 0..12 {
+            let slot = lines.ensure_stack_slot();
+            assert_eq!(slot, i as usize);
+            lines.stack_slice_mut()[slot].low = i;
+        }
+        let lows: Vec<i32> = lines.stack_slice_mut().iter().map(|f| f.low).collect();
+        assert_eq!(lows, (0..12).collect::<Vec<_>>());
+        // A shorter stack keeps the room, and the frames above it, for the next search.
+        lines.top = 1;
+        assert_eq!(lines.stack_slice_mut().len(), 1);
+        assert_eq!(lines.stack_allocated_mut()[5].low, 5);
+        assert_eq!(core::mem::offset_of!(super::Lines, top), 24);
+        assert_eq!(core::mem::offset_of!(super::Lines, locked), 72);
     }
 
     #[test]
     fn read_cache_hit_matches_ml_get_fast_path_conditions() {
-        // Never dereferenced: read_cache_hit only checks it for null.
-        let file = core::ptr::NonNull::<crate::memfile::MemFile>::dangling().as_ptr();
         // Hit: file open, line in range, cached line is the requested one.
-        assert!(super::read_cache_hit(&cached_lines(10, 5, file), 5));
-        assert!(super::read_cache_hit(&cached_lines(10, 10, file), 10));
+        assert!(super::read_cache_hit(&cached_lines(10, 5, true), 5));
+        assert!(super::read_cache_hit(&cached_lines(10, 10, true), 10));
         // Line 0 is looked up as line 1.
-        assert!(super::read_cache_hit(&cached_lines(10, 1, file), 0));
+        assert!(super::read_cache_hit(&cached_lines(10, 1, true), 0));
         // Misses: no memfile, past the last line, a different cached line.
-        assert!(!super::read_cache_hit(
-            &cached_lines(10, 5, core::ptr::null_mut()),
-            5,
-        ));
-        assert!(!super::read_cache_hit(&cached_lines(10, 11, file), 11));
-        assert!(!super::read_cache_hit(&cached_lines(10, 4, file), 5));
-        assert!(!super::read_cache_hit(&cached_lines(10, 0, file), 0));
+        assert!(!super::read_cache_hit(&cached_lines(10, 5, false), 5,));
+        assert!(!super::read_cache_hit(&cached_lines(10, 11, true), 11));
+        assert!(!super::read_cache_hit(&cached_lines(10, 4, true), 5));
+        assert!(!super::read_cache_hit(&cached_lines(10, 0, true), 0));
     }
 
     #[test]
     fn cached_line_always_ends_with_its_nul() {
-        let mut lines = cached_lines(1, 1, core::ptr::null_mut());
+        let mut lines = cached_lines(1, 1, false);
         assert_eq!(
             (lines.cached_line(), lines.cached_text()),
             (&b"\0"[..], &b""[..])
@@ -3830,12 +4225,15 @@ mod tests {
                 pages: 1,
             },
         ];
-        assert_eq!(super::find_pointer_entry(&entries, 1, 10), Some((0, 1, 10)));
         assert_eq!(
-            super::find_pointer_entry(&entries, 1, 11),
+            super::find_pointer_entry(entries.into_iter(), 1, 10),
+            Some((0, 1, 10))
+        );
+        assert_eq!(
+            super::find_pointer_entry(entries.into_iter(), 1, 11),
             Some((1, 11, 25))
         );
-        assert_eq!(super::find_pointer_entry(&entries, 1, 26), None);
+        assert_eq!(super::find_pointer_entry(entries.into_iter(), 1, 26), None);
 
         let stack = [
             super::Stack {

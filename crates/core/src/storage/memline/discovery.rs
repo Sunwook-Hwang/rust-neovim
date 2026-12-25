@@ -111,36 +111,43 @@ unsafe fn symlink_target(name: *const u8) -> Option<Vec<u8>> {
 }
 /// # Safety
 /// Names and directory obey makeswapname's mutable path contracts.
-pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8) -> *mut u8 {
+pub(crate) unsafe fn reovim_storage_make_swap(
+    name: *mut u8,
+    directory: *mut u8,
+) -> Option<CString> {
     // SAFETY: Caller passes valid NUL-terminated `name` and `directory` buffers per `makeswapname`.
     unsafe {
         let mut target = symlink_target(name);
         let resolved = target.as_mut().map_or(name, |target| target.as_mut_ptr());
         let len = string_len(directory) as i32;
         let end = directory.offset(len as isize);
-        if native::after_separator(directory, end) && len > 1 && *end.sub(1) == *end.sub(2) {
-            let percent = lifecycle::reovim_storage_percent_name(directory, end, resolved);
-            let result = if percent.is_null() {
-                ptr::null_mut()
+        let raw =
+            if native::after_separator(directory, end) && len > 1 && *end.sub(1) == *end.sub(2) {
+                let percent = lifecycle::reovim_storage_percent_name(directory, end, resolved);
+                let result = if percent.is_null() {
+                    ptr::null_mut()
+                } else {
+                    native::modname(percent, c".swp".as_ptr().cast(), false)
+                };
+                allocation::reovim_xfree(percent.cast());
+                result
             } else {
-                native::modname(percent, c".swp".as_ptr().cast(), false)
+                let file = native::modname(
+                    resolved,
+                    c".swp".as_ptr().cast(),
+                    *directory == b'.' && *directory.add(1) == 0,
+                );
+                let result = if file.is_null() {
+                    ptr::null_mut()
+                } else {
+                    lifecycle::reovim_storage_file_in_directory(file, directory)
+                };
+                allocation::reovim_xfree(file.cast());
+                result
             };
-            allocation::reovim_xfree(percent.cast());
-            result
-        } else {
-            let file = native::modname(
-                resolved,
-                c".swp".as_ptr().cast(),
-                *directory == b'.' && *directory.add(1) == 0,
-            );
-            let result = if file.is_null() {
-                ptr::null_mut()
-            } else {
-                lifecycle::reovim_storage_file_in_directory(file, directory)
-            };
-            allocation::reovim_xfree(file.cast());
-            result
-        }
+        let swap = (!raw.is_null()).then(|| CStr::from_ptr(raw.cast()).to_owned());
+        allocation::reovim_xfree(raw.cast());
+        swap
     }
 }
 /// # Safety
@@ -253,16 +260,18 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
         }
     }
 }
-/// # Safety
-/// Optional filename/list/output and host match the original recovery enumeration contract.
-pub(crate) unsafe fn reovim_storage_find_recovery(
-    filename: *mut u8,
+/// Counts the swap files of `filename`, or all without one. They are also shown if `listing`, or else
+/// added to `list`. With an `ordinal` that swap file, counted from 1, is put in `chosen` instead.
+pub(crate) fn reovim_storage_find_recovery(
+    filename: Option<&CStr>,
     listing: bool,
-    list: *mut value::List,
+    mut list: Option<&mut value::List>,
     ordinal: i32,
-    output: *mut *mut u8,
+    chosen: &mut Option<CString>,
 ) -> i32 {
-    // SAFETY: Caller passes valid optional `filename`, `list`, and `output` pointers on the main thread.
+    let filename: *mut u8 =
+        filename.map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast());
+    // SAFETY: `filename` is null or NUL-terminated; the lists of names are allocated and freed here.
     unsafe {
         let mut target = symlink_target(filename);
         let name = target
@@ -343,9 +352,12 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     }
                 }
             }
-            let current_file = (*lines(reovim_base::live_state::current_buffer_ptr())).file;
-            if !current_file.is_null() && !(*current_file).name.is_null() && list.is_null() {
-                let own = (*current_file).name;
+            // Comparing names allocates, so this is a copy.
+            let own = crate::value::window::host::curbuf_live().and_then(lifecycle::swap_file_name);
+            if let Some(own) = own
+                && list.is_none()
+            {
+                let own = own.as_ptr().cast_mut().cast();
                 let mut i = 0;
                 while i < found {
                     if native::path_full_compare(own, *files.add(i as usize), true, false) & 1i32
@@ -368,9 +380,8 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
             if ordinal > 0 {
                 total += found;
                 if ordinal <= total {
-                    *output = allocation::reovim_xstrdup(
-                        *files.add((ordinal - 1 + found - total) as usize),
-                    );
+                    let file = *files.add((ordinal - 1 + found - total) as usize);
+                    *chosen = Some(CStr::from_ptr(file.cast()).to_owned());
                     rest = &[];
                 }
             } else if listing {
@@ -387,7 +398,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     native::recovery_none();
                 }
                 native::ui_flush();
-            } else if !list.is_null() {
+            } else if let Some(list) = list.as_deref_mut() {
                 for i in 0..found {
                     let name = crate::paths::retired::entry_concat_fnames(
                         directory,

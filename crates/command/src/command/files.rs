@@ -166,17 +166,13 @@ pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
     super::editing::edit_command(e, ptr::null_mut());
 }
 pub(crate) fn reovim_ex_swapname(_e: &mut ExCommand<'_>) {
-    let memfile = live_buffer().read(buf::MEMFILE).cast::<*const u8>();
-    // SAFETY: A memfile starts with its file name, which is null or NUL-terminated.
-    let name = unsafe {
-        memfile
-            .as_ref()
-            .and_then(|name| name.as_ref())
-            .map(|name| CStr::from_ptr(ptr::from_ref(name).cast()))
-    };
+    // A copy: the message may run editor code, which may close the memfile.
+    let name = crate::storage::memline::buffer_file(&live_buffer())
+        .and_then(|file| file.name())
+        .map(CStr::to_owned);
     match name {
         Some(name) => {
-            crate::message::msg_cstr(name, 0);
+            crate::message::msg_cstr(&name, 0);
         }
         None => {
             crate::message::smsg_bytes(0, b"No swap file");

@@ -3,7 +3,7 @@ use super::{Stack, jump, retired};
 use crate::{
     autocmd::{context, dispatch},
     options,
-    storage::memfile::MemFile,
+    storage::memline::buffer_file,
     value::abi_types::Exarg,
     value::{abi_types::AutoCommandSave, window},
 };
@@ -189,16 +189,11 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, now: &mut [u8]) -> *mut c_void
 }
 pub(super) fn swap(b: *const c_void) -> bool {
     // SAFETY: `b` is a valid `buf_T*` on the editor main thread.
-    unsafe {
-        let m = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.cast_mut())
-            .field(reovim_state::typed_refs::buf::MEMFILE)
-            .cast::<*mut MemFile>();
-        if !m.is_null() && !(*m).name.is_null() {
-            let name = CStr::from_ptr((*m).name.cast()).to_bytes();
-            return swap_name_needs_unload(name);
-        }
-        false
-    }
+    let buf = unsafe { reovim_state::typed_refs::LiveBuffer::from_raw(b.cast_mut()) };
+    buf.as_ref()
+        .and_then(buffer_file)
+        .and_then(|file| file.name())
+        .is_some_and(|name| swap_name_needs_unload(name.to_bytes()))
 }
 pub(crate) fn wipe_stack(s: *mut Stack) {
     // SAFETY: `s` is a valid quickfix/loclist `Stack*` on the editor main thread.

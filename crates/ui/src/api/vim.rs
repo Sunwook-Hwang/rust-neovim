@@ -140,7 +140,6 @@ const PUT_END: i32 = 2;
 const UPD_VALID: i32 = 10;
 const COMPLETE_POPUP_FLAG: u32 = 16;
 const COPY_BUFFER_FLAGS: i32 = 5;
-pub(crate) const MEMFILE_FD: usize = 16;
 const LOCAL_OPTION: i32 = 2;
 const BUFFER_OPTION_SCOPE: i32 = 2;
 const INTERNAL_STREAM_KIND: i32 = 4;
@@ -2006,7 +2005,10 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                         buf,
                     );
                 }
-                debug_assert!(read::<i32>(bref.read(buf::MEMFILE).cast(), MEMFILE_FD) < 0);
+                debug_assert!(
+                    crate::storage::memline::buffer_file(&bref.as_ref())
+                        .is_some_and(|file| !file.is_open())
+                );
                 bref.write(buf::SWAPFILE, 0);
                 bref.write(buf::MODELINE, 0);
             }

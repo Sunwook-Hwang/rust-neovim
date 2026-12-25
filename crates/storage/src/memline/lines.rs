@@ -1,6 +1,6 @@
 //! `b_ml` of a buffer: the state of its lines (`memline_T`).
 use super::{ChunkIndex, Stack};
-use crate::memfile::{Block, MemFile};
+use crate::memfile::{BlockId, MemFile};
 use core::ops::BitOr;
 
 /// The bits of `ml_flags` that describe the cached line and the locked block.
@@ -38,17 +38,18 @@ const NO_LINES: i32 = 1;
 #[repr(C)]
 pub struct Lines {
     count: i32,
-    pub file: *mut MemFile,
-    pub stack: *mut Stack,
-    pub top: i32,
-    pub capacity: i32,
+    pub file: Option<Box<MemFile>>,
+    /// The pointer blocks above the locked data block; `top` of them are in use. Boxed twice to keep
+    /// the places of the fields behind it.
+    pub stack: Option<Box<Vec<Stack>>>,
+    pub top: usize,
     flags: i32,
     pub text_length: i32,
     pub number: i32,
     pub text: *mut u8,
     pub byte_offset: usize,
     pub fileformat: i32,
-    pub locked: *mut Block,
+    pub locked: Option<BlockId>,
     pub low: i32,
     pub high: i32,
     pub added: i32,
@@ -138,20 +139,19 @@ impl Lines {
 #[cfg(test)]
 impl Lines {
     /// A buffer of `count` lines with the empty line `number` in the cache.
-    pub(super) fn cached(count: i32, number: i32, file: *mut MemFile) -> Self {
+    pub(super) fn cached(count: i32, number: i32, file: Option<Box<MemFile>>) -> Self {
         Self {
             count,
             file,
-            stack: core::ptr::null_mut(),
+            stack: None,
             top: 0,
-            capacity: 0,
             flags: 0,
             text_length: 1,
             number,
             text: core::ptr::null_mut(),
             byte_offset: 0,
             fileformat: 0,
-            locked: core::ptr::null_mut(),
+            locked: None,
             low: 0,
             high: 0,
             added: 0,
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn the_flag_and_the_count_change_together() {
-        let mut lines = Lines::cached(1, 0, core::ptr::null_mut());
+        let mut lines = Lines::cached(1, 0, None);
         lines.open_without_lines();
         assert_eq!((lines.count(), lines.has_no_lines()), (1, true));
         lines.line_added();

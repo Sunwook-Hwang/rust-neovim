@@ -15,8 +15,7 @@ use crate::{
     filesystem::{Stat, file_is_writable, fileinfo, os_getperm, reovim_os_open},
     message::{emsg_cstr, reovim_msg_end},
     storage::{
-        change::reovim_change_save_format, memfile::MemFile,
-        memline::lifecycle::reovim_storage_check_swap,
+        change::reovim_change_save_format, memline, memline::lifecycle::reovim_storage_check_swap,
     },
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::abi_types::Exarg,
@@ -82,16 +81,8 @@ impl Reader {
         );
     }
     pub(super) fn end(&self, status: i32) -> i32 {
-        use reovim_base::typed_refs::buf;
-        let mf = crate::value::window::host::curbuf_live()
-            .map_or(ptr::null_mut(), |b| b.read(buf::MEMFILE).cast::<MemFile>());
-        if !mf.is_null() {
-            // SAFETY: `curbuf`'s non-null `b_ml.ml_mfp` points to a live `MemFile` on the main thread.
-            unsafe {
-                if (*mf).dirty == crate::value::window::MEMFILE_DIRTY_NOSYNC {
-                    (*mf).dirty = crate::value::window::MEMFILE_DIRTY_YES;
-                }
-            }
+        if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+            memline::allow_sync(&mut buffer);
         }
         status
     }
@@ -365,23 +356,17 @@ impl Reader {
                 }
                 #[cfg(unix)]
                 if swap_mode > 0 {
-                    let mf = LiveBuffer::from_raw(*crate::value::window::host::current_buf())
-                        .map_or(ptr::null_mut(), |lb| {
-                            lb.read(buf::MEMFILE).cast::<MemFile>()
-                        });
-                    if !mf.is_null() && !(*mf).name.is_null() {
-                        let swap_name = CStr::from_ptr((*mf).name.cast());
+                    let buffer = crate::value::window::host::curbuf_live();
+                    if let Some(file) = buffer.as_ref().and_then(memline::buffer_file)
+                        && let Some(name) = file.name()
+                    {
                         if swap_mode & 0o44 == 0o40
-                            && fileinfo(swap_name).is_some_and(|swap| info.gid != swap.gid)
-                            && crate::filesystem::operations::reovim_os_fchown(
-                                (*mf).fd,
-                                u32::MAX,
-                                info.gid as u32,
-                            ) == -1
+                            && fileinfo(name).is_some_and(|swap| info.gid != swap.gid)
+                            && file.set_group(info.gid as u32).is_err()
                         {
                             swap_mode &= 0o600;
                         }
-                        let _ = crate::runtime_rs::uv::fs::chmod(swap_name, swap_mode);
+                        let _ = crate::runtime_rs::uv::fs::chmod(name, swap_mode);
                     }
                 }
             }

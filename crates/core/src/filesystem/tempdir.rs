@@ -4,7 +4,7 @@ use super::{
     operations::{mkdtemp, os_mkdir, os_rmdir},
     os_getperm, os_isdir,
 };
-use crate::allocation::reovim_xmemdupz;
+use crate::allocation::reovim_xstrdup;
 use crate::environment::{access::env_exists, reovim_expand_env};
 use crate::fileio::retired::{
     MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, TempLogEvent, temp_log as log, temp_mask,
@@ -220,14 +220,19 @@ pub fn get() -> Option<CString> {
     TEMP_DIR.with(|cell| cell.borrow().dir.clone())
 }
 
-/// `vim_tempname()`: a fresh name inside the private temp directory.
-pub unsafe fn tempname() -> *mut u8 {
+/// A fresh name inside the private temp directory.
+pub(crate) fn next_name() -> Option<CString> {
     ensure();
-    let Some(name) = TEMP_DIR.with(|cell| cell.borrow_mut().next_tempname_bytes()) else {
-        return ptr::null_mut();
-    };
-    // SAFETY: `name` is a valid byte slice; `reovim_xmemdupz` allocates a caller-owned NUL-terminated copy.
-    unsafe { reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast() }
+    let name = TEMP_DIR.with(|cell| cell.borrow_mut().next_tempname_bytes())?;
+    CString::new(name).ok()
+}
+
+/// `vim_tempname()`: [`next_name`] as an allocated string, or null.
+pub fn tempname() -> *mut u8 {
+    next_name().map_or(ptr::null_mut(), |name| {
+        // SAFETY: `name` is NUL-terminated.
+        unsafe { reovim_xstrdup(name.as_ptr().cast()) }
+    })
 }
 
 #[cfg(test)]

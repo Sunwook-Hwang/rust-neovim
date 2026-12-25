@@ -6,7 +6,7 @@
 //! numbers with the expression in a comment; `tests/storage_retired_memline_verify.py` checks
 //! every one of them (and the callback constants below) against the C headers.
 use super::{
-    ZeroBlock,
+    FirstBlock, ZeroBlock,
     discovery::{
         reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
     },
@@ -41,6 +41,7 @@ use core::{
 };
 use reovim_base::options_consts::{OptionData, OptionString, OptionValue};
 use reovim_base::typed_refs::{LiveBuffer, buf};
+use std::ffi::CString;
 
 // Constants the retired callbacks used (verified against C by the retirement test).
 /// `EVENT_SWAPEXISTS`
@@ -83,7 +84,7 @@ pub(super) enum StorageError<'a> {
     CannotPreserve,
     FilePreserved,
     PreserveFailed,
-    BlockMissing(u8),
+    BlockMissing(FirstBlock),
 }
 
 impl StorageError<'_> {
@@ -102,10 +103,15 @@ impl StorageError<'_> {
             }
             Self::FilePreserved => Some((false, false, c"File preserved")),
             Self::PreserveFailed => Some((false, true, c"E314: Preserve failed")),
-            Self::BlockMissing(0) => Some((true, false, c"E298: Didn't get block nr 0?")),
-            Self::BlockMissing(1) => Some((true, false, c"E298: Didn't get block nr 1?")),
-            Self::BlockMissing(2) => Some((true, false, c"E298: Didn't get block nr 2?")),
-            Self::BlockMissing(_) => None,
+            Self::BlockMissing(FirstBlock::Header) => {
+                Some((true, false, c"E298: Didn't get block nr 0?"))
+            }
+            Self::BlockMissing(FirstBlock::Pointer) => {
+                Some((true, false, c"E298: Didn't get block nr 1?"))
+            }
+            Self::BlockMissing(FirstBlock::Data) => {
+                Some((true, false, c"E298: Didn't get block nr 2?"))
+            }
         }
     }
 }
@@ -282,7 +288,6 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
 }
 
-pub(crate) use selection::select_swap as find_swap_name;
 fn cstr_to_path(name: &core::ffi::CStr) -> &std::path::Path {
     use std::os::unix::ffi::OsStrExt;
     std::path::Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()))
@@ -294,45 +299,13 @@ pub(super) enum SwapReadError {
     Read,
 }
 
-#[inline]
-pub(super) fn zero_block_from_bytes(bytes: &[u8; core::mem::size_of::<ZeroBlock>()]) -> ZeroBlock {
-    use core::mem::offset_of;
-    let mut z = super::empty_zero_block();
-    z.id.copy_from_slice(&bytes[0..2]);
-    z.version.copy_from_slice(&bytes[2..12]);
-    z.page_size.copy_from_slice(&bytes[12..16]);
-    z.mtime.copy_from_slice(&bytes[16..20]);
-    z.inode.copy_from_slice(&bytes[20..24]);
-    z.pid.copy_from_slice(&bytes[24..28]);
-    z.user.copy_from_slice(&bytes[28..68]);
-    z.hostname.copy_from_slice(&bytes[68..108]);
-    z.filename.copy_from_slice(&bytes[108..1008]);
-    z.magic_long = i64::from_ne_bytes(
-        bytes[offset_of!(ZeroBlock, magic_long)..][..8]
-            .try_into()
-            .unwrap(),
-    );
-    z.magic_int = i32::from_ne_bytes(
-        bytes[offset_of!(ZeroBlock, magic_int)..][..4]
-            .try_into()
-            .unwrap(),
-    );
-    z.magic_short = i16::from_ne_bytes(
-        bytes[offset_of!(ZeroBlock, magic_short)..][..2]
-            .try_into()
-            .unwrap(),
-    );
-    z.magic_char = bytes[offset_of!(ZeroBlock, magic_char)] as i8;
-    z
-}
-
 pub(super) fn read_zero_block(name: &core::ffi::CStr) -> Result<ZeroBlock, SwapReadError> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(cstr_to_path(name)).map_err(|_| SwapReadError::Open)?;
     let mut bytes = [0u8; core::mem::size_of::<ZeroBlock>()];
     file.read_exact(&mut bytes)
         .map_err(|_| SwapReadError::Read)?;
-    Ok(zero_block_from_bytes(&bytes))
+    ZeroBlock::read(&bytes).ok_or(SwapReadError::Read)
 }
 
 fn format_stack_cstr<'a>(buf: &'a mut [u8; IOSIZE], parts: &[&[u8]]) -> &'a core::ffi::CStr {
@@ -414,22 +387,20 @@ fn with_buffer_display_name<R>(
     buf_ref: LiveBuffer<'_>,
     f: impl FnOnce(&core::ffi::CStr) -> R,
 ) -> R {
-    // SAFETY: `buf_ref` is a live `buf_T` on the main thread; `buf_spname` and `buf::FNAME`
-    // yield null or a NUL-terminated buffer/static name valid across this synchronous call.
-    let name = unsafe {
-        let special = buf_spname(buf_ref.as_ptr());
-        let ptr = if special.is_null() {
-            buf_ref.read(buf::FNAME).cast_const()
-        } else {
-            special
-        };
-        if ptr.is_null() {
-            c"[NULL]"
-        } else {
-            core::ffi::CStr::from_ptr(ptr.cast())
-        }
-    };
-    f(name)
+    let name = special_name(buf_ref).or_else(|| {
+        (!buf_ref.read(buf::FNAME).is_null())
+            .then(|| CString::new(buf_ref.read_cstr_bytes(buf::FNAME)).unwrap_or_default())
+    });
+    f(name.as_deref().unwrap_or(c"[NULL]"))
+}
+
+/// The name shown for a buffer that is not a normal file.
+pub(super) fn special_name(buf_ref: LiveBuffer<'_>) -> Option<CString> {
+    // SAFETY: `buf_ref` is a live `buf_T` on the main thread; the name is null or NUL-terminated.
+    unsafe {
+        let name = buf_spname(buf_ref.as_ptr());
+        (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()).to_owned())
+    }
 }
 
 pub(super) fn storage_error(error: StorageError<'_>) {
@@ -533,6 +504,11 @@ pub(super) fn attention_error() {
     crate::message::emsg_cstr(c"E325: ATTENTION");
 }
 
+/// Whether two file names are equal, with the rules of this system for case and separators.
+pub(super) fn same_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
+    // SAFETY: both are NUL-terminated.
+    unsafe { path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) == 0 }
+}
 pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
     std::fs::symlink_metadata(cstr_to_path(name)).is_ok()
 }
@@ -546,9 +522,14 @@ pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> 
         )
     }
 }
-pub(super) fn home_name(name: &core::ffi::CStr) -> *mut u8 {
-    // SAFETY: `name` is a valid NUL-terminated CStr on the main thread.
-    unsafe { home_replace_save(ptr::null_mut(), name.as_ptr().cast()) }
+pub(super) fn home_name(name: &core::ffi::CStr) -> CString {
+    // SAFETY: `name` is NUL-terminated and the result an allocated NUL-terminated string that is ours.
+    unsafe {
+        let raw = home_replace_save(ptr::null_mut(), name.as_ptr().cast());
+        let short = core::ffi::CStr::from_ptr(raw.cast()).to_owned();
+        xfree(raw.cast());
+        short
+    }
 }
 pub(super) fn flush_input() {
     flush_buffers(FLUSH_TYPEAHEAD)
@@ -592,7 +573,10 @@ pub(super) fn swap_multiline(bytes: &[u8]) {
     emit_multiline_bytes(bytes);
 }
 
-pub(super) use crate::upcalls_l6_ui::ui_has_messages as recovery_external;
+/// Whether a UI shows the messages itself.
+pub(super) fn recovery_external() -> bool {
+    crate::upcalls_l6_ui::reovim_upcall_l6u_has(crate::upcalls_l6_ui::K_UI_MESSAGES)
+}
 pub(super) fn recovery_choose() -> i32 {
     prompt_for_input(
         c"Enter number of swap file to use (0 to quit): ",
@@ -686,7 +670,6 @@ pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
     };
     crate::message::reovim_msg_ext_set_kind(label);
 }
-pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
 pub(super) fn recovery_name(buffer: LiveBuffer<'_>, name: &core::ffi::CStr) -> i32 {
     // SAFETY: `buffer` is a live `buf_T` and `name` is a valid NUL-terminated CStr on the main thread.
     unsafe {
@@ -934,7 +917,16 @@ entry! {
         ret_list: *mut List,
         nr: i32,
         fname_out: *mut *mut u8
-    ) -> i32 = reovim_storage_find_recovery(fname, do_list, ret_list, nr, fname_out);
+    ) -> i32 = {
+        let fname = (!fname.is_null()).then(|| core::ffi::CStr::from_ptr(fname.cast()));
+        let mut chosen = None;
+        let count =
+            reovim_storage_find_recovery(fname, do_list, ret_list.as_mut(), nr, &mut chosen);
+        if let Some(chosen) = chosen {
+            *fname_out = crate::allocation::reovim_xstrdup(chosen.as_ptr().cast());
+        }
+        count
+    };
     "make_percent_swname" fn make_percent_swname(
         dir: *mut u8,
         dir_end: *mut u8,
@@ -999,7 +991,9 @@ entry! {
         _ffname: *mut u8,
         _buf: *mut c_void,
         dir_name: *mut u8
-    ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name);
+    ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name).map_or(ptr::null_mut(), |name| {
+        crate::allocation::reovim_xstrdup(name.as_ptr().cast())
+    });
     "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
         reovim_storage_file_in_directory(fname, dname);
     "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
@@ -1125,7 +1119,7 @@ mod memline_tests {
 
     #[test]
     fn storage_error_static_messages_cover_all_variants() {
-        use super::StorageError;
+        use super::{FirstBlock, StorageError};
         assert_eq!(
             StorageError::LostSwapFile.static_message(),
             Some((false, true, c"E301: Oops, lost the swap file!!!"))
@@ -1151,18 +1145,17 @@ mod memline_tests {
             Some((false, true, c"E314: Preserve failed"))
         );
         assert_eq!(
-            StorageError::BlockMissing(0).static_message(),
+            StorageError::BlockMissing(FirstBlock::Header).static_message(),
             Some((true, false, c"E298: Didn't get block nr 0?"))
         );
         assert_eq!(
-            StorageError::BlockMissing(1).static_message(),
+            StorageError::BlockMissing(FirstBlock::Pointer).static_message(),
             Some((true, false, c"E298: Didn't get block nr 1?"))
         );
         assert_eq!(
-            StorageError::BlockMissing(2).static_message(),
+            StorageError::BlockMissing(FirstBlock::Data).static_message(),
             Some((true, false, c"E298: Didn't get block nr 2?"))
         );
-        assert_eq!(StorageError::BlockMissing(9).static_message(), None);
     }
 
     #[test]
@@ -1177,35 +1170,6 @@ mod memline_tests {
         let truncated = format_stack_cstr(&mut buf, &[b"prefix:", &long]);
         assert_eq!(truncated.to_bytes().len(), IOSIZE - 1);
         assert!(truncated.to_bytes().starts_with(b"prefix:"));
-    }
-
-    #[test]
-    fn zero_block_from_bytes_decodes_header_fields_without_unsafe() {
-        use super::zero_block_from_bytes;
-        use crate::storage::memline::ZeroBlock;
-        use core::mem::{offset_of, size_of};
-
-        let mut raw = [0u8; size_of::<ZeroBlock>()];
-        raw[0..2].copy_from_slice(b"b0");
-        raw[2..12].copy_from_slice(b"VIM 9.0\0\0\0");
-        raw[24..28].copy_from_slice(&4242u32.to_le_bytes());
-        raw[68..73].copy_from_slice(b"host\0");
-        raw[108..116].copy_from_slice(b"/tmp/ab\0");
-        raw[offset_of!(ZeroBlock, magic_long)..][..8]
-            .copy_from_slice(&0x3031_3233i64.to_ne_bytes());
-        raw[offset_of!(ZeroBlock, magic_int)..][..4].copy_from_slice(&0x2021_2223i32.to_ne_bytes());
-        raw[offset_of!(ZeroBlock, magic_short)..][..2].copy_from_slice(&0x1213i16.to_ne_bytes());
-        raw[offset_of!(ZeroBlock, magic_char)] = 0x55;
-
-        let z = zero_block_from_bytes(&raw);
-        assert_eq!(z.id, *b"b0");
-        assert_eq!(u32::from_le_bytes(z.pid), 4242);
-        assert_eq!(&z.hostname[..5], b"host\0");
-        assert_eq!(&z.filename[..8], b"/tmp/ab\0");
-        assert_eq!(z.magic_long, 0x3031_3233);
-        assert_eq!(z.magic_int, 0x2021_2223);
-        assert_eq!(z.magic_short, 0x1213);
-        assert_eq!(z.magic_char, 0x55);
     }
 
     #[test]

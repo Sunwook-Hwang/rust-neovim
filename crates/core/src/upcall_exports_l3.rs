@@ -226,8 +226,7 @@ pub fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> b
 /// Forwards `filesystem::tempdir::tempname` for `reovim-text::spell_wordlist`.
 #[unsafe(export_name = "reovim_upcall_l3_tempname")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
-    // SAFETY: tempname allocates a fresh NUL-terminated path or null.
-    unsafe { crate::filesystem::tempdir::tempname() }
+    crate::filesystem::tempdir::tempname()
 }
 
 /// Whether the directory of the file `path` exists.

@@ -1,16 +1,16 @@
 //! Multi-threaded SIMD literal/anchored search over `memline` `DataBlock`s (`WS-M2`).
 //!
 //! Zero-copy: on the main thread we flush any dirty cached line and walk `memline`
-//! block headers (`reovim_ml_find`), collecting immutable read-only references to
+//! block headers (`ml_find_live`), collecting immutable read-only references to
 //! RAM-resident `DataBlock`s. Workers scan disjoint block ranges in parallel with
 //! `memchr`/`memmem` SIMD, merging results in deterministic ascending `(lnum, col)`
 //! order while honoring `<C-c>` cancellation via a shared `AtomicBool`.
 
-use crate::memline::{self, DataBlock, MASK};
+use crate::memline::{self, DATA_HEADER_BYTES, DataHeader, MASK};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use memchr::memmem::Finder;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::typed_refs::LiveBufferMut;
 
 /// Minimum line count or byte count before spawning worker threads.
 /// Below this threshold, the same zero-copy `DataBlock` SIMD scan runs inline
@@ -165,7 +165,7 @@ pub enum ScanOutcome<T> {
 struct BlockView<'a> {
     raw: &'a [u8],
     text_start: usize,
-    indices: &'a [u32],
+    indices: &'a [[u8; 4]],
     low: i32,
     scan_lo: i32,
     scan_hi: i32,
@@ -186,11 +186,11 @@ impl<'a> BlockView<'a> {
     #[inline]
     fn line_bytes(&self, lnum: i32) -> &'a [u8] {
         let index = (lnum - self.low) as usize;
-        let start = (self.indices[index] & MASK) as usize;
+        let start = (u32::from_ne_bytes(self.indices[index]) & MASK) as usize;
         let end = if index == 0 {
             self.raw.len()
         } else {
-            (self.indices[index - 1] & MASK) as usize
+            (u32::from_ne_bytes(self.indices[index - 1]) & MASK) as usize
         };
         if start >= end || end > self.raw.len() {
             return &[];
@@ -338,72 +338,66 @@ fn worker_count(total_lines: i32, total_bytes: usize, num_blocks: usize) -> usiz
 
 /// Collects immutable `BlockView` slices for `[start_lnum..=end_lnum]` on the main thread.
 fn collect_blocks<'a>(
-    buf: *mut c_void,
+    buf: &'a mut LiveBufferMut<'_>,
     start_lnum: i32,
     end_lnum: i32,
 ) -> Option<(Vec<BlockView<'a>>, usize)> {
     if start_lnum > end_lnum || start_lnum < 1 {
         return Some((Vec::new(), 0));
     }
-    // SAFETY: `buf` and `ml` are live main-thread pointers; flushing commits any dirty
-    // cached line into its `DataBlock` before we take read-only block snapshots.
-    unsafe {
-        let l = memline::lines(buf);
-        if (*l).file.is_null() {
-            return None;
-        }
-        // When a swapfile is active (`mf_fd >= 0`), `reovim_ml_find` may evict earlier
-        // `DataBlock`s via `mf_release`/`xfree` once `'maxmem'` is reached, which would
-        // invalidate borrowed `BlockView` slices in worker threads. Fall back to sequential search.
-        if (*(*l).file).fd >= 0 {
-            return None;
-        }
-        let max_line = (*l).count();
-        let hi_limit = end_lnum.min(max_line);
-        if start_lnum > hi_limit {
-            return Some((Vec::new(), 0));
-        }
-        memline::reovim_ml_flush(buf, false);
-
-        let est_blocks = ((hi_limit - start_lnum) as usize / 64).max(16);
-        let mut blocks = Vec::with_capacity(est_blocks);
-        let mut total_bytes: usize = 0;
-        let mut cur = start_lnum;
-        while cur <= hi_limit {
-            let block = memline::reovim_ml_find(buf, cur, 0x13);
-            if block.is_null() {
-                return None;
-            }
-            let low = (*l).low;
-            let high = (*l).high;
-            if high < cur || low > cur {
-                return None;
-            }
-            let d = (*block).data.cast::<DataBlock>();
-            if d.is_null() || (*d).start > (*d).end {
-                return None;
-            }
-            let raw = core::slice::from_raw_parts(d.cast::<u8>(), (*d).end as usize);
-            let line_count = (high - low + 1) as usize;
-            let indices = core::slice::from_raw_parts(memline::indices(d), line_count);
-            let text_start = (*d).start as usize;
-            let byte_len = raw.len() - text_start;
-            total_bytes = total_bytes.saturating_add(byte_len);
-            blocks.push(BlockView {
-                raw,
-                text_start,
-                indices,
-                low,
-                scan_lo: cur.max(low),
-                scan_hi: hi_limit.min(high),
-            });
-            cur = high.saturating_add(1);
-        }
-        if (*(*l).file).fd >= 0 {
-            return None;
-        }
-        Some((blocks, total_bytes))
+    let l = memline::lines_mut(buf);
+    // Blocks that are not locked can leave memory once there is a swap file. Fall back to
+    // sequential search.
+    if l.file.as_ref()?.is_open() {
+        return None;
     }
+    let hi_limit = end_lnum.min(l.count());
+    if start_lnum > hi_limit {
+        return Some((Vec::new(), 0));
+    }
+    // Commits a changed cached line into its block.
+    memline::ml_flush_live(buf, false);
+
+    let est_blocks = ((hi_limit - start_lnum) as usize / 64).max(16);
+    let mut found = Vec::with_capacity(est_blocks);
+    let mut cur = start_lnum;
+    while cur <= hi_limit {
+        let id = memline::ml_find_live(buf, cur, 0x13)?;
+        let l = memline::lines_mut(buf);
+        let (low, high) = (l.low, l.high);
+        if high < cur || low > cur {
+            return None;
+        }
+        found.push((id, low, high, cur));
+        cur = high.saturating_add(1);
+    }
+
+    // All blocks are loaded: from here on the file is only read, also by the worker threads.
+    let file = memline::lines_mut(buf).file.as_deref()?;
+    if file.is_open() {
+        return None;
+    }
+    let mut total_bytes: usize = 0;
+    let mut blocks = Vec::with_capacity(found.len());
+    for (id, low, high, cur) in found {
+        let data = file.block(id).data();
+        let header = DataHeader::read(data)?;
+        let raw = data.get(..header.end as usize)?;
+        let text_start = header.start as usize;
+        let byte_len = raw.len().checked_sub(text_start)?;
+        let line_count = (high - low + 1) as usize;
+        let indices = raw.get(DATA_HEADER_BYTES..)?.as_chunks().0;
+        total_bytes = total_bytes.saturating_add(byte_len);
+        blocks.push(BlockView {
+            raw,
+            text_start,
+            indices: indices.get(..line_count)?,
+            low,
+            scan_lo: cur.max(low),
+            scan_hi: hi_limit.min(high),
+        });
+    }
+    Some((blocks, total_bytes))
 }
 
 /// Returns `true` if `needle` (ASCII) contains `k`/`K`/`s`/`S`, which have non-ASCII
@@ -977,7 +971,7 @@ fn find_large_file_first(
 /// Scans `[start_lnum..=end_lnum]` in parallel with SIMD and returns all matching lines
 /// in strictly ascending `lnum` order, aborting early once `deadline` is reached.
 pub fn scan_matching_lines(
-    buf: LiveBuffer<'_>,
+    buf: &mut LiveBufferMut<'_>,
     start_lnum: i32,
     end_lnum: i32,
     pat: SimplePattern<'_>,
@@ -987,13 +981,13 @@ pub fn scan_matching_lines(
         return ScanOutcome::Interrupted;
     }
     let main_guard = MainInterruptGuard;
-    if crate::large_file::is_active(buf) {
+    if crate::large_file::is_active(buf.as_ref()) {
         let Some(snap) = take_large_file_snapshot(buf.as_ptr(), start_lnum, end_lnum) else {
             return ScanOutcome::Fallback;
         };
         return scan_large_file_all(&snap, pat, &main_guard, deadline);
     }
-    let Some((blocks, total_bytes)) = collect_blocks(buf.as_ptr(), start_lnum, end_lnum) else {
+    let Some((blocks, total_bytes)) = collect_blocks(buf, start_lnum, end_lnum) else {
         return ScanOutcome::Fallback;
     };
     if blocks.is_empty() {
@@ -1094,7 +1088,7 @@ fn search_windows(lo: i32, hi: i32, dir: i32) -> impl Iterator<Item = (i32, i32)
 /// The cost follows the distance to the match, not the size of the range: callers that step
 /// through every match of a buffer (completion, `search()` loops, `n`) stay linear in the buffer.
 pub fn find_first_matching_line(
-    buf: LiveBuffer<'_>,
+    buf: &mut LiveBufferMut<'_>,
     start_lnum: i32,
     end_lnum: i32,
     dir: i32,
@@ -1115,7 +1109,7 @@ pub fn find_first_matching_line(
 /// Uses an atomic `best_block_idx` bound so workers immediately prune blocks worse
 /// than an already-found match.
 fn find_first_in_window(
-    buf: LiveBuffer<'_>,
+    buf: &mut LiveBufferMut<'_>,
     start_lnum: i32,
     end_lnum: i32,
     dir: i32,
@@ -1126,13 +1120,13 @@ fn find_first_in_window(
         return ScanOutcome::Interrupted;
     }
     let main_guard = MainInterruptGuard;
-    if crate::large_file::is_active(buf) {
+    if crate::large_file::is_active(buf.as_ref()) {
         let Some(snap) = take_large_file_snapshot(buf.as_ptr(), start_lnum, end_lnum) else {
             return ScanOutcome::Fallback;
         };
         return find_large_file_first(&snap, dir, pat, &main_guard, deadline);
     }
-    let Some((blocks, total_bytes)) = collect_blocks(buf.as_ptr(), start_lnum, end_lnum) else {
+    let Some((blocks, total_bytes)) = collect_blocks(buf, start_lnum, end_lnum) else {
         return ScanOutcome::Fallback;
     };
     if blocks.is_empty() {
@@ -1320,7 +1314,7 @@ mod tests {
         // Line 2 (idx 1): "\0"    at [5..6]
         // Line 3 (idx 2): "bar\0" at [1..5]
         let raw = b"\0bar\0\0foo\0";
-        let indices = [6u32, 5u32, 1u32];
+        let indices = [6u32, 5u32, 1u32].map(u32::to_ne_bytes);
         let view = BlockView {
             raw,
             text_start: 1,

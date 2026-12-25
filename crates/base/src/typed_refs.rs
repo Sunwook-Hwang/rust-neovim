@@ -196,28 +196,11 @@ pub type LiveRegMatch<'a> = LiveRef<'a, RegMatchTag>;
 /// Borrowed live mutable view of a `regmatch_T`.
 pub type LiveRegMatchMut<'a> = LiveRefMut<'a, RegMatchTag>;
 
-/// Marker tag for Neovim `memfile_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MemfileTag;
-/// Borrowed live read-only view of a `memfile_T`.
-pub type LiveMemfile<'a> = LiveRef<'a, MemfileTag>;
-/// Borrowed live mutable view of a `memfile_T`.
-pub type LiveMemfileMut<'a> = LiveRefMut<'a, MemfileTag>;
-
 /// Marker tag for Neovim `exarg_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExargTag;
 /// Borrowed live read-only view of an `exarg_T`.
 pub type LiveExarg<'a> = LiveRef<'a, ExargTag>;
-
-/// Typed `memfile_T` field offsets.
-pub mod memfile {
-    use super::{FieldOffset, MemfileTag};
-    use crate::window_consts as window;
-
-    pub const FNAME: FieldOffset<MemfileTag, *mut u8> = FieldOffset::new(0);
-    pub const DIRTY: FieldOffset<MemfileTag, i32> = FieldOffset::new(window::MEMFILE_DIRTY);
-}
 
 /// Typed `exarg_T` field offsets.
 pub mod exarg {

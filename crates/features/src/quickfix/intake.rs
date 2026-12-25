@@ -222,7 +222,7 @@ fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::Buffer
             return None;
         };
         let lines = &*field::<Lines>(b, crate::storage::memline::LINES_OFFSET);
-        if lines.file.is_null() {
+        if lines.file.is_none() {
             intake_error(1);
             return None;
         }

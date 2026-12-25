@@ -748,7 +748,12 @@ fn path_tail_bytes(path: &[u8]) -> &[u8] {
     })
 }
 
-fn vim_rename_cstr(from: &CStr, to: &CStr, same_fname: bool, file_ignore_case: bool) -> i32 {
+pub(crate) fn vim_rename_cstr(
+    from: &CStr,
+    to: &CStr,
+    same_fname: bool,
+    file_ignore_case: bool,
+) -> i32 {
     let mut use_tmp = false;
     if same_fname {
         if !file_ignore_case || path_tail_bytes(from.to_bytes()) == path_tail_bytes(to.to_bytes()) {

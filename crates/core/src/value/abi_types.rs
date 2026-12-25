@@ -4,7 +4,7 @@
 
 use crate::value::Callback;
 use crate::value::mbyte::Position;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use reovim_base::SyncCell;
 
 // --- L3 (`regex`, `search::patterns`) ---
@@ -465,9 +465,12 @@ pub static script_items: SyncCell<crate::garray::GArray> = SyncCell::new(crate::
     data: core::ptr::null_mut(),
 });
 
+/// The version of Vim that is written to swap files, the first of [`Versions`].
+pub(crate) const VIM_VERSION: &CStr = c"8.1";
+
 #[allow(non_upper_case_globals)]
 pub static Versions: SyncCell<[*mut u8; 5]> = SyncCell::new([
-    c"8.1".as_ptr().cast_mut().cast(),
+    VIM_VERSION.as_ptr().cast_mut().cast(),
     c"8.2".as_ptr().cast_mut().cast(),
     c"9.0".as_ptr().cast_mut().cast(),
     c"9.1".as_ptr().cast_mut().cast(),

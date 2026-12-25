@@ -7,10 +7,9 @@ use reovim_base::arena::WindowId;
 use reovim_features::safe_facade::TypvalKind;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
-    FieldOffset, LiveBuffer, LiveWinInfo, LiveWindow, MemfileTag, buf, win, wininfo,
+    FieldOffset, LiveBuffer, LiveWinInfo, LiveWindow, buf, win, wininfo,
 };
 
-const MEMFILE_FNAME: FieldOffset<MemfileTag, *mut u8> = FieldOffset::new(0);
 const SEARCH_KEEP: i32 = 0x400;
 const COMMAND_MODE: i32 = 8;
 
@@ -507,10 +506,12 @@ pub fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
     if let Some(buf_ref) = bfr::reovim_builtin_find_buffer(&mut args[0], false)
-        && let Some(mf) = buf_ref.read_linked::<MemfileTag>(buf::MEMFILE)
-        && !mf.read(MEMFILE_FNAME).is_null()
+        // A copy: the allocation of the result may release blocks of the memfile.
+        && let Some(name) = crate::storage::memline::buffer_file(&buf_ref)
+            .and_then(|file| file.name())
+            .map(CStr::to_owned)
     {
-        safe_tv::set_string_bytes(ret, mf.read_cstr_bytes(MEMFILE_FNAME));
+        safe_tv::set_string_bytes(ret, name.to_bytes());
     }
 }
 

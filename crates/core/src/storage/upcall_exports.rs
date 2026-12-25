@@ -109,8 +109,8 @@ upcall_export!(reovim_upcall_l2s_storage_update_header, (b: *mut c_void, what: i
 upcall_export!(
     reovim_upcall_l2s_storage_preserve,
     (b: *mut c_void, fsync: bool),
-    if let Some(live) = reovim_base::typed_refs::LiveBuffer::from_raw(b) {
-        super::memline::lifecycle::preserve_before_write(live, fsync);
+    if let Some(mut live) = reovim_base::typed_refs::LiveBufferMut::from_raw(b) {
+        super::memline::lifecycle::preserve_before_write(&mut live, fsync);
     }
 );
 upcall_export!(reovim_upcall_l2s_storage_percent_name, (directory: *mut u8, end: *mut u8, name: *const u8) -> *mut u8, super::memline::lifecycle::reovim_storage_percent_name(directory, end, name));
@@ -122,7 +122,7 @@ upcall_export!(
     super::memline::lifecycle::close_notmod()
 );
 upcall_export!(reovim_upcall_l2s_ml_sync_all, (check_file: i32, check_char: i32, dofsync: bool), super::memline::lifecycle::sync_all(check_file, check_char, dofsync));
-upcall_export!(reovim_upcall_l2s_mf_close_file, (buf: *mut c_void, getlines: bool), super::memfile::reovim_mf_close_file(buf, getlines));
+upcall_export!(reovim_upcall_l2s_mf_close_file, (buf: *mut c_void, getlines: bool), super::memfile::mf_close_file(buf, getlines));
 
 // --- undo & updates ---
 upcall_export!(reovim_upcall_l2s_undo_current_changed, () -> bool, super::undo::reovim_undo_current_changed());

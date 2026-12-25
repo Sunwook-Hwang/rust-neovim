@@ -378,58 +378,35 @@ fn snapshot_ascii_lines(
     buf: reovim_state::typed_refs::BufferRef,
     line_count: i32,
 ) -> Option<Vec<u8>> {
-    use crate::storage::memline::{self, DataBlock, MASK};
-    let buf = buf.as_ptr();
-    // SAFETY: `buf` is a live main-thread `BufferRef` and `ml` is initialized.
-    unsafe {
-        let l = memline::lines(buf);
-        if (*l).file.is_null() {
+    use crate::storage::memline;
+    // SAFETY: `buf` is a live main-thread `BufferRef`, and nothing else borrows it meanwhile.
+    let mut buf = unsafe { buf.as_live_mut() };
+    memline::lines_mut(&mut buf).file.as_ref()?;
+    memline::ml_flush_live(&mut buf, false);
+    let mut packed = Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
+    let mut cur_lnum = 1i32;
+    while cur_lnum <= line_count {
+        let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
+        let lines = memline::lines_mut(&mut buf);
+        let (low, high) = (lines.low, lines.high);
+        if high < cur_lnum || low > cur_lnum {
             return None;
         }
-        memline::reovim_ml_flush(buf, false);
-        let mut packed =
-            Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
-        let mut cur_lnum = 1i32;
-        while cur_lnum <= line_count {
-            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13);
-            if block.is_null() {
-                return None;
-            }
-            let low = (*l).low;
-            let high = (*l).high;
-            if high < cur_lnum || low > cur_lnum {
-                return None;
-            }
-            let d = (*block).data.cast::<DataBlock>();
-            if d.is_null() || (*d).start > (*d).end {
-                return None;
-            }
-            let base = d.cast::<u8>();
-            let idxs = memline::indices(d);
-            for lnum in cur_lnum..=high.min(line_count) {
-                let index = (lnum - low) as usize;
-                let start = (*idxs.add(index) & MASK) as usize;
-                let end = if index == 0 {
-                    (*d).end as usize
-                } else {
-                    (*idxs.add(index - 1) & MASK) as usize
-                };
-                if start >= end || *base.add(start) == 0 {
-                    packed.push(0);
-                    continue;
-                }
-                let line_len = (end - start).saturating_sub(1);
-                let line = core::slice::from_raw_parts(base.add(start), line_len);
+        let block = lines.data_block(id)?;
+        for lnum in cur_lnum..=high.min(line_count) {
+            if let [line @ .., _] = block.line_bytes((lnum - low) as usize)
+                && line.first().is_some_and(|&b| b != 0)
+            {
                 if !line.is_ascii() {
                     return None;
                 }
                 packed.extend_from_slice(line);
-                packed.push(0);
             }
-            cur_lnum = high.saturating_add(1);
+            packed.push(0);
         }
-        Some(packed)
+        cur_lnum = high.saturating_add(1);
     }
+    Some(packed)
 }
 
 struct Cache {
@@ -562,17 +539,14 @@ fn build_index(
     changedtick: i64,
     chartab: [u64; 4],
 ) -> Option<BufferWordIndex> {
-    use crate::storage::memline::{self, DataBlock, MASK};
-    let buf = buf.as_ptr();
+    use crate::storage::memline;
     let curbuf = curbuf.as_ptr();
     // SAFETY: `buf` and `curbuf` are live main-thread `BufferRef`s and `ml`/`chartab()` are initialized.
     unsafe {
-        let l = memline::lines(buf);
-        if (*l).file.is_null() {
-            return None;
-        }
-        let line_count = (*l).count();
-        memline::reovim_ml_flush(buf, false);
+        let mut buf = buf.as_live_mut();
+        memline::lines_mut(&mut buf).file.as_ref()?;
+        let line_count = memline::lines_mut(&mut buf).count();
+        memline::ml_flush_live(&mut buf, false);
 
         let mut builder = IndexBuilder::new(line_count);
 
@@ -582,31 +556,21 @@ fn build_index(
         let property = crate::value::mbyte::retired::reovim_unicode_property;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
-            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13);
-            if block.is_null() {
-                return None;
-            }
-            let low = (*l).low;
-            let high = (*l).high.min(line_count);
-            let d = (*block).data.cast::<DataBlock>();
-            let base = d.cast::<u8>();
-            let idx_ptr = memline::indices(d);
-            let block_end = (*d).end;
+            let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
+            let lines = memline::lines_mut(&mut buf);
+            let low = lines.low;
+            let high = lines.high.min(line_count);
+            let block = lines.data_block(id)?;
 
             for lnum in cur_lnum..=high {
-                let index = (lnum - low) as usize;
-                let start = (*idx_ptr.add(index) & MASK) as usize;
-                let end = if index == 0 {
-                    block_end as usize
-                } else {
-                    (*idx_ptr.add(index - 1) & MASK) as usize
-                };
-                if end <= start + 1 {
+                let text = block.line_bytes((lnum - low) as usize);
+                // With the NUL behind the line, which ends the reads through `line_ptr`.
+                let line_ptr = text.as_ptr();
+                let line_len = text.len().saturating_sub(1);
+                let line = &text[..line_len];
+                if line.is_empty() {
                     continue;
                 }
-                let line_len = end - start - 1;
-                let line_ptr = base.add(start);
-                let line = core::slice::from_raw_parts(line_ptr, line_len);
 
                 if line.is_ascii() {
                     let mut i = 0usize;

@@ -1,7 +1,7 @@
 //! `:substitute` of a plain text by a plain text over the lines of the current buffer.
 use super::{
     line_editing::{Extent, splice_marks},
-    ranges::live_buffer,
+    ranges::{live_buffer, live_buffer_mut},
     substitute_controller::Changes,
 };
 use crate::{
@@ -76,7 +76,7 @@ impl<'a> Candidates<'a> {
             }
             let first = self.next;
             let end = first.saturating_add(SCAN_LINES - 1).min(self.last);
-            match scan_matching_lines(live_buffer(), first, end, self.pattern, None) {
+            match scan_matching_lines(&mut live_buffer_mut(), first, end, self.pattern, None) {
                 ScanOutcome::Interrupted => return None,
                 ScanOutcome::Fallback => self.scannable = false,
                 ScanOutcome::Done(hits) => {

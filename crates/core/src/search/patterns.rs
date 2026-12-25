@@ -2515,12 +2515,13 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             } else {
                                 None
                             };
-                            let Some(live) = reovim_base::typed_refs::LiveBuffer::from_raw(buf)
+                            let Some(mut live) =
+                                reovim_base::typed_refs::LiveBufferMut::from_raw(buf)
                             else {
                                 break 'lines;
                             };
                             match crate::storage::parallel_search::find_first_matching_line(
-                                live, r_lo, r_hi, dir, sp, deadline,
+                                &mut live, r_lo, r_hi, dir, sp, deadline,
                             ) {
                                 crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
                                     line_number = hit;

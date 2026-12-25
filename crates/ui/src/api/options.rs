@@ -207,7 +207,7 @@ fn ft_buffer(
             };
             options::reovim_set_option_direct(index, value, 2, crate::options::NO_SCRIPT_ID);
         }
-        debug_assert!(*field::<i32>(*b.field(buf_fields::MEMFILE), super::vim::MEMFILE_FD) < 0);
+        debug_assert!(memline::buffer_file(&b.as_live()).is_some_and(|file| !file.is_open()));
         *field::<i32>(raw_b, super::vim::SWAP_FILE) = 0;
         *field::<i32>(raw_b, super::vim::MODELINE) = 0;
         *b.field(buf_fields::FILETYPE) = allocation::reovim_xstrdup(ft);

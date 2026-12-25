@@ -369,7 +369,7 @@ fn match_line_regex(
 fn matches(
     list: &mut List,
     name: *mut u8,
-    b: LiveBuffer<'_>,
+    b: &mut LiveBufferMut<'_>,
     pattern: &CStr,
     m: &mut MultiMatch,
     maximum: &mut i32,
@@ -379,8 +379,8 @@ fn matches(
     let pat_bytes = pattern.to_bytes();
     let pat_len = pat_bytes.len().min(1024);
     let mut found = false;
-    let total_lines = b.line_count();
-    let buf_nr = if duplicate { 0 } else { b.number() };
+    let total_lines = b.as_ref().line_count();
+    let buf_nr = if duplicate { 0 } else { b.as_ref().number() };
     // SAFETY: `list`, `name`, `b`, `pattern`, and `m` are valid main-thread references/pointers.
     unsafe {
         if flags & VGR_FUZZY == 0
@@ -399,7 +399,15 @@ fn matches(
                             break;
                         }
                         match_line_regex(
-                            list, name, b, m, hit.lnum, maximum, duplicate, flags, &mut found,
+                            list,
+                            name,
+                            b.as_ref(),
+                            m,
+                            hit.lnum,
+                            maximum,
+                            duplicate,
+                            flags,
+                            &mut found,
                         );
                     }
                     return found;
@@ -414,7 +422,15 @@ fn matches(
         while line <= total_lines && *maximum > 0 {
             if flags & VGR_FUZZY == 0 {
                 match_line_regex(
-                    list, name, b, m, line, maximum, duplicate, flags, &mut found,
+                    list,
+                    name,
+                    b.as_ref(),
+                    m,
+                    line,
+                    maximum,
+                    duplicate,
+                    flags,
+                    &mut found,
                 );
             } else {
                 let mut col = 0i32;
@@ -570,7 +586,7 @@ fn files(
                 break;
             }
             id = stack.current_slot().map_or(0, |l| l.id);
-            let Some(buf_live) = LiveBuffer::from_raw(b) else {
+            let Some(mut buf_live) = LiveBufferMut::from_raw(b) else {
                 if !reovim_base::editor_globals::got_int() {
                     let fname_bytes = if fname.is_null() {
                         &b"[NULL]"[..]
@@ -588,7 +604,7 @@ fn files(
             let found = matches(
                 list,
                 fname,
-                buf_live,
+                &mut buf_live,
                 pat_cstr,
                 &mut a.matched,
                 &mut a.maximum,

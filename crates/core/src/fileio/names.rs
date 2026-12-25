@@ -3,7 +3,7 @@ use super::retired;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     paths::reovim_path_with_url,
-    storage::memfile::{MemFile, reovim_mf_fullname},
+    storage::memline::lines_mut,
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
 };
@@ -89,15 +89,17 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
 }
 
 pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
-    use reovim_base::typed_refs::{LiveBuffer, buf as bf};
+    use reovim_base::typed_refs::{LiveBufferMut, buf as bf};
     let dir = crate::runtime_rs::uv::os::current_dir(dir).unwrap_or_else(|why| why.text());
-    let mut cur = crate::value::window::host::firstbuf_live();
+    let mut cur = crate::value::window::host::firstbuf_live().map(|buffer| buffer.as_ptr());
     // SAFETY: Iterates the live buffer list on the main thread with NUL-terminated `dir`.
     unsafe {
-        while let Some(live_buf) = cur {
+        while let Some(mut live_buf) = cur.and_then(|buffer| LiveBufferMut::from_raw(buffer)) {
             shorten(live_buf.as_ptr(), dir.as_ptr().cast_mut().cast(), force);
-            reovim_mf_fullname(live_buf.read(bf::MEMFILE).cast::<MemFile>());
-            cur = LiveBuffer::from_raw(live_buf.read(bf::NEXT));
+            if let Some(file) = &mut lines_mut(&mut live_buf).file {
+                file.use_full_name();
+            }
+            cur = Some(live_buf.read(bf::NEXT));
         }
         reovim_upcall_l6s_status_redraw_all();
     }

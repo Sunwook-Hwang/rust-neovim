@@ -2898,7 +2898,8 @@ fn open_buffer(
     live_args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     mut flags: i32,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveMemfileMut, buf, memfile, win};
+    use reovim_base::typed_refs::{LiveBuffer, buf, win};
+    use reovim_storage::{memfile::Dirty, memline};
     let mut status = 1;
     let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
     let silent = super::host::fileinfo_silent();
@@ -2926,10 +2927,10 @@ fn open_buffer(
             }
             return 0;
         }
-        if let Some(mut mf) =
-            super::host::curbuf_live().and_then(|b| LiveMemfileMut::from_raw(b.read(buf::MEMFILE)))
+        if let Some(mut cur_buf) = super::host::curbuf_live_mut()
+            && let Some(file) = &mut memline::lines_mut(&mut cur_buf).file
         {
-            mf.write(memfile::DIRTY, crate::value::window::MEMFILE_DIRTY_NOSYNC);
+            file.set_dirty(Dirty::NoSync);
         }
         let reference = BufferNumber::of(super::host::curbuf_live().expect("live curbuf"));
         if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
@@ -2996,11 +2997,8 @@ fn open_buffer(
                 status = read_buffer(true, live_args, flags);
             }
         }
-        if let Some(mut mf) =
-            super::host::curbuf_live().and_then(|b| LiveMemfileMut::from_raw(b.read(buf::MEMFILE)))
-            && mf.read(memfile::DIRTY) == crate::value::window::MEMFILE_DIRTY_NOSYNC
-        {
-            mf.write(memfile::DIRTY, crate::value::window::MEMFILE_DIRTY_YES);
+        if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
+            memline::allow_sync(&mut cur_buf);
         }
         if super::host::curbuf_live()
             .is_some_and(|b| b.read(buf::FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0)

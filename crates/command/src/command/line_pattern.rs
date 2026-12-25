@@ -1,7 +1,7 @@
 //! The compiled pattern of a command that works on whole lines: `:global` and `:substitute`.
 use super::{
     ex_cmds_retired::{re_multiline, vim_regfree},
-    ranges::{cur_buffer, cur_window, live_buffer},
+    ranges::{cur_buffer, cur_window, live_buffer_mut},
 };
 use crate::{
     regex::{
@@ -227,7 +227,7 @@ impl LinePattern {
         let Some(simple) = simple else {
             return ScanOutcome::Fallback;
         };
-        match scan_matching_lines(live_buffer(), first, last, simple, None) {
+        match scan_matching_lines(&mut live_buffer_mut(), first, last, simple, None) {
             ScanOutcome::Done(hits) => ScanOutcome::Done(
                 hits.into_iter()
                     .filter(|hit| {

@@ -77,7 +77,7 @@ upcall_export!(
     ))
 );
 upcall_export!(reovim_upcall_l2_vim_rename, (from: *const u8, to: *const u8) -> i32, super::retired::c_vim_rename(from, to));
-upcall_export!(reovim_upcall_l2_vim_tempname, () -> *mut u8, super::retired::c_vim_tempname());
+upcall_export!(safe reovim_upcall_l2_vim_tempname, () -> *mut u8, super::retired::c_vim_tempname());
 
 // --- diff ---
 
