@@ -2005,64 +2005,6 @@ fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
     offset.unwrap_or(line.len()).min(line.len())
 }
 
-/// Live resolved position of a diagnostic location extmark.
-#[derive(Clone, Copy)]
-pub struct LiveDiagPos {
-    pub lnum: i32,
-    pub col: i32,
-    pub end_lnum: i32,
-    pub end_col: i32,
-    pub collapsed: bool,
-}
-
-/// Resolves live `(lnum, col, end_lnum, end_col)` for diagnostic location extmarks in
-/// `location_ns`; invalidated marks report their collapsed position.
-///
-/// For any entry with `id == 0` or whose extmark is missing, pushes `None` so callers keep the
-/// stored diagnostic coordinates with `valid = true`.
-///
-/// Must be called on the main editor thread with live Neovim state.
-pub fn resolve_diag_location_extmarks(
-    buf: i32,
-    location_ns: i64,
-    extmark_ids: &[u32],
-    out: &mut Vec<Option<LiveDiagPos>>,
-) -> bool {
-    let Some(b) = resolve_live_buf_and_ns(buf, location_ns) else {
-        return false;
-    };
-    out.clear();
-    out.reserve(extmark_ids.len());
-    let ns_u32 = location_ns as u32;
-    for &id in extmark_ids {
-        if id == 0 {
-            out.push(None);
-            continue;
-        }
-        let mark = buf_extmark_from_id(b, ns_u32, id);
-        if mark.start.pos.row < 0 {
-            out.push(None);
-            continue;
-        }
-        let collapsed = mark.start.flags & marktree::INVALID != 0;
-        let row = mark.start.pos.row;
-        let col = mark.start.pos.col;
-        let (end_row, end_col) = if mark.start.flags & marktree::PAIRED != 0 {
-            (mark.end.row, mark.end.col)
-        } else {
-            (row, col)
-        };
-        out.push(Some(LiveDiagPos {
-            lnum: row,
-            col,
-            end_lnum: end_row,
-            end_col,
-            collapsed,
-        }));
-    }
-    true
-}
-
 /// Returns the line count of `buf` if it exists and is loaded, or `None` otherwise.
 ///
 /// Must be called on the main editor thread with live Neovim state.
@@ -2601,8 +2543,6 @@ pub struct DiagShowItem {
     pub severity: i32,
     /// Bit 0 = deprecated, Bit 1 = unnecessary.
     pub tags: u8,
-    /// True for a collapsed zero-width range resolved from an invalidated live extmark.
-    pub allow_empty_ul: bool,
 }
 
 /// Underline handler configuration for `apply_diag_show_batch`.
@@ -2635,46 +2575,14 @@ pub fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
     resolve_hl_group_name(name, err.as_mut())
 }
 
-/// Clear extmarks in namespace `ns` for inclusive 0-based line range `[start_row, end_row]`
-/// (pass `end_row < 0` to clear through the end of the buffer).
-///
-/// Must be called on the main editor thread with live Neovim state.
-pub fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i32) -> bool {
-    let Some(b) = resolve_live_buf_and_ns(buf, ns) else {
-        return false;
-    };
-    let max_l = crate::api::helpers::helpers_hf::max_line() as i32;
-    let max_c = crate::api::helpers::helpers_hf::max_column() as i32;
-    let lo = start_row.max(0);
-    let hi = if end_row < 0 || end_row >= max_l {
-        max_l - 1
-    } else {
-        end_row
-    };
-    if hi < lo {
-        return true;
-    }
-    buf_extmark_clear(b, ns as u32, lo, 0, hi, max_c);
-    true
-}
-
-fn validate_underline_bounds(
-    line_bytes: &[u8],
-    col: i32,
-    end_col: i32,
-    allow_empty_ul: bool,
-) -> bool {
+fn validate_underline_bounds(line_bytes: &[u8], col: i32, end_col: i32) -> bool {
     if line_bytes.is_empty() {
         return false;
     }
     let line_len = line_bytes.len() as i32;
     let start_col = col.max(0).min(line_len - 1);
     let end_col = end_col.max(0);
-    if start_col < 0
-        || end_col < start_col
-        || (end_col == start_col && !allow_empty_ul)
-        || end_col > line_len
-    {
+    if start_col < 0 || end_col <= start_col || end_col > line_len {
         return false;
     }
     line_bytes[start_col as usize] < 128
@@ -2770,7 +2678,7 @@ pub fn apply_diag_show_batch(
                 return false;
             }
             let valid_bounds = with_buf_line_bytes(b, count, lnum, |line_bytes| {
-                validate_underline_bounds(line_bytes, item.col, item.end_col, item.allow_empty_ul)
+                validate_underline_bounds(line_bytes, item.col, item.end_col)
             });
             if !valid_bounds {
                 return false;
@@ -3009,14 +2917,13 @@ mod tests {
 
     #[test]
     fn validate_underline_bounds_enforces_ascii_and_range_invariants() {
-        assert!(!validate_underline_bounds(b"", 0, 0, true));
-        assert!(validate_underline_bounds(b"hello", 1, 4, false));
-        assert!(!validate_underline_bounds(b"hello", 2, 2, false));
-        assert!(validate_underline_bounds(b"hello", 2, 2, true));
-        assert!(!validate_underline_bounds(b"hello", 4, 2, false));
-        assert!(!validate_underline_bounds(b"hello", 1, 6, false));
-        assert!(!validate_underline_bounds("aé".as_bytes(), 1, 3, false));
-        assert!(validate_underline_bounds("aé".as_bytes(), 0, 3, false));
+        assert!(!validate_underline_bounds(b"", 0, 0));
+        assert!(validate_underline_bounds(b"hello", 1, 4));
+        assert!(!validate_underline_bounds(b"hello", 2, 2));
+        assert!(!validate_underline_bounds(b"hello", 4, 2));
+        assert!(!validate_underline_bounds(b"hello", 1, 6));
+        assert!(!validate_underline_bounds("aé".as_bytes(), 1, 3));
+        assert!(validate_underline_bounds("aé".as_bytes(), 0, 3));
     }
 
     #[test]

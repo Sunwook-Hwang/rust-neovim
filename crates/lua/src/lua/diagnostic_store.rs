@@ -6,14 +6,12 @@ use super::diag_async_parse::{
 use super::stack::{LuaStack, SafeLuaFn};
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
-    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, LiveDiagPos, OffsetEncoding, RawSemanticToken,
+    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, OffsetEncoding, RawSemanticToken,
     SemanticLegend, SemanticTokenList, apply_diag_show_batch, buf_loaded_line_count,
-    clear_diag_ns_range, resolve_diag_location_extmarks, resolve_hl_group_by_name,
-    resolve_lsp_ranges, set_diag_location_extmarks,
+    resolve_hl_group_by_name, resolve_lsp_ranges, set_diag_location_extmarks,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::Instant;
 
 const LUA_REGISTRYINDEX: i32 = -10000;
 const LUA_NOREF: i32 = -2;
@@ -1511,102 +1509,22 @@ fn parse_cstr_array(lua: LuaStack, tbl_idx: i32, field: &std::ffi::CStr) -> [Vec
     vals
 }
 
-fn parse_vp_ranges(lua: LuaStack, idx: i32) -> Vec<(i32, i32)> {
-    let mut ranges = Vec::new();
-    if lua.type_at(idx) != LUA_TTABLE {
-        return ranges;
-    }
-    let n = lua.obj_len(idx);
-    let plain_outer = is_plain_table_lua(lua, idx);
-    ranges.reserve(n);
-    for i in 1..=n {
-        table_geti_lua(lua, idx, i as i32, plain_outer);
-        if lua.type_at(-1) == LUA_TTABLE {
-            let r_tbl = lua.get_top();
-            let plain_inner = is_plain_table_lua(lua, r_tbl);
-            table_geti_lua(lua, r_tbl, 1, plain_inner);
-            let lo = lua.to_integer(-1) as i32;
-            table_geti_lua(lua, r_tbl, 2, plain_inner);
-            let hi = lua.to_integer(-1) as i32;
-            ranges.push((lo, hi));
-        }
-        lua.set_top(idx.max(lua.get_top() - 3));
-    }
-    ranges
-}
-
-#[inline]
-fn lnum_in_vp_ranges(lnum: i32, ranges: &[(i32, i32)]) -> bool {
-    ranges.iter().any(|&(lo, hi)| lnum >= lo && lnum <= hi)
-}
-
-/// Subtract `exclude` inclusive intervals from `[lo, hi]`, returning remaining uncovered spans.
-fn subtract_ranges(lo: i32, hi: i32, exclude: &[(i32, i32)]) -> Vec<(i32, i32)> {
-    let mut spans = vec![(lo, hi)];
-    for &(elo, ehi) in exclude {
-        if ehi < lo || elo > hi {
-            continue;
-        }
-        let mut next = Vec::with_capacity(spans.len() + 1);
-        for (slo, shi) in spans {
-            if ehi < slo || elo > shi {
-                next.push((slo, shi));
-            } else {
-                if elo > slo {
-                    next.push((slo, elo - 1));
-                }
-                if ehi < shi {
-                    next.push((ehi + 1, shi));
-                }
-            }
-        }
-        spans = next;
-        if spans.is_empty() {
-            break;
-        }
-    }
-    spans
-}
-
-/// `vim.rvim.diag_show_bulk(bufnr, namespace, cfg_tbl, mode, cursor_idx, budget_ns, vp_ranges)`
-///   `-> (ok, done, next_idx, has_offscreen)`
+/// `vim.rvim.diag_show_bulk(bufnr, namespace, cfg_tbl) -> ok`
 ///
-/// Applies built-in `underline` and/or `signs` extmarks directly from `DIAG_STORE` without
-/// materializing Lua diagnostic tables:
-/// - `mode == 0`: synchronous full apply
-/// - `mode == 1`: viewport immediate apply (only items in `vp_ranges`); sets `has_offscreen`
-/// - `mode == 2`: off-screen time-sliced apply starting at 0-based `cursor_idx` (skips `vp_ranges`)
-/// - `mode == 3`: scroll viewport flush for items at index `>= cursor_idx` inside `vp_ranges`
+/// Draws the built-in `underline` and/or `signs` extmarks of the whole stored list, in the order of
+/// the list, without materializing Lua diagnostic tables. The caller has cleared the namespaces.
+/// `ok == false`: nothing was drawn, and the handlers in Lua have to do it.
 extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
     if lua.type_at(1) != LUA_TNUMBER
         || lua.type_at(2) != LUA_TNUMBER
         || lua.type_at(3) != LUA_TTABLE
-        || lua.type_at(4) != LUA_TNUMBER
     {
         lua.push_bool(false);
-        lua.push_bool(true);
-        lua.push_integer(0);
-        lua.push_bool(false);
-        return 4;
+        return 1;
     }
     let bufnr = lua.to_integer(1) as i32;
     let namespace = lua.to_integer(2) as i64;
-    let mode = lua.to_integer(4) as i32;
-    let cursor_idx = if lua.type_at(5) == LUA_TNUMBER {
-        (lua.to_integer(5).max(0)) as usize
-    } else {
-        0
-    };
-    let budget_ns = if lua.type_at(6) == LUA_TNUMBER {
-        (lua.to_integer(6).max(0)) as u64
-    } else {
-        3_000_000
-    };
     let base = lua.get_top();
-    let vp_ranges = parse_vp_ranges(lua, 7);
-    lua.set_top(base);
-    let skip_ranges = parse_vp_ranges(lua, 8);
-    lua.set_top(base);
 
     let severity_sort = {
         lua.get_field(3, c"severity_sort");
@@ -1615,22 +1533,6 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
         } else {
             0
         };
-        lua.set_top(base);
-        v
-    };
-    let location_ns = {
-        lua.get_field(3, c"location_ns");
-        let v = if lua.type_at(-1) == LUA_TNUMBER {
-            Some(lua.to_integer(-1) as i64)
-        } else {
-            None
-        };
-        lua.set_top(base);
-        v
-    };
-    let sync_extmarks = {
-        lua.get_field(3, c"sync_extmarks");
-        let v = lua.type_at(-1) == LUA_TBOOLEAN && lua.to_bool(-1);
         lua.set_top(base);
         v
     };
@@ -1654,10 +1556,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
             let Some(hl_ids) = parse_hl_name_array(lua, 3, c"ul_hl") else {
                 lua.set_top(base);
                 lua.push_bool(false);
-                lua.push_bool(true);
-                lua.push_integer(0);
-                lua.push_bool(false);
-                return 4;
+                return 1;
             };
             let priorities = parse_u16_array(lua, 3, c"ul_prio", 200);
             let [deprecated_hl_id, unnecessary_hl_id] =
@@ -1696,26 +1595,17 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
             let Some(sign_hl_ids) = parse_hl_name_array(lua, 3, c"sign_hl") else {
                 lua.set_top(base);
                 lua.push_bool(false);
-                lua.push_bool(true);
-                lua.push_integer(0);
-                lua.push_bool(false);
-                return 4;
+                return 1;
             };
             let Some(num_hl_ids) = parse_hl_name_array(lua, 3, c"sign_numhl") else {
                 lua.set_top(base);
                 lua.push_bool(false);
-                lua.push_bool(true);
-                lua.push_integer(0);
-                lua.push_bool(false);
-                return 4;
+                return 1;
             };
             let Some(line_hl_ids) = parse_hl_name_array(lua, 3, c"sign_linehl") else {
                 lua.set_top(base);
                 lua.push_bool(false);
-                lua.push_bool(true);
-                lua.push_integer(0);
-                lua.push_bool(false);
-                return 4;
+                return 1;
             };
             let priorities = parse_u16_array(lua, 3, c"sign_prio", 10);
             Some(DiagSignSpec {
@@ -1734,244 +1624,56 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
 
     if ul_spec.is_none() && sign_spec.is_none() {
         lua.push_bool(true);
-        lua.push_bool(true);
-        lua.push_integer(0);
-        lua.push_bool(false);
-        return 4;
+        return 1;
     }
 
-    let Some(line_count) = buf_loaded_line_count(bufnr) else {
+    if buf_loaded_line_count(bufnr).is_none() {
         lua.push_bool(false);
-        lua.push_bool(true);
-        lua.push_integer(0);
-        lua.push_bool(false);
-        return 4;
-    };
-    let last_row = (line_count - 1).max(0);
+        return 1;
+    }
 
-    let mut ok = true;
-    let mut done = true;
-    let mut next_idx = 0usize;
-    let mut has_offscreen = false;
-
-    STORE.with(|cell| {
+    let ok = STORE.with(|cell| {
         let store = cell.borrow();
         let Some(ns_store) = store.bufs.get(&bufnr).and_then(|m| m.get(&namespace)) else {
-            return;
+            return true;
         };
         let diags = &ns_store.diags;
-        let total = diags.len();
-        if total == 0 {
-            return;
-        }
         // Any diagnostic with custom Lua `tags_ref` falls back to Lua.
         if ul_spec.is_some() && diags.iter().any(|d| d.tags_ref != LUA_NOREF) {
-            ok = false;
-            return;
+            return false;
         }
-
-        let mut live_pos: Vec<Option<LiveDiagPos>> = Vec::new();
-        let has_live = if sync_extmarks && let Some(loc_ns) = location_ns {
-            let ids: Vec<u32> = diags.iter().map(|d| d.extmark_id).collect();
-            resolve_diag_location_extmarks(bufnr, loc_ns, &ids, &mut live_pos)
-        } else {
-            false
-        };
-
-        let resolve_item = |idx: usize, d: &StoredDiagnostic| -> Option<DiagShowItem> {
-            // Deferred work resumed after an edit: upstream already rendered this item at
-            // show time and the edit moved it exactly like the location extmark, including
-            // collapsing (not removing) marks in deleted ranges.
-            if has_live && let Some(Some(pos)) = live_pos.get(idx).copied() {
-                return Some(DiagShowItem {
-                    lnum: pos.lnum,
-                    col: pos.col,
-                    end_lnum: pos.end_lnum,
-                    end_col: pos.end_col,
-                    severity: d.severity,
-                    tags: d.tags,
-                    allow_empty_ul: pos.collapsed && pos.col == pos.end_col,
-                });
-            }
-            Some(DiagShowItem {
+        let mut items: Vec<DiagShowItem> = diags
+            .iter()
+            .map(|d| DiagShowItem {
                 lnum: d.lnum,
                 col: d.col,
                 end_lnum: d.end_lnum,
                 end_col: d.end_col,
                 severity: d.severity,
                 tags: d.tags,
-                allow_empty_ul: false,
             })
-        };
-
-        let clear_span = |slo: i32, shi: i32| {
-            for ns in [
-                ul_spec.as_ref().map(|u| u.ns),
-                sign_spec.as_ref().map(|s| s.ns),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                clear_diag_ns_range(bufnr, ns, slo, shi);
-            }
-        };
-
-        let sort_items = |items: &mut [DiagShowItem]| match severity_sort {
+            .collect();
+        let key = |i: &DiagShowItem| (i.severity, i.lnum, i.col, i.end_lnum, i.end_col);
+        match severity_sort {
             // `severity_sort = true` -> upstream `diagnostic_cmp(..., 'severity', true)` (descending)
-            1 => items.sort_by(|a, b| {
-                (b.severity, b.lnum, b.col, b.end_lnum, b.end_col)
-                    .cmp(&(a.severity, a.lnum, a.col, a.end_lnum, a.end_col))
-            }),
-            // `severity_sort = { reverse = true }` -> upstream `diagnostic_cmp(..., 'severity', false)` (ascending)
-            2 => items.sort_by(|a, b| {
-                (a.severity, a.lnum, a.col, a.end_lnum, a.end_col)
-                    .cmp(&(b.severity, b.lnum, b.col, b.end_lnum, b.end_col))
-            }),
+            1 => items.sort_by(|a, b| key(b).cmp(&key(a))),
+            // `severity_sort = { reverse = true }` -> upstream `diagnostic_cmp(..., 'severity', false)`
+            2 => items.sort_by(|a, b| key(a).cmp(&key(b))),
             _ => {}
-        };
-
-        let apply_items = |items: &mut [DiagShowItem]| -> bool {
-            sort_items(items);
-            apply_diag_show_batch(bufnr, items, ul_spec.as_ref(), sign_spec.as_ref())
-        };
-
-        match mode {
-            0 => {
-                // Synchronous full apply (clear full namespace first)
-                clear_span(0, -1);
-                let mut items: Vec<DiagShowItem> = diags
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, d)| resolve_item(idx, d))
-                    .collect();
-                ok = apply_items(&mut items);
-                done = true;
-                next_idx = line_count.max(0) as usize;
-            }
-            1 => {
-                if total <= 500 {
-                    clear_span(0, -1);
-                    let mut items: Vec<DiagShowItem> = diags
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(idx, d)| resolve_item(idx, d))
-                        .collect();
-                    ok = apply_items(&mut items);
-                    done = true;
-                    next_idx = line_count.max(0) as usize;
-                    return;
-                }
-                // Viewport immediate apply: clear ONLY viewport ranges, then apply viewport items
-                for &(vlo, vhi) in &vp_ranges {
-                    clear_span(vlo.max(0), vhi.min(last_row));
-                }
-                let mut vis = Vec::with_capacity(128);
-                for (idx, d) in diags.iter().enumerate() {
-                    let Some(item) = resolve_item(idx, d) else {
-                        continue;
-                    };
-                    let clamped = item.lnum.clamp(0, last_row);
-                    if lnum_in_vp_ranges(clamped, &vp_ranges) {
-                        vis.push(item);
-                    } else {
-                        has_offscreen = true;
-                    }
-                }
-                if !vis.is_empty() {
-                    ok = apply_items(&mut vis);
-                }
-                // Ensure off-screen regions outside `vp_ranges` are cleared by mode=2 even
-                // when all new diagnostics fall inside the viewport (prevents ghost extmarks).
-                if !has_offscreen && !subtract_ranges(0, last_row, &vp_ranges).is_empty() {
-                    has_offscreen = true;
-                }
-                done = !has_offscreen;
-                // `next_idx` is the 0-based line cursor for mode 2
-                next_idx = 0;
-            }
-            2 => {
-                // Time-sliced off-screen apply by line-range chunks (512 lines/chunk)
-                let t0 = Instant::now();
-                let mut row = cursor_idx as i32;
-                let mut chunk = Vec::with_capacity(256);
-                while row <= last_row {
-                    let row_end = (row + 511).min(last_row);
-                    let uncovered = subtract_ranges(row, row_end, &vp_ranges);
-                    if !uncovered.is_empty() {
-                        for &(slo, shi) in &uncovered {
-                            clear_span(slo, shi);
-                        }
-                        chunk.clear();
-                        for (idx, d) in diags.iter().enumerate() {
-                            let Some(item) = resolve_item(idx, d) else {
-                                continue;
-                            };
-                            let clamped = item.lnum.clamp(0, last_row);
-                            if lnum_in_vp_ranges(clamped, &uncovered) {
-                                chunk.push(item);
-                            }
-                        }
-                        if !chunk.is_empty() && !apply_items(&mut chunk) {
-                            ok = false;
-                            return;
-                        }
-                    }
-                    row = row_end + 1;
-                    if budget_ns > 0 && (t0.elapsed().as_nanos() as u64) >= budget_ns {
-                        break;
-                    }
-                }
-                if row > last_row {
-                    // Clear any stale extmarks past EOF
-                    clear_span(line_count, -1);
-                }
-                next_idx = row.max(0) as usize;
-                done = row > last_row;
-                has_offscreen = !done;
-            }
-            3 => {
-                // Scroll viewport flush: only lines >= cursor_idx and not in skip_ranges
-                let row_min = cursor_idx as i32;
-                let mut spans = Vec::new();
-                for &(vlo, vhi) in &vp_ranges {
-                    let lo = vlo.max(row_min);
-                    let hi = vhi.min(last_row);
-                    if lo <= hi {
-                        spans.extend(subtract_ranges(lo, hi, &skip_ranges));
-                    }
-                }
-                if !spans.is_empty() {
-                    for &(slo, shi) in &spans {
-                        clear_span(slo, shi);
-                    }
-                    let mut vis = Vec::with_capacity(128);
-                    for (idx, d) in diags.iter().enumerate() {
-                        let Some(item) = resolve_item(idx, d) else {
-                            continue;
-                        };
-                        let clamped = item.lnum.clamp(0, last_row);
-                        if lnum_in_vp_ranges(clamped, &spans) {
-                            vis.push(item);
-                        }
-                    }
-                    if !vis.is_empty() {
-                        ok = apply_items(&mut vis);
-                    }
-                }
-                done = false;
-                next_idx = cursor_idx;
-            }
-            _ => {
-                ok = false;
-            }
         }
+        // Which of two equal diagnostics comes first is up to `table.sort`; it shows if tags differ.
+        if severity_sort != 0
+            && items
+                .windows(2)
+                .any(|w| w[0].tags != w[1].tags && key(&w[0]) == key(&w[1]))
+        {
+            return false;
+        }
+        apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref())
     });
 
     lua.push_bool(ok);
-    lua.push_bool(done);
-    lua.push_integer(next_idx as isize);
-    lua.push_bool(has_offscreen);
-    4
+    1
 }
 
 enum SeverityFilter {
@@ -3930,30 +3632,4 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
         lua.raw_seti(score_tbl, pos);
     }
     2
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subtract_ranges_handles_disjoint_overlap_and_full_cover() {
-        assert_eq!(subtract_ranges(0, 10, &[]), vec![(0, 10)]);
-        assert_eq!(subtract_ranges(0, 10, &[(3, 5)]), vec![(0, 2), (6, 10)]);
-        assert_eq!(subtract_ranges(0, 10, &[(0, 10)]), Vec::<(i32, i32)>::new());
-        assert_eq!(
-            subtract_ranges(0, 10, &[(0, 2), (5, 7), (9, 12)]),
-            vec![(3, 4), (8, 8)]
-        );
-    }
-
-    #[test]
-    fn lnum_in_vp_ranges_checks_inclusive_bounds() {
-        let ranges = [(10, 20), (30, 30)];
-        assert!(!lnum_in_vp_ranges(9, &ranges));
-        assert!(lnum_in_vp_ranges(10, &ranges));
-        assert!(lnum_in_vp_ranges(20, &ranges));
-        assert!(!lnum_in_vp_ranges(21, &ranges));
-        assert!(lnum_in_vp_ranges(30, &ranges));
-    }
 }

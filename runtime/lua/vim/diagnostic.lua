@@ -2706,14 +2706,10 @@ M.handlers.underline = {
 --- @param bufnr integer
 --- @param diagnostics table<integer, vim.Diagnostic[]>
 --- @param opts vim.diagnostic.Opts.VirtualText
-local chunk_keep_virt_text = false
-
 local function render_virtual_text(namespace, bufnr, diagnostics, opts)
   local lnum = api.nvim_win_get_cursor(0)[1] - 1
   local buf_len = api.nvim_buf_line_count(bufnr)
-  if not chunk_keep_virt_text then
-    api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1)
-  end
+  api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1)
 
   local function should_render(line)
     if
@@ -3123,37 +3119,12 @@ function M._get_virt_text_chunks(line_diags, opts)
   end
 end
 
---- Hide currently displayed diagnostics.
----
---- This only clears the decorations displayed in the buffer. Diagnostics can
---- be redisplayed with |vim.diagnostic.show()|. To completely remove
---- diagnostics, use |vim.diagnostic.reset()|.
----
---- To hide diagnostics and prevent them from re-displaying, use
---- |vim.diagnostic.enable()|.
----
----@param namespace integer? Diagnostic namespace. When omitted, hide
----                          diagnostics from all namespaces.
----@param bufnr integer? Buffer number, or 0 for current buffer. When
----                      omitted, hide diagnostics in all buffers.
-local CHUNK_SHOW_THRESHOLD = 500
-local CHUNK_VIEWPORT_MARGIN = 50
-local CHUNK_SLICE_BUDGET_NS = 3000000
-local CHUNK_BATCH_LINES = 64
-
 local orig_ul_tbl = M.handlers.underline
 local orig_ul_show = orig_ul_tbl.show
 local orig_ul_hide = orig_ul_tbl.hide
 local orig_signs_tbl = M.handlers.signs
 local orig_signs_show = orig_signs_tbl.show
 local orig_signs_hide = orig_signs_tbl.hide
-local orig_vtext_tbl = M.handlers.virtual_text
-local orig_vtext_show = orig_vtext_tbl.show
-local orig_vtext_hide = orig_vtext_tbl.hide
-local orig_vlines_tbl = M.handlers.virtual_lines
-local orig_vlines_show = orig_vlines_tbl.show
-local orig_vlines_hide = orig_vlines_tbl.hide
-local diag_sync_apply_depth = 0
 
 local function is_orig_ul_handler(h)
   return h == orig_ul_tbl and h.show == orig_ul_show and h.hide == orig_ul_hide
@@ -3161,154 +3132,6 @@ end
 
 local function is_orig_signs_handler(h)
   return h == orig_signs_tbl and h.show == orig_signs_show and h.hide == orig_signs_hide
-end
-
-local function is_orig_vtext_handler(h)
-  return h == orig_vtext_tbl and h.show == orig_vtext_show and h.hide == orig_vtext_hide
-end
-
-local function is_orig_vlines_handler(h)
-  return h == orig_vlines_tbl and h.show == orig_vlines_show and h.hide == orig_vlines_hide
-end
-
-local function is_orig_builtin_handler(name, h)
-  if name == 'underline' then
-    return is_orig_ul_handler(h)
-  elseif name == 'signs' then
-    return is_orig_signs_handler(h)
-  elseif name == 'virtual_text' then
-    return is_orig_vtext_handler(h)
-  elseif name == 'virtual_lines' then
-    return is_orig_vlines_handler(h)
-  end
-  return false
-end
-local show_gen = {} ---@type table<integer, table<integer, integer>>
-local pending_chunk_show = {} ---@type table<integer, table<integer, table>>
-local pending_rust_show = {} ---@type table<integer, table<integer, table>>
-local chunk_scroll_au_installed = false
-
-local function cancel_chunk_show(bufnr, namespace)
-  if bufnr ~= bufnr or namespace ~= namespace then
-    return 0 -- NaN is no table key, and no buffer or namespace.
-  end
-  local bg = show_gen[bufnr]
-  if not bg then
-    bg = {}
-    show_gen[bufnr] = bg
-  end
-  bg[namespace] = (bg[namespace] or 0) + 1
-  local bp = pending_chunk_show[bufnr]
-  if bp then
-    bp[namespace] = nil
-    if next(bp) == nil then
-      pending_chunk_show[bufnr] = nil
-    end
-  end
-  local br = pending_rust_show[bufnr]
-  if br then
-    br[namespace] = nil
-    if next(br) == nil then
-      pending_rust_show[bufnr] = nil
-    end
-  end
-  return bg[namespace]
-end
-
---- Depth of `live_reshow`: Rust bulk show reads live location extmarks only while > 0.
-local diag_live_reshow_depth = 0
-
---- Re-runs `M.show` for deferred work interrupted by a buffer edit. Upstream renders every
---- item at show time and the edit then moves the marks, so the re-show must place items at the
---- live location-extmark positions instead of the stored `lnum`.
-local function live_reshow(namespace, bufnr, opts_res)
-  diag_live_reshow_depth = diag_live_reshow_depth + 1
-  pcall(M.show, namespace, bufnr, nil, opts_res)
-  diag_live_reshow_depth = diag_live_reshow_depth - 1
-end
-
---- Restarts a pending Rust bulk job from row 0 at live positions after a buffer edit; rows
---- flushed before the edit no longer describe where their items are.
-local function resync_rust_job(job, tick)
-  job.tick = tick
-  job.cursor_idx = 0
-  job.flushed_ranges = {}
-  job.rust_cfg.sync_extmarks = true
-end
-
---- Re-buckets remaining unrendered off-screen diagnostics in a Lua chunk job using live
---- location-extmark rows without wiping already-rendered viewport extmarks.
-local function rekey_chunk_job(job, tick)
-  local new_by_line = {}
-  local new_lines = {}
-  local old_by_line = job.by_line
-  local old_lines = job.lines
-  for i = job.idx, #old_lines do
-    local bucket = old_by_line[old_lines[i]]
-    if bucket then
-      for j = 1, #bucket do
-        local d = bucket[j]
-        local lnum = get_logical_pos(d)
-        local nb = new_by_line[lnum]
-        if not nb then
-          nb = { d }
-          new_by_line[lnum] = nb
-          new_lines[#new_lines + 1] = lnum
-        else
-          nb[#nb + 1] = d
-        end
-      end
-    end
-  end
-  job.by_line = new_by_line
-  job.lines = new_lines
-  job.idx = 1
-  job.tick = tick
-end
-
-local function collect_buf_viewport_ranges(bufnr)
-  local ranges = {}
-  for _, win in ipairs(api.nvim_list_wins()) do
-    if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == bufnr then
-      -- Not line('w0', win): it scrolls a window whose cursor is off its screen.
-      local info = vim.fn.getwininfo(win)[1]
-      local top = math.max(0, info.topline - 1 - CHUNK_VIEWPORT_MARGIN)
-      local bot = info.botline - 1 + CHUNK_VIEWPORT_MARGIN
-      ranges[#ranges + 1] = { top, bot }
-    end
-  end
-  return ranges
-end
-
-local function lnum_in_ranges(lnum, ranges)
-  for i = 1, #ranges do
-    local r = ranges[i]
-    if lnum >= r[1] and lnum <= r[2] then
-      return true
-    end
-  end
-  return false
-end
-
-local function apply_chunk_handlers(namespace, bufnr, chunk, active_handlers, opts_res)
-  if #chunk == 0 then
-    return
-  end
-  local prev_keep = chunk_keep_virt_text
-  chunk_keep_virt_text = true
-  local ok, err = pcall(function()
-    for i = 1, #active_handlers do
-      local entry = active_handlers[i]
-      local filtered = filter_by_severity(opts_res[entry.name].severity, chunk)
-      if #filtered > 0 then
-        entry.handler.show(namespace, bufnr, filtered, opts_res)
-      end
-    end
-  end)
-  chunk_keep_virt_text = prev_keep
-  if not ok then
-    error(err)
-  end
 end
 
 local function severity_mask_for_filter(sev_opt)
@@ -3328,8 +3151,6 @@ end
 local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_signs)
   local ns = M.get_namespace(namespace)
   local cfg = {}
-  cfg.location_ns = ns.user_data.location_ns
-  cfg.sync_extmarks = diag_live_reshow_depth > 0
   if opts_res.severity_sort then
     if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
       cfg.severity_sort = 2
@@ -3399,272 +3220,53 @@ local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_sig
   return cfg
 end
 
-local function flush_rust_show_ranges(bufnr, ranges)
-  local br = pending_rust_show[bufnr]
-  if not br then
-    return
-  end
-  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-  for namespace, job in pairs(br) do
-    local bg = show_gen[bufnr]
-    if not bg or bg[namespace] ~= job.gen then
-      br[namespace] = nil
-    else
-      if job.tick and job.tick ~= cur_tick then
-        resync_rust_job(job, cur_tick)
-      end
-      local ok = rvim_diag.diag_show_bulk(
-        bufnr,
-        namespace,
-        job.rust_cfg,
-        3,
-        job.cursor_idx,
-        0,
-        ranges,
-        job.flushed_ranges
-      )
-      if ok then
-        for i = 1, #ranges do
-          job.flushed_ranges[#job.flushed_ranges + 1] = ranges[i]
-        end
-      else
-        local fallback_gen = cancel_chunk_show(bufnr, namespace)
-        vim.schedule(function()
-          local cur_bg = show_gen[bufnr]
-          if
-            not cur_bg
-            or cur_bg[namespace] ~= fallback_gen
-            or not api.nvim_buf_is_valid(bufnr)
-          then
-            return
-          end
-          diag_sync_apply_depth = diag_sync_apply_depth + 1
-          pcall(M.show, namespace, bufnr, nil, job.opts_res)
-          diag_sync_apply_depth = diag_sync_apply_depth - 1
-        end)
-      end
+--- The list of a namespace as the handlers get it.
+local function stored_for_show(namespace, bufnr)
+  if not api.nvim_buf_is_loaded(bufnr) then
+    local lists = diag_unloaded_lists[bufnr]
+    if lists and lists[namespace] then
+      return vim.list_slice(lists[namespace])
     end
   end
-  if next(br) == nil then
-    pending_rust_show[bufnr] = nil
-  end
+  return get_diagnostics(bufnr, { namespace = namespace }, true)
 end
 
-local function flush_visible_pending_for_buf(bufnr)
-  local bp = pending_chunk_show[bufnr]
-  local br = pending_rust_show[bufnr]
-  if (not bp and not br) or not api.nvim_buf_is_valid(bufnr) then
-    return
+local function sort_for_show(diagnostics, severity_sort)
+  if severity_sort then
+    local descending = not (type(severity_sort) == 'table' and severity_sort.reverse)
+    table.sort(diagnostics, function(a, b)
+      return diagnostic_cmp(a, b, 'severity', descending)
+    end)
   end
-  local ranges = collect_buf_viewport_ranges(bufnr)
-  if #ranges == 0 then
-    return
-  end
-  if br then
-    flush_rust_show_ranges(bufnr, ranges)
-  end
-  if not bp then
-    return
-  end
-  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-  for namespace, job in pairs(bp) do
-    local bg = show_gen[bufnr]
-    if not bg or bg[namespace] ~= job.gen then
-      bp[namespace] = nil
-    else
-      if job.tick and job.tick ~= cur_tick then
-        rekey_chunk_job(job, cur_tick)
-      end
-      local by_line = job.by_line
-      local vis_chunk = {}
-      local lines = job.lines
-      local idx = job.idx
-      while idx <= #lines do
-        local lnum = lines[idx]
-        local bucket = by_line[lnum]
-        if bucket and lnum_in_ranges(lnum, ranges) then
-          by_line[lnum] = nil
-          for j = 1, #bucket do
-            vis_chunk[#vis_chunk + 1] = bucket[j]
-          end
-        end
-        idx = idx + 1
-      end
-      if #vis_chunk > 0 then
-        apply_chunk_handlers(namespace, bufnr, vis_chunk, job.active_handlers, job.opts_res)
-      end
-    end
-  end
-  if next(bp) == nil then
-    pending_chunk_show[bufnr] = nil
-  end
+  return diagnostics
 end
 
-local function ensure_chunk_scroll_autocmd()
-  if chunk_scroll_au_installed then
-    return
+--- Draws a built-in handler from the native store, all of it and at once: the extmarks get their ids in
+--- the order of the list, and nothing is left to do after an edit. Returns false, with nothing drawn,
+--- for what the handler itself has to draw.
+local function show_native(handler_name, handler, namespace, bufnr, opts_res)
+  local is_underline = handler_name == 'underline' and is_orig_ul_handler(handler)
+  local is_signs = handler_name == 'signs' and is_orig_signs_handler(handler)
+  if not (is_underline or is_signs) then
+    return false
   end
-  chunk_scroll_au_installed = true
-  api.nvim_create_autocmd('WinScrolled', {
-    group = api.nvim_create_augroup('nvim.diagnostic.chunk_show', { clear = true }),
-    callback = function()
-      local bufnr = api.nvim_get_current_buf()
-      if pending_chunk_show[bufnr] or pending_rust_show[bufnr] then
-        flush_visible_pending_for_buf(bufnr)
-      end
-    end,
-  })
-  local chunk_decor_ns = api.nvim_create_namespace('nvim.diagnostic.chunk_show.decor')
-  api.nvim_set_decoration_provider(chunk_decor_ns, {
-    on_win = function(_, _, bufnr, topline, botline)
-      local bp = pending_chunk_show[bufnr]
-      local br = pending_rust_show[bufnr]
-      if not bp and not br then
-        return false
-      end
-      local ranges = { { math.max(0, topline - CHUNK_VIEWPORT_MARGIN), botline + CHUNK_VIEWPORT_MARGIN } }
-      if br then
-        flush_rust_show_ranges(bufnr, ranges)
-      end
-      if not bp then
-        return false
-      end
-      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-      for namespace, job in pairs(bp) do
-        local bg = show_gen[bufnr]
-        if not bg or bg[namespace] ~= job.gen then
-          bp[namespace] = nil
-        else
-          if job.tick and job.tick ~= cur_tick then
-            rekey_chunk_job(job, cur_tick)
-          end
-          local by_line = job.by_line
-          local vis_chunk = {}
-          local lines = job.lines
-          local idx = job.idx
-          while idx <= #lines do
-            local lnum = lines[idx]
-            local bucket = by_line[lnum]
-            if bucket and lnum_in_ranges(lnum, ranges) then
-              by_line[lnum] = nil
-              for j = 1, #bucket do
-                vis_chunk[#vis_chunk + 1] = bucket[j]
-              end
-            end
-            idx = idx + 1
-          end
-          if #vis_chunk > 0 then
-            apply_chunk_handlers(namespace, bufnr, vis_chunk, job.active_handlers, job.opts_res)
-          end
-        end
-      end
-      if next(bp) == nil then
-        pending_chunk_show[bufnr] = nil
-      end
-      return false
-    end,
-  })
+  local cfg = build_rust_show_cfg(namespace, bufnr, opts_res, is_underline, is_signs)
+  return rvim_diag.diag_show_bulk(bufnr, namespace, cfg)
 end
 
-local function schedule_chunk_slice(bufnr, namespace, job)
-  vim.schedule(function()
-    local bg = show_gen[bufnr]
-    if not bg or bg[namespace] ~= job.gen or not api.nvim_buf_is_valid(bufnr) then
-      local bp = pending_chunk_show[bufnr]
-      if bp and bp[namespace] == job then
-        bp[namespace] = nil
-        if next(bp) == nil then
-          pending_chunk_show[bufnr] = nil
-        end
-      end
-      return
-    end
-    if job.tick and api.nvim_buf_get_changedtick(bufnr) ~= job.tick then
-      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-      if job.rust_bulk then
-        resync_rust_job(job, cur_tick)
-      else
-        rekey_chunk_job(job, cur_tick)
-      end
-    end
-    if job.rust_bulk then
-      local ok, done, next_idx = rvim_diag.diag_show_bulk(
-        bufnr,
-        namespace,
-        job.rust_cfg,
-        2,
-        job.cursor_idx,
-        CHUNK_SLICE_BUDGET_NS,
-        job.flushed_ranges
-      )
-      if not ok then
-        local br = pending_rust_show[bufnr]
-        if br and br[namespace] == job then
-          br[namespace] = nil
-          if next(br) == nil then
-            pending_rust_show[bufnr] = nil
-          end
-        end
-        diag_sync_apply_depth = diag_sync_apply_depth + 1
-        pcall(M.show, namespace, bufnr, nil, job.opts_res)
-        diag_sync_apply_depth = diag_sync_apply_depth - 1
-        return
-      end
-      job.cursor_idx = next_idx
-      if not done then
-        schedule_chunk_slice(bufnr, namespace, job)
-      else
-        local br = pending_rust_show[bufnr]
-        if br and br[namespace] == job then
-          br[namespace] = nil
-          if next(br) == nil then
-            pending_rust_show[bufnr] = nil
-          end
-        end
-      end
-      return
-    end
-    local hrtime = vim.uv.hrtime
-    local t0 = hrtime()
-    local lines = job.lines
-    local by_line = job.by_line
-    local total = #lines
-    while job.idx <= total do
-      local batch = {}
-      local processed_lines = 0
-      while job.idx <= total and processed_lines < CHUNK_BATCH_LINES do
-        local lnum = lines[job.idx]
-        job.idx = job.idx + 1
-        local bucket = by_line[lnum]
-        if bucket then
-          by_line[lnum] = nil
-          for j = 1, #bucket do
-            batch[#batch + 1] = bucket[j]
-          end
-          processed_lines = processed_lines + 1
-        end
-      end
-      if #batch > 0 then
-        apply_chunk_handlers(namespace, bufnr, batch, job.active_handlers, job.opts_res)
-      end
-      if hrtime() - t0 >= CHUNK_SLICE_BUDGET_NS then
-        break
-      end
-    end
-    if job.idx <= total then
-      schedule_chunk_slice(bufnr, namespace, job)
-    else
-      local bp = pending_chunk_show[bufnr]
-      if bp and bp[namespace] == job then
-        bp[namespace] = nil
-        if next(bp) == nil then
-          pending_chunk_show[bufnr] = nil
-        end
-      end
-    end
-  end)
-end
-
+--- Hide currently displayed diagnostics.
+---
+--- This only clears the decorations displayed in the buffer. Diagnostics can
+--- be redisplayed with |vim.diagnostic.show()|. To completely remove
+--- diagnostics, use |vim.diagnostic.reset()|.
+---
+--- To hide diagnostics and prevent them from re-displaying, use
+--- |vim.diagnostic.enable()|.
+---
+---@param namespace integer? Diagnostic namespace. When omitted, hide
+---                          diagnostics from all namespaces.
+---@param bufnr integer? Buffer number, or 0 for current buffer. When
+---                      omitted, hide diagnostics in all buffers.
 function M.hide(namespace, bufnr)
   vim.validate('namespace', namespace, 'number', true)
   vim.validate('bufnr', bufnr, 'number', true)
@@ -3673,7 +3275,6 @@ function M.hide(namespace, bufnr)
   for _, iter_bufnr in ipairs(buffers) do
     local namespaces = namespace and { namespace } or vim.tbl_keys(visit_buffer(iter_bufnr))
     for _, iter_namespace in ipairs(namespaces) do
-      cancel_chunk_show(iter_bufnr, iter_namespace)
       for _, handler in pairs(M.handlers) do
         if handler.hide then
           handler.hide(iter_namespace, iter_bufnr)
@@ -3744,268 +3345,50 @@ function M.show(namespace, bufnr, diagnostics, opts)
     return
   end
 
-  local resolved_bufnr = vim._resolve_bufnr(bufnr)
-  local has_diags = diagnostics and not vim.tbl_isempty(diagnostics)
-  if not diagnostics then
-    local keys = diag_ns_keys[resolved_bufnr]
-    has_diags = keys ~= nil and keys[namespace] ~= nil
-  end
+  M.hide(namespace, bufnr)
 
-  if not has_diags then
-    M.hide(namespace, bufnr)
-    if not diagnostics then
-      visit_buffer(resolved_bufnr)
+  local resolved_bufnr = vim._resolve_bufnr(bufnr)
+  if diagnostics then
+    if vim.tbl_isempty(diagnostics) then
+      return
     end
+  elseif visit_buffer(resolved_bufnr)[namespace] == nil then
     return
   end
 
-  local is_native = not diagnostics
-    and next(diagnostic_cache) == nil
-    and is_native_buf(resolved_bufnr)
   local opts_res = get_resolved_options(opts, namespace, bufnr)
-  local has_handler = false
-  for handler_name, handler in pairs(M.handlers) do
-    if handler.show and opts_res[handler_name] then
-      has_handler = true
-      break
-    end
-  end
-  if not has_handler then
-    M.hide(namespace, bufnr)
-    if opts_res.update_in_insert then
-      clear_scheduled_display(namespace, bufnr)
-      return
-    elseif api.nvim_get_mode().mode:sub(1, 1) ~= 'i' then
-      return
-    end
-  end
 
   if opts_res.update_in_insert then
     clear_scheduled_display(namespace, bufnr)
   else
     local mode = api.nvim_get_mode()
     if mode.mode:sub(1, 1) == 'i' then
-      M.hide(namespace, bufnr)
       schedule_display(namespace, bufnr, opts_res)
       return
     end
   end
 
-  local rust_handled = nil
-  local did_hide = false
-  if
-    is_native
-    and rvim_diag.diag_show_bulk
+  local is_native = not diagnostics
+    and next(diagnostic_cache) == nil
+    and is_native_buf(resolved_bufnr)
     and api.nvim_buf_is_loaded(resolved_bufnr)
     and api.nvim_buf_set_extmark == orig_set_extmark
     and api.nvim_buf_get_lines == orig_get_lines
     and is_orig_hl_range()
-  then
-    local want_ul = opts_res.underline and is_orig_ul_handler(M.handlers.underline)
-    local want_signs = opts_res.signs and is_orig_signs_handler(M.handlers.signs)
-    if want_ul or want_signs then
-      local has_other = false
-      for handler_name, handler in pairs(M.handlers) do
-        if handler.show and opts_res[handler_name] then
-          if
-            not (want_ul and handler_name == 'underline')
-            and not (want_signs and handler_name == 'signs')
-          then
-            has_other = true
-            break
-          end
-        end
-      end
-      -- Hide any non-Rust handlers (e.g. virtual_text or custom handlers) synchronously.
-      -- Rust `diag_show_bulk` itself clears `underline_ns` and `sign_ns` (viewport-first + sliced).
-      cancel_chunk_show(resolved_bufnr, namespace)
-      for handler_name, handler in pairs(M.handlers) do
-        if
-          handler.hide
-          and not (want_ul and handler_name == 'underline')
-          and not (want_signs and handler_name == 'signs')
-        then
-          handler.hide(namespace, resolved_bufnr)
-        end
-      end
-      local ns_obj = M.get_namespace(namespace)
-      if want_ul then
-        cleanup_show_autocmd('underline_show_autocmd', ns_obj)
-      end
-      if want_signs then
-        cleanup_show_autocmd('sign_show_autocmd', ns_obj)
-      end
-      did_hide = true
 
-      local rust_cfg = build_rust_show_cfg(namespace, resolved_bufnr, opts_res, want_ul, want_signs)
-      local ranges = (diag_sync_apply_depth == 0) and collect_buf_viewport_ranges(resolved_bufnr)
-        or {}
-      local use_vp = #ranges > 0
-      local mode = use_vp and 1 or 0
-      local ok, done, next_idx, has_offscreen = rvim_diag.diag_show_bulk(
-        resolved_bufnr,
-        namespace,
-        rust_cfg,
-        mode,
-        0,
-        CHUNK_SLICE_BUDGET_NS,
-        ranges
-      )
-      if ok then
-        local rust_gen = nil
-        if not done and has_offscreen then
-          rust_gen = cancel_chunk_show(resolved_bufnr, namespace)
-          local flushed = {}
-          for i = 1, #ranges do
-            flushed[i] = ranges[i]
-          end
-          local job = {
-            gen = rust_gen,
-            tick = api.nvim_buf_get_changedtick(resolved_bufnr),
-            rust_bulk = true,
-            rust_cfg = rust_cfg,
-            cursor_idx = next_idx,
-            flushed_ranges = flushed,
-            opts_res = opts_res,
-          }
-          local br = pending_rust_show[resolved_bufnr]
-          if not br then
-            br = {}
-            pending_rust_show[resolved_bufnr] = br
-          end
-          br[namespace] = job
-          ensure_chunk_scroll_autocmd()
-          schedule_chunk_slice(resolved_bufnr, namespace, job)
-        end
-        if not has_other then
-          return
-        end
-        rust_handled = { underline = want_ul, signs = want_signs, gen = rust_gen }
-      else
-        -- Fallback to full Lua path: clear underline/signs namespaces before falling through.
-        if want_ul and M.handlers.underline.hide then
-          M.handlers.underline.hide(namespace, resolved_bufnr)
-        end
-        if want_signs and M.handlers.signs.hide then
-          M.handlers.signs.hide(namespace, resolved_bufnr)
-        end
-      end
-    end
-  end
-
-  if not did_hide then
-    M.hide(namespace, bufnr)
-  end
-
-  if not diagnostics and not api.nvim_buf_is_loaded(resolved_bufnr) then
-    local lists = diag_unloaded_lists[resolved_bufnr]
-    diagnostics = lists and lists[namespace] and vim.list_slice(lists[namespace])
-  end
-  diagnostics = diagnostics or get_diagnostics(bufnr, { namespace = namespace }, true)
-
-  if vim.tbl_isempty(diagnostics) then
-    return
-  end
-
-  if opts_res.severity_sort then
-    if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
-      table.sort(diagnostics, function(a, b)
-        return diagnostic_cmp(a, b, 'severity', false)
-      end)
-    else
-      table.sort(diagnostics, function(a, b)
-        return diagnostic_cmp(a, b, 'severity', true)
-      end)
-    end
-  end
-
-  local can_chunk = #diagnostics > CHUNK_SHOW_THRESHOLD
-    and diag_sync_apply_depth == 0
-    and api.nvim_buf_is_loaded(resolved_bufnr)
-    and api.nvim_buf_set_extmark == orig_set_extmark
-
-  local active_builtin = {}
-  local active_custom = {}
+  local list = diagnostics and sort_for_show(diagnostics, opts_res.severity_sort)
   for handler_name, handler in pairs(M.handlers) do
-    if handler.show and opts_res[handler_name] and not (rust_handled and rust_handled[handler_name]) then
+    if handler.show and opts_res[handler_name] then
       if
-        can_chunk
-        and is_orig_builtin_handler(handler_name, handler)
-        and not (
-          handler_name == 'virtual_text'
-          and type(opts_res.virtual_text) == 'table'
-          and opts_res.virtual_text.current_line ~= nil
-        )
-        and not (
-          handler_name == 'virtual_lines'
-          and type(opts_res.virtual_lines) == 'table'
-          and opts_res.virtual_lines.current_line ~= nil
+        not (
+          is_native and show_native(handler_name, handler, namespace, resolved_bufnr, opts_res)
         )
       then
-        active_builtin[#active_builtin + 1] = { name = handler_name, handler = handler }
-      else
-        active_custom[#active_custom + 1] = { name = handler_name, handler = handler }
+        list = list
+          or sort_for_show(stored_for_show(namespace, resolved_bufnr), opts_res.severity_sort)
+        local filtered = filter_by_severity(opts_res[handler_name].severity, list)
+        handler.show(namespace, bufnr, filtered, opts_res)
       end
-    end
-  end
-
-  -- Any custom or monkey-patched handlers always run synchronously.
-  for i = 1, #active_custom do
-    local entry = active_custom[i]
-    local filtered = filter_by_severity(opts_res[entry.name].severity, diagnostics)
-    entry.handler.show(namespace, bufnr, filtered, opts_res)
-  end
-
-  if #active_builtin > 0 then
-    local ranges = collect_buf_viewport_ranges(resolved_bufnr)
-    if #ranges > 0 then
-      local vis_chunk = {}
-      local by_line = {}
-      local off_lines = {}
-      local set_tick = diag_ns_keys[resolved_bufnr] and diag_ns_keys[resolved_bufnr][namespace]
-      local cur_tick = api.nvim_buf_get_changedtick(resolved_bufnr)
-      local use_live = set_tick ~= nil and cur_tick ~= set_tick
-      for i = 1, #diagnostics do
-        local d = diagnostics[i]
-        -- Live positions only decide scheduling; handlers place marks themselves, so items
-        -- on invalidated extmarks still render exactly as upstream.
-        local lnum = use_live and get_logical_pos(d) or d.lnum
-        if lnum_in_ranges(lnum, ranges) then
-          vis_chunk[#vis_chunk + 1] = d
-        else
-          local bucket = by_line[lnum]
-          if not bucket then
-            bucket = { d }
-            by_line[lnum] = bucket
-            off_lines[#off_lines + 1] = lnum
-          else
-            bucket[#bucket + 1] = d
-          end
-        end
-      end
-      apply_chunk_handlers(namespace, resolved_bufnr, vis_chunk, active_builtin, opts_res)
-      if #off_lines > 0 then
-        local gen = (rust_handled and rust_handled.gen) or cancel_chunk_show(resolved_bufnr, namespace)
-        local job = {
-          gen = gen,
-          tick = cur_tick,
-          lines = off_lines,
-          by_line = by_line,
-          idx = 1,
-          active_handlers = active_builtin,
-          opts_res = opts_res,
-        }
-        local bp = pending_chunk_show[resolved_bufnr]
-        if not bp then
-          bp = {}
-          pending_chunk_show[resolved_bufnr] = bp
-        end
-        bp[namespace] = job
-        ensure_chunk_scroll_autocmd()
-        schedule_chunk_slice(resolved_bufnr, namespace, job)
-      end
-    else
-      apply_chunk_handlers(namespace, bufnr, diagnostics, active_builtin, opts_res)
     end
   end
 end
