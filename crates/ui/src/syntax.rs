@@ -316,7 +316,6 @@ pub(crate) mod syn_hf {
         crate::message::emsg_cstr(msg);
     }
     pub(crate) use crate::allocation::xstrdup as duplicate;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_check_nextcmd as check_nextcmd;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet as unlet;
@@ -497,6 +496,7 @@ struct SynBlockStore {
     keywords: KeywordTable<KeywordEntry>,
     keywords_ic: KeywordTable<KeywordEntry>,
     states: SynStatePool,
+    linecont_pattern: Option<std::ffi::CString>,
 }
 
 thread_local! {
@@ -540,6 +540,14 @@ fn with_active_block<R>(f: impl FnOnce(&mut SynBlock) -> R) -> R {
     // only on the main editor thread. The `&mut` ends when `f` returns.
     let block = unsafe { block.as_mut() };
     f(block.expect("syntax_start installs the active SynBlock"))
+}
+
+/// Borrows `window`'s live `SynBlock` (`w_s`), if installed.
+#[inline]
+fn window_syn_block<'a>(window: LiveWindow<'a>) -> Option<&'a SynBlock> {
+    let block = window.read(win::SYNTAX).cast::<SynBlock>();
+    // SAFETY: `window`'s `w_s` is null or points to a live `SynBlock` for at least `'a`.
+    unsafe { block.as_ref() }
 }
 
 /// Returns `'synmaxcol'` of the buffer being highlighted (`SynRuntime::syn_buf`).
@@ -649,7 +657,7 @@ pub struct SynBlock {
     sync_minlines: i32,
     sync_maxlines: i32,
     sync_linebreaks: i32,
-    linecont_pattern: *mut u8,
+    _linecont_pattern: *mut u8,
     linecont_prog: *mut c_void,
     linecont_time: SynTime,
     linecont_ic: i32,
@@ -671,22 +679,35 @@ impl SynBlock {
         if prog.is_null() {
             return false;
         }
-        // SAFETY: `pattern` is NUL-terminated; the copy is owned by this block and freed
-        // by `clear_linecont`.
-        self.linecont_pattern = unsafe { syn_hf::duplicate(pattern.as_ptr().cast()) };
+        with_store_mut(block_key(self), |store| {
+            store.linecont_pattern = Some(pattern.to_owned());
+        });
         self.linecont_prog = prog;
         self.linecont_ic = self.ic;
         self.linecont_time.clear();
         true
     }
+    fn has_linecont(&self) -> bool {
+        with_store(block_key(self), |store| store.linecont_pattern.is_some()).unwrap_or(false)
+    }
     fn clear_linecont(&mut self) {
-        // SAFETY: both fields are null or allocations this block owns (`set_linecont`).
+        SYN_STORES.with(|stores| {
+            if let Some(store) = stores.borrow_mut().get_mut(&block_key(self)) {
+                store.linecont_pattern = None;
+            }
+        });
+        // SAFETY: `linecont_prog` is null or a compiled regexp this block owns (`set_linecont`).
         unsafe {
             syn_hf::regfree(self.linecont_prog.cast());
-            crate::allocation::xfree(self.linecont_pattern.cast());
         }
         self.linecont_prog = ptr::null_mut();
-        self.linecont_pattern = ptr::null_mut();
+    }
+    fn clear_isk(&mut self) {
+        let block_ptr: *mut SynBlock = self;
+        // SAFETY: `self` owns its live `b_syn_isk` option string on the main thread.
+        unsafe {
+            syn_hf::clear_option(field(block_ptr.cast(), syn_hf::block_isk()));
+        }
     }
     fn is_present(&self) -> bool {
         self.patterns.len != 0
@@ -1137,6 +1158,7 @@ fn syn_stack_free_block(block: &mut SynBlock) {
             && store.clusters.is_empty()
             && store.keywords.is_empty()
             && store.keywords_ic.is_empty()
+            && store.linecont_pattern.is_none()
         {
             map.remove(&key);
         }
@@ -1249,10 +1271,10 @@ fn syn_stack_apply_changes(buffer: LiveBuffer<'_>) {
     for window in crate::value::window::host::windows_live_iter() {
         if window.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr) == buffer.as_ptr() {
             let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
-            if win_block != buf_block && !win_block.is_null() {
-                // SAFETY: `win_block` points to a live window-private `SynBlock`.
-                let win_sync_linebreaks = unsafe { (*win_block).sync_linebreaks };
-                syn_stack_apply_changes_block(block_key(win_block), win_sync_linebreaks, buffer);
+            if win_block != buf_block
+                && let Some(wb) = window_syn_block(window)
+            {
+                syn_stack_apply_changes_block(block_key(win_block), wb.sync_linebreaks, buffer);
             }
         }
     }
@@ -1974,39 +1996,35 @@ fn cur_foldlevel(items: &[StateItem]) -> i32 {
     items.iter().filter(|si| si.flags & HL_FOLD != 0).count() as i32
 }
 fn syn_get_foldlevel(window: &mut LiveWindowMut<'_>, line: i32) -> i32 {
-    // SAFETY: `window`'s `w_s` points to a live `SynBlock` on the main editor thread.
-    unsafe {
-        let block = window.read(win::SYNTAX).cast::<SynBlock>();
-        let mut level = 0;
-        if (*block).folditems != 0 && !(*block).error && !(*block).slow {
-            syntax_start(window, line);
-            level = with_rt(|rt| cur_foldlevel(&rt.current_state));
-            if (*window.read(win::SYNTAX).cast::<SynBlock>()).foldlevel == 1 {
-                let mut low = level;
-                while !with_rt(|rt| rt.current_finished) {
-                    syn_current_attr(false, false, None, false);
-                    let current = with_rt(|rt| cur_foldlevel(&rt.current_state));
-                    if current < low {
-                        low = current;
-                    } else if current > low {
-                        level = low;
-                    }
-                    with_rt_mut(|rt| rt.current_col += 1);
+    let mut level = 0;
+    if window_syn_block(window.as_ref())
+        .is_some_and(|block| block.folditems != 0 && !block.error && !block.slow)
+    {
+        syntax_start(window, line);
+        level = with_rt(|rt| cur_foldlevel(&rt.current_state));
+        if window_syn_block(window.as_ref()).is_some_and(|block| block.foldlevel == 1) {
+            let mut low = level;
+            while !with_rt(|rt| rt.current_finished) {
+                syn_current_attr(false, false, None, false);
+                let current = with_rt(|rt| cur_foldlevel(&rt.current_state));
+                if current < low {
+                    low = current;
+                } else if current > low {
+                    level = low;
                 }
+                with_rt_mut(|rt| rt.current_col += 1);
             }
         }
-        let maximum = window.read(win::FOLDNESTMAX);
-        if i64::from(level) > maximum {
-            level = (maximum as i32).max(0);
-        }
-        level
     }
+    let maximum = window.read(win::FOLDNESTMAX);
+    if i64::from(level) > maximum {
+        level = (maximum as i32).max(0);
+    }
+    level
 }
 export!(entry_body "syn_get_foldlevel", entry_syn_get_foldlevel, reovim_syn_get_foldlevel, (window:*mut c_void,line:i32)->i32, LiveWindowMut::from_raw(window).map_or(0, |mut w| syn_get_foldlevel(&mut w, line)));
 fn syntax_present(window: LiveWindow<'_>) -> bool {
-    let block = window.read(win::SYNTAX).cast::<SynBlock>();
-    // SAFETY: `block` is a live `SynBlock` owned by `window` when non-null.
-    !block.is_null() && unsafe { (*block).is_present() }
+    window_syn_block(window).is_some_and(SynBlock::is_present)
 }
 export!(entry_body "syntax_present", entry_syntax_present, reovim_syntax_present, (window:*mut c_void)->bool, LiveWindow::from_raw(window).is_some_and(syntax_present));
 fn check_state_ends() {
@@ -2938,11 +2956,7 @@ fn syntax_clear(block: &mut SynBlock) {
     block.sync_linebreaks = 0;
     block.folditems = 0;
     block.clear_linecont();
-    let block_ptr: *mut SynBlock = block;
-    // SAFETY: `block` owns its live `b_syn_isk` option string on the main thread.
-    unsafe {
-        syn_hf::clear_option(field(block_ptr.cast(), syn_hf::block_isk()));
-    }
+    block.clear_isk();
     syn_stack_free_all(block);
     invalidate_current_state();
     syn_hf::set_running_syn_inc_tag(0);
@@ -2958,19 +2972,18 @@ fn syntax_sync_clear() {
             .map(|(i, _)| i as i32)
             .collect()
     });
-    // SAFETY: `window_block()` is live on the main editor thread.
-    unsafe {
+    with_window_block(|block| {
         for i in syncing_indices {
-            syn_remove_pattern(&mut *block, i);
+            syn_remove_pattern(block, i);
         }
-        (*block).sync_flags = 0;
-        (*block).sync_minlines = 0;
-        (*block).sync_maxlines = 0;
-        (*block).sync_linebreaks = 0;
-        (*block).clear_linecont();
-        syn_hf::clear_option(field(block.cast(), syn_hf::block_isk()));
-        syn_stack_free_all(&mut *block);
-    }
+        block.sync_flags = 0;
+        block.sync_minlines = 0;
+        block.sync_maxlines = 0;
+        block.sync_linebreaks = 0;
+        block.clear_linecont();
+        block.clear_isk();
+        syn_stack_free_all(block);
+    });
 }
 fn syn_clear_one(block: &mut SynBlock, id: i32, syncing: bool) {
     let matching_indices: Vec<i32> = with_patterns(block_key(block), |pats| {
@@ -3530,19 +3543,13 @@ fn format_keyword_trailing_error_into(out: &mut [u8], kw: &[u8], tail: &[u8]) ->
 }
 
 fn report_keyword_trailing_error(kw_bytes: &[u8], tail_bytes: &[u8]) {
-    // SAFETY: `error_buffer()` has `io_capacity()` writable bytes on the main editor thread.
-    unsafe {
-        let out = core::slice::from_raw_parts_mut(
-            crate::message::host::error_buffer(),
-            crate::message::host::io_capacity(),
-        );
-        let _ = format_keyword_trailing_error_into(out, kw_bytes, tail_bytes);
-        crate::message::semsg_bytes(
-            core::ffi::CStr::from_bytes_until_nul(out)
-                .unwrap_or(c"")
-                .to_bytes(),
-        );
-    }
+    let mut out = [0u8; 1025];
+    let _ = format_keyword_trailing_error_into(&mut out, kw_bytes, tail_bytes);
+    crate::message::semsg_bytes(
+        core::ffi::CStr::from_bytes_until_nul(&out)
+            .unwrap_or(c"")
+            .to_bytes(),
+    );
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -4774,17 +4781,14 @@ fn zeroed_exarg() -> crate::value::abi_types::Exarg {
 }
 
 fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CStr) {
-    // SAFETY: `args.arg` and command execution host are live on the main editor thread.
-    unsafe {
-        command_next(args, syn_hf::check_nextcmd(command_argument(args)));
-        if !command_skipped(args) {
-            syn_hf::set_did_syntax_onoff(true);
-            let mut command = [0u8; 100];
-            command[..3].copy_from_slice(b"so ");
-            let tmpl = c"$VIMRUNTIME/syntax/%s.vim".to_bytes();
-            let _ = format_single_str_template_into(&mut command[3..], tmpl, name.to_bytes());
-            syn_hf::command(core::ffi::CStr::from_bytes_until_nul(&command).unwrap_or_default());
-        }
+    with_command_line(args, |args, line| command_next(args, line.check_nextcmd(0)));
+    if !command_skipped(args) {
+        syn_hf::set_did_syntax_onoff(true);
+        let mut command = [0u8; 100];
+        command[..3].copy_from_slice(b"so ");
+        let tmpl = c"$VIMRUNTIME/syntax/%s.vim".to_bytes();
+        let _ = format_single_str_template_into(&mut command[3..], tmpl, name.to_bytes());
+        syn_hf::command(core::ffi::CStr::from_bytes_until_nul(&command).unwrap_or_default());
     }
 }
 fn syn_maybe_enable() {
@@ -6290,7 +6294,7 @@ fn sync_command(args: &mut crate::value::abi_types::Exarg, line: CmdArg<'_>) {
                     illegal = true;
                     break;
                 }
-                if with_window_block(|block| !block.linecont_pattern.is_null()) {
+                if with_window_block(|block| block.has_linecont()) {
                     syn_hf::plain_error(
                         c"E403: syntax sync: line continuations pattern specified twice",
                     );
@@ -7310,7 +7314,7 @@ mod tests {
             sync_minlines: 0,
             sync_maxlines: 0,
             sync_linebreaks: 0,
-            linecont_pattern: ptr::null_mut(),
+            _linecont_pattern: ptr::null_mut(),
             linecont_prog: ptr::null_mut(),
             linecont_time: SynTime {
                 total: 0,
