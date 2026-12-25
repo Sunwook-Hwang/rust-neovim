@@ -586,7 +586,7 @@ macro_rules! internal {
     };
 }
 internal!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*const *const u8)->u64,{start_server(exepath,argc,argv)});
-export!(reovim_ui_client_attach,(width:i32,height:i32,term:*const u8,rgb:bool)->(),{attach(width,height,(!term.is_null()).then(||CStr::from_ptr(term.cast())),rgb)});
+export!(safe_body reovim_ui_client_attach,(width:i32,height:i32,term:Option<&CStr>,rgb:bool)->(),{attach(width,height,term,rgb)});
 internal!(safe reovim_ui_client_detach,()->(),{crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(reovim_base::editor_globals::ui_client_channel_id(),c"nvim_ui_detach".as_ptr().cast(),ApiArray{size:0,capacity:0,items:ptr::null_mut()});reovim_base::editor_globals::set_ui_client_attached(false);});
 internal!(safe_body reovim_ui_client_run,()->!,{run()});
 export!(safe_body reovim_ui_client_stop,()->(),{reovim_base::editor_globals::set_ui_client_attached(false);if crate::tui::with_active(|tui|!tui.is_stopped())==Some(true){crate::tui::stop();}});

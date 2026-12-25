@@ -241,8 +241,7 @@ impl Tui {
             term,
             rgb,
         } = self.started();
-        // SAFETY: `term` lives through the call, which copies it into the request.
-        unsafe { reovim_ui_client_attach(width, height, term.as_ptr().cast(), rgb) };
+        reovim_ui_client_attach(width, height, Some(term.as_c_str()), rgb);
     }
 }
 
