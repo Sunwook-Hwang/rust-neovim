@@ -84,11 +84,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4d_f_diff_hlID(a: *mut Value, r: 
 e!(reovim_upcall_l4d_fuzzy_match, (text: *mut u8, pattern: *const u8, sequence: B, score: *mut N, matches: *mut u32, maximum_matches: N) -> B, crate::fuzzy::reovim_fuzzy_match(text, pattern, sequence, score, matches, maximum_matches));
 e!(reovim_upcall_l4d_fuzzy_match_str, (text: *mut u8, pattern: *const u8) -> N, crate::fuzzy::reovim_fuzzy_match_str(text, pattern));
 e!(reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches, (fuzzy: V, matches: *mut *mut *mut u8, count: N, functions: B), crate::fuzzy::reovim_fuzzymatches_to_strmatches(fuzzy.cast(), matches, count, functions));
-e!(
-    safe reovim_upcall_l4d_fuzzy_dump_stats,
-    (),
-    crate::fuzzy::dump_fuzzy_stats()
-);
+#[unsafe(export_name = "reovim_upcall_l4d_fuzzy_dump_stats")]
+pub extern "C-unwind" fn reovim_upcall_l4d_fuzzy_dump_stats() {
+    crate::fuzzy::dump_fuzzy_stats();
+}
 // Moved L2 highlight_group upcall exports.
 
 // L4 display (`highlight_group`) upcall exports.

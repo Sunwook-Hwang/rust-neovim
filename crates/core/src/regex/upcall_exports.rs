@@ -109,10 +109,10 @@ upcall_export!(reovim_upcall_l3_parse_spelllang, (wp: *mut c_void) -> *mut u8, c
 
 // --- exit diagnostics ---
 #[unsafe(export_name = "reovim_upcall_l3_dump_exit_stats")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_dump_exit_stats() {
+pub(crate) extern "C-unwind" fn reovim_upcall_l3_dump_exit_stats() {
     super::dump_regcomp_stats_if_requested();
     crate::search::patterns::dump_search_index_stats();
     super::dump_regex_ic_stats();
     super::dump_nfa_prefilter_stats();
-    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_dump_stats() };
+    crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_dump_stats();
 }

@@ -78,5 +78,5 @@ unsafe extern "C-unwind" {
     // --- fuzzy ---
 
     // --- exit diagnostics ---
-    pub fn reovim_upcall_l3_dump_exit_stats();
+    pub safe fn reovim_upcall_l3_dump_exit_stats();
 }

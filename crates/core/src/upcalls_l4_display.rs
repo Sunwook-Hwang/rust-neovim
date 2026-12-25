@@ -41,7 +41,7 @@ unsafe extern "C-unwind" {
         count: N,
         functions: B,
     );
-    pub fn reovim_upcall_l4d_fuzzy_dump_stats();
+    pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
     pub fn reovim_upcall_l4d_hg_syn_check_group(name: *const u8, len: usize) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
