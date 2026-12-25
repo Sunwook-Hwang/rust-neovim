@@ -2,9 +2,9 @@
 use super::{Context, StateCfg, state::reovim_file_search_cleanup};
 use crate::allocation::reovim_xfree;
 use crate::filesystem::executable::os_chdir;
-use crate::paths::{Alpha, reovim_path_tail_sep, wildcard::reovim_path_adjust_slashes};
+use crate::paths::wildcard::reovim_path_adjust_slashes;
 use crate::runtime_rs::uv::error::UvError;
-use crate::text::{length, reovim_text_strlcpy};
+use crate::text::length;
 use crate::value::abi_types::SavedEvent;
 use crate::value::{
     reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly,
@@ -12,7 +12,7 @@ use crate::value::{
 use core::{
     ffi::{CStr, c_char},
     mem::MaybeUninit,
-    ptr, slice,
+    ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
@@ -83,11 +83,9 @@ fn build_matcher_pattern(matcher: &CStr) -> [u8; 8] {
     pattern
 }
 
-#[repr(C)]
 pub(super) struct CdCfg {
-    pub(super) state: *const StateCfg,
-    pub(super) alpha: Alpha,
-    pub(super) current_file: unsafe extern "C" fn() -> *mut u8,
+    pub(super) state: &'static StateCfg,
+    pub(super) current_file: extern "C" fn() -> *mut u8,
     pub(super) find: unsafe extern "C-unwind" fn(
         *mut u8,
         usize,
@@ -107,17 +105,15 @@ pub(super) struct CdCfg {
 
 static CHANGING: AtomicBool = AtomicBool::new(false);
 
-pub(super) unsafe fn reovim_file_search_cd_event(
-    mut dir: *mut u8,
-    scope: i32,
-    cause: i32,
-    pre: bool,
-    h: &CdCfg,
-) {
+pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool) {
+    if CHANGING.load(Relaxed) {
+        return;
+    }
+    let h = &super::CD_HOST;
     let event = if pre { h.pre } else { h.post };
-    // SAFETY: Caller guarantees `h` callbacks and `dir` (NUL-terminated) are valid on the editor main thread.
+    // SAFETY: `super::CD_HOST` callbacks/pointers and `dir` are valid on the editor main thread.
     unsafe {
-        if CHANGING.load(Relaxed) || !(h.has)(event) {
+        if !(h.has)(event) {
             return;
         }
         CHANGING.store(true, Relaxed);
@@ -130,14 +126,15 @@ pub(super) unsafe fn reovim_file_search_cd_event(
             std::process::abort();
         };
         let scope_cstr = scope.as_cstr();
+        let mut dir_ptr = dir.as_ptr().cast_mut().cast::<u8>();
         let mut adjusted;
         if !h.opposite.is_null() {
-            adjusted = slice::from_raw_parts(dir, length(dir) + 1).to_vec();
-            dir = adjusted.as_mut_ptr();
-            reovim_path_adjust_slashes(dir, *h.normal, *h.opposite);
+            adjusted = dir.to_bytes_with_nul().to_vec();
+            dir_ptr = adjusted.as_mut_ptr();
+            reovim_path_adjust_slashes(dir_ptr, *h.normal, *h.opposite);
         }
         let key = cd_event_key(pre);
-        reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), dir, -1);
+        reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), dir_ptr, -1);
         reovim_tv_dict_add_str_len(
             dict,
             c"scope".as_ptr().cast(),
@@ -153,45 +150,46 @@ pub(super) unsafe fn reovim_file_search_cd_event(
         );
         reovim_tv_dict_set_keys_readonly(dict);
         let mut pattern = build_matcher_pattern(cause.matcher_cstr(scope));
-        (h.apply)(event, pattern.as_mut_ptr(), dir);
+        (h.apply)(event, pattern.as_mut_ptr(), dir_ptr);
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict, saved.as_mut_ptr());
         CHANGING.store(false, Relaxed);
     }
 }
 
-pub(super) unsafe fn reovim_file_search_cd_file(
-    file: *const u8,
-    cause: i32,
-    platform: u32,
-    h: &CdCfg,
-) -> i32 {
-    // SAFETY: Caller guarantees `file` is NUL-terminated and `h` points to live editor state/callbacks.
-    unsafe {
-        let mut buf = vec![0u8; (*h.state).maxpath];
-        let dir = buf.as_mut_ptr();
-        reovim_text_strlcpy(dir, file, buf.len());
-        *reovim_path_tail_sep(dir, platform, h.alpha) = 0;
-        let mut cwd = vec![0u8; (*h.state).maxpath];
-        let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd).unwrap_or(c"");
-        if (h.compare)(dir, cwd.as_ptr().cast(), -1) == 0 {
-            return 1;
-        }
-        if cause != -1 {
-            reovim_file_search_cd_event(dir, 0, cause, true, h);
-        }
-        if os_chdir(CStr::from_ptr(dir.cast())).is_err() {
-            return 0;
-        }
-        if cause != -1 {
-            reovim_file_search_cd_event(dir, 0, cause, false, h);
-        }
-        1
+pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32) -> i32 {
+    let h = &super::CD_HOST;
+    let maxpath = h.state.maxpath;
+    let src = file.to_bytes();
+    let copied = src.len().min(maxpath.saturating_sub(1));
+    let tail_len =
+        reovim_base::paths::tail_sep_bytes(&src[..copied], platform, |b| b.is_ascii_alphabetic())
+            .len();
+    let dir_len = copied - tail_len;
+    let mut buf = Vec::with_capacity(dir_len + 1);
+    buf.extend_from_slice(&src[..dir_len]);
+    buf.push(0);
+    let dir = CStr::from_bytes_with_nul(&buf).expect("dir bytes contain no interior NUL");
+    let mut cwd_buf = vec![0u8; maxpath];
+    let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd_buf).unwrap_or(c"");
+    // SAFETY: `super::CD_HOST.compare` is valid and `dir`/`cwd` are valid NUL-terminated `CStr`s.
+    if unsafe { (h.compare)(dir.as_ptr().cast(), cwd.as_ptr().cast(), -1) } == 0 {
+        return 1;
     }
+    if cause != -1 {
+        reovim_file_search_cd_event(dir, 0, cause, true);
+    }
+    if os_chdir(dir).is_err() {
+        return 0;
+    }
+    if cause != -1 {
+        reovim_file_search_cd_event(dir, 0, cause, false);
+    }
+    1
 }
 pub(super) unsafe fn reovim_file_search_cd(name: *mut u8, h: &CdCfg) -> i32 {
     // SAFETY: Caller guarantees `name` is NUL-terminated and `h` points to live editor state/callbacks.
     unsafe {
-        let state = &*h.state;
+        let state = h.state;
         let (mut searched, mut ctx) = (ptr::null_mut(), ptr::null_mut());
         let dir = (h.find)(
             name,

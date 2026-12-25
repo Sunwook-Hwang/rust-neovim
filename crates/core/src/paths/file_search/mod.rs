@@ -13,7 +13,7 @@ const VV_FNAME: i32 = 12;
 const EVENT_DIRCHANGED: i32 = 44;
 const EVENT_DIRCHANGEDPRE: i32 = 45;
 const OPT_LOCAL: i32 = 0x02;
-use crate::options::ids::{K_OPT_INCLUDEEXPR, K_OPT_PATH, K_OPT_SUFFIXESADD};
+use crate::options::ids::K_OPT_INCLUDEEXPR;
 const K_BUF_OPT_INCLUDEEXPR: usize = 46;
 
 #[cfg(unix)]
@@ -32,8 +32,8 @@ use crate::paths::retired::{
     entry_simplify_filename as simplify_filename, isalpha,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
-unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
-    // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall.
+extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
+    // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall on the editor main thread.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr() }
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_to_string_safe as eval_to_string_safe;
@@ -62,7 +62,7 @@ unsafe extern "C-unwind" fn get_visual_text(
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_visual_text(cap, pp.cast(), lenp) }
 }
 
-unsafe extern "C-unwind" fn fs_breakcheck() {
+extern "C-unwind" fn fs_breakcheck() {
     os_breakcheck()
 }
 
@@ -95,14 +95,15 @@ extern "C" fn fs_column() -> i32 {
         .map_or(0, |w| w.read(reovim_base::typed_refs::win::CURSOR).col)
 }
 
-unsafe extern "C" fn fs_expr() -> *mut u8 {
-    // SAFETY: Called on the main thread; `K_OPT_INCLUDEEXPR` is a string option.
+extern "C" fn fs_expr() -> *mut u8 {
+    let _ = crate::value::window::host::curbuf_live().expect("live curbuf");
+    // SAFETY: Main thread with live `curbuf`; `K_OPT_INCLUDEEXPR` is a buffer-local string option.
     unsafe { *crate::options::option_variable(K_OPT_INCLUDEEXPR, OPT_LOCAL).cast::<*mut u8>() }
 }
 
-unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {
+extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {
     let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
-    // SAFETY: Called on the main thread with a live current buffer and in-bounds option slot.
+    // SAFETY: Main thread with a live current buffer and in-bounds `K_BUF_OPT_INCLUDEEXPR` slot.
     unsafe {
         *buf.as_ptr()
             .cast::<u8>()
@@ -112,9 +113,9 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext 
     }
 }
 
-unsafe extern "C" fn fs_insecure() -> bool {
+extern "C" fn fs_insecure() -> bool {
     let win = crate::value::window::host::curwin_live().expect("live curwin");
-    // SAFETY: Called on the main thread with a live current window pointer.
+    // SAFETY: Main thread with a live current window pointer.
     unsafe { was_set_insecurely(win.as_ptr(), K_OPT_INCLUDEEXPR, OPT_LOCAL) != 0 }
 }
 
@@ -150,14 +151,16 @@ unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory:
     }
 }
 
-unsafe extern "C" fn fs_local_path() -> *mut u8 {
-    // SAFETY: Called on the main thread; `K_OPT_PATH` is a string option.
-    unsafe { *crate::options::option_variable(K_OPT_PATH, OPT_LOCAL).cast::<*mut u8>() }
+extern "C" fn fs_local_path() -> *mut u8 {
+    crate::value::window::host::curbuf_live()
+        .expect("live curbuf")
+        .read(reovim_base::typed_refs::buf::PATH)
 }
 
-unsafe extern "C" fn fs_suffixes() -> *mut u8 {
-    // SAFETY: Called on the main thread; `K_OPT_SUFFIXESADD` is a string option.
-    unsafe { *crate::options::option_variable(K_OPT_SUFFIXESADD, OPT_LOCAL).cast::<*mut u8>() }
+extern "C" fn fs_suffixes() -> *mut u8 {
+    crate::value::window::host::curbuf_live()
+        .expect("live curbuf")
+        .read(reovim_base::typed_refs::buf::SUFFIXESADD)
 }
 
 unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
@@ -200,8 +203,7 @@ static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = 
 };
 
 static CD_HOST: cd::CdCfg = cd::CdCfg {
-    state: &raw const STATE_HOST,
-    alpha: isalpha,
+    state: &STATE_HOST,
     current_file: fs_buffer_name,
     find: find_directory_in_path,
     compare: pathcmp,
@@ -451,12 +453,14 @@ pub unsafe extern "C-unwind" fn do_autocmd_dirchanged(
     pre: bool,
 ) {
     // SAFETY: Caller passes a valid NUL-terminated `new_dir` path on the main thread.
-    unsafe { cd::reovim_file_search_cd_event(new_dir, scope, cause, pre, &CD_HOST) }
+    let dir = unsafe { core::ffi::CStr::from_ptr(new_dir.cast()) };
+    cd::reovim_file_search_cd_event(dir, scope, cause, pre);
 }
 
 pub unsafe extern "C-unwind" fn vim_chdirfile(fname: *const u8, cause: i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated `fname` path on the main thread.
-    unsafe { cd::reovim_file_search_cd_file(fname, cause, PLATFORM_FLAGS, &CD_HOST) }
+    let file = unsafe { core::ffi::CStr::from_ptr(fname.cast()) };
+    cd::reovim_file_search_cd_file(file, cause, PLATFORM_FLAGS)
 }
 
 pub unsafe extern "C-unwind" fn vim_chdir(new_dir: *mut u8) -> i32 {

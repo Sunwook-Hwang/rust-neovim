@@ -13,7 +13,6 @@ pub(super) extern "C" fn isalpha(c: i32) -> i32 {
 pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 
 pub(super) const MAXPATHL: usize = 4096;
-use crate::options::ids::K_OPT_SUFFIXES;
 
 pub(super) const PLATFORM: u32 = HOST_PATH_FLAGS;
 
@@ -39,10 +38,8 @@ const ENV_SEPCHAR: u8 = b';';
 
 macro_rules! safe_entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `path.c`; same contract as the C function.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };
@@ -102,29 +99,12 @@ reovim_path_invocation(
     utf8proc_grapheme_break_stateful,
     reovim_base::live_state::arabic_shaping(),
 ));
-entry!("path_next_component", entry_path_next_component, (fname: *const u8) -> *const u8,
-    reovim_path_next(fname, PLATFORM));
 safe_entry!("path_head_length", entry_path_head_length, () -> i32,
     search::reovim_path_head_length(PLATFORM));
-entry!("is_path_head", entry_is_path_head, (path: *const u8) -> bool,
-    reovim_path_head(path, PLATFORM, isalpha));
-entry!("get_past_head", entry_get_past_head, (path: *const u8) -> *mut u8,
-    reovim_path_past_head(path, PLATFORM, isalpha));
 safe_entry!("vim_ispathsep", entry_vim_ispathsep, (c: i32) -> bool,
     reovim_path_separator(c, PLATFORM, false));
-safe_entry!("vim_ispathsep_nocolon", entry_vim_ispathsep_nocolon, (c: i32) -> bool,
-    reovim_path_separator(c, PLATFORM, true));
 safe_entry!("vim_ispathlistsep", entry_vim_ispathlistsep, (c: i32) -> bool,
     reovim_path_list_separator(c, PLATFORM));
-entry!("shorten_dir_len", entry_shorten_dir_len, (s: *mut u8, trim_len: i32) -> (),
-reovim_path_shorten_dir(
-    s,
-    trim_len,
-    PLATFORM,
-    isalpha,
-    utf8proc_grapheme_break_stateful,
-    reovim_base::live_state::arabic_shaping(),
-));
 entry!("shorten_dir", entry_shorten_dir, (s: *mut u8) -> (),
 reovim_path_shorten_dir(
     s,
@@ -155,8 +135,6 @@ entry!("save_abs_path", entry_save_abs_path, (name: *const u8) -> *mut u8,
     resolve::reovim_path_save_absolute(name, PLATFORM));
 entry!("path_has_wildcard", entry_path_has_wildcard, (p: *const u8) -> bool,
     reovim_path_wild(p, PLATFORM, 0));
-entry!("path_has_exp_wildcard", entry_path_has_exp_wildcard, (p: *const u8) -> bool,
-    reovim_path_wild(p, PLATFORM, 1));
 entry!("gettail_dir", entry_gettail_dir, (fname: *const u8) -> *const u8,
 directory::reovim_path_directory_end(
     fname,
@@ -183,8 +161,6 @@ entry!("path_with_url", entry_path_with_url, (fname: *const u8) -> i32,
 entry!("path_with_extension", entry_path_with_extension,
     (path: *const u8, extension: *const u8) -> bool,
     native::path_with_extension(path, extension));
-entry!("vim_isAbsName", entry_vim_is_abs_name, (name: *const u8) -> bool,
-    reovim_path_abs_name(name, PLATFORM));
 entry!("vim_FullName", entry_vim_full_name,
     (fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32,
     resolve::reovim_path_full_name(fname, buf, len, force, PLATFORM));
@@ -221,12 +197,8 @@ entry_unwind!("expand_wildcards", entry_expand_wildcards,
     (num_pat: i32, pat: *mut *mut u8, num_files: *mut i32, files: *mut *mut *mut u8, flags: i32) -> i32,
     expand::reovim_path_expand_wildcards(num_pat, pat, num_files, files, flags, PLATFORM));
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
-    let opt = crate::options::retired::get_option(K_OPT_SUFFIXES);
-    let su = **(opt
-        .cast::<u8>()
-        .add(crate::options::OPTION_VAR)
-        .cast::<*const *mut u8>());
-    compare::reovim_path_match_suffix(fname, su, PLATFORM)
+    let su = reovim_base::option_values::SUFFIXES.read();
+    compare::reovim_path_match_suffix(fname, su.as_ptr().cast_mut().cast(), PLATFORM)
 });
 entry!("path_full_dir_name", entry_path_full_dir_name,
 (directory: *mut u8, buffer: *mut u8, len: usize) -> i32,
@@ -235,9 +207,6 @@ i32::from(resolve::full_directory(
     core::slice::from_raw_parts_mut(buffer, len),
     PLATFORM,
 )));
-entry!("append_path", entry_append_path,
-    (path: *mut u8, to_append: *const u8, max_len: usize) -> i32,
-    reovim_path_append(path, to_append, max_len, PLATFORM, PATHSEP_STR));
 entry!("path_is_absolute", entry_path_is_absolute, (fname: *const u8) -> bool,
     reovim_path_absolute(fname, PLATFORM));
 entry!("path_guess_exepath", entry_path_guess_exepath,
