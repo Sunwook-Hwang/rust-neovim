@@ -302,7 +302,6 @@ static node_meta: &[runtime::RawLuaMethod] = &[
         c"child_with_descendant",
         reovim_ts_node_child_with_descendant,
     ),
-    (c"iter_children", reovim_ts_node_iter_children),
     (c"next_sibling", reovim_ts_node_next_sibling),
     (c"prev_sibling", reovim_ts_node_prev_sibling),
     (c"next_named_sibling", reovim_ts_node_next_named_sibling),
@@ -313,8 +312,11 @@ static node_meta: &[runtime::RawLuaMethod] = &[
     (c"equal", reovim_ts_node_equal),
 ];
 
-static node_safe_meta: &[runtime::SafeLuaMethod] =
-    &[(c"id", reovim_ts_node_id), (c"tree", reovim_ts_node_tree)];
+static node_safe_meta: &[runtime::SafeLuaMethod] = &[
+    (c"id", reovim_ts_node_id),
+    (c"tree", reovim_ts_node_tree),
+    (c"iter_children", reovim_ts_node_iter_children),
+];
 
 static query_meta: &[runtime::RawLuaMethod] = &[
     (c"__gc", reovim_ts_query_gc),
@@ -332,10 +334,9 @@ static querycursor_meta: &[runtime::RawLuaMethod] = &[
     (c"__gc", reovim_ts_querycursor_gc),
 ];
 
-static querymatch_meta: &[runtime::RawLuaMethod] = &[
-    (c"info", reovim_ts_querymatch_info),
-    (c"captures", reovim_ts_querymatch_captures),
-];
+static querymatch_meta: &[runtime::RawLuaMethod] = &[(c"captures", reovim_ts_querymatch_captures)];
+
+static querymatch_safe_meta: &[runtime::SafeLuaMethod] = &[(c"info", reovim_ts_querymatch_info)];
 
 static reovim_ts_metas: [runtime::Meta; 6] = [
     runtime::Meta {
@@ -366,7 +367,7 @@ static reovim_ts_metas: [runtime::Meta; 6] = [
     runtime::Meta {
         name: c"treesitter_querymatch",
         functions: querymatch_meta,
-        safe_functions: &[],
+        safe_functions: querymatch_safe_meta,
     },
 ];
 

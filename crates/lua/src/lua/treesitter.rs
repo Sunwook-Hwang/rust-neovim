@@ -306,14 +306,13 @@ binding!(reovim_ts_node_next_child, (s), {
     *index = (*index).wrapping_add(1);
     2
 });
-binding!(reovim_ts_node_iter_children, (s), {
-    let lua = LuaStack::from_raw(s);
+pub extern "C-unwind" fn reovim_ts_node_iter_children(lua: LuaStack) -> i32 {
     node_check(lua, 1);
     lua.push_copy_userdata(0u32);
     lua.push_value(1);
     lua.push_raw_cclosure(reovim_ts_node_next_child, 2);
     1
-});
+}
 binding!(reovim_ts_has_ancestor, (s), {
     let lua = LuaStack::from_raw(s);
     let descendant = node_check(lua, 1);
@@ -990,13 +989,15 @@ binding!(reovim_ts_querycursor_remove_match, (s), {
     ts_query_cursor_remove_match(c, id);
     0
 });
-binding!(reovim_ts_querymatch_info, (s), {
-    let lua = LuaStack::from_raw(s);
-    let m = &*check_udata(lua, 1, TsMeta::QueryMatch).cast::<QueryMatch>();
+pub extern "C-unwind" fn reovim_ts_querymatch_info(lua: LuaStack) -> i32 {
+    let _ = check_udata(lua, 1, TsMeta::QueryMatch);
+    let Some(m) = lua.read_copy_userdata::<QueryMatch>(1) else {
+        return lua.arg_error(1, c"expected treesitter_querymatch");
+    };
     lua.push_integer(m.id as isize);
     lua.push_integer(m.pattern as isize + 1);
     2
-});
+}
 binding!(reovim_ts_querymatch_captures, (s), {
     let lua = LuaStack::from_raw(s);
     let m = &*check_udata(lua, 1, TsMeta::QueryMatch).cast::<QueryMatch>();
