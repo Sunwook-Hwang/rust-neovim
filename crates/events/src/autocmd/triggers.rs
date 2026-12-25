@@ -2,7 +2,7 @@
 use super::{dispatch, field, retired};
 use crate::{
     event::multiqueue::{self, Event},
-    value::{self, abi_types::SavedEvent},
+    value,
 };
 use core::{
     ffi::c_void,
@@ -170,7 +170,6 @@ export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
     reovim_base::editor_globals::set_secure(saved);
     ret
 });
-crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
 
 // Compile-time values that replaced `TriggerHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
