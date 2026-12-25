@@ -2,13 +2,10 @@
 use super::{
     cache::reovim_runtime_search_path_get_cached,
     retired,
-    source::{AFTER, ALL, Callback},
+    source::{AFTER, ALL},
 };
 use crate::paths::native::is_after_pathsep_slice;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 use reovim_features::completion::expand_files;
 
@@ -189,27 +186,6 @@ pub(super) fn search_path(
         c"packpath"
     }));
     query.found
-}
-
-pub(crate) fn reovim_do_in_path(
-    path: *const u8,
-    prefix: *const u8,
-    name: *mut u8,
-    flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
-    // SAFETY: `path`, `prefix`, and optional `name` are valid NUL-terminated C strings on the main
-    // thread, and `callback` takes `cookie` and an array of files, which it only reads.
-    unsafe {
-        let name = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-        let (path, prefix) = (CStr::from_ptr(path.cast()), CStr::from_ptr(prefix.cast()));
-        let mut call = |files: &[&CStr], all| {
-            let ptrs: Vec<*mut u8> = files.iter().map(|s| s.as_ptr().cast_mut().cast()).collect();
-            callback(ptrs.len() as i32, ptrs.as_ptr().cast_mut(), all, cookie);
-        };
-        i32::from(search_path(path, prefix, name, flags, &mut call))
-    }
 }
 
 /// Calls `visit` with every directory `name` in the entries of 'runtimepath'.
