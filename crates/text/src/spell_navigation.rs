@@ -334,16 +334,13 @@ fn expand(pattern: &core::ffi::CStr, matches: &mut *mut *mut u8) -> i32 {
         growsize: 0,
         data: ptr::null_mut(),
     };
-    // SAFETY: `pattern` is NUL-terminated and `reovim_spell_sugdrive_list` initializes `array`.
-    unsafe {
-        spell_suggest_drive::reovim_spell_sugdrive_list(
-            &mut array,
-            pattern.as_ptr().cast_mut().cast(),
-            100,
-            spell_expand_need_cap.load(Ordering::Relaxed),
-            true,
-        );
-    }
+    spell_suggest_drive::suggest_list_of(
+        &mut array,
+        pattern,
+        100,
+        spell_expand_need_cap.load(Ordering::Relaxed),
+        true,
+    );
     *matches = array.data.cast();
     array.len
 }

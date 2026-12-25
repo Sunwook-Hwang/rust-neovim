@@ -75,9 +75,9 @@ impl CFileGuard {
     }
 
     /// Read the next line into `buf`; returns `true` at EOF (matching `vim_fgets`).
-    fn read_line_eof(&mut self, buf: &mut [u8; MAXLINELEN]) -> bool {
-        // SAFETY: `self.0` is an open C `FILE *` and `buf` has capacity `MAXLINELEN`.
-        unsafe { vim_fgets(buf.as_mut_ptr(), MAXLINELEN as i32, self.0) }
+    pub(crate) fn read_line_eof(&mut self, buf: &mut [u8]) -> bool {
+        // SAFETY: `self.0` is an open C `FILE *` and `buf` has capacity `buf.len()`.
+        unsafe { vim_fgets(buf.as_mut_ptr(), buf.len() as i32, self.0) }
     }
 }
 

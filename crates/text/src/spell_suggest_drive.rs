@@ -10,10 +10,10 @@ use crate::spell_suggest_sound::{self as suggest_sound, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
 use crate::spell_window::SpellBlock;
+use crate::spell_wordfile::CFileGuard;
 use crate::upcalls::{
-    reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
-    reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
+    reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
@@ -24,7 +24,6 @@ use reovim_base::text::option_parts;
 use reovim_base::{
     garray::{self, GArray},
     hlf::HLF_COUNT,
-    libc_ext::fclose,
     text, utf8,
 };
 use std::ffi::CString;
@@ -43,15 +42,6 @@ const SCORE_REP: i32 = 65;
 const SCORE_FILE: i32 = 30;
 const SCORE_MAXINIT: i32 = 350;
 const SCORE_SFMAX: [i32; 3] = [200, 300, 400];
-
-pub(crate) fn bytes<'a>(s: *const u8) -> &'a [u8] {
-    if s.is_null() {
-        &[]
-    } else {
-        // SAFETY: caller supplies a NUL-terminated C string pointer.
-        unsafe { CStr::from_ptr(s.cast()).to_bytes() }
-    }
-}
 
 /// Pure Safe Rust domain classification for a single `'spellsuggest'` option entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,9 +117,16 @@ fn finish_list(su: &mut SugInfo) {
 }
 
 unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32) {
-    // SAFETY: `ctx` is a live `SugInfo` pointer and `word` is a NUL-terminated string
+    // SAFETY: `ctx` is a live `SugInfo` pointer and `word` is null or a NUL-terminated string
     // passed by `reovim_spell_sugdrive_expr_each`.
-    let (su, word_bytes) = unsafe { (&mut *ctx.cast::<SugInfo>(), bytes(word)) };
+    let (su, word_bytes) = unsafe {
+        let word_bytes = if word.is_null() {
+            &[]
+        } else {
+            CStr::from_ptr(word.cast()).to_bytes()
+        };
+        (&mut *ctx.cast::<SugInfo>(), word_bytes)
+    };
     if score >= 0 && score <= su.maxscore {
         let badlen = su.badlen;
         let sallang = su.sallang;
@@ -154,61 +151,54 @@ pub(crate) fn suggest_file_good_word_len(tail: &[u8]) -> usize {
 
 /// Find suggestions in file `fname`: lines of "bad/good".
 fn suggest_file(su: &mut SugInfo, fname: &CStr) {
-    let fname_ptr: *const u8 = fname.as_ptr().cast();
-    // SAFETY: `fname` is a valid NUL-terminated filename on the main thread.
-    unsafe {
-        let mut line = [0u8; MAXWLEN * 2];
-        let mut cword = [0u8; MAXWLEN];
-        // Open the file.
-        let fd = os_fopen(fname_ptr, c"r".as_ptr().cast());
-        if fd.is_null() {
-            crate::spell_affix::semsg_fmt(
-                b"E484: Can't open file %s",
-                &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
-            );
-            return;
-        }
-        // Read it line by line.
-        while !vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd)
-            && !reovim_base::editor_globals::got_int()
-        {
-            line_breakcheck();
-            let Some(slash) = characters::cstr_slice(&line)
-                .iter()
-                .position(|b| *b == b'/')
-            else {
-                continue; // No slash found, just skip the line.
+    let mut line = [0u8; MAXWLEN * 2];
+    let mut cword = [0u8; MAXWLEN];
+    // Open the file.
+    let Some(mut fd) = CFileGuard::open(fname) else {
+        crate::spell_affix::semsg_fmt(
+            b"E484: Can't open file %s",
+            &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
+        );
+        return;
+    };
+    // Read it line by line.
+    while !fd.read_line_eof(&mut line) && !reovim_base::editor_globals::got_int() {
+        line_breakcheck();
+        let Some(slash) = characters::cstr_slice(&line)
+            .iter()
+            .position(|b| *b == b'/')
+        else {
+            continue; // No slash found, just skip the line.
+        };
+        line[slash] = 0;
+        if text::case_compare::strcasecmp_bytes(su.badword_bytes(), &line[..slash]) == 0 {
+            // Match! Isolate the good word, until the end of line or CTRL chars.
+            let tail = &mut line[slash + 1..];
+            let len = suggest_file_good_word_len(tail);
+            tail[len] = 0;
+            let good_bytes: &[u8] = if characters::caps_slice(&tail[..len]) == 0 {
+                characters::make_case_slice(&tail[..len], &mut cword, su.badflags);
+                characters::cstr_slice(&cword)
+            } else {
+                &tail[..len]
             };
-            line[slash] = 0;
-            if text::case_compare::strcasecmp(su.badword.as_ptr(), line.as_ptr()) == 0 {
-                // Match! Isolate the good word, until the end of line or CTRL chars.
-                let tail = &mut line[slash + 1..];
-                let len = suggest_file_good_word_len(tail);
-                tail[len] = 0;
-                let good_bytes: &[u8] = if characters::caps_slice(&tail[..len]) == 0 {
-                    characters::make_case_slice(&tail[..len], &mut cword, su.badflags);
-                    characters::cstr_slice(&cword)
-                } else {
-                    &tail[..len]
-                };
-                let badlen = su.badlen;
-                let sallang = su.sallang;
-                suggest_list::add(
-                    su,
-                    SugTarget::Main,
-                    good_bytes,
-                    badlen,
-                    SCORE_FILE,
-                    0,
-                    true,
-                    sallang,
-                    false,
-                );
-            }
+            let badlen = su.badlen;
+            let sallang = su.sallang;
+            suggest_list::add(
+                su,
+                SugTarget::Main,
+                good_bytes,
+                badlen,
+                SCORE_FILE,
+                0,
+                true,
+                sallang,
+                false,
+            );
         }
-        fclose(fd);
-        finish_list(su);
     }
+    drop(fd);
+    finish_list(su);
 }
 /// Try finding suggestions by recognizing specific situations.
 fn try_special(su: &mut SugInfo) {
@@ -483,7 +473,7 @@ pub(crate) fn find_suggest(
     }
 }
 /// Get up to `maxcount` suggestions for `word` as a list of allocated strings.
-fn suggest_list_of(
+pub(crate) fn suggest_list_of(
     gap: &mut GArray,
     word: &CStr,
     maxcount: i32,
