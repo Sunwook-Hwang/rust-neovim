@@ -29,72 +29,68 @@ pub(super) fn report(
     no_eol: i32,
     kind: FileInputKind,
 ) {
-    // SAFETY: Runs on the editor main thread with initialized message I/O buffer and live `curbuf`.
-    unsafe {
-        let current = crate::value::window::host::curbuf_live();
-        let buffer = crate::message::host::io_buffer();
-        let capacity = crate::message::host::io_capacity();
-        let mut tagged = false;
-        {
-            let io_buf = core::slice::from_raw_parts_mut(buffer, capacity);
-            file_messages::quoted(io_buf, current, short);
-            let mut append = |msg: FileInputMsg| {
-                file_messages::append_cstr_bytes(io_buf, msg.as_cstr().to_bytes());
-                tagged = true;
-            };
-            if let Some(tag) = kind.special_tag() {
-                append(tag);
-            }
-            if current.is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0) {
-                append(if reovim_base::option_values::shortmess(b'r') {
-                    FileInputMsg::Ro
-                } else {
-                    FileInputMsg::ReadOnly
-                });
-            }
-            if no_eol != 0 {
-                append(FileInputMsg::NoEol);
-            }
-            if out.format_error == DOS {
-                append(FileInputMsg::CrMissing);
-            }
-            if out.splits != 0 {
-                append(FileInputMsg::LongLinesSplit);
-            }
-            if out.not_converted {
-                append(FileInputMsg::NotConverted);
-            } else if out.converted {
-                append(FileInputMsg::Converted);
-            }
-            if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
-                file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
-                tagged = true;
-            } else if out.error {
-                append(FileInputMsg::ReadErrors);
-            }
+    let current = crate::value::window::host::curbuf_live();
+    let mut tagged = false;
+    file_messages::with_io_buf(|io_buf| {
+        file_messages::quoted(io_buf, current, short);
+        let mut append = |msg: FileInputMsg| {
+            file_messages::append_cstr_bytes(io_buf, msg.as_cstr().to_bytes());
+            tagged = true;
+        };
+        if let Some(tag) = kind.special_tag() {
+            append(tag);
         }
-        tagged |= file_messages::format(out.format);
-        file_messages::count(i32::from(tagged), line_count, out.bytes);
+        if current.is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0) {
+            append(if reovim_base::option_values::shortmess(b'r') {
+                FileInputMsg::Ro
+            } else {
+                FileInputMsg::ReadOnly
+            });
+        }
+        if no_eol != 0 {
+            append(FileInputMsg::NoEol);
+        }
+        if out.format_error == DOS {
+            append(FileInputMsg::CrMissing);
+        }
+        if out.splits != 0 {
+            append(FileInputMsg::LongLinesSplit);
+        }
+        if out.not_converted {
+            append(FileInputMsg::NotConverted);
+        } else if out.converted {
+            append(FileInputMsg::Converted);
+        }
+        if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
+            file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
+            tagged = true;
+        } else if out.error {
+            append(FileInputMsg::ReadErrors);
+        }
+    });
+    tagged |= file_messages::format(out.format);
+    file_messages::count(i32::from(tagged), line_count, out.bytes);
 
-        crate::message::replace_keep_msg(None);
-        reovim_base::editor_globals::set_msg_scrolled_ign(true);
-        let internal = source.stdin() || source.buffer();
-        let mut shown = None;
-        if !internal {
-            if reovim_base::editor_globals::msg_col() > 0 {
-                reovim_msg_putchar(i32::from(b'\r'));
-            }
-            shown = msg_trunc_buf(core::slice::from_raw_parts_mut(buffer, capacity), false, 0);
+    crate::message::replace_keep_msg(None);
+    reovim_base::editor_globals::set_msg_scrolled_ign(true);
+    let internal = source.stdin() || source.buffer();
+    let mut shown = None;
+    if !internal {
+        if reovim_base::editor_globals::msg_col() > 0 {
+            reovim_msg_putchar(i32::from(b'\r'));
         }
-        if internal
-            || reovim_base::editor_globals::restart_edit() != 0
-            || (reovim_base::editor_globals::msg_scrolled() != 0
-                && !reovim_base::editor_globals::need_wait_return())
-        {
-            set_keep_msg_bytes(shown.map(CStr::to_bytes), 0);
-        }
-        reovim_base::editor_globals::set_msg_scrolled_ign(false);
+        shown = file_messages::with_io_buf(|io_buf| {
+            msg_trunc_buf(io_buf, false, 0).map(|s| s.to_bytes().to_vec())
+        });
     }
+    if internal
+        || reovim_base::editor_globals::restart_edit() != 0
+        || (reovim_base::editor_globals::msg_scrolled() != 0
+            && !reovim_base::editor_globals::need_wait_return())
+    {
+        set_keep_msg_bytes(shown.as_deref(), 0);
+    }
+    reovim_base::editor_globals::set_msg_scrolled_ign(false);
 }
 
 #[cfg(test)]

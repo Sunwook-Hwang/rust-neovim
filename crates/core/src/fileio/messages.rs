@@ -68,7 +68,7 @@ pub(super) fn quoted(dst: &mut [u8], buffer: Option<LiveBuffer<'_>>, name: Optio
     append_cstr_bytes(dst, b"\" ");
 }
 
-fn with_io_buf<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
+pub(super) fn with_io_buf<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
     // SAFETY: Global message I/O buffer is initialized on the main thread for `io_capacity()` bytes.
     let io_buf = unsafe {
         core::slice::from_raw_parts_mut(
