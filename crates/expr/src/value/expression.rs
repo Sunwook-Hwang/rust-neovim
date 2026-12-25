@@ -8,6 +8,7 @@ use crate::grapheme::reovim_cluster_len;
 use crate::value::list_walk::ListWalk;
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
+use core::ops::ControlFlow;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
@@ -1264,23 +1265,18 @@ pub(crate) fn max_min(_e: &ExpressionFrame, tv: &Value, ret: &mut Value, maximum
         let (i, err) = safe_tv::get_number_checked(value);
         if err {
             error = true;
-            return false;
+            return ControlFlow::Break(());
         }
         has_value = true;
         if if maximum { i > n } else { i < n } {
             n = i;
         }
-        true
+        ControlFlow::Continue(())
     };
     match tv.kind {
-        LIST => {
-            for item in list_values(tv) {
-                if !visit(item) {
-                    break;
-                }
-            }
-        }
-        DICT => for_each_dict(tv, |_, value| visit(value)),
+        // An error is noted by `visit`.
+        LIST => _ = list_values(tv).try_each(visit),
+        DICT => for_each_dict(tv, |_, value| visit(value).is_continue()),
         _ => {
             safe_tv::emit_string_error(
                 c"E712: Argument of %s must be a List or Dictionary",
@@ -1479,12 +1475,15 @@ pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
     let Some(iter) = list_values_from(&args[0], idx) else {
         return;
     };
-    for item_val in iter {
-        if values_equal(item_val, &args[1], ic) {
-            safe_tv::set_number(ret, i64::from(idx));
-            break;
+    let found = iter.try_each(|value| {
+        if values_equal(value, &args[1], ic) {
+            return ControlFlow::Break(idx);
         }
         idx = idx.wrapping_add(1);
+        ControlFlow::Continue(())
+    });
+    if let ControlFlow::Break(at) = found {
+        safe_tv::set_number(ret, i64::from(at));
     }
 }
 pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {

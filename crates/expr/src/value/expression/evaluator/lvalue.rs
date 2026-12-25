@@ -808,7 +808,7 @@ pub(super) fn with_terminated<R>(name: &[u8], f: impl FnOnce(&CStr) -> R) -> R {
     let mut buffer = [0u8; 64];
     if let Some(start) = buffer[..63].get_mut(..name.len()) {
         start.copy_from_slice(name);
-        f(CStr::from_bytes_until_nul(&buffer).unwrap_or_default())
+        f(CStr::from_bytes_until_nul(&buffer[..=name.len()]).unwrap_or_default())
     } else {
         f(&CString::new(name).unwrap_or_default())
     }

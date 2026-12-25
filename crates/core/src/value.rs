@@ -3041,6 +3041,9 @@ struct EqualDepthGuard;
 impl EqualDepthGuard {
     #[inline]
     fn enter() -> Self {
+        if host::equal_count().load(Ordering::Relaxed) == 0 {
+            host::equal_limit().store(1000, Ordering::Relaxed);
+        }
         host::equal_count().fetch_add(1, Ordering::Relaxed);
         Self
     }
@@ -3058,14 +3061,16 @@ kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: boo
     unsafe {
         let kind1 = (*tv1).kind; let kind2 = (*tv2).kind;
         if !(matches!(kind1, FUNC | PARTIAL) && matches!(kind2, FUNC | PARTIAL)) && kind1 != kind2 { return false; }
-        if host::equal_count().load(Ordering::Relaxed) == 0 {
-            host::equal_limit().store(1000, Ordering::Relaxed);
-        }
-        if host::equal_count().load(Ordering::Relaxed) >= host::equal_limit().load(Ordering::Relaxed) {
+        let payloads = ((*tv1).payload(), (*tv2).payload());
+        let depth = host::equal_count().load(Ordering::Relaxed);
+        if depth == 0 {
+            // The limit is for what lies inside a container; a search of a list compares these most.
+            if let (TypedPayload::Number(n1), TypedPayload::Number(n2)) = payloads { return n1 == n2; }
+        } else if depth >= host::equal_limit().load(Ordering::Relaxed) {
             host::equal_limit().fetch_sub(1, Ordering::Relaxed);
             return true;
         }
-        match ((*tv1).payload(), (*tv2).payload()) {
+        match payloads {
             (TypedPayload::List(l1), TypedPayload::List(l2)) => {
                 let _guard = EqualDepthGuard::enter();
                 list_equal(l1, l2, ic)
