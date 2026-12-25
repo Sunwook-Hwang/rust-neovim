@@ -2697,141 +2697,132 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
 
             let (startpos, endpos) = {
                 let b_vis_curswant = curbuf_live().read(buf::VISUAL_CURSWANT);
-                // SAFETY: `pos.line` points into a live memline line; `str2nr`, `del_char`,
-                // and `ins_str` operate on live `curbuf` / `curwin->w_cursor`.
-                unsafe {
-                    if target.is_alpha {
-                        let upper = (firstdigit as u8).is_ascii_uppercase();
-                        let ord = if firstdigit < i32::from(b'a') {
-                            firstdigit - i32::from(b'A')
-                        } else {
-                            firstdigit - i32::from(b'a')
-                        };
-                        if op_type == OP_NR_SUB {
-                            if ord < prenum1 {
-                                firstdigit = i32::from(if upper { b'A' } else { b'a' });
-                            } else {
-                                firstdigit -= prenum1;
-                            }
-                        } else if 26 - ord - 1 < prenum1 {
-                            firstdigit = i32::from(if upper { b'Z' } else { b'z' });
-                        } else {
-                            firstdigit += prenum1;
-                        }
-                        set_cursor_col(col);
-                        let sp = cursor();
-                        did_change = true;
-                        crate::storage::change::delete_character(false);
-                        crate::storage::change::insert_char(firstdigit);
-                        let ep = cursor();
-                        set_cursor_col(col);
-                        (sp, ep)
+                if target.is_alpha {
+                    let upper = (firstdigit as u8).is_ascii_uppercase();
+                    let ord = if firstdigit < i32::from(b'a') {
+                        firstdigit - i32::from(b'A')
                     } else {
-                        let maxlen = if visual
-                            && reovim_base::editor_globals::visual_mode() != i32::from(b'V')
-                        {
-                            if b_vis_curswant == i32::MAX {
-                                linelen - col
-                            } else {
-                                length
-                            }
+                        firstdigit - i32::from(b'a')
+                    };
+                    if op_type == OP_NR_SUB {
+                        if ord < prenum1 {
+                            firstdigit = i32::from(if upper { b'A' } else { b'a' });
                         } else {
-                            0
-                        };
-                        let mut pre = 0i32;
-                        let mut n = 0u64;
-                        let mut overflow = false;
-
-                        let ptr0 = ops_hf::line(pos.line);
-                        ops_hf::str2nr(
-                            ptr0.offset(col as isize),
-                            &raw mut pre,
-                            &raw mut length,
-                            do_bin,
-                            do_oct,
-                            do_hex,
-                            &raw mut n,
-                            maxlen,
-                            &raw mut overflow,
-                        );
-
-                        // ignore leading '-' for hex, octal and bin numbers
-                        if pre != 0 && negative {
-                            col += 1;
-                            length -= 1;
-                            negative = false;
+                            firstdigit -= prenum1;
                         }
-
-                        let (new_n, new_negative) = compute_addsub_result(
-                            op_type,
-                            prenum1,
-                            n,
-                            pre,
-                            overflow,
-                            negative,
-                            AddsubUnsignedMode {
-                                do_unsigned,
-                                blank_unsigned,
-                            },
-                        );
-                        n = new_n;
-                        negative = new_negative;
-
-                        if visual && !was_positive && !negative && col > 0 {
-                            // need to remove the '-'
-                            col -= 1;
-                            length += 1;
-                        }
-
-                        set_cursor_col(col);
-                        let sp = cursor();
-                        did_change = true;
-                        let mut todel = length;
-                        let mut c = crate::cursor::reovim_gchar_cursor();
-
-                        // Don't include the '-' in the length, only the length of the part
-                        // after it is kept the same.
-                        if c == i32::from(b'-') {
-                            length -= 1;
-                        }
-
-                        // Delete the old number, noting the case of its last letter: C formats
-                        // after deleting, and keeps the previous case when there is no letter.
-                        let mut deleted_upper = None;
-                        while todel > 0 {
-                            todel -= 1;
-                            let u = ops_hf::alpha_upper(c);
-                            if u >= 0 {
-                                deleted_upper = Some(u != 0);
-                            }
-                            crate::storage::change::delete_character(false);
-                            c = crate::cursor::reovim_gchar_cursor();
-                        }
-                        let hex_upper = deleted_upper.unwrap_or_else(|| {
-                            HEXUPPER.load(core::sync::atomic::Ordering::Relaxed)
-                        });
-                        HEXUPPER.store(hex_upper, core::sync::atomic::Ordering::Relaxed);
-
-                        let buf1 = format_addsub_number(AddsubFormatSpec {
-                            n,
-                            negative,
-                            visual,
-                            was_positive,
-                            pre,
-                            firstdigit,
-                            do_oct,
-                            hex_upper,
-                            length,
-                        });
-                        crate::storage::change::insert_text(&buf1);
-                        let ep = cursor();
-                        update_cursor(|cur| {
-                            if cur.col != 0 {
-                                cur.col -= 1;
-                            }
-                        });
-                        (sp, ep)
+                    } else if 26 - ord - 1 < prenum1 {
+                        firstdigit = i32::from(if upper { b'Z' } else { b'z' });
+                    } else {
+                        firstdigit += prenum1;
                     }
+                    set_cursor_col(col);
+                    let sp = cursor();
+                    did_change = true;
+                    crate::storage::change::delete_character(false);
+                    crate::storage::change::insert_char(firstdigit);
+                    let ep = cursor();
+                    set_cursor_col(col);
+                    (sp, ep)
+                } else {
+                    let maxlen = if visual
+                        && reovim_base::editor_globals::visual_mode() != i32::from(b'V')
+                    {
+                        if b_vis_curswant == i32::MAX {
+                            linelen - col
+                        } else {
+                            length
+                        }
+                    } else {
+                        0
+                    };
+                    let what = retired::str2nr_flags(do_bin, do_oct, do_hex);
+                    let (pre, parsed_len, mut n, _, overflow) =
+                        crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |s| {
+                            let digits = s.get(col as usize..).unwrap_or(&[]);
+                            let end = match usize::try_from(maxlen) {
+                                Ok(0) => digits.len(),
+                                limit => digits.len().min(limit.unwrap_or(0)),
+                            };
+                            reovim_base::text::str2nr_bytes(&digits[..end], what, false)
+                        })
+                        .expect("a number that is not strict");
+                    length = parsed_len as i32;
+
+                    // ignore leading '-' for hex, octal and bin numbers
+                    if pre != 0 && negative {
+                        col += 1;
+                        length -= 1;
+                        negative = false;
+                    }
+
+                    let (new_n, new_negative) = compute_addsub_result(
+                        op_type,
+                        prenum1,
+                        n,
+                        pre,
+                        overflow,
+                        negative,
+                        AddsubUnsignedMode {
+                            do_unsigned,
+                            blank_unsigned,
+                        },
+                    );
+                    n = new_n;
+                    negative = new_negative;
+
+                    if visual && !was_positive && !negative && col > 0 {
+                        // need to remove the '-'
+                        col -= 1;
+                        length += 1;
+                    }
+
+                    set_cursor_col(col);
+                    let sp = cursor();
+                    did_change = true;
+                    let mut todel = length;
+                    let mut c = crate::cursor::reovim_gchar_cursor();
+
+                    // Don't include the '-' in the length, only the length of the part
+                    // after it is kept the same.
+                    if c == i32::from(b'-') {
+                        length -= 1;
+                    }
+
+                    // Delete the old number, noting the case of its last letter: C formats
+                    // after deleting, and keeps the previous case when there is no letter.
+                    let mut deleted_upper = None;
+                    while todel > 0 {
+                        todel -= 1;
+                        let u = ops_hf::alpha_upper(c);
+                        if u >= 0 {
+                            deleted_upper = Some(u != 0);
+                        }
+                        crate::storage::change::delete_character(false);
+                        c = crate::cursor::reovim_gchar_cursor();
+                    }
+                    let hex_upper = deleted_upper
+                        .unwrap_or_else(|| HEXUPPER.load(core::sync::atomic::Ordering::Relaxed));
+                    HEXUPPER.store(hex_upper, core::sync::atomic::Ordering::Relaxed);
+
+                    let buf1 = format_addsub_number(AddsubFormatSpec {
+                        n,
+                        negative,
+                        visual,
+                        was_positive,
+                        pre,
+                        firstdigit,
+                        do_oct,
+                        hex_upper,
+                        length,
+                    });
+                    crate::storage::change::insert_text(&buf1);
+                    let ep = cursor();
+                    update_cursor(|cur| {
+                        if cur.col != 0 {
+                            cur.col -= 1;
+                        }
+                    });
+                    (sp, ep)
                 }
             };
 
@@ -2947,7 +2938,6 @@ pub(crate) fn do_join(
     let mut endcurr1 = 0i32;
     let mut endcurr2 = 0i32;
     let mut currsize = 0i32; // size of the current line
-    let col;
     let mut sumsize = 0i32; // size of the long new line
     let remove_comments =
         use_formatoptions && crate::value::textformat::reovim_has_format_option(i32::from(b'j'));
@@ -2966,123 +2956,117 @@ pub(crate) fn do_join(
     let mut first_line_len = 0i32;
     let mut line_buf: Vec<u8> = Vec::new();
 
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live for `em_splice` and `del_lines`.
-    unsafe {
-        // Compute the final joined line, spaces inserted before each line,
-        // and mark-shift offsets in a single forward pass.
-        for t in 0..count as i32 {
-            let ti = t as usize;
-            crate::cursor::with_buf_line(curbuf_ref, cur_line + t, |s| {
-                line_buf.clear();
-                line_buf.extend_from_slice(s);
-            });
-            line_buf.push(0);
-            let orig_bytes = core::ffi::CStr::from_bytes_until_nul(&line_buf)
-                .map_or(&line_buf[..], |c| c.to_bytes());
-            let mut curr_off = 0usize;
+    // Compute the final joined line, spaces inserted before each line,
+    // and mark-shift offsets in a single forward pass.
+    for t in 0..count as i32 {
+        let ti = t as usize;
+        crate::cursor::with_buf_line(curbuf_ref, cur_line + t, |s| {
+            line_buf.clear();
+            line_buf.extend_from_slice(s);
+        });
+        line_buf.push(0);
+        let orig_bytes = core::ffi::CStr::from_bytes_until_nul(&line_buf)
+            .map_or(&line_buf[..], |c| c.to_bytes());
+        let mut curr_off = 0usize;
 
-            if t == 0 && setmark && !cmdmod_lockmarks() {
-                // Set the '[ mark.
-                let mut b = curbuf_live_mut();
-                let mut op_start = b.read(buf::OP_START);
-                op_start.line = cur_line;
-                op_start.col = orig_bytes.len() as i32;
-                b.write(buf::OP_START, op_start);
-            }
-            if remove_comments {
-                // We don't want to remove the comment leader if the
-                // previous line is not a comment.
-                let cstr = core::ffi::CStr::from_bytes_until_nul(&line_buf)
-                    .expect("NUL-terminated line buffer");
-                let (text, is_comment) =
-                    skip_comment(cstr, t > 0 && prev_was_comment, insert_space);
-                curr_off += text;
-                prev_was_comment = is_comment;
-            }
-
-            // An on_bytes callback on the preceding splice may have changed the options.
-            if insert_space && t > 0 {
-                curr_off += leading_ascii_blanks(&orig_bytes[curr_off..]);
-                spaces[ti] += compute_join_spaces(
-                    &orig_bytes[curr_off..],
-                    sumsize,
-                    endcurr1,
-                    endcurr2,
-                    crate::value::textformat::reovim_has_format_option(i32::from(b'M')),
-                    crate::value::textformat::reovim_has_format_option(i32::from(b'B')),
-                    reovim_base::option_values::JOINSPACES.get(),
-                );
-            }
-
-            let trimmed_prefix = curr_off as i32;
-            if t > 0 && reovim_base::editor_globals::curbuf_splice_pending() == 0 {
-                let rem = trimmed_prefix;
-                let sp = spaces[ti];
-                crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                    curbuf_ref.as_ptr(),
-                    cur_line - 1,
-                    sumsize,
-                    1,
-                    rem,
-                    rem as isize + 1,
-                    0,
-                    sp,
-                    sp as isize,
-                    1,
-                );
-            }
-            let curr_slice = &orig_bytes[curr_off..];
-            currsize = curr_slice.len() as i32;
-            if t == 0 {
-                first_line_len = currsize;
-            }
-            join_builder.push_segment(curr_slice, spaces[ti], trimmed_prefix);
-            sumsize += currsize + spaces[ti];
-            (endcurr1, endcurr2) = if insert_space && currsize > 0 {
-                trailing_two_chars(curr_slice)
-            } else {
-                (0, 0)
-            };
-            crate::input::os::reovim_line_breakcheck();
-            if reovim_base::editor_globals::got_int() {
-                return 0;
-            }
-        }
-
-        // store the column position before last line
-        col = sumsize - currsize - spaces[count - 1];
-
-        reovim_base::editor_globals::set_curbuf_splice_pending(
-            reovim_base::editor_globals::curbuf_splice_pending() + 1,
-        );
-
-        let (joined_buf, shifts) = join_builder.finish();
-        // One walk of the mark tables for the whole join (RS-041).
-        crate::value::marks::mark_join_adjust(cur_line, &shifts);
-
-        ml_replace_line(cur_line, joined_buf);
-
-        if setmark && !cmdmod_lockmarks() {
-            // Set the '] mark.
+        if t == 0 && setmark && !cmdmod_lockmarks() {
+            // Set the '[ mark.
             let mut b = curbuf_live_mut();
-            let mut op_end = b.read(buf::OP_END);
-            op_end.line = cur_line;
-            op_end.col = sumsize;
-            b.write(buf::OP_END, op_end);
+            let mut op_start = b.read(buf::OP_START);
+            op_start.line = cur_line;
+            op_start.col = orig_bytes.len() as i32;
+            b.write(buf::OP_START, op_start);
+        }
+        if remove_comments {
+            // We don't want to remove the comment leader if the
+            // previous line is not a comment.
+            let cstr = core::ffi::CStr::from_bytes_until_nul(&line_buf)
+                .expect("NUL-terminated line buffer");
+            let (text, is_comment) = skip_comment(cstr, t > 0 && prev_was_comment, insert_space);
+            curr_off += text;
+            prev_was_comment = is_comment;
         }
 
-        // Only report the change in the first line here, del_lines() will report
-        // the deleted line.
-        ops_hf::changed_lines_col(cur_line, first_line_len, cur_line + 1);
+        // An on_bytes callback on the preceding splice may have changed the options.
+        if insert_space && t > 0 {
+            curr_off += leading_ascii_blanks(&orig_bytes[curr_off..]);
+            spaces[ti] += compute_join_spaces(
+                &orig_bytes[curr_off..],
+                sumsize,
+                endcurr1,
+                endcurr2,
+                crate::value::textformat::reovim_has_format_option(i32::from(b'M')),
+                crate::value::textformat::reovim_has_format_option(i32::from(b'B')),
+                reovim_base::option_values::JOINSPACES.get(),
+            );
+        }
 
-        // Delete following lines. To do this we move the cursor there
-        // briefly, and then move it back. After del_lines() the cursor may
-        // have moved up (last line deleted), so the current lnum is kept in t.
-        let t = cursor().line;
-        update_cursor(|cur| cur.line += 1);
-        crate::storage::change::delete_lines(count as i32 - 1, false);
-        set_cursor_line(t);
+        let trimmed_prefix = curr_off as i32;
+        if t > 0 && reovim_base::editor_globals::curbuf_splice_pending() == 0 {
+            let rem = trimmed_prefix;
+            let sp = spaces[ti];
+            ops_hf::extmark_splice(
+                cur_line - 1,
+                sumsize,
+                1,
+                rem,
+                i64::from(rem) + 1,
+                0,
+                sp,
+                i64::from(sp),
+            );
+        }
+        let curr_slice = &orig_bytes[curr_off..];
+        currsize = curr_slice.len() as i32;
+        if t == 0 {
+            first_line_len = currsize;
+        }
+        join_builder.push_segment(curr_slice, spaces[ti], trimmed_prefix);
+        sumsize += currsize + spaces[ti];
+        (endcurr1, endcurr2) = if insert_space && currsize > 0 {
+            trailing_two_chars(curr_slice)
+        } else {
+            (0, 0)
+        };
+        crate::input::os::reovim_line_breakcheck();
+        if reovim_base::editor_globals::got_int() {
+            return 0;
+        }
     }
+
+    // store the column position before last line
+    let col = sumsize - currsize - spaces[count - 1];
+
+    reovim_base::editor_globals::set_curbuf_splice_pending(
+        reovim_base::editor_globals::curbuf_splice_pending() + 1,
+    );
+
+    let (joined_buf, shifts) = join_builder.finish();
+    // One walk of the mark tables for the whole join (RS-041).
+    crate::value::marks::mark_join_adjust(cur_line, &shifts);
+
+    ml_replace_line(cur_line, joined_buf);
+
+    if setmark && !cmdmod_lockmarks() {
+        // Set the '] mark.
+        let mut b = curbuf_live_mut();
+        let mut op_end = b.read(buf::OP_END);
+        op_end.line = cur_line;
+        op_end.col = sumsize;
+        b.write(buf::OP_END, op_end);
+    }
+
+    // Only report the change in the first line here, del_lines() will report
+    // the deleted line.
+    ops_hf::changed_lines_col(cur_line, first_line_len, cur_line + 1);
+
+    // Delete following lines. To do this we move the cursor there
+    // briefly, and then move it back. After del_lines() the cursor may
+    // have moved up (last line deleted), so the current lnum is kept in t.
+    let t = cursor().line;
+    update_cursor(|cur| cur.line += 1);
+    crate::storage::change::delete_lines(count as i32 - 1, false);
+    set_cursor_line(t);
 
     reovim_base::editor_globals::set_curbuf_splice_pending(
         reovim_base::editor_globals::curbuf_splice_pending() - 1,
@@ -3486,17 +3470,9 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                     reovim_base::editor_globals::curbuf_splice_pending() + 1,
                 );
                 let baselnum = cursor().line;
-                if let Some(mut after_buf) = built.split_tail {
-                    // SAFETY: `curbuf` is live; `after_buf` is a valid NUL-terminated split tail.
-                    unsafe {
-                        let _ = crate::storage::memline::native::ml_append(
-                            baselnum,
-                            after_buf.as_mut_ptr(),
-                            after_buf.len() as i32,
-                            false,
-                        );
-                        ops_hf::appended_lines_mark(baselnum + 1, 1);
-                    }
+                if let Some(after_buf) = built.split_tail {
+                    crate::storage::memline::append_current_terminated(baselnum, &after_buf);
+                    ops_hf::appended_lines_mark(baselnum + 1, 1);
                     update_cursor(|cur| cur.line += 1);
                     oap.end.line += 1;
                 }
@@ -3929,241 +3905,229 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
             return 1;
         }
 
-        // SAFETY: `oap` is a valid `OperatorArguments` and `curbuf`/`curwin`/undo are live.
-        unsafe {
-            let oap_ptr = core::ptr::from_mut(oap).cast::<c_void>();
-            // If a yank register was specified, put the deleted text into that
-            // register.  For the black hole register '_' don't yank anything.
-            // The register handling stays in C; it reports an invalid register.
-            if !ops_hf::delete_yank(oap_ptr) {
-                return 1;
+        // If a yank register was specified, put the deleted text into that
+        // register.  For the black hole register '_' don't yank anything.
+        // The register handling stays in C; it reports an invalid register.
+        if !ops_hf::delete_yank(oap) {
+            return 1;
+        }
+
+        // block mode delete
+        if oap.motion == MT_BLOCK_WISE {
+            if !u_save(oap.start.line - 1, oap.end.line + 1) {
+                return 0;
             }
 
-            // block mode delete
-            if oap.motion == MT_BLOCK_WISE {
-                if !u_save(oap.start.line - 1, oap.end.line + 1) {
+            for lnum in cursor().line..=oap.end.line {
+                let bd = block_prep(oap, lnum, true);
+                if bd.textlen == 0 {
+                    // nothing to delete
+                    continue;
+                }
+
+                // Adjust cursor position for tab replaced by spaces and 'lbr'.
+                if lnum == cursor().line {
+                    update_cursor(|cur| {
+                        cur.col = bd.textcol + bd.startspaces;
+                        cur.extra = 0;
+                    });
+                }
+
+                let built =
+                    crate::cursor::with_buf_line(crate::cursor::curbuf(), lnum, |old_slice| {
+                        build_block_delete_line(
+                            old_slice,
+                            bd.textcol as usize,
+                            bd.textlen as usize,
+                            (bd.startspaces + bd.endspaces) as usize,
+                        )
+                    });
+                ml_replace_line(lnum, built);
+
+                ops_hf::splice_cols(
+                    lnum - 1,
+                    bd.textcol,
+                    bd.textlen,
+                    bd.startspaces + bd.endspaces,
+                );
+            }
+
+            crate::cursor::check_cursor_col(crate::cursor::curwin());
+            let cpos = cursor();
+            ops_hf::changed_lines_col(cpos.line, cpos.col, oap.end.line + 1);
+            oap.line_count = 0; // no lines deleted
+        } else if oap.motion == MT_LINE_WISE {
+            if oap.operation == OP_CHANGE {
+                // Delete the lines except the first one.  Temporarily move the
+                // cursor to the next line.  Save the current line number, if the
+                // last line is deleted it may be changed.
+                if oap.line_count > 1 {
+                    let lnum = cursor().line;
+                    update_cursor(|cur| cur.line += 1);
+                    crate::storage::change::delete_lines(oap.line_count - 1, true);
+                    set_cursor_line(lnum);
+                }
+                if !u_save_cursor() {
+                    return 0;
+                }
+                // cursor on first non-white when 'autoindent' is set (remembered
+                // in did_ai/ai_col by the callback), else at column 0
+                if curbuf_live().read(buf::AUTOINDENT) != 0 {
+                    crate::input::edit::motion::reovim_beginline(0x01);
+                    reovim_base::editor_globals::set_did_ai(true);
+                    reovim_base::editor_globals::set_ai_col(cursor().col);
+                } else {
+                    crate::input::edit::motion::reovim_beginline(0);
+                }
+                crate::storage::change::truncate_line(false); // delete the rest of the line
+                if oap.line_count > 1 {
+                    crate::storage::undo::clear_line(&mut curbuf_live_mut()); // cancel 'U' command
+                }
+            } else {
+                crate::storage::change::delete_lines(oap.line_count, true);
+                crate::input::edit::motion::reovim_beginline(1 | 4); // BL_WHITE | BL_FIX
+                crate::storage::undo::clear_line(&mut curbuf_live_mut()); // cancel 'U' command
+            }
+        } else {
+            let virt = reovim_base::editor_globals::virtual_op().is_on();
+            if virt {
+                // For virtualedit: break the tabs that are partly included.
+                if gchar_at_pos(oap.start) == i32::from(TAB) {
+                    let mut endcol = 0;
+
+                    if !u_save_cursor() {
+                        // save first line for undo
+                        return 0;
+                    }
+                    if oap.line_count == 1 {
+                        endcol = crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra);
+                    }
+                    let _ = crate::cursor::reovim_coladvance_force(
+                        crate::cursor::reovim_getviscol2(oap.start.col, oap.start.extra),
+                    );
+                    oap.start = cursor();
+                    if oap.line_count == 1 {
+                        let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), endcol);
+                        let cpos = cursor();
+                        oap.end.col = cpos.col;
+                        oap.end.extra = cpos.extra;
+                        set_cursor(oap.start);
+                    }
+                }
+
+                // Break a tab only when it's included in the area.
+                if gchar_at_pos(oap.end) == i32::from(TAB) && oap.end.extra == 0 && oap.inclusive {
+                    // save last line for undo
+                    if !u_save(oap.end.line - 1, oap.end.line + 1) {
+                        return 0;
+                    }
+                    set_cursor(oap.end);
+                    let _ = crate::cursor::reovim_coladvance_force(
+                        crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra),
+                    );
+                    oap.end = cursor();
+                    set_cursor(oap.start);
+                }
+                mb_adjust_opend(oap);
+            }
+
+            let inclusive = oap.inclusive;
+            let use_delcombine = oap.operation == OP_DELETE && !oap.visual;
+            if oap.line_count == 1 {
+                // delete characters within one line
+                if !u_save_cursor() {
+                    // save line for undo
                     return 0;
                 }
 
-                for lnum in cursor().line..=oap.end.line {
-                    let bd = block_prep(oap, lnum, true);
-                    if bd.textlen == 0 {
-                        // nothing to delete
-                        continue;
-                    }
-
-                    // Adjust cursor position for tab replaced by spaces and 'lbr'.
-                    if lnum == cursor().line {
-                        update_cursor(|cur| {
-                            cur.col = bd.textcol + bd.startspaces;
-                            cur.extra = 0;
-                        });
-                    }
-
-                    let built =
-                        crate::cursor::with_buf_line(crate::cursor::curbuf(), lnum, |old_slice| {
-                            build_block_delete_line(
-                                old_slice,
-                                bd.textcol as usize,
-                                bd.textlen as usize,
-                                (bd.startspaces + bd.endspaces) as usize,
-                            )
-                        });
-                    ml_replace_line(lnum, built);
-
-                    ops_hf::splice_cols(
-                        lnum - 1,
-                        bd.textcol,
-                        bd.textlen,
-                        bd.startspaces + bd.endspaces,
+                // if 'cpoptions' contains '$', display '$' at end of change
+                if cpo_has(cpo::DOLLAR)
+                    && oap.operation == OP_CHANGE
+                    && oap.end.line == cursor().line
+                    && !oap.visual
+                {
+                    crate::input::edit::ui::reovim_display_dollar(
+                        oap.end.col - i32::from(!inclusive),
                     );
                 }
 
-                crate::cursor::check_cursor_col(crate::cursor::curwin());
-                let cpos = cursor();
-                ops_hf::changed_lines_col(cpos.line, cpos.col, oap.end.line + 1);
-                oap.line_count = 0; // no lines deleted
-            } else if oap.motion == MT_LINE_WISE {
-                if oap.operation == OP_CHANGE {
-                    // Delete the lines except the first one.  Temporarily move the
-                    // cursor to the next line.  Save the current line number, if the
-                    // last line is deleted it may be changed.
-                    if oap.line_count > 1 {
-                        let lnum = cursor().line;
-                        update_cursor(|cur| cur.line += 1);
-                        crate::storage::change::delete_lines(oap.line_count - 1, true);
-                        set_cursor_line(lnum);
-                    }
-                    if !u_save_cursor() {
-                        return 0;
-                    }
-                    // cursor on first non-white when 'autoindent' is set (remembered
-                    // in did_ai/ai_col by the callback), else at column 0
-                    if curbuf_live().read(buf::AUTOINDENT) != 0 {
-                        crate::input::edit::motion::reovim_beginline(0x01);
-                        reovim_base::editor_globals::set_did_ai(true);
-                        reovim_base::editor_globals::set_ai_col(cursor().col);
-                    } else {
-                        crate::input::edit::motion::reovim_beginline(0);
-                    }
-                    crate::storage::change::truncate_line(false); // delete the rest of the line
-                    if oap.line_count > 1 {
-                        crate::storage::undo::retired::entry_u_clearline(
-                            crate::cursor::curbuf().as_ptr(),
-                        ); // cancel 'U' command
-                    }
-                } else {
-                    crate::storage::change::delete_lines(oap.line_count, true);
-                    crate::input::edit::motion::reovim_beginline(1 | 4); // BL_WHITE | BL_FIX
-                    crate::storage::undo::retired::entry_u_clearline(
-                        crate::cursor::curbuf().as_ptr(),
-                    ); // cancel 'U' command
-                }
-            } else {
-                let virt = reovim_base::editor_globals::virtual_op().is_on();
+                let mut n = oap.end.col - oap.start.col + 1 - i32::from(!inclusive);
+
                 if virt {
-                    // For virtualedit: break the tabs that are partly included.
-                    if gchar_at_pos(oap.start) == i32::from(TAB) {
-                        let mut endcol = 0;
+                    // fix up things for virtualedit-delete:
+                    // break the tabs which are going to get in our way
+                    let len = crate::cursor::reovim_get_cursor_line_len();
 
-                        if !u_save_cursor() {
-                            // save first line for undo
-                            return 0;
-                        }
-                        if oap.line_count == 1 {
-                            endcol = crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra);
-                        }
-                        let _ = crate::cursor::reovim_coladvance_force(
-                            crate::cursor::reovim_getviscol2(oap.start.col, oap.start.extra),
-                        );
-                        oap.start = cursor();
-                        if oap.line_count == 1 {
-                            let _ =
-                                crate::cursor::reovim_coladvance(crate::cursor::curwin(), endcol);
-                            let cpos = cursor();
-                            oap.end.col = cpos.col;
-                            oap.end.extra = cpos.extra;
-                            set_cursor(oap.start);
-                        }
-                    }
-
-                    // Break a tab only when it's included in the area.
-                    if gchar_at_pos(oap.end) == i32::from(TAB)
-                        && oap.end.extra == 0
-                        && oap.inclusive
+                    if oap.end.extra != 0
+                        && oap.end.col >= len - 1
+                        && !(oap.start.extra != 0 && oap.end.col >= len - 1)
                     {
-                        // save last line for undo
-                        if !u_save(oap.end.line - 1, oap.end.line + 1) {
-                            return 0;
-                        }
-                        set_cursor(oap.end);
-                        let _ = crate::cursor::reovim_coladvance_force(
-                            crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra),
-                        );
-                        oap.end = cursor();
-                        set_cursor(oap.start);
+                        n += 1;
                     }
-                    mb_adjust_opend(oap);
+                    // Delete at least one char (e.g, when on a control char).
+                    if n == 0 && oap.start.extra != oap.end.extra {
+                        n = 1;
+                    }
+
+                    // When deleted a char in the line, reset coladd.
+                    if crate::cursor::reovim_gchar_cursor() != 0 {
+                        update_cursor(|cur| cur.extra = 0);
+                    }
                 }
 
-                let inclusive = oap.inclusive;
-                let use_delcombine = oap.operation == OP_DELETE && !oap.visual;
-                if oap.line_count == 1 {
-                    // delete characters within one line
-                    if !u_save_cursor() {
-                        // save line for undo
-                        return 0;
-                    }
+                crate::storage::change::delete_bytes(n, !virt, use_delcombine);
+            } else {
+                // delete characters between lines
 
-                    // if 'cpoptions' contains '$', display '$' at end of change
-                    if cpo_has(cpo::DOLLAR)
-                        && oap.operation == OP_CHANGE
-                        && oap.end.line == cursor().line
-                        && !oap.visual
-                    {
-                        crate::input::edit::ui::reovim_display_dollar(
-                            oap.end.col - i32::from(!inclusive),
-                        );
-                    }
-
-                    let mut n = oap.end.col - oap.start.col + 1 - i32::from(!inclusive);
-
-                    if virt {
-                        // fix up things for virtualedit-delete:
-                        // break the tabs which are going to get in our way
-                        let len = crate::cursor::reovim_get_cursor_line_len();
-
-                        if oap.end.extra != 0
-                            && oap.end.col >= len - 1
-                            && !(oap.start.extra != 0 && oap.end.col >= len - 1)
-                        {
-                            n += 1;
-                        }
-                        // Delete at least one char (e.g, when on a control char).
-                        if n == 0 && oap.start.extra != oap.end.extra {
-                            n = 1;
-                        }
-
-                        // When deleted a char in the line, reset coladd.
-                        if crate::cursor::reovim_gchar_cursor() != 0 {
-                            update_cursor(|cur| cur.extra = 0);
-                        }
-                    }
-
-                    crate::storage::change::delete_bytes(n, !virt, use_delcombine);
-                } else {
-                    // delete characters between lines
-
-                    // save deleted and changed lines for undo
-                    if !u_save(cursor().line - 1, cursor().line + oap.line_count) {
-                        return 0;
-                    }
-
-                    reovim_base::editor_globals::set_curbuf_splice_pending(
-                        reovim_base::editor_globals::curbuf_splice_pending() + 1,
-                    );
-                    let startpos = cursor(); // start position for delete
-                    let deleted_bytes = get_region_bytecount(
-                        crate::cursor::curbuf(),
-                        startpos.line,
-                        oap.end.line,
-                        startpos.col,
-                        oap.end.col,
-                    ) + i64::from(inclusive);
-                    crate::storage::change::truncate_line(true); // delete from cursor to end of line
-
-                    let curpos = cursor(); // remember curwin->w_cursor
-                    update_cursor(|cur| cur.line += 1);
-
-                    crate::storage::change::delete_lines(oap.line_count - 2, false);
-
-                    // delete from start of line until op_end
-                    let n = oap.end.col + 1 - i32::from(!inclusive);
-                    set_cursor_col(0);
-                    crate::storage::change::delete_bytes(n, !virt, use_delcombine);
-                    set_cursor(curpos); // restore curwin->w_cursor
-                    do_join(2, false, false, false, false);
-                    reovim_base::editor_globals::set_curbuf_splice_pending(
-                        reovim_base::editor_globals::curbuf_splice_pending() - 1,
-                    );
-                    ops_hf::extmark_splice(
-                        startpos.line - 1,
-                        startpos.col,
-                        oap.line_count - 1,
-                        n,
-                        deleted_bytes,
-                        0,
-                        0,
-                        0,
-                    );
+                // save deleted and changed lines for undo
+                if !u_save(cursor().line - 1, cursor().line + oap.line_count) {
+                    return 0;
                 }
-                if oap.operation == OP_DELETE {
-                    ops_hf::auto_format();
-                }
+
+                reovim_base::editor_globals::set_curbuf_splice_pending(
+                    reovim_base::editor_globals::curbuf_splice_pending() + 1,
+                );
+                let startpos = cursor(); // start position for delete
+                let deleted_bytes = get_region_bytecount(
+                    crate::cursor::curbuf(),
+                    startpos.line,
+                    oap.end.line,
+                    startpos.col,
+                    oap.end.col,
+                ) + i64::from(inclusive);
+                crate::storage::change::truncate_line(true); // delete from cursor to end of line
+
+                let curpos = cursor(); // remember curwin->w_cursor
+                update_cursor(|cur| cur.line += 1);
+
+                crate::storage::change::delete_lines(oap.line_count - 2, false);
+
+                // delete from start of line until op_end
+                let n = oap.end.col + 1 - i32::from(!inclusive);
+                set_cursor_col(0);
+                crate::storage::change::delete_bytes(n, !virt, use_delcombine);
+                set_cursor(curpos); // restore curwin->w_cursor
+                do_join(2, false, false, false, false);
+                reovim_base::editor_globals::set_curbuf_splice_pending(
+                    reovim_base::editor_globals::curbuf_splice_pending() - 1,
+                );
+                ops_hf::extmark_splice(
+                    startpos.line - 1,
+                    startpos.col,
+                    oap.line_count - 1,
+                    n,
+                    deleted_bytes,
+                    0,
+                    0,
+                    0,
+                );
             }
-
-            ops_hf::msgmore(curbuf_live().line_count() - old_lcount);
+            if oap.operation == OP_DELETE {
+                ops_hf::auto_format();
+            }
         }
+
+        ops_hf::msgmore(curbuf_live().line_count() - old_lcount);
     }
 
     if !cmdmod_lockmarks() {

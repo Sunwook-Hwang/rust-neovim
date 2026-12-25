@@ -490,42 +490,39 @@ pub(crate) use clearopbeep as reovim_ops_clearopbeep;
 
 pub(crate) use clearop as reovim_ops_clearop;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `OperatorArguments` (`oparg_T*`) on the main editor thread.
-    unsafe {
-        let oap = &mut *p.cast::<OperatorArguments>();
-        let regname = oap.register;
-        if regname != i32::from(b'_') {
-            let mut written = None;
-            let append = (i32::from(b'A')..=i32::from(b'Z')).contains(&regname);
-            if regname != 0 {
-                if !valid_yank_reg(regname, true) {
-                    beep_flush();
-                    return false;
-                }
-                let slot = yank_register(regname, YREG_YANK);
-                op_yank_reg(oap, false, slot, append);
-                written = Some(slot);
+/// Puts the text that an operator deletes into its register; false when the register is not valid.
+pub(crate) fn reovim_ops_delete_yank(oap: &mut OperatorArguments) -> bool {
+    let regname = oap.register;
+    if regname != i32::from(b'_') {
+        let mut written = None;
+        let append = (i32::from(b'A')..=i32::from(b'Z')).contains(&regname);
+        if regname != 0 {
+            if !valid_yank_reg(regname, true) {
+                beep_flush();
+                return false;
             }
-            if oap.motion == K_MT_LINE_WISE || oap.line_count > 1 || oap.use_register_one {
-                shift_delete_registers(append);
-                op_yank_reg(oap, false, Slot::DELETED, false);
-                written = Some(Slot::DELETED);
-            }
-            if regname == 0 && oap.motion != K_MT_LINE_WISE && oap.line_count == 1 {
-                let slot = yank_register(i32::from(b'-'), YREG_YANK);
-                op_yank_reg(oap, false, slot, false);
-                written = Some(slot);
-            }
-            let Some(slot) = written else {
-                std::process::abort();
-            };
-            let register = registers::get(slot);
-            clipboard_set(regname, &register);
-            do_autocmd_textyankpost(oap, &register);
+            let slot = yank_register(regname, YREG_YANK);
+            op_yank_reg(oap, false, slot, append);
+            written = Some(slot);
         }
-        true
+        if oap.motion == K_MT_LINE_WISE || oap.line_count > 1 || oap.use_register_one {
+            shift_delete_registers(append);
+            op_yank_reg(oap, false, Slot::DELETED, false);
+            written = Some(Slot::DELETED);
+        }
+        if regname == 0 && oap.motion != K_MT_LINE_WISE && oap.line_count == 1 {
+            let slot = yank_register(i32::from(b'-'), YREG_YANK);
+            op_yank_reg(oap, false, slot, false);
+            written = Some(slot);
+        }
+        let Some(slot) = written else {
+            std::process::abort();
+        };
+        let register = registers::get(slot);
+        clipboard_set(regname, &register);
+        do_autocmd_textyankpost(oap, &register);
     }
+    true
 }
 
 pub(crate) fn reovim_ops_extmark_splice(
@@ -760,40 +757,10 @@ pub(super) fn pos_info_dict_entries(
     ]
 }
 
-fn str2nr_flags(do_bin: bool, do_oct: bool, do_hex: bool) -> i32 {
+pub(super) fn str2nr_flags(do_bin: bool, do_oct: bool, do_hex: bool) -> i32 {
     (if do_bin { STR2NR_BIN } else { 0 })
         | (if do_oct { STR2NR_OCT } else { 0 })
         | (if do_hex { STR2NR_HEX } else { 0 })
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_str2nr(
-    start: *const u8,
-    prep: *mut i32,
-    len: *mut i32,
-    do_bin: bool,
-    do_oct: bool,
-    do_hex: bool,
-    unptr: *mut u64,
-    maxlen: i32,
-    overflow: *mut bool,
-) {
-    let mut n = 0u64;
-    let what = str2nr_flags(do_bin, do_oct, do_hex);
-    // SAFETY: Caller supplies a valid NUL-terminated `start` string and writable out-pointers.
-    unsafe {
-        vim_str2nr(
-            start,
-            prep,
-            len,
-            what,
-            ptr::null_mut(),
-            &raw mut n,
-            maxlen,
-            false,
-            overflow,
-        );
-        *unptr = n;
-    }
 }
 
 pub(crate) fn reovim_ops_alpha_upper(c: i32) -> i32 {
@@ -925,7 +892,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
     pub(crate) use super::reovim_ops_auto_format as auto_format;
     pub(crate) use super::reovim_ops_opfunc_call as opfunc_call;
-    pub(crate) use super::reovim_ops_str2nr as str2nr;
     #[inline(always)]
     pub(crate) fn win_lbr() -> usize {
         WIN_P_LBR

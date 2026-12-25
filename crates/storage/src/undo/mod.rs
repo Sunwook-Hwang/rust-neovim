@@ -409,7 +409,7 @@ fn undo_block_free(buf: &mut LiveBufferMut<'_>) {
         reovim_undo_free_header(buf, previous, None);
         debug_assert!(buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() != previous);
     }
-    undo_clear_line(buf);
+    clear_line(buf);
 }
 
 /// # Safety
@@ -438,7 +438,8 @@ pub fn clear_undo(buf: &mut LiveBufferMut<'_>) {
     undo_clear(buf);
 }
 
-fn undo_clear_line(buf: &mut LiveBufferMut<'_>) {
+/// Forgets the line that `U` brings back.
+pub fn clear_line(buf: &mut LiveBufferMut<'_>) {
     let line_ptr = buf.as_ref().read(buf::U_LINE_PTR);
     if line_ptr.is_null() {
         return;
@@ -456,7 +457,7 @@ pub unsafe extern "C" fn reovim_undo_clear_line(b: *mut c_void) {
     let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
         return;
     };
-    undo_clear_line(&mut buf);
+    clear_line(&mut buf);
 }
 
 fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
@@ -467,7 +468,7 @@ fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
     ) {
         return;
     }
-    undo_clear_line(buf);
+    clear_line(buf);
     buf.write(buf::U_LINE_LNUM, line);
     let col = current_window_mut().map_or(0, |win| {
         if win.as_ref().read(win::BUFFER) == buf.as_ptr() {
