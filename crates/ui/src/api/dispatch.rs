@@ -44,6 +44,3 @@ pub unsafe extern "C" fn lookup(name: *const u8, n: usize, err: *mut Error) -> H
     }
 }
 pub use self::lookup as reovim_api_dispatch_native;
-/// # Safety
-/// Host metadata and name/error pointers follow Native dispatch contracts.
-pub use lookup as reovim_api_msgpack_rpc_get_handler_for;

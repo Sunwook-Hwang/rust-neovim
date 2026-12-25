@@ -1,6 +1,6 @@
 //! Retired `api/private/dispatch.c` (REOVIM_RUST_CORE): all generated `KeyDict_*` layouts,
 //! the lookup tables of the ShaDa structs, `handle_*` RPC wrappers,
-//! `method_handlers[]`, `reovim_api_dispatch_host`, and `msgpack_rpc_get_handler_for`.
+//! `method_handlers[]`, and `reovim_api_dispatch_host`.
 #![allow(
     non_upper_case_globals,
     non_snake_case,
@@ -10,10 +10,7 @@
     clippy::missing_safety_doc
 )]
 
-use super::{
-    dispatch::reovim_api_msgpack_rpc_get_handler_for,
-    helpers::{Hash, Key, entry_api_set_error as api_set_error},
-};
+use super::helpers::{Hash, Key, entry_api_set_error as api_set_error};
 use crate::{
     allocation::Arena,
     command::ex_docmd_retired::expr_map_locked,
@@ -118,14 +115,3 @@ unsafe fn handle_check_textlock(error: *mut ApiError, allow_cmdwin: bool) -> boo
 
 include!(concat!(env!("OUT_DIR"), "/api_keysets.rs"));
 include!(concat!(env!("OUT_DIR"), "/api_dispatch_wrappers.rs"));
-
-/// # Safety
-/// Retains the `api/private/dispatch.c` `msgpack_rpc_get_handler_for` C entry point contract.
-pub unsafe extern "C" fn msgpack_rpc_get_handler_for(
-    name: *const u8,
-    name_len: usize,
-    error: *mut ApiError,
-) -> Handler {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_api_msgpack_rpc_get_handler_for(name, name_len, error) }
-}
