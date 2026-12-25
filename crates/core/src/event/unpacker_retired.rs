@@ -1,48 +1,29 @@
 //! Retired `msgpack_rpc/unpacker.c` host constants and key-error formatter.
-use super::unpacker::{Parser, UiHandler, Walk};
+use super::unpacker::{Parser, UiHandler};
+pub(super) use crate::mpack::parse;
 use crate::script::api_object::ApiError as Error;
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_is_grid_line_handler as is_grid_line_handler,
     reovim_upcall_l6u_is_redraw_handler as is_redraw_handler,
 };
-use core::mem::transmute;
 
 #[inline]
 pub(super) fn ui_client_get_redraw_handler(name: &[u8], error: Option<&mut Error>) -> UiHandler {
     let err_ptr = error.map_or(core::ptr::null_mut(), |e| e as *mut Error);
-    // SAFETY: Link-time L6 ui_client downcall returning UiClientHandler with identical #[repr(C)] layout to UiHandler.
+    // SAFETY: Link-time L6 ui_client downcall returning canonical `UiClientHandler`.
     unsafe {
-        let handler = crate::upcalls_l6_ui::reovim_upcall_l6u_cl_get_redraw_handler(
+        crate::upcalls_l6_ui::reovim_upcall_l6u_cl_get_redraw_handler(
             name.as_ptr(),
             name.len(),
             err_ptr,
-        );
-        transmute::<crate::value::abi_types::UiClientHandler, UiHandler>(handler)
+        )
     }
 }
 
 pub(super) fn parser_init(parser: &mut Parser, capacity: u32) {
-    // SAFETY: `Parser` is layout-compatible with `crate::mpack::Parser`.
-    unsafe { crate::mpack::parser_init((parser as *mut Parser).cast(), capacity) }
-}
-
-pub(super) unsafe fn parse(
-    parser: *mut Parser,
-    data: *mut *const u8,
-    size: *mut usize,
-    enter: Walk,
-    exit: Walk,
-) -> i32 {
-    // SAFETY: `Parser` and `Walk` match `crate::mpack`'s ABI layout.
-    unsafe {
-        crate::mpack::parse(
-            parser.cast(),
-            data,
-            size,
-            transmute::<Walk, crate::mpack::Walk>(enter),
-            transmute::<Walk, crate::mpack::Walk>(exit),
-        )
-    }
+    // SAFETY: `parser` is an exclusively borrowed canonical `mpack::Parser` with storage for
+    // `MPACK_MAX_OBJECT_DEPTH + 1` nodes.
+    unsafe { crate::mpack::parser_init(parser, capacity) }
 }
 
 // `ErrorType` and `EXT_OBJECT_TYPE_*` values of api/private/defs.h.

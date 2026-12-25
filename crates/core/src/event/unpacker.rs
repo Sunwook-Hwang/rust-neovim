@@ -31,55 +31,23 @@ const MAP: i32 = 8;
 const BIN: i32 = 9;
 const STR: i32 = 10;
 const EXT: i32 = 11;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union Data {
-    pub pointer: *mut c_void,
-    pub unsigned: u64,
-    pub signed: i64,
-    pub floating: f64,
-}
-impl Default for Data {
-    #[inline]
-    fn default() -> Self {
-        Self { unsigned: 0 }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Node {
-    pub token: Token,
-    pub position: usize,
-    pub key_visited: i32,
-    pub data: [Data; 2],
-}
-#[repr(C)]
-pub struct Parser {
-    pub data: Data,
-    pub size: u32,
-    pub capacity: u32,
-    pub status: i32,
-    pub exiting: i32,
-    pub reader: Reader,
-    pub nodes: [Node; 33],
-}
-impl Default for Parser {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            data: Data::default(),
-            size: 0,
-            capacity: 0,
-            status: 0,
-            exiting: 0,
-            reader: Reader::default(),
-            nodes: [Node::default(); 33],
-        }
-    }
-}
-pub type Walk = unsafe extern "C" fn(*mut Parser, *mut Node);
+pub use crate::mpack::{Node, NodeData as Data, Parser, Walk};
+pub use crate::value::abi_types::UiClientHandler as UiHandler;
 pub type Dispatch = unsafe extern "C" fn(u64, Array, *mut Arena, *mut Error) -> Object;
 pub type UiDispatch = unsafe extern "C" fn(Array);
+
+#[inline]
+fn default_parser() -> Parser {
+    Parser {
+        data: Data::default(),
+        size: 0,
+        capacity: 0,
+        status: 0,
+        exiting: 0,
+        tokbuf: Reader::default(),
+        items: [Node::default(); crate::mpack::MPACK_MAX_OBJECT_DEPTH as usize + 1],
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Handler {
@@ -96,21 +64,6 @@ impl Default for Handler {
             function: None,
             fast: false,
             allocated: false,
-        }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct UiHandler {
-    pub name: *const u8,
-    pub function: Option<UiDispatch>,
-}
-impl Default for UiHandler {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            name: ptr::null(),
-            function: None,
         }
     }
 }
@@ -150,7 +103,7 @@ impl Default for Unpacker {
     #[inline]
     fn default() -> Self {
         Self {
-            parser: Parser::default(),
+            parser: default_parser(),
             reader: Reader::default(),
             data: ptr::null(),
             size: 0,
@@ -169,7 +122,10 @@ impl Default for Unpacker {
             arena: empty_arena(),
             events: 0,
             calls: 0,
-            ui: UiHandler::default(),
+            ui: UiHandler {
+                name: ptr::null(),
+                function: None,
+            },
             line: GridEvent::default(),
             has_line: false,
         }
@@ -1270,9 +1226,9 @@ mod tests {
         assert_eq!(t.length, 0);
         assert_eq!(t.as_u64(), None);
 
-        let parser = Parser::default();
+        let parser = default_parser();
         assert_eq!(parser.size, 0);
-        assert_eq!(parser.nodes.len(), 33);
+        assert_eq!(parser.items.len(), 33);
         let unpacker = Unpacker::default();
         assert_eq!(unpacker.state, 0);
         assert_eq!(unpacker.result.kind, 0);
