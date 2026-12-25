@@ -111,7 +111,7 @@ pub(crate) fn reovim_tag_find(
         }
         let saved_errors = reovim_base::editor_globals::emsg_off();
         reovim_base::editor_globals::set_emsg_off(1);
-        super::prepare(&raw mut s.pattern, flags & 4 != 0);
+        super::prepare(&mut s.pattern, flags & 4 != 0);
         reovim_base::editor_globals::set_emsg_off(saved_errors);
         let result = (|| {
             if flags & 4 != 0 && s.pattern.matched.prog.is_null() {

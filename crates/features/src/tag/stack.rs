@@ -89,7 +89,7 @@ pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
 }
 
 /// The text of a dict item, `None` without one.
-fn dict_text(d: *mut Dict, key: &CStr, hash: usize) -> Option<CString> {
+fn dict_text(d: &mut Dict, key: &CStr, hash: usize) -> Option<CString> {
     // SAFETY: `d` is a live dict; the text is an allocated NUL-terminated string that belongs to
     // this function.
     unsafe {
@@ -130,7 +130,7 @@ fn add_list(window: WindowId, list_ref: ListRef<'_>) {
                 ptr::null_mut(),
                 false,
             ) == 1
-                && let Some(name) = dict_text(d, c"tagname", TAGNAME_HASH)
+                && let Some(name) = dict_text(&mut *d, c"tagname", TAGNAME_HASH)
             {
                 if pos.col > 0 {
                     pos.col -= 1;
@@ -141,7 +141,7 @@ fn add_list(window: WindowId, list_ref: ListRef<'_>) {
                     (value::dict_number_known(d, c"matchnr".as_ptr().cast(), 7, MATCHNR_HASH)
                         as i32)
                         .wrapping_sub(1);
-                let user_data = dict_text(d, c"user_data", USER_DATA_HASH);
+                let user_data = dict_text(&mut *d, c"user_data", USER_DATA_HASH);
                 window.with_tags(|tags| {
                     *tags.push(Tag { name, user_data }) = TagSlot {
                         position: pos,

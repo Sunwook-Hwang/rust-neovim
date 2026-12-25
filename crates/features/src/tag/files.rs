@@ -118,17 +118,17 @@ pub(crate) fn reovim_tag_current_file(
         result
     }
 }
-pub(crate) fn reovim_tag_full_filename(tag: *mut Pointers) -> *mut u8 {
-    // SAFETY: `tag` is a valid main-thread tag.
+pub(crate) fn reovim_tag_full_filename(tag: &Pointers) -> *mut u8 {
+    // SAFETY: `tag` filename/tag_filename pointers are valid main-thread tag buffers.
     unsafe {
-        let saved = *(*tag).filename_end;
-        *(*tag).filename_end = 0;
+        let saved = *tag.filename_end;
+        *tag.filename_end = 0;
         let result = expand(
-            CStr::from_ptr((*tag).filename.cast()),
-            CStr::from_ptr((*tag).tag_filename.cast()),
+            CStr::from_ptr(tag.filename.cast()),
+            CStr::from_ptr(tag.tag_filename.cast()),
             false,
         );
-        *(*tag).filename_end = saved;
+        *tag.filename_end = saved;
         result
     }
 }

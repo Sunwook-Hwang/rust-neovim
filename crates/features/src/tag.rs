@@ -103,18 +103,18 @@ fn compare_ascii_nocase(left: &[u8], right: &[u8], count: usize) -> i32 {
     0
 }
 
-fn parse_line(line: *mut u8, t: *mut Pointers) -> i32 {
-    // SAFETY: `line` is a NUL-terminated tag line buffer and `t` is a live `Pointers` struct.
+fn parse_line(line: *mut u8, t: &mut Pointers) -> i32 {
+    t.name = line;
+    // SAFETY: `line` is a NUL-terminated tag line buffer.
     unsafe {
-        (*t).name = line;
         let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
         let Some((name_end, filename_end, command_start)) = parse_tag_line_spans(bytes) else {
             return 0;
         };
-        (*t).name_end = line.add(name_end);
-        (*t).filename = line.add(name_end + 1);
-        (*t).filename_end = line.add(filename_end);
-        (*t).command = line.add(command_start);
+        t.name_end = line.add(name_end);
+        t.filename = line.add(name_end + 1);
+        t.filename_end = line.add(filename_end);
+        t.command = line.add(command_start);
         1
     }
 }
@@ -225,7 +225,7 @@ fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
     unsafe {
         (*t).tag_filename = line.add(1);
         line = line.add(length((*t).tag_filename) + 2);
-        let result = parse_line(line, t);
+        let result = parse_line(line, &mut *t);
         (*t).kind = ptr::null_mut();
         (*t).user_data = ptr::null_mut();
         (*t).line = 0;
@@ -260,10 +260,10 @@ fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
         result
     }
 }
-fn static_tag(t: *const Pointers) -> bool {
-    // SAFETY: `(*t).command` is a valid NUL-terminated C string from a parsed tag line.
+fn static_tag(t: &Pointers) -> bool {
+    // SAFETY: `t.command` is a valid NUL-terminated C string from a parsed tag line.
     unsafe {
-        let command = core::ffi::CStr::from_ptr((*t).command.cast()).to_bytes();
+        let command = core::ffi::CStr::from_ptr(t.command.cast()).to_bytes();
         is_static_tag_command(command)
     }
 }
@@ -275,43 +275,43 @@ fn compare(left: *const u8, right: *const u8, count: usize) -> i32 {
         compare_ascii_nocase(l, r, count)
     }
 }
-fn prepare(p: *mut Pattern, has_regex: bool) {
-    // SAFETY: `p` is a live `Pattern` struct with a valid NUL-terminated `pattern` pointer.
+fn prepare(p: &mut Pattern, has_regex: bool) {
+    // SAFETY: `p.pattern` is a valid NUL-terminated C string.
     unsafe {
-        (*p).head = (*p).pattern;
-        (*p).head_len = (*p).len;
+        p.head = p.pattern;
+        p.head_len = p.len;
         if has_regex {
-            let pattern = (*p).pattern;
+            let pattern = p.pattern;
             if *pattern == b'^' {
-                (*p).head = pattern.add(1);
+                p.head = pattern.add(1);
             } else if *pattern == b'\\' && *pattern.add(1) == b'<' {
-                (*p).head = pattern.add(2);
+                p.head = pattern.add(2);
             }
-            if (*p).head == pattern {
-                (*p).head_len = 0;
+            if p.head == pattern {
+                p.head_len = 0;
             } else {
-                (*p).head_len = 0;
-                while *(*p).head.offset((*p).head_len as isize) != 0 {
+                p.head_len = 0;
+                while *p.head.offset(p.head_len as isize) != 0 {
                     // Keep the original repeated magic query: it is a Native option accessor.
                     let magic = crate::options::reovim_magic_isset();
-                    let byte = *(*p).head.offset((*p).head_len as isize);
+                    let byte = *p.head.offset(p.head_len as isize);
                     if matches!(byte, b'\\' | b'$')
                         || magic && matches!(byte, b'.' | b'[' | b'~' | b'*')
                     {
                         break;
                     }
-                    (*p).head_len += 1;
+                    p.head_len += 1;
                 }
             }
             if reovim_base::option_values::TAGLENGTH.get() != 0
-                && i64::from((*p).head_len) > reovim_base::option_values::TAGLENGTH.get()
+                && i64::from(p.head_len) > reovim_base::option_values::TAGLENGTH.get()
             {
-                (*p).head_len = reovim_base::option_values::TAGLENGTH.get() as i32;
+                p.head_len = reovim_base::option_values::TAGLENGTH.get() as i32;
             }
         }
-        (*p).matched.prog = if has_regex {
+        p.matched.prog = if has_regex {
             crate::regex::reovim_vim_regcomp(
-                (*p).pattern,
+                p.pattern,
                 i32::from(crate::options::reovim_magic_isset()),
             )
         } else {

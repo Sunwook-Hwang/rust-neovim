@@ -251,7 +251,7 @@ pub(crate) fn reovim_tag_print_matches(
             crate::message::msg_outtrans_part(name, 23, false, false);
             crate::message::reovim_msg_putchar(32);
             super::results::reovim_tag_length_advance(taglen);
-            let full = super::files::reovim_tag_full_filename(t);
+            let full = super::files::reovim_tag_full_filename(&*t);
             if !full.is_null() {
                 crate::message::msg_outtrans_bytes(
                     core::ffi::CStr::from_ptr(full.cast()).to_bytes(),
@@ -433,7 +433,7 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
             let len = ((*t).name_end.offset_from((*t).name) as i32).min(128) as usize;
             ptr::copy_nonoverlapping((*t).name, name.as_mut_ptr(), len);
             name[len] = 0;
-            let full = super::files::reovim_tag_full_filename(t);
+            let full = super::files::reovim_tag_full_filename(&*t);
             if full.is_null() {
                 continue;
             }

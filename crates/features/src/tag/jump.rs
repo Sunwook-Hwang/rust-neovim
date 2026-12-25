@@ -262,7 +262,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                         ) == 0
                         {
                             found = 2;
-                            super::static_tag(t);
+                            super::static_tag(&*t);
                             let name_len = (*t).name_end.offset_from((*t).name).max(0) as usize;
                             let name_bytes = core::slice::from_raw_parts((*t).name, name_len);
                             let pat_buf = core::slice::from_raw_parts_mut(pattern, LINE_SIZE);

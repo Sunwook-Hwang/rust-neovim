@@ -214,7 +214,7 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
                 crate::regex::free(record.cast());
                 continue;
             }
-            let static_tag = super::static_tag(t);
+            let static_tag = super::static_tag(&*t);
             if core::ffi::CStr::from_ptr((*t).name.cast())
                 .to_bytes()
                 .starts_with(b"!_TAG_")
@@ -224,7 +224,7 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
             }
             let d = value::reovim_tv_dict_alloc();
             value::reovim_tv_list_append_dict(list, d);
-            let full = super::files::reovim_tag_full_filename(t);
+            let full = super::files::reovim_tag_full_filename(&*t);
             if field(d, c"name".as_ptr().cast(), (*t).name, (*t).name_end) == 0
                 || field(d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
                 || field(d, c"cmd".as_ptr().cast(), (*t).command, (*t).command_end) == 0
