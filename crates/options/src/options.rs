@@ -2464,9 +2464,19 @@ fn option_single_scope(index: i32, scope: u8) -> bool {
 /// The value of `option` that counts: the local one, unless it is unset or there is none.
 #[inline]
 fn effective_slot<'a>(option: &'static VimOption, owners: OptionOwners<'a>) -> OptionSlot<'a> {
+    let local = LOCAL_VARIABLES[option.index as usize];
+    effective_slot_of(option, local, owners)
+}
+/// [`effective_slot`] of an option whose local value is in `local`.
+#[inline]
+fn effective_slot_of<'a>(
+    option: &'static VimOption,
+    local: LocalVariable,
+    owners: OptionOwners<'a>,
+) -> OptionSlot<'a> {
     if option.scopes != 1
         && !option.is_hidden()
-        && let Some(local) = LOCAL_VARIABLES[option.index as usize].slot_if_set(owners)
+        && let Some(local) = local.slot_if_set(owners)
     {
         return local;
     }
@@ -2498,7 +2508,7 @@ fn scoped_slot<'a>(
     {
         return local;
     }
-    effective_slot(option, owners)
+    effective_slot_of(option, local, owners)
 }
 /// [`scoped_slot`] for the current buffer and window.
 pub(crate) fn current_slot(index: i32, flags: i32) -> OptionSlot<'static> {
@@ -2516,13 +2526,12 @@ fn is_local_slot(index: i32, slot: OptionSlot<'_>) -> bool {
 fn owned_slot_value(index: i32, slot: OptionSlot<'_>) -> OptionValue {
     match slot {
         OptionSlot::Text(option) if option.is_initialized() => {
-            let text = option.read();
-            let size = text.to_bytes().len();
+            let (text, size) = option.copy();
             OptionValue {
                 kind: OptionKind::String.code(),
                 data: OptionData {
                     string: OptionString {
-                        data: OptionText::copy_of(text.to_bytes()).into_raw(),
+                        data: text.into_raw(),
                         size,
                     },
                 },

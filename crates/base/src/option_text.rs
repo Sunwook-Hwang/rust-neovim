@@ -11,8 +11,8 @@
 //! count, and both are sequentially consistent, so one of the two sees the other. The editor sets
 //! and reads options on the main thread only, but the test harness runs its tests on several.
 //! A look at the text that ends before anything can set the option ([`StringOption::has_flag`],
-//! [`StringOption::is`], [`StringOption::first_byte`]) is not counted: that holds on the thread
-//! that sets the option, the main thread.
+//! [`StringOption::is`], [`StringOption::first_byte`], [`StringOption::copy`]) is not counted: that
+//! holds on the thread that sets the option, the main thread.
 
 use core::ffi::CStr;
 use core::ops::Deref;
@@ -195,6 +195,13 @@ impl StringOption {
     #[inline]
     pub fn len(&self) -> usize {
         self.0.count_bytes()
+    }
+
+    /// A copy of the value, and its length.
+    #[inline]
+    pub fn copy(&self) -> (OptionText, usize) {
+        let text = self.0.to_bytes();
+        (OptionText::copy_of(text), text.len())
     }
 
     #[inline]
