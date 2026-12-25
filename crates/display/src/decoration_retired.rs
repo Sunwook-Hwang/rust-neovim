@@ -11,7 +11,6 @@ use crate::decoration::{
 };
 use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
-use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
 use core::{
     ffi::c_void,
     mem, ptr,
@@ -143,8 +142,7 @@ pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) 
     is_namespace_visible(namespace, win)
 }
 pub(crate) fn has_folding(window: LiveWindow<'_>, line: i32) -> bool {
-    // SAFETY: `window` is a live `win_T` on the main thread.
-    unsafe { hasFolding(window.as_ptr(), line, ptr::null_mut(), ptr::null_mut()) }
+    crate::fold::closed_fold(window, line).is_some()
 }
 /// `kv_splice(*destination, lines)`.
 pub(crate) fn splice_lines(destination: &mut NativeVec<VirtLine>, lines: NativeVec<VirtLine>) {
