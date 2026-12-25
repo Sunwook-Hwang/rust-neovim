@@ -61,7 +61,7 @@ c!(reovim_upcall_l4e_t_vim_iswordp_buf, (U, V) -> B);
 c!(reovim_upcall_l4e_t_ptr2cells, (U) -> N);
 c!(reovim_upcall_l4e_t_char2cells, (N) -> N);
 c!(reovim_upcall_l4e_t_rem_backslash, (U) -> B);
-c!(reovim_upcall_l4e_t_transchar, (N) -> *mut u8);
+c!(reovim_upcall_l4e_t_transchar, (N, &mut [u8; 11]));
 c!(reovim_upcall_l4e_t_transchar_byte_buf, (CV, N) -> *mut u8);
 c!(reovim_upcall_l4e_t_trans_characters, (*mut u8, N));
 c!(reovim_upcall_l4e_t_backslash_halve_save, (U) -> *mut u8);

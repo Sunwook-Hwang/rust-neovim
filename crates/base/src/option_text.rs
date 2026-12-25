@@ -178,6 +178,13 @@ impl StringOption {
         self.0.to_bytes().contains(&flag)
     }
 
+    /// The first character of the value that is not one of `allowed`.
+    #[inline]
+    pub fn first_outside(&self, allowed: &[u8]) -> Option<u8> {
+        let mut text = self.0.to_bytes().iter().copied();
+        text.find(|flag| !allowed.contains(flag))
+    }
+
     /// Whether the value is `text`.
     #[inline]
     pub fn is(&self, text: &[u8]) -> bool {
@@ -287,6 +294,17 @@ mod tests {
     fn main_thread() -> std::sync::MutexGuard<'static, ()> {
         static MAIN_THREAD: Mutex<()> = Mutex::new(());
         MAIN_THREAD.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[test]
+    fn the_first_character_outside_the_allowed_ones() {
+        let _main = main_thread();
+        let option = StringOption::new();
+        assert_eq!(option.first_outside(b"abc"), None);
+        option.set(b"abc");
+        assert_eq!(option.first_outside(b"cba"), None);
+        option.set(b"abxcy");
+        assert_eq!(option.first_outside(b"abc"), Some(b'x'));
     }
 
     #[test]

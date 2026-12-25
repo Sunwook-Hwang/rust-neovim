@@ -7,12 +7,6 @@ pub(super) use reovim_base::text::{
     copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset,
 };
 
-/// Returns the first byte in `value` that is not present in `allowed`, or `None` if all are valid.
-#[inline]
-pub(super) fn first_illegal_listflag(value: &[u8], allowed: &[u8]) -> Option<u8> {
-    value.iter().copied().find(|b| !allowed.contains(b))
-}
-
 /// Returns `true` if `value` contains path characters forbidden by `flags` (`P_NFNAME` / `P_NDNAME`).
 #[inline]
 pub(super) fn has_illegal_path_bytes(value: &[u8], flags: u32, secure: bool) -> bool {
@@ -653,13 +647,6 @@ mod tests {
         assert!(is_valid_option_name(b"", b""));
         assert!(!is_valid_option_name(b"bad-name", b"_"));
         assert!(is_valid_option_name(b"good-name", b"-_"));
-    }
-
-    #[test]
-    fn listflag_detects_first_illegal_byte() {
-        assert_eq!(first_illegal_listflag(b"abc", b"cba"), None);
-        assert_eq!(first_illegal_listflag(b"abxcy", b"abc"), Some(b'x'));
-        assert_eq!(first_illegal_listflag(b"", b"abc"), None);
     }
 
     #[test]

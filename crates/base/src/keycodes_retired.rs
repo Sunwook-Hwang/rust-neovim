@@ -1204,11 +1204,6 @@ pub(crate) mod host {
         unsafe { vim_isprintc(c) }
     }
     #[inline(always)]
-    pub(crate) fn transchar(c: i32) -> *const u8 {
-        // SAFETY: link-time upcall into `reovim-core` `transchar`.
-        unsafe { crate::upcalls::reovim_upcall_l4e_t_transchar(c).cast_const() }
-    }
-    #[inline(always)]
     pub(crate) fn compose_fn() -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
         utf_composinglike
     }

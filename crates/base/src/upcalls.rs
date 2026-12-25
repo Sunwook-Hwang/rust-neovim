@@ -28,8 +28,8 @@ unsafe extern "C-unwind" {
     pub fn vim_isprintc(c: i32) -> bool;
     /// `get_var_value(name)` callback for `keycodes_retired`.
     pub fn reovim_upcall_l4e_v_get_var_value(name: *const u8) -> *mut u8;
-    /// `transchar(c)` callback for `keycodes_retired`.
-    pub fn reovim_upcall_l4e_t_transchar(c: i32) -> *mut u8;
+    /// Writes the text shown for `c` into `text`, up to a NUL.
+    pub safe fn reovim_upcall_l4e_t_transchar(c: i32, text: &mut [u8; 11]);
     /// `utf_composinglike(p1, p2, state)` callback for `keycodes_retired`.
     pub fn reovim_upcall_l0_utf_composinglike(
         p1: *const u8,

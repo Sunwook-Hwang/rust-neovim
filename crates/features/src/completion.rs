@@ -5427,8 +5427,8 @@ safe_export!(reovim_redraw_wildmenu, (xp:&Expand,count:i32,matches:*mut *mut u8,
         let mut text=wildmenu_shown_match(matches,index,tail);
         let context_value=xp.context.get();
         if (context_value==expand::MENUS || context_value==expand::MENUNAMES) && crate::options::host::menu_separator(text) {
-            let translated=crate::options::retired::transchar(b'|' as i32);let size=bytes(translated).len();
-            ptr::copy_nonoverlapping(translated,buffer.add(length),size+1);length+=size;cells+=size as i32;
+            let mut translated=[0;11];crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(i32::from(b'|'),&mut translated);let size=reovim_base::hashtab::cstr_prefix(&translated).0.len();
+            ptr::copy_nonoverlapping(translated.as_ptr(),buffer.add(length),size+1);length+=size;cells+=size as i32;
         } else {
             while *text!=0 {
                 text=text.add(reovim_skip_wildmenu_char(xp,text) as usize);

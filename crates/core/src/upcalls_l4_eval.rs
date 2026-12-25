@@ -180,7 +180,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_ptr2cells(a: U) -> N;
     pub safe fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
     pub fn reovim_upcall_l4e_t_rem_backslash(a: U) -> B;
-    pub fn reovim_upcall_l4e_t_transchar(a: N) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_t_transchar(a: N, b: &mut [u8; 11]);
     pub fn reovim_upcall_l4e_t_transchar_byte_buf(a: CV, b: N) -> *mut u8;
     pub fn reovim_upcall_l4e_t_trans_characters(a: *mut u8, b: N);
     pub fn reovim_upcall_l4e_t_backslash_halve_save(a: U) -> *mut u8;
@@ -495,7 +495,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_rem_backslash(U) -> B;
         reovim_upcall_l4e_t_shellescape(U, B, B) -> *mut u8;
         reovim_upcall_l4e_t_trans_characters(*mut u8, N);
-        reovim_upcall_l4e_t_transchar(N) -> *mut u8;
+        reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
         reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
         reovim_upcall_l4e_t_transchar_byte_buf(CV, N) -> *mut u8;
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;

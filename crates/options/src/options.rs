@@ -21,7 +21,9 @@ use reovim_base::live_state::current_window;
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.
 use local_fields::{LOCAL_VARIABLES, insecure_word};
-use option_field::{LocalVariable, NO_LOCAL_UNDOLEVEL, OptionOwners, store_option_value};
+use option_field::{
+    LocalVariable, NO_LOCAL_UNDOLEVEL, OptionField, OptionOwners, store_option_value,
+};
 pub(crate) use reovim_base::option_slot::OptionSlot;
 pub use reovim_base::option_table::{
     ContextCell, DefaultValue, OptionDefault, OptionKind, OptionScope, OptionVariable, VimOption,
@@ -108,21 +110,18 @@ macro_rules! option_cb {
 pub(crate) use option_cb;
 pub(crate) use option_safe;
 
-export!(reovim_illegal_char, (buffer:*mut u8, capacity:usize, character:i32) -> *mut u8, {
-    if buffer.is_null() { return crate::options::host::empty(); }
-    snprintf(buffer, capacity, crate::options::retired::translate(c"E539: Illegal character <%s>".as_ptr().cast()), crate::options::retired::transchar(character));
-    buffer
-});
-export!(reovim_illegal_char_after_chr, (buffer:*mut u8, capacity:usize, character:i32) -> *mut u8, {
-    if buffer.is_null() { return crate::options::host::empty(); }
-    snprintf(buffer, capacity, crate::options::retired::translate(c"E535: Illegal character after <%c>".as_ptr().cast()), character);
-    buffer
-});
-export!(reovim_field_value_err, (buffer:*mut u8, capacity:usize, format:*const u8, name:*const u8) -> *mut u8, {
-    if buffer.is_null() { return crate::options::host::empty(); }
-    snprintf(buffer, capacity, crate::options::retired::translate(format), name);
-    buffer
-});
+/// The message for a character that a text option does not allow.
+fn illegal_char_error(error: ErrorRoom<'_>, character: u8) -> *const u8 {
+    let mut text = [0; 11];
+    crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(i32::from(character), &mut text);
+    error.write(
+        c"E539: Illegal character <%s>",
+        reovim_base::hashtab::cstr_prefix(&text).0,
+    )
+}
+fn illegal_char_after_error(error: ErrorRoom<'_>, character: u8) -> *const u8 {
+    error.write(c"E535: Illegal character after <%c>", &[character])
+}
 
 fn parse_string_flags<'a>(
     mut remaining: &[u8],
@@ -226,12 +225,13 @@ fn store_global_words(index: i32) -> bool {
     };
     store_option_words(option, text.read().to_bytes())
 }
-export!(reovim_did_set_option_listflag, (value:*const u8, allowed:*const u8, buffer:*mut u8, capacity:usize) -> *const u8, {
-    if let Some(character) = parse::first_illegal_listflag(bytes(value), bytes(allowed)) {
-        return reovim_illegal_char(buffer, capacity, character as i32);
+/// Checks a text option whose characters are flags against the flags that `allowed` names.
+fn check_flags(args: &OptionSet<'_>, allowed: &[u8]) -> *const u8 {
+    match option_text(args).first_outside(allowed) {
+        Some(character) => illegal_char_error(args.error, character),
+        None => ptr::null(),
     }
-    ptr::null()
-});
+}
 export!(reovim_check_illegal_path_names, (value:*const u8, flags:u32) -> bool, {
     parse::has_illegal_path_bytes(bytes(value), flags, reovim_base::editor_globals::secure() != 0)
 });
@@ -257,7 +257,7 @@ export!(reovim_check_stl_option, (value:*const u8) -> *const u8, {
     match parse::validate_statusline(bytes(value), bytes(crate::options::host::status_keys())) {
         Ok(()) => ptr::null(),
         Err(parse::StatuslineError::IllegalChar(ch)) => {
-            reovim_illegal_char(STATUS_ERROR, STATUS_ERROR_CAPACITY, ch as i32)
+            illegal_char_error(ErrorRoom::new(core::slice::from_raw_parts(STATUS_ERROR.cast(), STATUS_ERROR_CAPACITY)), ch)
         }
         Err(parse::StatuslineError::UnclosedExpression) => UNCLOSED_EXPRESSION,
         Err(parse::StatuslineError::UnbalancedGroups) => UNBALANCED_GROUPS,
@@ -345,16 +345,14 @@ option_cb!(reovim_did_set_breakindentopt, (args:&mut OptionSet<'_>) -> *const u8
     if local && WindowRef::from_raw_unchecked(window).read(win::BRIOPT_LIST) != 0 { crate::options::host::all_redraw(40); }
     ptr::null()
 });
-option_cb!(reovim_did_set_comments, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_comments(args: &mut OptionSet<'_>) -> *const u8 {
     match parse::validate_comments(option_text(args).read().to_bytes()) {
         Ok(()) => ptr::null(),
-        Err(parse::CommentsError::IllegalChar(ch)) => {
-            reovim_illegal_char(args.error, args.error_capacity, i32::from(ch))
-        }
+        Err(parse::CommentsError::IllegalChar(ch)) => illegal_char_error(args.error, ch),
         Err(parse::CommentsError::MissingColon) => c"E524: Missing colon".as_ptr().cast(),
         Err(parse::CommentsError::ZeroLength) => c"E525: Zero length string".as_ptr().cast(),
     }
-});
+}
 pub extern "C" fn reovim_did_set_commentstring(args: &mut OptionSet<'_>) -> *const u8 {
     if !parse::is_valid_commentstring(option_text(args).read().to_bytes()) {
         c"E537: 'commentstring' must be empty or contain %s"
@@ -1229,18 +1227,18 @@ option_cb!(reovim_did_set_complete, (args:&mut OptionSet<'_>) -> *const u8, {
     match parse::validate_complete(option_text(args).read().to_bytes()) {
         Ok(()) => {}
         Err(parse::CompleteError::IllegalChar(ch)) => {
-            return reovim_illegal_char(args.error, args.error_capacity, i32::from(ch));
+            return illegal_char_error(args.error, ch);
         }
         Err(parse::CompleteError::IllegalAfter(ch)) => {
-            return if args.error.is_null() {
+            return if args.error.is_empty() {
                 ptr::null()
             } else {
-                reovim_illegal_char_after_chr(args.error, args.error_capacity, i32::from(ch))
+                illegal_char_after_error(args.error, ch)
             };
         }
     }
     if crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_cpt_callbacks(args.flags) == 0 {
-        return reovim_illegal_char_after_chr(args.error, args.error_capacity, b'F' as i32);
+        return illegal_char_after_error(args.error, b'F');
     }
     ptr::null()
 });
@@ -1301,22 +1299,15 @@ option_cb!(reovim_did_set_shada, (args:&mut OptionSet<'_>) -> *const u8, {
     match validate_shada(reovim_base::option_values::SHADA.read().to_bytes()) {
         Ok(()) => {}
         Err(ShadaError::IllegalChar(ch)) => {
-            return reovim_illegal_char(args.error, args.error_capacity, i32::from(ch));
+            return illegal_char_error(args.error, ch);
         }
         Err(ShadaError::MissingNumber(ch)) => {
-            if args.error.is_null() {
-                return crate::options::host::empty();
-            }
-            snprintf(
-                args.error,
-                args.error_capacity,
-                crate::options::retired::translate(c"E526: Missing number after <%s>".as_ptr().cast()),
-                crate::options::host::completion_translate_byte(i32::from(ch)),
+            return args.error.write(c"E526: Missing number after <%s>",
+                bytes(crate::options::host::completion_translate_byte(i32::from(ch))),
             );
-            return args.error;
         }
         Err(ShadaError::MissingComma) => {
-            return if args.error.is_null() {
+            return if args.error.is_empty() {
                 crate::options::host::empty()
             } else {
                 c"E527: Missing comma".as_ptr().cast()
@@ -1528,7 +1519,7 @@ option_cb!(reovim_did_set_chars_option, (args:&mut OptionSet<'_>) -> *const u8, 
     let result = if args.variable == OptionSlot::Text(option.global()) {
         let set_local = args.flags & 1 == 0;
         let result = did_set_global_chars(window, option, set_local);
-        if set_local && result.is_ok() && let Some(local) = current_slot(index, 2).text() { drop(local.replace(OptionText::unset())); }
+        if set_local && result.is_ok() && let Some(local) = OptionField::text(option.local()).of(args.window).text() && !local.is_empty() { drop(local.replace(OptionText::unset())); }
         result
     } else {
         set_window_chars(&mut window, option)
@@ -1537,10 +1528,10 @@ option_cb!(reovim_did_set_chars_option, (args:&mut OptionSet<'_>) -> *const u8, 
         Ok(()) => return ptr::null(),
         Err(CharsError::UnknownField) => return crate::options::host::invalid_argument(),
         Err(CharsError::LeadTabWithoutTab) => return crate::options::host::leadtab_error(),
-        Err(CharsError::Width(name)) => (CHAR_WIDTH_ERROR, name),
-        Err(CharsError::Count(name)) => (CHAR_COUNT_ERROR, name),
+        Err(CharsError::Width(name)) => (retired::E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR, name),
+        Err(CharsError::Count(name)) => (retired::E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR, name),
     };
-    reovim_field_value_err(args.error, args.error_capacity, format, name.as_ptr().cast())
+    args.error.write(format, name.to_bytes())
 });
 
 export!(reovim_check_buf_options, (buffer:*mut c_void) -> (), {
@@ -3068,7 +3059,7 @@ export!(reovim_did_set_option, (index:i32, slot:OptionSlot, old:OptionValue, new
     let mut restore_chartab = false;
     let mut changed = false;
     let mut checked = false;
-    let mut args = OptionSet{variable:slot,index,flags,old:old.data,new:new.data,value_checked:false,value_changed:false,restore_chartab:false,error,error_capacity:capacity,window:WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live(),buffer:BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).as_live()};
+    let mut args = OptionSet{variable:slot,index,flags,old:old.data,new:new.data,value_checked:false,value_changed:false,restore_chartab:false,error:ErrorRoom::new(if error.is_null() { &[] } else { core::slice::from_raw_parts(error.cast(),capacity) }),window:WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live(),buffer:BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).as_live()};
     if direct {} else if option.immutable && !reovim_optval_equal(old,new) { result = crate::options::host::unsupported_option(); }
     else if (reovim_base::editor_globals::secure() != 0 || reovim_base::editor_globals::sandbox() != 0) && option.flags() & (1<<14) != 0 { result = crate::options::host::secure_error(); }
     else if new.kind == 2 && reovim_check_illegal_path_names(new.data.string.data,option.flags()) { result = crate::options::host::invalid_argument(); }
@@ -3603,7 +3594,9 @@ export!(reovim_option_value2string, (option:&VimOption, flags:i32) -> (), {
             if shows_key_name(option.index,value) {
                 parse::copy_cstr_into(name_buf, bytes(crate::keycodes::reovim_get_special_key_name(value as i32,0)));
             } else if value != 0 && matches!(option.index,ids::K_OPT_WILDCHAR | ids::K_OPT_WILDCHARM) {
-                parse::copy_cstr_into(name_buf, bytes(crate::options::retired::transchar(value as i32)));
+                let mut text = [0; 11];
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(value as i32, &mut text);
+                parse::copy_cstr_into(name_buf, reovim_base::hashtab::cstr_prefix(&text).0);
             } else { parse::format_i64_into(name_buf, value); }
         },
         OptionSlot::Text(text) => {

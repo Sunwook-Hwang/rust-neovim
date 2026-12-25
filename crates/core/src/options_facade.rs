@@ -321,7 +321,6 @@ pub mod retired {
     pub use crate::autocmd::retired::set_context_in_autocmd;
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;

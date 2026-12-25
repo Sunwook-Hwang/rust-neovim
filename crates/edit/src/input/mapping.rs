@@ -5,6 +5,7 @@ use crate::value::{Payload, TypedPayload, Value};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::hashtab::cstr_prefix;
 
 /// Safe Rust expansion context for `:map`/`:unmap`/`:abbrev` command-line completion,
 /// replacing `expand_mapmodes`, `expand_isabbrev`, and `expand_buffer` `SyncCell` globals.
@@ -468,36 +469,6 @@ pub(crate) mod host {
     }
     pub(crate) use crate::input::prompt::prompt_hf::translate;
     pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_character;
-    pub(crate) fn missing_character(output: &mut [u8], character: i32) {
-        // SAFETY: `reovim_text_translate` writes a NUL-terminated string into `translate_buf()` on the main thread.
-        let translated = unsafe {
-            let buffer = *current_buffer();
-            let ptr = crate::text::reovim_text_translate(
-                character,
-                crate::value::expression::text::translate_buf(),
-                crate::value::expression::text::chartab(),
-                *crate::value::expression::text::initialized(),
-                reovim_base::typed_refs::buffer_file_format(
-                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
-                ),
-                reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX),
-            );
-            CStr::from_ptr(ptr.cast()).to_bytes()
-        };
-        format_chunks_into(
-            output,
-            &[
-                b"E357: 'langmap': Matching character missing for ",
-                translated,
-            ],
-        );
-    }
-    pub(crate) fn extra_characters(output: &mut [u8], text: &[u8]) {
-        format_chunks_into(
-            output,
-            &[b"E358: 'langmap': Extra characters after semicolon: ", text],
-        );
-    }
     pub(crate) fn warn_mapping(from: &[u8], to: &[u8]) {
         // SAFETY: `io_buffer()` has `IO_CAPACITY` bytes on the main thread, and nothing else uses it until the warning is shown.
         unsafe {
@@ -1470,19 +1441,15 @@ export!(reovim_did_set_langmap,(arguments:&mut crate::options::OptionSet<'_>)->*
     match res {
         Ok(()) => ptr::null(),
         Err(LangmapError::MissingCharacter(from)) => {
-            host::missing_character(
-                core::slice::from_raw_parts_mut(arguments.error, arguments.error_capacity),
-                from,
-            );
-            arguments.error
+            let format = reovim_base::typed_refs::buffer_file_format(Some(arguments.buffer));
+            let shown = crate::value::expression::text::transchar(from, format);
+            arguments.error.write(c"E357: 'langmap': Matching character missing for %s",
+                cstr_prefix(&shown).0,
+            )
         }
-        Err(LangmapError::ExtraCharacters(tail)) => {
-            host::extra_characters(
-                core::slice::from_raw_parts_mut(arguments.error, arguments.error_capacity),
-                tail,
-            );
-            arguments.error
-        }
+        Err(LangmapError::ExtraCharacters(tail)) => arguments.error.write(c"E358: 'langmap': Extra characters after semicolon: %s",
+            tail,
+        ),
     }
 });
 

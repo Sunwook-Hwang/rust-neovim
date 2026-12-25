@@ -139,7 +139,10 @@ mod c6b {
         et::reovim_char2cells(c)
     }
     e!(reovim_upcall_l4e_t_rem_backslash, (a: U) -> B, et::reovim_rem_backslash(a));
-    e!(reovim_upcall_l4e_t_transchar, (a: N) -> *mut u8, et::transchar_static(a, etr::curbuf_fileformat()));
+    #[unsafe(export_name = "reovim_upcall_l4e_t_transchar")]
+    pub extern "C-unwind" fn reovim_upcall_l4e_t_transchar(c: N, text: &mut [u8; 11]) {
+        *text = et::transchar(c, etr::curbuf_fileformat());
+    }
     e!(reovim_upcall_l4e_t_transchar_byte_buf, (a: CV, b: N) -> *mut u8, et::transchar_byte(reovim_base::typed_refs::LiveBuffer::from_raw(a.cast_mut()), b));
     e!(reovim_upcall_l4e_t_trans_characters, (a: *mut u8, b: N), et::reovim_trans_characters(a, b));
     e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::backslash_halve_save(a));

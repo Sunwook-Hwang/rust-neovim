@@ -347,9 +347,9 @@ pub unsafe fn reovim_special_to_buf(c: i32, mods: i32, escape: bool, dst: *mut u
 fn special_key_name_buf(c: i32, mods: i32) -> ([u8; 33], usize) {
     let mut name = [0u8; 33];
     let len = format_special_key_name(c, mods, &mut name, retired::host::print, |ch, dst| {
-        // SAFETY: `transchar` returns a NUL-terminated text that stays until its next call.
-        let text = unsafe { core::ffi::CStr::from_ptr(retired::host::transchar(ch).cast()) };
-        let text = text.to_bytes();
+        let mut text = [0; 11];
+        crate::upcalls::reovim_upcall_l4e_t_transchar(ch, &mut text);
+        let text = crate::hashtab::cstr_prefix(&text).0;
         dst[..text.len()].copy_from_slice(text);
         text.len()
     });

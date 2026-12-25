@@ -23,22 +23,34 @@ option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{su
 option_cb!(reovim_did_set_iconstring,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_titleiconstring(args,ICON_FLAG)});
 option_cb!(reovim_did_set_titlestring,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_titleiconstring(args,TITLE_FLAG)});
 
-option_cb!(reovim_did_set_concealcursor,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_option_listflag(option_text(args).read().as_ptr().cast(),c"nvic".as_ptr().cast_mut().cast(),args.error,args.error_capacity)});
+pub extern "C" fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> *const u8 {
+    check_flags(args, b"nvic")
+}
 option_cb!(reovim_expand_set_concealcursor,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"nvic".as_ptr().cast_mut().cast(),count,matches)});
 
-option_cb!(reovim_did_set_cpoptions,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_option_listflag(option_text(args).read().as_ptr().cast(),c"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_".as_ptr().cast_mut().cast(),args.error,args.error_capacity)});
+pub extern "C" fn reovim_did_set_cpoptions(args: &mut OptionSet<'_>) -> *const u8 {
+    check_flags(args, b"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_")
+}
 option_cb!(reovim_expand_set_cpoptions,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_".as_ptr().cast_mut().cast(),count,matches)});
 
-option_cb!(reovim_did_set_formatoptions,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_option_listflag(option_text(args).read().as_ptr().cast(),c"tcro/q2vlb1mMBn,aw]jp".as_ptr().cast_mut().cast(),args.error,args.error_capacity)});
+pub extern "C" fn reovim_did_set_formatoptions(args: &mut OptionSet<'_>) -> *const u8 {
+    check_flags(args, b"tcro/q2vlb1mMBn,aw]jp")
+}
 option_cb!(reovim_expand_set_formatoptions,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"tcro/q2vlb1mMBn,aw]jp".as_ptr().cast_mut().cast(),count,matches)});
 
-option_cb!(reovim_did_set_mouse,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_option_listflag(option_text(args).read().as_ptr().cast(),c"anvichr".as_ptr().cast_mut().cast(),args.error,args.error_capacity)});
+pub extern "C" fn reovim_did_set_mouse(args: &mut OptionSet<'_>) -> *const u8 {
+    check_flags(args, b"anvichr")
+}
 option_cb!(reovim_expand_set_mouse,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"anvichr".as_ptr().cast_mut().cast(),count,matches)});
 
-option_cb!(reovim_did_set_shortmess,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_option_listflag(option_text(args).read().as_ptr().cast(),super::retired::SHM_ALL.as_ptr().cast_mut(),args.error,args.error_capacity)});
+pub extern "C" fn reovim_did_set_shortmess(args: &mut OptionSet<'_>) -> *const u8 {
+    check_flags(args, &super::retired::SHM_ALL)
+}
 option_cb!(reovim_expand_set_shortmess,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),super::retired::SHM_ALL.as_ptr().cast_mut(),count,matches)});
 
-option_cb!(reovim_did_set_whichwrap,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_option_listflag(option_text(args).read().as_ptr().cast(),c"bshl<>[]~,".as_ptr().cast_mut().cast(),args.error,args.error_capacity)});
+pub extern "C" fn reovim_did_set_whichwrap(args: &mut OptionSet<'_>) -> *const u8 {
+    check_flags(args, b"bshl<>[]~,")
+}
 // `whichwrap` has `P_COMMA`, so `,` is valid in values (`WW_ALL`) but omitted from flag completion.
 option_cb!(reovim_expand_set_whichwrap,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"bshl<>[]~".as_ptr().cast_mut().cast(),count,matches)});
 option_cb!(reovim_did_set_rulerformat,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_statustabline_rulerformat(args,true,false)});

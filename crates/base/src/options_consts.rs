@@ -1,6 +1,10 @@
 //! Compile-time values of the former `OptionHost` offset and scalar fields (Phase 3B Wave 2).
 //! Each was filled with the literal below by the `reovim_option_host` initializer; the doc comment
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
+use core::cell::Cell;
+use core::ffi::CStr;
+use core::marker::PhantomData;
+
 use crate::typed_refs::{LiveBuffer, LiveWindow};
 
 use crate::char_options::GlyphRun;
@@ -31,10 +35,64 @@ pub struct OptionSet<'a> {
     pub value_checked: bool,
     pub value_changed: bool,
     pub restore_chartab: bool,
-    pub error: *mut u8,
-    pub error_capacity: usize,
+    /// For the message of a callback that builds one.
+    pub error: ErrorRoom<'a>,
     pub window: LiveWindow<'a>,
     pub buffer: LiveBuffer<'a>,
+}
+/// Room for an error message, without any when nobody reads the message. It is made of cells because
+/// a callback that sets another option may write to the same static buffer.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ErrorRoom<'a> {
+    start: *const Cell<u8>,
+    size: usize,
+    cells: PhantomData<&'a [Cell<u8>]>,
+}
+impl<'a> ErrorRoom<'a> {
+    pub const fn new(cells: &'a [Cell<u8>]) -> Self {
+        Self {
+            start: cells.as_ptr(),
+            size: cells.len(),
+            cells: PhantomData,
+        }
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.size == 0
+    }
+
+    fn cells(self) -> &'a [Cell<u8>] {
+        // SAFETY: `new` took the two from a slice of cells that is borrowed for `'a`.
+        unsafe { core::slice::from_raw_parts(self.start, self.size) }
+    }
+
+    /// Writes `format` with `argument` in the place of its `%s` or `%c`, cut to the room, and
+    /// returns the message: the empty text when there is no room.
+    pub fn write(self, format: &CStr, argument: &[u8]) -> *const u8 {
+        let cells = self.cells();
+        let Some((end, room)) = cells.split_last() else {
+            return c"".as_ptr().cast();
+        };
+        let format = format.to_bytes();
+        let hole = format.iter().position(|&byte| byte == b'%');
+        let (before, argument, after) = match hole {
+            Some(at) => (
+                &format[..at],
+                argument,
+                format.get(at + 2..).unwrap_or_default(),
+            ),
+            None => (format, &[][..], &[][..]),
+        };
+        let mut free = room.iter();
+        let message = before.iter().chain(argument).chain(after);
+        // The text comes first, so that `zip` does not take a cell for the end of it.
+        for (&byte, cell) in message.zip(&mut free) {
+            cell.set(byte);
+        }
+        free.next().unwrap_or(end).set(0);
+        cells.as_ptr().cast()
+    }
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -518,3 +576,24 @@ pub const BUFFER_READ_LOCK: usize = 152;
 pub const EX_FORCE: usize = 76;
 /// `offsetof(exarg_T,cmd)`
 pub const COMPLETION_EX_COMMAND: usize = 40;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(size: usize, format: &CStr, argument: &[u8]) -> Vec<u8> {
+        let error = vec![Cell::new(b'#'); size];
+        ErrorRoom::new(&error).write(format, argument);
+        error.iter().map(Cell::get).collect()
+    }
+
+    #[test]
+    fn an_option_error_is_cut_to_its_buffer() {
+        assert_eq!(message(8, c"a<%s>", b"xy"), b"a<xy>\0##");
+        assert_eq!(message(6, c"a<%s>", b"xy"), b"a<xy>\0");
+        assert_eq!(message(4, c"a<%s>", b"xy"), b"a<x\0");
+        assert_eq!(message(1, c"a<%c>", b"x"), b"\0");
+        assert_eq!(message(0, c"a<%c>", b"x"), b"");
+        assert_eq!(message(4, c"ab", b"x"), b"ab\0#");
+    }
+}
