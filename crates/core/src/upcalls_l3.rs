@@ -25,13 +25,13 @@ unsafe extern "C-unwind" {
     // --- search::patterns ---
     pub fn reovim_upcall_l3_save_search_patterns();
     pub fn reovim_upcall_l3_restore_search_patterns();
-    pub fn reovim_upcall_l3_last_search_pattern() -> *mut u8;
-    pub fn reovim_upcall_l3_last_search_pattern_len() -> usize;
-    pub fn reovim_upcall_l3_search_was_last_used() -> bool;
-    pub fn reovim_upcall_l3_get_search_pattern_timestamp(substitute: bool) -> u64;
-    pub fn reovim_upcall_l3_search_pattern_cleared(substitute: bool) -> bool;
+    pub safe fn reovim_upcall_l3_last_search_pattern() -> *mut u8;
+    pub safe fn reovim_upcall_l3_last_search_pattern_len() -> usize;
+    pub safe fn reovim_upcall_l3_search_was_last_used() -> bool;
+    pub safe fn reovim_upcall_l3_get_search_pattern_timestamp(substitute: bool) -> u64;
+    pub safe fn reovim_upcall_l3_search_pattern_cleared(substitute: bool) -> bool;
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
-    pub fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
+    pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub fn reovim_upcall_l3_showmatch(c: i32);
     pub fn reovim_upcall_l3_find_pattern_in_path(
         pattern: *mut u8,
