@@ -1,22 +1,15 @@
 use super::{
-    HandleKind, INVALID, ReadCallback, Request, active_kind, can_dispatch, close_handle, dispatch,
-    fast_callback_boundary, ffi, handle_id, handle_ptr, is_closing_handle, register_handle, status,
-    update_callback,
+    HandleKind, INVALID, Request, can_dispatch, close_handle, fast_callback_boundary, ffi,
+    handle_ptr, is_closing_handle, register_handle, status,
 };
-use crate::runtime_rs::uv::{
-    error::{UvError, UvResult},
-    registry::HandleId,
-};
+use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
 use core::{
     cell::Cell,
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
 };
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
-    ptr,
     rc::Rc,
-    slice,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -80,7 +73,6 @@ impl Completion {
 const UV_CONNECT: i32 = 2;
 const UV_WRITE: i32 = 3;
 const UV_SHUTDOWN: i32 = 4;
-const UV_EOF: isize = -4095;
 
 #[repr(C, align(16))]
 struct SocketStorage([u8; 128]);
@@ -203,14 +195,6 @@ impl Buffer {
             len,
         }
     }
-
-    fn len(&self) -> usize {
-        #[cfg(windows)]
-        let len = self.len as usize;
-        #[cfg(unix)]
-        let len = self.len;
-        len
-    }
 }
 
 pub fn tcp_new() -> UvResult<TcpId> {
@@ -271,83 +255,6 @@ pub fn tcp_connect_tracked(
     })
 }
 
-unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *mut c_void) {
-    fast_callback_boundary(|| {
-        // Returning a smaller buffer than suggested is allowed by libuv.
-        let len = suggested.clamp(1, 64 * 1024);
-        let allocation = Box::<[u8]>::new_uninit_slice(len);
-        let base = Box::into_raw(allocation).cast::<u8>();
-        // SAFETY: libuv provides writable uv_buf_t storage. read_result reclaims the allocation.
-        unsafe { output.cast::<Buffer>().write(Buffer::new(base, len)) };
-    });
-}
-
-unsafe extern "C" fn read_result(handle: *mut c_void, read: isize, input: *const c_void) {
-    fast_callback_boundary(|| {
-        let bytes = (!input.is_null())
-            .then(|| {
-                // SAFETY: libuv passes the uv_buf_t for this read, previously set by allocate.
-                let input = unsafe { &*input.cast::<Buffer>() };
-                (!input.base.is_null()).then(|| {
-                    let block = ptr::slice_from_raw_parts_mut(
-                        input.base.cast::<MaybeUninit<u8>>(),
-                        input.len(),
-                    );
-                    // SAFETY: allocate made exactly this boxed slice and each read reclaims it once.
-                    unsafe { Box::from_raw(block) }
-                })
-            })
-            .flatten();
-        if read == 0 {
-            return;
-        }
-        // SAFETY: libuv passes one of our initialized stream handles.
-        let Some(id) = (unsafe { handle_id(handle) }) else {
-            return;
-        };
-        let result = if read == UV_EOF {
-            Ok(None)
-        } else if read < 0 {
-            Err(UvError(read as i32))
-        } else if let Some(bytes) = &bytes {
-            let len = read as usize;
-            if len > bytes.len() {
-                return;
-            }
-            // SAFETY: libuv initialized the first read bytes and the allocation lives below.
-            Ok(Some(unsafe {
-                slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), len)
-            }))
-        } else {
-            return;
-        };
-        if let Some(kind @ HandleKind::Tcp) = active_kind(id) {
-            dispatch(
-                id,
-                kind,
-                |entry| &mut entry.reader,
-                |callback| callback(result),
-            );
-        }
-    });
-}
-
-fn read_start(
-    id: HandleId,
-    kind: HandleKind,
-    callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
-) -> UvResult<()> {
-    let handle = handle_ptr(id, kind)?;
-    // SAFETY: the registry owns this active stream and its read callbacks use our buffer allocator.
-    status(unsafe { ffi::uv_read_start(handle, allocate, read_result) })?;
-    update_callback(
-        id,
-        kind,
-        |entry| &mut entry.reader,
-        Some(Box::new(callback) as ReadCallback),
-    )
-}
-
 struct WriteRequest {
     _bytes: Vec<u8>,
     completion: Completion,
@@ -395,13 +302,6 @@ fn shutdown(id: HandleId, kind: HandleKind, completion: Completion) -> UvResult<
         // SAFETY: libuv owns the shutdown request until completed; handle belongs to the registry.
         unsafe { ffi::uv_shutdown(request, handle, completed) }
     })
-}
-
-pub fn tcp_read_start(
-    id: TcpId,
-    callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
-) -> UvResult<()> {
-    read_start(id.0, HandleKind::Tcp, callback)
 }
 
 pub fn tcp_write_tracked(

@@ -83,8 +83,6 @@ impl<T> CallbackSlot<T> {
     }
 }
 
-type ReadCallback = Box<dyn FnMut(UvResult<Option<&[u8]>>)>;
-
 enum EventCallback {
     Timer(Box<dyn FnMut()>),
     Signal(Box<dyn FnMut(i32)>),
@@ -101,7 +99,6 @@ struct Entry {
     kind: HandleKind,
     state: HandleState,
     event: CallbackSlot<EventCallback>,
-    reader: CallbackSlot<ReadCallback>,
 }
 
 struct MainRegistry {
@@ -206,7 +203,6 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     kind,
                     state: HandleState::Active,
                     event: CallbackSlot::new(),
-                    reader: CallbackSlot::new(),
                 })?;
                 let ptr = state.handles.get_mut(id)?.raw.ptr();
                 Some((id, ptr))
@@ -241,13 +237,6 @@ pub(in crate::runtime_rs::uv) fn handle_ptr(
     kind: HandleKind,
 ) -> UvResult<*mut c_void> {
     with_active(id, kind, |entry| entry.raw.ptr())
-}
-
-fn active_kind(id: HandleId) -> Option<HandleKind> {
-    MAIN.with_borrow_mut(|state| {
-        let entry = state.handles.get_mut(id)?;
-        (entry.state == HandleState::Active).then_some(entry.kind)
-    })
 }
 
 pub(in crate::runtime_rs::uv) fn is_closing_handle(id: HandleId, kind: HandleKind) -> bool {
