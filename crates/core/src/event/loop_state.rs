@@ -187,10 +187,10 @@ fn remove_poll_timer(key: usize) {
     });
 }
 
-pub(crate) unsafe fn handle_loop_poll_timeout(handle: *mut c_void) {
+pub(crate) fn handle_loop_poll_timeout(handle: *mut c_void) {
     mark_poll_timer(handle.addr(), true);
 }
-pub(crate) unsafe fn handle_loop_poll_timer_closed(handle: *mut c_void) {
+pub(crate) fn handle_loop_poll_timer_closed(handle: *mut c_void) {
     remove_poll_timer(handle.addr());
 }
 pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_void) {

@@ -3,25 +3,35 @@
 use core::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+fn run_trampoline(f: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(f)).is_err() {
+        // This legacy C ABI aborts on a panic already. Returning is unsafe for e.g.
+        // a buffer allocation callback whose output may be uninitialized.
+        std::process::abort();
+    }
+}
+
 macro_rules! trampoline {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?) => $handler:path) => {
         pub unsafe extern "C" fn $name($($arg: $ty),*) {
-            if catch_unwind(AssertUnwindSafe(|| {
+            run_trampoline(|| {
                 // SAFETY: libuv passes this operation's arguments while the editor-owned
                 // handle or request and its data are still live.
                 unsafe { $handler($($arg),*) }
-            })).is_err() {
-                // This legacy C ABI aborts on a panic already. Returning is unsafe for e.g.
-                // a buffer allocation callback whose output may be uninitialized.
-                std::process::abort();
-            }
+            });
         }
     };
 }
 
+pub extern "C" fn loop_poll_timeout(handle: *mut c_void) {
+    run_trampoline(|| crate::event::loop_state::handle_loop_poll_timeout(handle));
+}
+
+pub extern "C" fn loop_poll_timer_closed(handle: *mut c_void) {
+    run_trampoline(|| crate::event::loop_state::handle_loop_poll_timer_closed(handle));
+}
+
 trampoline!(loop_wakeup(handle: *mut c_void) => crate::event::loop_state::handle_loop_wakeup);
-trampoline!(loop_poll_timeout(handle: *mut c_void) => crate::event::loop_state::handle_loop_poll_timeout);
-trampoline!(loop_poll_timer_closed(handle: *mut c_void) => crate::event::loop_state::handle_loop_poll_timer_closed);
 trampoline!(loop_close_walk(handle: *mut c_void, data: *mut c_void) => crate::event::loop_state::handle_loop_close_walk);
 trampoline!(time_watcher_tick(handle: *mut c_void) => crate::event::watchers::handle_time_watcher_tick);
 trampoline!(time_watcher_closed(handle: *mut c_void) => crate::event::watchers::handle_time_watcher_closed);
