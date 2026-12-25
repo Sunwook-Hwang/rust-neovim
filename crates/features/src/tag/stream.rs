@@ -269,13 +269,8 @@ impl TagReader {
     }
 }
 
-pub(super) fn open_tag_reader(filename: *const u8) -> Option<TagReader> {
-    if filename.is_null() {
-        return None;
-    }
-    // SAFETY: Caller passes a NUL-terminated path string.
-    let path_bytes = unsafe { CStr::from_ptr(filename.cast()).to_bytes() };
-    TagReader::open(path_bytes)
+pub(super) fn open_tag_reader(filename: &[u8]) -> Option<TagReader> {
+    TagReader::open(filename)
 }
 /// Pure Safe Rust help-file language extraction (`tags-xx` -> `[b'x', b'x', 0]`, else `b"en\0"`).
 #[inline]
@@ -362,7 +357,7 @@ pub(crate) fn is_tag_header_or_meta_line(line: &[u8]) -> bool {
 }
 /// Returns the NUL-terminated prefix of a byte buffer as a slice.
 #[inline]
-fn cstr_bytes(buf: &[u8]) -> &[u8] {
+pub(super) fn cstr_bytes(buf: &[u8]) -> &[u8] {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     &buf[..end]
 }

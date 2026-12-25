@@ -69,50 +69,34 @@ fn format_position_error(dst: &mut [u8], offset: i64) -> usize {
     pos
 }
 
-fn format_error(kind: i32, filename: *const u8) {
-    // SAFETY: `filename` is a valid NUL-terminated tag filename on the editor main thread.
-    unsafe {
-        if crate::message::reovim_emsg_not_now() != 0 {
-            return;
-        }
-        let cap = crate::message::host::io_capacity();
-        if cap == 0 {
-            return;
-        }
-        let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
-        let err_kind = if kind == 0 {
-            TagFileError::FormatError
-        } else {
-            TagFileError::NotSorted
-        };
-        let fname =
-            (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast()).to_bytes());
-        format_tag_file_error(dst, err_kind, fname);
-        crate::message::semsg_bytes(
-            core::ffi::CStr::from_bytes_until_nul(dst)
-                .unwrap_or(c"")
-                .to_bytes(),
-        );
+fn format_error(kind: i32, filename: Option<&[u8]>) {
+    if crate::message::reovim_emsg_not_now() != 0 {
+        return;
     }
+    let cap = crate::message::host::io_capacity();
+    if cap == 0 {
+        return;
+    }
+    let mut dst = vec![0u8; cap];
+    let err_kind = if kind == 0 {
+        TagFileError::FormatError
+    } else {
+        TagFileError::NotSorted
+    };
+    let n = format_tag_file_error(&mut dst, err_kind, filename);
+    crate::message::semsg_bytes(&dst[..n]);
 }
 fn position_error(offset: i64) {
-    // SAFETY: Main-thread error message buffer and formatting are initialized.
-    unsafe {
-        if crate::message::reovim_emsg_not_now() != 0 {
-            return;
-        }
-        let cap = crate::message::host::io_capacity();
-        if cap == 0 {
-            return;
-        }
-        let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
-        format_position_error(dst, offset);
-        crate::message::semsg_bytes(
-            core::ffi::CStr::from_bytes_until_nul(dst)
-                .unwrap_or(c"")
-                .to_bytes(),
-        );
+    if crate::message::reovim_emsg_not_now() != 0 {
+        return;
     }
+    let cap = crate::message::host::io_capacity();
+    if cap == 0 {
+        return;
+    }
+    let mut dst = vec![0u8; cap];
+    let n = format_position_error(&mut dst, offset);
+    crate::message::semsg_bytes(&dst[..n]);
 }
 /// Pure Safe Rust formatter for `"Searching tags file <filename>\0"`.
 fn format_searching_tags(dst: &mut [u8], filename: Option<&[u8]>) -> usize {
@@ -189,20 +173,12 @@ fn tag_match_bucket(static_tag: bool, current: bool, ic_mismatch: bool, regexp: 
 }
 
 fn searching(filename: Option<&[u8]>) {
-    // SAFETY: Message IO buffer and verbose hooks are live on the editor main thread.
-    unsafe {
-        crate::message::reovim_verbose_enter();
-        let cap = crate::message::host::io_capacity();
-        if cap > 0 {
-            let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
-            format_searching_tags(dst, filename);
-        }
-        crate::message::smsg_bytes(
-            0,
-            core::ffi::CStr::from_ptr(crate::message::host::io_buffer().cast()).to_bytes(),
-        );
-        crate::message::reovim_verbose_leave();
-    }
+    crate::message::reovim_verbose_enter();
+    let cap = crate::message::host::io_capacity();
+    let mut dst = vec![0u8; cap];
+    let n = format_searching_tags(&mut dst, filename);
+    crate::message::smsg_bytes(0, &dst[..n]);
+    crate::message::reovim_verbose_leave();
 }
 fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8, hash: &mut usize) {
     // SAFETY: Caller passes valid `Pointers`, optional `buffer_file`, and `frame` on the main thread.
@@ -360,7 +336,7 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
                 break;
             }
             if result == 2 {
-                format_error(0, s.filename.as_ptr());
+                format_error(0, Some(super::stream::cstr_bytes(&s.filename)));
                 let offset = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
                 position_error(offset);
                 s.stop = true;
@@ -373,33 +349,30 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
     }
 }
 pub(crate) fn reovim_tag_in_file(s: &mut State, flags: i32, buffer_file: *mut u8) {
-    // SAFETY: Caller passes valid `State`, optional `buffer_file`, and `frame` on the editor main thread.
-    unsafe {
-        let mut args = MatchArgs::for_flags(s.flags);
-        s.conversion.kind = 0;
-        s.sorted = 0;
-        s.file = None;
-        if *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(super::files::BUFFER_HELP)
-            .cast::<bool>()
-            && !super::stream::reovim_tag_help_init(s)
-        {
-            return;
-        }
-        s.file = super::stream::open_tag_reader(s.filename.as_ptr());
-        if s.file.is_none() {
-            return;
-        }
-        if reovim_base::option_values::VERBOSE.get() >= 5 {
-            let fname = core::ffi::CStr::from_ptr(s.filename.as_ptr().cast()).to_bytes();
-            searching(Some(fname));
-        }
-        s.opened = true;
-        s.state = 0;
-        all(s, &mut args, buffer_file);
-        s.file = None;
-        if s.conversion.kind != 0 {
+    let mut args = MatchArgs::for_flags(s.flags);
+    s.conversion.kind = 0;
+    s.sorted = 0;
+    s.file = None;
+    if crate::value::window::host::curbuf_live()
+        .is_some_and(|b| b.read(reovim_state::typed_refs::buf::HELP))
+        && !super::stream::reovim_tag_help_init(s)
+    {
+        return;
+    }
+    s.file = super::stream::open_tag_reader(super::stream::cstr_bytes(&s.filename));
+    if s.file.is_none() {
+        return;
+    }
+    if reovim_base::option_values::VERBOSE.get() >= 5 {
+        searching(Some(super::stream::cstr_bytes(&s.filename)));
+    }
+    s.opened = true;
+    s.state = 0;
+    all(s, &mut args, buffer_file);
+    s.file = None;
+    if s.conversion.kind != 0 {
+        // SAFETY: `s.conversion` was initialized on the editor main thread and is torn down once.
+        unsafe {
             crate::value::mbyte::reovim_convert_setup_ext(
                 ptr::addr_of_mut!(s.conversion).cast(),
                 ptr::null_mut(),
@@ -408,14 +381,14 @@ pub(crate) fn reovim_tag_in_file(s: &mut State, flags: i32, buffer_file: *mut u8
                 true,
             );
         }
-        if args.sort_error {
-            format_error(1, s.filename.as_ptr());
-        }
-        if s.count >= s.minimum {
-            s.stop = true;
-        }
-        let _ = flags;
     }
+    if args.sort_error {
+        format_error(1, Some(super::stream::cstr_bytes(&s.filename)));
+    }
+    if s.count >= s.minimum {
+        s.stop = true;
+    }
+    let _ = flags;
 }
 
 #[cfg(test)]
