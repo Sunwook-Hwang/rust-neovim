@@ -3,7 +3,7 @@ use super::{files::NameState, stream::State};
 use core::{ffi::c_void, ptr};
 const BUFFER_TAG_CASE: usize = 10872;
 const BUFFER_TAGFUNC: usize = 10328;
-const MANY: i32 = 300;
+pub(super) const MANY: i32 = 300;
 fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
     // SAFETY: Caller passes valid `pat`/`filename` pointers on the editor main thread.
     unsafe {

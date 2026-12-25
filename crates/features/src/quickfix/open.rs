@@ -88,13 +88,15 @@ fn reset() {
 
 /// Finds the first visible, focusable help window in the current tabpage.
 pub fn reovim_qf_open_find_help() -> *mut c_void {
-    host::windows_live_iter()
-        .find(|w| {
-            w.buffer().is_some_and(|b| is_type(b, BufType::Help))
-                && !w.is_hidden()
-                && w.is_focusable()
-        })
-        .map_or(ptr::null_mut(), LiveWindow::as_ptr)
+    find_help_window().map_or(ptr::null_mut(), LiveWindow::as_ptr)
+}
+
+pub(super) fn find_help_window<'a>() -> Option<LiveWindow<'a>> {
+    host::windows_live_iter().find(|w| shows_help(w) && !w.is_hidden() && w.is_focusable())
+}
+
+pub(super) fn shows_help(window: &LiveWindow<'_>) -> bool {
+    window.buffer().is_some_and(|b| is_type(b, BufType::Help))
 }
 
 /// Finds the first normal-buffer window in the current tabpage.

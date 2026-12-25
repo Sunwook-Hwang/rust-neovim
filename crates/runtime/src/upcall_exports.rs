@@ -10,7 +10,7 @@ use crate::value::{
     abi_types::{EvalFuncData, Exarg, ScriptContext},
     expr_types::StackEntry,
 };
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 
 type RtpCb = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
@@ -52,7 +52,10 @@ e!(reovim_upcall_rt_ex_runtime, (eap: *mut Exarg), rt::source::reovim_ex_runtime
 e!(reovim_upcall_rt_ex_scriptencoding, (eap: *mut Exarg), rt::commands::reovim_ex_scriptencoding(eap));
 e!(reovim_upcall_rt_ex_scriptnames, (eap: *mut Exarg), rt::script_info::reovim_ex_scriptnames(eap));
 e!(reovim_upcall_rt_ex_source, (eap: *mut Exarg), rt::commands::reovim_ex_source(eap));
-e!(reovim_upcall_rt_do_in_path, (path: *const u8, prefix: *const u8, name: *mut u8, flags: i32, cb: RtpCb, cookie: *mut c_void) -> i32, rt::search::reovim_do_in_path(path, prefix, name, flags, cb, cookie));
+#[unsafe(export_name = "reovim_upcall_rt_visit_directories")]
+pub fn reovim_upcall_rt_visit_directories(name: &CStr, visit: &mut dyn FnMut(&CStr)) {
+    rt::search::visit_directories(name, visit);
+}
 e!(reovim_upcall_rt_do_finish, (eap: *mut Exarg, reanimate: bool), rt::commands::reovim_do_finish(eap, reanimate));
 e!(reovim_upcall_rt_do_source, (fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32, rt::commands::reovim_do_source(fname, check_other, is_vimrc, ret_sid));
 e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));

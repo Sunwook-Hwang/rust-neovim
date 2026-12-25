@@ -1745,6 +1745,48 @@ pub(crate) fn expand_text(context: i32, pattern: &CStr, options: i32, mode: i32)
     let pattern = pattern.as_ptr().cast_mut().cast();
     reovim_ExpandOne(&xp, pattern, ptr::null_mut(), options, mode)
 }
+/// The files that `pattern` matches, or `None` when the search fails. `flags`: the `EW_` ones.
+pub fn expand_files(pattern: &CStr, flags: i32) -> Option<Vec<std::ffi::CString>> {
+    let mut pattern = pattern.as_ptr().cast_mut().cast::<u8>();
+    let (mut count, mut files) = (0, ptr::null_mut());
+    // SAFETY: there is one pattern, which the search does not change. It leaves null or an array of
+    // `count` names, which are copied before the array is freed.
+    unsafe {
+        let found = crate::paths::native::gen_expand_wildcards(
+            1,
+            &mut pattern,
+            &mut count,
+            &mut files,
+            flags,
+        );
+        let names: &[*mut u8] = if files.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(files, count as usize)
+        };
+        let names = names
+            .iter()
+            .map(|&name| CStr::from_ptr(name.cast()).to_owned())
+            .collect();
+        crate::paths::retired::entry_free_wild(count, files);
+        (found == 1).then_some(names)
+    }
+}
+
+/// The directory that `pattern` stands for, or `None` when it stands for none or for more than one.
+pub fn expand_directory(pattern: &CStr) -> Option<std::ffi::CString> {
+    // `WILD_LIST_NOTFOUND | WILD_SILENT` and `WILD_EXPAND_FREE`.
+    let text = expand_text(expand::DIRECTORIES, pattern, 1 | 64, 2);
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: the text is allocated and NUL-terminated, and only used here.
+    unsafe {
+        let directory = CStr::from_ptr(text.cast()).to_owned();
+        crate::allocation::xfree(text.cast());
+        Some(directory)
+    }
+}
 /// Calls `receive` once with everything `pattern` matches in a completion of its own.
 pub(crate) fn expand_matches(
     context: i32,
@@ -2663,11 +2705,15 @@ safe_export!(reovim_ExpandFromContext, (xp:&Expand,pattern:*mut u8,matches:*mut 
     }
     *matches = ptr::null_mut(); *count = 0;
     if current == expand::HELP {
-        let help = if *pattern == 0 { c"help".as_ptr().cast() } else { pattern.cast_const() };
-        if crate::options::retired::find_help_tags(help,count,matches,false) == 1 {
-            crate::options::retired::cleanup_help_tags(*count,*matches); return 1;
-        }
-        return 0;
+        let subject = CStr::from_ptr(pattern.cast()).to_bytes();
+        let subject = if subject.is_empty() { b"help" } else { subject };
+        let names: Vec<*mut u8> = crate::tag::help::HelpTags::find(subject, false)
+            .into_completion()
+            .iter()
+            .map(|name| crate::allocation::xmemdupz(name.as_ptr().cast(), name.count_bytes()).cast())
+            .collect();
+        export_matches_from_slice(&names, matches, count);
+        return 1;
     }
     if current == expand::SHELLCMD { reovim_expand_shellcmd(pattern,matches,count,flags); return 1; }
     if current == expand::OLD_SETTING { return crate::options::reovim_ExpandOldSetting(count,matches); }

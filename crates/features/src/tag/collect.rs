@@ -211,22 +211,19 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
         );
         let record;
         if s.help_only {
-            *t.name_end = 0;
-            let len = t.name_end.offset_from(t.name) as usize;
+            let name = core::slice::from_raw_parts(t.name, t.name_end.offset_from(t.name) as usize);
+            let len = name.len();
             let size = len + 15;
             record = crate::regex::alloc(size).cast::<u8>();
-            ptr::copy_nonoverlapping(t.name, record, len + 1);
+            ptr::copy_nonoverlapping(t.name, record, len);
             *record.add(len) = b'@';
             let lang = s.language.as_ptr();
             ptr::copy_nonoverlapping(lang, record.add(len + 1), crate::text::length(lang) + 1);
-            let rank = crate::upcalls_l4_eval::reovim_upcall_l4e_help_heuristic(
-                t.name,
-                if a.regexp { a.offset } else { 0 },
-                !a.exact_case,
-            ) + s.priority;
+            let offset = if a.regexp { a.offset } else { 0 };
+            let rank =
+                reovim_base::help_subject::match_rank(name, offset, !a.exact_case) + s.priority;
             let rank_dst = core::slice::from_raw_parts_mut(record.add(len + 4), size - (len + 4));
             format_help_rank(rank_dst, rank);
-            *t.name_end = b'\t';
         } else if s.flags & 2 != 0 {
             if s.search_pattern {
                 let command = t.command;

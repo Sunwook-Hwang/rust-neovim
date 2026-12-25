@@ -32,7 +32,6 @@ pub mod compositor;
 pub mod drawline;
 mod event_args;
 pub mod grid;
-pub mod help_native;
 pub mod matches;
 pub mod menu;
 pub mod popupmenu;
@@ -153,19 +152,6 @@ pub mod upcall_exports {
             ucr::handle_ui_client_redraw as *const () as *const c_void,
         )
     }
-    #[unsafe(export_name = "reovim_upcall_l6a_help_escape_subject")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_escape_subject(
-        word_ptr: *const u8,
-        word_len: usize,
-        out: *mut Vec<u8>,
-    ) {
-        // SAFETY: Caller passes a valid byte slice and writable `Vec<u8>` output slot.
-        let word = unsafe { core::slice::from_raw_parts(word_ptr, word_len) };
-        let escaped = crate::help_native::escape_subject(word);
-        // SAFETY: Caller owns the `Vec<u8>` slot at `out`.
-        unsafe { *out = escaped };
-    }
-
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
         crate::compositor::ui_comp_syn_init();

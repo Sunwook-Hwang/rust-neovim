@@ -299,12 +299,10 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
     pub use crate::upcalls_l4_eval::{
-        reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags,
         reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir,
         reovim_upcall_l4e_expand_rt_dir as ExpandRTDir,
         reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd,

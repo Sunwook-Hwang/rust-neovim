@@ -762,7 +762,6 @@ check_upcall!(
 // L6 `reovim-ui` (`tui` + `ui_client`) link-time upcalls.
 const _: () = {
     use reovim_state::script::api_object::ApiError;
-    use reovim_state::upcalls_l6_api as l6a;
     use reovim_state::upcalls_l6_grid as l6g;
     use reovim_state::upcalls_l6_ui as l6u;
     use reovim_state::value::abi_types::UiClientHandler;
@@ -855,11 +854,6 @@ const _: () = {
         reovim_upcall_l6u_is_redraw_handler,
         l6u,
         unsafe extern "C-unwind" fn(*const c_void) -> bool
-    );
-    check_upcall_l6_ui!(
-        reovim_upcall_l6a_help_escape_subject,
-        l6a,
-        unsafe extern "C-unwind" fn(*const u8, usize, *mut Vec<u8>)
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6g_comp_syn_init,

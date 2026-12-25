@@ -12,8 +12,11 @@ use crate::{
     paths::native::is_after_pathsep_slice,
     regex::{self, Match},
 };
-use core::{ffi::c_char, ptr};
-use reovim_base::text::option_parts;
+use core::{
+    ffi::{CStr, c_char},
+    ptr,
+};
+use reovim_base::{help_subject::split_language, text::option_parts};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, WindowRef, buf, win};
 use std::ffi::CString;
 const IDS: [i32; 2] = [178, 241];
@@ -59,29 +62,20 @@ fn help_glob(dir: &[u8]) -> Option<CString> {
     CString::new(glob).ok()
 }
 fn location(new: &mut bool) -> *mut Stack {
-    // SAFETY: `curwin` and window location-list slots are live on the editor main thread.
-    unsafe {
-        let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
-        let p = if LiveBuffer::from_raw(curwin.read(win::BUFFER).cast())
-            .is_some_and(|b| open::is_type(b, BufType::Help))
-        {
-            curwin.as_ptr()
-        } else {
-            open::reovim_qf_open_find_help()
-        };
-        let mut s: *mut Stack = if p.is_null() {
-            ptr::null_mut()
-        } else {
-            *field(p, crate::quickfix::OFF_WIN_LL)
-        };
-        if s.is_null() {
-            s = super::reovim_qf_alloc_stack(1, 1);
-            *new = true;
-        }
-        s
+    let window = crate::value::window::host::curwin_live()
+        .filter(open::shows_help)
+        .or_else(open::find_help_window);
+    let list: *mut Stack = window.map_or(ptr::null_mut(), |window| {
+        window.read(crate::quickfix::WIN_LLIST).cast()
+    });
+    if list.is_null() {
+        *new = true;
+        return super::reovim_qf_alloc_stack(1, 1);
     }
+    list
 }
-fn file(list: *mut List, name: *mut u8, m: &mut Match) {
+fn file(list: *mut List, name: &CStr, m: &mut Match) {
+    let name = name.as_ptr().cast_mut().cast::<u8>();
     // SAFETY: Caller supplies live `list` and NUL-terminated `name` on the editor main thread.
     unsafe {
         let fd = crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast());
@@ -129,31 +123,15 @@ fn directory(list: *mut List, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
     let Some(glob) = help_glob(dir) else {
         return;
     };
-    // SAFETY: `list` and `m` are live main-thread pointers; `glob` outlives the expansion.
-    unsafe {
-        let mut count = 0;
-        let mut names = ptr::null_mut();
-        let mut pattern = glob.as_ptr().cast_mut().cast();
-        if crate::paths::retired::entry_gen_expand_wildcards(
-            1,
-            &mut pattern,
-            &mut count,
-            &mut names,
-            FLAGS[0],
-        ) == 1
-            && count > 0
-        {
-            for &name in core::slice::from_raw_parts(names, count as usize) {
-                if reovim_base::editor_globals::got_int() {
-                    break;
-                }
-                let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                if !help_file_matches_lang(name_bytes, lang) {
-                    continue;
-                }
-                file(list, name, m);
-            }
-            crate::paths::retired::entry_free_wild(count, names);
+    let Some(names) = crate::completion::expand_files(&glob, FLAGS[0]) else {
+        return;
+    };
+    for name in names.iter() {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        if help_file_matches_lang(name.to_bytes(), lang) {
+            file(list, name, m);
         }
     }
 }
@@ -201,16 +179,19 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
             s = location(&mut new);
         }
         super::reovim_qf_increment_busy();
-        let lang_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language(e.arg);
-        let lang =
-            (!lang_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(lang_ptr.cast()).to_bytes());
+        let (pattern, language) = split_language(e.arg());
+        let language = language.map(<[u8]>::to_vec);
+        if language.is_some() {
+            // The title is the command line up to the language.
+            e.split_arg_at(pattern.len());
+        }
         let mut m = retired::empty_match();
         m.prog = regex::reovim_vim_regcomp(e.arg, FLAGS[1]);
         let updated = !m.prog.is_null();
         if updated {
             super::reovim_qf_new_list(s, command::title_of(e.line()).as_ptr().cast());
             let list = (*s).current_list_ptr();
-            runtime(list, &mut m, lang);
+            runtime(list, &mut m, language.as_deref());
             regex::boundaries::reovim_regex_free_program(m.prog);
             (*list).none_valid = false;
             (*list).current = (*list).first;

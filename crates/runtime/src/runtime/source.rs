@@ -142,7 +142,7 @@ fn source_matching(files: &[*mut u8], all: bool, cookie: *mut c_void, ext: Optio
     sourced
 }
 
-fn source_vim_lua(files: &[*mut u8], all: bool, cookie: *mut c_void) -> bool {
+pub(super) fn source_vim_lua(files: &[*mut u8], all: bool, cookie: *mut c_void) -> bool {
     let vim = source_matching(files, all, cookie, Some(c"vim"));
     if vim && !all {
         return true;

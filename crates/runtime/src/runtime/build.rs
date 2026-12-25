@@ -33,25 +33,10 @@ impl Builder {
         if dir.to_bytes().is_empty() {
             self.push_path(dir, after, position);
         }
-        // SAFETY: `dir` is a valid `CStr`; wildcard expansion runs on the main editor thread.
-        unsafe {
-            let mut num = 0;
-            let mut files = ptr::null_mut();
-            let mut pattern = dir.as_ptr().cast_mut().cast();
-            // Expand directories without running the editor break check while rebuilding the cache.
-            if crate::paths::native::gen_expand_wildcards(
-                1,
-                &mut pattern,
-                &mut num,
-                &mut files,
-                0x40001,
-            ) == 1
-            {
-                for i in 0..num {
-                    let value = CStr::from_ptr((*files.add(i as usize)).cast());
-                    self.push_path(value, after, position);
-                }
-                crate::paths::native::free_wild(num, files);
+        // Expand directories without running the editor break check while rebuilding the cache.
+        if let Some(directories) = reovim_features::completion::expand_files(dir, 0x40001) {
+            for directory in directories.iter() {
+                self.push_path(directory, after, position);
             }
         }
     }

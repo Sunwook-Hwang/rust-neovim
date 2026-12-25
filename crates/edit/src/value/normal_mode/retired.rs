@@ -168,7 +168,6 @@ pub(super) use crate::value::expression::evaluator::retired::prompt_invoke_callb
 use crate::command::ex_docmd_retired::do_cmdline;
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::command::ex_docmd_retired::do_exmode;
-use crate::command::help::retired::ex_help;
 use crate::command::line_editing::reovim_do_ascii;
 use crate::completion::ex_getln_retired::c_getcmdline as getcmdline;
 use crate::completion::ex_getln_retired::c_getexline;

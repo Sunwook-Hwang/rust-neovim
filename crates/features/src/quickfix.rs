@@ -458,7 +458,7 @@ enum FreeTarget<'a> {
     Window(LiveWindowMut<'a>),
 }
 
-const WIN_LLIST: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(OFF_WIN_LL);
+pub(crate) const WIN_LLIST: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(OFF_WIN_LL);
 
 pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;

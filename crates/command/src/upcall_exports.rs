@@ -4,8 +4,7 @@ use crate::arglist::retired as ar;
 use crate::command as cm;
 use crate::command::{
     arguments as ca, buffer_commands as cb, commandline as ccl, directories as cd, editing as ce,
-    ex_cmds_retired as ecr, ex_docmd_retired as edr, file_edit as cfe, filename as cfn,
-    help::{self as ch, retired as chr},
+    ex_cmds_retired as ecr, ex_docmd_retired as edr, file_edit as cfe, filename as cfn, help,
     lifecycle as clc, lookup as clk, navigation as cnv, parser as cp, printing as cpr,
     services as csv, settings as cst, shell_controller as csc, substitution as csu,
     write_commands as cwr,
@@ -88,7 +87,7 @@ e_safe!(reovim_upcall_l4e_ex_new_tab, (), cnv::reovim_ex_new_tab());
 e_safe!(
     reovim_upcall_l4e_get_local_additions,
     (),
-    chr::get_local_additions()
+    help::add_local_additions()
 );
 e!(reovim_upcall_l4e_alist_exp, (a: *mut u8, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, ar::get_arglist_exp(a, b, c, d));
 e!(reovim_upcall_l4e_alist_init, (a: V), ar::alist_init(a.cast()));
@@ -119,13 +118,11 @@ e!(reovim_upcall_l4e_parse_modifiers, (a: V, b: *mut U, c: V, d: B) -> N, cp::re
 e!(reovim_upcall_l4e_parse_address, (a: V, b: *mut U, c: B) -> N, cp::reovim_parse_address(a.cast(), b, c));
 e!(reovim_upcall_l4e_parse_cmdline, (a: *mut *mut u8, b: V, c: V, d: *mut U) -> B, cp::reovim_parse_cmdline(a, b.cast(), c.cast(), d));
 e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(a));
-e!(reovim_upcall_l4e_cleanup_help_tags, (a: N, b: *mut *mut u8), chr::cleanup_help_tags(a, b));
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
 e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
 e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
 e!(reovim_upcall_l4e_expand_argopt, (a: *mut u8, b: &reovim_base::expand::Expand, c: V, d: *mut *mut *mut u8, e: *mut N) -> N, edr::expand_argopt(a, b, c, d, e));
 e!(reovim_upcall_l4e_expand_findfunc, (a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N, edr::expand_findfunc(a, b, c));
-e!(reovim_upcall_l4e_find_help_tags, (a: U, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, chr::find_help_tags(a, b, c, d));
 e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
 e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(a.cast()));
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
@@ -133,7 +130,6 @@ e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) 
 e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));
 e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
 e!(reovim_upcall_l4e_ex_cd, (a: *mut Exarg), crate::command::directories::reovim_ex_cd(&mut ExCommand::new(&mut *a)));
-e!(reovim_upcall_l4e_help_language, (a: *mut u8) -> *mut u8, ch::reovim_help_language(a));
 e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
 e!(reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
 e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
@@ -146,7 +142,6 @@ e_safe!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_su
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
 e!(reovim_upcall_l4e_expand_filename, (a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N, cfn::reovim_expand_filename(a, b, c));
-e!(reovim_upcall_l4e_help_heuristic, (a: U, b: N, c: B) -> N, ch::reovim_help_heuristic(a, b, c));
 e_safe!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a));
 e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b));
 e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a));

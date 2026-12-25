@@ -695,7 +695,7 @@ pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
             crate::command::ex_docmd_retired::win_enter(target, undo);
             false
         } else {
-            super::help::retired::win_split(size, 0) != 0
+            crate::value::window::frame::win_split(size, 0) != 0
         }
     };
     if !created {
@@ -707,7 +707,7 @@ pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
     cur.write(win::SCROLLBIND, 0);
     cur.write(win::CURSORBIND, 0);
     cur.write(win::DIFF, 0);
-    super::help::retired::reovim_help_native_set_option(id(8), c"0".as_ptr().cast(), 0, id(9));
+    super::ex_docmd_retired::set_string_option(id(8), c"0");
     true
 }
 

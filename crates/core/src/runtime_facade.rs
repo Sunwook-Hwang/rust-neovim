@@ -49,8 +49,7 @@ pub mod named {
 pub mod retired {
     pub use crate::upcalls_runtime::{
         reovim_upcall_rt_cmd_source_buffer as c_cmd_source_buffer,
-        reovim_upcall_rt_do_finish as c_do_finish, reovim_upcall_rt_do_in_path as c_do_in_path,
-        reovim_upcall_rt_do_source as c_do_source,
+        reovim_upcall_rt_do_finish as c_do_finish, reovim_upcall_rt_do_source as c_do_source,
         reovim_upcall_rt_estack_push_ufunc as c_estack_push_ufunc,
         reovim_upcall_rt_estack_sfile as c_estack_sfile,
         reovim_upcall_rt_find_script_by_name as c_find_script_by_name,

@@ -910,9 +910,9 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_do_finish
 );
 check_upcall_same!(
-    reovim_upcall_rt_do_in_path,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_do_in_path,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_do_in_path
+    reovim_upcall_rt_visit_directories,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_visit_directories,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_visit_directories
 );
 check_upcall_same!(
     reovim_upcall_rt_do_source,

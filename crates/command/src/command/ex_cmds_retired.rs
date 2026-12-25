@@ -90,7 +90,6 @@ pub(super) fn add_win_cmd_modifiers(
         )
     }
 }
-pub(super) use crate::command::help::retired::prepare_help_buffer;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::buf_clear_file;
 pub(super) use crate::storage::buffer_retired::buf_hide;

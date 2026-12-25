@@ -306,7 +306,7 @@ fn win_setheight_win_live(height: i32, live_win: &mut LiveWindowMut<'_>) {
         }
     }
 }
-fn win_setheight_win(height: i32, live_win: Option<LiveWindowMut<'_>>) {
+pub fn win_setheight_win(height: i32, live_win: Option<LiveWindowMut<'_>>) {
     if let Some(mut live_win) = live_win {
         win_setheight_win_live(height, &mut live_win);
     }
@@ -3212,7 +3212,7 @@ pub(super) fn win_splitmove(live_win: Option<LiveWindowMut<'_>>, size: i32, flag
     1
 }
 export!(live_win_mut reovim_win_splitmove,win_splitmove,(size:i32,flags:i32)->i32);
-fn win_split(size: i32, mut flags: i32) -> i32 {
+pub fn win_split(size: i32, mut flags: i32) -> i32 {
     if check_split_disallowed_live(super::host::curwin_live()) == 0 {
         return 0;
     }
@@ -4402,7 +4402,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         crate::value::window::eval_retired::reovim_window_block(false);
     }
 }
-fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
+pub fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
     use reovim_base::typed_refs::{LiveBuffer, win};
     let Some(target_win) = target_win else {
         return;

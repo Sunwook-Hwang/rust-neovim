@@ -513,8 +513,7 @@ fn redraw_curwin(kind: i32) {
 
 pub(in crate::value::normal_mode) use crate::keycodes::retired::entry_simplify_key as simplify;
 pub(in crate::value::normal_mode) fn help() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { ex_help(ptr::null_mut()) }
+    crate::command::help::open_help(b"", None, false);
 }
 pub(in crate::value::normal_mode) fn prompt_not_editable() -> bool {
     curbuf_is_prompt() && !crate::input::edit::reovim_prompt_curpos_editable()

@@ -13,6 +13,15 @@ use core::ffi::c_void;
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
 #[cfg(not(test))]
+unsafe extern "Rust" {
+    /// Calls `visit` with every directory `name` in the entries of 'runtimepath'.
+    pub safe fn reovim_upcall_rt_visit_directories(
+        name: &core::ffi::CStr,
+        visit: &mut dyn FnMut(&core::ffi::CStr),
+    );
+}
+
+#[cfg(not(test))]
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_ex_finish(eap: *mut Exarg);
     pub fn reovim_upcall_rt_ex_options(eap: *mut Exarg);
@@ -23,14 +32,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_ex_scriptnames(eap: *mut Exarg);
     pub fn reovim_upcall_rt_ex_source(eap: *mut Exarg);
 
-    pub fn reovim_upcall_rt_do_in_path(
-        path: *const u8,
-        prefix: *const u8,
-        name: *mut u8,
-        flags: i32,
-        callback: SearchCallback,
-        cookie: *mut c_void,
-    ) -> i32;
     pub fn reovim_upcall_rt_do_finish(eap: *mut Exarg, reanimate: bool);
     pub fn reovim_upcall_rt_do_source(
         fname: *mut u8,
@@ -131,6 +132,12 @@ pub use test_stubs::*;
 mod test_stubs {
     use super::*;
 
+    pub fn reovim_upcall_rt_visit_directories(
+        _: &core::ffi::CStr,
+        _: &mut dyn FnMut(&core::ffi::CStr),
+    ) {
+    }
+
     macro_rules! stub_zero {
         ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[unsafe(no_mangle)]
@@ -150,7 +157,6 @@ mod test_stubs {
         reovim_upcall_rt_ex_scriptencoding(*mut Exarg);
         reovim_upcall_rt_ex_scriptnames(*mut Exarg);
         reovim_upcall_rt_ex_source(*mut Exarg);
-        reovim_upcall_rt_do_in_path(*const u8, *const u8, *mut u8, i32, SearchCallback, *mut c_void) -> i32;
         reovim_upcall_rt_do_finish(*mut Exarg, bool);
         reovim_upcall_rt_do_source(*mut u8, bool, i32, *mut i32) -> i32;
         reovim_upcall_rt_do_source_str(*const u8, *mut u8) -> i32;

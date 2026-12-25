@@ -1376,6 +1376,15 @@ fn free_buffer_stuff(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>
     }
 }
 export!(live_buf_mut reovim_free_buffer_stuff,free_buffer_stuff,(flags:i32)->());
+/// Wipes the buffer `number` out, unless a window shows it.
+pub fn wipe_unused_buffer(number: i32) {
+    let buffer = buflist_findnr_live_mut(number)
+        .filter(|buffer| buffer.read(reovim_base::typed_refs::buf::WINDOWS) == 0);
+    if buffer.is_some() {
+        wipe_buffer(buffer, true);
+    }
+}
+
 fn wipe_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, autocommands: bool) {
     let Some(live_buf) = live_buf else {
         return;

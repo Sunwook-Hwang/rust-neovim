@@ -273,26 +273,6 @@ unsafe extern "C-unwind" {
         e: E,
     ) -> bool;
     pub fn reovim_upcall_l6a_dump_dispatch_stats();
-    #[cfg(not(test))]
-    pub fn reovim_upcall_l6a_help_escape_subject(
-        word_ptr: *const u8,
-        word_len: usize,
-        out: *mut Vec<u8>,
-    );
-}
-
-#[cfg(test)]
-pub use help_test_stubs::*;
-
-#[cfg(test)]
-#[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
-mod help_test_stubs {
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_escape_subject(
-        _: *const u8,
-        _: usize,
-        _: *mut Vec<u8>,
-    ) {
-    }
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.

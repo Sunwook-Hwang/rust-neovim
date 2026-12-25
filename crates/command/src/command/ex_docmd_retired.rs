@@ -592,6 +592,10 @@ fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: 
 pub(super) fn set_string_option(option: i32, value: &CStr) {
     set_option_direct(option, string_optval(borrowed_cstr(value)), 0, SID_NONE);
 }
+/// Sets a string option in the current buffer or window.
+pub(super) fn set_local_string_option(option: i32, value: &CStr) {
+    set_option_direct(option, string_optval(borrowed_cstr(value)), OPT_LOCAL, 0);
+}
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 use crate::message::reovim_iemsg as iemsg;
 #[cfg(windows)]

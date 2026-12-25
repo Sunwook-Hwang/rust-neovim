@@ -257,17 +257,6 @@ impl<'a> TypvalMut<'a> {
     }
 }
 
-/// Coerces a borrowed `*const Value` to a NUL-terminated C string pointer (or `""` on error),
-/// using `buf` (`>= 65` bytes) as scratch space.
-///
-/// # Safety
-/// `tv` must point to a valid initialized `Value` and `buf` must point to at least 65 writable bytes.
-#[inline]
-pub unsafe fn tv_string_or_empty(tv: *const Value, buf: *mut u8) -> *const u8 {
-    // SAFETY: Caller guarantees `tv` is a valid `Value` and `buf` is a 65-byte writable buffer.
-    unsafe { TypvalRef::from_ref(&*tv).to_cstr_or_empty(&mut *buf.cast::<[u8; 65]>()) }
-}
-
 /// Safe read-only view over a borrowed Vimscript `Dict` (`dict_T`).
 #[derive(Clone, Copy)]
 pub struct DictRef<'a>(&'a Dict);

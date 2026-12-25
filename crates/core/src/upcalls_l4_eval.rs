@@ -112,7 +112,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_parse_cmdline(a: *mut *mut u8, b: V, c: V, d: *mut U) -> B;
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_free_findfunc_opt();
-    pub fn reovim_upcall_l4e_cleanup_help_tags(a: N, b: *mut *mut u8);
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
     pub fn reovim_upcall_l4e_excmd_get_cmdidx(a: U, b: usize) -> N;
     pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
@@ -124,7 +123,6 @@ unsafe extern "C-unwind" {
         e: *mut N,
     ) -> N;
     pub fn reovim_upcall_l4e_expand_findfunc(a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N;
-    pub fn reovim_upcall_l4e_find_help_tags(a: U, b: *mut N, c: *mut *mut *mut u8, d: B) -> N;
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
@@ -141,7 +139,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
     pub fn reovim_upcall_l4e_ex_cd(a: *mut Exarg);
-    pub fn reovim_upcall_l4e_help_language(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l4e_cmd_can_abandon(a: V, b: B) -> B;
     pub fn reovim_upcall_l4e_do_ecmd(
         a: N,
@@ -166,7 +163,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_free_cd_dir();
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> B;
     pub fn reovim_upcall_l4e_expand_filename(a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N;
-    pub fn reovim_upcall_l4e_help_heuristic(a: U, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l4e_ex_close_tab(a: N);
     pub fn reovim_upcall_l4e_cmd_dialog_changed(a: V, b: B);
     pub safe fn reovim_upcall_l4e_ex_new_tab();
@@ -548,7 +544,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);
-        reovim_upcall_l4e_cleanup_help_tags(N, *mut *mut u8);
         reovim_upcall_l4e_cmd_body_begin(V) -> V;
         reovim_upcall_l4e_cmd_body_end(V);
         reovim_upcall_l4e_cmd_body_enter_finally(V) -> V;
@@ -578,9 +573,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_expand_filename(*mut Exarg, *mut *mut u8, *mut U) -> N;
         reovim_upcall_l4e_expand_findfunc(*mut u8, *mut *mut *mut u8, *mut N) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
-        reovim_upcall_l4e_find_help_tags(U, *mut N, *mut *mut *mut u8, B) -> N;
         reovim_upcall_l4e_get_address(*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N;
-        reovim_upcall_l4e_help_heuristic(U, N, B) -> N;
         reovim_upcall_l4e_parse_address(V, *mut U, B) -> N;
         reovim_upcall_l4e_parse_cmdline(*mut *mut u8, V, V, *mut U) -> B;
         reovim_upcall_l4e_parse_modifiers(V, *mut U, V, B) -> N;

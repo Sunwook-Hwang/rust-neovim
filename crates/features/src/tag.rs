@@ -355,6 +355,12 @@ fn current_window() -> Option<WindowId> {
     WindowId::from_ptr(crate::value::window::host::curwin_live()?.as_ptr())
 }
 
+/// Jumps to `tag`. `kind`: a `DT_` value.
+pub fn jump_to(tag: &core::ffi::CStr, kind: i32, count: i32, force: bool, verbose: bool) {
+    let mut tag = tag.to_bytes_with_nul().to_vec();
+    controller::reovim_tag_control(tag.as_mut_ptr(), kind, count, i32::from(force), verbose);
+}
+
 pub mod files;
 
 pub mod stream;
@@ -368,6 +374,7 @@ pub mod enumerate;
 pub mod search;
 
 pub mod function;
+pub mod help;
 
 pub mod stack;
 

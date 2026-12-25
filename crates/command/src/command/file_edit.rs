@@ -46,6 +46,13 @@ fn buffer_name(buffer: LiveBuffer<'_>) -> CString {
     CString::new(buffer.read_cstr_bytes(buf::FNAME)).unwrap_or_default()
 }
 
+/// Starts an empty buffer in the current window. `flags`: the `ECMD_` ones.
+pub(super) fn edit_new_buffer(flags: i32) {
+    let none = ptr::null_mut();
+    // SAFETY: there is no name, no command and no old window; this runs on the editor main thread.
+    unsafe { reovim_do_ecmd(0, none, none, ptr::null_mut(), 0, flags, ptr::null_mut()) };
+}
+
 /// # Safety
 /// Native buffer references are refreshed across autocmds. Offsets and signed option fields follow Native ABI; scrolloff retains the original option pointer throughout reentry.
 pub unsafe fn reovim_do_ecmd(
@@ -375,7 +382,7 @@ pub unsafe fn reovim_do_ecmd(
             redraw_inc = true;
             let buffer = super::ranges::cur_buffer();
             if flags & 2 != 0 || reovim_base::editor_globals::keep_help_flag() {
-                super::ex_cmds_retired::prepare_help_buffer();
+                super::help::prepare_help_buffer();
             } else if !super::ex_cmds_retired::bt_help(super::ranges::cur_buffer()) {
                 crate::value::window::frame::direct::set_buflisted(1);
             }

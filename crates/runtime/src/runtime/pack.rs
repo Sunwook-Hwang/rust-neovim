@@ -1,7 +1,7 @@
 //! Add packages to runtimepath, then source plugins and filetype detectors in editor order.
 use super::{
     cache::reovim_update_runtime_search_path_thread,
-    search::{path_limit, reovim_do_in_path, reovim_gen_expand_wildcards_and_cb},
+    search::{path_limit, reovim_do_in_path, visit_files},
     source::{
         AFTER, ALL, Callback, reovim_source_callback_vim_lua, reovim_source_in_path_vim_lua,
         source_runtime_vim_lua,
@@ -64,16 +64,11 @@ fn joined(base: &[u8], suffix: &[u8]) -> Vec<u8> {
     out
 }
 fn source_files(dir: &CStr, suffix: &[u8]) {
-    let mut pattern = joined(dir.to_bytes(), suffix);
-    let mut arg = pattern.as_mut_ptr();
-    reovim_gen_expand_wildcards_and_cb(
-        1,
-        &mut arg,
-        2,
-        true,
-        reovim_source_callback_vim_lua,
-        ptr::null_mut(),
-    );
+    let pattern = joined(dir.to_bytes(), suffix);
+    let pattern = CStr::from_bytes_until_nul(&pattern).unwrap_or(c"");
+    visit_files(pattern, 2, true, &mut |files, all| {
+        super::source::source_vim_lua(files, all, ptr::null_mut());
+    });
 }
 fn reovim_load_pack_plugin(opt: bool, fname: &CStr) -> i32 {
     // SAFETY: `fname` is a valid `CStr` path and FFI calls run on the main thread.
@@ -155,16 +150,7 @@ unsafe extern "C" fn reovim_add_pack_plugins_cb(
     n > 0
 }
 pub(super) fn reovim_pack_has_entries(pattern: &CStr) -> bool {
-    // SAFETY: `pattern` is a valid NUL-terminated glob pattern.
-    unsafe {
-        let mut pat = pattern.as_ptr().cast_mut().cast();
-        let mut num = 0;
-        let mut files = ptr::null_mut();
-        if crate::paths::native::gen_expand_wildcards(1, &mut pat, &mut num, &mut files, 1) == 1 {
-            crate::paths::native::free_wild(num, files);
-        }
-        num > 0
-    }
+    reovim_features::completion::expand_files(pattern, 1).is_some_and(|files| !files.is_empty())
 }
 unsafe extern "C" fn reovim_add_pack_start_dir(
     n: i32,

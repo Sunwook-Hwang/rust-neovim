@@ -96,7 +96,6 @@ pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_a
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
@@ -104,7 +103,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_find
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
