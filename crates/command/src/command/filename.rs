@@ -6,7 +6,6 @@ use super::{
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz},
     message::emsg_cstr,
-    options::strings::free_string_option,
     os_shell::utfc_ptr2len,
     paths::{full_name_save, native::path_tail_slice},
     value::{
@@ -19,7 +18,9 @@ use core::{
     mem, ptr, slice,
 };
 use reovim_base::editor_globals::SharedCStr;
-use reovim_base::{expand::Expand, options_consts::OptionSet};
+use reovim_base::{
+    expand::Expand, option_slot::OptionSlot, option_values::OptionText, options_consts::OptionSet,
+};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
 pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
@@ -1156,11 +1157,14 @@ pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
         if status == 0 {
             return filename_error_text(13);
         }
-        let var = optset.variable.cast::<*mut u8>();
-        let name = super::ex_docmd_retired::get_scriptlocal_funcname(*var);
+        let OptionSlot::Text(option) = optset.variable else {
+            unreachable!("'findfunc' is a text");
+        };
+        let name = super::ex_docmd_retired::get_scriptlocal_funcname(
+            option.read().as_ptr().cast_mut().cast(),
+        );
         if !name.is_null() {
-            free_string_option(*var);
-            *var = name;
+            drop(option.replace(OptionText::from_raw(name)));
         }
         ptr::null()
     }

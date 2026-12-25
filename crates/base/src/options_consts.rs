@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use crate::char_options::GlyphRun;
+use crate::option_slot::OptionSlot;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -18,9 +19,11 @@ pub union OptionData {
     pub number: i64,
     pub string: OptionString,
 }
+/// What the callback of an option gets when the option is set.
 #[repr(C)]
-pub struct OptionSet {
-    pub variable: *mut c_void,
+pub struct OptionSet<'a> {
+    /// The value that was set; it holds the new value already.
+    pub variable: OptionSlot<'a>,
     pub index: i32,
     pub flags: i32,
     pub old: OptionData,
