@@ -232,8 +232,7 @@ pub fn uv_guess_handle(fd: i32) -> i32 {
     if fd < 0 {
         return UV_UNKNOWN_HANDLE;
     }
-    // SAFETY: `isatty` safely checks any non-negative descriptor.
-    if unsafe { libc_ext::isatty(fd) } != 0 {
+    if libc_ext::isatty(fd) != 0 {
         return UV_TTY;
     }
     // SAFETY: Wrapped in `ManuallyDrop` so we never close the caller's fd.

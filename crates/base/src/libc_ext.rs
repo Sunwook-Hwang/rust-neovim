@@ -335,14 +335,14 @@ unsafe extern "C-unwind" {
 // Consolidated libc declarations moved from os_pty/os_proc/os_signal/os_time/tag/ex_session.
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
-    pub fn mi_collect(force: bool);
+    pub safe fn mi_collect(force: bool);
     pub fn mi_register_error(
         handler: Option<extern "C" fn(error: i32, argument: *mut c_void)>,
         argument: *mut c_void,
     );
     pub fn mi_option_set(option: i32, value: core::ffi::c_long);
     pub fn mi_option_set_default(option: i32, value: core::ffi::c_long);
-    pub fn mi_option_get(option: i32) -> core::ffi::c_long;
+    pub safe fn mi_option_get(option: i32) -> core::ffi::c_long;
     pub fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
     pub fn putc(character: i32, file: *mut c_void) -> i32;
     #[cfg(not(windows))]
@@ -371,7 +371,7 @@ unsafe extern "C" {
     #[cfg(not(windows))]
     pub fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
     #[cfg(unix)]
-    pub fn pthread_self() -> usize;
+    pub safe fn pthread_self() -> usize;
     #[cfg(unix)]
     pub fn pthread_equal(t1: usize, t2: usize) -> c_int;
     #[cfg(unix)]
@@ -404,9 +404,9 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn pthread_setschedparam(thread: usize, policy: c_int, param: *const c_void) -> c_int;
     #[cfg(unix)]
-    pub fn sched_get_priority_min(policy: c_int) -> c_int;
+    pub safe fn sched_get_priority_min(policy: c_int) -> c_int;
     #[cfg(unix)]
-    pub fn sched_get_priority_max(policy: c_int) -> c_int;
+    pub safe fn sched_get_priority_max(policy: c_int) -> c_int;
     #[cfg(unix)]
     pub fn pthread_getname_np(thread: usize, name: *mut c_char, len: usize) -> c_int;
     #[cfg(target_os = "macos")]
@@ -414,7 +414,7 @@ unsafe extern "C" {
     #[cfg(target_os = "linux")]
     pub fn pthread_setname_np(thread: usize, name: *const c_char) -> c_int;
     #[cfg(target_os = "linux")]
-    pub fn sched_getcpu() -> c_int;
+    pub safe fn sched_getcpu() -> c_int;
     #[cfg(target_os = "linux")]
     pub fn pthread_getaffinity_np(thread: usize, cpusetsize: usize, cpuset: *mut c_void) -> c_int;
     #[cfg(target_os = "linux")]
@@ -425,7 +425,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn socketpair(domain: c_int, kind: c_int, protocol: c_int, sv: *mut c_int) -> c_int;
     #[cfg(unix)]
-    pub fn isatty(fd: c_int) -> c_int;
+    pub safe fn isatty(fd: c_int) -> c_int;
     #[cfg(unix)]
     pub fn getsockopt(
         socket: c_int,
@@ -511,7 +511,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn getpid() -> c_int;
     #[cfg(unix)]
-    pub fn getppid() -> c_int;
+    pub safe fn getppid() -> c_int;
     pub fn getenv(name: *const c_char) -> *const c_char;
     #[cfg(unix)]
     pub fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
@@ -520,9 +520,9 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn getloadavg(loadavg: *mut f64, nelem: c_int) -> c_int;
     #[cfg(unix)]
-    pub fn getpriority(which: c_int, who: c_uint) -> c_int;
+    pub safe fn getpriority(which: c_int, who: c_uint) -> c_int;
     #[cfg(unix)]
-    pub fn setpriority(which: c_int, who: c_uint, prio: c_int) -> c_int;
+    pub safe fn setpriority(which: c_int, who: c_uint, prio: c_int) -> c_int;
     #[cfg(unix)]
     pub fn getrusage(who: c_int, usage: *mut c_void) -> c_int;
     #[cfg(unix)]
@@ -538,9 +538,9 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn realpath(path: *const c_char, resolved: *mut c_char) -> *mut c_char;
     #[cfg(unix)]
-    pub fn sysconf(name: c_int) -> c_long;
+    pub safe fn sysconf(name: c_int) -> c_long;
     #[cfg(target_os = "macos")]
-    pub fn clock_gettime_nsec_np(clk_id: c_int) -> u64;
+    pub safe fn clock_gettime_nsec_np(clk_id: c_int) -> u64;
     #[cfg(target_os = "macos")]
     pub fn _NSGetExecutablePath(buf: *mut c_char, bufsize: *mut u32) -> c_int;
     #[cfg(target_os = "macos")]

@@ -274,8 +274,7 @@ pub fn uv_hrtime() -> u64 {
     #[cfg(target_os = "macos")]
     {
         const CLOCK_UPTIME_RAW: c_int = 8;
-        // SAFETY: `clock_gettime_nsec_np` is a stateless macOS clock query.
-        unsafe { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+        clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
     }
     #[cfg(target_os = "linux")]
     {
@@ -386,15 +385,12 @@ pub fn uv_get_total_memory() -> u64 {
     {
         const SC_PAGESIZE: c_int = 30;
         const SC_PHYS_PAGES: c_int = 85;
-        // SAFETY: Stateless POSIX sysconf queries.
-        unsafe {
-            let pages = sysconf(SC_PHYS_PAGES);
-            let page_sz = sysconf(SC_PAGESIZE);
-            if pages > 0 && page_sz > 0 {
-                (pages as u64).saturating_mul(page_sz as u64)
-            } else {
-                0
-            }
+        let pages = sysconf(SC_PHYS_PAGES);
+        let page_sz = sysconf(SC_PAGESIZE);
+        if pages > 0 && page_sz > 0 {
+            (pages as u64).saturating_mul(page_sz as u64)
+        } else {
+            0
         }
     }
 }
@@ -416,33 +412,30 @@ pub fn uv_get_free_memory() -> u64 {
         let mut stat = VmStat64::default();
         let mut count = (core::mem::size_of::<VmStat64>() / core::mem::size_of::<u32>()) as c_uint;
         // SAFETY: `stat` is large enough for `vm_statistics64_data_t`.
-        unsafe {
-            if host_statistics64(
+        let ok = unsafe {
+            host_statistics64(
                 mach_host_self(),
                 HOST_VM_INFO64,
                 (&raw mut stat).cast(),
                 &mut count,
-            ) != 0
-            {
-                return 0;
-            }
-            let page_sz = sysconf(SC_PAGESIZE).max(0) as u64;
-            (u64::from(stat.free_count) + u64::from(stat.inactive_count)).saturating_mul(page_sz)
+            ) == 0
+        };
+        if !ok {
+            return 0;
         }
+        let page_sz = sysconf(SC_PAGESIZE).max(0) as u64;
+        (u64::from(stat.free_count) + u64::from(stat.inactive_count)).saturating_mul(page_sz)
     }
     #[cfg(target_os = "linux")]
     {
         const SC_PAGESIZE: c_int = 30;
         const SC_AVPHYS_PAGES: c_int = 86;
-        // SAFETY: Stateless POSIX sysconf queries.
-        unsafe {
-            let pages = sysconf(SC_AVPHYS_PAGES);
-            let page_sz = sysconf(SC_PAGESIZE);
-            if pages > 0 && page_sz > 0 {
-                (pages as u64).saturating_mul(page_sz as u64)
-            } else {
-                0
-            }
+        let pages = sysconf(SC_AVPHYS_PAGES);
+        let page_sz = sysconf(SC_PAGESIZE);
+        if pages > 0 && page_sz > 0 {
+            (pages as u64).saturating_mul(page_sz as u64)
+        } else {
+            0
         }
     }
 }
@@ -557,9 +550,9 @@ pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
         else {
             return -EINVAL;
         };
-        // SAFETY: Stateless POSIX sysconf query; `rss` is writable.
+        let page_sz = sysconf(SC_PAGESIZE).max(0) as usize;
+        // SAFETY: Caller guarantees `rss` is writable.
         unsafe {
-            let page_sz = sysconf(SC_PAGESIZE).max(0) as usize;
             *rss = pages.saturating_mul(page_sz);
         }
         0
@@ -915,8 +908,7 @@ pub fn uv_os_getpid() -> i32 {
 }
 
 pub fn uv_os_getppid() -> i32 {
-    // SAFETY: Stateless POSIX syscall.
-    unsafe { getppid() }
+    getppid()
 }
 
 // --- Environment ---
@@ -988,15 +980,15 @@ pub unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
         return -EINVAL;
     }
     clear_errno();
-    // SAFETY: `getpriority(PRIO_PROCESS=0, pid)` with cleared errno.
-    unsafe {
-        let r = getpriority(0, pid as c_uint);
-        if r == -1 {
-            let e = raw_errno();
-            if e != 0 {
-                return -e;
-            }
+    let r = getpriority(0, pid as c_uint);
+    if r == -1 {
+        let e = raw_errno();
+        if e != 0 {
+            return -e;
         }
+    }
+    // SAFETY: Caller guarantees `priority` is aligned and writable.
+    unsafe {
         *priority = r;
     }
     0
@@ -1006,13 +998,10 @@ pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
     if !(-20..=19).contains(&priority) {
         return -EINVAL;
     }
-    // SAFETY: `setpriority(PRIO_PROCESS=0, pid, priority)`.
-    unsafe {
-        if setpriority(0, pid as c_uint, priority) != 0 {
-            last_errno()
-        } else {
-            0
-        }
+    if setpriority(0, pid as c_uint, priority) != 0 {
+        last_errno()
+    } else {
+        0
     }
 }
 

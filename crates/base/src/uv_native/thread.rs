@@ -163,8 +163,7 @@ unsafe extern "C" fn thread_trampoline(raw: *mut c_void) -> *mut c_void {
 }
 
 pub fn uv_thread_self() -> usize {
-    // SAFETY: `pthread_self` has no preconditions.
-    unsafe { libc_ext::pthread_self() }
+    libc_ext::pthread_self()
 }
 
 /// # Safety
@@ -301,13 +300,10 @@ pub unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> i32 {
         Ok(v) => v,
         Err(e) => return e,
     };
-    // SAFETY: `policy` was returned by `pthread_getschedparam`.
-    let (min, max) = unsafe {
-        (
-            libc_ext::sched_get_priority_min(policy),
-            libc_ext::sched_get_priority_max(policy),
-        )
-    };
+    let (min, max) = (
+        libc_ext::sched_get_priority_min(policy),
+        libc_ext::sched_get_priority_max(policy),
+    );
     let Some(mapped) = map_thread_priority(priority, min, max) else {
         return -EINVAL;
     };
@@ -337,8 +333,7 @@ pub fn uv_cpumask_size() -> i32 {
 pub fn uv_thread_getcpu() -> i32 {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: `sched_getcpu` has no preconditions.
-        let cpu = unsafe { libc_ext::sched_getcpu() };
+        let cpu = libc_ext::sched_getcpu();
         if cpu < 0 { -EINVAL } else { cpu }
     }
     #[cfg(not(target_os = "linux"))]

@@ -1345,8 +1345,7 @@ pub fn configure_startup_allocator() {
 
 /// Returns the Rust heap pages freed during startup to the OS.
 pub fn release_startup_heap() {
-    // SAFETY: `mi_collect` only walks mimalloc's own heap metadata.
-    unsafe { crate::ffi::libc_ext::mi_collect(true) };
+    crate::ffi::libc_ext::mi_collect(true);
 }
 
 #[cfg(test)]
@@ -1356,9 +1355,8 @@ mod mimalloc_option_tests {
     #[test]
     fn purge_delay_index_names_purge_delay() {
         // purge_delay defaults to 10 ms; options 14 and 16 around it default to 1 and 0.
-        // SAFETY: reading a mimalloc option only loads an integer.
         assert_eq!(
-            unsafe { crate::ffi::libc_ext::mi_option_get(super::MI_OPTION_PURGE_DELAY) },
+            crate::ffi::libc_ext::mi_option_get(super::MI_OPTION_PURGE_DELAY),
             10
         );
     }
