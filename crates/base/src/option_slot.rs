@@ -75,7 +75,7 @@ impl<'a> OptionSlot<'a> {
     }
 
     /// Address of the value.
-    pub const fn as_ptr(self) -> *mut c_void {
+    const fn as_ptr(self) -> *mut c_void {
         match self {
             Self::Boolean(option) => option.as_ptr().cast(),
             Self::Number(option) => option.as_ptr().cast(),

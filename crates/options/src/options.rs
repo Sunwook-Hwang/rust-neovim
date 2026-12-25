@@ -2229,7 +2229,6 @@ option_cb!(reovim_did_set_buftype, (args:*mut OptionSet) -> *const u8, {
 // OptionGetter moved to reovim_base::options_consts.
 #[repr(C)]
 pub struct OptionExpand<'a> {
-    pub variable: *mut u8,
     pub index: i32,
     pub value: *mut u8,
     pub append: bool,
@@ -2306,8 +2305,7 @@ export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, 
 });
 option_cb!(reovim_expand_set_chars_option, (args:*mut c_void, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let args = args.cast::<OptionExpand>();
-    let variable = (*args).variable.cast::<*mut u8>();
-    let list = variable == reovim_base::option_values::LISTCHARS.as_ptr() || variable == field::<*mut u8>(*crate::value::window::host::current_win(),WINDOW_LISTCHARS);
+    let list = (*args).index == ids::K_OPT_LISTCHARS;
     reovim_expand_set_opt_generic(args,if list { crate::options::retired::get_listchars_name } else { crate::options::retired::get_fillchars_name },matches_count,matches)
 });
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3579,7 +3577,7 @@ export!(reovim_ExpandStringSetting, (context:&Expand, regex:*mut c_void, count:*
     let callback = option.expand;
     let Some(callback) = callback else { return 0; };
     let set_argument = context.line.get().offset(*state.start_column as isize).cast_mut();
-    let mut args = OptionExpand{variable:current_slot(*state.index,*state.flags).as_ptr().cast(),index:*state.index,value:ptr::null_mut(),append:*state.append,include_original:!*state.append && *set_argument == 0,regex,context,set_argument};
+    let mut args = OptionExpand{index:*state.index,value:ptr::null_mut(),append:*state.append,include_original:!*state.append && *set_argument == 0,regex,context,set_argument};
     reovim_option_value2string(option,*state.flags);
     let value = reovim_escape_option_str_cmdline(crate::options::host::name_buffer());
     args.value = value;
