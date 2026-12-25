@@ -365,6 +365,11 @@ impl GridRect {
     }
 
     #[inline]
+    const fn from_grid(grid: &Grid) -> Self {
+        Self::new(grid.comp_row, grid.comp_col, grid.rows, grid.cols)
+    }
+
+    #[inline]
     fn contains(self, row: i32, col: i32) -> bool {
         row >= self.row
             && row < self.row + self.rows
@@ -666,7 +671,7 @@ fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags: i32) 
                     line_len,
                     bg_chars,
                     bg_attrs,
-                    |bg, fg, thru| crate::highlight::core::hl_blend_attrs(bg, fg, thru),
+                    crate::highlight::core::hl_blend_attrs_safe,
                 );
             }
             buf.fixup_span_wide_char(output, n, col as i64, &mut range);
@@ -727,18 +732,15 @@ fn compose_area(h: &Compositor, start_row: i64, end_row: i64, start: i64, end: i
         row += 1;
     }
 }
-unsafe fn compose_grid(h: &Compositor, grid: *mut Grid) {
+fn compose_grid(h: &Compositor, rect: GridRect) {
     if should_draw() {
-        // SAFETY: Caller guarantees `grid` is live.
-        let (sr, er, sc, ec) = unsafe {
-            (
-                (*grid).comp_row as i64,
-                ((*grid).comp_row + (*grid).rows) as i64,
-                (*grid).comp_col as i64,
-                ((*grid).comp_col + (*grid).cols) as i64,
-            )
-        };
-        compose_area(h, sr, er, sc, ec);
+        compose_area(
+            h,
+            rect.row as i64,
+            (rect.row + rect.rows) as i64,
+            rect.col as i64,
+            (rect.col + rect.cols) as i64,
+        );
     }
 }
 fn covered_above(h: &Compositor, row: i32) -> bool {
@@ -763,52 +765,22 @@ fn covered_above(h: &Compositor, row: i32) -> bool {
         )
     }
 }
-unsafe fn raise_grid(h: &Compositor, grid: *mut Grid, index: usize) {
-    // SAFETY: `grid` is in `layers` at `old <= index < layers.len()`.
+fn raise_grid(h: &Compositor, old: usize, grid_rect: GridRect, index: usize) {
+    with_comp_state(|s| s.layers[old..=index].rotate_left(1));
+    // SAFETY: `COMP_STATE.layers` contains live main-thread `Grid` pointers.
     unsafe {
-        let old = (*grid).comp_index;
-        with_comp_state(|s| s.layers[old..=index].rotate_left(1));
         for i in old..=index {
             let moved = layer_at(i);
             (*moved).comp_index = i;
             (*moved).pending_comp_index_update = true;
         }
-        let grid_rect = GridRect::new(
-            (*grid).comp_row,
-            (*grid).comp_col,
-            (*grid).rows,
-            (*grid).cols,
-        );
         for i in old..index {
             let other = layer_at(i);
-            let other_rect = GridRect::new(
-                (*other).comp_row,
-                (*other).comp_col,
-                (*other).rows,
-                (*other).cols,
-            );
+            let other_rect = GridRect::from_grid(&*other);
             let (sr, er, sc, ec) = grid_rect.intersect(other_rect);
             compose_area(h, sr, er, sc, ec);
         }
     }
-}
-macro_rules! export {
-    (safe $name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
-        #[allow(clippy::too_many_arguments)]
-        pub fn $name($($arg: $ty),*) -> $ret {
-            let $h = &Compositor;
-            $body
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
-        /// # Safety
-        /// Native compositor state is live; arguments obey the native UI contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees native compositor state and pointer arguments are live.
-            unsafe { let $h = &Compositor; $body }
-        }
-    };
 }
 macro_rules! internal {
     (safe $name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
@@ -897,7 +869,7 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         (*grid).comp_row = row; (*grid).comp_col = col; (*grid).comp_index = index; (*grid).pending_comp_index_update = true;
     }
     (*grid).comp_height = height; (*grid).comp_width = width;
-    if moved && valid && should_draw() { compose_area(h, (*grid).comp_row as i64, ((*grid).comp_row + (*grid).rows) as i64, (*grid).comp_col as i64, ((*grid).comp_col + (*grid).cols) as i64); }
+    if moved && valid { compose_grid(h, GridRect::from_grid(&*grid)); }
     moved
 });
 internal!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
@@ -916,10 +888,10 @@ internal!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
         (*moved).comp_index = i; (*moved).pending_comp_index_update = true;
     }
     (*grid).comp_index = 0; (*grid).pending_comp_index_update = true;
-    compose_grid(h, grid);
+    compose_grid(h, GridRect::from_grid(&*grid));
 });
 internal!(safe reovim_ui_comp_set_grid, (handle: i32) -> bool, _h, { set_grid(handle) });
-internal!(reovim_ui_comp_raise_grid, (grid: *mut Grid, index: usize) -> (), h, { raise_grid(h, grid, index); });
+internal!(reovim_ui_comp_raise_grid, (grid: *mut Grid, index: usize) -> (), h, { raise_grid(h, (*grid).comp_index, GridRect::from_grid(&*grid), index); });
 internal!(safe_unsafe reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> (), h, {
     if !set_grid(handle as i32) { return; }
     let grid = with_comp_state(|s| s.curgrid);
@@ -928,7 +900,7 @@ internal!(safe_unsafe reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, c
     if grid != h.default_grid() {
         let mut index = layer_count() - 1;
         while index > 1 && (*layer_at(index)).zindex > (*grid).zindex { index -= 1; }
-        if (*grid).comp_index < index { raise_grid(h, grid, index); }
+        if (*grid).comp_index < index { raise_grid(h, (*grid).comp_index, GridRect::from_grid(&*grid), index); }
     }
     if col >= (*h.default_grid()).cols || row >= (*h.default_grid()).rows { return; }
     retired::ui_composed_call_grid_cursor_goto(1, row as i64, col as i64);
@@ -936,7 +908,7 @@ internal!(safe_unsafe reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, c
 internal!(safe_unsafe reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, _h, {
     for i in (1..layer_count()).rev() {
         let grid = layer_at(i);
-        let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
+        let rect = GridRect::from_grid(&*grid);
         if (*grid).mouse_enabled && rect.contains(row, col) { return grid; }
     }
     if crate::ui::reovim_ui_has(6) {
@@ -954,22 +926,19 @@ internal!(safe_unsafe reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut G
 internal!(safe_unsafe reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h, {
     for i in (1..layer_count()).rev() {
         let grid = layer_at(i);
-        let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
+        let rect = GridRect::from_grid(&*grid);
         if rect.contains(row, col) { return grid; }
     }
     let mut win = *crate::value::window::host::first_win();
     while !win.is_null() {
         let win_ref = WindowRef::from_raw_unchecked(win);
         let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
-        let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
+        let rect = GridRect::from_grid(&*grid);
         if rect.contains(row, col) && !win_ref.read(win_fields::HIDE) { return grid; }
         win = win_ref.read(win_fields::NEXT).cast();
     }
     h.default_grid()
 });
-export!(safe reovim_compose_line, (row: i64, start: i64, end: i64, flags: i32) -> (), h, { compose_line(h, row, start, end, flags); });
-export!(safe reovim_compose_debug, (start_row: i64, end_row: i64, start: i64, end: i64, syntax: i32, delay: bool) -> (), h, { compose_debug(h, start_row, end_row, start, end, syntax, delay); });
-internal!(safe reovim_compose_area, (start_row: i64, end_row: i64, start: i64, end: i64) -> (), h, { compose_area(h, start_row, end_row, start, end); });
 internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64, clear: i64, attr: i64, flags: i32, chars: *const u32, attrs: *const i32) -> (), h, {
     if !should_draw() || !set_grid(handle as i32) { return; }
     let cur = with_comp_state(|s| s.curgrid);
@@ -1078,9 +1047,7 @@ internal!(safe reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64
     }
 });
 // Support bodies share the same kernels without adding to the original-function count.
-internal!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_grid(h, grid); });
-internal!(safe reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h, row) });
-internal!(safe reovim_debug_delay, (lines: i64) -> (), _h, { debug_delay(lines); });
+internal!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_grid(h, GridRect::from_grid(&*grid)); });
 
 /// Initializes compositor layer state with `default_grid`.
 pub fn reovim_ui_comp_init() {
@@ -1098,7 +1065,7 @@ pub fn reovim_ui_comp_free_all_mem() {
     });
     compose_line_buf_release();
 }
-export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), _h, { with_comp_state(CompositorState::attach); (*ui).composed=true; });
+internal!(reovim_ui_comp_attach, (ui: *mut RemoteUi) -> (), _h, { with_comp_state(CompositorState::attach); (*ui).composed = true; });
 /// Reports whether the compositor should draw grids to attached UIs.
 pub fn reovim_ui_comp_should_draw() -> bool {
     should_draw()
