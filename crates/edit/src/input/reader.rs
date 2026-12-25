@@ -5,26 +5,18 @@ use crate::cursor::{
     with_line_walker,
 };
 use crate::value::mbyte::Position;
-use core::{ffi::CStr, ptr};
-use reovim_base::key_input::{self, MAX_MAPPING};
+use core::{
+    ffi::CStr,
+    ops::{ControlFlow, Range},
+    ptr,
+    ptr::NonNull,
+};
+use reovim_base::key_input::{self, MAX_MAPPING, Typeahead};
 use reovim_base::key_text::merge_ctrl_modifiers;
 use reovim_base::live_state::{MappingOff, mode_state};
 use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
 
 pub(crate) const BEEP_FLAGS: u32 = 64;
-#[inline]
-pub(crate) fn compose(first: &core::ffi::CStr, second: &core::ffi::CStr, state: &mut i32) -> bool {
-    // SAFETY: `first` and `second` are NUL-terminated UTF-8 strings; grapheme globals are live.
-    unsafe {
-        crate::grapheme::reovim_composinglike(
-            first.as_ptr().cast(),
-            second.as_ptr().cast(),
-            state,
-            super::mapping::host::grapheme_break(),
-            reovim_base::live_state::arabic_shaping(),
-        )
-    }
-}
 #[inline]
 pub(crate) fn recursive_error() {
     crate::message::emsg_cstr(c"E223: Recursive mapping");
@@ -45,11 +37,17 @@ fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 
 /// Apply the language map under the same typing/mapping conditions as LANGMAP_ADJUST.
 pub fn language(character: i32, condition: bool) -> i32 {
+    language_of_key(character, condition, buffer::reovim_typebuf_maplen)
+}
+
+/// `language` when the caller knows how to get the number of mapped bytes in the typeahead.
+#[inline]
+fn language_of_key(character: i32, condition: bool, mapped: impl FnOnce() -> i32) -> i32 {
     if reovim_base::option_values::LANGMAP.first_byte() == 0
         || !condition
         || (!reovim_base::option_values::LANGREMAP.get()
             && if reovim_base::editor_globals::vgetc_busy() != 0 {
-                buffer::reovim_typebuf_maplen() != 0
+                mapped() != 0
             } else {
                 !reovim_base::editor_globals::key_typed()
             })
@@ -67,263 +65,279 @@ pub fn language(character: i32, condition: bool) -> i32 {
     }
 }
 
+/// The most of the typeahead that is compared with mappings: more than any mapping has.
+const COMPARED: usize = 64;
+const _: () = assert!(COMPARED > MAX_MAPPING as usize);
+
 /// Typed keys decoded once per mapping lookup (RS-059): the `K_SPECIAL` state machine, merged
 /// modifiers and 'langmap' give the same result for every candidate map.
-struct TypedKeys {
-    /// `decoded[i]` is the decoded key at typeahead position `i + 1`.
-    decoded: Vec<i32>,
+struct TypedKeys<'a> {
+    bytes: &'a [u8],
+    /// Bytes of `bytes` that come from a mapping.
+    mapped: i32,
+    /// `decoded[i]` is the decoded key at typeahead position `i + 1`, for `i < known`.
+    decoded: [i32; COMPARED],
+    known: usize,
     special: i32,
     modifiers: i32,
 }
 
-impl TypedKeys {
-    fn at(&mut self, index: usize, bytes: &[u8]) -> i32 {
-        while self.decoded.len() < index {
-            let mut character = bytes[self.decoded.len() + 1] as i32;
-            if self.special > 0 {
-                if self.special == 2 && character == 252 {
-                    self.modifiers = 1;
-                } else if self.special == 1 && self.modifiers == 1 {
-                    self.modifiers = character;
-                }
-                self.special -= 1;
-            } else {
-                if character == 128 {
-                    self.special = 2;
-                } else if merge_ctrl_modifiers(character, &mut self.modifiers) == character {
-                    character = language(character, true);
-                }
-                self.modifiers = 0;
-            }
-            self.decoded.push(character);
+impl<'a> TypedKeys<'a> {
+    fn new(bytes: &'a [u8], mapped: i32, special: i32) -> Self {
+        Self {
+            bytes,
+            mapped,
+            decoded: [0; COMPARED],
+            known: 0,
+            special,
+            modifiers: 0,
         }
-        self.decoded[index - 1]
+    }
+
+    fn decode_next(&mut self) {
+        let mut character = i32::from(self.bytes[self.known + 1]);
+        if self.special > 0 {
+            if self.special == 2 && character == 252 {
+                self.modifiers = 1;
+            } else if self.special == 1 && self.modifiers == 1 {
+                self.modifiers = character;
+            }
+            self.special -= 1;
+        } else {
+            if character == 128 {
+                self.special = 2;
+            } else if merge_ctrl_modifiers(character, &mut self.modifiers) == character {
+                character = language_of_key(character, true, || self.mapped);
+            }
+            self.modifiers = 0;
+        }
+        self.decoded[self.known] = character;
+        self.known += 1;
+    }
+
+    /// How many bytes at the start are those of a mapping with `keys`; the first byte is.
+    ///
+    /// The mappings of a leader key share their start: what an earlier one had decoded is
+    /// compared as it is, and only the bytes after it are decoded.
+    fn matched(&mut self, keys: &[u8]) -> usize {
+        let compared = self.bytes.len().min(keys.len());
+        let mut at = 1;
+        loop {
+            let end = compared.min(self.known + 1);
+            let decoded = &self.decoded[at - 1..end - 1];
+            let different = |(&key, &typed): (&u8, &i32)| i32::from(key) != typed;
+            if let Some(same) = keys[at..end].iter().zip(decoded).position(different) {
+                return at + same;
+            }
+            if end == compared {
+                return compared;
+            }
+            at = end;
+            self.decode_next();
+        }
     }
 }
 
-/// The start of the typeahead: enough to compare any mapping with, however much text waits.
-struct FirstKeys {
-    bytes: [u8; Self::SIZE],
-    flags: [u8; Self::SIZE],
-    /// Length of all the typeahead.
+/// The first key of the typeahead, for which no mapping applies.
+struct FirstKey {
+    byte: u8,
+    noremap: u8,
+    mapped: bool,
+    silent: bool,
+}
+
+impl FirstKey {
+    fn of(typeahead: &Typeahead) -> Self {
+        Self {
+            byte: typeahead.text()[0],
+            noremap: typeahead.flags()[0],
+            mapped: typeahead.mapped() != 0,
+            silent: typeahead.is_silent(),
+        }
+    }
+}
+
+/// A mapping whose keys are all typed.
+struct Candidate {
+    entry: NonNull<mapping::MapBlock>,
+    length: usize,
+    language: bool,
+    nowait: bool,
+}
+
+/// The mapping that applies to the first `length` bytes of the typeahead.
+struct Selected {
+    entry: NonNull<mapping::MapBlock>,
     length: i32,
+    /// Bytes at the start of the typeahead that come from a mapping, and whether it is silent.
     mapped: i32,
     silent: bool,
 }
 
-impl FirstKeys {
-    const SIZE: usize = 64;
-
-    fn read() -> Self {
-        key_input::with(|keys| {
-            let typeahead = &keys.typeahead;
-            let (text, flags) = (typeahead.text(), typeahead.flags());
-            let (bytes, flags) = match (text.first_chunk(), flags.first_chunk()) {
-                (Some(bytes), Some(flags)) => (*bytes, *flags),
-                _ => {
-                    let mut first = ([0; Self::SIZE], [0; Self::SIZE]);
-                    first.0[..text.len()].copy_from_slice(text);
-                    first.1[..flags.len()].copy_from_slice(flags);
-                    first
-                }
-            };
-            Self {
-                bytes,
-                flags,
-                length: typeahead.len(),
-                mapped: typeahead.mapped(),
-                silent: typeahead.is_silent(),
-            }
-        })
-    }
-
-    /// How many bytes of the typeahead are in `bytes`.
-    fn known(&self) -> usize {
-        Self::SIZE.min(self.length as usize)
-    }
+/// What the start of the typeahead is.
+enum Found {
+    Nothing,
+    Key(FirstKey),
+    Mapping(Selected),
+    /// More keys are needed to tell; `key`: to complete the first key.
+    Incomplete {
+        key: bool,
+    },
+    /// The first `compared + 1` bytes can hold a modifier to simplify; if they do not,
+    /// `selected` applies, or no mapping.
+    Modified {
+        compared: i32,
+        selected: Option<Selected>,
+    },
 }
 
-const _: () = assert!(FirstKeys::SIZE > MAX_MAPPING as usize);
-
-/// # Safety
-/// The lists of mappings are valid; an expression mapping may change them.
-unsafe fn handle_mapping(
-    waiting: &FirstKeys,
-    key_length: &mut i32,
-    timed_out: bool,
-    depth: &mut i32,
-) -> i32 {
-    unsafe {
+/// Compares the typeahead with the mappings. It is read in place, so nothing in here may read or
+/// change the waiting keys by another way, show a message or run a script.
+fn look_up(timed_out: bool) -> Found {
+    // This can show an error, so it goes first.
+    let mappings_off = MappingOff::is_active();
+    let completing = !mappings_off && buffer::reovim_at_ins_compl_key();
+    key_input::with(|keys| {
+        let typeahead = &keys.typeahead;
+        let (text, flags) = (typeahead.text(), typeahead.flags());
+        let Some(&first_byte) = text.first() else {
+            return Found::Nothing;
+        };
+        let bytes = &text[..text.len().min(COMPARED)];
+        let mapped = typeahead.mapped();
         let mode = mode_state();
-        let real_mode = state::reovim_get_real_state();
-        let bytes = &waiting.bytes[..waiting.known()];
-        let plug = bytes.starts_with(&[128, 253, 83]);
-        let mut first = i32::from(waiting.bytes[0]);
-        let mut keylen = *key_length;
-        let mut selected: *mut mapping::MapBlock = ptr::null_mut();
-        let mut best_length = 0;
+        let mut first = i32::from(first_byte);
         let mut maximum_match = 0;
-        if !MappingOff::is_active()
-            && (reovim_base::editor_globals::no_zero_mapping() == 0 || first != b'0' as i32)
-            && (waiting.mapped == 0 || plug || waiting.flags[0] & 5 == 0)
+        let mut best: Option<Candidate> = None;
+        let plug = bytes.starts_with(&[128, 253, 83]);
+        if !mappings_off
+            && (reovim_base::editor_globals::no_zero_mapping() == 0 || first_byte != b'0')
+            && (mapped == 0 || plug || flags[0] & 5 == 0)
             && !(reovim_base::option_values::PASTE.get() && mode & 24 != 0)
-            && !(mode == 0x2001 && (first == 13 || first == 32))
+            && !(mode == 0x2001 && matches!(first_byte, 13 | b' '))
             && mode != 0x3000
-            && !buffer::reovim_at_ins_compl_key()
+            && !completing
         {
-            let initial_special = if first == 128 { 2 } else { 0 };
-            if initial_special == 0 {
-                first = language(first, mode & 24 == 0 && real_mode != 64);
+            let real_mode = state::reovim_get_real_state();
+            let special = if first == 128 { 2 } else { 0 };
+            if special == 0 {
+                first = language_of_key(first, mode & 24 == 0 && real_mode != 64, || mapped);
             }
-            let mut entry = mapping::reovim_get_buf_maphash_list(real_mode, first);
-            let mut global = mapping::reovim_get_maphash_list(real_mode, first);
-            if entry.is_null() {
-                entry = global;
-                global = ptr::null_mut();
-            }
-            let mut best: *mut mapping::MapBlock = ptr::null_mut();
-            // RS-059: the typed keys decode the same way for every candidate map, so decode
-            // each position once, on first use, and compare candidates against the cache.
-            let mut typed = TypedKeys {
-                decoded: Vec::new(),
-                special: initial_special,
-                modifiers: 0,
-            };
-            while !entry.is_null() {
-                if *(*entry).keys as i32 == first
-                    && (*entry).mode & real_mode != 0
-                    && ((*entry).mode & 32 == 0 || waiting.mapped == 0)
+            // Made for the first candidate: most keys have none.
+            let mut typed: Option<TypedKeys> = None;
+            let mut needs_more = false;
+            mapping::visit_candidates(real_mode, first, |entry, keys| {
+                if keys.first().is_none_or(|&key| i32::from(key) != first)
+                    || entry.mode & real_mode == 0
+                    || (entry.mode & 32 != 0 && mapped != 0)
                 {
-                    let mut matched = 1;
-                    while (matched as usize) < bytes.len() {
-                        let character = typed.at(matched as usize, bytes);
-                        if *(*entry).keys.add(matched as usize) as i32 != character {
-                            break;
-                        }
-                        matched += 1;
-                    }
-                    // ASCII lead bytes cannot exceed a nonempty decoded cluster.
-                    // Keep escaped/non-ASCII mapping and composing checks intact.
-                    if !(0..128).contains(&first) {
-                        let mut mapping_keys = (*entry).keys.cast_const();
-                        let mut decoded = [0u8; 6];
-                        let unescaped = crate::text_unicode::reovim_text_mb_unescape(
-                            &mut mapping_keys,
-                            decoded.as_mut_ptr(),
-                            128,
-                            254,
-                            88,
-                        );
-                        if !unescaped.is_null()
-                            && crate::grapheme::reovim_utf_byte2len(first)
-                                > crate::grapheme::cluster_from_length_with::<false>(
-                                    unescaped,
-                                    usize::MAX,
-                                    crate::utf8::byte_length(unescaped, usize::MAX),
-                                    |first, second, state| {
-                                        compose(
-                                            core::ffi::CStr::from_ptr(first.cast()),
-                                            core::ffi::CStr::from_ptr(second.cast()),
-                                            &mut *state,
-                                        )
-                                    },
-                                )
-                        {
-                            matched = 0;
-                        }
-                    }
-                    keylen = (*entry).key_length;
-                    if matched == keylen || (matched == waiting.length && matched < keylen) {
-                        let script_allowed = waiting.flags[0] != 2
-                            || (*(*entry).keys == 128
-                                && *(*entry).keys.add(1) == 253
-                                && *(*entry).keys.add(2) == 82);
-                        let remappable = waiting.flags[..matched as usize]
-                            .iter()
-                            .all(|flag| flag & 5 == 0);
-                        if script_allowed && (plug || remappable) {
-                            if keylen > waiting.length {
-                                if !timed_out && (best.is_null() || (*best).nowait == 0) {
-                                    keylen = -2;
-                                    selected = entry;
-                                    break;
-                                }
-                            } else if keylen > best_length
-                                || (keylen == best_length
-                                    && !best.is_null()
-                                    && (*best).mode & 32 == 0
-                                    && (*entry).mode & 32 != 0)
-                            {
-                                best = entry;
-                                best_length = keylen;
-                            }
-                        }
-                    } else {
-                        maximum_match = maximum_match.max(matched);
-                    }
+                    return ControlFlow::Continue(());
                 }
-                if (*entry).next.is_null() {
-                    entry = global;
-                    global = ptr::null_mut();
-                } else {
-                    entry = (*entry).next;
+                let typed = typed.get_or_insert_with(|| TypedKeys::new(bytes, mapped, special));
+                let mut matched = typed.matched(keys);
+                // ASCII lead bytes cannot exceed a nonempty decoded cluster.
+                if !(0..128).contains(&first) && is_part_of_character(first, keys) {
+                    matched = 0;
                 }
-            }
-            if keylen != -2 && !best.is_null() {
-                selected = best;
-                keylen = best_length;
+                if matched != keys.len() && matched != text.len() {
+                    maximum_match = maximum_match.max(matched);
+                    return ControlFlow::Continue(());
+                }
+                let script_allowed = flags[0] != 2 || keys.starts_with(&[128, 253, 82]);
+                let remappable = || flags[..matched].iter().all(|flag| flag & 5 == 0);
+                if !script_allowed || !(plug || remappable()) {
+                    return ControlFlow::Continue(());
+                }
+                if keys.len() > text.len() {
+                    if !timed_out && best.as_ref().is_none_or(|best| !best.nowait) {
+                        needs_more = true;
+                        return ControlFlow::Break(());
+                    }
+                } else if best.as_ref().is_none_or(|best| {
+                    keys.len() > best.length
+                        || (keys.len() == best.length && !best.language && entry.mode & 32 != 0)
+                }) {
+                    best = Some(Candidate {
+                        entry: NonNull::from(entry),
+                        length: keys.len(),
+                        language: entry.mode & 32 != 0,
+                        nowait: entry.nowait != 0,
+                    });
+                }
+                ControlFlow::Continue(())
+            });
+            if needs_more {
+                return Found::Incomplete { key: false };
             }
         }
-        if (selected.is_null() || maximum_match > best_length) && keylen != -2 {
-            if !MappingOff::is_active() || reovim_base::editor_globals::allow_keys() != 0 {
-                if first == 128
-                    && (waiting.length < 2 || (waiting.bytes[1] == 252 && waiting.length < 4))
-                {
-                    keylen = -1;
-                } else if bytes[0] != 128
-                    && (maximum_match == 0
-                        || !bytes[..bytes.len().min(maximum_match as usize + 1)].contains(&128))
-                {
-                    keylen = 0;
-                } else {
-                    keylen = buffer::reovim_check_simplify_modifier(maximum_match + 1);
-                    if keylen < 0 {
-                        return 0;
-                    }
-                }
-            } else {
-                keylen = 0;
-            }
-            if keylen == 0 && selected.is_null() {
-                *key_length = keylen;
-                return 1;
-            }
-            if keylen > 0 {
-                *key_length = keylen;
-                return 2;
-            }
-            if keylen >= 0 {
-                keylen = best_length;
-            }
-        }
-        let (length, mapped, silent) = key_input::with(|keys| {
-            let typeahead = &keys.typeahead;
-            (
-                typeahead.len(),
-                typeahead.mapped().max(0),
-                typeahead.is_silent(),
-            )
+        let best_length = best.as_ref().map_or(0, |best| best.length);
+        let selected = best.map(|best| Selected {
+            entry: best.entry,
+            length: best.length as i32,
+            mapped: mapped.max(0),
+            silent: typeahead.is_silent(),
         });
-        if keylen < 0 || keylen > length {
-            *key_length = keylen;
-            return 3;
+        if (selected.is_none() || maximum_match > best_length)
+            && (!mappings_off || reovim_base::editor_globals::allow_keys() != 0)
+        {
+            if first == 128 && (text.len() < 2 || (text[1] == 252 && text.len() < 4)) {
+                return Found::Incomplete { key: true };
+            }
+            if first_byte == 128
+                || (maximum_match != 0
+                    && bytes[..bytes.len().min(maximum_match + 1)].contains(&128))
+            {
+                return Found::Modified {
+                    compared: maximum_match as i32,
+                    selected,
+                };
+            }
         }
-        let mapping_mode = (*selected).mode;
-        if keylen > mapped && mapping_mode & 32 == 0 {
-            let typed = FirstKeys::read();
-            buffer::record(&typed.bytes[mapped as usize..keylen as usize]);
+        match selected {
+            Some(selected) => Found::Mapping(selected),
+            None => Found::Key(FirstKey::of(typeahead)),
         }
-        reovim_base::editor_globals::set_cmd_silent(silent);
+    })
+}
+
+/// Whether the key `first` is only the first byte of the character that `keys` start with.
+/// Not a part of `look_up`, which would do half of it for each key.
+#[inline(never)]
+fn is_part_of_character(first: i32, keys: &[u8]) -> bool {
+    crate::text_unicode::mb_unescape_slice(keys, 128, 254, 88).is_some_and(
+        |(_, character, length)| {
+            crate::grapheme::reovim_utf_byte2len(first) as usize
+                > crate::grapheme::cluster_len_slice::<false>(
+                    &character[..length],
+                    reovim_base::live_state::arabic_shaping(),
+                    |one, two, state| {
+                        crate::utf8proc::grapheme_break_stateful(one, two, Some(state))
+                    },
+                )
+        },
+    )
+}
+
+/// Notes that these keys of the typeahead, typed and the keys of a mapping, were read.
+fn record_waiting(typed: Range<usize>) {
+    let mut keys = [0; MAX_MAPPING as usize];
+    let keys = &mut keys[..typed.len()];
+    key_input::with(|input| keys.copy_from_slice(&input.typeahead.text()[typed]));
+    buffer::record(keys);
+}
+
+/// Puts the text of the mapping `selected` in the place of its keys; false after an error.
+///
+/// # Safety
+/// `look_up` found it, and since then no mapping changed. An expression mapping may change them.
+unsafe fn apply_mapping(selected: &Selected, depth: &mut i32) -> bool {
+    let (entry, keylen) = (selected.entry.as_ptr(), selected.length);
+    unsafe {
+        let mapping_mode = (*entry).mode;
+        if keylen > selected.mapped && mapping_mode & 32 == 0 {
+            record_waiting(selected.mapped as usize..keylen as usize);
+        }
+        reovim_base::editor_globals::set_cmd_silent(selected.silent);
         buffer::delete_typeahead(keylen as usize, 0);
         *depth += 1;
         if *depth as i64 >= reovim_base::option_values::MAXMAPDEPTH.get() {
@@ -335,8 +349,7 @@ unsafe fn handle_mapping(
             }
             buffer::reovim_flush_buffers(0);
             *depth = 0;
-            *key_length = keylen;
-            return 0;
+            return false;
         }
         if reovim_base::editor_globals::visual_active()
             && reovim_base::editor_globals::visual_select()
@@ -346,10 +359,10 @@ unsafe fn handle_mapping(
             buffer::insert_typeahead(&[128, 245, 88], -1, 0, true, false);
         }
         // An expression can delete/redefine the selected entry. Snapshot before it runs.
-        let expression = (*selected).expression != 0;
-        let remap = (*selected).noremap;
-        let silent = (*selected).silent != 0;
-        let alternate = (*selected).alternate;
+        let expression = (*entry).expression != 0;
+        let remap = (*entry).noremap;
+        let silent = (*entry).silent != 0;
+        let alternate = (*entry).alternate;
         let alternate_length = if alternate.is_null() {
             0
         } else {
@@ -364,13 +377,12 @@ unsafe fn handle_mapping(
             let previous_error = reovim_base::editor_globals::did_emsg();
             reovim_base::editor_globals::set_vgetc_busy(0);
             reovim_base::editor_globals::set_may_garbage_collect(false);
-            saved_keys =
-                crate::input::save_string((*selected).keys, (*selected).key_length as usize);
+            saved_keys = crate::input::save_string((*entry).keys, (*entry).key_length as usize);
             if !alternate.is_null() {
                 saved_alternate =
                     crate::input::save_string((*alternate).keys, alternate_length as usize);
             }
-            replacement = mapping::reovim_eval_map_expr(selected, 0);
+            replacement = mapping::reovim_eval_map_expr(entry, 0);
             if replacement.is_null() || *replacement == 0 {
                 if previous_error != reovim_base::editor_globals::did_emsg() {
                     crate::input::free(replacement.cast());
@@ -390,7 +402,7 @@ unsafe fn handle_mapping(
             reovim_base::editor_globals::set_vgetc_busy(busy);
             reovim_base::editor_globals::set_may_garbage_collect(collect);
         } else {
-            replacement = (*selected).text;
+            replacement = (*entry).text;
         }
         let inserted = if replacement.is_null() {
             false
@@ -403,7 +415,7 @@ unsafe fn handle_mapping(
                 (saved_keys, saved_alternate)
             } else {
                 (
-                    (*selected).keys,
+                    (*entry).keys,
                     if alternate.is_null() {
                         ptr::null_mut()
                     } else {
@@ -441,8 +453,7 @@ unsafe fn handle_mapping(
         };
         crate::input::free(saved_keys.cast());
         crate::input::free(saved_alternate.cast());
-        *key_length = keylen;
-        if inserted { 2 } else { 0 }
+        inserted
     }
 }
 
@@ -656,7 +667,6 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                     super::os::reovim_os_breakcheck();
                     reovim_base::editor_globals::set_ctrl_c_interrupts(true);
                 }
-                let mut key_length = 0;
                 if reovim_base::editor_globals::got_int() {
                     character = buffer::inchar_slice(&mut [0; READ_SIZE], 0);
                     character = if (character != 0 || buffer::reovim_typebuf_maplen() != 0)
@@ -673,35 +683,49 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                     reovim_base::editor_globals::set_cmd_silent(false);
                     break;
                 }
-                let waiting = FirstKeys::read();
-                if waiting.length > 0 {
-                    // SAFETY: the lists of mappings are valid between two keys.
-                    let mapped =
-                        unsafe { handle_mapping(&waiting, &mut key_length, timed_out, &mut depth) };
-                    match mapped {
-                        2 => continue,
-                        0 => {
+                let mut found = look_up(timed_out);
+                if let Found::Modified { compared, selected } = found {
+                    found = match buffer::reovim_check_simplify_modifier(compared + 1) {
+                        ..0 => {
                             character = -1;
                             break;
                         }
-                        1 => {
-                            // No mapping applies and the typeahead is as it was read.
-                            character = i32::from(waiting.bytes[0]);
-                            if advance {
-                                reovim_base::editor_globals::set_cmd_silent(waiting.silent);
-                                reovim_base::editor_globals::set_key_typed(waiting.mapped == 0);
-                                if waiting.mapped == 0 {
-                                    buffer::record(&waiting.bytes[..1]);
-                                }
-                                super::buffer::retired::with_getchar_state(|s| {
-                                    s.key_noremap = i32::from(waiting.flags[0]);
-                                });
-                                buffer::delete_typeahead(1, 0);
+                        0 => match selected {
+                            Some(selected) => Found::Mapping(selected),
+                            None => {
+                                Found::Key(key_input::with(|keys| FirstKey::of(&keys.typeahead)))
                             }
-                            break;
+                        },
+                        _ => continue,
+                    };
+                }
+                let mut incomplete_key = false;
+                match found {
+                    Found::Mapping(selected) => {
+                        // SAFETY: the lists of mappings did not change since `look_up`.
+                        if unsafe { apply_mapping(&selected, &mut depth) } {
+                            continue;
                         }
-                        _ => {}
+                        character = -1;
+                        break;
                     }
+                    Found::Key(key) => {
+                        character = i32::from(key.byte);
+                        if advance {
+                            reovim_base::editor_globals::set_cmd_silent(key.silent);
+                            reovim_base::editor_globals::set_key_typed(!key.mapped);
+                            if !key.mapped {
+                                buffer::record(&[key.byte]);
+                            }
+                            super::buffer::retired::with_getchar_state(|s| {
+                                s.key_noremap = i32::from(key.noremap);
+                            });
+                            buffer::delete_typeahead(1, 0);
+                        }
+                        break;
+                    }
+                    Found::Incomplete { key } => incomplete_key = key,
+                    Found::Nothing | Found::Modified { .. } => {}
                 }
                 character = 0;
                 let mut shown_at = screen_position();
@@ -712,7 +736,7 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                     && buffer::reovim_typebuf_maplen() == 0
                     && mode_state() & 16 != 0
                     && (reovim_base::option_values::TIMEOUT.get()
-                        || (key_length == -1 && reovim_base::option_values::TTIMEOUT.get()))
+                        || (incomplete_key && reovim_base::option_values::TTIMEOUT.get()))
                 {
                     let mut typed = [0; 4];
                     character = buffer::inchar_slice(&mut typed, 25);
@@ -806,10 +830,10 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                     0
                 } else if length == 0
                     || !(reovim_base::option_values::TIMEOUT.get()
-                        || (reovim_base::option_values::TTIMEOUT.get() && key_length == -1))
+                        || (reovim_base::option_values::TTIMEOUT.get() && incomplete_key))
                 {
                     -1
-                } else if key_length == -1 && reovim_base::option_values::TTIMEOUTLEN.get() >= 0 {
+                } else if incomplete_key && reovim_base::option_values::TTIMEOUTLEN.get() >= 0 {
                     reovim_base::option_values::TTIMEOUTLEN.get() as i32
                 } else {
                     reovim_base::option_values::TIMEOUTLEN.get() as i32

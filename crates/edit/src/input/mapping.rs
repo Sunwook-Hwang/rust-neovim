@@ -1151,6 +1151,35 @@ fn free(link: &mut *mut MapBlock) {
 export!(reovim_mapblock_free,(link:*mut *mut MapBlock)->(),h,{free(&mut *link);});
 export!(safe reovim_get_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*host::global_maps().add(hash(mode,first))});
 export!(safe reovim_get_buf_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*head(reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer()),true,false,hash(mode,first))});
+/// Shows `visit` the mappings whose keys can start with `first`, with those keys: the ones of the
+/// current buffer, then the global ones, until it breaks. `visit` must not change a mapping.
+#[inline]
+pub(super) fn visit_candidates(
+    mode: i32,
+    first: i32,
+    mut visit: impl FnMut(&MapBlock, &[u8]) -> core::ops::ControlFlow<()>,
+) {
+    let mut entry = reovim_get_buf_maphash_list(mode, first);
+    let mut global = reovim_get_maphash_list(mode, first);
+    loop {
+        if entry.is_null() {
+            entry = core::mem::replace(&mut global, core::ptr::null_mut());
+        }
+        // SAFETY: a list holds live mappings, and the keys of each are `key_length` bytes long.
+        let Some((map, keys)) = (unsafe {
+            entry.as_ref().map(|map| {
+                let keys = core::slice::from_raw_parts(map.keys, map.key_length as usize);
+                (map, keys)
+            })
+        }) else {
+            return;
+        };
+        if visit(map, keys).is_break() {
+            return;
+        }
+        entry = map.next;
+    }
+}
 export!(reovim_map_mode_to_chars,(mode:i32,buffer:*mut u8)->(),_h,{
     format_map_mode_chars(mode, &mut *buffer.cast::<[u8; 7]>());
 });
