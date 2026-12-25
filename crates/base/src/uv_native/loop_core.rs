@@ -157,7 +157,7 @@ impl Drop for LoopInner {
 #[repr(C)]
 pub struct NativeLoop {
     pub data: *mut c_void,
-    state: *mut LoopInner,
+    state: Option<Box<LoopInner>>,
 }
 
 const _: () = assert!(core::mem::size_of::<NativeLoop>() <= 1072);
@@ -166,7 +166,7 @@ impl NativeLoop {
     pub const fn zeroed() -> Self {
         Self {
             data: ptr::null_mut(),
-            state: ptr::null_mut(),
+            state: None,
         }
     }
 }
@@ -332,18 +332,16 @@ fn create_nonblock_pipe() -> Result<(File, File), i32> {
 impl NativeLoop {
     #[inline]
     fn inner(&self) -> &LoopInner {
-        debug_assert!(!self.state.is_null());
-        // SAFETY: `state` is private to this module and non-null for every live `NativeLoop`
-        // between `uv_loop_init` and `uv_loop_close`.
-        unsafe { &*self.state }
+        self.state
+            .as_deref()
+            .expect("NativeLoop must be initialized")
     }
 
     #[inline]
     fn inner_mut(&mut self) -> &mut LoopInner {
-        debug_assert!(!self.state.is_null());
-        // SAFETY: `state` is private to this module and non-null for every live `NativeLoop`
-        // between `uv_loop_init` and `uv_loop_close`.
-        unsafe { &mut *self.state }
+        self.state
+            .as_deref_mut()
+            .expect("NativeLoop must be initialized")
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -467,19 +465,17 @@ impl NativeLoop {
     /// Thread-safe wakeup of the poller via the non-blocking self-pipe.
     #[allow(dead_code)]
     pub fn wake(&self) {
-        if self.state.is_null() {
-            return;
+        if let Some(inner) = self.state.as_deref() {
+            wake_shared(&inner.sync);
         }
-        wake_shared(&self.inner().sync);
     }
 
     /// Thread-safe completion push from the worker threadpool.
     #[allow(dead_code)]
     pub fn post_completion(&self, item: Completion) {
-        if self.state.is_null() {
-            return;
+        if let Some(inner) = self.state.as_deref() {
+            post_completion_shared(&inner.sync, item);
         }
-        post_completion_shared(&self.inner().sync, item);
     }
 
     /// Register or update an fd watcher on this loop's `Poller`.
@@ -713,7 +709,7 @@ pub unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
     if let Err(e) = poller.set_interest(wakeup_rd.as_raw_fd(), TOKEN_WAKEUP, true, false) {
         return e;
     }
-    let inner = Box::into_raw(Box::new(LoopInner {
+    let inner = Box::new(LoopInner {
         poller,
         wakeup_rd,
         now_ms: uv_hrtime() / 1_000_000,
@@ -740,12 +736,12 @@ pub unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
             wakeup_wr: Some(wakeup_wr),
         })),
         ready_buf: Vec::with_capacity(64),
-    }));
+    });
     // SAFETY: Caller provides writable `NativeLoop` storage.
     unsafe {
         loop_.cast::<NativeLoop>().write(NativeLoop {
             data: ptr::null_mut(),
-            state: inner,
+            state: Some(inner),
         });
     }
     0
@@ -758,17 +754,14 @@ pub unsafe fn uv_loop_close(loop_: *mut c_void) -> i32 {
         return -EINVAL;
     }
     // SAFETY: Caller supplies an initialized `NativeLoop`.
-    unsafe {
-        let lp = &mut *loop_.cast::<NativeLoop>();
-        if lp.state.is_null() {
-            return 0;
-        }
-        if !lp.inner().handles.is_empty() || lp.inner().active_reqs > 0 {
-            return -EBUSY;
-        }
-        let _ = Box::from_raw(lp.state);
-        lp.state = ptr::null_mut();
+    let lp = unsafe { &mut *loop_.cast::<NativeLoop>() };
+    let Some(inner) = lp.state.as_deref() else {
+        return 0;
+    };
+    if !inner.handles.is_empty() || inner.active_reqs > 0 {
+        return -EBUSY;
     }
+    lp.state = None;
     0
 }
 
