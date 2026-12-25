@@ -166,13 +166,18 @@ fn skipped() -> &'static AtomicI16 {
     }
 }
 
+/// Whether the log is open and leaves out records of `level`.
+pub(super) fn below_minimum(level: i32) -> bool {
+    LOG_FILE.get().is_some() && level < reovim_base::editor_globals::g_min_log_level()
+}
+
 pub(super) fn log(record: &Record<'_>) -> bool {
     static REPORTED_RECURSION: AtomicBool = AtomicBool::new(false);
     if LOG_FILE.get().is_none() {
         skipped().fetch_add(1, Ordering::Relaxed);
         return false;
     }
-    if record.level < reovim_base::editor_globals::g_min_log_level() {
+    if below_minimum(record.level) {
         return false;
     }
     let lock = LogLock::new();

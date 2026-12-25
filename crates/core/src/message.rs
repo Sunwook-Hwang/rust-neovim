@@ -3600,59 +3600,45 @@ pub extern "C-unwind" fn reovim_wait_return(redraw: i32) {
     wait_return(redraw)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SourceLocation {
-    /// NUL-terminated source name bytes, if present.
-    name: Option<Vec<u8>>,
+/// The script line that runs.
+#[derive(Clone, Copy)]
+struct SourceLocation<'a> {
+    name: Option<&'a [u8]>,
     line: i32,
 }
 
-impl SourceLocation {
-    #[inline]
-    fn name_bytes(&self) -> Option<&[u8]> {
-        self.name
-            .as_deref()
-            .map(|v| &v[..v.len().saturating_sub(1)])
-    }
-}
-
-fn current_source_location() -> Option<SourceLocation> {
-    // SAFETY: `host::source_stack()` is a main-thread `GArray` of `SourceFrame` entries.
-    unsafe {
+/// Runs `f` with the script line on top of the execution stack; `f` must not change that stack.
+fn with_source_location<R>(f: impl FnOnce(SourceLocation<'_>) -> R) -> R {
+    // SAFETY: the stack is an array of `SourceFrame` that only the main thread uses, and a name that
+    // is not null ends with a NUL and lives as long as its frame.
+    let location = unsafe {
         let stack = &*host::source_stack();
         if stack.data.is_null() || stack.len <= 0 {
-            return None;
+            SourceLocation {
+                name: None,
+                line: 0,
+            }
+        } else {
+            let frame = &*stack
+                .data
+                .cast::<SourceFrame>()
+                .add((stack.len - 1) as usize);
+            SourceLocation {
+                name: (!frame.name.is_null())
+                    .then(|| core::ffi::CStr::from_ptr(frame.name.cast()).to_bytes()),
+                line: frame.line,
+            }
         }
-        let frame = &*stack
-            .data
-            .cast::<SourceFrame>()
-            .add((stack.len - 1) as usize);
-        let name = (!frame.name.is_null()).then(|| {
-            let bytes = core::ffi::CStr::from_ptr(frame.name.cast()).to_bytes();
-            let mut owned = Vec::with_capacity(bytes.len() + 1);
-            owned.extend_from_slice(bytes);
-            owned.push(0);
-            owned
-        });
-        Some(SourceLocation {
-            name,
-            line: frame.line,
-        })
-    }
-}
-fn other_source() -> bool {
-    let Some(loc) = current_source_location() else {
-        return false;
     };
-    let Some(bytes) = loc.name_bytes() else {
-        return false;
-    };
-    SOURCE_TRACKER.with(|s| s.borrow().is_different_name(bytes))
+    f(location)
 }
-fn error_source_bytes() -> Option<Vec<u8>> {
-    let loc = current_source_location()?;
-    let fallback = loc.name_bytes()?;
-    if !other_source() {
+/// Whether `name` is not the script that the last message named.
+fn other_source(name: &[u8]) -> bool {
+    SOURCE_TRACKER.with(|s| s.borrow().is_different_name(name))
+}
+fn error_source_bytes(location: SourceLocation<'_>) -> Option<Vec<u8>> {
+    let fallback = location.name?;
+    if !other_source(fallback) {
         return None;
     }
     // SAFETY: `retired::estack_sfile(0)` returns null or an owned NUL-terminated C string to free.
@@ -3673,12 +3659,11 @@ fn error_source_bytes() -> Option<Vec<u8>> {
     out.truncate(len + 1);
     Some(out)
 }
-fn error_line_bytes() -> Option<Vec<u8>> {
-    let loc = current_source_location()?;
-    let bytes = loc.name_bytes()?;
-    if SOURCE_TRACKER.with(|s| s.borrow().needs_line(bytes, loc.line)) {
+fn error_line_bytes(location: SourceLocation<'_>) -> Option<Vec<u8>> {
+    let name = location.name?;
+    if SOURCE_TRACKER.with(|s| s.borrow().needs_line(name, location.line)) {
         let mut out = vec![0u8; 32];
-        let len = format_error_line_num(loc.line, &mut out);
+        let len = format_error_line_num(location.line, &mut out);
         out.truncate(len + 1);
         return Some(out);
     }
@@ -3690,30 +3675,25 @@ fn source(highlight: i32) {
     }
     host::source_recursive().store(true, core::sync::atomic::Ordering::Relaxed);
     reovim_base::editor_globals::adjust_no_wait_return(1);
-    if let Some(text) = error_source_bytes() {
+    if let Some(text) = with_source_location(error_source_bytes) {
         reovim_base::editor_globals::set_msg_scroll(1);
         let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
         msg_keep_cstr(cstr, highlight, false, false);
     }
-    if let Some(text) = error_line_bytes() {
+    if let Some(text) = with_source_location(error_line_bytes) {
         let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
         msg_keep_cstr(cstr, retired::HLF_N, false, false);
-        if let Some(loc) = current_source_location() {
-            SOURCE_TRACKER.with(|s| s.borrow_mut().set_line(loc.line));
-        }
+        with_source_location(|loc| SOURCE_TRACKER.with(|s| s.borrow_mut().set_line(loc.line)));
     }
-    let loc = current_source_location();
-    let name = loc.as_ref().and_then(SourceLocation::name_bytes);
-    if name.is_none() || other_source() {
-        match name {
-            None => SOURCE_TRACKER.with(|s| s.borrow_mut().set_name(None)),
-            Some(bytes) => {
-                SOURCE_TRACKER.with(|s| s.borrow_mut().set_name(Some(bytes)));
-                if !redirecting() {
-                    put_character(10, highlight);
-                }
-            }
+    let named_now = with_source_location(|loc| {
+        let changed = loc.name.is_none_or(other_source);
+        if changed {
+            SOURCE_TRACKER.with(|s| s.borrow_mut().set_name(loc.name));
         }
+        changed && loc.name.is_some()
+    });
+    if named_now && !redirecting() {
+        put_character(10, highlight);
     }
     reovim_base::editor_globals::adjust_no_wait_return(-1);
     host::source_recursive().store(false, core::sync::atomic::Ordering::Relaxed);
@@ -3731,9 +3711,16 @@ fn error_not_now() -> bool {
 fn redirect_silent_error(text: &[u8]) {
     if !reovim_base::editor_globals::emsg_noredir() {
         start();
-        for mut buf in [error_source_bytes(), error_line_bytes()]
-            .into_iter()
-            .flatten()
+        // The place of the error is worked out only when the messages go somewhere.
+        if !redirecting() && !host::has_verbose_file() {
+            return;
+        }
+        for mut buf in [
+            with_source_location(error_source_bytes),
+            with_source_location(error_line_bytes),
+        ]
+        .into_iter()
+        .flatten()
         {
             if let Some(last) = buf.last_mut() {
                 *last = b'\n';
@@ -3776,40 +3763,23 @@ fn error_cstr(
                 && !reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.is_set()
             {
                 reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.replace(Some(text.to_owned()));
-                let loc = current_source_location();
-                reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(
-                    loc.as_ref().map_or(0, |l| l.line),
-                ));
-                let name_bytes = loc
-                    .as_ref()
-                    .and_then(SourceLocation::name_bytes)
-                    .unwrap_or(b"");
-                let name_end = name_bytes
-                    .iter()
-                    .position(|&b| b == 0)
-                    .unwrap_or(name_bytes.len());
-                reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT
-                    .replace(std::ffi::CString::new(&name_bytes[..name_end]).ok());
+                with_source_location(|loc| {
+                    reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(loc.line));
+                    reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT
+                        .replace(std::ffi::CString::new(loc.name.unwrap_or(b"")).ok());
+                });
             }
             host::v_set_cstr(retired::VV_ERRMSG, text);
             if reovim_base::editor_globals::emsg_silent() != 0 {
                 redirect_silent_error(text.to_bytes());
-                let loc = current_source_location();
-                retired::reovim_message_error_log(
-                    true,
-                    text,
-                    loc.as_ref().and_then(SourceLocation::name_bytes),
-                    loc.as_ref().map_or(0, |l| l.line),
-                );
+                with_source_location(|loc| {
+                    retired::reovim_message_error_log(true, text, loc.name, loc.line)
+                });
                 return true;
             }
-            let loc = current_source_location();
-            retired::reovim_message_error_log(
-                false,
-                text,
-                loc.as_ref().and_then(SourceLocation::name_bytes),
-                loc.as_ref().map_or(0, |l| l.line),
-            );
+            with_source_location(|loc| {
+                retired::reovim_message_error_log(false, text, loc.name, loc.line)
+            });
             reovim_base::editor_globals::set_ex_exitval(1);
             reovim_base::editor_globals::set_msg_silent(0);
             reovim_base::editor_globals::set_cmd_silent(false);
@@ -3917,11 +3887,7 @@ fn increment_scrolled() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(retired::VV_SCROLLSTART) == 0 {
-            let loc = current_source_location();
-            let formatted = format_scrollstart(
-                loc.as_ref().and_then(SourceLocation::name_bytes),
-                loc.as_ref().map_or(0, |l| l.line),
-            );
+            let formatted = with_source_location(|loc| format_scrollstart(loc.name, loc.line));
             let cstr = core::ffi::CStr::from_bytes_until_nul(&formatted).unwrap_or(c"Unknown");
             host::v_set_cstr(retired::VV_SCROLLSTART, cstr);
         }
@@ -6755,18 +6721,6 @@ mod tests {
         let n_tiny = super::format_invreg_error(b"xyz", &mut tiny);
         assert_eq!(n_tiny, 7);
         assert_eq!(&tiny, b"E354: I\0");
-
-        // SourceLocation strips trailing NUL in name_bytes
-        let loc = super::SourceLocation {
-            name: Some(b"init.lua\0".to_vec()),
-            line: 12,
-        };
-        assert_eq!(loc.name_bytes(), Some(b"init.lua".as_slice()));
-        let anon = super::SourceLocation {
-            name: None,
-            line: 0,
-        };
-        assert_eq!(anon.name_bytes(), None);
     }
 
     #[test]

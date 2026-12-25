@@ -66,6 +66,9 @@ pub fn log_line(
     args: core::fmt::Arguments<'_>,
 ) -> bool {
     use core::fmt::Write as _;
+    if file::below_minimum(level) {
+        return false;
+    }
     let mut writer = StackLogWriter::new();
     let _ = writer.write_fmt(args);
     file::log(&Record {
