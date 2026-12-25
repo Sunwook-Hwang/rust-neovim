@@ -1,15 +1,10 @@
 //! Complete highlight-group entry points reuse the existing Rust group controllers.
 use super::*;
-/// # Safety
-/// Host owns the Native group array, name map and arena, with no live consumers.
-pub unsafe extern "C" fn reovim_group_free_highlight() {
+/// Frees the thread-local highlight group table, lookup map, and owned name buffers.
+pub extern "C" fn reovim_group_free_highlight() {
     super::retired::clear_groups();
     super::retired::clear_highlight_unames();
-    // SAFETY: No live consumers remain when freeing the highlight name arena.
-    unsafe {
-        let memory = crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr());
-        crate::allocation::reovim_arena_mem_free(memory);
-    }
+    super::retired::clear_highlight_names();
 }
 pub extern "C" fn reovim_group_get_highlight_name(
     _expand: &reovim_base::expand::Expand,
@@ -65,6 +60,18 @@ pub extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
         c"".as_ptr().cast::<u8>().cast_mut()
     } else {
         super::get_group(id - 1).name
+    }
+}
+/// Returns the borrowed highlight group name and its byte length for `id`.
+pub(crate) fn syn_id2name_api_string(id: i32) -> crate::decoration::ApiString {
+    if id <= 0 || id > super::groups_len() {
+        crate::decoration::ApiString {
+            data: c"".as_ptr().cast::<u8>().cast_mut(),
+            size: 0,
+        }
+    } else {
+        let (data, size) = super::retired::group_name_ptr_len(id - 1);
+        crate::decoration::ApiString { data, size }
     }
 }
 /// # Safety

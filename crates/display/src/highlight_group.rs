@@ -124,8 +124,8 @@ pub(crate) mod host {
         retired::update_group(index, f)
     }
     #[inline(always)]
-    pub(crate) fn push_group(value: Group) -> i32 {
-        retired::push_group(value)
+    pub(crate) fn push_group_with_name_len(value: Group, name_len: usize) -> i32 {
+        retired::push_group_with_name_len(value, name_len)
     }
     #[inline(always)]
     pub(crate) fn ensure_group_len(min_len: usize) {
@@ -236,7 +236,7 @@ pub extern "C" fn reovim_highlight_clear(index: i32) {
     });
 }
 pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
-    // SAFETY: Caller provides `name[..len]` readable bytes; highlight name arena is live.
+    // SAFETY: Caller provides `name[..len]` readable bytes.
     unsafe {
         let bytes = if len == 0 {
             b"".as_slice()
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
             return 0;
         }
         let mut g = Group::zeroed();
-        g.name = crate::allocation::reovim_arena_memdupz(host::name_arena(), name, len);
+        g.name = host::alloc_name_bytes(bytes);
         g.rgb_fg = -1;
         g.rgb_bg = -1;
         g.rgb_sp = -1;
@@ -275,12 +275,11 @@ pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
         g.rgb_bg_index = -1;
         g.rgb_sp_index = -1;
         g.blend = -1;
-        g.uppercase_name = crate::allocation::reovim_arena_allocz(host::name_arena(), len);
+        let upper_bytes = bytes.to_ascii_uppercase();
+        g.uppercase_name = host::alloc_name_bytes(&upper_bytes);
         g.parent = parent;
         g.cleared = true;
-        crate::text::reovim_text_upper(g.uppercase_name, name, len, false);
-        let upper_bytes = core::slice::from_raw_parts(g.uppercase_name, len);
-        let id = host::push_group(g);
+        let id = host::push_group_with_name_len(g, bytes.len());
         host::put_name(upper_bytes, id);
         id
     }
@@ -3054,7 +3053,7 @@ mod tests {
         g1.rgb_fg = 0x112233;
         g1.rgb_fg_index = 4;
         g1.gui = 2;
-        let id1 = host::push_group(g1);
+        let id1 = host::push_group_with_name_len(g1, 0);
         assert_eq!(id1, 1);
         assert_eq!(host::groups_len(), 1);
         let got = host::get_group(0);

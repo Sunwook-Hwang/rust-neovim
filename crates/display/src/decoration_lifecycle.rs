@@ -57,18 +57,11 @@ pub(crate) fn virt_pos_kind(range: &DecorRange) -> i32 {
 /// Returns the highlight group name (when `name` is true) or numeric ID as an `ApiObject`.
 pub fn hl_group_name(id: i32, name: bool) -> ApiObject {
     if name {
-        // SAFETY: Highlight-name service returns a borrowed NUL-terminated name on the main thread.
-        unsafe {
-            let text = crate::highlight_group::boundary::reovim_group_syn_id2name(id);
-            ApiObject {
-                kind: 4,
-                data: decoration::ApiData {
-                    string: decoration::ApiString {
-                        data: text,
-                        size: crate::garray::string_len(text),
-                    },
-                },
-            }
+        ApiObject {
+            kind: 4,
+            data: decoration::ApiData {
+                string: crate::highlight_group::boundary::syn_id2name_api_string(id),
+            },
         }
     } else {
         ApiObject {

@@ -1,5 +1,5 @@
 //! Retired `highlight_group.c` (`REOVIM_RUST_CORE`): all 31 non-static C entry points,
-//! `color_name_table`, `highlight_arena`, `highlight_unames`, `highlight_init_cmdline`,
+//! `color_name_table`, `highlight_unames`, `highlight_init_cmdline`,
 //! `reovim_highlight_group_host`, `reovim_highlight_group_boundary_host`, and the file-scope
 //! statics and static callbacks previously owned by `highlight_group.c`.
 #![allow(non_upper_case_globals, non_snake_case)]
@@ -7,7 +7,7 @@
 use super::{ColorName, Group};
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict;
 use crate::{
-    allocation::Arena, autocmd::apply_autocmds, decoration::ApiString, startup::globals_retired,
+    autocmd::apply_autocmds, decoration::ApiString, startup::globals_retired,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
     value::abi_types::ScriptContext, value::abi_types::exestack,
@@ -15,7 +15,7 @@ use crate::{
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
     ffi::{c_long, c_void},
-    ptr, slice,
+    slice,
 };
 use std::collections::HashMap;
 
@@ -66,23 +66,53 @@ const ESTACK_NAME: usize = 8;
 
 // Thread-local highlight-group state previously held in `static mut` globals.
 
+#[derive(Clone, Copy)]
+struct GroupSlot {
+    group: Group,
+    name_len: usize,
+}
+
+impl GroupSlot {
+    const fn zeroed() -> Self {
+        Self {
+            group: Group::zeroed(),
+            name_len: 0,
+        }
+    }
+}
+
 thread_local! {
-    static HIGHLIGHT_ARENA: UnsafeCell<Arena> = const {
-        UnsafeCell::new(Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        })
-    };
+    /// Blocks of NUL-terminated names. A block never grows, so its names stay in place.
+    static HIGHLIGHT_NAMES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     static HIGHLIGHT_UNAMES: RefCell<HashMap<Box<[u8]>, i32>> = RefCell::new(HashMap::new());
-    static HIGHLIGHT_GROUPS: RefCell<Vec<Group>> = const { RefCell::new(Vec::new()) };
+    static HIGHLIGHT_GROUPS: RefCell<Vec<GroupSlot>> = const { RefCell::new(Vec::new()) };
     static COLOR_SCRATCH: UnsafeCell<[u8; 20]> = const { UnsafeCell::new([0; 20]) };
     static HAD_BOTH: Cell<bool> = const { Cell::new(false) };
     static LOADING_COLORS: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(super) fn highlight_arena_ptr() -> *mut Arena {
-    HIGHLIGHT_ARENA.with(UnsafeCell::get)
+const NAME_BLOCK_SIZE: usize = 4096;
+
+/// Stores a copy of `bytes` with a NUL behind it until `clear_highlight_names`.
+pub(super) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
+    let size = bytes.len() + 1;
+    HIGHLIGHT_NAMES.with_borrow_mut(|blocks| {
+        if blocks
+            .last()
+            .is_none_or(|block| block.capacity() - block.len() < size)
+        {
+            blocks.push(Vec::with_capacity(size.max(NAME_BLOCK_SIZE)));
+        }
+        let block = blocks.last_mut().expect("a block was just added");
+        let start = block.len();
+        block.extend_from_slice(bytes);
+        block.push(0);
+        block.as_mut_ptr().wrapping_add(start)
+    })
+}
+
+pub(super) fn clear_highlight_names() {
+    HIGHLIGHT_NAMES.take();
 }
 
 pub(super) fn groups_len() -> i32 {
@@ -90,26 +120,36 @@ pub(super) fn groups_len() -> i32 {
 }
 
 pub(super) fn get_group(index: i32) -> Group {
-    HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize])
+    HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize].group)
+}
+
+pub(super) fn group_name_ptr_len(index: i32) -> (*mut u8, usize) {
+    HIGHLIGHT_GROUPS.with(|g| {
+        let slot = g.borrow()[index as usize];
+        (slot.group.name, slot.name_len)
+    })
 }
 
 pub(super) fn set_group(index: i32, value: Group) {
     HIGHLIGHT_GROUPS.with(|g| {
-        g.borrow_mut()[index as usize] = value;
+        g.borrow_mut()[index as usize].group = value;
     });
 }
 
 pub(super) fn update_group<R>(index: i32, f: impl FnOnce(&mut Group) -> R) -> R {
-    HIGHLIGHT_GROUPS.with(|g| f(&mut g.borrow_mut()[index as usize]))
+    HIGHLIGHT_GROUPS.with(|g| f(&mut g.borrow_mut()[index as usize].group))
 }
 
-pub(super) fn push_group(value: Group) -> i32 {
+pub(super) fn push_group_with_name_len(value: Group, name_len: usize) -> i32 {
     HIGHLIGHT_GROUPS.with(|g| {
         let mut groups = g.borrow_mut();
         if groups.is_empty() {
             groups.reserve(450);
         }
-        groups.push(value);
+        groups.push(GroupSlot {
+            group: value,
+            name_len,
+        });
         groups.len() as i32
     })
 }
@@ -118,7 +158,7 @@ pub(super) fn ensure_group_len(min_len: usize) {
     HIGHLIGHT_GROUPS.with(|g| {
         let mut groups = g.borrow_mut();
         if groups.len() < min_len {
-            groups.resize(min_len, Group::zeroed());
+            groups.resize(min_len, GroupSlot::zeroed());
         }
     });
 }
@@ -3172,9 +3212,9 @@ pub(crate) fn lookup_uname_slice(name: &[u8]) -> i32 {
     HIGHLIGHT_UNAMES.with(|map| map.borrow().get(name).copied().unwrap_or(0))
 }
 
-pub(crate) fn put_uname_slice(name: &[u8], id: i32) {
+pub(crate) fn put_uname_slice(name: impl Into<Box<[u8]>>, id: i32) {
     HIGHLIGHT_UNAMES.with(|map| {
-        map.borrow_mut().insert(Box::from(name), id);
+        map.borrow_mut().insert(name.into(), id);
     });
 }
 
@@ -3405,8 +3445,8 @@ pub(super) mod host_fns {
         K_OPT_BACKGROUND
     }
     #[inline(always)]
-    pub(crate) fn name_arena() -> *mut crate::allocation::Arena {
-        highlight_arena_ptr()
+    pub(crate) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
+        super::alloc_name_bytes(bytes)
     }
 }
 
@@ -3468,11 +3508,27 @@ mod tests {
     fn highlight_unames_roundtrip_and_clear() {
         clear_highlight_unames();
         assert_eq!(lookup_uname_slice(b"NORMAL"), 0);
-        put_uname_slice(b"NORMAL", 1);
-        put_uname_slice(b"COMMENT", 2);
+        put_uname_slice(&b"NORMAL"[..], 1);
+        put_uname_slice(&b"COMMENT"[..], 2);
         assert_eq!(lookup_uname_slice(b"NORMAL"), 1);
         assert_eq!(lookup_uname_slice(b"COMMENT"), 2);
         clear_highlight_unames();
         assert_eq!(lookup_uname_slice(b"NORMAL"), 0);
+    }
+
+    #[test]
+    fn highlight_names_and_group_slots_track_lengths_and_clear() {
+        clear_groups();
+        clear_highlight_names();
+        let mut g = Group::zeroed();
+        g.name = alloc_name_bytes(b"Comment");
+        let id = push_group_with_name_len(g, b"Comment".len());
+        assert_eq!(id, 1);
+        let (ptr, len) = group_name_ptr_len(0);
+        assert_eq!(ptr, g.name);
+        assert_eq!(len, 7);
+        clear_groups();
+        clear_highlight_names();
+        assert_eq!(groups_len(), 0);
     }
 }
