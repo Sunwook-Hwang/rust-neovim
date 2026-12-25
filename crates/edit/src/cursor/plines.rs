@@ -148,7 +148,12 @@ impl<'a> LineCells<'a> {
     }
 
     /// Cells of the character when it starts at screen column `column`.
+    #[inline]
     pub(crate) fn width(&mut self, column: i32) -> i32 {
+        // A printable ASCII character is always one cell, whatever 'isprint' says.
+        if self.fast && matches!(self.at.chr.value, 0x20..=0x7e) {
+            return 1;
+        }
         size_decoded(&mut self.context, self.fast, self.at, column).width
     }
 
