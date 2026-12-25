@@ -109,9 +109,20 @@ fn time_msg(mesg: &CStr, start: *const c_void) {
     }
 }
 
+fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
+    // SAFETY: Querying `setlocale(category, NULL)` on the main thread has no memory preconditions
+    // and returns null or a valid NUL-terminated C string that remains live while `f` runs.
+    let name = unsafe {
+        let ptr = setlocale(category, ptr::null());
+        (!ptr.is_null()).then(|| CStr::from_ptr(ptr.cast()))
+    };
+    f(name)
+}
+
 fn get_locale_val(category: i32) -> *mut u8 {
-    // SAFETY: Querying `setlocale(category, NULL)` on the main thread has no memory preconditions.
-    unsafe { setlocale(category, ptr::null()).cast_mut() }
+    with_locale_val(category, |name| {
+        name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())
+    })
 }
 
 fn is_valid_mess_lang_bytes(bytes: &[u8]) -> bool {
@@ -120,21 +131,15 @@ fn is_valid_mess_lang_bytes(bytes: &[u8]) -> bool {
 
 /// Returns a static/C-library locale string pointer or NULL per Neovim's `get_mess_lang`.
 pub extern "C" fn get_mess_lang() -> *mut u8 {
-    let name = get_locale_val(if LC_MESSAGES >= 0 {
+    let category = if LC_MESSAGES >= 0 {
         LC_MESSAGES
     } else {
         LC_COLLATE
-    });
-    if name.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: `setlocale` returns a valid NUL-terminated C string when non-null.
-    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
-    if is_valid_mess_lang_bytes(bytes) {
-        name
-    } else {
-        ptr::null_mut()
-    }
+    };
+    with_locale_val(category, |name| match name {
+        Some(s) if is_valid_mess_lang_bytes(s.to_bytes()) => s.as_ptr().cast_mut().cast(),
+        _ => ptr::null_mut(),
+    })
 }
 
 fn with_mess_env<R>(f: impl FnOnce(*mut u8) -> R) -> R {
