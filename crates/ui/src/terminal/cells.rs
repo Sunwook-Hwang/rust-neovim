@@ -21,7 +21,7 @@ use crate::{
     value::marks::direct::mark_adjust_buf,
 };
 use core::slice;
-use reovim_base::typed_refs::LiveBufferMut;
+use reovim_base::typed_refs::{LiveBufferMut, buf};
 use std::collections::VecDeque;
 
 const TEXTBUF_SIZE: usize = 0x1fff;
@@ -137,7 +137,6 @@ pub(super) struct Cells {
     pub(super) sync: usize,
     pub(super) text: usize,
     pub(super) colors: usize,
-    pub(super) opt: usize,
     pub(super) lines: usize,
     pub(super) pause: usize,
     pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
@@ -148,18 +147,15 @@ pub(super) struct Cells {
     pub(super) highlight: [i32; 13],
 }
 
-fn option(buf: &mut LiveBufferMut<'_>) -> usize {
-    let h = retired::cells();
-    let raw = buf.as_ptr();
-    // SAFETY: `buf` is a live mutable `buf_T` handle and `h.opt` is the offset of its scrollback option.
-    unsafe {
-        let value: i64 = read(raw, h.opt);
-        if value < 1 {
-            write(raw, h.opt, h.max_scrollback);
-            h.max_scrollback as usize
-        } else {
-            value as usize
-        }
+/// 'scrollback' of the terminal buffer, which gets the largest value when it has none yet.
+fn option(terminal: &mut LiveBufferMut<'_>) -> usize {
+    let value = terminal.read(buf::SCROLLBACK);
+    if value < 1 {
+        let most = retired::cells().max_scrollback;
+        terminal.write(buf::SCROLLBACK, most);
+        most as usize
+    } else {
+        value as usize
     }
 }
 pub(super) unsafe fn mark_dirty(term: Terminal) {

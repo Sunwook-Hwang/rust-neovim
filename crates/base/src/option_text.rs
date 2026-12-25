@@ -76,7 +76,8 @@ impl OptionText {
         Self(AtomicPtr::new(text))
     }
 
-    fn into_raw(mut self) -> *mut u8 {
+    /// Give the text up, to an owner that takes it back with [`OptionText::from_raw`].
+    pub fn into_raw(mut self) -> *mut u8 {
         core::mem::replace(self.0.get_mut(), ptr::null_mut())
     }
 
@@ -181,6 +182,24 @@ impl StringOption {
     #[inline]
     pub fn is(&self, text: &[u8]) -> bool {
         self.0.to_bytes() == text
+    }
+
+    /// Length of the value.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.0.count_bytes()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        // Most empty values are the shared text, which needs no look at the bytes.
+        self.address() == shared_empty() || self.first_byte() == 0
+    }
+
+    /// Address of the text, null before `set_init_1` gave the option a value.
+    #[inline]
+    pub(crate) fn address(&self) -> *mut u8 {
+        self.0.0.load(Ordering::Relaxed)
     }
 
     /// First byte of the value, NUL when it is empty: C `*p_xx`.

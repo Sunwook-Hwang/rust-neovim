@@ -23,7 +23,24 @@ pub struct BoolOption(AtomicI32);
 impl BoolOption {
     /// An option that is off until `set_init_1` applies the defaults.
     pub const fn new() -> Self {
-        Self(AtomicI32::new(0))
+        Self::with_value(0)
+    }
+
+    /// An option that starts with a value, as the defaults do.
+    pub(crate) const fn with_value(value: i32) -> Self {
+        Self(AtomicI32::new(value))
+    }
+
+    /// 1 for on, 0 for off, -1 for the local value of an option that uses its global value.
+    #[inline]
+    pub fn tri_state(&self) -> i32 {
+        self.0.load(Ordering::Relaxed).clamp(-1, 1)
+    }
+
+    /// Store what [`BoolOption::tri_state`] reads.
+    #[inline]
+    pub fn set_tri_state(&self, value: i32) {
+        self.0.store(value, Ordering::Relaxed);
     }
 
     /// Whether the option is on.
@@ -88,7 +105,12 @@ pub struct NumberOption(AtomicI64);
 impl NumberOption {
     /// An option that is zero until `set_init_1` applies the defaults.
     pub const fn new() -> Self {
-        Self(AtomicI64::new(0))
+        Self::with_value(0)
+    }
+
+    /// An option that starts with a value, as the defaults do.
+    pub(crate) const fn with_value(value: i64) -> Self {
+        Self(AtomicI64::new(value))
     }
 
     /// Current value.

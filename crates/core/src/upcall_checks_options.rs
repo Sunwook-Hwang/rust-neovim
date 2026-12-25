@@ -59,7 +59,6 @@ check_upcall_opt!(
     (i32, OptionValue, i32)
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_option_variable, (i32, i32) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_reovim_ExpandOldSetting, (*mut i32, *mut *mut *mut u8) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_ExpandSettingSubtract, (&reovim_base::expand::Expand, *mut c_void, *mut i32, *mut *mut *mut u8) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_ExpandStringSetting, (&reovim_base::expand::Expand, *mut c_void, *mut i32, *mut *mut *mut u8) -> i32);

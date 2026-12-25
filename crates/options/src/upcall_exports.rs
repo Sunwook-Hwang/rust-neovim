@@ -113,7 +113,6 @@ upcall_opt_host!(reovim_upcall_opt_or_c_set_option_direct, (index: i32, value: O
 upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value, (index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value);
 upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value_give_err, (index: i32, value: OptionValue, flags: i32), crate::options::reovim_set_option_value_give_err);
 upcall_opt_host!(reovim_upcall_opt_or_c_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
-upcall_opt_host!(reovim_upcall_opt_option_variable, (index: i32, flags: i32) -> *mut c_void, crate::options::option_variable);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandOldSetting, (count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandOldSetting);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandSettingSubtract, (context: &reovim_base::expand::Expand, regex: *mut c_void, count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandSettingSubtract);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandStringSetting, (context: &reovim_base::expand::Expand, regex: *mut c_void, count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandStringSetting);

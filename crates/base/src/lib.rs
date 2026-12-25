@@ -74,6 +74,7 @@ pub mod memory_retired;
 pub mod message_kind;
 pub mod mpack;
 pub mod option_lookup;
+pub mod option_slot;
 pub mod option_table;
 pub mod option_text;
 pub mod option_values;

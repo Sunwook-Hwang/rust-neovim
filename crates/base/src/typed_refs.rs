@@ -308,6 +308,7 @@ pub mod synblock {
     pub const SPELL_OPTIONS: FieldOffset<SynBlockTag, u32> =
         FieldOffset::new(crate::options_consts::SYNTAX_SPELL_FLAGS);
     pub const CJK: FieldOffset<SynBlockTag, i32> = FieldOffset::new(window::SYNTAX_CJK);
+    pub const SPELLOPTIONS: FieldOffset<SynBlockTag, *mut u8> = FieldOffset::new(1112);
 }
 
 /// Marker tag for Neovim `ScreenGrid` pointers.
@@ -1807,6 +1808,36 @@ pub mod buf {
     pub const MAKEENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10560);
     /// `offsetof(buf_T, b_spell)` (`bool`)
     pub const SPELL: FieldOffset<BufferTag, bool> = FieldOffset::new(11171);
+    pub const AUTOCOMPLETE: FieldOffset<BufferTag, i32> = FieldOffset::new(10104);
+    pub const BUSY: FieldOffset<BufferTag, i64> = FieldOffset::new(10160);
+    pub const CINKEYS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10200);
+    pub const CINOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10192);
+    pub const CINSCOPEDECLS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10216);
+    pub const CINWORDS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10208);
+    pub const COMPLETE_TEXT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10256);
+    pub const COMPLETEFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10280);
+    pub const COPYINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10132);
+    pub const DICTIONARY: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10880);
+    pub const DIFFANCHORS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10888);
+    pub const ERRORFORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10824);
+    pub const FORMATPRG: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10512);
+    pub const GREPFORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10800);
+    pub const GREPPRG: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10808);
+    pub const INCLUDEEXPR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10472);
+    pub const INDENTKEYS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10504);
+    pub const LISPOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10552);
+    pub const LISPWORDS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10944);
+    pub const MAKEPRG: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10816);
+    pub const NRFORMATS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10592);
+    pub const OMNIFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10304);
+    pub const QUOTEESCAPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10608);
+    pub const SCROLLBACK: FieldOffset<BufferTag, i64> = FieldOffset::new(10632);
+    pub const THESAURUS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10896);
+    pub const THESAURUSFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10904);
+    // How the value was set: `P_INSECURE` and the like, for the options that have it per buffer.
+    pub const INCLUDEEXPR_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(10480);
+    pub const INDENTEXPR_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(10496);
+    pub const FORMATEXPR_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(10528);
 }
 
 /// Typed `win_T` field offsets derived from the single-source-of-truth constants.
@@ -2214,6 +2245,13 @@ pub mod win {
     pub const STATUSCOL_LINE_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(10916);
     /// `offsetof(win_T, w_nrwidth_width)` (`int`)
     pub const NRWIDTH_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(10920);
+    pub const FOLDEXPR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(920);
+    // How the value was set: `P_INSECURE` and the like, for the options that have it per window.
+    pub const WRAP_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1200);
+    pub const STATUSLINE_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1204);
+    pub const WINBAR_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1208);
+    pub const FOLDEXPR_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1212);
+    pub const FOLDTEXT_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1216);
 }
 
 // Compile-time zero-overhead layout and niche invariants.

@@ -3,11 +3,12 @@
 //! Everything a row says about an option is fixed at compile time, except its flags, its default
 //! value and the place where it was last set, which are cells of their own.
 use crate::editor_globals::OptionFlags;
+use crate::option_slot::OptionSlot;
 use crate::option_text::{OptionText, StringOption};
 use crate::option_values::{BoolOption, NumberOption};
 use crate::options_consts::{OptionContext, OptionData, OptionSet, OptionString, OptionValue};
 use core::ffi::{CStr, c_void};
-use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// Called after the option was set; returns an error message or null.
 pub type DidSetOption = unsafe extern "C" fn(*mut OptionSet) -> *const u8;
@@ -67,8 +68,8 @@ impl StringOption {
 /// The default of an option, of the kind its row was made with. For a hidden option it is the
 /// value as well.
 pub enum OptionDefault {
-    Boolean(AtomicI32),
-    Number(AtomicI64),
+    Boolean(BoolOption),
+    Number(NumberOption),
     Text {
         built_in: &'static CStr,
         /// What counts instead of `built_in` once it was given a value.
@@ -78,10 +79,10 @@ pub enum OptionDefault {
 
 impl OptionDefault {
     pub const fn boolean(value: i32) -> Self {
-        Self::Boolean(AtomicI32::new(value))
+        Self::Boolean(BoolOption::with_value(value))
     }
     pub const fn number(value: i64) -> Self {
-        Self::Number(AtomicI64::new(value))
+        Self::Number(NumberOption::with_value(value))
     }
     pub const fn text(value: &'static CStr) -> Self {
         Self::Text {
@@ -95,13 +96,13 @@ impl OptionDefault {
             Self::Boolean(value) => OptionValue {
                 kind: OptionKind::Boolean.code(),
                 data: OptionData {
-                    boolean: value.load(Relaxed),
+                    boolean: value.tri_state(),
                 },
             },
             Self::Number(value) => OptionValue {
                 kind: OptionKind::Number.code(),
                 data: OptionData {
-                    number: value.load(Relaxed),
+                    number: value.get(),
                 },
             },
             Self::Text { own, .. } if own.is_initialized() => text_value(&own.read()),
@@ -121,8 +122,8 @@ impl OptionDefault {
     /// and `false` is returned.
     pub fn set(&self, value: DefaultValue) -> bool {
         match (self, value) {
-            (Self::Boolean(slot), DefaultValue::Boolean(value)) => slot.store(value, Relaxed),
-            (Self::Number(slot), DefaultValue::Number(value)) => slot.store(value, Relaxed),
+            (Self::Boolean(slot), DefaultValue::Boolean(value)) => slot.set_tri_state(value),
+            (Self::Number(slot), DefaultValue::Number(value)) => slot.set(value),
             (Self::Text { own, .. }, DefaultValue::Text(text)) => drop(own.replace(text)),
             _ => return false,
         }
@@ -148,11 +149,12 @@ impl OptionDefault {
         }
     }
 
-    fn slot(&self) -> *mut c_void {
+    /// The default as the value of a hidden option, which has no other.
+    pub(crate) const fn slot(&self) -> OptionSlot<'_> {
         match self {
-            Self::Boolean(value) => value.as_ptr().cast(),
-            Self::Number(value) => value.as_ptr().cast(),
-            Self::Text { own, .. } => own.as_ptr().cast(),
+            Self::Boolean(value) => OptionSlot::Boolean(value),
+            Self::Number(value) => OptionSlot::Number(value),
+            Self::Text { own, .. } => OptionSlot::Text(own),
         }
     }
 }
@@ -280,16 +282,6 @@ impl VimOption {
             data,
         })
     }
-    /// The address of the global value, null for a window option.
-    pub fn global_slot(&self) -> *mut c_void {
-        match self.variable {
-            OptionVariable::None => core::ptr::null_mut(),
-            OptionVariable::Boolean(option) => option.as_ptr().cast(),
-            OptionVariable::Number(option) => option.as_ptr().cast(),
-            OptionVariable::Text(option) => option.as_ptr().cast(),
-            OptionVariable::Default => self.default.slot(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -370,17 +362,17 @@ mod tests {
         assert_eq!(kinds, [Some(0), Some(1)]);
         assert_eq!(
             ROWS[1].global_slot(),
-            HISTORY.as_ptr().cast::<c_void>(),
+            Some(OptionSlot::Number(&HISTORY)),
             "the row stores no copy"
         );
-        assert!(ROWS[2].global_value().is_none() && ROWS[2].global_slot().is_null());
+        assert!(ROWS[2].global_value().is_none() && ROWS[2].global_slot().is_none());
     }
 
     #[test]
     fn a_hidden_option_has_its_default_only() {
         assert!(ROWS[3].is_hidden() && !ROWS[2].is_hidden());
         assert_eq!(ROWS[3].global_value().map(|value| value.kind), Some(2));
-        assert!(!ROWS[3].global_slot().is_null());
+        assert!(ROWS[3].global_slot().is_some());
     }
 
     #[test]

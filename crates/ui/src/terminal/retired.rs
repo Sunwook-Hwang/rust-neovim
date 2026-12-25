@@ -11,10 +11,7 @@ use super::{
     requests::{Properties, Requests},
     shape_table,
 };
-use crate::{
-    event::{multiqueue::Queue, runtime as event_runtime},
-    options::option_variable,
-};
+use crate::event::{multiqueue::Queue, runtime as event_runtime};
 use core::{
     cell::RefCell,
     ffi::c_void,
@@ -35,7 +32,7 @@ const MSCR_DOWN: i32 = 0;
 const MSCR_LEFT: i32 = -1;
 const MSCR_RIGHT: i32 = -2;
 const K_OPT_BO_FLAG_TERM: u32 = 262_144;
-use crate::options::ids::{K_OPT_BUFTYPE, K_OPT_SCROLLBACK};
+use crate::options::ids::K_OPT_BUFTYPE;
 const OPT_LOCAL: i32 = 2;
 const K_OPT_VAL_TYPE_STRING: i32 = 2;
 const K_OPT_CULOPT_FLAG_NUMBER: u8 = 4;
@@ -309,32 +306,26 @@ pub(super) fn mouse() -> &'static Mouse {
 }
 
 pub(super) fn cells() -> &'static Cells {
-    CELLS.get_or_init(|| unsafe {
-        let cur = *crate::value::window::host::current_buf();
-        let scbk_ptr = option_variable(K_OPT_SCROLLBACK, OPT_LOCAL);
-        let opt = (scbk_ptr as usize).wrapping_sub(cur as usize);
-        Cells {
-            scrollback: offset_of!(TermData, scrollback),
-            pending: offset_of!(TermData, sb_pending),
-            deleted: offset_of!(TermData, sb_deleted),
-            old_deleted: offset_of!(TermData, old_sb_deleted),
-            old_height: offset_of!(TermData, old_height),
-            altscreen: offset_of!(TermData, in_altscreen),
-            sync: offset_of!(TermData, synchronized_output),
-            text: offset_of!(TermData, textbuf),
-            colors: offset_of!(TermData, color_set),
-            opt,
-            lines: crate::value::window::BUF_LINES,
-            pause: offset_of!(TermData, opts) + offset_of!(TerminalOptions, read_pause_cb),
-            invalidate: refresh::reovim_terminal_invalidate_terminal,
-            max_scrollback: SB_MAX,
-            max_attrs: TERM_ATTRS_MAX,
-            mark_term: K_MARK_ADJUST_TERM,
-            ext_undo: K_EXTMARK_UNDO,
-            highlight: [
-                2, 512, 32768, 65536, 131072, 4, 1, 128, 8, 24, 16, 4096, 2048,
-            ],
-        }
+    CELLS.get_or_init(|| Cells {
+        scrollback: offset_of!(TermData, scrollback),
+        pending: offset_of!(TermData, sb_pending),
+        deleted: offset_of!(TermData, sb_deleted),
+        old_deleted: offset_of!(TermData, old_sb_deleted),
+        old_height: offset_of!(TermData, old_height),
+        altscreen: offset_of!(TermData, in_altscreen),
+        sync: offset_of!(TermData, synchronized_output),
+        text: offset_of!(TermData, textbuf),
+        colors: offset_of!(TermData, color_set),
+        lines: crate::value::window::BUF_LINES,
+        pause: offset_of!(TermData, opts) + offset_of!(TerminalOptions, read_pause_cb),
+        invalidate: refresh::reovim_terminal_invalidate_terminal,
+        max_scrollback: SB_MAX,
+        max_attrs: TERM_ATTRS_MAX,
+        mark_term: K_MARK_ADJUST_TERM,
+        ext_undo: K_EXTMARK_UNDO,
+        highlight: [
+            2, 512, 32768, 65536, 131072, 4, 1, 128, 8, 24, 16, 4096, 2048,
+        ],
     })
 }
 

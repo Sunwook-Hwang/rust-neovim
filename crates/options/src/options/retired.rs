@@ -149,16 +149,8 @@ pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
 // `CMD_SIZE` = 557).
 const OPTION_COUNT: usize = super::ids::K_OPT_COUNT;
 const COMMAND_COUNT: usize = crate::EX_COMMAND_COUNT as usize;
-const NO_LOCAL_OPTION_FIELD: LocalOptionField = local(0, 0, 0);
 const NO_NUMBER_RULE: NumberRule = number(0, 0, 0);
 const NO_COMMAND_CONTEXT_RULE: CommandContextRule = context(0, 0);
-const fn local(owner: u8, condition: u8, offset: usize) -> LocalOptionField {
-    LocalOptionField {
-        owner,
-        condition,
-        offset,
-    }
-}
 const fn number(kind: u8, minimum: i64, maximum: i64) -> NumberRule {
     NumberRule {
         kind,
@@ -171,9 +163,6 @@ const fn context(action: i32, context: i32) -> CommandContextRule {
 }
 const fn copy(offset: usize, size: usize, kind: u8) -> OptionCopyField {
     OptionCopyField { offset, size, kind }
-}
-const fn fold(index: i32, offset: usize) -> OptionFoldField {
-    OptionFoldField { index, offset }
 }
 const fn key(key: i32, action: i32) -> CommandKeyRule {
     CommandKeyRule { key, action }
@@ -328,209 +317,6 @@ static CMDLINE_ENTER_CONSTANTS: [i32; 4] = [-1, 1, -1, 1];
 /// `reovim_cmdwin_constants`: kOptBufhidden, kOptFiletype, HIST_CMD, HIST_DEBUG, K_XF1, K_XF2,
 /// MODE_INSERT, MODE_NORMAL
 static CMDWIN_CONSTANTS: [i32; 8] = [27, 97, 0, 4, -14845, -15101, 16, 1];
-pub(crate) static LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
-    let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
-    t[3] = local(2, 0, 808); // kOptArabic
-    t[6] = local(1, 2, 10104); // kOptAutocomplete
-    t[9] = local(1, 0, 10108); // kOptAutoindent
-    t[10] = local(1, 2, 10848); // kOptAutoread
-    t[16] = local(1, 1, 10120); // kOptBackupcopy
-    t[21] = local(1, 0, 10136); // kOptBinary
-    t[22] = local(1, 0, 10140); // kOptBomb
-    t[24] = local(2, 0, 812); // kOptBreakindent
-    t[25] = local(2, 0, 816); // kOptBreakindentopt
-    t[27] = local(1, 0, 10144); // kOptBufhidden
-    t[28] = local(1, 0, 10172); // kOptBuflisted
-    t[29] = local(1, 0, 10152); // kOptBuftype
-    t[30] = local(1, 0, 10160); // kOptBusy
-    t[35] = local(1, 0, 10176); // kOptChannel
-    t[38] = local(1, 0, 10184); // kOptCindent
-    t[39] = local(1, 0, 10200); // kOptCinkeys
-    t[40] = local(1, 0, 10192); // kOptCinoptions
-    t[41] = local(1, 0, 10216); // kOptCinscopedecls
-    t[42] = local(1, 0, 10208); // kOptCinwords
-    t[46] = local(2, 0, 1056); // kOptColorcolumn
-    t[48] = local(1, 0, 10224); // kOptComments
-    t[49] = local(1, 0, 10232); // kOptCommentstring
-    t[51] = local(1, 0, 10256); // kOptComplete
-    t[52] = local(1, 0, 10280); // kOptCompletefunc
-    t[54] = local(1, 1, 10240); // kOptCompleteopt
-    t[57] = local(2, 0, 1120); // kOptConcealcursor
-    t[58] = local(2, 0, 1128); // kOptConceallevel
-    t[60] = local(1, 0, 10132); // kOptCopyindent
-    t[62] = local(2, 0, 1136); // kOptCursorbind
-    t[63] = local(2, 0, 1040); // kOptCursorcolumn
-    t[64] = local(2, 0, 1044); // kOptCursorline
-    t[65] = local(2, 0, 1048); // kOptCursorlineopt
-    t[67] = local(1, 1, 10456); // kOptDefine
-    t[69] = local(1, 1, 10880); // kOptDictionary
-    t[70] = local(2, 0, 824); // kOptDiff
-    t[71] = local(1, 1, 10888); // kOptDiffanchors
-    t[81] = local(1, 0, 10376); // kOptEndoffile
-    t[82] = local(1, 0, 10380); // kOptEndofline
-    t[84] = local(1, 1, 10832); // kOptEqualprg
-    t[87] = local(1, 1, 10824); // kOptErrorformat
-    t[89] = local(2, 0, 840); // kOptEventignorewin
-    t[90] = local(1, 0, 10388); // kOptExpandtab
-    t[92] = local(1, 0, 10400); // kOptFileencoding
-    t[94] = local(1, 0, 10408); // kOptFileformat
-    t[97] = local(1, 0, 10416); // kOptFiletype
-    t[98] = local(2, 1, 1184); // kOptFillchars
-    t[99] = local(1, 1, 10352); // kOptFindfunc
-    t[100] = local(1, 0, 10384); // kOptFixendofline
-    t[102] = local(2, 0, 832); // kOptFoldcolumn
-    t[103] = local(2, 0, 856); // kOptFoldenable
-    t[104] = local(2, 0, 920); // kOptFoldexpr
-    t[105] = local(2, 0, 864); // kOptFoldignore
-    t[106] = local(2, 0, 872); // kOptFoldlevel
-    t[108] = local(2, 0, 936); // kOptFoldmarker
-    t[109] = local(2, 0, 888); // kOptFoldmethod
-    t[110] = local(2, 0, 904); // kOptFoldminlines
-    t[111] = local(2, 0, 912); // kOptFoldnestmax
-    t[113] = local(2, 0, 928); // kOptFoldtext
-    t[114] = local(1, 0, 10520); // kOptFormatexpr
-    t[115] = local(1, 0, 10432); // kOptFormatlistpat
-    t[116] = local(1, 0, 10424); // kOptFormatoptions
-    t[117] = local(1, 1, 10512); // kOptFormatprg
-    t[118] = local(1, 2, 10532); // kOptFsync
-    t[120] = local(1, 1, 10800); // kOptGrepformat
-    t[121] = local(1, 1, 10808); // kOptGrepprg
-    t[142] = local(1, 0, 7840); // kOptIminsert
-    t[143] = local(1, 0, 7848); // kOptImsearch
-    t[145] = local(1, 1, 10464); // kOptInclude
-    t[146] = local(1, 0, 10472); // kOptIncludeexpr
-    t[148] = local(1, 0, 10488); // kOptIndentexpr
-    t[149] = local(1, 0, 10504); // kOptIndentkeys
-    t[150] = local(1, 0, 10440); // kOptInfercase
-    t[154] = local(1, 0, 10448); // kOptIskeyword
-    t[158] = local(1, 0, 10792); // kOptKeymap
-    t[160] = local(1, 1, 10536); // kOptKeywordprg
-    t[167] = local(2, 0, 1000); // kOptLhistory
-    t[168] = local(2, 0, 944); // kOptLinebreak
-    t[171] = local(1, 0, 10544); // kOptLisp
-    t[172] = local(1, 0, 10552); // kOptLispoptions
-    t[173] = local(1, 1, 10944); // kOptLispwords
-    t[174] = local(2, 0, 948); // kOptList
-    t[175] = local(2, 1, 1176); // kOptListchars
-    t[179] = local(1, 1, 10560); // kOptMakeencoding
-    t[180] = local(1, 1, 10816); // kOptMakeprg
-    t[181] = local(1, 0, 10568); // kOptMatchpairs
-    t[191] = local(1, 0, 10576); // kOptModeline
-    t[194] = local(1, 0, 10584); // kOptModifiable
-    t[195] = local(1, 0, 208); // kOptModified
-    t[205] = local(1, 0, 10592); // kOptNrformats
-    t[206] = local(2, 0, 952); // kOptNumber
-    t[207] = local(2, 0, 976); // kOptNumberwidth
-    t[208] = local(1, 0, 10304); // kOptOmnifunc
-    t[217] = local(1, 1, 10840); // kOptPath
-    t[218] = local(1, 0, 10600); // kOptPreserveindent
-    t[220] = local(2, 0, 996); // kOptPreviewwindow
-    t[229] = local(1, 0, 10608); // kOptQuoteescape
-    t[230] = local(1, 0, 10616); // kOptReadonly
-    t[234] = local(2, 0, 956); // kOptRelativenumber
-    t[238] = local(2, 0, 1008); // kOptRightleft
-    t[239] = local(2, 0, 1016); // kOptRightleftcmd
-    t[243] = local(2, 0, 1024); // kOptScroll
-    t[244] = local(1, 0, 10632); // kOptScrollback
-    t[245] = local(2, 0, 1096); // kOptScrollbind
-    t[247] = local(2, 3, 1160); // kOptScrolloff
-    t[266] = local(1, 0, 10624); // kOptShiftwidth
-    t[268] = local(2, 1, 1064); // kOptShowbreak
-    t[276] = local(2, 3, 1152); // kOptSidescrolloff
-    t[277] = local(2, 0, 1144); // kOptSigncolumn
-    t[279] = local(1, 0, 10640); // kOptSmartindent
-    t[281] = local(2, 0, 1032); // kOptSmoothscroll
-    t[282] = local(1, 0, 10648); // kOptSofttabstop
-    t[283] = local(2, 0, 1036); // kOptSpell
-    t[284] = local(3, 0, 1080); // kOptSpellcapcheck
-    t[285] = local(3, 0, 1096); // kOptSpellfile
-    t[286] = local(3, 0, 1104); // kOptSpelllang
-    t[287] = local(3, 0, 1112); // kOptSpelloptions
-    t[293] = local(2, 0, 1072); // kOptStatuscolumn
-    t[294] = local(2, 1, 1080); // kOptStatusline
-    t[296] = local(1, 0, 10664); // kOptSuffixesadd
-    t[297] = local(1, 0, 10672); // kOptSwapfile
-    t[299] = local(1, 0, 10680); // kOptSynmaxcol
-    t[300] = local(1, 0, 10688); // kOptSyntax
-    t[304] = local(1, 0, 10696); // kOptTabstop
-    t[306] = local(1, 1, 10864); // kOptTagcase
-    t[307] = local(1, 0, 10328); // kOptTagfunc
-    t[310] = local(1, 1, 10856); // kOptTags
-    t[318] = local(1, 0, 10704); // kOptTextwidth
-    t[319] = local(1, 1, 10896); // kOptThesaurus
-    t[320] = local(1, 1, 10904); // kOptThesaurusfunc
-    t[332] = local(1, 0, 10936); // kOptUndofile
-    t[333] = local(1, 4, 10928); // kOptUndolevels
-    t[337] = local(1, 0, 10752); // kOptVarsofttabstop
-    t[338] = local(1, 0, 10776); // kOptVartabstop
-    t[343] = local(2, 1, 960); // kOptVirtualedit
-    t[355] = local(2, 1, 1088); // kOptWinbar
-    t[356] = local(2, 0, 1192); // kOptWinblend
-    t[359] = local(2, 0, 984); // kOptWinfixbuf
-    t[360] = local(2, 0, 988); // kOptWinfixheight
-    t[361] = local(2, 0, 992); // kOptWinfixwidth
-    t[363] = local(2, 0, 1168); // kOptWinhighlight
-    t[367] = local(2, 0, 1108); // kOptWrap
-    t[368] = local(1, 0, 10728); // kOptWrapmargin
-    t
-};
-pub(crate) static FORCED_LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
-    let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
-    t[6] = local(1, 0, 10104); // kOptAutocomplete
-    t[10] = local(1, 0, 10848); // kOptAutoread
-    t[16] = local(1, 0, 10120); // kOptBackupcopy
-    t[54] = local(1, 0, 10240); // kOptCompleteopt
-    t[67] = local(1, 0, 10456); // kOptDefine
-    t[69] = local(1, 0, 10880); // kOptDictionary
-    t[71] = local(1, 0, 10888); // kOptDiffanchors
-    t[84] = local(1, 0, 10832); // kOptEqualprg
-    t[87] = local(1, 0, 10824); // kOptErrorformat
-    t[98] = local(2, 0, 1184); // kOptFillchars
-    t[99] = local(1, 0, 10352); // kOptFindfunc
-    t[117] = local(1, 0, 10512); // kOptFormatprg
-    t[118] = local(1, 0, 10532); // kOptFsync
-    t[120] = local(1, 0, 10800); // kOptGrepformat
-    t[121] = local(1, 0, 10808); // kOptGrepprg
-    t[145] = local(1, 0, 10464); // kOptInclude
-    t[160] = local(1, 0, 10536); // kOptKeywordprg
-    t[173] = local(1, 0, 10944); // kOptLispwords
-    t[175] = local(2, 0, 1176); // kOptListchars
-    t[179] = local(1, 0, 10560); // kOptMakeencoding
-    t[180] = local(1, 0, 10816); // kOptMakeprg
-    t[217] = local(1, 0, 10840); // kOptPath
-    t[247] = local(2, 0, 1160); // kOptScrolloff
-    t[268] = local(2, 0, 1064); // kOptShowbreak
-    t[276] = local(2, 0, 1152); // kOptSidescrolloff
-    t[294] = local(2, 0, 1080); // kOptStatusline
-    t[306] = local(1, 0, 10864); // kOptTagcase
-    t[307] = local(1, 0, 10328); // kOptTagfunc
-    t[310] = local(1, 0, 10856); // kOptTags
-    t[319] = local(1, 0, 10896); // kOptThesaurus
-    t[320] = local(1, 0, 10904); // kOptThesaurusfunc
-    t[333] = local(1, 0, 10928); // kOptUndolevels
-    t[343] = local(2, 0, 960); // kOptVirtualedit
-    t[355] = local(2, 0, 1088); // kOptWinbar
-    t
-};
-pub(crate) static INSECURE_LOCAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
-    let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
-    t[104] = local(2, 0, 1212); // kOptFoldexpr
-    t[113] = local(2, 0, 1216); // kOptFoldtext
-    t[114] = local(1, 0, 10528); // kOptFormatexpr
-    t[146] = local(1, 0, 10480); // kOptIncludeexpr
-    t[148] = local(1, 0, 10496); // kOptIndentexpr
-    t[294] = local(2, 0, 1204); // kOptStatusline
-    t[355] = local(2, 0, 1208); // kOptWinbar
-    t[367] = local(2, 0, 1200); // kOptWrap
-    t
-};
-pub(crate) static INSECURE_GLOBAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
-    let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
-    t[104] = local(2, 0, 2852); // kOptFoldexpr
-    t[113] = local(2, 0, 2856); // kOptFoldtext
-    t[367] = local(2, 0, 2840); // kOptWrap
-    t
-};
 pub(crate) static OPTION_NUMBER_RULES: [NumberRule; OPTION_COUNT] = {
     let mut t = [NO_NUMBER_RULE; OPTION_COUNT];
     t[35] = number(3, 0, 2147483647); // kOptChannel
@@ -843,16 +629,6 @@ pub(crate) static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT
     copy(404, 4, 0),
     copy(408, 4, 0),
     copy(416, 1224, 0),
-];
-pub(crate) static OPTION_FOLD_FIELDS: [OptionFoldField; 8] = [
-    fold(super::ids::K_OPT_FOLDMETHOD, 888),
-    fold(super::ids::K_OPT_FOLDEXPR, 920),
-    fold(super::ids::K_OPT_FOLDMARKER, 936),
-    fold(super::ids::K_OPT_FOLDIGNORE, 864),
-    fold(super::ids::K_OPT_FOLDLEVEL, 872),
-    fold(super::ids::K_OPT_FOLDMINLINES, 904),
-    fold(super::ids::K_OPT_FOLDNESTMAX, 912),
-    fold(super::ids::K_OPT_FOLDENABLE, 856),
 ];
 static CMDLINE_KEY_RULES: [CommandKeyRule; CMDLINE_KEY_RULE_COUNT] = [
     key(-25195, 1),

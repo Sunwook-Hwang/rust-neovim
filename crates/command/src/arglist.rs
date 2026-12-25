@@ -717,8 +717,7 @@ pub mod retired {
     pub unsafe extern "C-unwind" fn alist_expand(fnum_list: *const i32, fnum_len: i32) {
         // SAFETY: Startup option table and `fnum_list` slice are valid on the editor main thread.
         unsafe {
-            let p_su =
-                crate::options::option_variable(&(*crate::host_tables::option()), 295, 0x01).cast();
+            let p_su = reovim_base::option_values::SUFFIXES.as_ptr();
             platform::reovim_arglist_expand_startup(
                 fnum_list,
                 fnum_len,

@@ -59,7 +59,6 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_option_variable(index: i32, flags: i32) -> *mut c_void;
     pub fn reovim_upcall_opt_reovim_ExpandOldSetting(
         count: *mut i32,
         atches: *mut *mut *mut u8,
@@ -207,7 +206,6 @@ mod link_test_stubs_split {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
-        reovim_upcall_opt_option_variable(*const c_void, i32, i32) -> *mut c_void;
         reovim_upcall_opt_or_c_didset_window_options(*mut c_void, bool);
         reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_buf_copy_options(*mut c_void, i32, *const c_void);

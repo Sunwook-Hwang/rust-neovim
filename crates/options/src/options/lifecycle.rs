@@ -46,9 +46,6 @@ pub extern "C" fn reovim_reset_option_was_set(index: i32) {
 pub extern "C" fn reovim_is_option_hidden(index: i32) -> bool {
     known_option(index).is_some_and(VimOption::is_hidden)
 }
-option_cb!(reovim_get_option_varp_scope_from,(index:i32,flags:i32,buffer:*mut c_void,window:*mut c_void)->*mut c_void,{reovim_get_varp_scope_from(reovim_get_option(index),flags,buffer,window)});
-option_cb!(reovim_get_varp,(option:&VimOption)->*mut c_void,{reovim_get_varp_from(option,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win())});
-option_cb!(reovim_get_varp_scope,(option:&VimOption,flags:i32)->*mut c_void,{reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win())});
 option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {reovim_base::editor_globals::BKC_FLAGS.get()}});
 option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{WindowRef::from_raw_unchecked(window).as_live().virtual_edit_flags()});
 option_cb!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,{let value=WindowRef::from_raw_unchecked(window).read(win::SIDE_SCROLL);if value<0 {reovim_base::option_values::SIDESCROLLOFF.get()} else {value}});
@@ -122,7 +119,7 @@ pub fn change_option_default(index: i32, value: DefaultValue) {
 }
 pub extern "C" fn reovim_set_init_tablocal() {
     if let OptionDefault::Number(height) = &reovim_get_option(COMMAND_HEIGHT_INDEX).default {
-        reovim_base::option_values::CMDHEIGHT.set(height.load(Relaxed));
+        reovim_base::option_values::CMDHEIGHT.set(height.get());
     }
 }
 option_cb!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),{reovim_base::option_values::IMINSERT.set(BufferRef::from_raw_unchecked(buffer).read(buf::INSERT_MODE))});

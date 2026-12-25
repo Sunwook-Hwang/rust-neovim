@@ -96,9 +96,9 @@ extern "C" fn fs_column() -> i32 {
 }
 
 extern "C" fn fs_expr() -> *mut u8 {
-    let _ = crate::value::window::host::curbuf_live().expect("live curbuf");
-    // SAFETY: Main thread with live `curbuf`; `K_OPT_INCLUDEEXPR` is a buffer-local string option.
-    unsafe { *crate::options::option_variable(K_OPT_INCLUDEEXPR, OPT_LOCAL).cast::<*mut u8>() }
+    crate::value::window::host::curbuf_live()
+        .expect("live curbuf")
+        .read(reovim_base::typed_refs::buf::INCLUDEEXPR)
 }
 
 extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {

@@ -94,18 +94,6 @@ pub(crate) const DIFF_ALGORITHM_VALUES: &[&CStr] =
     crate::options::retired::OPT_DIP_ALGORITHM_VALUES;
 /// `opt_dip_inline_values`
 pub(crate) const DIFF_INLINE_VALUES: &[&CStr] = crate::options::retired::OPT_DIP_INLINE_VALUES;
-/// `reovim_local_option_fields`
-pub(crate) const LOCAL_OPTION_FIELDS: *const LocalOptionField =
-    crate::options::retired::LOCAL_OPTION_FIELDS.as_ptr();
-/// `reovim_forced_local_option_fields`
-pub(crate) const FORCED_LOCAL_OPTION_FIELDS: *const LocalOptionField =
-    crate::options::retired::FORCED_LOCAL_OPTION_FIELDS.as_ptr();
-/// `reovim_insecure_local_fields`
-pub(crate) const INSECURE_LOCAL_FIELDS: *const LocalOptionField =
-    crate::options::retired::INSECURE_LOCAL_FIELDS.as_ptr();
-/// `reovim_insecure_global_fields`
-pub(crate) const INSECURE_GLOBAL_FIELDS: *const LocalOptionField =
-    crate::options::retired::INSECURE_GLOBAL_FIELDS.as_ptr();
 /// `reovim_option_number_rules`
 pub(crate) const NUMBER_RULES: *const NumberRule =
     crate::options::retired::OPTION_NUMBER_RULES.as_ptr();
@@ -131,9 +119,6 @@ pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE
 /// `reovim_option_guard_indices`
 pub(crate) const OPTION_GUARD_INDICES: *const i32 =
     crate::options::retired::OPTION_GUARD_INDICES.as_ptr();
-/// `reovim_option_fold_fields`
-pub(crate) const OPTION_FOLD_FIELDS: *const OptionFoldField =
-    crate::options::retired::OPTION_FOLD_FIELDS.as_ptr();
 /// `&cmdmod.cmod_flags`
 pub(crate) const BUFFER_SWAP_FLAGS: *const i32 = crate::options::retired::cmdmod.get().cast();
 /// `reovim_buffer_help_contexts`
