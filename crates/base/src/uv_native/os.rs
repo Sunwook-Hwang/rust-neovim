@@ -943,25 +943,33 @@ pub unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
 
 // --- Priority, Rusage, Title, Uname, Passwd, Interface Index ---
 
+/// Query process scheduling priority (`PRIO_PROCESS`).
+fn os_getpriority(pid: i32) -> Result<i32, i32> {
+    clear_errno();
+    let r = getpriority(0, pid as c_uint);
+    if r == -1 {
+        let e = raw_errno();
+        if e != 0 {
+            return Err(-e);
+        }
+    }
+    Ok(r)
+}
+
 /// # Safety
 /// `priority` must point to properly aligned, writable `i32`.
 pub unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
     if priority.is_null() {
         return -EINVAL;
     }
-    clear_errno();
-    let r = getpriority(0, pid as c_uint);
-    if r == -1 {
-        let e = raw_errno();
-        if e != 0 {
-            return -e;
+    match os_getpriority(pid) {
+        Ok(r) => {
+            // SAFETY: Caller guarantees `priority` is aligned and writable.
+            unsafe { *priority = r };
+            0
         }
+        Err(e) => e,
     }
-    // SAFETY: Caller guarantees `priority` is aligned and writable.
-    unsafe {
-        *priority = r;
-    }
-    0
 }
 
 pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
@@ -1024,23 +1032,14 @@ pub unsafe fn uv_getrusage(rusage: *mut c_void) -> i32 {
     fill_rusage(0, out)
 }
 
-/// # Safety
-/// `rusage` must point to properly aligned, writable `uv_rusage_t`.
-pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
+/// Populate `out` with per-thread resource usage (matching `uv_getrusage_thread`).
+fn fill_rusage_thread(out: &mut UvRusage) -> i32 {
     #[cfg(target_os = "linux")]
     {
-        if rusage.is_null() {
-            return -EINVAL;
-        }
-        // SAFETY: `rusage` is non-null, aligned, and writable per caller contract; `RUSAGE_THREAD = 1`.
-        let out = unsafe { &mut *rusage.cast::<UvRusage>() };
         fill_rusage(1, out)
     }
     #[cfg(target_os = "macos")]
     {
-        if rusage.is_null() {
-            return -EINVAL;
-        }
         const THREAD_BASIC_INFO: c_uint = 3;
         #[repr(C)]
         #[derive(Default)]
@@ -1063,42 +1062,41 @@ pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
         let mut ti = ThreadBasicInfo::default();
         let mut count =
             (core::mem::size_of::<ThreadBasicInfo>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `ti` matches `thread_basic_info_data_t`; `rusage` is aligned and writable.
-        unsafe {
+        // SAFETY: `ti` matches `thread_basic_info_data_t`; `thread` is deallocated before return.
+        let kr = unsafe {
             let thread = libc_ext::mach_thread_self();
             let kr =
                 libc_ext::thread_info(thread, THREAD_BASIC_INFO, (&raw mut ti).cast(), &mut count);
             let _ = libc_ext::mach_port_deallocate(libc_ext::task_self_trap(), thread);
-            if kr != 0 {
-                return -EINVAL;
-            }
-            rusage.cast::<UvRusage>().write(UvRusage {
-                ru_utime: UvTimeval {
-                    tv_sec: c_long::from(ti.user_time.seconds),
-                    tv_usec: c_long::from(ti.user_time.microseconds),
-                },
-                ru_stime: UvTimeval {
-                    tv_sec: c_long::from(ti.system_time.seconds),
-                    tv_usec: c_long::from(ti.system_time.microseconds),
-                },
-                ru_maxrss: 0,
-                ru_ixrss: 0,
-                ru_idrss: 0,
-                ru_isrss: 0,
-                ru_minflt: 0,
-                ru_majflt: 0,
-                ru_nswap: 0,
-                ru_inblock: 0,
-                ru_oublock: 0,
-                ru_msgsnd: 0,
-                ru_msgrcv: 0,
-                ru_nsignals: 0,
-                ru_nvcsw: 0,
-                ru_nivcsw: 0,
-            });
+            kr
+        };
+        if kr != 0 {
+            return -EINVAL;
         }
+        *out = UvRusage {
+            ru_utime: UvTimeval {
+                tv_sec: c_long::from(ti.user_time.seconds),
+                tv_usec: c_long::from(ti.user_time.microseconds),
+            },
+            ru_stime: UvTimeval {
+                tv_sec: c_long::from(ti.system_time.seconds),
+                tv_usec: c_long::from(ti.system_time.microseconds),
+            },
+            ..UvRusage::default()
+        };
         0
     }
+}
+
+/// # Safety
+/// `rusage` must point to properly aligned, writable `uv_rusage_t`.
+pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
+    if rusage.is_null() {
+        return -EINVAL;
+    }
+    // SAFETY: `rusage` is non-null, aligned, and writable per caller contract.
+    let out = unsafe { &mut *rusage.cast::<UvRusage>() };
+    fill_rusage_thread(out)
 }
 
 /// # Safety
@@ -1253,13 +1251,8 @@ pub unsafe fn uv_if_indextoname(ifindex: u32, buf: *mut c_char, size: *mut usize
     copy_str_enobufs(bytes, out, size_ref)
 }
 
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe fn uv_if_indextoiid(ifindex: u32, buf: *mut c_char, size: *mut usize) -> i32 {
-    // On Unix, `uv_if_indextoiid` is identical to `uv_if_indextoname`.
-    // SAFETY: Same preconditions as `uv_if_indextoname`.
-    unsafe { uv_if_indextoname(ifindex, buf, size) }
-}
+/// On Unix, `uv_if_indextoiid` is identical to `uv_if_indextoname`.
+pub use uv_if_indextoname as uv_if_indextoiid;
 
 #[cfg(test)]
 mod tests {
@@ -1364,5 +1357,9 @@ mod tests {
         let mut ru = UvRusage::default();
         assert_eq!(fill_rusage(0, &mut ru), 0);
         assert!(ru.ru_maxrss > 0);
+
+        let mut tru = UvRusage::default();
+        assert_eq!(fill_rusage_thread(&mut tru), 0);
+        assert!(os_getpriority(0).is_ok());
     }
 }
