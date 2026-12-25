@@ -444,25 +444,32 @@ impl HlDictEntries {
     }
 }
 
-fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntries {
-    let mut entries = HlDictEntries::new();
+/// Hands each `hlattrs2dict` entry of `value` to `add`, in the order of the dictionary.
+#[inline(always)]
+fn for_each_hlattrs_entry(
+    value: HlAttrs,
+    rgb: bool,
+    short: bool,
+    mut add: impl FnMut(bool, &'static ::core::ffi::CStr, HlDictValue),
+) {
     let mask = if rgb {
         value.rgb_ae_attr
     } else {
         value.cterm_ae_attr
     };
-    for (i, (&flag, &name)) in FLAGS[..15].iter().zip(&FLAG_NAMES[..15]).enumerate() {
+    let names = if mask == 0 { 0 } else { 15 };
+    for (i, (&flag, &name)) in FLAGS[..names].iter().zip(&FLAG_NAMES).enumerate() {
         let selected = if matches!(i, 3..=7) {
             mask & 0x38 == flag
         } else {
             mask & flag != 0
         };
         if selected {
-            entries.push(true, name, HlDictValue::Bool(true));
+            add(true, name, HlDictValue::Bool(true));
         }
     }
     if mask & 0x400 != 0 {
-        entries.push(true, c"nocombine", HlDictValue::Bool(true));
+        add(true, c"nocombine", HlDictValue::Bool(true));
     }
     if rgb {
         for (color, small, long) in [
@@ -471,7 +478,7 @@ fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntr
             (value.rgb_sp_color, c"sp", c"special"),
         ] {
             if color != -1 {
-                entries.push(
+                add(
                     false,
                     if short { small } else { long },
                     HlDictValue::Int(i64::from(color)),
@@ -479,21 +486,21 @@ fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntr
             }
         }
         if mask & 0x1000 != 0 {
-            entries.push(false, c"fg_indexed", HlDictValue::Bool(true));
+            add(false, c"fg_indexed", HlDictValue::Bool(true));
         }
         if mask & 0x800 != 0 {
-            entries.push(false, c"bg_indexed", HlDictValue::Bool(true));
+            add(false, c"bg_indexed", HlDictValue::Bool(true));
         }
     } else {
         if value.cterm_fg_color != 0 {
-            entries.push(
+            add(
                 false,
                 if short { c"ctermfg" } else { c"foreground" },
                 HlDictValue::Int(i64::from(value.cterm_fg_color) - 1),
             );
         }
         if value.cterm_bg_color != 0 {
-            entries.push(
+            add(
                 false,
                 if short { c"ctermbg" } else { c"background" },
                 HlDictValue::Int(i64::from(value.cterm_bg_color) - 1),
@@ -501,18 +508,25 @@ fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntr
         }
     }
     if value.hl_blend > -1 && (rgb || !short) {
-        entries.push(false, c"blend", HlDictValue::Int(i64::from(value.hl_blend)));
+        add(false, c"blend", HlDictValue::Int(i64::from(value.hl_blend)));
     }
+}
+
+fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntries {
+    let mut entries = HlDictEntries::new();
+    for_each_hlattrs_entry(value, rgb, short, |to_attrs, key, value| {
+        entries.push(to_attrs, key, value);
+    });
     entries
 }
 
-impl HlDictEntry {
-    fn pair(&self) -> ApiPair {
-        let value = match self.value {
-            HlDictValue::Bool(b) => boolean(b),
-            HlDictValue::Int(i) => integer(i),
+impl HlDictValue {
+    fn pair(self, key: &'static ::core::ffi::CStr) -> ApiPair {
+        let value = match self {
+            Self::Bool(b) => boolean(b),
+            Self::Int(i) => integer(i),
         };
-        pair(self.key, value)
+        pair(key, value)
     }
 }
 
@@ -520,30 +534,34 @@ impl HlDictEntry {
 pub fn hlattrs_pairs(value: HlAttrs, rgb: bool, short: bool) -> impl Iterator<Item = ApiPair> {
     let entries = collect_hlattrs_entries(value, rgb, short);
     let len = entries.len;
-    entries.items.into_iter().take(len).map(|e| e.pair())
+    entries
+        .items
+        .into_iter()
+        .take(len)
+        .map(|e| e.value.pair(e.key))
 }
 
+/// Writes the entries of `value` straight into the slots of the dictionary, the flags into those of
+/// `attrs_target` when there is one.
 fn write_hlattrs_to_slices(
-    entries: &[HlDictEntry],
-    dict_slots: &mut [mem::MaybeUninit<ApiPair>],
-    dict_size: &mut usize,
-    mut attrs_target: Option<(&mut [mem::MaybeUninit<ApiPair>], &mut usize)>,
+    value: HlAttrs,
+    rgb: bool,
+    short: bool,
+    (dict_slots, dict_size): HlDictSlots<'_>,
+    mut attrs_target: Option<HlDictSlots<'_>>,
 ) {
-    for entry in entries {
-        let (slots, size) = if entry.to_attrs {
-            if let Some((a_slots, a_size)) = attrs_target.as_mut() {
-                (&mut **a_slots, &mut **a_size)
-            } else {
-                (&mut *dict_slots, &mut *dict_size)
-            }
-        } else {
-            (&mut *dict_slots, &mut *dict_size)
+    for_each_hlattrs_entry(value, rgb, short, |to_attrs, key, value| {
+        let (slots, size) = match &mut attrs_target {
+            Some((slots, size)) if to_attrs => (&mut **slots, &mut **size),
+            _ => (&mut *dict_slots, &mut *dict_size),
         };
-        debug_assert!(*size < slots.len());
-        slots[*size].write(entry.pair());
+        slots[*size].write(value.pair(key));
         *size += 1;
-    }
+    });
 }
+
+/// The slots of a dictionary with room for the entries, and how many are taken.
+type HlDictSlots<'a> = (&'a mut [mem::MaybeUninit<ApiPair>], &'a mut usize);
 
 /// # Safety
 /// Dictionaries provide Native capacity24; output keys borrow static text.
@@ -554,7 +572,6 @@ pub unsafe extern "C" fn hlattrs2dict(
     rgb: bool,
     short: bool,
 ) {
-    let entries = collect_hlattrs_entries(value, rgb, short);
     // SAFETY: Caller passes live `ApiDict` pointers with capacity >= 24.
     unsafe {
         let dict_ref = &mut *dict;
@@ -584,9 +601,10 @@ pub unsafe extern "C" fn hlattrs2dict(
             dict_slots.len() >= 24 && attrs_target.as_ref().is_none_or(|(s, _)| s.len() >= 24)
         );
         write_hlattrs_to_slices(
-            entries.as_slice(),
-            dict_slots,
-            &mut dict_ref.size,
+            value,
+            rgb,
+            short,
+            (dict_slots, &mut dict_ref.size),
             attrs_target,
         );
     }
@@ -753,12 +771,10 @@ mod tests {
         attrs.rgb_ae_attr = FLAGS[1] | FLAGS[2]; // bold + italic (2 attr entries)
         attrs.rgb_fg_color = 0x112233; // 1 color entry
         attrs.hl_blend = 25; // 1 blend entry
-        let entries = collect_hlattrs_entries(attrs, true, true);
-        assert_eq!(entries.as_slice().len(), 4);
 
         let mut flat_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
         let mut flat_size = 0;
-        write_hlattrs_to_slices(entries.as_slice(), &mut flat_slots, &mut flat_size, None);
+        write_hlattrs_to_slices(attrs, true, true, (&mut flat_slots, &mut flat_size), None);
         assert_eq!(flat_size, 4);
 
         let mut dict_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
@@ -766,9 +782,10 @@ mod tests {
         let mut attr_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
         let mut attr_size = 0;
         write_hlattrs_to_slices(
-            entries.as_slice(),
-            &mut dict_slots,
-            &mut dict_size,
+            attrs,
+            true,
+            true,
+            (&mut dict_slots, &mut dict_size),
             Some((&mut attr_slots, &mut attr_size)),
         );
         assert_eq!(dict_size, 2);
