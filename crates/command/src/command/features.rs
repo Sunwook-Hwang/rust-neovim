@@ -2,13 +2,11 @@
 use super::global::{LineCommand, MarkedLines, run_on_marked};
 use super::ranges::cur_window as window;
 use super::{
-    arguments::check_nextcmd_offset,
-    ex_docmd_retired::feature_native as native,
-    ranges::Exarg,
-    services::{error_buffer, error_capacity, format_single_string_into},
+    arguments::check_nextcmd_offset, ex_docmd_retired::feature_native as native, ranges::Exarg,
+    services::format_error_buffer,
 };
 use crate::value::mbyte::Position;
-use core::{ffi::CStr, ptr, slice};
+use core::ptr;
 use native::id;
 use reovim_features::ex_command::ExCommand;
 
@@ -205,21 +203,18 @@ pub(crate) fn reovim_ex_ptag(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
-    let magic = i32::from(crate::options::magic_isset());
+    let magic = crate::options::magic_isset();
     let action = findpat_action(name(e));
     let (count, offset, whole) = parse_findpat_prefix(e.arg());
     e.advance_arg(offset);
     if !whole {
-        // SAFETY: `arg` is NUL-terminated, and `skip_regexp` returns a position inside it.
-        let pattern_len = unsafe {
-            super::ex_docmd_retired::skip_regexp(e.arg, i32::from(b'/'), magic).offset_from(e.arg)
-        } as usize;
+        let pattern_len = crate::regex::split_pattern(e.arg(), b'/', magic).end;
         if pattern_len < e.arg().len() {
             let tail = e.split_arg_at(pattern_len);
             match classify_findpat_tail(tail) {
                 FindpatTail::TrailingChars { arg_offset } => {
-                    trailing_chars_error(&tail[arg_offset..]);
-                    e.set_error_ptr(error_buffer());
+                    let err = trailing_chars_error(&tail[arg_offset..]);
+                    e.set_error_ptr(err);
                 }
                 FindpatTail::NextCmd(offset) => e.set_next_after_split(offset),
             }
@@ -243,10 +238,8 @@ pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
     }
 }
 
-fn trailing_chars_error(text: &[u8]) {
-    // SAFETY: The shared Ex error buffer holds `error_capacity()` bytes on the main thread.
-    let out = unsafe { slice::from_raw_parts_mut(error_buffer(), error_capacity()) };
-    format_single_string_into(out, b"E488: Trailing characters: %s", Some(text));
+fn trailing_chars_error(text: &[u8]) -> *mut u8 {
+    format_error_buffer(b"E488: Trailing characters: %s", Some(text))
 }
 
 pub(crate) fn reovim_ex_psearch(e: &mut ExCommand<'_>) {
