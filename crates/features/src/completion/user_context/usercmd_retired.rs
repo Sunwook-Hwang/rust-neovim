@@ -51,7 +51,6 @@ use core::{
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
 pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
-pub(in crate::completion) use crate::runtime::retired::exestack;
 use crate::upcalls as lua;
 pub(in crate::completion) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 pub(in crate::completion) use lua::reovim_lua_do_ucmd as nlua_do_ucmd;
@@ -243,9 +242,6 @@ pub(in crate::completion) const CMOD_FLAGS_AT: usize = 0;
 pub(in crate::completion) const CMOD_SPLIT_AT: usize = 4;
 pub(in crate::completion) const CMOD_TAB_AT: usize = 8;
 pub(in crate::completion) const CMOD_VERBOSE_AT: usize = 204;
-/// `sizeof(estack_T)` and `offsetof(estack_T,es_lnum)` for `SOURCING_LNUM`.
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LNUM: usize = 0;
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
@@ -393,13 +389,7 @@ pub(in crate::completion) fn reovim_usercmd_native_attribute_error(
 
 /// `static int reovim_registry_sourcing(void) { return SOURCING_LNUM; }`
 pub(in crate::completion) fn reovim_usercmd_native_registry_sourcing() -> i32 {
-    // SAFETY: Main-thread exestack is initialized.
-    unsafe {
-        let entry = (*exestack.get())
-            .data
-            .add(((*exestack.get()).len - 1) as usize * ESTACK_SIZE + ESTACK_LNUM);
-        entry.cast::<i32>().read()
-    }
+    crate::profile_retired::reovim_profile_source_line()
 }
 
 /// `static void reovim_registry_error(int kind, const char *name)`
