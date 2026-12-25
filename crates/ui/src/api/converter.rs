@@ -238,8 +238,7 @@ pub(crate) fn output_list_leaf(ctx: &mut Context, tv: &Value) {
 }
 pub fn vim_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     if direct_leaf(tv) {
-        // SAFETY: Advancing the global copyID runs on the main thread.
-        unsafe { crate::value::expression::evaluator::reovim_get_copyID() };
+        crate::value::expression::evaluator::next_copy_id();
         return leaf_object(tv, arena, reuse);
     }
     container_to_object(tv, arena, reuse)

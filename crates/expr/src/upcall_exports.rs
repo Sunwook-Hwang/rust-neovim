@@ -30,13 +30,17 @@ macro_rules! e {
     };
 }
 
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
+    ee::next_copy_id()
+}
+
 e!(reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
 e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
 e!(reovim_upcall_l4e_x_var_wrong_func_name, (name: U, new_var: B) -> B, ee::reovim_var_wrong_func_name(name, new_var));
 e!(reovim_upcall_l4e_x_global_dict, () -> *mut Dict, crate::value::expression::evaluator::eval_host::global_dict());
-e!(reovim_upcall_l4e_x_get_copy_id, () -> N, ee::reovim_get_copyID());
 e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));

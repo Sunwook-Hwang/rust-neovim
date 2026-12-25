@@ -467,8 +467,7 @@ fn gc_collect_inner(testing: bool) -> bool {
         reovim_base::editor_globals::set_garbage_collect_at_exit(false);
     }
     maybe_shrink_exestack();
-    // SAFETY: Allocates the next monotonically increasing GC copy ID on the editor main thread.
-    let id = unsafe { super::retired::get_copyID() };
+    let id = super::next_copy_id();
     let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
     abort = abort || reovim_gc_scripts(id);
     for live_buf in crate::value::window::host::buffers_live_iter() {

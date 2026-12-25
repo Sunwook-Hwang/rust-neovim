@@ -3109,12 +3109,13 @@ fn skip_targets(text: &CStr, silent: bool) -> Option<(vars::TargetCount, usize)>
     }
     None
 }
-evaluation!(get_copyID, reovim_get_copyID, (_e) -> i32, {
+/// A new mark for one walk over nested values; the odd number after it is free for a second mark.
+pub extern "C-unwind" fn next_copy_id() -> i32 {
     static COPY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     COPY_ID
         .fetch_add(2, std::sync::atomic::Ordering::Relaxed)
         .wrapping_add(2)
-});
+}
 pub use crate::value::abi_types::CallbackReader;
 evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
     // SAFETY: caller passes a live callback and optional mark stacks.
@@ -5569,7 +5570,7 @@ pub mod eval_host {
 
 pub mod direct {
     pub use super::{
-        reovim_get_copyID as get_copy_id, reovim_set_vim_var_list as set_vim_var_list,
+        next_copy_id as get_copy_id, reovim_set_vim_var_list as set_vim_var_list,
         reovim_set_vim_var_string as set_vim_var_string,
     };
 }

@@ -735,7 +735,7 @@ pub(super) unsafe fn encode_walk(
             _ => unreachable!(),
         };
         let label = CStr::from_ptr(label.cast());
-        let copy_id = reovim_get_copyID();
+        let copy_id = next_copy_id();
         dispatch_walk(specials, types, format, sink, &mut *root, label, copy_id)
     }
 }
@@ -1088,8 +1088,7 @@ pub(in super::super) fn encode_garray(
 ) -> i32 {
     let types =
         (format >= 2).then(|| core::array::from_fn(crate::value::decode::msgpack_type_list));
-    // SAFETY: `reovim_get_copyID` runs on the editor main thread and atomically yields a fresh copy ID.
-    let copy_id = unsafe { reovim_get_copyID() };
+    let copy_id = next_copy_id();
     dispatch_walk(
         format >= 2,
         types.as_ref(),
@@ -1134,7 +1133,7 @@ pub unsafe fn encode_api_objects(output: *mut c_void, root: *mut Value) -> i32 {
             OutputSink::Api(output),
             &mut *root,
             c"vim_to_object argument",
-            reovim_get_copyID(),
+            next_copy_id(),
         )
     }
 }

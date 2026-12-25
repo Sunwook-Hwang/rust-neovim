@@ -113,7 +113,7 @@ entry!("f_slice",f_slice,(args:*mut c_void, ret:*mut c_void)->(),crate::value::e
 entry!(internal "partial_name",partial_name,(partial:*mut c_void)->*mut c_void,crate::value::expression::evaluator::reovim_partial_name(partial.cast()).cast());
 entry!(internal "partial_unref",partial_unref,(partial:*mut c_void)->(),crate::value::expression::evaluator::reovim_partial_unref(partial.cast()));
 entry!(internal "func_equal",func_equal,(a:*mut c_void, b:*mut c_void, ic:bool)->bool,crate::value::expression::evaluator::reovim_func_equal(a.cast(), b.cast(), ic));
-entry!("get_copyID",get_copyID,()->i32,crate::value::expression::evaluator::reovim_get_copyID());
+entry!(safe "get_copyID",get_copyID,()->i32,crate::value::expression::evaluator::next_copy_id());
 entry!(internal "garbage_collect",garbage_collect,(testing:bool)->bool,crate::value::expression::evaluator::gc::reovim_gc_collect(host!(reovim_gc_host), testing));
 entry!(internal "set_ref_in_ht",set_ref_in_ht,(table:*mut c_void, id:i32, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_hash(table.cast(), id, list.cast()));
 entry!(internal "set_ref_in_list_items",set_ref_in_list_items,(list:*mut c_void, id:i32, hash:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_list(list.cast(), id, hash.cast()));

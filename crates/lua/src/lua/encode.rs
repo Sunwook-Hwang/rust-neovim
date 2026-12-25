@@ -359,7 +359,7 @@ unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
     // SAFETY: `input` and all transitively reachable `Dict`/`List` containers belong to Native
     // and remain live for the duration of this synchronous encoding pass.
     unsafe {
-        let copy_id = evaluator::reovim_get_copyID();
+        let copy_id = evaluator::next_copy_id();
         let mut frames = Stack::<Frame>::new();
         let mut okay = encode_one(lua, &mut frames, input, copy_id, special);
         while okay && frames.len() != 0 {
