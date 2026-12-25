@@ -4,7 +4,7 @@
 
 use super::{path::ex_loadview, write::ex_mkrc};
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -71,9 +71,17 @@ pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut crate::value::abi_types:
 /// `void ex_mkrc(exarg_T *eap)`
 ///
 /// # Safety
-/// `eap` is a live Ex command argument.
+/// `eap` is a live Ex command argument with a NUL-terminated `arg`.
 #[unsafe(export_name = "ex_mkrc")]
 pub unsafe extern "C-unwind" fn c_ex_mkrc(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller provides a live `exarg_T` obeying `ex_mkrc`'s contract.
-    unsafe { ex_mkrc(eap.cast()) }
+    // SAFETY: Caller provides a live `exarg_T` whose `arg` field is NUL-terminated.
+    let (cmdidx, arg, forceit) = unsafe {
+        let exarg = &mut *eap;
+        (
+            exarg.cmdidx,
+            CStr::from_ptr(exarg.arg.cast()),
+            &mut exarg.forceit,
+        )
+    };
+    ex_mkrc(cmdidx, arg, forceit);
 }

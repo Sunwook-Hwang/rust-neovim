@@ -5,11 +5,7 @@ use super::{
     path::get_view_file,
     view::{ViewOptions, put_view},
 };
-use crate::value::abi_types::Exarg;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 use reovim_base::typed_refs::LiveBuffer;
 use std::ffi::CString;
 
@@ -47,44 +43,42 @@ impl WriteCommand {
     }
 }
 
-/// # Safety
-/// `argument`, editor options, and host tables follow Native `ex_mkrc` contracts.
-pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
-    // SAFETY: Caller guarantees `argument`, editor globals, and filesystem services are valid.
-    unsafe {
-        let exarg = argument.cast::<Exarg>();
-        let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
-        let command = WriteCommand::from_cmdidx((*exarg).cmdidx);
-        let view_session = command.is_view_or_session();
-        super::retired::set_did_lcd(false);
-        let text = (*exarg).arg;
-        let mut owned: Option<CString> = None;
-        let mut using_directory = false;
-        let filename: *const u8 = if command == WriteCommand::View
-            && (*text == 0 || (*text).is_ascii_digit() && *text.add(1) == 0)
-        {
-            (*exarg).forceit = 1;
-            let Some(name) = get_view_file(*text) else {
-                return;
-            };
-            let ptr = name.as_ptr().cast::<u8>();
-            owned = Some(name);
-            using_directory = true;
-            ptr
-        } else if *text != 0 {
-            text.cast_const()
-        } else {
-            command.default_filename().as_ptr().cast()
+fn parse_view_arg(bytes: &[u8]) -> Option<u8> {
+    match bytes {
+        [] => Some(0),
+        [b] if b.is_ascii_digit() => Some(*b),
+        _ => None,
+    }
+}
+
+pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, forceit: &mut i32) {
+    let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
+    let command = WriteCommand::from_cmdidx(cmdidx);
+    let view_session = command.is_view_or_session();
+    super::retired::set_did_lcd(false);
+    let mut owned: Option<CString> = None;
+    let mut using_directory = false;
+    let filename: &CStr = if command == WriteCommand::View
+        && let Some(view_char) = parse_view_arg(arg.to_bytes())
+    {
+        *forceit = 1;
+        let Some(name) = get_view_file(view_char) else {
+            return;
         };
-        let view_dir = reovim_base::option_values::VIEWDIR.read();
+        using_directory = true;
+        owned.insert(name)
+    } else if !arg.is_empty() {
+        arg
+    } else {
+        command.default_filename()
+    };
+    let view_dir = reovim_base::option_values::VIEWDIR.read();
+    // SAFETY: Editor globals, `filename`, and filesystem services are live on the main thread.
+    unsafe {
         if using_directory && !super::retired::os_isdir(&view_dir) {
             super::retired::vim_mkdir_emsg(view_dir.as_ptr().cast(), 0o755);
         }
-        let raw_file = super::retired::open_exfile(
-            CStr::from_ptr(filename.cast()),
-            (*exarg).forceit != 0,
-            c"wb",
-        );
+        let raw_file = super::retired::open_exfile(filename, *forceit != 0, c"wb");
         if let Some(mut out) = SessionFile::from_raw(raw_file) {
             let mut failed = false;
             let flags = if command == WriteCommand::View {
@@ -122,7 +116,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                         && reovim_base::editor_globals::SSOP_FLAGS.intersects(2048)
                     {
                         if super::retired::vim_chdirfile(
-                            filename.cast(),
+                            filename.as_ptr().cast(),
                             super::retired::CD_CAUSE_OTHER,
                         ) == 1
                         {
@@ -136,7 +130,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                     {
                         super::retired::shorten_fnames(1);
                     }
-                    failed |= !makeopens(&mut out, directory.as_ptr().cast());
+                    failed |= !makeopens(&mut out, directory);
                     if !directory.is_empty()
                         && (reovim_base::editor_globals::SSOP_FLAGS.intersects(2048)
                             || reovim_base::editor_globals::SSOP_FLAGS.intersects(4096)
@@ -190,7 +184,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
             } else if command == WriteCommand::Session {
                 let mut full_buf = [0u8; super::path::MAXPATHL];
                 if super::retired::vim_FullName(
-                    filename,
+                    filename.as_ptr().cast(),
                     full_buf.as_mut_ptr(),
                     super::path::MAXPATHL,
                     false,
@@ -217,7 +211,17 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
 
 #[cfg(test)]
 mod tests {
-    use super::WriteCommand;
+    use super::{WriteCommand, parse_view_arg};
+
+    #[test]
+    fn parse_view_arg_accepts_empty_or_single_ascii_digit() {
+        assert_eq!(parse_view_arg(b""), Some(0));
+        assert_eq!(parse_view_arg(b"0"), Some(b'0'));
+        assert_eq!(parse_view_arg(b"9"), Some(b'9'));
+        assert_eq!(parse_view_arg(b"12"), None);
+        assert_eq!(parse_view_arg(b"a"), None);
+        assert_eq!(parse_view_arg(b"foo.vim"), None);
+    }
 
     #[test]
     fn write_command_maps_cmdidx_and_defaults() {

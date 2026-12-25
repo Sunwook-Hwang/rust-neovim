@@ -48,7 +48,7 @@ fn should_write_badd(buf: LiveBuffer<'_>, only_windows: bool, ssop_flags: u32) -
         && buf.read(buf::LISTED) != 0
 }
 
-pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool {
+pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: &CStr) -> bool {
     // SAFETY: Editor global lists, frames, options, and `directory` are live on the main thread.
     unsafe {
         let ssop_flags = reovim_base::editor_globals::SSOP_FLAGS.get();
@@ -87,8 +87,10 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             let name = super::retired::home_replace_save_c(
                 core::ptr::null(),
                 global_directory
-                    .as_ref()
-                    .map_or(directory, |dir| dir.as_ptr().cast()),
+                    .as_deref()
+                    .unwrap_or(directory)
+                    .as_ptr()
+                    .cast(),
             );
             let escaped = ses_escape_fname((!name.is_null()).then(|| CStr::from_ptr(name.cast())));
             reovim_base::allocation::ops::free(name.cast());
