@@ -89,41 +89,43 @@ unsafe extern "system" {
         result: *mut ProcessInfo,
     ) -> i32;
 }
-pub(crate) unsafe extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
-    unsafe {
-        let Ok(mut library) = DynamicLibrary::open(c"kernel32.dll") else {
-            return 0;
-        };
-        for (name, dest) in [
-            (
-                c"CreatePseudoConsole",
-                pCreatePseudoConsole.get().cast::<c_void>(),
-            ),
-            (
-                c"ResizePseudoConsole",
-                pResizePseudoConsole.get().cast::<c_void>(),
-            ),
-            (
-                c"ClosePseudoConsole",
-                pClosePseudoConsole.get().cast::<c_void>(),
-            ),
-        ] {
-            let Ok(address) = library.symbol(name) else {
-                return 0;
+pub(crate) extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
+    static INIT: OnceLock<bool> = OnceLock::new();
+    let ok = *INIT.get_or_init(|| {
+        // SAFETY: `OnceLock` guarantees single-threaded one-time initialization; `kernel32.dll`
+        // is already loaded in every Windows process, and each slot has pointer layout.
+        unsafe {
+            let Ok(mut library) = DynamicLibrary::open(c"kernel32.dll") else {
+                return false;
             };
-            // SAFETY: GetProcAddress returned the named function. The slot has pointer layout.
-            dest.cast::<*mut c_void>().write(address);
+            for (name, dest) in [
+                (
+                    c"CreatePseudoConsole",
+                    pCreatePseudoConsole.get().cast::<c_void>(),
+                ),
+                (
+                    c"ResizePseudoConsole",
+                    pResizePseudoConsole.get().cast::<c_void>(),
+                ),
+                (
+                    c"ClosePseudoConsole",
+                    pClosePseudoConsole.get().cast::<c_void>(),
+                ),
+            ] {
+                let Ok(address) = library.symbol(name) else {
+                    return false;
+                };
+                dest.cast::<*mut c_void>().write(address);
+            }
+            // Keep the loaded module alive for the process lifetime.
+            library.keep_loaded();
+            true
         }
-        // Keep the loaded module alive for the process lifetime.
-        library.keep_loaded();
-        1
-    }
+    });
+    i32::from(ok)
 }
 pub(crate) extern "C" fn reovim_os_has_conpty_working() -> bool {
-    static WORKING: OnceLock<bool> = OnceLock::new();
-    // SAFETY: `OnceLock::get_or_init` synchronizes initialization so `reovim_os_dyn_conpty_init`
-    // runs at most once to populate the ConPTY function pointers from `kernel32.dll`.
-    *WORKING.get_or_init(|| unsafe { reovim_os_dyn_conpty_init() != 0 })
+    reovim_os_dyn_conpty_init() != 0
 }
 fn coord(width: u16, height: u16) -> Coord {
     debug_assert!(width <= i16::MAX as u16 && height <= i16::MAX as u16);
