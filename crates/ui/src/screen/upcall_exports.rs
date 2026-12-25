@@ -140,7 +140,7 @@ upcall_export!(
     (),
     super::retired::check_screensize()
 );
-upcall_export!(safe reovim_upcall_l6s_redrawing, () -> bool, super::retired::redrawing());
+upcall_export!(safe reovim_upcall_l6s_redrawing, () -> bool, super::reovim_redrawing());
 upcall_export!(safe reovim_upcall_l6s_screen_resize, (width: i32, height: i32), super::reovim_screen_resize(width, height));
 upcall_export!(safe reovim_upcall_l6s_update_screen, () -> i32, super::update_screen());
 upcall_export!(safe reovim_upcall_l6s_setcursor, (), super::setcursor());

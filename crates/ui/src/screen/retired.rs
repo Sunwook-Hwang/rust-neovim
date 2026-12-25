@@ -11,7 +11,7 @@ use super::{
     reovim_redraw_all_later, reovim_redraw_buf_later, reovim_redraw_buf_line_later,
     reovim_redraw_buf_range_later, reovim_redraw_buf_status_later, reovim_redraw_curbuf_later,
     reovim_redraw_custom_title_later, reovim_redraw_later, reovim_redraw_statuslines,
-    reovim_redraw_win_range_later, reovim_redraw_winline, reovim_redrawing, reovim_set_must_redraw,
+    reovim_redraw_win_range_later, reovim_redraw_winline, reovim_set_must_redraw,
     reovim_status_redraw_all, reovim_status_redraw_buf, reovim_win_cursorline_standout,
     reovim_win_redraw_last_status, reovim_win_update_cursorline,
 };
@@ -256,10 +256,3 @@ pub fn check_screensize() {
 }
 
 use crate::value::window::reovim_min_rows_for_all_tabpages as min_rows;
-
-/// `bool redrawing(void)`
-pub fn redrawing() -> bool {
-    // SAFETY: Main-thread `'lazyredraw'` global is initialized.
-    let lazy = reovim_base::option_values::LAZYREDRAW.get();
-    reovim_redrawing(lazy, reovim_base::editor_globals::do_redraw())
-}

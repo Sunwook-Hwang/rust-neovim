@@ -503,9 +503,9 @@ fn is_window_connected(w: LiveWindow<'_>) -> bool {
 }
 
 /// Pure Safe Rust predicate for redrawing a window's winbar.
-fn should_redraw_winbar(w: LiveWindow<'_>, lazyredraw: bool, global_winbar: &[u8]) -> bool {
+fn should_redraw_winbar(w: LiveWindow<'_>, global_winbar: &[u8]) -> bool {
     w.bar_height() != 0
-        && crate::screen::reovim_redrawing(lazyredraw, reovim_base::editor_globals::do_redraw())
+        && crate::screen::reovim_redrawing()
         && (!global_winbar.is_empty() || !w.read_cstr_bytes(win::WINBAR).is_empty())
 }
 
@@ -538,7 +538,7 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
     if status_hf::winbar_busy() { return; }
     status_hf::set_winbar_busy(true);
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    if should_redraw_winbar(win_live, reovim_base::option_values::LAZYREDRAW.get(), reovim_base::option_values::WINBAR.read().to_bytes()) {
+    if should_redraw_winbar(win_live, reovim_base::option_values::WINBAR.read().to_bytes()) {
         reovim_win_redr_custom(win, true, false, false);
     }
     status_hf::set_winbar_busy(false);
@@ -554,7 +554,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     let is_curwin = curwin_live().is_some_and(|cw| cw.as_ptr() == win);
     if win_live.status_height() == 0 && !(global && is_curwin) {
         reovim_base::editor_globals::set_redraw_cmdline(true);
-    } else if !crate::screen::reovim_redrawing(reovim_base::option_values::LAZYREDRAW.get(), reovim_base::editor_globals::do_redraw()) {
+    } else if !crate::screen::reovim_redrawing() {
         win_mut.set_redr_status(true);
     } else if !win_live.read_cstr_bytes(win::STATUSLINE).is_empty() || !win_live.is_floating()
         || (global && is_curwin) {
@@ -562,7 +562,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     }
     let mut group = SEPARATOR_HIGHLIGHT;
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    if win_live.vsep() != 0 && win_live.status_height() != 0 && crate::screen::reovim_redrawing(reovim_base::option_values::LAZYREDRAW.get(), reovim_base::editor_globals::do_redraw()) {
+    if win_live.vsep() != 0 && win_live.status_height() != 0 && crate::screen::reovim_redrawing() {
         let character = if is_window_connected(win_live) { reovim_fillchar_status(&mut group, win) }
             else { win_live.read(WIN_FILL_VERTICAL) };
         let attr = crate::screen::retired::reovim_screen_window_highlight(win, group);

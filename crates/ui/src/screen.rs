@@ -165,11 +165,6 @@ pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {
 fn is_current_win(win: WindowRef) -> bool {
     host::curwin_live().is_some_and(|cur| cur.raw() == win)
 }
-fn is_redrawing_now() -> bool {
-    // SAFETY: `'lazyredraw'` global is initialized on the main editor thread.
-    let lazy = reovim_base::option_values::LAZYREDRAW.get();
-    reovim_redrawing(lazy, reovim_base::editor_globals::do_redraw())
-}
 fn has_pending_untyped_input() -> bool {
     let avail = crate::input::buffer::reovim_char_avail();
     avail && !reovim_base::editor_globals::key_typed()
@@ -992,7 +987,7 @@ fn draw_sep_connectors_win(w: LiveWindow<'_>) {
 /// # Safety
 /// `win` must point to a live `win_T` on the main editor thread.
 pub unsafe fn reovim_win_scroll_lines(win: *mut c_void, row: i32, count: i32) {
-    if !is_redrawing_now() || count == 0 {
+    if !reovim_redrawing() || count == 0 {
         return;
     }
     // SAFETY: Caller supplies a live `win_T` pointer; grid controller is initialized on the main thread.
@@ -1170,7 +1165,7 @@ pub fn reovim_clearmode() {
 pub fn reovim_skip_showmode() -> bool {
     if reovim_base::editor_globals::global_busy() != 0
         || reovim_base::editor_globals::msg_silent() != 0
-        || !is_redrawing_now()
+        || !reovim_redrawing()
         || has_pending_untyped_input()
     {
         reovim_base::editor_globals::set_redraw_mode(true);
@@ -1180,7 +1175,7 @@ pub fn reovim_skip_showmode() -> bool {
     }
 }
 pub fn reovim_unshowmode(force: bool) {
-    if !is_redrawing_now() || (!force && has_pending_untyped_input()) {
+    if !reovim_redrawing() || (!force && has_pending_untyped_input()) {
         reovim_base::editor_globals::set_redraw_cmdline(true);
     } else {
         clear_mode(&Screen);
@@ -1191,7 +1186,7 @@ fn compute_rtl_cursor_col(view_width: i32, wcol: i32, char_width: i32) -> i32 {
 }
 
 fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
-    if !(force || is_redrawing_now()) {
+    if !(force || reovim_redrawing()) {
         return;
     }
     // SAFETY: `w` is a live `win_T` and cursor/memline/grid hosts are initialized on the main thread.
@@ -1468,7 +1463,7 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
                         crate::input::complete::reovim_ins_compl_show_pum();
                     }
                     reovim_update_screen();
-                    if is_redrawing_now() {
+                    if reovim_redrawing() {
                         reovim_setcursor();
                     }
                 }
@@ -1497,7 +1492,7 @@ pub fn reovim_update_screen() -> i32 {
             reovim_display::diff::reovim_diff_redraw(true);
         }
         // Only after the postponed diff update: folds of every window wait for it, drawn or not.
-        if !is_redrawing_now()
+        if !reovim_redrawing()
             || reovim_base::editor_globals::updating_screen()
             || reovim_cmdline_number_prompt(crate::message::host::command_mode())
         {
@@ -3613,10 +3608,11 @@ pub fn reovim_msg_pos_mode() {
     reovim_base::editor_globals::set_msg_col(0);
     reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
 }
-/// Reports whether screen redrawing is currently permitted.
-pub fn reovim_redrawing(lazy: bool, redraw: bool) -> bool {
-    let disabled = reovim_base::editor_globals::redrawing_disabled() != 0;
-    !disabled && !(lazy && !redraw && has_pending_untyped_input())
+/// Reports whether screen redrawing is currently permitted (`redrawing()`).
+pub fn reovim_redrawing() -> bool {
+    reovim_base::editor_globals::redrawing_disabled() == 0
+        && !(crate::message::lazyredraw_waits_for_keys()
+            && !reovim_base::editor_globals::do_redraw())
 }
 /// Moves the cursor to the active position in the current window if redrawing.
 pub fn reovim_setcursor() {

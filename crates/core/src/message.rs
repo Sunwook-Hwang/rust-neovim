@@ -2908,15 +2908,18 @@ pub extern "C-unwind" fn reovim_msg_end_prompt() {
     }
     reovim_base::editor_globals::set_lines_left(-1);
 }
+/// Whether 'lazyredraw' puts off drawing and messages: keys that were not typed are waiting.
+///
+/// With 'lazyredraw' the keys are always looked at first, whatever the other conditions are. The
+/// look is not free of effects: with no key left inside `:normal` or `feedkeys(…, 'x')` it ends
+/// the time in which stuffed keys (those of `x`, `D`, …) keep abbreviations off.
+pub fn lazyredraw_waits_for_keys() -> bool {
+    reovim_base::option_values::LAZYREDRAW.get()
+        && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail()
+        && !reovim_base::editor_globals::key_typed()
+}
 pub fn is_messaging() -> bool {
-    let lazyredraw = reovim_base::option_values::LAZYREDRAW.get();
-    let key_typed = reovim_base::editor_globals::key_typed();
-    let lazy_suppressed = if lazyredraw && !key_typed {
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail()
-    } else {
-        false
-    };
-    !lazy_suppressed && (host::command_height_val() > 0 || host::ui_ext_messages())
+    !lazyredraw_waits_for_keys() && (host::command_height_val() > 0 || host::ui_ext_messages())
 }
 pub extern "C-unwind" fn reovim_messaging() -> bool {
     is_messaging()
