@@ -220,6 +220,32 @@ pub unsafe extern "C" fn entry_os_localtime_r(
     }
 }
 
+/// Formats `clock` (seconds since Unix epoch) as a local-time C string into `out`
+/// (appending `\n` when `add_newline` is true) and returns the formatted prefix before NUL.
+pub(crate) fn format_ctime_into(clock: i64, out: &mut [u8], add_newline: bool) -> &[u8] {
+    if out.is_empty() {
+        return &[];
+    }
+    let mut local = [0u64; 16];
+    // SAFETY: `local` is 128-byte aligned stack storage for `struct tm`; `out` is a writable slice
+    // and `strftime` writes at most `out.len() - 1` bytes plus a NUL terminator.
+    let (formatted, invalid) = unsafe {
+        let local_tm = reovim_os_localtime_r(clock, local.as_mut_ptr().cast());
+        let formatted = out.len() > 1
+            && !local_tm.is_null()
+            && strftime(
+                out.as_mut_ptr(),
+                out.len() - 1,
+                gettext_cstr(c"%a %b %d %H:%M:%S %Y"),
+                local_tm,
+            ) != 0;
+        let invalid = CStr::from_ptr(gettext_cstr(c"(Invalid)").cast()).to_bytes();
+        (formatted, invalid)
+    };
+    finish_ctime_buf(out, formatted, add_newline, invalid);
+    CStr::from_bytes_until_nul(out).map_or(&[], CStr::to_bytes)
+}
+
 /// # Safety
 /// Retains Neovim's `os_ctime_r` C entry point contract.
 pub unsafe extern "C" fn entry_os_ctime_r(
@@ -229,26 +255,16 @@ pub unsafe extern "C" fn entry_os_ctime_r(
     add_newline: bool,
 ) -> *mut u8 {
     // SAFETY: Caller passes a valid `time_t` pointer and writable `result` of `result_len` bytes.
-    unsafe {
-        let mut local = [0u64; 16];
+    let (seconds, out) = unsafe {
         #[allow(clippy::unnecessary_cast)]
-        let local_tm = reovim_os_localtime_r(*clock as i64, local.as_mut_ptr().cast());
+        let seconds = *clock as i64;
         if result_len == 0 {
             return result;
         }
-        let out = core::slice::from_raw_parts_mut(result, result_len);
-        let formatted = result_len > 1
-            && !local_tm.is_null()
-            && strftime(
-                out.as_mut_ptr(),
-                result_len - 1,
-                gettext_cstr(c"%a %b %d %H:%M:%S %Y"),
-                local_tm,
-            ) != 0;
-        let invalid = CStr::from_ptr(gettext_cstr(c"(Invalid)").cast()).to_bytes();
-        finish_ctime_buf(out, formatted, add_newline, invalid);
-        result
-    }
+        (seconds, core::slice::from_raw_parts_mut(result, result_len))
+    };
+    let _ = format_ctime_into(seconds, out, add_newline);
+    result
 }
 
 #[cfg(test)]

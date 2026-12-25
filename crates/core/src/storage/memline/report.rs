@@ -160,61 +160,52 @@ pub(super) fn append_dialog_tail(out: &mut Vec<u8>, display_name: &[u8]) {
 pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
     let mut report = SwapReport::new(out);
     let mut time = 0i64;
-    // SAFETY: `name` is a valid NUL-terminated swapfile path on the main thread.
-    unsafe {
-        if let Some((stamp, uid)) = native::report_stat_pair(name) {
-            let mut user = [0u8; 40];
-            let owner = if cfg!(unix) && native::report_username(uid, &mut user) == 1 {
-                Some(nul_terminated_prefix(&user))
-            } else {
-                None
-            };
-            time = stamp;
-            let mut date = [0u8; 100];
-            let date_ptr =
-                native::os_ctime_r((&time as *const i64).cast(), date.as_mut_ptr(), 100, true);
-            let date_bytes = if date_ptr.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(date_ptr.cast()).to_bytes()
-            };
-            report.append_owner_and_date(owner, date_bytes);
-        }
-        match native::read_zero_block(name) {
-            Ok(block) => {
-                let z = &block;
-                let summary = if z.version[..7] == *b"VIM 3.0" {
-                    ZeroBlockSummary::Vim30
-                } else if !zero_block_has_valid_id(z) {
-                    ZeroBlockSummary::InvalidId
-                } else if !zero_block_has_valid_strings(z) {
-                    ZeroBlockSummary::GarbledStrings
-                } else {
-                    let pid = le4_to_long(z.pid);
-                    let running = if pid != 0 {
-                        let r = lifecycle::reovim_storage_process_running(z, Some(name));
-                        native::set_proc_running(r);
-                        r != 0
-                    } else {
-                        false
-                    };
-                    ZeroBlockSummary::Valid {
-                        filename: nul_terminated_prefix(&z.filename),
-                        modified: z.filename[899] != 0,
-                        user: nul_terminated_prefix(&z.user),
-                        hostname: nul_terminated_prefix(&z.hostname),
-                        pid: pid as i32,
-                        running,
-                        magic_wrong: zero_block_magic_wrong(z) != 0,
-                    }
-                };
-                report.append_zero_block_details(summary);
-            }
-            Err(native::SwapReadError::Read) => report.push_str("         [cannot be read]"),
-            Err(native::SwapReadError::Open) => report.push_str("         [cannot be opened]"),
-        }
-        report.push_str("\n");
+    if let Some((stamp, uid)) = native::report_stat_pair(name) {
+        let mut user = [0u8; 40];
+        let owner = if cfg!(unix) && native::report_username(uid, &mut user) == 1 {
+            Some(nul_terminated_prefix(&user))
+        } else {
+            None
+        };
+        time = stamp;
+        let mut date = [0u8; 100];
+        let date_bytes = crate::os_time::format_ctime_into(time, &mut date, true);
+        report.append_owner_and_date(owner, date_bytes);
     }
+    match native::read_zero_block(name) {
+        Ok(block) => {
+            let z = &block;
+            let summary = if z.version[..7] == *b"VIM 3.0" {
+                ZeroBlockSummary::Vim30
+            } else if !zero_block_has_valid_id(z) {
+                ZeroBlockSummary::InvalidId
+            } else if !zero_block_has_valid_strings(z) {
+                ZeroBlockSummary::GarbledStrings
+            } else {
+                let pid = le4_to_long(z.pid);
+                let running = if pid != 0 {
+                    let r = lifecycle::reovim_storage_process_running(z, Some(name));
+                    native::set_proc_running(r);
+                    r != 0
+                } else {
+                    false
+                };
+                ZeroBlockSummary::Valid {
+                    filename: nul_terminated_prefix(&z.filename),
+                    modified: z.filename[899] != 0,
+                    user: nul_terminated_prefix(&z.user),
+                    hostname: nul_terminated_prefix(&z.hostname),
+                    pid: pid as i32,
+                    running,
+                    magic_wrong: zero_block_magic_wrong(z) != 0,
+                }
+            };
+            report.append_zero_block_details(summary);
+        }
+        Err(native::SwapReadError::Read) => report.push_str("         [cannot be read]"),
+        Err(native::SwapReadError::Open) => report.push_str("         [cannot be opened]"),
+    }
+    report.push_str("\n");
     time
 }
 
@@ -224,8 +215,11 @@ pub fn attention(
     display: Option<&CStr>,
     out: &mut Vec<u8>,
 ) {
-    let fname = buf_ref.read(reovim_base::typed_refs::buf::FNAME);
-    assert!(!fname.is_null());
+    assert!(
+        buf_ref
+            .read_cstr(reovim_base::typed_refs::buf::FNAME)
+            .is_some()
+    );
     let display_bytes = display.map_or(&[][..], CStr::to_bytes);
     let name_bytes = name.to_bytes();
     native::attention_error();
@@ -236,27 +230,20 @@ pub fn attention(
         report.push_str("\"\n");
     }
     let swap_time = swap_info(name, out);
-    // SAFETY: `buf_ref` owns a valid NUL-terminated `b_fname` on the main thread.
-    unsafe {
-        let fname_cstr = CStr::from_ptr(fname.cast());
-        let fname_bytes = fname_cstr.to_bytes();
-        let mut date = [0u8; 50];
-        let file_date = if let Some((time, _uid)) = native::report_stat_pair(fname_cstr) {
-            let date_ptr =
-                native::os_ctime_r((&time as *const i64).cast(), date.as_mut_ptr(), 50, true);
-            let date_bytes = if date_ptr.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(date_ptr.cast()).to_bytes()
-            };
-            Some((date_bytes, swap_time != 0 && time > swap_time))
-        } else {
-            None
-        };
-        let mut report = SwapReport::new(out);
-        report.append_attention_file_status(fname_bytes, file_date);
-        report.append_attention_guidance(fname_bytes, name_bytes);
-    }
+    let fname_cstr = buf_ref
+        .read_cstr(reovim_base::typed_refs::buf::FNAME)
+        .expect("b_fname is non-null");
+    let fname_bytes = fname_cstr.to_bytes();
+    let mut date = [0u8; 50];
+    let file_date = if let Some((time, _uid)) = native::report_stat_pair(fname_cstr) {
+        let date_bytes = crate::os_time::format_ctime_into(time, &mut date, true);
+        Some((date_bytes, swap_time != 0 && time > swap_time))
+    } else {
+        None
+    };
+    let mut report = SwapReport::new(out);
+    report.append_attention_file_status(fname_bytes, file_date);
+    report.append_attention_guidance(fname_bytes, name_bytes);
 }
 
 #[cfg(test)]
