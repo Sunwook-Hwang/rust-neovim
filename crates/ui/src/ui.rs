@@ -54,15 +54,15 @@ impl BeepRateLimiter {
 #[derive(Clone, Copy, Debug)]
 struct UiLogCoalescer {
     seen: usize,
-    last_event: *const u8,
+    last_event: Option<&'static core::ffi::CStr>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UiLogAction {
     Coalesced,
     Emit {
-        repeated_prev: Option<(*const u8, usize)>,
-        current: *const u8,
+        repeated_prev: Option<(&'static core::ffi::CStr, usize)>,
+        current: &'static core::ffi::CStr,
     },
 }
 
@@ -70,18 +70,24 @@ impl UiLogCoalescer {
     const fn new() -> Self {
         Self {
             seen: 0,
-            last_event: core::ptr::null(),
+            last_event: None,
         }
     }
 
-    fn record(&mut self, name: *const u8) -> UiLogAction {
-        if self.last_event == name {
+    fn record(&mut self, name: &'static core::ffi::CStr) -> UiLogAction {
+        if self
+            .last_event
+            .is_some_and(|prev| core::ptr::eq(prev.as_ptr(), name.as_ptr()))
+        {
             self.seen += 1;
             UiLogAction::Coalesced
         } else {
-            let repeated_prev = (self.seen > 0).then_some((self.last_event, self.seen));
+            let repeated_prev = self
+                .last_event
+                .filter(|_| self.seen > 0)
+                .map(|prev| (prev, self.seen));
             self.seen = 0;
-            self.last_event = name;
+            self.last_event = Some(name);
             UiLogAction::Emit {
                 repeated_prev,
                 current: name,
@@ -488,6 +494,14 @@ fn with_ui_clients<R>(f: impl FnOnce(&[&RemoteUi]) -> R) -> R {
     UI_STATE.with(|state| state.borrow().with_clients(f))
 }
 
+/// Whether `f` holds for an attached UI. Runs for every new highlight id, so it builds no list.
+pub(crate) fn any_attached_ui(f: impl Fn(&RemoteUi) -> bool) -> bool {
+    UI_STATE.with(|state| {
+        let state = state.borrow();
+        state.attached_uis.as_slice().iter().any(|ui| f(ui.as_ref()))
+    })
+}
+
 #[inline]
 fn with_ui_event_cbs<R>(f: impl FnOnce(&mut UiEventCallbackRegistry) -> R) -> R {
     UI_EVENT_CBS.with(|reg| f(&mut reg.borrow_mut()))
@@ -716,25 +730,9 @@ pub use refresh as reovim_ui_refresh;
 pub fn reovim_ui_pum_get_height() -> i32 {
     with_ui_clients(pum_min_height)
 }
-/// # Safety
-/// Output pointers are writable; host points to native UI popup positions.
-pub unsafe extern "C" fn reovim_ui_pum_get_pos(
-    width: *mut f64,
-    height: *mut f64,
-    row: *mut f64,
-    col: *mut f64,
-) -> bool {
-    let Some((w, h, r, c)) = with_ui_clients(pum_first_pos) else {
-        return false;
-    };
-    // SAFETY: Caller guarantees `width`, `height`, `row`, and `col` are writable pointers.
-    unsafe {
-        *width = w;
-        *height = h;
-        *row = r;
-        *col = c;
-    }
-    true
+/// Returns `(width, height, row, col)` of the first attached UI with an external popupmenu.
+pub fn reovim_ui_pum_get_pos() -> Option<(f64, f64, f64, f64)> {
+    with_ui_clients(pum_first_pos)
 }
 /// Pure Safe Rust classification of a `UIExtension` update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -931,12 +929,6 @@ pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut RemoteUi, channel: u64) 
     }
 }
 
-#[repr(C)]
-pub struct EventCallback {
-    pub reference: i32,
-    pub errors: u8,
-    pub extensions: [bool; GLOBAL_COUNT],
-}
 pub fn update_callback_extensions() {
     with_ui_event_cbs(UiEventCallbackRegistry::recompute_ext);
 }
@@ -989,12 +981,12 @@ fn first_text(args: &ApiArray) -> Option<&[u8]> {
 }
 
 /// # Safety
-/// Event and arguments follow the native event schema and remain live during dispatch.
-pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
-    // SAFETY: `name` is a valid NUL-terminated C string and `args` matches the UI event schema.
+/// Arguments must follow the native event schema and remain live during dispatch.
+pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArray) {
+    let name_ptr = name.as_ptr().cast_mut().cast::<u8>();
+    // SAFETY: `args` matches the UI event schema and remains live during dispatch.
     unsafe {
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let fast = is_fast_ui_event(name_bytes, first_text(&args));
+        let fast = is_fast_ui_event(name.to_bytes(), first_text(&args));
         let expression_lock = reovim_base::editor_globals::expr_map_lock();
         let text_lock = *crate::startup::globals_retired::textlock
             .get()
@@ -1015,7 +1007,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             let result = crate::upcalls::reovim_lua_call_ref_ctx(
                 fast,
                 reference,
-                name,
+                name_ptr,
                 args,
                 1,
                 core::ptr::null_mut(),
@@ -1024,14 +1016,12 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             reovim_base::editor_globals::set_ui_event_ns_id(0);
             handled |= matches!(ApiValue::decode(&result), Some(ApiValue::Boolean(true)));
             if error.kind != -1 {
-                let text = |text: *const u8| {
-                    if text.is_null() {
-                        c""
-                    } else {
-                        core::ffi::CStr::from_ptr(text.cast())
-                    }
+                let err_text = if error.message.is_null() {
+                    c""
+                } else {
+                    core::ffi::CStr::from_ptr(error.message.cast())
                 };
-                reovim_ui_attach_error(namespace, text(name), text(error.message));
+                reovim_ui_attach_error(namespace, name, err_text);
                 remove_callback(namespace, true);
             }
             crate::decoration::clear_api_error(&mut error);
@@ -1046,7 +1036,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             for ui_ptr in &ptrs {
                 crate::api::incoming::reovim_api_direct_remote_ui_event(
                     (*ui_ptr).cast(),
-                    name,
+                    name_ptr,
                     args,
                 );
             }
@@ -1054,8 +1044,8 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
                 reovim_ui_log_cstr(c"event");
             }
         }
-        reovim_ui_log(name);
     }
+    reovim_ui_log_cstr(name);
 }
 
 pub use crate::script::api_object::UiArena as Arena;
@@ -1385,10 +1375,8 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
     }
 }
 
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_ui_log(name: *const u8) {
+/// Logs a static C-string UI event name when debug assertions are enabled.
+pub(crate) fn reovim_ui_log_cstr(name: &'static core::ffi::CStr) {
     // Native release builds omit ui_log. Preserve that disabled state.
     if !cfg!(debug_assertions) {
         return;
@@ -1398,19 +1386,11 @@ pub unsafe extern "C" fn reovim_ui_log(name: *const u8) {
         current,
     } = with_ui_state(|s| s.uilog.record(name))
     {
-        // SAFETY: Caller guarantees event name pointers are valid static NUL-terminated C strings.
-        unsafe {
-            if let Some((prev, count)) = repeated_prev {
-                retired::reovim_ui_log_repeated(prev, count);
-            }
-            retired::reovim_ui_log_single(current);
+        if let Some((prev, count)) = repeated_prev {
+            retired::reovim_ui_log_repeated(prev, count);
         }
+        retired::reovim_ui_log_single(current);
     }
-}
-/// Logs a static C-string UI event name when debug assertions are enabled.
-pub(crate) fn reovim_ui_log_cstr(name: &'static core::ffi::CStr) {
-    // SAFETY: `name` is a static NUL-terminated C string literal.
-    unsafe { reovim_ui_log(name.as_ptr().cast()) }
 }
 
 /// Frees all UI event callback references during shutdown.
@@ -1448,16 +1428,6 @@ pub fn reovim_do_autocmd_uienter_all() {
     for channel in channels {
         // SAFETY: Main-thread editor runtime is live for dispatching UIEnter autocmds.
         unsafe { retired::do_autocmd_uienter(channel, true) };
-    }
-}
-
-/// # Safety
-/// `callback` must be a valid heap-allocated `EventCallback` pointer.
-pub unsafe fn reovim_free_ui_event_callback(callback: *mut EventCallback) {
-    // SAFETY: Caller passes a valid `EventCallback` pointer owned by the UI callback registry.
-    unsafe {
-        crate::upcalls::reovim_lua_free_ref((*callback).reference);
-        crate::allocation::reovim_xfree(callback.cast());
     }
 }
 
@@ -1627,8 +1597,8 @@ mod tests {
     #[test]
     fn uilog_coalescer_batches_repeats_and_flushes_on_change() {
         let mut log = UiLogCoalescer::new();
-        let a = c"a".as_ptr().cast::<u8>();
-        let b = c"b".as_ptr().cast::<u8>();
+        let a = c"a";
+        let b = c"b";
         assert_eq!(
             log.record(a),
             UiLogAction::Emit {

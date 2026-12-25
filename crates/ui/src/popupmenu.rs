@@ -1350,15 +1350,14 @@ pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
         if !s.visible.get() {
             return;
         }
+        let (width, height, row, col) = crate::ui::reovim_ui_pum_get_pos().unwrap_or((
+            s.width.get() as f64,
+            s.height.get() as f64,
+            s.row.get() as f64,
+            s.col.get() as f64,
+        ));
         // SAFETY: `dictionary` is a valid mutable `Dict`; UI pum query runs on the main thread.
         unsafe {
-            let (mut width, mut height, mut row, mut col) = (0.0, 0.0, 0.0, 0.0);
-            if !crate::ui::reovim_ui_pum_get_pos(&mut width, &mut height, &mut row, &mut col) {
-                width = s.width.get() as f64;
-                height = s.height.get() as f64;
-                row = s.row.get() as f64;
-                col = s.col.get() as f64;
-            }
             crate::value::reovim_tv_dict_add_float(
                 dictionary,
                 c"height".as_ptr().cast(),

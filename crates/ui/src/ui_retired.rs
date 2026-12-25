@@ -109,24 +109,20 @@ pub(super) unsafe fn reovim_ui_raw_line(
         )
     }
 }
-pub(super) unsafe fn reovim_ui_log_repeated(name: *const u8, count: usize) {
+pub(super) fn reovim_ui_log_repeated(name: &core::ffi::CStr, count: usize) {
     if cfg!(debug_assertions) {
-        unsafe {
-            let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_in_context(
-                LOGLVL_DBG,
-                c"UI: ",
-                format_args!("{name_s} (+{count} times...)"),
-            );
-        }
+        let name_s = name.to_string_lossy();
+        crate::logging::log_in_context(
+            LOGLVL_DBG,
+            c"UI: ",
+            format_args!("{name_s} (+{count} times...)"),
+        );
     }
 }
-pub(super) unsafe fn reovim_ui_log_single(name: *const u8) {
+pub(super) fn reovim_ui_log_single(name: &core::ffi::CStr) {
     if cfg!(debug_assertions) {
-        unsafe {
-            let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_in_context(LOGLVL_DBG, c"UI: ", format_args!("{name_s}"));
-        }
+        let name_s = name.to_string_lossy();
+        crate::logging::log_in_context(LOGLVL_DBG, c"UI: ", format_args!("{name_s}"));
     }
 }
 pub(super) fn reovim_ui_callback_log(name: &core::ffi::CStr, ns: &[u8], text: &core::ffi::CStr) {
@@ -319,7 +315,7 @@ impl UiEventScalar {
 /// Dispatches a non-reentrant UI event whose arguments are pure scalars (no raw pointers).
 fn dispatch_scalar_ui_event<const N: usize>(
     slot: UiEventSlot,
-    name: &core::ffi::CStr,
+    name: &'static core::ffi::CStr,
     args: [UiEventScalar; N],
 ) {
     let mut items = args.map(UiEventScalar::to_api_object);
@@ -327,7 +323,7 @@ fn dispatch_scalar_ui_event<const N: usize>(
 }
 
 /// Dispatches a non-reentrant UI event with `items` to `ui_call_event`.
-fn dispatch_ui_event(slot: UiEventSlot, name: &core::ffi::CStr, items: &mut [ApiObject]) {
+fn dispatch_ui_event(slot: UiEventSlot, name: &'static core::ffi::CStr, items: &mut [ApiObject]) {
     let Some(_guard) = UiEventReentryGuard::try_enter(slot) else {
         return;
     };
@@ -341,7 +337,7 @@ fn dispatch_ui_event(slot: UiEventSlot, name: &core::ffi::CStr, items: &mut [Api
         },
     };
     // SAFETY: Caller guarantees `items` holds valid `ApiObject` values for `ui_call_event`.
-    unsafe { ui_call_event(name.as_ptr().cast_mut().cast(), args) };
+    unsafe { ui_call_event(name, args) };
 }
 
 /// Delivery scope for a remote UI event broadcast.
@@ -706,15 +702,7 @@ pub fn ui_call_default_colors_set(
 
 /// Whether any attached UI asked for `ext_hlstate`, the only consumer of `hl_attr_define` info.
 pub(crate) fn any_ui_has_hlstate() -> bool {
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: Every pointer in `attached_uis` is a live attached `RemoteUi` on the main thread.
-        if !ui.is_null() && unsafe { (*ui).extensions[7] } {
-            return true;
-        }
-        i += 1;
-    }
-    false
+    super::any_attached_ui(|ui| ui.extensions[7])
 }
 
 pub fn ui_call_hl_attr_define(id: i64, rgb_attrs: HlAttrs, cterm_attrs: HlAttrs, info: ApiArray) {
