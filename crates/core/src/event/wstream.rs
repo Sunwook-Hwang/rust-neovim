@@ -290,9 +290,10 @@ macro_rules! export {
         pub use $entry as $helper;
     };
     (safe_entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
+        #[unsafe(export_name = $c_name)]
+        pub extern "C" fn $entry($($arg: $ty),*) -> $ret {
             $kernel($($arg),*)
-        });
+        }
         pub use $entry as $helper;
     };
     (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
