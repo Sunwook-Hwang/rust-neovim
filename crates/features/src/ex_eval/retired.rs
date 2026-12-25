@@ -217,15 +217,15 @@ impl CatchPattern {
         // Few patterns are longer than this; the others are copied to the heap.
         let mut short = [0; 64];
         let long;
-        let pattern = if let Some(room) = short.get_mut(..=pattern.len()) {
+        let terminated = if let Some(room) = short.get_mut(..=pattern.len()) {
             room[..pattern.len()].copy_from_slice(pattern);
             core::ffi::CStr::from_bytes_with_nul(room).ok()?
         } else {
             long = std::ffi::CString::new(pattern).ok()?;
             &long
         };
-        // SAFETY: `pattern` is NUL-terminated; the result is null or a program for this owner.
-        let program = unsafe { crate::regex::entry_vim_regcomp(pattern.as_ptr().cast(), 3) };
+        // SAFETY: `terminated` is NUL-terminated; the result is null or a program for this owner.
+        let program = unsafe { crate::regex::entry_vim_regcomp(terminated.as_ptr().cast(), 3) };
         (!program.is_null()).then(|| {
             Self(RegMatch {
                 program: program.cast(),
