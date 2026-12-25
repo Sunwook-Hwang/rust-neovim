@@ -567,17 +567,9 @@ do
   })
 end
 
---- @class (private) vim.diagnostic._extmark : vim.api.keyset.get_extmark_item
---- @field [1] integer extmark_id
---- @field [2] integer row
---- @field [3] integer col
---- @field [4] vim.api.keyset.extmark_details
-
---- @type table<integer,table<integer,vim.diagnostic._extmark[]>>
-local diagnostic_cache_extmarks = setmetatable({}, bufnr_and_namespace_cacher_mt)
-
---- @type table<integer,true>
-local diagnostic_attached_buffers = {}
+-- Upstream saves the extmarks of a buffer here and puts back the ones that an edit moved away. That
+-- never works: `nvim_buf_set_extmark` refuses the saved details ("invalid key: ns_id") and a `pcall`
+-- hides it. So nothing is saved, and an edit does not read all extmarks of the buffer again.
 
 --- @type table<integer,true|table<integer,true>>
 local diagnostic_disabled = {}
@@ -877,49 +869,6 @@ local function norm_diag(bufnr, namespace, d)
   d1.end_col = d.end_col or d.col or 0
   d1.namespace = namespace
   d1.bufnr = bufnr
-end
-
---- @param bufnr integer
---- @param last integer
-local function restore_extmarks(bufnr, last)
-  for ns, extmarks in pairs(diagnostic_cache_extmarks[bufnr]) do
-    local extmarks_current = api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })
-    local found = {} --- @type table<integer,true>
-    for _, extmark in ipairs(extmarks_current) do
-      -- nvim_buf_set_lines will move any extmark to the line after the last
-      -- nvim_buf_set_text will move any extmark to the last line
-      if extmark[2] ~= last + 1 then
-        found[extmark[1]] = true
-      end
-    end
-    for _, extmark in ipairs(extmarks) do
-      if not found[extmark[1]] then
-        local opts = extmark[4]
-        --- @diagnostic disable-next-line: inject-field
-        opts.id = extmark[1]
-        pcall(api.nvim_buf_set_extmark, bufnr, ns, extmark[2], extmark[3], opts)
-      end
-    end
-  end
-end
-
---- @param namespace integer
---- @param bufnr? integer
-local function save_extmarks(namespace, bufnr)
-  bufnr = vim._resolve_bufnr(bufnr)
-  if not diagnostic_attached_buffers[bufnr] then
-    api.nvim_buf_attach(bufnr, false, {
-      on_lines = function(_, _, _, _, _, last)
-        restore_extmarks(bufnr, last - 1)
-      end,
-      on_detach = function()
-        diagnostic_cache_extmarks[bufnr] = nil
-      end,
-    })
-    diagnostic_attached_buffers[bufnr] = true
-  end
-  diagnostic_cache_extmarks[bufnr][namespace] =
-    api.nvim_buf_get_extmarks(bufnr, namespace, 0, -1, { details = true })
 end
 
 --- Create a function that converts a diagnostic severity to an extmark priority.
@@ -2687,14 +2636,13 @@ M.handlers.underline = {
           end
         end
       end
-      save_extmarks(underline_ns, bufnr)
     end)
   end,
   hide = function(namespace, bufnr)
     local ns = M.get_namespace(namespace)
     cleanup_show_autocmd('underline_show_autocmd', ns)
     if ns.user_data.underline_ns then
-      diagnostic_cache_extmarks[bufnr][ns.user_data.underline_ns] = {}
+      assert(bufnr > 0, 'Invalid buffer number')
       if api.nvim_buf_is_valid(bufnr) then
         api.nvim_buf_clear_namespace(bufnr, ns.user_data.underline_ns, 0, -1)
       end
@@ -2794,14 +2742,13 @@ M.handlers.virtual_text = {
 
       render_virtual_text(ns.user_data.virt_text_ns, bufnr, line_diagnostics, opts.virtual_text)
 
-      save_extmarks(ns.user_data.virt_text_ns, bufnr)
     end)
   end,
   hide = function(namespace, bufnr)
     local ns = M.get_namespace(namespace)
     cleanup_show_autocmd('virtual_text_show_autocmd', ns)
     if ns.user_data.virt_text_ns then
-      diagnostic_cache_extmarks[bufnr][ns.user_data.virt_text_ns] = {}
+      assert(bufnr > 0, 'Invalid buffer number')
       if api.nvim_buf_is_valid(bufnr) then
         api.nvim_buf_clear_namespace(bufnr, ns.user_data.virt_text_ns, 0, -1)
         api.nvim_clear_autocmds({ group = ns.user_data.virt_text_augroup, buf = bufnr })
@@ -3055,14 +3002,13 @@ M.handlers.virtual_lines = {
         render_virtual_lines(ns.user_data.virt_lines_ns, bufnr, diagnostics)
       end
 
-      save_extmarks(ns.user_data.virt_lines_ns, bufnr)
     end)
   end,
   hide = function(namespace, bufnr)
     local ns = M.get_namespace(namespace)
     cleanup_show_autocmd('virtual_lines_show_autocmd', ns)
     if ns.user_data.virt_lines_ns then
-      diagnostic_cache_extmarks[bufnr][ns.user_data.virt_lines_ns] = {}
+      assert(bufnr > 0, 'Invalid buffer number')
       if api.nvim_buf_is_valid(bufnr) then
         api.nvim_buf_clear_namespace(bufnr, ns.user_data.virt_lines_ns, 0, -1)
         api.nvim_clear_autocmds({ group = ns.user_data.virt_lines_augroup, buf = bufnr })

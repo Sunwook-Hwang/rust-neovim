@@ -1656,9 +1656,9 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
         let key = |i: &DiagShowItem| (i.severity, i.lnum, i.col, i.end_lnum, i.end_col);
         match severity_sort {
             // `severity_sort = true` -> upstream `diagnostic_cmp(..., 'severity', true)` (descending)
-            1 => items.sort_by(|a, b| key(b).cmp(&key(a))),
+            1 => items.sort_by_key(|i| std::cmp::Reverse(key(i))),
             // `severity_sort = { reverse = true }` -> upstream `diagnostic_cmp(..., 'severity', false)`
-            2 => items.sort_by(|a, b| key(a).cmp(&key(b))),
+            2 => items.sort_by_key(key),
             _ => {}
         }
         // Which of two equal diagnostics comes first is up to `table.sort`; it shows if tags differ.
