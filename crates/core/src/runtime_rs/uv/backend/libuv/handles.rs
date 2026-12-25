@@ -1,6 +1,5 @@
 //! Owned libuv handles and requests. The legacy editor loop drives completion.
 
-pub(in crate::runtime_rs::uv) mod fs_event;
 pub(in crate::runtime_rs::uv) mod signal;
 pub(in crate::runtime_rs::uv) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;
@@ -34,7 +33,6 @@ pub fn status(code: i32) -> UvResult<()> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub(in crate::runtime_rs::uv) enum HandleKind {
-    FsEvent = 3,
     Pipe = 7,
     Tcp = 12,
     Timer = 13,
@@ -87,12 +85,10 @@ impl<T> CallbackSlot<T> {
 }
 
 type ReadCallback = Box<dyn FnMut(UvResult<Option<&[u8]>>)>;
-type FsCallback = Box<dyn FnMut(fs_event::FsEventResult)>;
 
 enum EventCallback {
     Timer(Box<dyn FnMut()>),
     Signal(Box<dyn FnMut(i32)>),
-    FsEvent(FsCallback),
     Connection(Box<dyn FnMut(UvResult<()>)>),
 }
 
