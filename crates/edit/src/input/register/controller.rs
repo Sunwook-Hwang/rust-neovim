@@ -60,7 +60,7 @@ pub(crate) fn autocommands() {
             ptr::null_mut(),
             ptr::null_mut(),
             false,
-            *super::reg_hf::current_buffer(),
+            reovim_base::live_state::current_buffer_ptr(),
         );
     }
 }
@@ -115,9 +115,9 @@ fn contains(s: &[u8], ch: u8) -> bool {
     s.contains(&ch)
 }
 
-/// Pure Safe Rust core of `reovim_format_reg_type`: writes `"V"`, `"v"`, `"\x16<width+1>"`, or `""`
+/// Pure Safe Rust core of `format_reg_type`: writes `"V"`, `"v"`, `"\x16<width+1>"`, or `""`
 /// NUL-terminated into `out` without allocation, returning the written byte length excluding NUL.
-fn format_reg_type_into(motion: i32, width: i32, out: &mut [u8]) -> usize {
+pub(super) fn format_reg_type_into(motion: i32, width: i32, out: &mut [u8]) -> usize {
     if out.is_empty() {
         return 0;
     }
@@ -173,17 +173,6 @@ fn format_reg_type_into(motion: i32, width: i32, out: &mut [u8]) -> usize {
             out[0] = 0;
             0
         }
-    }
-}
-
-/// # Safety
-/// Output is writable for length bytes; Native's contract requires length > 1.
-pub unsafe fn reovim_format_reg_type(motion: i32, width: i32, out: *mut u8, length: usize) {
-    // SAFETY: Caller guarantees `out` is writable for `length` bytes (`length > 1`).
-    unsafe {
-        debug_assert!(length > 1);
-        let buf = core::slice::from_raw_parts_mut(out, length);
-        let _ = format_reg_type_into(motion, width, buf);
     }
 }
 
@@ -365,13 +354,7 @@ pub unsafe fn reovim_op_yank_reg(
                 yank_message(reported, motion, (*o).register);
             }
         }
-        if *crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            & 0x800
-            == 0
-        {
+        if crate::startup::globals_retired::cmdmod.int(0) & 0x800 == 0 {
             *op_start() = (*o).start;
             *op_end() = (*o).end;
             if motion == 1 {
@@ -405,7 +388,7 @@ pub unsafe fn reovim_do_autocmd_textyankpost(o: *mut OperatorArguments, reg: *mu
         (*list).lock = 2;
         value::reovim_tv_dict_add_list(dict, c"regcontents".as_ptr().cast(), 11, list);
         let mut text = [0u8; 34];
-        reovim_format_reg_type((*reg).motion, (*reg).width, text.as_mut_ptr(), text.len());
+        let _ = format_reg_type_into((*reg).motion, (*reg).width, &mut text);
         value::reovim_tv_dict_add_str_len(dict, c"regtype".as_ptr().cast(), 7, text.as_ptr(), -1);
         text[0] = (*o).register as u8;
         text[1] = 0;
@@ -421,13 +404,10 @@ pub unsafe fn reovim_do_autocmd_textyankpost(o: *mut OperatorArguments, reg: *mu
         value::reovim_tv_dict_add_str_len(dict, c"operator".as_ptr().cast(), 8, text.as_ptr(), -1);
         value::reovim_tv_dict_add_bool(dict, c"visual".as_ptr().cast(), 6, i32::from((*o).visual));
         value::reovim_tv_dict_set_keys_readonly(dict);
-        *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>() += 1;
+        let textlock = &crate::startup::globals_retired::textlock;
+        textlock.set_int(0, textlock.int(0) + 1);
         autocommands();
-        *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>() -= 1;
+        textlock.set_int(0, textlock.int(0) - 1);
         value::expression::evaluator::parser::reovim_restore_v_event(dict, &mut saved);
     }
 }
@@ -484,7 +464,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                     put_string(b"  \"");
                     put_character(name);
                     put_string(b"   ");
-                    let mut room = *crate::input::input_hf::columns() - 11;
+                    let mut room = crate::value::window::host::columns_val() - 11;
                     for index in 0..(*reg).count {
                         if room <= 1 {
                             break;
@@ -589,8 +569,7 @@ fn show_text(text: &CStr, skip_escape: bool) {
         Some(rest) if skip_escape => rest,
         _ => bytes,
     };
-    // SAFETY: the column count is an editor global of the main thread.
-    let mut room = unsafe { *crate::input::input_hf::columns() } - 6;
+    let mut room = crate::value::window::host::columns_val() - 6;
     show_clusters(bytes, &mut room);
     super::super::os::reovim_os_breakcheck();
 }

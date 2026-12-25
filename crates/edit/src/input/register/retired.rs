@@ -150,8 +150,10 @@ entry!(safe "clear_registers",entry_clear_registers,()->(),super::reovim_clear_r
 entry!("free_register",entry_free_register,(reg:Register)->(),super::reovim_free_register(reg));
 entry!("op_yank_reg",entry_op_yank_reg,(oap:*mut OperatorArguments,message:bool,reg:Register,append:bool)->(),
     controller::reovim_op_yank_reg(oap,message,reg,append));
-entry!("format_reg_type",entry_format_reg_type,(reg_type:i32,reg_width:i32,buf:*mut u8,buf_len:usize)->(),
-    controller::reovim_format_reg_type(reg_type,reg_width,buf,buf_len));
+entry!("format_reg_type",entry_format_reg_type,(reg_type:i32,reg_width:i32,buf:*mut u8,buf_len:usize)->(),{
+    debug_assert!(buf_len > 1);
+    let _ = controller::format_reg_type_into(reg_type,reg_width,core::slice::from_raw_parts_mut(buf,buf_len));
+});
 entry!("do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:*mut OperatorArguments,reg:Register)->(),
     controller::reovim_do_autocmd_textyankpost(oap,reg));
 entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,super::reovim_op_yank(oap,message));

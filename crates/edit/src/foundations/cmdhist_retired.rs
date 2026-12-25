@@ -18,7 +18,7 @@ use core::ptr;
 // HIST_COUNT
 const HIST_COUNT: usize = 5;
 
-use crate::startup::globals_retired::{Columns, IObuff};
+use crate::startup::globals_retired::IObuff;
 
 /// Thread-local runtime state for command-line history tables (0 `SyncCell`s in `cmdhist_retired.rs`).
 struct CmdhistRuntimeState {
@@ -122,10 +122,6 @@ pub mod input_hf {
     #[inline(always)]
     pub(crate) fn history_name(index: usize) -> Option<&'static CStr> {
         HISTORY_NAMES.get(index).copied()
-    }
-    #[inline(always)]
-    pub(crate) fn columns() -> *const i32 {
-        Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn io_buffer() -> *mut u8 {
