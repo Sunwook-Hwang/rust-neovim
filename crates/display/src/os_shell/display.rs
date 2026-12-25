@@ -1,6 +1,5 @@
 //! Dispatch of external-command output to messages, including throttle pulses and its saved tail.
 use crate::{
-    allocation::{self, xfree, xmemdupz},
     decoration::ApiString,
     event::{
         multiqueue::{self, Event, Queue},
@@ -202,30 +201,35 @@ pub(super) fn reovim_out_data_ring_push(bytes: &[u8]) {
             .push(bytes);
     }
 }
+struct QueuedOutData {
+    bytes: Box<[u8]>,
+    fd: i32,
+}
+
+fn emit_out_data_to_screen(bytes: &[u8], fd: i32) {
+    let err = fd == STDERR_FILENO;
+    let kind = if err {
+        reovim_base::message_kind::MessageKind::ShellErr
+    } else {
+        reovim_base::message_kind::MessageKind::ShellOut
+    };
+    message::reovim_msg_ext_set_kind(kind);
+    message::reovim_msg_ext_set_append(true);
+    let mut clear = true;
+    message::msg_multiline_bytes(
+        bytes,
+        if err { HLF_SE } else { HLF_SO },
+        false,
+        false,
+        &mut clear,
+    );
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+}
+
 unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
-    // SAFETY: Caller passes `argv` populated by `reovim_out_data_append_to_screen` with an owned `xmemdupz` buffer, size, and fd.
-    unsafe {
-        let text = *argv;
-        let size = (*argv.add(1)).addr();
-        let err = (*argv.add(2)).addr() as i32 == STDERR_FILENO;
-        let kind = if err {
-            reovim_base::message_kind::MessageKind::ShellErr
-        } else {
-            reovim_base::message_kind::MessageKind::ShellOut
-        };
-        message::reovim_msg_ext_set_kind(kind);
-        message::reovim_msg_ext_set_append(true);
-        let mut clear = true;
-        message::msg_multiline_bytes(
-            core::slice::from_raw_parts(text.cast::<u8>(), size),
-            if err { HLF_SE } else { HLF_SO },
-            false,
-            false,
-            &mut clear,
-        );
-        xfree(text);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+    // SAFETY: Caller passes `argv` populated by `reovim_out_data_append_to_screen` with an owned `Box<QueuedOutData>`.
+    let payload = unsafe { Box::from_raw((*argv).cast::<QueuedOutData>()) };
+    emit_out_data_to_screen(&payload.bytes, payload.fd);
 }
 fn complete_utf8_prefix_len(
     data: &[u8],
@@ -251,14 +255,15 @@ fn complete_utf8_prefix_len(
 
 fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
     let count = complete_utf8_prefix_len(data, eof, utfc_ptr2len_len);
-    // SAFETY: `data` is readable for `count` bytes and `main_loop` fast events queue is valid on the main thread.
-    unsafe {
-        let copy = xmemdupz(data.as_ptr().cast(), count).cast();
+    if crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
         let mut args = [ptr::null_mut(); 10];
-        args[0] = copy;
-        args[1] = ptr::without_provenance_mut(count);
-        args[2] = ptr::without_provenance_mut(fd as usize);
-        if crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
+        args[0] = Box::into_raw(Box::new(QueuedOutData {
+            bytes: data[..count].into(),
+            fd,
+        }))
+        .cast();
+        // SAFETY: `main_loop` fast events queue is valid on the main thread and `reovim_out_data_event` reclaims `args[0]`.
+        unsafe {
             let fast_events = *proc_host::proc_hf::main_loop()
                 .byte_add(runtime::LOOP_FAST_EVENTS)
                 .cast::<*mut Queue>();
@@ -269,9 +274,9 @@ fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
                     argv: args,
                 },
             );
-        } else {
-            reovim_out_data_event(args.as_mut_ptr());
         }
+    } else {
+        emit_out_data_to_screen(&data[..count], fd);
     }
     count
 }

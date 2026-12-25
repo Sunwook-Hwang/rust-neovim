@@ -1,7 +1,6 @@
 //! Synchronous libuv process lifetime and stream collection for shell commands.
 use super::{command::MAXPATHL, display, io};
 use crate::{
-    allocation::xmemdupz,
     event::{
         libuv_proc, libuv_proc_host, loop_state, multiqueue as q, proc as child, proc_host,
         rstream, runtime, stream_host, wstream,
@@ -290,7 +289,7 @@ pub unsafe extern "C" fn reovim_os_system(
             *output = if buf.is_empty() {
                 ptr::null_mut()
             } else {
-                xmemdupz(buf.as_ptr().cast(), buf.len()).cast()
+                crate::value::duplicate_bytes(&buf)
             };
         }
         code
