@@ -369,9 +369,7 @@ pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
 fn typeahead_len() -> i32 {
     reovim_base::key_input::with(|keys| keys.typeahead.len())
 }
-/// # Safety
-/// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
-pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
+pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
     // SAFETY: Main-thread typeahead and interrupt globals are initialized.
     unsafe {
         let mut op = Operator::default();
@@ -392,6 +390,10 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
         }
     }
 }
+/// Puts a copy of `keys` before the typeahead. The borrow ends here, before the keys run.
+fn insert_normal_keys(keys: &[u8], remap: i32, silent: bool) {
+    crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(keys, remap, 0, true, silent);
+}
 /// # Safety
 /// Command is terminated and Native typeahead owns its inserted copy.
 pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
@@ -400,16 +402,9 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
     silent: bool,
 ) {
     // SAFETY: `cmd` is a NUL-terminated key sequence on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(
-            core::ffi::CStr::from_ptr(cmd.cast()).to_bytes(),
-            remap,
-            0,
-            true,
-            silent,
-        );
-        reovim_execute_normal(false, false);
-    }
+    let bytes = unsafe { CStr::from_ptr(cmd.cast()).to_bytes() };
+    insert_normal_keys(bytes, remap, silent);
+    reovim_execute_normal(false, false);
 }
 pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
     let in_terminal =
@@ -428,12 +423,13 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
         emsg_cstr(filename_error_cstr(15));
         return;
     }
-    let arg_bytes = e.arg();
-    let mut escaped_arg =
-        escape_normal_arg(arg_bytes, id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
-            // SAFETY: `arg_bytes` is followed by its NUL, so every `tail` is NUL-terminated.
-            unsafe { utfc_ptr2len(tail.as_ptr()) as usize }
-        });
+    let escaped_arg = escape_normal_arg(e.arg(), id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
+        // SAFETY: `e.arg()` is followed by its NUL, so every `tail` is NUL-terminated.
+        unsafe { utfc_ptr2len(tail.as_ptr()) as usize }
+    });
+    let escaped_bytes = escaped_arg
+        .as_deref()
+        .map(|buf| buf.strip_suffix(&[0]).unwrap_or(buf));
     reovim_base::editor_globals::add_ex_normal_busy(1);
     let saved = save_current_state();
     {
@@ -445,9 +441,9 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
                 // SAFETY: `wp` is the current window.
                 unsafe { super::ex_docmd_retired::check_cursor_moved(wp) };
             }
-            let cmd_ptr = escaped_arg.as_mut().map_or(e.arg, Vec::as_mut_ptr);
-            // SAFETY: `cmd_ptr` is the NUL-terminated argument or its escaped copy.
-            unsafe { reovim_execute_normal_command(cmd_ptr, remap, false) };
+            let cmd_bytes = escaped_bytes.unwrap_or_else(|| e.arg());
+            insert_normal_keys(cmd_bytes, remap, false);
+            reovim_execute_normal(false, false);
             if e.addr_count <= 0 || e.line1 > e.line2 || reovim_base::editor_globals::got_int() {
                 break;
             }
@@ -565,31 +561,28 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
     }
 }
 /// # Safety
-/// Conditional-stack offsets and getter identities follow Native profiling lifecycle.
-pub unsafe extern "C" fn reovim_ex_profile_command(
-    e: *const Exarg,
-    stack: *mut c_void,
+/// `cookie` belongs to `getter`, the line getter of the running source.
+pub(crate) unsafe fn reovim_ex_profile_command(
+    ex: &Exarg,
+    cstack: &crate::ex_eval::conditionals::ConditionalStack,
     getter: Option<Getter>,
     cookie: *mut c_void,
 ) {
     if reovim_base::editor_globals::do_profiling() != id(9) {
         return;
     }
-    // SAFETY: `e` and `stack` are valid `Exarg` / `ConditionalStack` pointers on the main thread.
-    unsafe {
-        let ex = &*e;
-        let cstack = &*stack.cast::<crate::ex_eval::conditionals::ConditionalStack>();
-        let exc_aborting = reovim_base::editor_globals::did_emsg() != 0
-            || reovim_base::editor_globals::got_int()
-            || reovim_base::editor_globals::did_throw();
-        if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
-            let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
-            let (source, cookie) = innermost_source(getter, cookie);
-            if source == native::function_getter() {
-                super::ex_docmd_retired::func_line_exec(cookie);
-            } else if source == native::source_getter() {
-                super::ex_docmd_retired::script_line_exec();
-            }
+    let exc_aborting = reovim_base::editor_globals::did_emsg() != 0
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw();
+    if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
+        let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
+        // SAFETY: `cookie` belongs to `getter`, as the caller guarantees.
+        let (source, cookie) = unsafe { innermost_source(getter, cookie) };
+        if source == native::function_getter() {
+            // SAFETY: `cookie` is the active function getter cookie for `func_line_exec`.
+            unsafe { super::ex_docmd_retired::func_line_exec(cookie) };
+        } else if source == native::source_getter() {
+            super::ex_docmd_retired::script_line_exec();
         }
     }
 }
