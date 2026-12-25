@@ -75,7 +75,7 @@ pub struct Arena {
 #[cfg(not(test))]
 pub mod ops {
     use super::Block;
-    use core::ffi::c_void;
+    use core::ffi::{CStr, c_void};
     #[inline(always)]
     pub unsafe fn malloc(n: usize) -> *mut c_void {
         // SAFETY: Forwards to the configured editor allocator.
@@ -148,9 +148,9 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub unsafe fn exit(msg: *const u8) -> ! {
-        // SAFETY: `msg` is a valid NUL-terminated static error message.
-        unsafe { crate::upcalls::preserve_exit(msg.cast()) }
+    pub fn exit(msg: &CStr) -> ! {
+        // SAFETY: `msg` is a valid NUL-terminated C string.
+        unsafe { crate::upcalls::preserve_exit(msg.as_ptr()) }
     }
 
     #[inline(always)]
@@ -159,15 +159,13 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub fn out_of_memory() -> *const u8 {
-        crate::errors::E_OUTOFMEM.as_ptr().cast()
+    pub fn out_of_memory() -> &'static CStr {
+        crate::errors::E_OUTOFMEM
     }
 
     #[inline(always)]
-    pub fn too_large() -> *const u8 {
+    pub fn too_large() -> &'static CStr {
         c"Nvim: Data too large to fit into virtual memory space\n"
-            .as_ptr()
-            .cast()
     }
 
     #[inline(always)]
@@ -215,7 +213,7 @@ pub mod ops {
     use crate::ffi::libc_ext;
     use core::cell::Cell;
     use core::{
-        ffi::c_void,
+        ffi::{CStr, c_void},
         ptr,
         sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
     };
@@ -329,7 +327,7 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn exit(_msg: *const u8) -> ! {
+    pub(crate) fn exit(_msg: &CStr) -> ! {
         if is_mock() {
             panic!("unexpected oom exit");
         }
@@ -340,13 +338,13 @@ pub mod ops {
     pub(crate) fn report(_size: usize) {}
 
     #[inline(always)]
-    pub(crate) fn out_of_memory() -> *const u8 {
-        c"out of memory".as_ptr().cast()
+    pub(crate) fn out_of_memory() -> &'static CStr {
+        c"out of memory"
     }
 
     #[inline(always)]
-    pub(crate) fn too_large() -> *const u8 {
-        c"too large".as_ptr().cast()
+    pub(crate) fn too_large() -> &'static CStr {
+        c"too large"
     }
 
     #[inline(always)]
@@ -561,31 +559,27 @@ pub unsafe fn reovim_try_malloc(size: usize) -> *mut c_void {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
-    // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
-    unsafe {
-        let result = reovim_try_malloc(size);
-        if result.is_null() {
-            reovim_do_outofmem_msg(size);
-        }
-        result
+    // SAFETY: Allocates `size` bytes via the configured editor allocator.
+    let result = unsafe { reovim_try_malloc(size) };
+    if result.is_null() {
+        reovim_do_outofmem_msg(size);
     }
+    result
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xmalloc(size: usize) -> *mut c_void {
-    // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
-    unsafe {
-        let result = reovim_try_malloc(size);
-        if result.is_null() {
-            ops::exit(ops::out_of_memory());
-        }
-        result
+    // SAFETY: Allocates `size` bytes via the configured editor allocator.
+    let result = unsafe { reovim_try_malloc(size) };
+    if result.is_null() {
+        ops::exit(ops::out_of_memory());
     }
+    result
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xfree(allocation: *mut c_void) {
-    // SAFETY: Caller transfers ownership of `allocation` allocated by `host`.
+    // SAFETY: Caller transfers ownership of `allocation` allocated by the editor allocator.
     unsafe {
         ops::free(allocation);
     }
@@ -594,44 +588,46 @@ pub unsafe fn reovim_xfree(allocation: *mut c_void) {
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
     let (count, size) = normalize_calloc_args(count, size);
-    // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
-    unsafe {
+    // SAFETY: Allocates zeroed `count * size` bytes via the configured editor allocator.
+    let result = unsafe {
         let mut result = ops::calloc(count, size);
         if result.is_null() {
             reovim_try_to_free_memory();
             result = ops::calloc(count, size);
-            if result.is_null() {
-                ops::exit(ops::out_of_memory());
-            }
         }
         result
+    };
+    if result.is_null() {
+        ops::exit(ops::out_of_memory());
     }
+    result
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_void {
     let size = normalize_alloc_size(size);
-    // SAFETY: Caller transfers ownership of `allocation` and supplies a live `AllocationHost`.
-    unsafe {
+    // SAFETY: Caller transfers ownership of `allocation` to resize via the editor allocator.
+    let result = unsafe {
         let mut result = ops::realloc(allocation, size);
         if result.is_null() {
             reovim_try_to_free_memory();
             result = ops::realloc(allocation, size);
-            if result.is_null() {
-                ops::exit(ops::out_of_memory());
-            }
         }
         result
+    };
+    if result.is_null() {
+        ops::exit(ops::out_of_memory());
     }
+    result
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xmallocz(size: usize) -> *mut c_void {
-    // SAFETY: Caller supplies a live `AllocationHost`; `result` has `size + 1` writable bytes.
+    let Some(total) = checked_nul_alloc_size(size) else {
+        ops::exit(ops::too_large());
+    };
+    // SAFETY: `total == size + 1`, so `reovim_xmalloc(total)` returns `size + 1` writable bytes.
     unsafe {
-        let Some(total) = checked_nul_alloc_size(size) else {
-            ops::exit(ops::too_large());
-        };
         let result = reovim_xmalloc(total);
         *result.cast::<u8>().add(size) = 0;
         result
