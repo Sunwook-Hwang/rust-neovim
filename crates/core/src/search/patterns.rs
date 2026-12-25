@@ -780,18 +780,26 @@ fn find_linecomment_offset(line: &[u8], lisp: bool, is_in_string: impl Fn(i32) -
     i32::MAX
 }
 
-unsafe fn check_linecomment(line: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `line` on the main thread.
-    unsafe {
-        let lisp = crate::value::window::host::curbuf_live()
-            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0);
-        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        find_linecomment_offset(bytes, lisp, |offset| {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset) != 0
-        })
-    }
+fn check_linecomment_cstr(line: &core::ffi::CStr) -> i32 {
+    let lisp = crate::value::window::host::curbuf_live()
+        .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0);
+    find_linecomment_offset(line.to_bytes(), lisp, |offset| {
+        // SAFETY: `line` is a valid NUL-terminated CStr on the main thread.
+        unsafe {
+            crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(
+                line.as_ptr().cast(),
+                offset,
+            ) != 0
+        }
+    })
 }
-export!(reovim_check_linecomment,check_linecomment,(line:*const u8) -> i32);
+
+/// # Safety
+/// Caller passes a valid NUL-terminated `line` on the main thread.
+pub unsafe fn reovim_check_linecomment(line: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `line`.
+    check_linecomment_cstr(unsafe { core::ffi::CStr::from_ptr(line.cast()) })
+}
 
 struct CharSearchQuery<'a> {
     start_col: i32,
@@ -1227,47 +1235,50 @@ fn showmatch(c: i32) {
     } else {
         retired::set_sidescrolloff_val(0);
     }
-    // SAFETY: Called on the editor main thread with valid UI/screen, cursor, and timer state.
-    unsafe {
-        cursor_shape();
-        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
-        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-        flush();
-        reovim_base::editor_globals::set_dollar_vcol(dollar);
-        if retired::cpo_contains(b'm') {
-            delay(
-                (retired::matchtime_val() as u64)
-                    .wrapping_mul(100)
-                    .wrapping_add(8),
-                true,
-            );
-        } else if !char_available() {
-            delay(
-                (retired::matchtime_val() as u64)
-                    .wrapping_mul(100)
-                    .wrapping_add(9),
-                false,
-            );
-        }
-        write_cursor(saved);
-        if win_so >= 0 {
-            win_host::curwin_live_mut()
-                .expect("live curwin in showmatch")
-                .write(win::SCROLLOFF, saved_so);
-        } else {
-            retired::set_scrolloff_val(saved_so);
-        }
-        if win_siso >= 0 {
-            win_host::curwin_live_mut()
-                .expect("live curwin in showmatch")
-                .write(win::SIDESCROLLOFF, saved_siso);
-        } else {
-            retired::set_sidescrolloff_val(saved_siso);
-        }
-        retired::set_editor_state(state);
-        cursor_shape();
+    cursor_shape();
+    crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
+    let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
+    crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
+    flush();
+    reovim_base::editor_globals::set_dollar_vcol(dollar);
+    let wait = if retired::cpo_contains(b'm') {
+        Some((
+            (retired::matchtime_val() as u64)
+                .wrapping_mul(100)
+                .wrapping_add(8),
+            true,
+        ))
+    } else if !char_available() {
+        Some((
+            (retired::matchtime_val() as u64)
+                .wrapping_mul(100)
+                .wrapping_add(9),
+            false,
+        ))
+    } else {
+        None
+    };
+    if let Some((ms, ignore_input)) = wait {
+        // SAFETY: Called on the editor main thread with valid timer and input state.
+        unsafe { delay(ms, ignore_input) };
     }
+    write_cursor(saved);
+    if win_so >= 0 {
+        win_host::curwin_live_mut()
+            .expect("live curwin in showmatch")
+            .write(win::SCROLLOFF, saved_so);
+    } else {
+        retired::set_scrolloff_val(saved_so);
+    }
+    if win_siso >= 0 {
+        win_host::curwin_live_mut()
+            .expect("live curwin in showmatch")
+            .write(win::SIDESCROLLOFF, saved_siso);
+    } else {
+        retired::set_sidescrolloff_val(saved_siso);
+    }
+    retired::set_editor_state(state);
+    cursor_shape();
 }
 export_safe_abi!(reovim_showmatch,showmatch,(c:i32) -> ());
 fn current_search(count: i32, forward: bool) -> i32 {
@@ -3720,149 +3731,94 @@ fn findmatchlimit_pos(
         state.backward = !state.backward;
     }
 
-    // SAFETY: Called on the main thread; `line_breakcheck` and `check_linecomment` inspect
-    // editor interrupt flags and NUL-terminated `LineBuf` contents.
-    let found = unsafe {
-        if state.hash_dir != 0 {
-            'hash: {
-                while !reovim_base::editor_globals::got_int() {
-                    if (state.hash_dir > 0 && pos.line == lines())
-                        || (state.hash_dir <= 0 && pos.line == 1)
-                    {
-                        break;
+    let found = if state.hash_dir != 0 {
+        'hash: {
+            while !reovim_base::editor_globals::got_int() {
+                if (state.hash_dir > 0 && pos.line == lines())
+                    || (state.hash_dir <= 0 && pos.line == 1)
+                {
+                    break;
+                }
+                pos.line += state.hash_dir;
+                line_buf.load(curbuf, pos.line);
+                line_breakcheck();
+                let Some((hash_col, directive)) = parse_preproc_directive(line_buf.bytes()) else {
+                    continue;
+                };
+                pos.col = hash_col as i32;
+                if state.hash_dir > 0 {
+                    match directive {
+                        Some(PreprocDirective::If) => count += 1,
+                        Some(PreprocDirective::ElseOrElif | PreprocDirective::Endif)
+                            if count == 0 =>
+                        {
+                            break 'hash true;
+                        }
+                        Some(PreprocDirective::Endif) => count -= 1,
+                        _ => {}
                     }
-                    pos.line += state.hash_dir;
-                    line_buf.load(curbuf, pos.line);
-                    line_breakcheck();
-                    let Some((hash_col, directive)) = parse_preproc_directive(line_buf.bytes())
-                    else {
-                        continue;
-                    };
-                    pos.col = hash_col as i32;
-                    if state.hash_dir > 0 {
-                        match directive {
-                            Some(PreprocDirective::If) => count += 1,
-                            Some(PreprocDirective::ElseOrElif | PreprocDirective::Endif)
-                                if count == 0 =>
-                            {
-                                break 'hash true;
-                            }
-                            Some(PreprocDirective::Endif) => count -= 1,
-                            _ => {}
+                } else {
+                    match directive {
+                        Some(PreprocDirective::If) if count == 0 => break 'hash true,
+                        Some(PreprocDirective::If) => count -= 1,
+                        Some(PreprocDirective::ElseOrElif) if init_in == 35 && count == 0 => {
+                            break 'hash true;
                         }
-                    } else {
-                        match directive {
-                            Some(PreprocDirective::If) if count == 0 => break 'hash true,
-                            Some(PreprocDirective::If) => count -= 1,
-                            Some(PreprocDirective::ElseOrElif) if init_in == 35 && count == 0 => {
-                                break 'hash true;
-                            }
-                            Some(PreprocDirective::Endif) => count += 1,
-                            _ => {}
-                        }
+                        Some(PreprocDirective::Endif) => count += 1,
+                        _ => {}
                     }
                 }
-                false
             }
-        } else {
-            let init = state.init;
-            let find = state.find;
-            let backward = state.backward;
-            let raw = state.raw;
-            let comment_dir = state.comment_dir;
-            let ignore_comment_end = state.ignore_comment_end;
-            let escaped = state.escaped;
-            let mut quotes = -1;
-            let mut start_in_quotes = -1;
-            let mut in_quote = false;
-            let mut match_pos = Position {
-                line: 0,
-                col: 0,
-                extra: 0,
-            };
-            if (backward && comment_dir != 0) || lisp {
-                comment_col = check_linecomment(line_buf.cstr().as_ptr().cast());
-            }
-            if lisp && comment_col != i32::MAX && pos.col > comment_col {
-                lisp_comment = true;
-            }
-            // A search that starts in a lisp comment stays in it, and one for a comment looks at
-            // other bytes.
-            let brackets = (comment_dir == 0 && !lisp_comment)
-                .then(|| BracketBytes::new(init, find))
-                .flatten();
-            let passes_over = |line: i32| {
-                brackets.and_then(|brackets| {
-                    crate::storage::memline::native::with_buf_line(curbuf, line, |bytes| {
-                        brackets.passes_over(bytes, lisp, flags & 4 != 0)
-                    })
+            false
+        }
+    } else {
+        let init = state.init;
+        let find = state.find;
+        let backward = state.backward;
+        let raw = state.raw;
+        let comment_dir = state.comment_dir;
+        let ignore_comment_end = state.ignore_comment_end;
+        let escaped = state.escaped;
+        let mut quotes = -1;
+        let mut start_in_quotes = -1;
+        let mut in_quote = false;
+        let mut match_pos = Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        };
+        if (backward && comment_dir != 0) || lisp {
+            comment_col = check_linecomment_cstr(line_buf.cstr());
+        }
+        if lisp && comment_col != i32::MAX && pos.col > comment_col {
+            lisp_comment = true;
+        }
+        // A search that starts in a lisp comment stays in it, and one for a comment looks at
+        // other bytes.
+        let brackets = (comment_dir == 0 && !lisp_comment)
+            .then(|| BracketBytes::new(init, find))
+            .flatten();
+        let passes_over = |line: i32| {
+            brackets.and_then(|brackets| {
+                crate::storage::memline::native::with_buf_line(curbuf, line, |bytes| {
+                    brackets.passes_over(bytes, lisp, flags & 4 != 0)
                 })
-            };
-            'find: {
-                while !reovim_base::editor_globals::got_int() {
-                    if backward {
-                        if lisp_comment && pos.col < comment_col {
+            })
+        };
+        'find: {
+            while !reovim_base::editor_globals::got_int() {
+                if backward {
+                    if lisp_comment && pos.col < comment_col {
+                        break;
+                    }
+                    if pos.col == 0 {
+                        if pos.line == 1 {
                             break;
                         }
-                        if pos.col == 0 {
-                            if pos.line == 1 {
-                                break;
-                            }
-                            pos.line -= 1;
-                            if maxtravel > 0 {
-                                traveled += 1;
-                                if i64::from(traveled) > maxtravel {
-                                    break;
-                                }
-                            }
-                            if let Some(passed) = passes_over(pos.line) {
-                                start_in_quotes = start_in_quotes.max(0);
-                                if passed == PassedLine::EndsString {
-                                    in_quote = false;
-                                    start_in_quotes = 0;
-                                }
-                                line_breakcheck();
-                                continue;
-                            }
-                            line_buf.load(curbuf, pos.line);
-                            pos.col = line_buf.bytes().len() as i32;
-                            quotes = -1;
-                            line_breakcheck();
-                            if comment_dir != 0
-                                && !lisp
-                                && pos.col > 1
-                                && !may_open_comment(line_buf.bytes(), raw)
-                            {
-                                // Only the test of column 0 is left to do on this line.
-                                pos.col = 1;
-                            } else if comment_dir != 0 || lisp {
-                                comment_col = check_linecomment(line_buf.cstr().as_ptr().cast());
-                            }
-                            if lisp && comment_col != i32::MAX {
-                                pos.col = comment_col;
-                            }
-                        } else if let Some(brackets) = brackets
-                            && quotes != -1
-                        {
-                            pos.col = brackets.last(&line_buf.bytes()[..pos.col as usize]) as i32;
-                        } else {
-                            pos.col -= 1;
-                            pos.col -= crate::value::mbyte::utf_head_off_slice(
-                                line_buf.bytes(),
-                                pos.col.max(0) as usize,
-                            ) as i32;
-                        }
-                    } else if line_buf.bytes().get(pos.col.max(0) as usize).is_none()
-                        || (lisp && comment_col != i32::MAX && pos.col == comment_col)
-                    {
-                        if pos.line == lines() || lisp_comment {
-                            break;
-                        }
-                        pos.line += 1;
-                        if maxtravel != 0 {
-                            let before = traveled;
+                        pos.line -= 1;
+                        if maxtravel > 0 {
                             traveled += 1;
-                            if i64::from(before) > maxtravel {
+                            if i64::from(traveled) > maxtravel {
                                 break;
                             }
                         }
@@ -3873,192 +3829,242 @@ fn findmatchlimit_pos(
                                 start_in_quotes = 0;
                             }
                             line_breakcheck();
-                            // Behind the end of every line: the next one comes next.
-                            pos.col = i32::MAX;
                             continue;
                         }
                         line_buf.load(curbuf, pos.line);
-                        pos.col = 0;
+                        pos.col = line_buf.bytes().len() as i32;
                         quotes = -1;
                         line_breakcheck();
-                        if lisp {
-                            comment_col = check_linecomment(line_buf.cstr().as_ptr().cast());
-                        }
-                    } else {
-                        let col = (pos.col.max(0) as usize).min(line_buf.bytes().len());
-                        pos.col += cluster_len(&line_buf.bytes()[col..]) as i32;
-                        // The quotes are counted at the first character of a line.
-                        if let Some(brackets) = brackets
-                            && quotes != -1
+                        if comment_dir != 0
+                            && !lisp
+                            && pos.col > 1
+                            && !may_open_comment(line_buf.bytes(), raw)
                         {
-                            let line = line_buf.bytes();
-                            // A lisp comment ends the line.
-                            let end = usize::try_from(comment_col)
-                                .ok()
-                                .filter(|&end| lisp && end >= pos.col as usize)
-                                .map_or(line.len(), |end| end.min(line.len()));
-                            pos.col += brackets.first(&line[pos.col as usize..end]) as i32;
+                            // Only the test of column 0 is left to do on this line.
+                            pos.col = 1;
+                        } else if comment_dir != 0 || lisp {
+                            comment_col = check_linecomment_cstr(line_buf.cstr());
                         }
-                    }
-                    let line_bytes = line_buf.bytes();
-                    let col = (pos.col.max(0) as usize).min(line_bytes.len());
-                    if pos.col == 0
-                        && flags & 4 != 0
-                        && line_bytes.first().is_some_and(|&b| matches!(b, 123 | 125))
+                        if lisp && comment_col != i32::MAX {
+                            pos.col = comment_col;
+                        }
+                    } else if let Some(brackets) = brackets
+                        && quotes != -1
                     {
-                        if i32::from(line_bytes[0]) == find && count == 0 {
-                            break 'find true;
-                        }
+                        pos.col = brackets.last(&line_buf.bytes()[..pos.col as usize]) as i32;
+                    } else {
+                        pos.col -= 1;
+                        pos.col -= crate::value::mbyte::utf_head_off_slice(
+                            line_buf.bytes(),
+                            pos.col.max(0) as usize,
+                        ) as i32;
+                    }
+                } else if line_buf.bytes().get(pos.col.max(0) as usize).is_none()
+                    || (lisp && comment_col != i32::MAX && pos.col == comment_col)
+                {
+                    if pos.line == lines() || lisp_comment {
                         break;
                     }
-                    if comment_dir != 0 {
-                        if comment_dir == 1 {
-                            if line_bytes.get(col) == Some(&b'*')
-                                && line_bytes.get(col + 1) == Some(&b'/')
-                            {
-                                pos.col += 1;
-                                break 'find true;
-                            }
-                        } else if col != 0 {
-                            if raw {
-                                if line_bytes.get(col - 1) == Some(&b'R')
-                                    && line_bytes.get(col) == Some(&b'"')
-                                    && line_bytes.get(col + 1..).is_some_and(|s| s.contains(&b'('))
-                                {
-                                    let end = if count > 0 { match_pos } else { read_cursor() };
-                                    if !find_rawstring_end(line_bytes, &pos, &end) {
-                                        count += 1;
-                                        match_pos = pos;
-                                        match_pos.col -= 1;
-                                    }
-                                }
-                            } else if line_bytes.get(col - 1) == Some(&b'/')
-                                && line_bytes.get(col) == Some(&b'*')
-                                && (col == 1 || line_bytes.get(col - 2) != Some(&b'*'))
-                                && pos.col < comment_col
-                            {
-                                count += 1;
-                                match_pos = pos;
-                                match_pos.col -= 1;
-                            } else if line_bytes.get(col - 1) == Some(&b'*')
-                                && line_bytes.get(col) == Some(&b'/')
-                            {
-                                if count > 0 {
-                                    pos = match_pos;
-                                } else if col > 1
-                                    && line_bytes.get(col - 2) == Some(&b'/')
-                                    && pos.col <= comment_col
-                                {
-                                    pos.col -= 2;
-                                } else if ignore_comment_end {
-                                    continue;
-                                } else {
-                                    break 'find false;
-                                }
-                                break 'find true;
-                            }
+                    pos.line += 1;
+                    if maxtravel != 0 {
+                        let before = traveled;
+                        traveled += 1;
+                        if i64::from(before) > maxtravel {
+                            break;
                         }
+                    }
+                    if let Some(passed) = passes_over(pos.line) {
+                        start_in_quotes = start_in_quotes.max(0);
+                        if passed == PassedLine::EndsString {
+                            in_quote = false;
+                            start_in_quotes = 0;
+                        }
+                        line_breakcheck();
+                        // Behind the end of every line: the next one comes next.
+                        pos.col = i32::MAX;
                         continue;
                     }
-                    if compatible {
-                        quotes = 0;
-                    } else if quotes == -1 {
-                        let target_col = (pos.col + i32::from(backward)).max(0) as usize;
-                        let (q_parity, at_start) = scan_line_quotes(line_bytes, target_col);
-                        quotes = q_parity;
-                        if quotes == 0 {
-                            in_quote = false;
-                            if line_bytes.last() == Some(&b'\\') {
-                                quotes = 1;
-                                if start_in_quotes == -1 {
-                                    in_quote = true;
-                                    start_in_quotes = 1;
-                                } else if backward {
-                                    in_quote = true;
+                    line_buf.load(curbuf, pos.line);
+                    pos.col = 0;
+                    quotes = -1;
+                    line_breakcheck();
+                    if lisp {
+                        comment_col = check_linecomment_cstr(line_buf.cstr());
+                    }
+                } else {
+                    let col = (pos.col.max(0) as usize).min(line_buf.bytes().len());
+                    pos.col += cluster_len(&line_buf.bytes()[col..]) as i32;
+                    // The quotes are counted at the first character of a line.
+                    if let Some(brackets) = brackets
+                        && quotes != -1
+                    {
+                        let line = line_buf.bytes();
+                        // A lisp comment ends the line.
+                        let end = usize::try_from(comment_col)
+                            .ok()
+                            .filter(|&end| lisp && end >= pos.col as usize)
+                            .map_or(line.len(), |end| end.min(line.len()));
+                        pos.col += brackets.first(&line[pos.col as usize..end]) as i32;
+                    }
+                }
+                let line_bytes = line_buf.bytes();
+                let col = (pos.col.max(0) as usize).min(line_bytes.len());
+                if pos.col == 0
+                    && flags & 4 != 0
+                    && line_bytes.first().is_some_and(|&b| matches!(b, 123 | 125))
+                {
+                    if i32::from(line_bytes[0]) == find && count == 0 {
+                        break 'find true;
+                    }
+                    break;
+                }
+                if comment_dir != 0 {
+                    if comment_dir == 1 {
+                        if line_bytes.get(col) == Some(&b'*')
+                            && line_bytes.get(col + 1) == Some(&b'/')
+                        {
+                            pos.col += 1;
+                            break 'find true;
+                        }
+                    } else if col != 0 {
+                        if raw {
+                            if line_bytes.get(col - 1) == Some(&b'R')
+                                && line_bytes.get(col) == Some(&b'"')
+                                && line_bytes.get(col + 1..).is_some_and(|s| s.contains(&b'('))
+                            {
+                                let end = if count > 0 { match_pos } else { read_cursor() };
+                                if !find_rawstring_end(line_bytes, &pos, &end) {
+                                    count += 1;
+                                    match_pos = pos;
+                                    match_pos.col -= 1;
                                 }
                             }
-                            if pos.line > 1
-                                && crate::storage::memline::native::with_buf_line(
-                                    curbuf,
-                                    pos.line - 1,
-                                    |prev_bytes| prev_bytes.last() == Some(&b'\\'),
-                                )
+                        } else if line_bytes.get(col - 1) == Some(&b'/')
+                            && line_bytes.get(col) == Some(&b'*')
+                            && (col == 1 || line_bytes.get(col - 2) != Some(&b'*'))
+                            && pos.col < comment_col
+                        {
+                            count += 1;
+                            match_pos = pos;
+                            match_pos.col -= 1;
+                        } else if line_bytes.get(col - 1) == Some(&b'*')
+                            && line_bytes.get(col) == Some(&b'/')
+                        {
+                            if count > 0 {
+                                pos = match_pos;
+                            } else if col > 1
+                                && line_bytes.get(col - 2) == Some(&b'/')
+                                && pos.col <= comment_col
                             {
-                                quotes = 1;
-                                if start_in_quotes == -1 {
-                                    in_quote = at_start != 0;
-                                    if in_quote {
-                                        start_in_quotes = 1;
-                                    }
-                                } else if !backward {
-                                    in_quote = true;
+                                pos.col -= 2;
+                            } else if ignore_comment_end {
+                                continue;
+                            } else {
+                                break 'find false;
+                            }
+                            break 'find true;
+                        }
+                    }
+                    continue;
+                }
+                if compatible {
+                    quotes = 0;
+                } else if quotes == -1 {
+                    let target_col = (pos.col + i32::from(backward)).max(0) as usize;
+                    let (q_parity, at_start) = scan_line_quotes(line_bytes, target_col);
+                    quotes = q_parity;
+                    if quotes == 0 {
+                        in_quote = false;
+                        if line_bytes.last() == Some(&b'\\') {
+                            quotes = 1;
+                            if start_in_quotes == -1 {
+                                in_quote = true;
+                                start_in_quotes = 1;
+                            } else if backward {
+                                in_quote = true;
+                            }
+                        }
+                        if pos.line > 1
+                            && crate::storage::memline::native::with_buf_line(
+                                curbuf,
+                                pos.line - 1,
+                                |prev_bytes| prev_bytes.last() == Some(&b'\\'),
+                            )
+                        {
+                            quotes = 1;
+                            if start_in_quotes == -1 {
+                                in_quote = at_start != 0;
+                                if in_quote {
+                                    start_in_quotes = 1;
                                 }
+                            } else if !backward {
+                                in_quote = true;
                             }
                         }
                     }
-                    if start_in_quotes == -1 {
+                }
+                if start_in_quotes == -1 {
+                    start_in_quotes = 0;
+                }
+                let col = (pos.col.max(0) as usize).min(line_bytes.len());
+                let c = decode_utf8_char(&line_bytes[col..]);
+                if c == 0 {
+                    if col == 0 || line_bytes.get(col - 1) != Some(&b'\\') {
+                        in_quote = false;
                         start_in_quotes = 0;
                     }
-                    let col = (pos.col.max(0) as usize).min(line_bytes.len());
-                    let c = decode_utf8_char(&line_bytes[col..]);
-                    if c == 0 {
-                        if col == 0 || line_bytes.get(col - 1) != Some(&b'\\') {
-                            in_quote = false;
-                            start_in_quotes = 0;
+                    continue;
+                }
+                if c == 34 {
+                    if quotes != 0 && has_even_trailing_backslashes(&line_bytes[..col]) {
+                        in_quote = !in_quote;
+                        start_in_quotes = 0;
+                    }
+                    continue;
+                }
+                if c == 39
+                    && !compatible
+                    && init != 39
+                    && find != 39
+                    && let Some(delta) = char_literal_skip(line_bytes, col, backward)
+                {
+                    pos.col += delta;
+                    continue;
+                }
+                if lisp
+                    && (0..128).contains(&c)
+                    && b"(){}[]".contains(&(c as u8))
+                    && pos.col > 1
+                    && check_prevcol(line_bytes, pos.col, 92, None)
+                    && check_prevcol(line_bytes, pos.col - 1, 35, None)
+                {
+                    continue;
+                }
+                if (!in_quote || start_in_quotes == 1) && (c == init || c == find) {
+                    let mut n = 0;
+                    if !ignore_backslash {
+                        let mut col = pos.col;
+                        while check_prevcol(line_bytes, col, 92, Some(&mut col)) {
+                            n += 1;
                         }
-                        continue;
                     }
-                    if c == 34 {
-                        if quotes != 0 && has_even_trailing_backslashes(&line_bytes[..col]) {
-                            in_quote = !in_quote;
-                            start_in_quotes = 0;
-                        }
-                        continue;
-                    }
-                    if c == 39
-                        && !compatible
-                        && init != 39
-                        && find != 39
-                        && let Some(delta) = char_literal_skip(line_bytes, col, backward)
-                    {
-                        pos.col += delta;
-                        continue;
-                    }
-                    if lisp
-                        && (0..128).contains(&c)
-                        && b"(){}[]".contains(&(c as u8))
-                        && pos.col > 1
-                        && check_prevcol(line_bytes, pos.col, 92, None)
-                        && check_prevcol(line_bytes, pos.col - 1, 35, None)
-                    {
-                        continue;
-                    }
-                    if (!in_quote || start_in_quotes == 1) && (c == init || c == find) {
-                        let mut n = 0;
-                        if !ignore_backslash {
-                            let mut col = pos.col;
-                            while check_prevcol(line_bytes, col, 92, Some(&mut col)) {
-                                n += 1;
+                    if ignore_backslash || n & 1 == escaped {
+                        if c == init {
+                            count += 1;
+                        } else {
+                            if count == 0 {
+                                break 'find true;
                             }
-                        }
-                        if ignore_backslash || n & 1 == escaped {
-                            if c == init {
-                                count += 1;
-                            } else {
-                                if count == 0 {
-                                    break 'find true;
-                                }
-                                count -= 1;
-                            }
+                            count -= 1;
                         }
                     }
                 }
-                if comment_dir == -1 && count > 0 {
-                    pos = match_pos;
-                    break 'find true;
-                }
-                false
             }
+            if comment_dir == -1 && count > 0 {
+                pos = match_pos;
+                break 'find true;
+            }
+            false
         }
     };
     (found.then_some(pos), set_motion)
@@ -5294,15 +5300,35 @@ mod tests {
         let mut reader = std::io::Cursor::new(b"first\r\n1234567890\nab\0cd\ntail".as_slice());
         let mut scratch = Vec::new();
         let mut buf = [0xffu8; 8];
-        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert!(!super::read_path_line_from(
+            &mut reader,
+            &mut scratch,
+            &mut buf
+        ));
         assert_eq!(&buf[..8], b"first\r\n\0");
-        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert!(!super::read_path_line_from(
+            &mut reader,
+            &mut scratch,
+            &mut buf
+        ));
         assert_eq!(&buf[..8], b"1234567\0");
-        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert!(!super::read_path_line_from(
+            &mut reader,
+            &mut scratch,
+            &mut buf
+        ));
         assert_eq!(&buf[..7], b"ab\0cd\n\0");
-        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert!(!super::read_path_line_from(
+            &mut reader,
+            &mut scratch,
+            &mut buf
+        ));
         assert_eq!(&buf[..5], b"tail\0");
-        assert!(super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert!(super::read_path_line_from(
+            &mut reader,
+            &mut scratch,
+            &mut buf
+        ));
 
         let mut src = empty_multi_match();
         src.col = 7;
