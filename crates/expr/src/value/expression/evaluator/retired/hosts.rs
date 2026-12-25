@@ -527,7 +527,6 @@ pub static reovim_expression_completion_host: u8 = 0;
 pub(crate) fn reovim_message_empty() {
     crate::message::msg_puts_bytes(b"");
 }
-pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messages;
 pub(crate) use msg_end as reovim_message_end;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated error string on the editor main thread.

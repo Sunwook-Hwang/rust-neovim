@@ -24,20 +24,20 @@ pub(crate) const fn is_ex_arg_end(byte: u8) -> bool {
 /// Shows one value of `:echo` or `:echon`.
 fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut bool) {
     let text = parser::encode_owned(value, true);
-    // SAFETY: the message functions run on the main thread and copy the NUL-terminated texts.
-    unsafe {
-        if first {
-            hosts::msg_ext_set_append(!with_spaces);
-            hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echo);
-            if with_spaces {
-                if !reovim_base::editor_globals::msg_didout() {
-                    hosts::msg_sb_eol();
-                }
-                hosts::msg_start();
+    if first {
+        hosts::msg_ext_set_append(!with_spaces);
+        hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echo);
+        if with_spaces {
+            if !reovim_base::editor_globals::msg_didout() {
+                hosts::msg_sb_eol();
             }
-        } else if with_spaces {
-            crate::message::msg_puts_hl_bytes(b" ", hosts::echo_hl_id_get(), false);
+            hosts::msg_start();
         }
+    } else if with_spaces {
+        crate::message::msg_puts_hl_bytes(b" ", hosts::echo_hl_id_get(), false);
+    }
+    // SAFETY: `text` is NUL-terminated and `clear` is writable; runs on the editor main thread.
+    unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
             text.as_ptr(),
             hosts::echo_hl_id_get(),
@@ -75,20 +75,18 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
         cursor.skip_white();
     }
     command.next = next_pointer(next_command(cursor.rest()));
-    // SAFETY: Resets message append state and flushes/terminates echo output on the editor main thread.
-    unsafe {
-        hosts::msg_ext_set_append(false);
-        if skip {
-            reovim_base::editor_globals::add_emsg_skip(-1);
-        } else {
-            if hosts::reovim_message_has_messages() && empty {
-                hosts::reovim_message_empty();
-            } else if clear {
-                hosts::msg_clr_eos();
-            }
-            if with_spaces {
-                hosts::reovim_message_end();
-            }
+    hosts::msg_ext_set_append(false);
+    if skip {
+        reovim_base::editor_globals::add_emsg_skip(-1);
+    } else {
+        if crate::upcalls_l6_ui::reovim_upcall_l6u_has(crate::upcalls_l6_ui::K_UI_MESSAGES) && empty
+        {
+            hosts::reovim_message_empty();
+        } else if clear {
+            hosts::msg_clr_eos();
+        }
+        if with_spaces {
+            hosts::reovim_message_end();
         }
     }
 }
