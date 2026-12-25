@@ -1,5 +1,5 @@
 //! Group identity maps and command/query parsing share the registry owner.
-use super::{field, parse_event, registry, white};
+use super::{parse_event, registry, white};
 use core::{
     ffi::{CStr, c_void},
     ops::ControlFlow,
@@ -398,46 +398,35 @@ pub(super) fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *co
     delete_group(opt_cstr(text), legacy);
 }
 
-pub(super) fn reovim_autocmd_argument_group(input: *mut *mut u8, _h: *const c_void) -> i32 {
-    // SAFETY: Caller guarantees `*input` is a valid NUL-terminated C string.
-    unsafe {
-        let start = *input;
-        let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let (token_len, next_off) = scan_group_token(bytes);
-        if token_len == 0 {
-            return ALL;
-        }
-        let group = find_bytes(&bytes[..token_len]);
-        if group != ERROR {
-            *input = start.add(next_off);
-            group
-        } else {
-            ALL
-        }
+/// Parses an optional leading augroup name from `input`.
+/// Returns `(group_id, bytes_consumed)` where `group_id` is `ALL` (`-3`) if no valid group matched.
+pub(super) fn parse_argument_group(input: &[u8]) -> (i32, usize) {
+    let (token_len, next_off) = scan_group_token(input);
+    if token_len == 0 {
+        return (ALL, 0);
+    }
+    let group = find_bytes(&input[..token_len]);
+    if group != ERROR {
+        (group, next_off)
+    } else {
+        (ALL, 0)
     }
 }
 
-pub(super) fn reovim_autocmd_event_skip(
-    input: *mut u8,
-    have_group: bool,
-    _h: *const c_void,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `input` is a valid NUL-terminated C string.
-    unsafe {
-        let bytes = CStr::from_ptr(input.cast()).to_bytes();
-        match scan_event_list(bytes) {
-            Ok(end_off) => input.add(end_off),
-            Err(EventScanError::WildcardTrailing) => {
-                super::retired::reovim_autocmd_group_message(3, Some(CStr::from_ptr(input.cast())));
-                ptr::null_mut()
-            }
-            Err(EventScanError::UnknownEvent(off)) => {
-                super::retired::reovim_autocmd_group_message(
-                    if have_group { 4 } else { 5 },
-                    Some(CStr::from_ptr(input.add(off).cast())),
-                );
-                ptr::null_mut()
-            }
+/// Validates and skips the event list prefix of `input`.
+/// Returns `Some(end_offset)` on success, or emits the Neovim error message and returns `None`.
+pub(super) fn skip_event_list(input: &CStr, have_group: bool) -> Option<usize> {
+    let bytes = input.to_bytes();
+    match scan_event_list(bytes) {
+        Ok(end_off) => Some(end_off),
+        Err(EventScanError::WildcardTrailing) => {
+            super::retired::reovim_autocmd_group_message(3, Some(input));
+            None
+        }
+        Err(EventScanError::UnknownEvent(off)) => {
+            let tail = CStr::from_bytes_with_nul(&input.to_bytes_with_nul()[off..]).ok();
+            super::retired::reovim_autocmd_group_message(if have_group { 4 } else { 5 }, tail);
+            None
         }
     }
 }
@@ -456,17 +445,8 @@ pub(super) fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool 
     };
     let nul_pattern = pattern.filter(|_| !is_buffer_local).map(to_nul_box);
     let target_buf = if is_buffer_local {
-        // SAFETY: Main-thread editor call; `CURRENT_BUFFER` and its `BUFFER_NUMBER` field are live.
-        let num = unsafe {
-            let buffer = *super::CURRENT_BUFFER;
-            if buffer.is_null() {
-                None
-            } else {
-                Some(*field::<i32>(buffer, super::BUFFER_NUMBER))
-            }
-        };
-        match num {
-            Some(n) => Some(n),
+        match reovim_base::live_state::current_buffer() {
+            Some(buf) => Some(buf.number()),
             None => return false,
         }
     } else {

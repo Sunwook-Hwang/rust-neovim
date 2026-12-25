@@ -171,10 +171,7 @@ pub(crate) fn format_buflocal_pat(number: i32, dest: &mut [u8; 25]) {
 
 fn local_number(pattern: &[u8]) -> i32 {
     match parse_buflocal_ref(pattern) {
-        BuflocalRef::Current => {
-            // SAFETY: Caller invokes on the main editor thread where `CURRENT_BUFFER` is initialized.
-            unsafe { *field(*CURRENT_BUFFER, BUFFER_NUMBER) }
-        }
+        BuflocalRef::Current => reovim_base::live_state::current_buffer().map_or(0, |b| b.number()),
         BuflocalRef::Autocmd => reovim_base::editor_globals::autocmd_bufnr(),
         BuflocalRef::Number(n) => n,
         BuflocalRef::Invalid => 0,
@@ -184,8 +181,7 @@ fn local_number(pattern: &[u8]) -> i32 {
 fn normalize(dest: &mut [u8; 25], pattern: &[u8], number: i32) {
     debug_assert!(is_buflocal_pattern(pattern));
     let number = if number == 0 {
-        // SAFETY: Caller invokes on the main editor thread where `CURRENT_BUFFER` is initialized.
-        unsafe { *field::<i32>(*CURRENT_BUFFER, BUFFER_HANDLE) }
+        reovim_base::live_state::current_buffer().map_or(0, |b| b.number())
     } else {
         number
     };
@@ -198,24 +194,23 @@ pub(crate) fn match_flag_prefix(input: &[u8], pat: &[u8]) -> bool {
     input.starts_with(pat) && input.get(pat.len()).copied().is_some_and(white)
 }
 
-fn flag(value: &mut bool, command: &mut *mut u8, pattern: &CStr) -> bool {
-    // SAFETY: `*command` is a NUL-terminated C string and `pattern` is a static CStr.
-    unsafe {
-        let pat = pattern.to_bytes();
-        let bytes = CStr::from_ptr((*command).cast()).to_bytes();
-        if match_flag_prefix(bytes, pat) {
-            if *value {
-                crate::message::semsg_fmt(
-                    c"E983: Duplicate argument: %s",
-                    &[crate::message::FormatArg::Str(pattern)],
-                );
-                return true;
-            }
-            *value = true;
-            *command = crate::text::reovim_text_skipwhite((*command).add(pat.len()));
+pub(crate) fn consume_flag(value: &mut bool, command: &mut &[u8], pattern: &CStr) -> bool {
+    let pat = pattern.to_bytes();
+    let bytes = *command;
+    if match_flag_prefix(bytes, pat) {
+        if *value {
+            crate::message::semsg_fmt(
+                c"E983: Duplicate argument: %s",
+                &[crate::message::FormatArg::Str(pattern)],
+            );
+            return true;
         }
-        false
+        *value = true;
+        let rest = &bytes[pat.len()..];
+        let skip = rest.iter().position(|&b| !white(b)).unwrap_or(rest.len());
+        *command = &rest[skip..];
     }
+    false
 }
 
 macro_rules! metadata {
@@ -293,8 +288,6 @@ pub(crate) const CURRENT_BUFFER: *const *mut c_void = crate::startup::globals_re
     .cast();
 /// `offsetof(buf_T, b_fnum)`
 pub(crate) const BUFFER_NUMBER: usize = 0;
-/// `offsetof(buf_T, handle)`
-pub(crate) const BUFFER_HANDLE: usize = 0;
 
 #[cfg(test)]
 mod tests {

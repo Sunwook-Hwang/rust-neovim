@@ -1,6 +1,7 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
-    field, flag, groups, is_buflocal_pattern, local_number, normalize, parse_event, registry, white,
+    consume_flag, field, groups, is_buflocal_pattern, local_number, normalize, parse_event,
+    registry, white,
 };
 use crate::event::multiqueue::{self, Queue};
 use core::{
@@ -288,13 +289,16 @@ fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             arg = c"".as_ptr().cast_mut().cast();
             group = -3;
         } else {
-            group = groups::reovim_autocmd_argument_group(&mut arg, ptr::null());
+            let (parsed_group, consumed) =
+                groups::parse_argument_group(CStr::from_ptr(arg.cast()).to_bytes());
+            arg = arg.add(consumed);
+            group = parsed_group;
         }
-        let mut pattern = groups::reovim_autocmd_event_skip(arg, group != -3, ptr::null());
-        if pattern.is_null() {
+        let Some(event_end) = groups::skip_event_list(CStr::from_ptr(arg.cast()), group != -3)
+        else {
             return;
-        }
-        pattern = crate::text::reovim_text_skipwhite(pattern);
+        };
+        let mut pattern = crate::text::reovim_text_skipwhite(arg.add(event_end));
         let mut cmd;
         if *pattern == b'|' {
             *field::<*mut u8>(eap, NEXT_COMMAND) = pattern.add(1);
@@ -325,18 +329,21 @@ fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
                 }
             }
             cmd = crate::text::reovim_text_skipwhite(cmd);
+            let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
+            let mut cmd_tail = cmd_bytes;
             let mut invalid = false;
             for _ in 0..2 {
-                if *cmd == 0 {
+                if cmd_tail.is_empty() {
                     continue;
                 }
-                invalid |= flag(&mut once, &mut cmd, c"++once");
-                invalid |= flag(&mut nested, &mut cmd, c"++nested");
-                invalid |= flag(&mut nested, &mut cmd, c"nested");
+                invalid |= consume_flag(&mut once, &mut cmd_tail, c"++once");
+                invalid |= consume_flag(&mut nested, &mut cmd_tail, c"++nested");
+                invalid |= consume_flag(&mut nested, &mut cmd_tail, c"nested");
             }
             if invalid {
                 return;
             }
+            cmd = cmd.add(cmd_bytes.len() - cmd_tail.len());
             if *cmd != 0 {
                 cmd = super::retired::expand_sfile(cmd);
                 if cmd.is_null() {
@@ -406,7 +413,9 @@ fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
     unsafe {
         groups::set_include_groups(false);
         let p = arg;
-        let mut group = groups::reovim_autocmd_argument_group(&mut arg, ptr::null());
+        let (mut group, consumed) =
+            groups::parse_argument_group(CStr::from_ptr(arg.cast()).to_bytes());
+        arg = arg.add(consumed);
         if *arg == 0 && group != -3 && !white(*arg.sub(1)) {
             arg = p;
             group = -3;
@@ -437,8 +446,6 @@ macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=
 /// Host and mutable Native argument/expand storage follow original command contracts.
 pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
-export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,CStr::from_ptr(text.cast()).to_bytes()));
-export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,CStr::from_ptr(text.cast()).to_bytes()));
 export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
 pub fn reovim_autocmd_command(eap: *mut c_void, arg: *mut u8, force: i32, _h: *const c_void) {
     command(eap, arg, force);

@@ -175,13 +175,17 @@ export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
 export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(Some(CStr::from_ptr(old.cast())));reovim_base::array_host::free(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
- if !did.is_null(){*did=false;}let group=groups::reovim_autocmd_argument_group(&mut arg,ptr::null());
+ if !did.is_null(){*did=false;}
+ let (group, consumed) = groups::parse_argument_group(CStr::from_ptr(arg.cast()).to_bytes());
+ arg = arg.add(consumed);
  if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,None);return 0;}
- let fname_ptr=groups::reovim_autocmd_event_skip(arg,group!=-3,ptr::null());if fname_ptr.is_null(){return 0;}
- let fname_bytes=CStr::from_ptr(fname_ptr.cast()).to_bytes();
+ let arg_cstr = CStr::from_ptr(arg.cast());
+ let Some(event_end) = groups::skip_event_list(arg_cstr, group != -3) else { return 0; };
+ let fname_ptr = arg.add(event_end);
+ let fname_bytes = &arg_cstr.to_bytes()[event_end..];
  let fname_skip=fname_bytes.iter().position(|&b|!white(b)).unwrap_or(fname_bytes.len());
  let fname=fname_ptr.add(fname_skip);
- let mut rest=CStr::from_ptr(arg.cast()).to_bytes();
+ let mut rest = arg_cstr.to_bytes();
  while let Some(&b)=rest.first()&&!reovim_base::text::ends_excmd_byte(b as i8 as i32)&&!white(b){
   let (event,next)=parse_event(rest);
   rest=&rest[next..];
