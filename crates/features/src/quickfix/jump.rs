@@ -570,27 +570,43 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
     let old_flags = window::host::switchbuf_flags_val();
     super::reovim_qf_increment_busy();
     let picked = stack.with(|s| {
-        let list = s.current_slot_mut()?;
+        let Some(list) = s.current_slot_mut() else {
+            return Ok(None);
+        };
         let old_e = list.current;
         let old_index = list.index;
         let mut index = old_index;
-        let e = control::reovim_qf_get_entry(list, number, direction, &mut index);
-        if e.is_null() {
-            list.current = old_e;
-            list.index = old_index;
-            return None;
-        }
+        let node = match control::resolve_entry(list, number, direction, &mut index) {
+            Ok(Some(node)) => node,
+            Ok(None) => {
+                list.current = old_e;
+                list.index = old_index;
+                return Ok(None);
+            }
+            Err(()) => {
+                list.current = old_e;
+                list.index = old_index;
+                return Err(());
+            }
+        };
+        let target = EntryTarget::from_entry(node.as_ref());
         list.index = index;
-        list.current = e;
-        Some((old_e, old_index, index, e))
+        list.current = target.ptr;
+        Ok(Some((old_e, old_index, index, target)))
     });
-    let Some((old_e, old_index, index, e)) = picked else {
-        super::reovim_qf_decrement_busy();
-        return;
+    let (old_e, old_index, index, target) = match picked {
+        Ok(Some(picked)) => picked,
+        Ok(None) => {
+            super::reovim_qf_decrement_busy();
+            return;
+        }
+        Err(()) => {
+            crate::message::emsg_cstr(c"E553: No more items");
+            super::reovim_qf_decrement_busy();
+            return;
+        }
     };
     let key = reovim_base::editor_globals::key_typed();
-    // SAFETY: `e` is a non-null `Entry*` returned by `reovim_qf_get_entry` for `list`.
-    let target = unsafe { EntryTarget::from_entry(&*e) };
     let print = !buffer::reovim_qf_buffer_position(stack.as_ptr(), old_index);
     let previous_win_handle = window::host::curwin_live().map_or(0, LiveWindow::handle);
     let mut opened = false;
@@ -633,7 +649,7 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
                     list.current = old_e;
                     list.index = old_index;
                 } else {
-                    list.current = e;
+                    list.current = target.ptr;
                     list.index = index;
                 }
             }

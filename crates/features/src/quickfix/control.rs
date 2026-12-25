@@ -371,7 +371,9 @@ fn nth_safe<'a>(list: &'a List, n: i32, index: &mut i32) -> Option<EntryNode<'a>
     e
 }
 
-fn get_safe<'a>(
+/// Resolves an entry in `list` relative to `dir`/`n` and writes the resolved 1-based index into
+/// `index`. Returns `Err(())` when no more matching items exist (`E553`).
+pub(super) fn resolve_entry<'a>(
     list: &'a List,
     n: i32,
     dir: i32,
@@ -396,17 +398,6 @@ pub(crate) fn reovim_qf_entry_present(list: &List, wanted: *const Entry) -> bool
 /// Returns the `n`-th entry in `list` and writes the resolved 1-based index into `index`.
 pub(crate) fn reovim_qf_nth_entry(list: &List, n: i32, index: &mut i32) -> *mut Entry {
     nth_safe(list, n, index).map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut())
-}
-
-/// Resolves an entry in `list` relative to `dir`/`n` and writes the 1-based index into `index`.
-pub(crate) fn reovim_qf_get_entry(list: &List, n: i32, dir: i32, index: &mut i32) -> *mut Entry {
-    match get_safe(list, n, dir, index) {
-        Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
-        Err(()) => {
-            crate::message::emsg_cstr(c"E553: No more items");
-            ptr::null_mut()
-        }
-    }
 }
 
 #[cfg(test)]
