@@ -36,7 +36,6 @@ pub fn status(code: i32) -> UvResult<()> {
 pub(in crate::runtime_rs::uv) enum HandleKind {
     FsEvent = 3,
     Pipe = 7,
-    Process = 10,
     Tcp = 12,
     Timer = 13,
     Signal = 16,
@@ -109,7 +108,6 @@ struct Entry {
     state: HandleState,
     event: CallbackSlot<EventCallback>,
     reader: CallbackSlot<ReadCallback>,
-    close: Option<Box<dyn FnOnce()>>,
 }
 
 struct MainRegistry {
@@ -215,7 +213,6 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     state: HandleState::Active,
                     event: CallbackSlot::new(),
                     reader: CallbackSlot::new(),
-                    close: None,
                 })?;
                 let ptr = state.handles.get_mut(id)?.raw.ptr();
                 Some((id, ptr))
@@ -223,17 +220,9 @@ pub(in crate::runtime_rs::uv) fn register_handle(
             .ok_or(NO_SLOTS)?;
         // The backend initializer is synchronous and does not dispatch callbacks before returning.
         let result = status(init(loop_, ptr));
-        // SAFETY: ptr points to a zero-initialized allocation large enough for this handle.
-        // A failed uv_spawn can still initialize a live process handle.
-        let initialized = result.is_ok()
-            || kind == HandleKind::Process
-                && unsafe { ffi::uv_handle_get_type(ptr) } == kind as i32;
-        if initialized {
+        if result.is_ok() {
             // SAFETY: the handle is initialized and lives through its close callback.
             unsafe { ffi::uv_handle_set_data(ptr, ptr::without_provenance_mut(id.token())) };
-            if result.is_err() {
-                close_handle(id, kind);
-            }
         } else {
             let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
             drop(entry);
@@ -277,16 +266,6 @@ pub(in crate::runtime_rs::uv) unsafe fn handle_id(raw: *mut c_void) -> Option<Ha
     HandleId::from_token(token)
 }
 
-pub(in crate::runtime_rs::uv) fn on_close(
-    id: HandleId,
-    kind: HandleKind,
-    callback: impl FnOnce() + 'static,
-) -> UvResult<()> {
-    let previous = with_active(id, kind, |entry| entry.close.replace(Box::new(callback)))?;
-    drop(previous);
-    Ok(())
-}
-
 pub(in crate::runtime_rs::uv) fn close_handle(id: HandleId, kind: HandleKind) {
     let _ = with_active(id, kind, begin_close);
 }
@@ -306,11 +285,7 @@ unsafe extern "C" fn handle_closed(raw: *mut c_void) {
             return;
         };
         let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
-        if let Some(mut entry) = entry
-            && let Some(callback) = entry.close.take()
-        {
-            callback();
-        }
+        drop(entry);
     });
 }
 
