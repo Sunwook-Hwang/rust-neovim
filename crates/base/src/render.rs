@@ -245,7 +245,7 @@ pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     }
 }
 
-/// Safe slice core for [`ptrlen2schar`]: encodes up to `bytes.len()` bytes of a cluster
+/// Safe slice core for [`reovim_utfc_ptrlen2schar_direct`]: encodes up to `bytes.len()` bytes of a cluster
 /// into `(schar, first_codepoint)`.
 pub fn ptrlen2schar_slice(
     bytes: &[u8],
@@ -283,28 +283,8 @@ pub unsafe fn reovim_utfc_ptrlen2schar_direct(
     arabic: bool,
     store: Store,
 ) -> u32 {
-    // SAFETY: caller supplies the host input, outputs and Unicode predicate.
-    unsafe {
-        ptrlen2schar(
-            p,
-            len,
-            firstc,
-            |c| first_compose(c),
-            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            |p, len| store(p, len),
-        )
-    }
-}
-
-pub unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
-    p: *const u8,
-    len: i32,
-    firstc: *mut i32,
-    first_compose: impl Fn(i32) -> bool,
-    mut compose: C,
-    store: impl Fn(*const u8, usize) -> u32,
-) -> u32 {
-    // SAFETY: caller provides readable input for `len` bytes, writable `firstc`, and valid callbacks.
+    // SAFETY: caller provides readable input for `len` bytes (or 1 byte when `len <= 0`),
+    // writable `firstc`, and valid host Unicode/store callbacks.
     unsafe {
         if len <= 0 {
             *firstc = i32::from(*p);
@@ -313,8 +293,8 @@ pub unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
         let bytes = core::slice::from_raw_parts(p, len as usize);
         let (schar, code) = ptrlen2schar_slice(
             bytes,
-            first_compose,
-            |a, b, s| compose(a, b, s),
+            |c| first_compose(c),
+            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
             |s| store(s.as_ptr(), s.len()),
         );
         *firstc = code;
@@ -379,18 +359,6 @@ pub unsafe fn reovim_utfc_next_direct(
 ) -> StrCharInfo {
     // SAFETY: caller supplies readable traversal positions and host predicate.
     unsafe {
-        next_impl(cur, &mut |a, b, s| {
-            crate::grapheme::composes(a, b, s, breaks, arabic)
-        })
-    }
-}
-
-unsafe fn next_impl<C: FnMut(i32, i32, *mut i32) -> bool>(
-    cur: StrCharInfo,
-    compose: &mut C,
-) -> StrCharInfo {
-    // SAFETY: input and callback satisfy Neovim's next-character contract.
-    unsafe {
         let mut previous = cur.chr.value;
         let mut p = cur.ptr.add(cur.chr.len as usize);
         let mut state = 0;
@@ -400,7 +368,7 @@ unsafe fn next_impl<C: FnMut(i32, i32, *mut i32) -> bool>(
             }
             let len = lead_length(*p);
             let value = decode(p, len);
-            if !compose(previous, value, &mut state) {
+            if !crate::grapheme::composes(previous, value, &mut state, breaks, arabic) {
                 return StrCharInfo {
                     ptr: p,
                     chr: CharInfo {
@@ -546,20 +514,7 @@ pub unsafe fn reovim_linesize_unicode(
             tabstop: o.tabstop,
             vartabs,
             chartab,
-            width_table: crate::unicode::WidthTable {
-                chartab: if w.chartab.is_null() {
-                    &EMPTY_CHARTAB
-                } else {
-                    &*w.chartab.cast::<[u8; 256]>()
-                },
-                intervals: if w.intervals.is_null() || w.count == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(w.intervals, w.count)
-                },
-                ambiguous: w.ambiguous,
-                emoji: w.emoji,
-            },
+            width_table: w.as_table(),
         };
         linesize_slice(
             bytes,
