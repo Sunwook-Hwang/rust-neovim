@@ -19,21 +19,20 @@ pub(crate) fn redraw_end(state: &mut DecorState) {
 }
 /// # Safety
 /// State vectors exclusively own their Native allocations.
-pub unsafe extern "C" fn reovim_decor_state_free(state: *mut DecorState) {
+pub unsafe fn reovim_decor_state_free(state: &mut DecorState) {
+    // SAFETY: Caller guarantees `state.slots.items` and `state.indices.items` are `xmalloc`-owned.
     unsafe {
-        allocation::reovim_xfree((*state).slots.items.cast());
-        (*state).slots.size = 0;
-        (*state).slots.capacity = 0;
-        (*state).slots.items = ptr::null_mut();
-        allocation::reovim_xfree((*state).indices.items.cast());
-        (*state).indices.size = 0;
-        (*state).indices.capacity = 0;
-        (*state).indices.items = ptr::null_mut();
+        allocation::reovim_xfree(state.slots.items.cast());
+        allocation::reovim_xfree(state.indices.items.cast());
     }
+    state.slots.size = 0;
+    state.slots.capacity = 0;
+    state.slots.items = ptr::null_mut();
+    state.indices.size = 0;
+    state.indices.capacity = 0;
+    state.indices.items = ptr::null_mut();
 }
-/// # Safety
-/// Buffer, global state and window fields satisfy Native editor lifetimes.
-pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
+pub extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
     // SAFETY: `decor_state` is live editor state and any non-null `window` is a live `win_T`.
     unsafe {
         let state = crate::startup::globals_retired::decor_state

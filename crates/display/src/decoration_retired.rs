@@ -232,9 +232,9 @@ entry!("buf_put_decor_sh",buf_put_decor_sh,(buf:*mut c_void,sh:*mut SignHighligh
 entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::reovim_buf_decor_remove(buf,row1,row2,col1,decor,free));
 entry!("buf_remove_decor_sh",buf_remove_decor_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:*mut SignHighlight),decoration::remove_sign(&decoration::Decorations,&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),row1,row2,&*sh));
 entry!("decor_free",decor_free,(decor:InlineDecoration),decoration::reovim_decor_free(decor));
-entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void),lifecycle::reovim_decor_state_invalidate(buf));
+safe_entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void)->(),lifecycle::reovim_decor_state_invalidate(buf));
 safe_entry!("decor_check_to_be_deleted",decor_check_to_be_deleted,()->(),decoration::reovim_decor_check_to_be_deleted());
-entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(state));
+entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(&mut *state));
 entry!("clear_virttext",clear_virttext,(text:*mut NativeVec<VirtChunk>),decoration::reovim_clear_virttext(text));
 entry!("clear_virtlines",clear_virtlines,(lines:*mut NativeVec<VirtLine>),decoration::clear_virtlines(&mut *lines));
 entry!(

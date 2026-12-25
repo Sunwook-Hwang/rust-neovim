@@ -172,7 +172,7 @@ e!(reovim_upcall_l3_decor_state_push, () -> V, {
 });
 e!(reovim_upcall_l3_decor_state_pop, (saved: V), {
     let state = crate::startup::globals_retired::decor_state.get().cast::<crate::decoration::DecorState>();
-    crate::decoration_lifecycle::reovim_decor_state_free(state);
+    crate::decoration_lifecycle::reovim_decor_state_free(&mut *state);
     let boxed = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
     *state = *boxed;
 });
