@@ -343,11 +343,13 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                         } else if index < i32::from((*pointer).count) {
                             let entry = entries.add(index as usize);
                             if (*entry).number < 0 {
+                                let first = index;
                                 if !cannot_open {
                                     line_count = (*entry).count;
                                     let old = (*entry).old_line;
                                     // Every read starts at the top of the original file, so
-                                    // entries that continue each other there are read at once.
+                                    // entries that continue each other there are read at once. What
+                                    // stops the read stops it for each of them.
                                     while index + 1 < i32::from((*pointer).count) {
                                         let next = entries.add(index as usize + 1);
                                         if (*next).number >= 0
@@ -380,8 +382,10 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                                     }
                                 }
                                 if cannot_open {
-                                    errors += 1;
-                                    missing(&mut line, RecoveryMarker::LinesMissing);
+                                    for _ in first..=index {
+                                        errors += 1;
+                                        missing(&mut line, RecoveryMarker::LinesMissing);
+                                    }
                                 }
                                 index += 1;
                                 native::line_breakcheck();
