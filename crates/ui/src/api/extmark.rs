@@ -1613,7 +1613,14 @@ fn clamp_set_mark_coords(
     Ok((line as i32, col as i32, line2, col2))
 }
 
-fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Error) -> i64 {
+pub(crate) fn set_mark(
+    buf: i32,
+    ns: i64,
+    line: i64,
+    col: i64,
+    o: &SetOptions,
+    err: &mut Error,
+) -> i64 {
     let mut spec = ExtmarkDecorSpec::new();
 
     let result = (|| -> Result<u32, ()> {
