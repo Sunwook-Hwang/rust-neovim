@@ -222,10 +222,9 @@ pub fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> b
     crate::filesystem::operations::mkdir_recurse(path, mode).is_ok()
 }
 
-/// # Safety
 /// Forwards `filesystem::tempdir::tempname` for `reovim-text::spell_wordlist`.
 #[unsafe(export_name = "reovim_upcall_l3_tempname")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
+pub extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
     crate::filesystem::tempdir::tempname()
 }
 

@@ -67,7 +67,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
     pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
     pub safe fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
-    pub fn reovim_upcall_l3_tempname() -> *mut u8;
+    pub safe fn reovim_upcall_l3_tempname() -> *mut u8;
     pub fn reovim_upcall_l3_spell_command_arglist(
         arg: *mut u8,
         fcount: *mut i32,
