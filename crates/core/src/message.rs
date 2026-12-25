@@ -4573,6 +4573,9 @@ fn format_confirm_buttons_and_hotkeys(
             if b == b'&' {
                 pos += 1;
                 if pos >= buttons.len() {
+                    // A trailing '&' marks no character: its button is empty and has no hotkey.
+                    formatted.extend_from_slice(if default == 1 { b"[]" } else { b"()" });
+                    hotkeys.truncate(current_hotkey_start);
                     break;
                 }
             }
