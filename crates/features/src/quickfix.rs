@@ -368,8 +368,8 @@ impl Stack {
         if self.lists.is_empty() {
             return;
         }
-        self.lists.remove(0);
-        self.lists.push(List::default());
+        self.lists[0] = List::default();
+        self.lists.rotate_left(1);
         if adjust {
             self.count -= 1;
             self.current = adjusted_current_after_pop(self.current, self.count);

@@ -1971,7 +1971,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                 ret = 1;
             }
         }
-        if !safe_tv::is_aborting() {
+        if error != FuncCallError::Ok.as_code() && !safe_tv::is_aborting() {
             let diag_ptr = if owned.is_null() {
                 diagnostic
             } else {

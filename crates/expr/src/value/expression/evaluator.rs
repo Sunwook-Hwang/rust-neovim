@@ -2816,7 +2816,15 @@ fn find_name_end_bytes(bytes_with_nul: &[u8], flags: i32) -> NameEndSpan {
     }
     let mut magic = 0i32;
     let mut bracket = 0i32;
-    let mut pos = 0usize;
+    // A letter, digit or `_` is one column on its own, unless something composes with it.
+    let word = bytes_with_nul
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+        .count();
+    let mut pos = match bytes_with_nul.get(word) {
+        Some(0x80..) => word.saturating_sub(1),
+        _ => word,
+    };
     while let Some(&b) = bytes_with_nul.get(pos) {
         if b == 0 {
             break;
@@ -5998,6 +6006,12 @@ mod plain_name_tests {
 
         let no_dict = find_name_end_bytes(b"foo.bar\0", 0);
         assert_eq!(no_dict.end, 3);
+        // An accent belongs to the letter before it, and ends a name only behind another byte.
+        let accents = find_name_end_bytes("ab\u{301}c x\0".as_bytes(), 0);
+        assert_eq!(accents.end, "ab\u{301}c".len());
+        assert_eq!(find_name_end_bytes("a\u{e9}\0".as_bytes(), 0).end, 1);
+        assert_eq!(find_name_end_bytes(b"x:y\0", 0).end, 1);
+        assert_eq!(find_name_end_bytes(b"ab:c\0", 0).end, 2);
 
         assert_eq!(str2float_prefix(b" \t- \t12.5"), (true, 5));
         assert_eq!(str2float_prefix(b"+3.0"), (false, 1));
