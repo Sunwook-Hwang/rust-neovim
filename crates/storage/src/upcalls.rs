@@ -96,10 +96,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     /// `ml_open_file` callback for `memfile`.
     pub fn reovim_upcall_l2s_storage_open_file(buf: *mut c_void);
-    /// `diff::compare::cluster` callback for `diff_engine`.
-    pub fn reovim_upcall_l2_diff_cluster(p: *const u8) -> i32;
-    /// `diff::compare::fold` callback for `diff_engine`.
-    pub fn reovim_upcall_l2_diff_fold(code: i32) -> i32;
     /// `diff::hunk::reovim_xdiff_out` callback for `diff_engine`.
     pub fn reovim_upcall_l2_diff_xdiff_out(
         sa: i32,

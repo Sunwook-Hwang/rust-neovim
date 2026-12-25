@@ -48,8 +48,6 @@ e!(safe reovim_upcall_l2_diffopt_changed, () -> N, crate::diff::retired::diffopt
 e!(safe reovim_upcall_l2_diffopt_horizontal, () -> B, crate::diff::retired::diffopt_horizontal());
 e!(safe reovim_upcall_l2_diffopt_closeoff, () -> B, crate::diff::retired::diffopt_closeoff());
 e!(safe reovim_upcall_l2_diffopt_hiddenoff, () -> B, crate::diff::retired::diffopt_hiddenoff());
-e!(safe reovim_upcall_l2_diff_cluster, (p: *const u8) -> N, crate::diff::compare::cluster(p));
-e!(safe reovim_upcall_l2_diff_fold, (code: N) -> N, reovim_base::diff_text::fold(code));
 e!(reovim_upcall_l2_diff_xdiff_out, (sa: N, ca: N, sb: N, cb: N, priv_: V) -> N, crate::diff::hunk::reovim_xdiff_out(sa, ca, sb, cb, priv_));
 
 // L4 display (`diff`) upcall exports.

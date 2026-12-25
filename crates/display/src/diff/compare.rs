@@ -1,7 +1,6 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{BlockSpan, Buffers, active_slots, reovim_diff_check_sanity};
 use crate::{
-    grapheme::{reovim_cluster_len, utf8proc_grapheme_break_stateful},
     storage::memline::reovim_ml_get_buf,
     text_unicode::{
         reovim_text_utf_compare, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char,
@@ -16,22 +15,6 @@ use reovim_base::typed_refs::BufferRef;
 
 // Checked against utf8proc.h by the native adapter.
 const CASEFOLD: i32 = 1 << 10;
-
-pub(crate) fn cluster(p: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte string.
-    unsafe {
-        if (*p).is_ascii() && (*p == 0 || (*p.add(1)).is_ascii()) {
-            return i32::from(*p != 0);
-        }
-        reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        )
-    }
-}
 
 /// Byte length of the equal leading grapheme cluster of `a` and `b`, if they start with one.
 fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i32 {

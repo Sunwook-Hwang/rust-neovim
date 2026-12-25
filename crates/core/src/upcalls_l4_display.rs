@@ -141,8 +141,6 @@ mod link_test_stubs {
         reovim_upcall_l2_diffopt_horizontal() -> B;
         reovim_upcall_l2_diffopt_closeoff() -> B;
         reovim_upcall_l2_diffopt_hiddenoff() -> B;
-        reovim_upcall_l2_diff_cluster(*const u8) -> N;
-        reovim_upcall_l2_diff_fold(N) -> N;
         reovim_upcall_l2_diff_xdiff_out(N, N, N, N, V) -> N;
         reovim_upcall_l4d_diff_buf_add(V);
         reovim_upcall_l4d_diff_invalidate(V);

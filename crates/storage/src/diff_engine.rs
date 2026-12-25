@@ -63,8 +63,7 @@ fn validate_file_sizes(a_size: i32, b_size: i32) -> bool {
     a_size <= MAX_DIFF_FILE_SIZE && b_size <= MAX_DIFF_FILE_SIZE
 }
 
-fn folded_line(source: &CStr, destination: &mut [u8]) {
-    let source = source.to_bytes();
+fn folded_line(source: &[u8], destination: &mut [u8], arabic: bool) {
     let mut i = 0;
     while i < source.len() {
         let byte = source[i];
@@ -78,13 +77,8 @@ fn folded_line(source: &CStr, destination: &mut [u8]) {
         } else {
             reovim_base::utf8::decode_with_length_slice(&source[i..]).1
         };
-        // SAFETY: `source` comes from a NUL-terminated `&CStr`, so `source[i..].as_ptr()` is valid.
-        let (cluster, folded) = unsafe {
-            (
-                crate::upcalls::reovim_upcall_l2_diff_cluster(source[i..].as_ptr()) as usize,
-                crate::upcalls::reovim_upcall_l2_diff_fold(code),
-            )
-        };
+        let cluster = reovim_base::diff_text::cluster_slice(&source[i..], arabic);
+        let folded = reovim_base::diff_text::fold(code);
         let mut bytes = [0u8; 6];
         let len = reovim_base::unicode::char2bytes_slice(folded, &mut bytes) as i32;
         destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
@@ -126,13 +120,14 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
         }
         let data = xmalloc(size as usize).cast::<u8>();
         let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
+        let arabic = ignore_case && crate::upcalls::arabic_shaping();
         for n in start..=end {
             let src_cstr =
                 CStr::from_ptr(crate::upcalls::reovim_upcall_l2s_ml_get_buf(buffer, n).cast());
             let src = src_cstr.to_bytes();
             let (line, rest) = dest.split_at_mut(src.len());
             if ignore_case {
-                folded_line(src_cstr, line);
+                folded_line(src, line, arabic);
             } else {
                 copy_escaped_line(src, line);
             }
@@ -211,5 +206,13 @@ mod tests {
         let mut dst = [0u8; 5];
         copy_escaped_line(b"a\nb\nc", &mut dst);
         assert_eq!(&dst, b"a\0b\0c");
+    }
+
+    #[test]
+    fn folded_line_handles_ascii_newlines_unicode_and_combining() {
+        let src = "Ab\nÉe\u{0301}Z".as_bytes();
+        let mut dst = vec![0u8; src.len()];
+        folded_line(src, &mut dst, false);
+        assert_eq!(dst, "ab\0ée\u{0301}z".as_bytes());
     }
 }
