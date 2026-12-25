@@ -201,14 +201,6 @@ pub(crate) mod syn_hf {
         1112
     }
     #[inline(always)]
-    pub(crate) const fn xp_context() -> usize {
-        8
-    }
-    #[inline(always)]
-    pub(crate) const fn xp_pattern() -> usize {
-        0
-    }
-    #[inline(always)]
     pub(crate) const fn expand_syntax() -> i32 {
         12
     }
@@ -355,21 +347,6 @@ macro_rules! export {
  #[unsafe(export_name = $c_name)]
  pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
   $kernel($($n),*)
- }
- };
- (entry $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
- /// # Safety
- /// The caller supplies native layouts and live pointers following the original C contract.
- pub unsafe extern "C" fn $symbol($($n:$ty),*)->$ret {
-  // SAFETY: Caller satisfies the syntax ABI contract for pointer arguments.
-  unsafe { $kernel($($n),*) }
- }
- /// # Safety
- /// Retains Neovim's C syntax.c entry point contract.
- #[unsafe(export_name = $c_name)]
- pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
-  // SAFETY: Caller satisfies Neovim's C `syntax.c` entry point contract.
-  unsafe { $kernel($($n),*) }
  }
  };
  (entry_body $c_name:literal, $entry:ident, $symbol:ident, ($($n:ident:$ty:ty),*)->$ret:ty, $body:expr) => {
@@ -5010,15 +4987,12 @@ fn reset_expand_highlight() {
     reovim_base::editor_globals::set_include_none(0);
 }
 export!(safe_entry "reset_expand_highlight", entry_reset_expand_highlight, reovim_reset_expand_highlight, reset_expand_highlight,()->());
-unsafe fn set_context_in_echohl_cmd(xp: *mut c_void, arg: *const u8) {
-    // SAFETY: `set_context_in_echohl_cmd` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_highlight();
-        *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.cast_mut();
-        reovim_base::editor_globals::set_include_none(1);
-    }
+fn set_context_in_echohl_cmd(xp: &reovim_base::expand::Expand, arg: *const u8) {
+    xp.context.set(syn_hf::expand_highlight());
+    xp.pattern.set(arg);
+    reovim_base::editor_globals::set_include_none(1);
 }
-export!(entry "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
+export!(entry_body "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, (xp:*mut c_void,arg:*const u8)->(), set_context_in_echohl_cmd(&*xp.cast::<reovim_base::expand::Expand>(), arg));
 fn prefix_case_bytes(slice: &[u8], token: &[u8]) -> bool {
     slice.len() <= token.len() && slice.eq_ignore_ascii_case(&token[..slice.len()])
 }
@@ -5076,36 +5050,33 @@ fn classify_syntax_cmd_context(arg: &[u8]) -> SyntaxCmdContext {
         SyntaxCmdContext::Nothing { pattern_offset }
     }
 }
-unsafe fn set_context_in_syntax_cmd(xp: *mut c_void, arg: *const u8) {
-    // SAFETY: `set_context_in_syntax_cmd` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_syntax();
-        syn_hf::set_expand_what(0);
-        *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.cast_mut();
-        reovim_base::editor_globals::set_include_link(0);
-        reovim_base::editor_globals::set_include_default(0);
-        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        match classify_syntax_cmd_context(bytes) {
-            SyntaxCmdContext::Subcommand => {}
-            SyntaxCmdContext::ExpandWhat {
-                pattern_offset,
-                what,
-            } => {
-                *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.add(pattern_offset).cast_mut();
-                syn_hf::set_expand_what(what);
-            }
-            SyntaxCmdContext::Highlight { pattern_offset } => {
-                *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.add(pattern_offset).cast_mut();
-                *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_highlight();
-            }
-            SyntaxCmdContext::Nothing { pattern_offset } => {
-                *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.add(pattern_offset).cast_mut();
-                *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_nothing();
-            }
+fn set_context_in_syntax_cmd(xp: &reovim_base::expand::Expand, arg: &core::ffi::CStr) {
+    let bytes = arg.to_bytes();
+    xp.context.set(syn_hf::expand_syntax());
+    syn_hf::set_expand_what(0);
+    xp.pattern.set(bytes.as_ptr());
+    reovim_base::editor_globals::set_include_link(0);
+    reovim_base::editor_globals::set_include_default(0);
+    match classify_syntax_cmd_context(bytes) {
+        SyntaxCmdContext::Subcommand => {}
+        SyntaxCmdContext::ExpandWhat {
+            pattern_offset,
+            what,
+        } => {
+            xp.pattern.set(bytes[pattern_offset..].as_ptr());
+            syn_hf::set_expand_what(what);
+        }
+        SyntaxCmdContext::Highlight { pattern_offset } => {
+            xp.pattern.set(bytes[pattern_offset..].as_ptr());
+            xp.context.set(syn_hf::expand_highlight());
+        }
+        SyntaxCmdContext::Nothing { pattern_offset } => {
+            xp.pattern.set(bytes[pattern_offset..].as_ptr());
+            xp.context.set(syn_hf::expand_nothing());
         }
     }
 }
-export!(entry "set_context_in_syntax_cmd", entry_set_context_in_syntax_cmd, reovim_set_context_in_syntax_cmd, set_context_in_syntax_cmd,(xp:*mut c_void,arg:*const u8)->());
+export!(entry_body "set_context_in_syntax_cmd", entry_set_context_in_syntax_cmd, reovim_set_context_in_syntax_cmd, (xp:*mut c_void,arg:*const u8)->(), set_context_in_syntax_cmd(&*xp.cast::<reovim_base::expand::Expand>(), core::ffi::CStr::from_ptr(arg.cast())));
 fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     match syn_hf::expand_what() {
         0 => {
@@ -8220,5 +8191,30 @@ mod tests {
             to_nul_terminated(b"Comment").as_bytes_with_nul(),
             b"Comment\0"
         );
+    }
+
+    #[test]
+    fn set_context_helpers_update_expand_state_without_unsafe() {
+        let xp = reovim_base::expand::Expand::empty();
+        let arg = c"Comment";
+        set_context_in_echohl_cmd(&xp, arg.as_ptr().cast());
+        assert_eq!(xp.context.get(), syn_hf::expand_highlight());
+        assert_eq!(xp.pattern.get(), arg.as_ptr().cast::<u8>());
+
+        let case_arg = c"case ig";
+        set_context_in_syntax_cmd(&xp, case_arg);
+        assert_eq!(xp.context.get(), syn_hf::expand_syntax());
+        assert_eq!(syn_hf::expand_what(), 1);
+        assert_eq!(xp.pattern.get(), case_arg.to_bytes()[5..].as_ptr());
+
+        let kw_arg = c"keyword Comment";
+        set_context_in_syntax_cmd(&xp, kw_arg);
+        assert_eq!(xp.context.get(), syn_hf::expand_highlight());
+        assert_eq!(syn_hf::expand_what(), 0);
+        assert_eq!(xp.pattern.get(), kw_arg.to_bytes()[8..].as_ptr());
+
+        let extra_arg = c"keyword Comment foo";
+        set_context_in_syntax_cmd(&xp, extra_arg);
+        assert_eq!(xp.context.get(), syn_hf::expand_nothing());
     }
 }
