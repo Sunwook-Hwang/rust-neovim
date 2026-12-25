@@ -1319,6 +1319,9 @@ pub fn reovim_vim_beep(value: u32) {
     }
 }
 
+/// The number of the `ext_multigrid` option.
+const MULTIGRID: i32 = 6;
+
 /// Resizes grid `handle` (screen when `1`, otherwise the window owning `handle`).
 pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut ApiError) {
     if handle == 1 {
@@ -1345,11 +1348,23 @@ pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut A
             }
         }
     } else {
+        // In the global grid a window gets no larger than the largest screen: all of it is drawn.
+        let (max_width, max_height) = if reovim_ui_has(MULTIGRID) {
+            (i32::MAX, i32::MAX)
+        } else {
+            (10000, 1000)
+        };
         // SAFETY: `win` is a live mutable `win_T` on the main editor thread.
         unsafe {
             let mut win_mut = win.raw().as_live_mut();
-            win_mut.write(reovim_state::typed_refs::win::HEIGHT_REQUEST, height.max(0));
-            win_mut.write(reovim_state::typed_refs::win::WIDTH_REQUEST, width.max(0));
+            win_mut.write(
+                reovim_state::typed_refs::win::HEIGHT_REQUEST,
+                height.clamp(0, max_height),
+            );
+            win_mut.write(
+                reovim_state::typed_refs::win::WIDTH_REQUEST,
+                width.clamp(0, max_width),
+            );
             crate::value::window::reovim_win_set_inner_size(win.as_ptr(), true);
         }
     }

@@ -81,7 +81,7 @@ struct LineBufRowParams {
 
 /// Safe Rust mutable view over a grid's three parallel cell planes (`chars`, `attrs`, `vcols`)
 /// and row-offset table.
-struct GridPlanesMut<'a> {
+pub(crate) struct GridPlanesMut<'a> {
     chars: &'a mut [u32],
     attrs: &'a mut [i32],
     vcols: &'a mut [i32],
@@ -116,6 +116,17 @@ impl<'a> GridPlanesMut<'a> {
         self.chars.copy_within(src..src + width, dst);
         self.attrs.copy_within(src..src + width, dst);
         self.vcols.copy_within(src..src + width, dst);
+    }
+
+    /// Makes the first cell of `row` drawn again whatever it shows. Nothing happens for a row below
+    /// the grid: a window can be higher than it.
+    pub(crate) fn redraw_row_start(&mut self, row: i32) {
+        let offset = usize::try_from(row)
+            .ok()
+            .and_then(|row| self.line_offsets.get(row));
+        if let Some(attr) = offset.and_then(|&offset| self.attrs.get_mut(offset)) {
+            *attr = -1;
+        }
     }
 
     fn finish_linebuf_row(&mut self, p: LineBufRowParams) -> DirtyFlushPlan {
@@ -371,7 +382,7 @@ pub(crate) unsafe fn borrow_grid_planes_ref<'a>(g: &'a Grid) -> Option<GridPlane
 /// # Safety
 /// `g` must have exclusive, valid `chars`, `attrs`, `vcols`, and `line_offset` allocations
 /// matching `rows * cols` (and `rows` for `line_offset`) whenever `chars` is non-null.
-unsafe fn borrow_grid_planes_mut<'a>(g: &'a mut Grid) -> Option<GridPlanesMut<'a>> {
+pub(crate) unsafe fn borrow_grid_planes_mut<'a>(g: &'a mut Grid) -> Option<GridPlanesMut<'a>> {
     if g.chars.is_null()
         || g.attrs.is_null()
         || g.vcols.is_null()
@@ -599,6 +610,17 @@ std::thread_local! {
 #[inline]
 fn with_grid_line<R>(f: impl FnOnce(&mut GridLineState) -> R) -> R {
     GRID_LINE.with(|state| f(&mut state.borrow_mut()))
+}
+
+/// Empties the first `width` cells of the row that is built next. A window can be wider than every
+/// grid: `nvim_ui_try_resize_grid()` sets its width without a look at the screen.
+pub(crate) fn start_linebuf(width: usize) {
+    with_grid_line(|state| {
+        state.ensure_linebuf(width);
+        state.linebuf_chars[..width].fill(ascii(b' '));
+        state.linebuf_attrs[..width].fill(0);
+        state.linebuf_vcols[..width].fill(-1);
+    });
 }
 
 pub(crate) fn with_linebuf_mut<R>(

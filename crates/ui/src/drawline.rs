@@ -984,11 +984,7 @@ pub(crate) fn reovim_win_line_start(live_win: LiveWindow<'_>, line: &mut LineVar
     line.offset = 0;
     line.need_linebreak = false;
     let width = live_win.read(win::VIEW_WIDTH).max(0) as usize;
-    crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
-        chars[..width].fill(ascii_cell(b' '));
-        attrs[..width].fill(0);
-        vcols[..width].fill(-1);
-    });
+    crate::grid::controller::start_linebuf(width);
 }
 fn invoke_range_end_coords(
     line: i32,

@@ -613,8 +613,9 @@ pub(super) fn reovim_winline_finish_row(
             let mut row = line.row;
             let mut col = 0;
             let grid = crate::grid::controller::grid_adjust(view, &mut row, &mut col);
-            let next_off = *(*grid).line_offset.offset((row + 1) as isize);
-            *(*grid).attrs.add(next_off) = -1;
+            if let Some(mut planes) = crate::grid::controller::borrow_grid_planes_mut(&mut *grid) {
+                planes.redraw_row_start(row + 1);
+            }
         }
         line.bogus_columns = 0;
         line.conceal_offset = 0;
