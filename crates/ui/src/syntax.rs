@@ -118,18 +118,36 @@ pub(crate) mod syn_hf {
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
     }
     #[inline(always)]
-    pub(crate) fn set_curwin(win: *mut c_void) {
-        // SAFETY: `curwin` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
-        unsafe { *globals_retired::curwin.get().cast::<*mut c_void>() = win };
-    }
-    #[inline(always)]
     pub(crate) fn curbuf() -> *mut c_void {
         crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
     }
-    #[inline(always)]
-    pub(crate) fn set_curbuf(buf: *mut c_void) {
-        // SAFETY: `curbuf` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
-        unsafe { *globals_retired::curbuf.get().cast::<*mut c_void>() = buf };
+    /// RAII guard that temporarily switches `curwin` and `curbuf` and restores both on drop.
+    pub(crate) struct TempCurwinGuard {
+        saved_win: *mut c_void,
+        saved_buf: *mut c_void,
+    }
+    impl TempCurwinGuard {
+        fn set_pair(win: *mut c_void, buf: *mut c_void) {
+            // SAFETY: `curwin` and `curbuf` are main-thread `SyncCell<Align8<8>>` slots holding
+            // live window/buffer pointers.
+            unsafe {
+                *globals_retired::curwin.get().cast::<*mut c_void>() = win;
+                *globals_retired::curbuf.get().cast::<*mut c_void>() = buf;
+            }
+        }
+        pub(crate) fn enter(win: *mut c_void, buf: *mut c_void) -> Self {
+            let guard = Self {
+                saved_win: curwin(),
+                saved_buf: curbuf(),
+            };
+            Self::set_pair(win, buf);
+            guard
+        }
+    }
+    impl Drop for TempCurwinGuard {
+        fn drop(&mut self) {
+            Self::set_pair(self.saved_win, self.saved_buf);
+        }
     }
     #[inline(always)]
     pub(crate) fn last_matchgroup() -> i32 {
@@ -2560,10 +2578,7 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
     start_line = compute_sync_start_line(start_line, sync_minlines, sync_maxlines);
     with_rt_mut(|rt| rt.current_lnum = start_line);
     if sync_flags & 1 != 0 {
-        let saved_window = syn_hf::curwin();
-        syn_hf::set_curwin(win_ptr);
-        let saved_buffer = syn_hf::curbuf();
-        syn_hf::set_curbuf(syn_buf);
+        let _curwin_guard = syn_hf::TempCurwinGuard::enter(win_ptr, syn_buf);
         while start_line > 1 {
             if syn_line_bytes(syn_hf::curbuf(), start_line - 1).last() != Some(&b'\\') {
                 break;
@@ -2598,8 +2613,6 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
             });
         }
         window.write(win::CURSOR, cursor);
-        syn_hf::set_curwin(saved_window);
-        syn_hf::set_curbuf(saved_buffer);
     } else if sync_flags & 2 != 0 {
         let break_line = if sync_maxlines != 0 && start_line > sync_maxlines {
             start_line - sync_maxlines
