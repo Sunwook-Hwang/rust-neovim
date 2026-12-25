@@ -464,21 +464,18 @@ impl Expansion<'_> {
     }
 }
 
-pub unsafe extern "C-unwind" fn reovim_path_expand(
-    gap: *mut GArray,
-    path: *const u8,
+pub(super) fn reovim_path_expand(
+    gap: &mut GArray,
+    path: &CStr,
     flags: i32,
     platform: u32,
 ) -> usize {
-    // SAFETY: Caller passes a valid `GArray` and NUL-terminated `path`.
-    unsafe {
-        Expansion {
-            gap: &mut *gap,
-            flags,
-            platform,
-        }
-        .do_path_expand(CStr::from_ptr(path.cast()), 0, false)
+    Expansion {
+        gap,
+        flags,
+        platform,
     }
+    .do_path_expand(path, 0, false)
 }
 
 #[cfg(test)]

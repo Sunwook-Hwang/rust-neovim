@@ -134,18 +134,22 @@ pub unsafe extern "C" fn reovim_path_free_wild(count: i32, files: *mut *mut u8) 
     }
 }
 
-pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
-    gap: *mut GArray,
-    pattern: *const u8,
+pub(super) fn reovim_path_expand_backtick(
+    gap: &mut GArray,
+    pattern: &[u8],
     expand: i32,
     platform: u32,
 ) -> i32 {
-    // SAFETY: Caller guarantees `gap` is a live `GArray` and `pattern` is a valid backtick-quoted string.
+    if pattern.len() < 2 {
+        return -1;
+    }
+    let pat_bytes = &pattern[1..pattern.len() - 1];
+    let mut cmd = Vec::with_capacity(pat_bytes.len() + 1);
+    cmd.extend_from_slice(pat_bytes);
+    cmd.push(0);
+    // SAFETY: `cmd` is NUL-terminated, `gap` is a live `GArray`, and `output` (if non-null)
+    // is an xmalloc-allocated NUL-terminated string freed before returning.
     unsafe {
-        let pat_bytes = slice::from_raw_parts(pattern.add(1), length(pattern) - 2);
-        let mut cmd = Vec::with_capacity(pat_bytes.len() + 1);
-        cmd.extend_from_slice(pat_bytes);
-        cmd.push(0);
         let output = if cmd[0] == b'=' {
             crate::upcalls::reovim_upcall_l4e_e_eval_to_string(
                 cmd.as_mut_ptr().add(1).cast(),

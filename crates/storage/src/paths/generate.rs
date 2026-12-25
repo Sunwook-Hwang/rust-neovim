@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             let mut pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
             let mut added = -1;
             if is_backtick_quoted(pat_bytes) {
-                added = reovim_path_expand_backtick(&mut ga, pat, flags, platform);
+                added = reovim_path_expand_backtick(&mut ga, pat_bytes, flags, platform);
                 if added == -1 {
                     RECURSIVE.store(false, Relaxed);
                     reovim_ga_clear_strings(&mut ga);
@@ -155,27 +155,33 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                         && !is_absolute_bytes(pat_bytes, platform)
                         && !dotted
                     {
+                        let local_opt = path_local_option();
+                        let local_bytes = if local_opt.is_null() {
+                            &[][..]
+                        } else {
+                            CStr::from_ptr(local_opt.cast()).to_bytes()
+                        };
+                        let buf_file = path_buffer_file();
+                        let file_opt = (!buf_file.is_null())
+                            .then(|| CStr::from_ptr(buf_file.cast()).to_bytes());
                         added = reovim_path_expand_in(
                             &mut ga,
-                            pat,
+                            CStr::from_ptr(pat.cast()),
                             flags,
                             platform,
-                            path_local_option(),
-                            reovim_base::option_values::PATH
-                                .read()
-                                .as_ptr()
-                                .cast_mut()
-                                .cast(),
-                            reovim_base::option_values::CDPATH
-                                .read()
-                                .as_ptr()
-                                .cast_mut()
-                                .cast(),
-                            path_buffer_file(),
+                            local_bytes,
+                            reovim_base::option_values::PATH.read().to_bytes(),
+                            reovim_base::option_values::CDPATH.read().to_bytes(),
+                            file_opt,
                         );
                         expanded_in_path = true;
                     } else {
-                        added = reovim_path_expand(&mut ga, pat, flags, platform) as i32;
+                        added = reovim_path_expand(
+                            &mut ga,
+                            CStr::from_ptr(pat.cast()),
+                            flags,
+                            platform,
+                        ) as i32;
                     }
                     RECURSIVE.store(true, Relaxed);
                 }

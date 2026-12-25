@@ -29,34 +29,34 @@ fn glob_flags_from_expand(expand: i32) -> i32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn reovim_path_expand_in(
-    gap: *mut GArray,
-    pattern: *mut u8,
+pub(super) fn reovim_path_expand_in(
+    gap: &mut GArray,
+    pattern: &CStr,
     expand: i32,
     platform: u32,
-    local: *mut u8,
-    global: *mut u8,
-    cdpath: *mut u8,
-    file: *const u8,
+    local: &[u8],
+    global: &[u8],
+    cdpath: &[u8],
+    file: Option<&[u8]>,
 ) -> i32 {
-    // SAFETY: Caller provides a valid `GArray`, NUL-terminated pattern/options/file paths.
+    let cd = expand & 0x20000 != 0; // EW_CDPATH
+    let option_bytes = if cd {
+        cdpath
+    } else if local.is_empty() {
+        global
+    } else {
+        local
+    };
+    let mut cwd = vec![0u8; MAXPATHL];
+    let cwd = os_dirname(&mut cwd).unwrap_or_else(|why| why);
+    // SAFETY: `PATHSEP_STR` is a static 1-byte separator string, `reovim_path_simplify`
+    // operates on a NUL-terminated scratch buffer, and `globpath` receives valid NUL-terminated
+    // `paths`/`pattern` pointers and a live `GArray`.
     unsafe {
-        let cd = expand & 0x20000 != 0; // EW_CDPATH
-        let option = if cd {
-            cdpath
-        } else if *local == 0 {
-            global
-        } else {
-            local
-        };
-        let mut cwd = vec![0u8; MAXPATHL];
-        let cwd = os_dirname(&mut cwd).unwrap_or_else(|why| why);
-        let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
-        let file_opt = (!file.is_null()).then(|| CStr::from_ptr(file.cast()).to_bytes());
         let dirs = expand_option(
             cwd.to_bytes(),
             option_bytes,
-            file_opt,
+            file,
             platform,
             *PATHSEP_STR,
             |b| b.is_ascii_alphabetic(),
@@ -75,9 +75,15 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
         }
         paths.push(0);
         let glob_flags = glob_flags_from_expand(expand);
-        globpath(paths.as_mut_ptr(), pattern, gap, glob_flags, cd);
-        (*gap).len
+        globpath(
+            paths.as_mut_ptr(),
+            pattern.as_ptr().cast_mut().cast(),
+            gap,
+            glob_flags,
+            cd,
+        );
     }
+    gap.len
 }
 
 pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
