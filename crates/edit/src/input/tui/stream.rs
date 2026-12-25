@@ -11,10 +11,32 @@ use crate::event::{
 };
 use core::{
     ffi::{CStr, c_void},
+    marker::PhantomData,
     ptr, slice,
 };
 
 type Input = *mut c_void;
+
+/// Typed descriptor for a `Copy` field inside `TermInput`.
+#[derive(Clone, Copy)]
+pub(super) struct InputField<T>(fn(&Layout) -> usize, PhantomData<T>);
+
+pub(super) const PASTE: InputField<i8> = InputField(|h| h.paste, PhantomData);
+pub(super) const TK: InputField<*mut TermKey> = InputField(|h| h.tk, PhantomData);
+pub(super) const KEY_BUFFER_LEN: InputField<usize> = InputField(|h| h.key_buffer_len, PhantomData);
+pub(super) const TUI: InputField<Input> = InputField(|h| h.tui, PhantomData);
+pub(super) const KEY_ENCODING: InputField<i32> = InputField(|h| h.key_encoding, PhantomData);
+pub(super) const TIMEOUT: InputField<bool> = InputField(|h| h.timeout, PhantomData);
+pub(super) const TIMEOUTLEN: InputField<i64> = InputField(|h| h.timeoutlen, PhantomData);
+
+/// Descriptor for an embedded sub-object inside `TermInput`.
+#[derive(Clone, Copy)]
+pub(super) struct InputSubPtr(fn(&Layout) -> usize);
+
+pub(super) const KEY_BUFFER: InputSubPtr = InputSubPtr(|h| h.key_buffer);
+pub(super) const BG_TIMER: InputSubPtr = InputSubPtr(|h| h.bg_timer);
+pub(super) const TIMER: InputSubPtr = InputSubPtr(|h| h.timer);
+pub(super) const STREAM: InputSubPtr = InputSubPtr(|h| h.stream);
 
 /// Validated live `TermInput *` handle constructed at the TUI FFI boundary.
 #[derive(Clone, Copy)]
@@ -31,6 +53,27 @@ impl InputRef {
     #[inline]
     pub(crate) fn as_ptr(self) -> Input {
         self.0
+    }
+
+    #[inline]
+    pub(super) fn read<T: Copy>(self, field: InputField<T>) -> T {
+        // SAFETY: `InputRef` carries a live `TermInput`, and `InputField<T>` can only be
+        // constructed in this module for matching `Layout` field offsets and types.
+        unsafe { read(self.0, (field.0)(tinput_layout())) }
+    }
+
+    #[inline]
+    pub(super) fn write<T: Copy>(self, field: InputField<T>, value: T) {
+        // SAFETY: `InputRef` carries a live `TermInput`, and `InputField<T>` can only be
+        // constructed in this module for matching `Layout` field offsets and types.
+        unsafe { write(self.0, (field.0)(tinput_layout()), value) }
+    }
+
+    #[inline]
+    pub(super) fn sub_ptr(self, field: InputSubPtr) -> Input {
+        // SAFETY: `InputRef` carries a live `TermInput`, and `InputSubPtr` names an embedded
+        // sub-object within the `TermInput` allocation.
+        unsafe { self.0.byte_add((field.0)(tinput_layout())) }
     }
 }
 
@@ -58,11 +101,9 @@ use super::termkey::TermKey;
 
 #[inline]
 fn tk_mut(input: InputRef) -> &'static mut TermKey {
+    let ptr = input.read(TK);
     // SAFETY: `InputRef` carries a live `TermInput` whose `tk` field points to its owned `TermKey`.
-    unsafe {
-        let ptr: *mut TermKey = read(input.as_ptr(), tinput_layout().tk);
-        &mut *ptr
-    }
+    unsafe { &mut *ptr }
 }
 
 #[inline]
@@ -111,47 +152,44 @@ pub fn send(name: &CStr, args: &mut [ApiObject]) {
 }
 
 fn reovim_tinput_flush(input: InputRef) {
-    let h = tinput_layout();
-    // SAFETY: `InputRef` carries a live `TermInput` with valid `key_buffer`, `key_buffer_len`, and `paste`.
-    unsafe {
-        let len: usize = read(input.as_ptr(), h.key_buffer_len);
-        let keys = string(input.as_ptr().byte_add(h.key_buffer).cast(), len);
-        let phase: i8 = read(input.as_ptr(), h.paste);
-        if phase != 0 {
-            send(
-                c"nvim_paste",
-                &mut [keys, boolean(true), integer(phase.into())],
-            );
-            if read::<i8>(input.as_ptr(), h.paste) == 1 {
-                write(input.as_ptr(), h.paste, 2i8);
-            }
-        } else if len > 0 {
-            send(c"nvim_input", &mut [keys]);
+    let len = input.read(KEY_BUFFER_LEN);
+    let keys = string(input.sub_ptr(KEY_BUFFER).cast(), len);
+    let phase = input.read(PASTE);
+    if phase != 0 {
+        send(
+            c"nvim_paste",
+            &mut [keys, boolean(true), integer(phase.into())],
+        );
+        if input.read(PASTE) == 1 {
+            input.write(PASTE, 2);
         }
-        write(input.as_ptr(), h.key_buffer_len, 0usize);
+    } else if len > 0 {
+        send(c"nvim_input", &mut [keys]);
     }
+    input.write(KEY_BUFFER_LEN, 0);
 }
 
 fn reovim_tinput_enqueue(input: InputRef, data: &[u8]) {
-    let h = tinput_layout();
+    let cap = tinput_layout().key_buffer_size;
     let size = data.len();
-    // SAFETY: `InputRef` carries a live `TermInput` with `key_buffer_size` bytes at `key_buffer`.
-    unsafe {
-        let mut len: usize = read(input.as_ptr(), h.key_buffer_len);
-        if len > h.key_buffer_size.wrapping_sub(size) {
-            reovim_tinput_flush(input);
-            len = read(input.as_ptr(), h.key_buffer_len);
-        }
-        let count = size.min(h.key_buffer_size - len);
-        if count > 0 {
+    let mut len = input.read(KEY_BUFFER_LEN);
+    if len > cap.wrapping_sub(size) {
+        reovim_tinput_flush(input);
+        len = input.read(KEY_BUFFER_LEN);
+    }
+    let count = size.min(cap - len);
+    if count > 0 {
+        // SAFETY: `InputRef` carries a live `TermInput` with `cap` writable bytes at `key_buffer`,
+        // and `len + count <= cap`.
+        unsafe {
             ptr::copy_nonoverlapping(
                 data.as_ptr(),
-                input.as_ptr().byte_add(h.key_buffer + len).cast(),
+                input.sub_ptr(KEY_BUFFER).byte_add(len).cast(),
                 count,
             );
         }
-        write(input.as_ptr(), h.key_buffer_len, len + count);
     }
+    input.write(KEY_BUFFER_LEN, len + count);
 }
 
 fn detect_focus_event(data: &[u8]) -> Option<bool> {
@@ -180,27 +218,23 @@ enum PasteMarker {
 fn bracketed_paste(input: InputRef, data: &[u8]) -> PasteMarker {
     const START: &[u8] = b"\x1b[200~";
     const END: &[u8] = b"\x1b[201~";
-    let h = tinput_layout();
-    // SAFETY: `InputRef` carries a live `TermInput` with a valid `paste` field.
-    unsafe {
-        let phase: i8 = read(input.as_ptr(), h.paste);
-        if data.starts_with(START) {
-            if phase != 0 {
-                return PasteMarker::Literal;
-            }
-            reovim_tinput_flush(input);
-            write(input.as_ptr(), h.paste, 1i8);
-        } else if data.starts_with(END) {
-            if phase != 0 {
-                write(input.as_ptr(), h.paste, if phase == 2 { 3i8 } else { -1i8 });
-                reovim_tinput_flush(input);
-                write(input.as_ptr(), h.paste, 0i8);
-            }
-        } else if START.starts_with(data) || END.starts_with(data) {
-            return PasteMarker::Incomplete;
-        } else {
+    let phase = input.read(PASTE);
+    if data.starts_with(START) {
+        if phase != 0 {
             return PasteMarker::Literal;
         }
+        reovim_tinput_flush(input);
+        input.write(PASTE, 1);
+    } else if data.starts_with(END) {
+        if phase != 0 {
+            input.write(PASTE, if phase == 2 { 3 } else { -1 });
+            reovim_tinput_flush(input);
+            input.write(PASTE, 0);
+        }
+    } else if START.starts_with(data) || END.starts_with(data) {
+        return PasteMarker::Incomplete;
+    } else {
+        return PasteMarker::Literal;
     }
     PasteMarker::Consumed
 }
@@ -239,8 +273,7 @@ fn reovim_tinput_raw(input: InputRef, force: bool, data: &[u8]) -> usize {
                 .skip(1)
                 .find(|(_, b)| **b == 0x1b)
                 .map_or(bytes.len(), |(i, _)| i);
-            // SAFETY: `InputRef` carries a live `TermInput` with a valid `paste` field.
-            let in_paste = unsafe { read::<i8>(input.as_ptr(), h.paste) != 0 };
+            let in_paste = input.read(PASTE) != 0;
             if in_paste {
                 reovim_tinput_enqueue(input, &bytes[..count]);
                 offset += count;

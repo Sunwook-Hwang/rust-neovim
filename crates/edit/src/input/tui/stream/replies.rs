@@ -32,7 +32,6 @@ fn term_response_marker(kind: i32) -> Option<u8> {
 }
 
 pub(super) fn reovim_tinput_term_response(input: InputRef, key: &Key) {
-    let h = tinput_layout();
     let Some(text) = tk_mut(input).interpret_string(key) else {
         return;
     };
@@ -41,7 +40,7 @@ pub(super) fn reovim_tinput_term_response(input: InputRef, key: &Key) {
     };
     if key.kind == 6 && (text.starts_with(b"1$r4:3m") || text.starts_with(b"1$r0;4:3m")) {
         // SAFETY: `InputRef` carries a live `TermInput` whose `tui` field points to a live `TUIData`.
-        unsafe { tui_enable_extended_underline(read(input.as_ptr(), h.tui)) };
+        unsafe { tui_enable_extended_underline(input.read(TUI)) };
     }
     let mut bytes = Vec::with_capacity(2 + text.len());
     bytes.extend_from_slice(&[0x1b, marker]);
@@ -88,34 +87,29 @@ fn primary_device_attr(input: InputRef, params: &[CsiParam]) {
 }
 
 pub(super) fn reovim_tinput_modereport(input: InputRef, key: &Key) {
-    let h = tinput_layout();
     if let Some((_initial, mode, value)) = tk_mut(input).interpret_modereport(key) {
         // SAFETY: `InputRef` carries a live `TermInput` with a valid `tui` field.
-        unsafe { tui_handle_term_mode(read(input.as_ptr(), h.tui), mode, value) };
+        unsafe { tui_handle_term_mode(input.read(TUI), mode, value) };
     }
 }
 
 pub(crate) fn handle_tui_bg_query_timeout(input: InputRef) {
     // SAFETY: `input` is a validated live `TermInput` handle from the TUI FFI boundary.
-    unsafe { tui_query_bg_color(read(input.as_ptr(), tinput_layout().tui)) }
+    unsafe { tui_query_bg_color(input.read(TUI)) }
 }
 
 pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
-    let h = tinput_layout();
     let Some((params, cmd)) = tk_mut(input).interpret_csi(key) else {
         return;
     };
     let initial = (cmd >> 8) as u8;
     match (cmd as u8, params.as_slice()) {
-        (b'u', _) if initial == b'?' => {
-            // SAFETY: `InputRef` carries a live `TermInput` with a valid `key_encoding` field.
-            unsafe { write(input.as_ptr(), h.key_encoding, 1i32) };
-        }
+        (b'u', _) if initial == b'?' => input.write(KEY_ENCODING, 1),
         (b'c', _) if initial == b'?' => primary_device_attr(input, &params),
         (b't', [id, height, width, _, _]) if argument(id) == Some(48) => {
             if let (Some(height), Some(width)) = (argument(height), argument(width)) {
                 // SAFETY: `InputRef` carries a live `TermInput` with a valid `tui` field.
-                unsafe { tui_set_size(read(input.as_ptr(), h.tui), width, height) };
+                unsafe { tui_set_size(input.read(TUI), width, height) };
             }
         }
         (b'n', [arg]) => {
@@ -124,9 +118,9 @@ pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
             }
         }
         (b'n', [id, theme]) if argument(id) == Some(997) && argument(theme).is_some() => {
+            let timer = input.sub_ptr(BG_TIMER);
             // SAFETY: `InputRef` carries a live `TermInput` with an initialized `bg_timer`.
             unsafe {
-                let timer = input.as_ptr().byte_add(h.bg_timer);
                 if legacy::timer_due_in(timer) == 0 {
                     legacy::start_timer(timer, legacy::tui_bg_query_timeout, 100, 0);
                 }

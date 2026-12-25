@@ -79,9 +79,9 @@ unsafe extern "C" fn done_event(_: *mut Input) {
 }
 
 fn arm_timeout(input: InputRef, ms: u64) {
+    let timer = input.sub_ptr(TIMER);
     // SAFETY: `InputRef` carries a live `TermInput` with an initialized libuv `timer`.
     unsafe {
-        let timer = input.as_ptr().byte_add(tinput_layout().timer);
         legacy::stop_timer(timer);
         legacy::start_timer(timer, legacy::tui_input_timeout, ms, 0);
     }
@@ -96,7 +96,6 @@ fn getkey(tk: &mut TermKey, key: &mut Key, force: bool) -> i32 {
 }
 
 pub(super) fn getkeys(input: InputRef, mut force: bool) {
-    let h = tinput_layout();
     let mut key = Key {
         kind: 0,
         code: 0,
@@ -108,13 +107,7 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
         match getkey(tk_mut(input), &mut key, force) {
             1 => {}
             3 => {
-                // SAFETY: `InputRef` carries a live `TermInput` with `timeout` and `timeoutlen` fields.
-                let (timeout, ms) = unsafe {
-                    (
-                        read::<bool>(input.as_ptr(), h.timeout),
-                        read::<i64>(input.as_ptr(), h.timeoutlen),
-                    )
-                };
+                let (timeout, ms) = (input.read(TIMEOUT), input.read(TIMEOUTLEN));
                 if timeout && ms >= 0 {
                     arm_timeout(input, ms as u64);
                     return;
@@ -167,9 +160,9 @@ pub(crate) use legacy::handle_data as timer_input_data;
 
 #[inline]
 pub(crate) fn handle_tui_input_timeout(input: InputRef) {
+    let stream = input.sub_ptr(STREAM);
     // SAFETY: `input` is a validated live `TermInput` handle from the TUI FFI boundary.
     unsafe {
-        let stream = input.as_ptr().byte_add(tinput_layout().stream);
         let size = rs::reovim_event_rstream_rstream_available(stream);
         if size != 0 {
             let data =
@@ -177,9 +170,9 @@ pub(crate) fn handle_tui_input_timeout(input: InputRef) {
             let used = reovim_tinput_raw(input, true, data);
             rs::reovim_event_rstream_rstream_consume(stream, used);
         }
-        getkeys(input, true);
-        reovim_tinput_flush(input);
     }
+    getkeys(input, true);
+    reovim_tinput_flush(input);
 }
 
 unsafe extern "C" fn read_cb(
