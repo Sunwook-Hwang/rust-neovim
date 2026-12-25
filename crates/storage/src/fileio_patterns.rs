@@ -3,10 +3,13 @@ use crate::upcalls::{
     reovim_upcall_l2_path_regexec_ic, reovim_upcall_l3_regex_free_program,
     reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
 };
-use core::{ffi::c_void, ptr, slice};
+use core::{
+    ffi::{CStr, c_void},
+    ptr, slice,
+};
 use reovim_base::{
     allocation::{reovim_xmemdupz, reovim_xstrdup},
-    paths::{BACKSLASH, UNIX, WINDOWS, separator},
+    paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
     text::{copy_option_part_bytes, length, reovim_text_chartab, skip_to_option_part_offset},
 };
 
@@ -217,43 +220,19 @@ pub unsafe fn translate(
         reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
     }
 }
-/// # Safety
-/// Caller passes valid pattern/prog and NUL-terminated path pointers.
-pub unsafe fn matches(
-    pat: *mut u8,
-    prog: *mut *mut c_void,
-    full: *mut u8,
-    short: *mut u8,
-    tail: *mut u8,
-    dirs: i32,
-) -> bool {
-    // SAFETY: Caller passes valid pattern/prog and NUL-terminated path pointers.
-    unsafe {
-        let mut p = if prog.is_null() {
-            reovim_upcall_l3_vim_regcomp(pat, 1)
-        } else {
-            *prog
-        };
-        let ic = !p.is_null() && reovim_base::option_values::FILEIGNORECASE.get();
-        let ok = !p.is_null()
-            && if dirs != 0 {
-                reovim_upcall_l2_path_regexec_ic(&mut p, ic, full)
-                    || (!p.is_null()
-                        && !short.is_null()
-                        && reovim_upcall_l2_path_regexec_ic(&mut p, ic, short))
-            } else {
-                reovim_upcall_l2_path_regexec_ic(&mut p, ic, tail)
-            };
-        if prog.is_null() {
-            reovim_upcall_l3_regex_free_program(p);
-        } else {
-            *prog = p;
-        }
-        ok
-    }
+/// Returns the path tail (after the last path separator), or `c""` when `path` is `None`.
+fn tail_cstr(path: Option<&CStr>) -> &CStr {
+    let Some(path) = path else {
+        return c"";
+    };
+    let bytes = path.to_bytes();
+    let offset = tail_start_offset(bytes, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+    CStr::from_bytes_with_nul(&path.to_bytes_with_nul()[offset..])
+        .expect("subslice of CStr with trailing NUL is a valid CStr")
 }
+
 /// # Safety
-/// Caller passes valid NUL-terminated option list, file paths, and writable `scratch[..cap]`.
+/// Caller passes valid NUL-terminated option list, optional file paths, and writable `scratch[..cap]`.
 pub unsafe fn matches_list(
     list: *mut u8,
     short: *mut u8,
@@ -261,10 +240,12 @@ pub unsafe fn matches_list(
     scratch: *mut u8,
     cap: usize,
 ) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated option list, file paths, and writable `scratch[..cap]`.
+    // SAFETY: Caller passes valid NUL-terminated option list, optional file paths, and writable `scratch[..cap]`.
     unsafe {
-        let tail = reovim_base::paths::path_tail_cstr(short);
-        let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
+        let short = (!short.is_null()).then(|| CStr::from_ptr(short.cast()));
+        let full = (!full.is_null()).then(|| CStr::from_ptr(full.cast()));
+        let tail = tail_cstr(short);
+        let key = CStr::from_ptr(list.cast()).to_bytes();
         let scratch_buf = if cap == 0 {
             &mut []
         } else {
@@ -296,16 +277,8 @@ pub unsafe fn matches_list(
             };
             let entry = &mut cache[pos];
             for compiled in &mut entry.progs {
-                let before = compiled.prog;
-                let hit = matches(
-                    ptr::null_mut(),
-                    &mut compiled.prog,
-                    full,
-                    short,
-                    tail,
-                    compiled.dirs,
-                );
-                entry.single_call |= compiled.prog != before;
+                let (hit, replaced) = compiled.matches(full, short, tail);
+                entry.single_call |= replaced;
                 if hit {
                     return true;
                 }
@@ -336,9 +309,15 @@ pub unsafe fn matches_list(
                     return false;
                 };
                 pat.push(0);
-                let dirs = i32::from(has_dirs);
                 let hit = if entry.failed {
-                    matches(pat.as_mut_ptr(), ptr::null_mut(), full, short, tail, dirs)
+                    let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
+                    !prog.is_null()
+                        && CompiledProg {
+                            prog,
+                            dirs: has_dirs,
+                        }
+                        .matches(full, short, tail)
+                        .0
                 } else {
                     let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
                     entry.single_call |= reovim_base::globals_retired::regex_program_embeds_state();
@@ -347,11 +326,14 @@ pub unsafe fn matches_list(
                         entry.pending = offset;
                         false
                     } else {
-                        entry.progs.push(CompiledProg { prog, dirs });
+                        entry.progs.push(CompiledProg {
+                            prog,
+                            dirs: has_dirs,
+                        });
                         entry.pending = next_offset;
                         let last = entry.progs.last_mut().unwrap();
-                        let hit = matches(ptr::null_mut(), &mut last.prog, full, short, tail, dirs);
-                        entry.single_call |= last.prog != prog;
+                        let (hit, replaced) = last.matches(full, short, tail);
+                        entry.single_call |= replaced;
                         hit
                     }
                 };
@@ -367,7 +349,32 @@ pub unsafe fn matches_list(
 
 struct CompiledProg {
     prog: *mut c_void,
-    dirs: i32,
+    dirs: bool,
+}
+
+impl CompiledProg {
+    /// Matches this compiled pattern against the full/short path (`dirs == true`) or tail.
+    /// Returns `(matched, program_replaced)`.
+    fn matches(&mut self, full: Option<&CStr>, short: Option<&CStr>, tail: &CStr) -> (bool, bool) {
+        if self.prog.is_null() {
+            return (false, false);
+        }
+        let before = self.prog;
+        let ic = reovim_base::option_values::FILEIGNORECASE.get();
+        // SAFETY: `self.prog` is owned by `CompiledProg`; path args are valid `&CStr`s.
+        let matched = unsafe {
+            let exec = |prog: &mut *mut c_void, s: &CStr| {
+                reovim_upcall_l2_path_regexec_ic(prog, ic, s.as_ptr().cast_mut().cast())
+            };
+            if self.dirs {
+                full.is_some_and(|f| exec(&mut self.prog, f))
+                    || (!self.prog.is_null() && short.is_some_and(|s| exec(&mut self.prog, s)))
+            } else {
+                exec(&mut self.prog, tail)
+            }
+        };
+        (matched, self.prog != before)
+    }
 }
 
 impl Drop for CompiledProg {
@@ -402,7 +409,14 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::translate_pattern_bytes;
+    use super::{tail_cstr, translate_pattern_bytes};
+
+    #[test]
+    fn tail_cstr_extracts_tail_and_handles_none() {
+        assert_eq!(tail_cstr(None), c"");
+        assert_eq!(tail_cstr(Some(c"foo.rs")), c"foo.rs");
+        assert_eq!(tail_cstr(Some(c"/a/b/foo.rs")), c"foo.rs");
+    }
 
     #[test]
     fn rs_217_matches_list_caches_compiled_patterns() {

@@ -1,8 +1,8 @@
 use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
 use crate::paths::{reovim_path_separator, with_url_bytes};
 use core::{ffi::CStr, ptr};
-use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::utf8::reovim_utf_ptr2char;
+use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::utf8::decode_with_length_slice;
 
 pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, _h: &StateCfg) {
     if !ctx.is_null() {
@@ -43,37 +43,49 @@ pub fn get_or_insert_list(
     lists.len() - 1
 }
 
+fn wild_equal_bytes(
+    mut a: &[u8],
+    mut b: &[u8],
+    ignore_case: bool,
+    arabic: bool,
+    mut to_lower: impl FnMut(i32) -> i32,
+    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+) -> bool {
+    let (mut prev, mut older) = (0, 0);
+    while !a.is_empty() && !b.is_empty() {
+        let (_, x) = decode_with_length_slice(a);
+        let (_, y) = decode_with_length_slice(b);
+        let equal = if ignore_case {
+            to_lower(x) == to_lower(y)
+        } else {
+            x == y
+        };
+        if !equal && (prev != 42 || older != 42) {
+            return false;
+        }
+        (older, prev) = (prev, x);
+        a = &a[cluster_len_slice::<false>(a, arabic, &mut breaks)..];
+        b = &b[cluster_len_slice::<false>(b, arabic, &mut breaks)..];
+    }
+    a.is_empty() == b.is_empty()
+}
+
 fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return a.is_none() && b.is_none();
     };
-    let mut a = a.as_ptr().cast::<u8>();
-    let mut b = b.as_ptr().cast::<u8>();
-    if a == b {
+    if ptr::eq(a.as_ptr(), b.as_ptr()) {
         return true;
     }
-    // SAFETY: `a` and `b` are valid NUL-terminated UTF-8 CStrs and `h` holds live `StateCfg` pointers.
-    unsafe {
-        let arabic = crate::upcalls::arabic_shaping();
-        let (mut prev, mut older) = (0, 0);
-        while *a != 0 && *b != 0 {
-            let (x, y) = (reovim_utf_ptr2char(a), reovim_utf_ptr2char(b));
-            let equal = if h.ignore_case.get() {
-                crate::upcalls::reovim_upcall_l3_regex_mb_tolower(x)
-                    == crate::upcalls::reovim_upcall_l3_regex_mb_tolower(y)
-            } else {
-                x == y
-            };
-            if !equal && (prev != 42 || older != 42) {
-                return false;
-            }
-            older = prev;
-            prev = x;
-            a = a.add(reovim_cluster_len(a, 0, false, h.breaks, arabic) as usize);
-            b = b.add(reovim_cluster_len(b, 0, false, h.breaks, arabic) as usize);
-        }
-        *a == *b
-    }
+    wild_equal_bytes(
+        a.to_bytes(),
+        b.to_bytes(),
+        h.ignore_case.get(),
+        crate::upcalls::arabic_shaping(),
+        |c| crate::upcalls::reovim_upcall_l3_regex_mb_tolower(c),
+        // SAFETY: `h.breaks` is a live `StateCfg` grapheme-break callback.
+        |first, second, state| unsafe { (h.breaks)(first, second, state) },
+    )
 }
 
 pub fn visit_entry(
@@ -229,6 +241,22 @@ mod tests {
         ctx.clear_visited();
         assert!(ctx.file_lists.is_empty());
         assert!(ctx.files.is_none());
+    }
+
+    #[test]
+    fn wild_equal_bytes_matches_case_and_doublestar_depth() {
+        let lower = |c: i32| {
+            u8::try_from(c)
+                .map(|b| i32::from(b.to_ascii_lowercase()))
+                .unwrap_or(c)
+        };
+        let always_break = |_: i32, _: i32, _: &mut i32| true;
+        let eq = |a, b, ic| super::wild_equal_bytes(a, b, ic, false, lower, always_break);
+        assert!(eq(b"*.rs", b"*.rs", false));
+        assert!(!eq(b"*.RS", b"*.rs", false));
+        assert!(eq(b"*.RS", b"*.rs", true));
+        assert!(eq(b"**\x05/a", b"**\x09/a", false));
+        assert!(!eq(b"a", b"ab", false));
     }
 
     #[test]
