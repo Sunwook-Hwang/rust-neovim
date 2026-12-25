@@ -3,7 +3,7 @@ use super::{
     dispatch::NativeModifiers, ex_docmd_retired::set_local_string_option, services::run_command,
 };
 use crate::{
-    decoration::{ApiArray, ApiError, ApiObject, ApiString},
+    decoration::{ApiArray, ApiError, ApiString},
     message::{emsg_cstr, msg_cstr},
     paths::native::is_after_pathsep_slice,
     startup::globals_retired::cmdmod,
@@ -268,8 +268,18 @@ fn clear_options(mut window: LiveWindowMut<'_>) {
     window.write(win::SPELL, 0);
 }
 
-/// Runs a Lua chunk and lends `take` its result, or the message of its error.
-fn run_lua<R>(chunk: &CStr, returns: i32, take: impl FnOnce(Result<&ApiObject, &CStr>) -> R) -> R {
+/// Decoded value returned from a Lua chunk across the FFI boundary.
+enum LuaValue<'a> {
+    String(&'a CStr),
+    Other,
+}
+
+/// Runs a Lua chunk and lends `take` its decoded value, or the message of its error.
+fn run_lua<R>(
+    chunk: &CStr,
+    returns: i32,
+    take: impl FnOnce(Result<LuaValue<'_>, &CStr>) -> R,
+) -> R {
     let text = ApiString {
         data: chunk.as_ptr().cast_mut().cast(),
         size: chunk.count_bytes(),
@@ -283,8 +293,8 @@ fn run_lua<R>(chunk: &CStr, returns: i32, take: impl FnOnce(Result<&ApiObject, &
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: the chunk outlives the call, an error has a message, and both results are freed once,
-    // after their last use.
+    // SAFETY: the chunk outlives the call, an error has a message, a string object holds a
+    // NUL-terminated string when non-null, and both results are freed once after their last use.
     unsafe {
         let result = crate::upcalls::nlua_exec(
             text,
@@ -295,7 +305,18 @@ fn run_lua<R>(chunk: &CStr, returns: i32, take: impl FnOnce(Result<&ApiObject, &
             &mut error,
         );
         let taken = if error.kind == -1 {
-            take(Ok(&result))
+            let value = if result.kind == OBJECT_STRING {
+                let data = result.data.string.data;
+                let s = if data.is_null() {
+                    c""
+                } else {
+                    CStr::from_ptr(data.cast::<c_char>())
+                };
+                LuaValue::String(s)
+            } else {
+                LuaValue::Other
+            };
+            take(Ok(value))
         } else {
             take(Err(CStr::from_ptr(error.message.cast())))
         };
@@ -308,11 +329,9 @@ fn run_lua<R>(chunk: &CStr, returns: i32, take: impl FnOnce(Result<&ApiObject, &
 /// The subject that the text at the cursor stands for.
 fn subject_at_cursor() -> Option<CString> {
     let chunk = c"return require'vim._core.help'.resolve_tag()";
-    run_lua(chunk, RETURN_OBJECT, |result| {
-        let object = result.ok().filter(|object| object.kind == OBJECT_STRING)?;
-        // SAFETY: the kind says that the object holds a string, which is NUL-terminated.
-        let subject = unsafe { CStr::from_ptr(object.data.string.data.cast::<c_char>()) };
-        (!subject.is_empty()).then(|| subject.to_owned())
+    run_lua(chunk, RETURN_OBJECT, |result| match result.ok()? {
+        LuaValue::String(subject) if !subject.is_empty() => Some(subject.to_owned()),
+        _ => None,
     })
 }
 
