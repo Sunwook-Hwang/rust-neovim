@@ -11,6 +11,7 @@ pub(super) struct Tty {
     handle: [u64; 96],
     write_loop: [u64; 192],
     is_tty: bool,
+    closing: bool,
 }
 
 impl Tty {
@@ -19,6 +20,7 @@ impl Tty {
             handle: [0; 96],
             write_loop: [0; 192],
             is_tty: false,
+            closing: false,
         }
     }
 
@@ -36,6 +38,7 @@ impl Tty {
 
     /// Open stdout on the write loop, in raw mode when it is a terminal.
     pub(super) fn open(&mut self) {
+        self.closing = false;
         let (loop_, handle) = (self.write_loop.as_mut_ptr().cast(), self.handle());
         // SAFETY: both buffers are large enough for the libuv objects and stay put: the `Tui` that
         // holds them is boxed until after `close`.
@@ -103,12 +106,12 @@ impl Tty {
         }
     }
 
-    pub(super) fn is_closing(&mut self) -> bool {
-        // SAFETY: the handle is zeroed or was initialized by `open`.
-        unsafe { legacy::handle_is_closing(self.handle()) != 0 }
+    pub(super) fn is_closing(&self) -> bool {
+        self.closing
     }
 
     pub(super) fn close(&mut self) {
+        self.closing = true;
         let (loop_, handle) = (self.write_loop.as_mut_ptr().cast(), self.handle());
         // SAFETY: `open` initialized both; running the loop finishes the close before it is freed.
         let code = unsafe {
