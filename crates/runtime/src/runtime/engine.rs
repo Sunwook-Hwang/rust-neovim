@@ -184,20 +184,27 @@ fn finish_profile(item: *mut c_void, wait: u64) {
     }
 }
 
-fn buffer_is_lua() -> bool {
-    // SAFETY: Reads `curbuf` filetype/filename on the main editor thread.
-    unsafe {
-        let Some(curbuf) = crate::value::window::host::curbuf_live() else {
-            return false;
-        };
-        let ft = load::<*const u8>(curbuf.as_ptr(), crate::value::window::BUFFER_FILETYPE);
-        let name = curbuf
-            .read(reovim_base::typed_refs::buf::FNAME)
-            .cast_const();
-        (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")
-            || (!name.is_null()
-                && crate::paths::native::path_with_extension(name, c"lua".as_ptr().cast()))
+fn has_lua_extension_bytes(path: &[u8], ignore_case: bool) -> bool {
+    let Some(dot) = path.iter().rposition(|&c| c == b'.') else {
+        return false;
+    };
+    let ext = &path[dot + 1..];
+    if ignore_case {
+        ext.eq_ignore_ascii_case(b"lua")
+    } else {
+        ext == b"lua"
     }
+}
+
+fn buffer_is_lua() -> bool {
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return false;
+    };
+    let ic = reovim_base::option_values::FILEIGNORECASE.get();
+    curbuf.read_cstr(reovim_base::typed_refs::buf::FILETYPE) == Some(c"lua")
+        || curbuf
+            .read_cstr(reovim_base::typed_refs::buf::FNAME)
+            .is_some_and(|name| has_lua_extension_bytes(name.to_bytes(), ic))
 }
 
 fn source_vim(cookie: &mut Cookie) -> *mut u8 {
@@ -430,17 +437,15 @@ pub(crate) fn reovim_do_source_ext(
                 if !self.armed {
                     return;
                 }
-                // SAFETY: Unwind-only cleanup popping `exestack` and unlinking the stack-local
-                // `SavedCall` from `funccal_stack` before it leaves scope; `Cookie` and `name`
-                // are freed by their own `Drop` impls.
-                unsafe {
-                    reovim_estack_pop();
-                    if self.timed {
-                        crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
-                    }
-                    retired::set_current_sctx(self.saved_context);
-                    reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
-                    if self.profiling {
+                reovim_estack_pop();
+                if self.timed {
+                    crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
+                }
+                retired::set_current_sctx(self.saved_context);
+                reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
+                if self.profiling {
+                    // SAFETY: `wait` is a local of the caller's frame, alive until this drop ends.
+                    unsafe {
                         crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
                     }
                 }
@@ -517,7 +522,19 @@ fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
 
 #[cfg(test)]
 mod tests {
-    use super::alternate_rc_tail;
+    use super::{alternate_rc_tail, has_lua_extension_bytes};
+
+    #[test]
+    fn has_lua_extension_bytes_matches_exact_and_case_folded() {
+        assert!(has_lua_extension_bytes(b"init.lua", false));
+        assert!(has_lua_extension_bytes(b"/a/b/foo.bar.lua", false));
+        assert!(!has_lua_extension_bytes(b"init.LUA", false));
+        assert!(has_lua_extension_bytes(b"init.LUA", true));
+        assert!(has_lua_extension_bytes(b"init.LuA", true));
+        assert!(!has_lua_extension_bytes(b"lua", true));
+        assert!(!has_lua_extension_bytes(b"init.lua.bak", true));
+        assert!(!has_lua_extension_bytes(b"", true));
+    }
 
     #[test]
     fn alternate_rc_tail_toggles_dot_and_underscore_case_insensitively() {
