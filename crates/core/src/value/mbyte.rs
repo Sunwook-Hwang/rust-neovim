@@ -208,13 +208,6 @@ fn enc_canonize_bytes(input: &[u8]) -> Option<Vec<u8>> {
     Some(normalized)
 }
 
-/// Allocates a C-owned NUL-terminated copy of `bytes` via `xmemdupz`.
-#[inline]
-fn alloc_c_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates `bytes.len() + 1` bytes with a trailing NUL.
-    unsafe { crate::allocation::xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
 /// Reads the editor's default encoding (`fenc_default`) as owned bytes.
 fn default_encoding_bytes() -> Vec<u8> {
     reovim_base::editor_globals::FENC_DEFAULT
@@ -226,8 +219,8 @@ fn default_encoding_bytes() -> Vec<u8> {
 /// Allocates a C-owned canonicalized encoding name string from `input` bytes.
 fn enc_canonize_alloc(input: &[u8]) -> *mut u8 {
     match enc_canonize_bytes(input) {
-        None => alloc_c_bytes(&default_encoding_bytes()),
-        Some(canon) => alloc_c_bytes(&canon),
+        None => crate::value::duplicate_bytes(&default_encoding_bytes()),
+        Some(canon) => crate::value::duplicate_bytes(&canon),
     }
 }
 
@@ -270,7 +263,7 @@ pub fn enc_locale_bytes() -> Option<Vec<u8>> {
 }
 
 fn enc_locale() -> *mut u8 {
-    enc_locale_bytes().map_or(ptr::null_mut(), |name| alloc_c_bytes(&name))
+    enc_locale_bytes().map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(&name))
 }
 
 /// # Safety
@@ -468,29 +461,58 @@ pub unsafe extern "C" fn reovim_mb_off_next(base: *const u8, p: *const u8) -> i3
     }
 }
 
+/// Passes line `lnum` of `buf` to `f`, which must not read or change another buffer line.
+fn with_buf_line<R>(
+    buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    lnum: i32,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    // SAFETY: `buf` is live; its NUL-terminated line stays valid until the next memline access.
+    let line = unsafe {
+        core::ffi::CStr::from_ptr(
+            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(buf.as_ptr(), lnum).cast(),
+        )
+    };
+    f(line.to_bytes())
+}
+
 fn show_utf8() {
-    // SAFETY: Reads the current cursor line and writes formatted hex into `IObuff` on the main thread.
-    unsafe {
-        let line = cursor_text();
-        let len = grapheme::reovim_utfc_ptr2len(line, retired::utf_composinglike);
+    use reovim_base::typed_refs::win;
+    let Some(curwin) = crate::value::window::host::curwin_live() else {
+        return;
+    };
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let cursor = curwin.read(win::CURSOR);
+    let formatted = with_buf_line(curbuf, cursor.line, |line| {
+        let start = (cursor.col.max(0) as usize).min(line.len());
+        let tail = &line[start..];
+        let len = grapheme::cluster_len_slice::<false>(tail, arabic_shaping(), |a, b, state| {
+            utf8proc::grapheme_break_stateful(a, b, Some(state))
+        });
         if len == 0 {
-            retired::mbyte_hf::show(c"NUL".as_ptr().cast());
-            return;
+            return None;
         }
-        let bytes = core::slice::from_raw_parts(line, len as usize);
-        let formatted = format_utf8_hex_bytes(
+        let bytes = &tail[..len];
+        Some(format_utf8_hex_bytes(
             bytes,
             |i| utf8::decode_with_length_slice(&bytes[i..]).0,
             crate::value::mbyte::retired::IOSIZE - 20,
-        );
-        let io = core::slice::from_raw_parts_mut(
-            crate::startup::globals_retired::IObuff.get().cast::<u8>(),
-            crate::value::mbyte::retired::IOSIZE,
-        );
-        let copy_len = formatted.len().min(io.len() - 1);
-        io[..copy_len].copy_from_slice(&formatted[..copy_len]);
-        io[copy_len] = 0;
-        retired::mbyte_hf::show(io.as_mut_ptr());
+        ))
+    });
+    match formatted {
+        None => {
+            crate::message::msg_cstr(c"NUL", 0);
+        }
+        Some(formatted) => {
+            let mut buf = [0u8; crate::value::mbyte::retired::IOSIZE];
+            let copy_len = formatted.len().min(buf.len() - 1);
+            buf[..copy_len].copy_from_slice(&formatted[..copy_len]);
+            buf[copy_len] = 0;
+            let text = core::ffi::CStr::from_bytes_until_nul(&buf[..=copy_len]).unwrap_or(c"");
+            crate::message::msg_cstr(text, 0);
+        }
     }
 }
 
@@ -953,12 +975,12 @@ fn string_convert_ext_live(
     unconverted: Option<&mut usize>,
 ) -> *mut u8 {
     if input.is_empty() {
-        return alloc_c_bytes(b"");
+        return crate::value::duplicate_bytes(b"");
     }
     let Some(encoded) = string_convert_ext_vec(conv, input, unconverted) else {
         return ptr::null_mut();
     };
-    let result = alloc_c_bytes(&encoded);
+    let result = crate::value::duplicate_bytes(&encoded);
     if let Some(len_out) = out_len {
         *len_out = encoded.len();
     }
@@ -1083,14 +1105,19 @@ fn utf_find_illegal() {
     let mut pos = saved;
     pos.extra = 0;
     curwin.write(win::CURSOR, pos);
-    // SAFETY: Main-thread scan over live current-buffer lines via `cursor_text()`.
-    unsafe {
-        loop {
-            let raw_bytes = core::ffi::CStr::from_ptr(cursor_text().cast()).to_bytes();
+    enum ScanStep {
+        Found(i32),
+        Continue,
+        Abort,
+    }
+    loop {
+        let step = with_buf_line(curbuf, pos.line, |line| {
+            let start = (pos.col.max(0) as usize).min(line.len());
+            let raw_bytes = &line[start..];
             let converted_buf;
             let line_bytes = if conv.0.kind != 0 {
                 let Some(buf) = string_convert_ext_vec(&conv.0, raw_bytes, None) else {
-                    break;
+                    return ScanStep::Abort;
                 };
                 converted_buf = buf;
                 match converted_buf.iter().position(|&b| b == 0) {
@@ -1100,32 +1127,43 @@ fn utf_find_illegal() {
             } else {
                 raw_bytes
             };
-            if let Some(off) = find_illegal_utf8_offset(line_bytes) {
-                if conv.0.kind == 0 {
-                    pos.col += off as i32;
-                } else {
-                    let mut remaining = off;
-                    let mut cursor_off = 0usize;
-                    while cursor_off < raw_bytes.len() && remaining > 0 {
-                        remaining -= 1;
-                        let n = utf8::decode_with_length_slice(&raw_bytes[cursor_off..]).0;
-                        cursor_off += n;
-                        pos.col += n as i32;
-                    }
+            let Some(off) = find_illegal_utf8_offset(line_bytes) else {
+                return ScanStep::Continue;
+            };
+            let delta = if conv.0.kind == 0 {
+                off as i32
+            } else {
+                let mut remaining = off;
+                let mut cursor_off = 0usize;
+                let mut delta = 0i32;
+                while cursor_off < raw_bytes.len() && remaining > 0 {
+                    remaining -= 1;
+                    let n = utf8::decode_with_length_slice(&raw_bytes[cursor_off..]).0;
+                    cursor_off += n;
+                    delta += n as i32;
                 }
+                delta
+            };
+            ScanStep::Found(delta)
+        });
+        match step {
+            ScanStep::Found(delta) => {
+                pos.col += delta;
                 curwin.write(win::CURSOR, pos);
                 return;
             }
-            if pos.line == curbuf.line_count() {
-                break;
-            }
-            pos.line += 1;
-            pos.col = 0;
-            curwin.write(win::CURSOR, pos);
+            ScanStep::Abort => break,
+            ScanStep::Continue => {}
         }
-        curwin.write(win::CURSOR, saved);
-        retired::mbyte_hf::beep();
+        if pos.line == curbuf.line_count() {
+            break;
+        }
+        pos.line += 1;
+        pos.col = 0;
+        curwin.write(win::CURSOR, pos);
     }
+    curwin.write(win::CURSOR, saved);
+    retired::mbyte_hf::beep();
 }
 
 pub extern "C" fn reovim_utf_find_illegal() {
@@ -1366,7 +1404,6 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
 }
 
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
-pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 
 pub use retired::{convert_setup, string_convert};
 
