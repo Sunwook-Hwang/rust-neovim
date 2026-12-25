@@ -10,7 +10,7 @@ use std::ffi::CStr;
 #[cfg(not(test))]
 use crate::api::dispatch::reovim_api_dispatch_native;
 #[cfg(not(test))]
-use crate::api::helpers::{api_clear_error, api_free_object};
+use crate::api::helpers::{api_free_object, clear_error_ref};
 #[cfg(not(test))]
 use crate::decoration::ApiError;
 use crate::script::Object;
@@ -24,18 +24,15 @@ const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
 
 #[cfg(not(test))]
 fn take_error(err: &mut ApiError) -> String {
-    // SAFETY: a set error carries a NUL-terminated message or null.
-    let message = unsafe {
-        if err.message.is_null() {
-            String::from("API call failed")
-        } else {
-            CStr::from_ptr(err.message.cast())
-                .to_string_lossy()
-                .into_owned()
-        }
+    let message = if err.message.is_null() {
+        String::from("API call failed")
+    } else {
+        // SAFETY: a non-null `ApiError.message` is a NUL-terminated C string.
+        unsafe { CStr::from_ptr(err.message.cast()) }
+            .to_string_lossy()
+            .into_owned()
     };
-    // SAFETY: `err` was set by the API and is owned here.
-    unsafe { api_clear_error(err) };
+    clear_error_ref(err);
     message
 }
 
