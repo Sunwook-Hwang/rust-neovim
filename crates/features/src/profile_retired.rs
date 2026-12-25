@@ -15,13 +15,10 @@ use reovim_base::SyncCell;
 // C functions and globals the profile owners and entry points call directly.
 pub(crate) use crate::allocation::xcalloc;
 pub(crate) use crate::allocation::xfree;
+pub(crate) use crate::environment::expand::expand_env_save_opt_c as expand_env_save_opt;
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
-#[inline]
-pub unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 {
-    unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
-}
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
 use crate::runtime::retired::exestack;
 pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
@@ -179,22 +176,18 @@ pub(crate) fn reovim_profile_stderr() -> *mut c_void {
     // SAFETY: C `stderr` stream global is process-initialized.
     unsafe { stderr }
 }
-pub(crate) unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
-    unsafe {
-        crate::message::semsg_fmt(
-            reovim_base::errors::E_NOTOPEN,
-            &[crate::message::FormatArg::from_ptr(name)],
-        );
-    }
+pub(crate) fn reovim_profile_not_open(name: &core::ffi::CStr) {
+    crate::message::semsg_fmt(
+        reovim_base::errors::E_NOTOPEN,
+        &[crate::message::FormatArg::Str(name)],
+    );
 }
 pub(crate) fn reovim_profile_set_flag(value: i64) {
     // SAFETY: Main-thread v:profiling variable update.
     unsafe { set_vim_var_nr(VV_PROFILING, value) }
 }
-pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {
-    unsafe {
-        crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast()));
-    }
+pub(crate) fn reovim_profile_error(message: &core::ffi::CStr) {
+    crate::message::emsg_cstr(message);
 }
 
 #[allow(dead_code)]

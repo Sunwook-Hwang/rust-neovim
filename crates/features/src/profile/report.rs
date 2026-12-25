@@ -373,7 +373,7 @@ pub extern "C" fn reovim_profile_dump() {
     unsafe {
         let file = os_fopen(fname, c"w".as_ptr().cast());
         if file.is_null() {
-            reovim_profile_not_open(fname);
+            reovim_profile_not_open(CStr::from_ptr(fname.cast()));
         } else {
             append_profile_report_scripts(&mut out);
             append_profile_report_functions(&mut out);
@@ -396,16 +396,12 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
         if let ProfileCommand::Start(tail) = parsed {
             let tail_offset = tail.as_ptr().offset_from(arg_bytes.as_ptr()) as usize;
             xfree(profile_fname().cast());
-            set_profile_fname(expand_env_save_opt(arg.add(tail_offset), true));
+            set_profile_fname(expand_env_save_opt(arg.add(tail_offset).cast_const(), true));
             reovim_base::editor_globals::set_do_profiling(1);
             set_profile_wait_time(0);
             reovim_profile_set_flag(1);
         } else if reovim_base::editor_globals::do_profiling() == 0 {
-            reovim_profile_error(
-                c"E750: First use \":profile start {fname}\""
-                    .as_ptr()
-                    .cast(),
-            );
+            reovim_profile_error(c"E750: First use \":profile start {fname}\"");
         } else {
             match parsed {
                 ProfileCommand::Stop => {
