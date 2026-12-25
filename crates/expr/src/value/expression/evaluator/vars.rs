@@ -1077,7 +1077,7 @@ fn let_each(
     }
     // The index of a target can run a script that removes items from the List.
     let Some(mut walk) = ListWalk::new(input) else {
-        // A null List, which only `[; rest]` would get here with: that does not parse.
+        // No value, which only `[; rest]` would get here with: that does not parse.
         return true;
     };
     while cursor.peek() != b']' {

@@ -23,21 +23,31 @@ fn list_of(list: &mut Value) -> &mut List {
 }
 
 impl ListWalk {
-    /// Starts at the first value; `None` when `list` is no list or a null one.
+    /// Starts at the first value; `None` when `list` is no list or has no value.
+    #[inline]
     pub fn new(list: &Value) -> Option<Self> {
         Self::starting_at(list, 0)
     }
 
-    /// Starts at the value at `at`.
+    /// Starts at the value at `at`; `None` when `list` has none there. Such a walk is over before it
+    /// begins, also when values are added later on, so nothing is counted or registered for it.
+    #[inline]
     pub fn starting_at(list: &Value, at: usize) -> Option<Self> {
-        let freed_by_maker = list.as_list()?.refs == 0;
+        (at < list.as_list()?.items.len()).then(|| Self::registered(list, at))
+    }
+
+    /// Starts at the value at `at` of `list`, which is a list with such a value.
+    fn registered(list: &Value, at: usize) -> Self {
         let mut list = list.duplicate();
-        let watch = list_of(&mut list).items.watch_from(at);
-        Some(Self {
+        let of_walk = list_of(&mut list);
+        // One of the references is the one that was counted just now.
+        let freed_by_maker = of_walk.refs == 1;
+        let watch = of_walk.items.watch_from(at);
+        Self {
             list,
             watch,
             freed_by_maker,
-        })
+        }
     }
 
     /// Stands on the value at `at`.
@@ -115,7 +125,7 @@ impl ListWalk {
 }
 
 impl ValueRef<'_> {
-    /// Starts a walk at the first value; `None` when this is no list or a null one.
+    /// Starts a walk at the first value; `None` when this is no list or has no value.
     pub fn walk_list(self) -> Option<ListWalk> {
         ListWalk::new(self.0)
     }
@@ -227,5 +237,17 @@ mod tests {
         assert!(ListWalk::new(&number(1)).is_none());
         let null = Value::new(TypedPayload::List(std::ptr::null_mut()));
         assert!(ListWalk::new(&null).is_none());
+    }
+
+    #[test]
+    fn a_walk_without_a_value_is_none() {
+        let (list, value) = list_of(&[]);
+        assert!(ListWalk::new(&value).is_none());
+        assert_eq!(list.refs, 1);
+        list.append_number(1);
+        assert!(ListWalk::starting_at(&value, 1).is_none());
+        assert!(ListWalk::standing_on(&value, 1).is_none());
+        assert_eq!(list.refs, 1);
+        assert!(!list.items.is_watched());
     }
 }

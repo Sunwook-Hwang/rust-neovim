@@ -3260,15 +3260,17 @@ fn call_func_rettv<'a>(
 }
 #[repr(C)]
 pub struct ListLineCookie {
-    /// The commands may change the list.
-    lines: ListWalk,
+    /// The commands may change the list. `None` when it has no value.
+    lines: Option<ListWalk>,
 }
 evaluation!(get_list_line, reovim_get_list_line, (_e, _character: i32, cookie: *mut c_void, _indent: i32, _concat: bool) -> *mut u8, {
     // SAFETY: `cookie` is the live `ListLineCookie` that was given to `do_cmdline`.
     let lines = unsafe { &mut (*cookie.cast::<ListLineCookie>()).lines };
-    let line = lines.step(|value| {
-        let mut buf = [0u8; 65];
-        safe_tv::get_string_buf(value, &mut buf).map(|text| duplicate_bytes(text.to_bytes()))
+    let line = lines.as_mut().and_then(|lines| {
+        lines.step(|value| {
+            let mut buf = [0u8; 65];
+            safe_tv::get_string_buf(value, &mut buf).map(|text| duplicate_bytes(text.to_bytes()))
+        })
     });
     line.flatten().unwrap_or(ptr::null_mut())
 });
