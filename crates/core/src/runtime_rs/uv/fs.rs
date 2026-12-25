@@ -5,13 +5,7 @@ pub use super::backend::libuv::{
     open, realpath, rename, rmdir, stat, unlink, utime,
 };
 
-pub use super::backend::libuv::fs_extra::{
-    DirEntry, FsRequest, access_async, chmod_async, close_async, copyfile_async, fchmod,
-    fchmod_async, fchown_async, fstat_async, link, link_async, lstat_async, mkdir_async,
-    mkdtemp_async, mkdtemp_owned, open_async, read, read_async, readlink, readlink_async,
-    realpath_async, rename_async, rmdir_async, scan, scandir_async, stat_async, symlink,
-    symlink_async, unlink_async, write, write_async,
-};
+pub use super::backend::libuv::fs_extra::write;
 
 pub fn open_flags(flags: &str) -> Option<i32> {
     // UV_FS_O_SYNC uses each target's O_SYNC, or FILE_FLAG_WRITE_THROUGH on Windows.
