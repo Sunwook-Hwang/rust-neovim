@@ -4152,7 +4152,7 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                 return false;
             }
-            lvalue::Target::Whole => {
+            lvalue::Target::Whole | lvalue::Target::Variable(_) => {
                 let item = reovim_find_var(name.as_ptr().cast(), lv.name.len(), ptr::null_mut(), 1);
                 let Some(item) = item.as_mut() else {
                     return false;

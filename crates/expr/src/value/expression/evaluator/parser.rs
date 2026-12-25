@@ -1958,7 +1958,7 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 }
             }
             // `:unlet` does not resolve to a missing key.
-            Target::NewKey { .. } | Target::Lua(_) => return false,
+            Target::NewKey { .. } | Target::Lua(_) | Target::Variable(_) => return false,
         }
     }
     true

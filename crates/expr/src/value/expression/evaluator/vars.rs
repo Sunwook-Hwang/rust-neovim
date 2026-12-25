@@ -34,6 +34,8 @@ pub struct VarCompletion {
     item: *mut HashItem,
 }
 const VV_LUA_INDEX: i32 = 101;
+/// Item flag of a variable with storage of its own, the only one that a plain variable has.
+const DI_FLAGS_ALLOC: u8 = 16;
 
 /// Vimscript variable scope namespaces (`g:`, `b:`, `w:`, `t:`, `s:`, `l:`, `v:`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,7 +260,7 @@ impl Drop for HashTableLockGuard {
 }
 
 #[inline]
-const fn dict_table(dict: *mut Dict) -> *mut HashTable {
+pub(super) const fn dict_table(dict: *mut Dict) -> *mut HashTable {
     dict.wrapping_byte_add(offset_of!(Dict, table)).cast()
 }
 
@@ -410,6 +412,38 @@ variable!(reovim_vars_set_const,(name:*const u8,length:usize,input:*mut Value,co
             );
         }
 });
+/// Applies the operator of `:let name op= right` to the variable itself. False, with nothing done,
+/// when that takes more than a store: `name` is no variable, is read-only, locked, a `v:` variable
+/// or watched, or the operator may report an error. The caller then works on a copy, which costs a
+/// walk over the whole text of a string.
+pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
+    let (text, len) = (name.as_ptr().cast::<u8>(), name.count_bytes());
+    let mut key = ptr::null();
+    let mut dict = ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated and `key` points into it when a table is found. The item
+    // belongs to a live dictionary; `mod_op_in_place` runs no script, so nothing else reaches it
+    // while it is borrowed.
+    let item = unsafe {
+        let table = reovim_find_var_ht_dict(text, len, &mut key, &mut dict);
+        let Some(dict) = dict.as_ref() else {
+            return false;
+        };
+        if *key == 0 || ptr::eq(dict, super::eval_host::vim_dict()) || dict_is_watched(dict) {
+            return false;
+        }
+        let key_len = len - key.offset_from(text) as usize;
+        let mut item = reovim_find_var_in_ht(table, 0, key, key_len, 1);
+        if item.is_null() {
+            item = userfunc::reovim_user_find_var_in_scoped_ht(text, len, 1);
+        }
+        item.as_mut()
+    };
+    item.is_some_and(|item| {
+        item.flags & !DI_FLAGS_ALLOC == 0
+            && item.value.lock == 0
+            && executor::mod_op_in_place(&mut item.value, right, op)
+    })
+}
 variable!(reovim_vars_set,(name:*const u8,length:usize,input:*mut Value,copy:bool)->(),{
     reovim_vars_set_const(name, length, input, copy, false)
 });

@@ -172,6 +172,15 @@ fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
     result
 }
 
+/// Applies `op` to a value that stays where it is, a variable. False, with nothing changed, when
+/// the operator may report an error: a message can run a script, which can remove the variable.
+pub(crate) fn mod_op_in_place(a: &mut Value, b: &Value, op: &core::ffi::CStr) -> bool {
+    let scalar = |v: &Value| matches!(v.kind, NUMBER | FLOAT | STRING);
+    let refuses_float = matches!(op.to_bytes().first(), Some(b'.' | b'%'));
+    let float = a.kind == FLOAT || b.kind == FLOAT;
+    scalar(a) && scalar(b) && !(float && refuses_float) && mod_op_value(a, b, op) == 1
+}
+
 expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
     let same = ptr::eq(a, b);
     // SAFETY: `a` and `b` are live values and `op` is NUL-terminated; `b` is borrowed only when it

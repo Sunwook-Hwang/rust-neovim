@@ -20,6 +20,11 @@ const DI_FLAGS_LOCK: u8 = 8;
 pub(super) enum Target {
     /// The variable itself.
     Whole,
+    /// The value of a variable, for `name.=` without a space: the dot makes it a place, as if a key
+    /// followed. Locks of the variable, watchers and the text of messages differ from [`Whole`].
+    ///
+    /// [`Whole`]: Target::Whole
+    Variable(*mut Value),
     /// `$NAME`, which only `:unlet` and `:lockvar` take here.
     Environment,
     /// `v:lua`, followed by the name of a Lua function.
@@ -722,7 +727,17 @@ fn resolve_subscripts(
         };
         found = Some((target, subscript));
     }
-    let target = found.map_or(Target::Whole, |(target, _)| target);
+    let target = match found {
+        Some((target, _)) => target,
+        // Of the `v:` variables only a String keeps its type, on which the editor relies.
+        None if matches!(purpose, Purpose::Assign(_))
+            && (table != vars::dict_table(super::eval_host::vim_dict())
+                || Place { value, way: None }.container().kind == STRING) =>
+        {
+            Target::Variable(value)
+        }
+        None => Target::Whole,
+    };
     Ok((target, ran_script))
 }
 
@@ -815,6 +830,7 @@ impl LValue<'_> {
         !matches!(
             self.target,
             Target::Whole
+                | Target::Variable(_)
                 | Target::Environment
                 | Target::BlobIndex { .. }
                 | Target::BlobRange { .. }
@@ -916,7 +932,7 @@ impl LValue<'_> {
                 }
                 Target::Item { dict, item } => (dict.dict_ptr(), &raw mut (**item).value),
                 Target::ListItem { item, .. } => (None, &raw mut (**item).value),
-                Target::Lua(value) => (None, *value),
+                Target::Lua(value) | Target::Variable(value) => (None, *value),
             };
             if is_locked((*item).lock, name) {
                 return;
@@ -979,6 +995,9 @@ fn assign_variable(
     };
     if constant {
         safe_tv::emit_error(reovim_base::errors::E_CANNOT_MOD);
+        return;
+    }
+    if vars::modify_variable(name, result, op) {
         return;
     }
     let mut item = ptr::null_mut();
@@ -1131,6 +1150,7 @@ pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
             Target::BlobIndex { .. }
             | Target::BlobRange { .. }
             | Target::Environment
+            | Target::Variable(_)
             | Target::Lua(_) => None,
         }
     };
