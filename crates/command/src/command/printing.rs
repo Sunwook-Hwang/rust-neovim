@@ -487,12 +487,9 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
 /// Prints a buffer line for Ex commands unless filtered by `'messages'` / silent state.
 pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool) {
     let saved = reovim_base::editor_globals::silent_mode();
-    // SAFETY: `ml_get` gives a NUL-terminated line, read before the next memline call.
-    let filtered = unsafe {
-        crate::message::filtered_cstr(CStr::from_ptr(
-            crate::storage::memline::reovim_ml_get(line).cast(),
-        ))
-    };
+    let filtered = crate::storage::memline::with_buf_line_cstr(curbuf_live(), line, |line| {
+        crate::message::filtered_cstr(CStr::from_bytes_until_nul(line).unwrap_or_default())
+    });
     if filtered {
         return;
     }

@@ -1,8 +1,9 @@
 //! Window-visible diff status, filler rows and cached inline ranges.
 use super::{
     Block, BlockSpan, Buffers, active_slots, apply_linematch, compare::reovim_diff_equal_entry,
-    current_slot, linematch_blocks, refreshed_tab, reovim_diff_check_sanity, reovim_diff_linematch,
-    reovim_diff_set_topline, reovim_get_max_diff_length, update_current_diff,
+    current_slot, linematch_blocks, listed_buffers, refreshed_tab, reovim_diff_check_sanity,
+    reovim_diff_linematch, reovim_diff_set_topline, reovim_get_max_diff_length,
+    update_current_diff,
 };
 use crate::{
     decoration::reovim_decor_conceal_line, fold, upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
@@ -195,7 +196,7 @@ pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> L
             flags & 0x1000 != 0,
             reovim_base::diff_state::linematch_lines(),
         )
-        && reovim_diff_check_sanity(&found.span, slots)
+        && reovim_diff_check_sanity(&found.span, &listed_buffers(slots))
         && let Some(planned) =
             linematch_blocks(found.span, slots, flags & 0x18 != 0, flags & 4 != 0)
     {

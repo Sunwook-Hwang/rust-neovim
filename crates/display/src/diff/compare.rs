@@ -1,6 +1,6 @@
 //! Compare buffer lines and trim common edges from a diff block.
-use super::{BlockSpan, Buffers, active_slots, reovim_diff_check_sanity};
-use crate::{storage::memline::buf_line_ptr, text_unicode::utf_casecmp};
+use super::{BlockSpan, Buffers, active_slots, listed_buffers, reovim_diff_check_sanity};
+use crate::{storage::memline::with_buf_line, text_unicode::utf_casecmp};
 use core::ffi::CStr;
 use reovim_base::diff_text::{
     ALL_SPACE, END_SPACE, IGNORE_BLANK, IGNORE_CASE, SPACE_CHANGE, compare_c_bytes,
@@ -24,15 +24,6 @@ fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i
     })
 }
 
-/// Text of line `line` of `buffer`, valid until the next line is read.
-///
-/// # Safety
-/// `buffer` must be loaded and have that line.
-pub(super) unsafe fn line_text<'a>(buffer: BufferRef, line: i32) -> &'a [u8] {
-    // SAFETY: the caller guarantees the line; its text ends with a NUL.
-    unsafe { CStr::from_ptr(buf_line_ptr(buffer.as_live(), line).cast()) }.to_bytes()
-}
-
 /// Returns `true` when the lines of buffers `a` and `b` are equal under 'diffopt'.
 pub(super) fn reovim_diff_equal_entry(
     block: &BlockSpan,
@@ -41,37 +32,38 @@ pub(super) fn reovim_diff_equal_entry(
     b: usize,
 ) -> bool {
     let arabic = crate::value::mbyte::arabic_shaping();
-    let (Some(buf_a), Some(buf_b)) = (buffers[a], buffers[b]) else {
+    let live = listed_buffers(buffers);
+    let (Some(buf_a), Some(buf_b)) = (live[a], live[b]) else {
         return false;
     };
-    if block.count[a] != block.count[b] || !reovim_diff_check_sanity(block, buffers) {
+    if block.count[a] != block.count[b] || !reovim_diff_check_sanity(block, &live) {
         return false;
     }
     let flags = reovim_base::diff_state::diff_flags();
     let mut scratch = Vec::new();
     (0..block.count[a]).all(|off| {
         scratch.clear();
-        // SAFETY: the sanity check found all lines of the block in both buffers. The first text
-        // is copied before the second line is read.
-        let line_b = unsafe {
-            scratch.extend_from_slice(line_text(buf_a, block.line[a] + off));
-            line_text(buf_b, block.line[b] + off)
-        };
-        diff_cmp_bytes(&scratch, line_b, flags, arabic) == 0
+        with_buf_line(buf_a, block.line[a] + off, |line| {
+            scratch.extend_from_slice(line)
+        });
+        with_buf_line(buf_b, block.line[b] + off, |line| {
+            diff_cmp_bytes(&scratch, line, flags, arabic) == 0
+        })
     })
 }
 
 /// Drops the equal lines at both ends of `block`.
 pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut BlockSpan) {
     let arabic = crate::value::mbyte::arabic_shaping();
-    let mut others = buffers
+    let live = listed_buffers(buffers);
+    let mut others = live
         .iter()
         .enumerate()
         .filter_map(|(i, buf)| Some((i, (*buf)?)));
     let Some((first, first_buf)) = others.next() else {
         return;
     };
-    if !reovim_diff_check_sanity(block, buffers) {
+    if !reovim_diff_check_sanity(block, &live) {
         return;
     }
     let flags = reovim_base::diff_state::diff_flags();
@@ -83,17 +75,14 @@ pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut BlockSp
                 block.line[slot] + off
             };
             scratch.clear();
-            // SAFETY: the sanity check found all lines of the block, which only gets smaller.
-            scratch.extend_from_slice(unsafe { line_text(first_buf, line(first)) });
+            with_buf_line(first_buf, line(first), |line| {
+                scratch.extend_from_slice(line)
+            });
             let same = others.clone().all(|(slot, buf)| {
-                // SAFETY: as above; `scratch` holds a copy of the line read before.
                 block.count[slot] > 0
-                    && diff_cmp_bytes(
-                        &scratch,
-                        unsafe { line_text(buf, line(slot)) },
-                        flags,
-                        arabic,
-                    ) == 0
+                    && with_buf_line(buf, line(slot), |line| {
+                        diff_cmp_bytes(&scratch, line, flags, arabic) == 0
+                    })
             });
             if !same {
                 break;

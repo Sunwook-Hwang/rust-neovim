@@ -1,14 +1,15 @@
 //! Compute inline highlights by diffing newline-delimited grapheme or word tokens.
 use super::{
     Block, BlockSpan, Buffers, SLOTS, active_slots,
-    compare::line_text,
     engine::reovim_diff_file_internal,
     hunk::{self, Hunk},
+    listed_buffers,
     retired::diff_update_host,
 };
 use crate::{
-    linematch::File, options::load, text_unicode::reovim_text_charlen, unicode::char2bytes_slice,
-    utf8::decode_with_length_slice, value::mbyte::retired::reovim_input_unicode_property,
+    linematch::File, options::load, storage::memline::with_buf_line,
+    text_unicode::reovim_text_charlen, unicode::char2bytes_slice, utf8::decode_with_length_slice,
+    value::mbyte::retired::reovim_input_unicode_property,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -112,15 +113,17 @@ fn refine_words(
             {
                 let gap = b.byte - pos;
                 if (1..=5).contains(&gap)
-                    && let Some(buffer) = buffers[slot]
+                    && let Some(buffer) = listed_buffers(buffers)[slot]
                 {
-                    // SAFETY: `buffer` is a live buffer that has the lines of the block.
-                    let line_bytes = unsafe { line_text(buffer, start_line + end_line) };
-                    if is_only_separators(line_bytes, pos as usize, gap as usize, |text| {
-                        is_word(text, table)
-                    }) && changed_bytes(&blocks[idx], maps, buffers)
-                        + changed_bytes(&blocks[idx + 1], maps, buffers)
-                        >= i64::from(gap) * 2
+                    let separators = with_buf_line(buffer, start_line + end_line, |line| {
+                        is_only_separators(line, pos as usize, gap as usize, |text| {
+                            is_word(text, table)
+                        })
+                    });
+                    if separators
+                        && changed_bytes(&blocks[idx], maps, buffers)
+                            + changed_bytes(&blocks[idx + 1], maps, buffers)
+                            >= i64::from(gap) * 2
                     {
                         join(blocks, idx, active_slots(buffers));
                         continue;
@@ -183,7 +186,7 @@ pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffe
         let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
         let mut ok = true;
         for (i, map) in maps.iter_mut().enumerate() {
-            let Some(buf) = buffers[i] else {
+            let Some(buf) = listed_buffers(&buffers)[i] else {
                 continue;
             };
             if load::<*mut c_void>(buf.as_ptr(), update.memfile).is_null() {
@@ -200,16 +203,17 @@ pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffe
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
             for off in 0..block.count[i] {
-                let line = line_text(buf, block.line[i] + off);
-                tokenize(
-                    line,
-                    off,
-                    flags,
-                    arabic,
-                    |text| is_word(text, &table),
-                    bytes,
-                    map,
-                );
+                with_buf_line(buf, block.line[i] + off, |line| {
+                    tokenize(
+                        line,
+                        off,
+                        flags,
+                        arabic,
+                        |text| is_word(text, &table),
+                        bytes,
+                        map,
+                    );
+                });
             }
             if i != slot {
                 ok = match (mmfile(&mut original), mmfile(&mut peer)) {

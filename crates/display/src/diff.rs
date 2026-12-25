@@ -34,7 +34,9 @@ use reovim_base::diff_blocks::{
 use reovim_base::diff_store::{Block, Buffers, SLOTS, TabDiff};
 use reovim_base::live_state::current_tab;
 use reovim_base::tabpage_store::read_current_diff;
-use reovim_base::typed_refs::{BufferRef, FieldOffset, LiveWindow, LiveWindowMut, WindowTag, win};
+use reovim_base::typed_refs::{
+    BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowTag, win,
+};
 
 /// Reads the diff state of the current tab page.
 fn current_diff<R: Default>(read: impl FnOnce(&TabDiff) -> R) -> R {
@@ -226,12 +228,17 @@ fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void) {
     }
 }
 
+/// The buffers of a diff, to read their lines.
+fn listed_buffers(buffers: &Buffers) -> [Option<LiveBuffer<'_>>; SLOTS] {
+    // SAFETY: a buffer leaves the list before it is freed.
+    buffers.map(|buffer| buffer.map(|buffer| unsafe { buffer.as_live() }))
+}
+
 /// Returns `false` when the text changed so much that a buffer has no longer all lines of the block.
-fn reovim_diff_check_sanity(block: &BlockSpan, buffers: &Buffers) -> bool {
+fn reovim_diff_check_sanity(block: &BlockSpan, buffers: &[Option<LiveBuffer<'_>>; SLOTS]) -> bool {
     buffers.iter().enumerate().all(|(slot, buffer)| {
         let last = i64::from(block.line[slot]) + i64::from(block.count[slot]) - 1;
-        // SAFETY: a buffer leaves the list before it is freed.
-        buffer.is_none_or(|buffer| last <= i64::from(unsafe { buffer.as_live() }.line_count()))
+        buffer.is_none_or(|buffer| last <= i64::from(buffer.line_count()))
     })
 }
 

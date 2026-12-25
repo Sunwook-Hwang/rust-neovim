@@ -1,8 +1,9 @@
 //! Find the byte ranges of changes on an editor line.
 use super::{
-    BlockSpan, Buffers, SLOTS, active_slots, compare::line_text, current_diff,
+    BlockSpan, Buffers, SLOTS, active_slots, current_diff, listed_buffers,
     reovim_diff_check_sanity, update_current_diff,
 };
+use crate::storage::memline::with_buf_line;
 use crate::value::mbyte::utf_head_off_slice;
 use core::ops::Range;
 use reovim_base::diff_store::{Change, DiffLine};
@@ -26,26 +27,25 @@ fn diff_find_change_simple(
     if flags & 0x2000 != 0 {
         return peers.next().is_none();
     }
-    let Some(own) = buffers[slot] else {
+    let live = listed_buffers(buffers);
+    let Some(own) = live[slot] else {
         return false;
     };
-    // SAFETY: the caller checked that the buffers have all lines of `block`, and a buffer leaves
-    // the list before it is freed.
-    let text = unsafe { line_text(own, line) }.to_vec();
+    let text = with_buf_line(own, line, <[u8]>::to_vec);
     let mut added = true;
-    for (i, peer) in peers.filter_map(|i| Some((i, buffers[i]?))) {
+    for (i, peer) in peers.filter_map(|i| Some((i, live[i]?))) {
         added = false;
-        // SAFETY: as above; `text` is a copy.
-        let peer = unsafe { line_text(peer, block.line[i] + offset) };
-        compare_ends(
-            &text,
-            peer,
-            flags,
-            crate::value::mbyte::arabic_shaping(),
-            utf_head_off_slice,
-            first,
-            last,
-        );
+        with_buf_line(peer, block.line[i] + offset, |peer| {
+            compare_ends(
+                &text,
+                peer,
+                flags,
+                crate::value::mbyte::arabic_shaping(),
+                utf_head_off_slice,
+                first,
+                last,
+            );
+        });
     }
     added
 }
@@ -65,7 +65,7 @@ pub fn reovim_diff_find_change(win: LiveWindow<'_>, line: i32) -> DiffLine {
     let Some((slot, idx, block, changes, buffers)) = found else {
         return DiffLine::default();
     };
-    if !reovim_diff_check_sanity(&block, &buffers) {
+    if !reovim_diff_check_sanity(&block, &listed_buffers(&buffers)) {
         return DiffLine::default();
     }
     let offset = line - block.line[slot];
