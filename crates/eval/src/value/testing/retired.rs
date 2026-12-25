@@ -14,11 +14,11 @@ pub(super) use crate::value::expression::evaluator::gc::collect as garbage_colle
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
     retired_encode_tv2echo as encode_tv2echo, retired_encode_tv2string as encode_tv2string,
 };
-pub(super) use crate::value::expression::evaluator::vars::retired::{
-    entry_assert_error as assert_error, entry_get_vim_var_nr as get_vim_var_nr,
-    entry_get_vim_var_str as get_vim_var_str, entry_get_vim_var_tv as get_vim_var_tv,
-    entry_set_vim_var_string as set_vim_var_string,
-};
+pub(super) use crate::value::expression::evaluator::vars::get_vim_var_str;
+pub(super) use crate::value::expression::evaluator::vars::reovim_vars_assert_error as assert_error;
+pub(super) use crate::value::expression::evaluator::vars::reovim_vars_get_number as get_vim_var_nr;
+pub(super) use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
+pub(super) use crate::value::expression::evaluator::vars::retired::set_vim_var_string;
 
 #[allow(non_snake_case)]
 #[inline]

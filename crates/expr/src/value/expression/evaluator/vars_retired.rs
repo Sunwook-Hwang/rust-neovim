@@ -39,7 +39,7 @@ unsafe impl Sync for SyncConstU8 {}
 const UPD_SOME_VALID: i32 = 35;
 pub(crate) const SID_STR: i32 = -10;
 pub(crate) const SID_LUA: i32 = -8;
-const CMD_LOCKVAR: i32 = 256;
+pub(super) const CMD_LOCKVAR: i32 = 256;
 pub(crate) const CMD_CONST: i32 = 99;
 const OPT_FLAG_FUNC: u32 = 16777216;
 pub(crate) const GLV_QUIET: i32 = 2;
@@ -433,11 +433,6 @@ pub(crate) use crate::value::decode::msgpack::reovim_mpack_error_free as reovim_
 
 pub(crate) use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name as reovim_evaluator_function_completion;
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_command_lock(eap: *const c_void) -> bool {
-    // SAFETY: Caller supplies a live `exarg_T*` with `cmdidx` at byte offset 64.
-    unsafe { *eap.cast::<u8>().add(64).cast::<i32>() == CMD_LOCKVAR }
-}
-
 pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluator_option_tty;
 pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evaluator_option_type;
 pub(crate) use crate::value::control::reovim_value_item_lock as reovim_evaluator_item_lock;
@@ -727,90 +722,22 @@ pub fn reovim_gc_vim_table() -> *mut HashTable {
     unsafe { ptr::addr_of_mut!((*VIMVARDICT.with(core::cell::UnsafeCell::get)).table) }
 }
 
-macro_rules! var_entry {
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract of retired `eval/vars.c`.
-            unsafe { super::$target($($arg),* ) }
-        }
-    };
-    (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Internal Rust entry point of the retired `eval/vars.c`.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the internal Rust entry-point contract of retired `eval/vars.c`.
-            unsafe { super::$target($($arg),* ) }
-        }
-    };
+/// `ex_let()`: `:let` and `:const`.
+///
+/// # Safety
+/// `command` is the live command record.
+#[unsafe(export_name = "ex_let")]
+pub unsafe extern "C-unwind" fn ex_let(command: *mut crate::value::abi_types::Exarg) {
+    // SAFETY: the caller's contract is that of the callee.
+    unsafe { super::reovim_vars_ex_let(command) }
 }
 
-macro_rules! eval_entry {
-    ($c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract of retired `eval/vars.c`.
-            unsafe { $target($( $arg),*) }
-        }
-    };
-    (internal $c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Internal Rust entry point of the retired `eval/vars.c`.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the internal Rust entry-point contract of retired `eval/vars.c`.
-            unsafe { $target($( $arg),*) }
-        }
-    };
-}
-
-var_entry!(internal "eval_spell_expr", entry_eval_spell_expr, reovim_vars_spell_expr, (word:*const u8, expression:*mut u8) -> *mut List);
-var_entry!(internal "get_spellword", entry_get_spellword, reovim_vars_spellword, (list:*mut List, word:*mut *const u8) -> i32);
-eval_entry!(internal "prepare_vimvar", entry_prepare_vimvar, super::super::reovim_prepare_vimvar, (index: i32, saved: *mut Value) -> ());
-eval_entry!(internal "restore_vimvar", entry_restore_vimvar, super::super::reovim_restore_vimvar, (index: i32, saved: *const Value) -> ());
-var_entry!("ex_let", entry_ex_let, reovim_vars_ex_let, (command:*mut crate::value::abi_types::Exarg) -> ());
-var_entry!("ex_unlet", entry_ex_unlet, reovim_vars_ex_unlet, (command:*mut crate::value::abi_types::Exarg) -> ());
-var_entry!("ex_lockvar", entry_ex_lockvar, reovim_vars_ex_lock, (command:*mut crate::value::abi_types::Exarg) -> ());
-var_entry!(internal "del_menutrans_vars", entry_del_menutrans_vars, reovim_vars_delete_menutrans, () -> ());
-pub extern "C" fn entry_get_vimvar_dict() -> *mut Dict {
-    super::reovim_vars_get_vim_dict()
-}
-pub extern "C" fn entry_get_vim_var_tv(index: i32) -> *mut Value {
-    super::reovim_vars_get_value(index)
-}
-pub extern "C" fn entry_get_vim_var_nr(index: i32) -> i64 {
-    super::reovim_vars_get_number(index)
-}
-var_entry!("get_vim_var_str", entry_get_vim_var_str, reovim_vars_get_string, (index:i32) -> *mut u8);
-var_entry!(internal "get_user_var_name", entry_get_user_var_name, reovim_vars_complete, (expand:&reovim_base::expand::Expand, index:i32) -> *mut u8);
-var_entry!(internal "set_vim_var_type", entry_set_vim_var_type, reovim_vars_set_type, (index:i32, kind:i32) -> ());
-var_entry!(internal "set_vim_var_nr", entry_set_vim_var_nr, reovim_vars_set_number, (index:i32, value:i64) -> ());
-var_entry!(internal "set_vim_var_char", entry_set_vim_var_char, reovim_vars_set_char, (character:i32) -> ());
-eval_entry!("set_vim_var_string", entry_set_vim_var_string, super::super::reovim_set_vim_var_string, (index: i32, string: *const u8, len: isize) -> ());
-pub extern "C" fn entry_set_reg_var(register: i32) {
-    super::super::parser::reovim_set_reg_var(register);
-}
-eval_entry!(internal "v_exception", entry_v_exception, super::super::parser::reovim_v_exception, (old: *mut u8) -> *mut u8);
-var_entry!(internal "set_cmdarg", entry_set_cmdarg, reovim_vars_cmdarg, (command:*mut userfunc::ExCommand, oldarg:*mut u8) -> *mut u8);
-eval_entry!(internal "v_throwpoint", entry_v_throwpoint, super::super::parser::reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
-pub extern "C" fn entry_set_vcount(count: i64, count1: i64, previous: bool) {
-    super::super::parser::reovim_set_vcount(count, count1, previous);
-}
-var_entry!(internal "get_var_value", entry_get_var_value, reovim_vars_get_var_value, (name:*const u8) -> *mut u8);
-var_entry!(internal "vars_clear", entry_vars_clear, reovim_vars_clear, (table:*mut HashTable) -> ());
-eval_entry!(internal "before_set_vvar", entry_before_set_vvar, super::super::reovim_before_set_vvar, (name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool);
-var_entry!(internal "set_var_const", entry_set_var_const, reovim_vars_set_const, (name:*const u8, length:usize, input:*mut Value, copy:bool, is_const:bool) -> ());
-eval_entry!(internal "var_check_ro", entry_var_check_ro, super::super::reovim_var_check_ro, (flags: i32, name: *const u8, len: usize) -> bool);
-eval_entry!(internal "var_check_fixed", entry_var_check_fixed, super::super::reovim_var_check_fixed, (flags: i32, name: *const u8, len: usize) -> bool);
-var_entry!(internal "assert_error", entry_assert_error, reovim_vars_assert_error, (array:*const GArray) -> ());
-eval_entry!(internal "var_redir_start", entry_var_redir_start, super::super::parser::reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
-pub extern "C" fn entry_var_redir_stop() {
-    super::super::parser::reovim_var_redir_stop();
+/// `set_vim_var_string()`: stores a copy of a text in a `v:` variable.
+///
+/// # Safety
+/// `index` is the index of a `v:` variable; `string` is null, a C string, or readable for `len` bytes.
+#[unsafe(export_name = "set_vim_var_string")]
+pub unsafe extern "C-unwind" fn set_vim_var_string(index: i32, string: *const u8, len: isize) {
+    // SAFETY: the caller's contract is that of the callee.
+    unsafe { super::super::reovim_set_vim_var_string(index, string, len) }
 }

@@ -19,8 +19,7 @@ const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
 use crate::message::internal_error;
 use crate::runtime::retired::exestack;
 use crate::runtime::retired::script_items;
-use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
-use crate::value::expression::evaluator::debugger::retired::entry_has_profiling as has_profiling;
+use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 /// `get_sourced_lnum()`: the getter keeps the C ABI of the command line reader.
 pub(super) unsafe fn get_sourced_lnum(
     fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,

@@ -2098,7 +2098,7 @@ function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core
     unsafe {
         let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;let state=&(*fc).state;
         if state.is_outdated() {
-            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
+            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
         }
         if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_end(cookie);}
         let mut line=ptr::null_mut();
@@ -2113,7 +2113,7 @@ function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core
         }
         if state.stops_at(|| *retired::reovim_userfunc_source_line()) {
             retired::reovim_userfunc_breakpoint(name(fp),*retired::reovim_userfunc_source_line());
-            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
+            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
         }
         line
     }
@@ -3873,7 +3873,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();
         let redo=(!retired::ins_compl_active()).then(reovim_base::key_input::save_redo);
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
-        (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), 0));
+        (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, name(fp), 0));
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
         let lambda=CStr::from_ptr(name(fp).cast()).to_bytes().starts_with(b"<lambda>");let mut fixed=0;
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).locals),ptr::addr_of_mut!((*fc).local_scope).cast(),2);
@@ -3960,7 +3960,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             }
             crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
-        let profiling=reovim_base::editor_globals::do_profiling()==1;let start_profile=profiling && (*fp).profiling==0 && crate::value::expression::evaluator::debugger::retired::entry_has_profiling(false, name(fp), ptr::null_mut());
+        let profiling=reovim_base::editor_globals::do_profiling()==1;let start_profile=profiling && (*fp).profiling==0 && crate::value::expression::evaluator::debugger::reovim_debug_has_profiling(false, CStr::from_ptr(name(fp).cast()), None);
         if start_profile{crate::profile::reovim_profile_function_init(fp.cast());}
         let profile_call=profiling && ((*fp).profiling!=0 || (!(*fc).caller.is_null() && (*(*(*fc).caller).function).profiling!=0));
         let mut call_start=0;if profile_call{(*fp).time_count+=1;call_start=retired::profile_start();(*fp).time_children=0;}

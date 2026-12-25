@@ -150,7 +150,8 @@ pub fn skip_escaped_offset(bytes: &[u8]) -> usize {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
+#[unsafe(export_name = "skiptowhite_esc")]
+pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
     // SAFETY: caller supplies a readable NUL-terminated byte string.
     unsafe {
         let bytes = core::slice::from_raw_parts(p, length(p));
@@ -160,7 +161,8 @@ pub unsafe fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_blank(p: *const u8) -> bool {
+#[unsafe(export_name = "vim_isblankline")]
+pub unsafe extern "C" fn reovim_text_blank(p: *const u8) -> bool {
     // SAFETY: caller supplies a readable NUL-terminated string.
     unsafe { matches!(*scan::<0, false>(p), 0 | b'\r' | b'\n') }
 }
@@ -174,7 +176,8 @@ fn hex(c: i32) -> i32 {
         c.wrapping_sub(48)
     }
 }
-pub fn reovim_text_hex(c: i32) -> i32 {
+#[unsafe(export_name = "hex2nr")]
+pub extern "C" fn reovim_text_hex(c: i32) -> i32 {
     hex(c)
 }
 #[inline(always)]
@@ -188,7 +191,8 @@ fn hexbyte_pair(first: u8, second: u8) -> i32 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_hexbyte(p: *const u8) -> i32 {
+#[unsafe(export_name = "hexhex2nr")]
+pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
     // SAFETY: second byte is only read after verifying the first byte is a non-NUL hex digit.
     let (first, second) = unsafe {
         let a = *p;
@@ -209,7 +213,8 @@ pub fn reovim_text_nibble(n: u32) -> u32 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
+#[unsafe(export_name = "rl_mirror_ascii")]
+pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let len = if end.is_null() {
@@ -374,7 +379,8 @@ fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
+#[unsafe(export_name = "transchar_hex")]
+pub unsafe extern "C" fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     let cap = if c > 0xffff {
         9
     } else if c > 255 {
@@ -701,6 +707,19 @@ fn translate_bytes(
     }
 }
 
+/// The text shown for `c`, NUL-terminated: at most `~@` and `<xx>`, or `<xxxxxx>`.
+pub fn translate_char(
+    c: i32,
+    table: &[u8; 256],
+    initialized: bool,
+    ff: FileFormat,
+    uhex: bool,
+) -> [u8; 11] {
+    let mut out = [0; 11];
+    translate_bytes(c, &mut out, table, initialized, ff, uhex);
+    out
+}
+
 /// # Safety
 /// out has eleven writable bytes; table has 256 readable bytes. Output retains
 /// the C static-buffer lifetime. Flags are the original option snapshots.
@@ -951,7 +970,8 @@ pub(crate) fn str2nr_unsigned(bytes: &[u8], what: i32, strict: bool) -> Option<(
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_text_str2nr(
+#[unsafe(export_name = "vim_str2nr")]
+pub unsafe extern "C" fn reovim_text_str2nr(
     p: *const u8,
     prep: *mut i32,
     len: *mut i32,

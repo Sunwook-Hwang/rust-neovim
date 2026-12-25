@@ -563,7 +563,7 @@ pub(crate) fn reovim_filter_command(
             && reovim_base::option_values::SHELLQUOTE.first_byte() == 0
         {
             find_filter_pipe_offset(cmd_bytes, |rest| {
-                super::ex_cmds_retired::rem_backslash(rest.as_ptr())
+                crate::value::expression::text::rem_backslash_slice(rest)
             })
         } else {
             None

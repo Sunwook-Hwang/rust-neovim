@@ -65,7 +65,7 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_list_write as encode_list_write;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
-pub(crate) use crate::value::expression::evaluator::vars::retired::entry_set_var_const as set_var_const;
+pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_const as set_var_const;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_global_table;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_count;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_table;
@@ -80,12 +80,12 @@ pub(crate) use crate::storage::buffer_retired::bt_prompt;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
 use crate::upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter as op_global_reg_iter;
-use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_tv as get_vim_var_tv;
-pub(crate) use crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict as get_vimvar_dict;
-use crate::value::expression::evaluator::vars::retired::entry_prepare_vimvar as prepare_vimvar;
-use crate::value::expression::evaluator::vars::retired::entry_restore_vimvar as restore_vimvar;
-use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_nr as set_vim_var_nr;
-use crate::value::expression::evaluator::vars::retired::entry_var_check_fixed as var_check_fixed;
+use crate::value::expression::evaluator::reovim_prepare_vimvar as prepare_vimvar;
+use crate::value::expression::evaluator::reovim_restore_vimvar as restore_vimvar;
+use crate::value::expression::evaluator::reovim_var_check_fixed as var_check_fixed;
+use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
+pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
+use crate::value::expression::evaluator::vars::reovim_vars_set_number as set_vim_var_nr;
 
 /// `aucmdwin_T`: `{ win_T *auc_win; bool auc_win_used; }`.
 #[repr(C)]

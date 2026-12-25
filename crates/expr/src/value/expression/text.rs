@@ -7,6 +7,7 @@ use crate::format::format_type_bytes;
 use crate::message::{FormatArg, semsg_fmt};
 use crate::utf8::reovim_utf_ptr2char as code;
 pub use host::*;
+use reovim_base::typed_refs::{LiveBuffer, buffer_file_format};
 pub mod host {
     use super::*;
 
@@ -2059,18 +2060,28 @@ pub fn str_foldcase(input: &[u8], max_len: Option<usize>) -> Vec<u8> {
     )
 }
 
-/// # Safety
-/// `buffer` (when non-null) and `translate_buf` must obey editor main-thread invariants.
-pub unsafe extern "C" fn reovim_transchar_byte_buf(buffer: *const c_void, c: i32) -> *mut u8 {
-    // SAFETY: delegates to `entry_transchar_nonprint` or `entry_transchar_buf`.
-    unsafe {
-        if c >= 128 {
-            retired::entry_transchar_nonprint(buffer, host::translate_buf(), c);
-            host::translate_buf()
-        } else {
-            retired::entry_transchar_buf(buffer, c)
-        }
+/// The text shown for `c` with the options of now, up to its NUL (C `transchar_buf`).
+pub fn transchar(c: i32, ff: reovim_base::text::FileFormat) -> [u8; 11] {
+    host::with_chartab_state(|table, init| {
+        crate::text::translate_char(c, table, init, ff, retired::text_uhex())
+    })
+}
+
+/// [`transchar`] in the static buffer of `charset.c`: the text lives until the next call.
+pub fn transchar_static(c: i32, ff: reovim_base::text::FileFormat) -> *mut u8 {
+    let text = transchar(c, ff);
+    retired::store_transchar(text)
+}
+
+/// [`transchar_static`] for one byte (C `transchar_byte_buf`): one above 127 is never printable here.
+pub fn transchar_byte(buffer: Option<LiveBuffer<'_>>, c: i32) -> *mut u8 {
+    let ff = buffer_file_format(buffer);
+    if c < 128 {
+        return transchar_static(c, ff);
     }
+    let mut text = [0; 11];
+    crate::text::nonprint_bytes(&mut text, c, ff, retired::text_uhex());
+    retired::store_transchar(text)
 }
 
 #[inline]
@@ -2084,6 +2095,7 @@ fn chartab_has_flag(c: i32, table: &[u8; 256], mask: u8, multi: bool) -> bool {
     table[c as usize] & mask != 0
 }
 
+#[unsafe(export_name = "char2cells")]
 pub extern "C" fn reovim_char2cells(c: i32) -> i32 {
     let (bias, code) = if c < 0 { (2, (-c) & 255) } else { (0, c) };
     let cells = if code >= 128 {
@@ -2096,6 +2108,7 @@ pub extern "C" fn reovim_char2cells(c: i32) -> i32 {
 
 /// # Safety
 /// `p` must point to a valid NUL-terminated string.
+#[unsafe(export_name = "ptr2cells")]
 pub unsafe extern "C" fn reovim_ptr2cells(p: *const u8) -> i32 {
     // SAFETY: `p` is readable; `G_CHARTAB` has 256 bytes.
     unsafe {
@@ -2105,6 +2118,39 @@ pub unsafe extern "C" fn reovim_ptr2cells(p: *const u8) -> i32 {
             i32::from(*host::chartab().add(*p as usize) & 7)
         }
     }
+}
+
+/// `byte2cells()`: the cells of one byte, 0 for a byte of a multibyte character.
+pub fn byte2cells(b: u8) -> i32 {
+    if b >= 128 {
+        return 0;
+    }
+    host::with_chartab_state(|chartab, _| i32::from(chartab[usize::from(b)] & 7))
+}
+
+/// `vim_strsize()`: the cells of a whole text.
+pub fn strsize(text: &core::ffi::CStr) -> i32 {
+    // SAFETY: a C string is readable up to its NUL.
+    unsafe { retired::vim_strnsize(text.as_ptr().cast(), i32::MAX) }
+}
+
+/// `vim_iswordc()`: a keyword character of the current buffer.
+pub fn is_word_char(c: i32) -> bool {
+    isword_in_buf(c, crate::value::window::host::curbuf_live())
+}
+
+/// `getwhitecols_curline()`: the leading blanks of the cursor line.
+pub fn cursor_line_white_columns() -> isize {
+    use crate::value::window::host::{curbuf_live, curwin_live};
+    let (Some(window), Some(buffer)) = (curwin_live(), curbuf_live()) else {
+        return 0;
+    };
+    let line = window.read(reovim_base::typed_refs::win::CURSOR).line;
+    crate::storage::memline::native::with_buf_line(buffer, line, |text| {
+        text.iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count() as isize
+    })
 }
 
 fn isword_in_buf(c: i32, live_buf: Option<crate::typed_refs::LiveBuffer<'_>>) -> bool {
@@ -2242,6 +2288,7 @@ fn rem_backslash_bytes(bytes: &[u8], is_windows: bool, is_file_char: impl Fn(u8)
 
 /// # Safety
 /// `p` must point to a valid NUL-terminated string.
+#[unsafe(export_name = "rem_backslash")]
 pub unsafe extern "C" fn reovim_rem_backslash(p: *const u8) -> bool {
     // SAFETY: `p` points to a valid NUL-terminated string; reading `*p` and (if non-NUL) `*p.add(1)` is in bounds.
     let pair = unsafe {

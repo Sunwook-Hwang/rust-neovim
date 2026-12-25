@@ -114,7 +114,7 @@ pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as 
 pub(super) use reovim_expr::value::expression::evaluator::userfunc::{
     reovim_user_restore_funccal as restore_funccal, reovim_user_save_funccal as save_funccal,
 };
-pub(super) use reovim_expr::value::expression::evaluator::vars::retired::entry_set_cmdarg as set_cmdarg;
+pub(super) use reovim_expr::value::expression::evaluator::vars::reovim_vars_cmdarg as set_cmdarg;
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event as restore_v_event;

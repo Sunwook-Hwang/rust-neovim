@@ -6,9 +6,10 @@
 #![allow(dead_code)]
 use super::*;
 use core::ffi::CStr;
+use reovim_features::ex_command::ExCommand;
 use retired::DebugMsg;
 use std::ffi::CString;
-use userfunc::ExCommand;
+use userfunc::ExCommand as CommandRecord;
 pub mod retired;
 
 /// ABI layout sentinel for legacy `struct debuggy` (verified by `evaluator_final_layout.json`).
@@ -248,17 +249,19 @@ fn emit_source_message(command: &CStr) {
     }
 }
 
-pub(crate) fn reovim_debug_command(command: &ExCommand) {
+/// `ex_debug()`: `:debug`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_debug(command: ExCommand<'_>) {
     let saved = reovim_base::editor_globals::debug_break_level();
     reovim_base::editor_globals::set_debug_break_level(9999);
-    // SAFETY: `command` is a live `ExCommand` with a valid NUL-terminated `arg` pointer.
-    let text = unsafe { CStr::from_ptr(command.arg.cast()) };
-    retired::do_cmdline_cmd(text);
+    retired::do_cmdline_cmd(command.arg_cstr());
     reovim_base::editor_globals::set_debug_break_level(saved);
 }
 
-pub(crate) fn reovim_debug_greedy(command: &ExCommand) {
-    let greedy = command.address_count == 0 || command.lastline != 0;
+/// `ex_debuggreedy()`: `:debuggreedy`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_debuggreedy(command: ExCommand<'_>) {
+    let greedy = command.addr_count == 0 || command.line2 != 0;
     retired::debug_greedy_set(greedy);
 }
 
@@ -287,7 +290,7 @@ pub(crate) fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
     retired::debug_breakpoint_lnum_set(line);
 }
 
-pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
+pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
     retired::debug_skipped_set(false);
     let name = retired::debug_breakpoint_name_get();
     let should_break = !name.is_null()
@@ -329,13 +332,7 @@ pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
     reovim_debug_loop(cmd_cstr);
 }
 
-#[inline]
-fn command_arg_cstr(command: &ExCommand) -> &CStr {
-    // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
-    unsafe { CStr::from_ptr(command.arg.cast()) }
-}
-
-pub(crate) fn reovim_debug_check_skipped(command: &mut ExCommand) -> bool {
+pub fn reovim_debug_check_skipped(command: &mut CommandRecord) -> bool {
     if !retired::debug_skipped_get() {
         return false;
     }
@@ -539,11 +536,7 @@ pub(crate) fn reovim_debug_find_breakpoint(file: bool, filename: &CStr, after: i
     find_in_table(file, filename, after, BreakTable::Breakpoints, None)
 }
 
-pub(crate) fn reovim_debug_has_profiling(
-    file: bool,
-    filename: &CStr,
-    force: Option<&mut bool>,
-) -> bool {
+pub fn reovim_debug_has_profiling(file: bool, filename: &CStr, force: Option<&mut bool>) -> bool {
     find_in_table(file, filename, 0, BreakTable::Profiling, force) != 0
 }
 
@@ -672,9 +665,11 @@ fn resolve_break_spec(arg: &CStr, table: BreakTable) -> Option<ResolvedSpec> {
     }
 }
 
-pub(crate) fn reovim_debug_add(command: &ExCommand) {
-    let arg = command_arg_cstr(command);
-    let (cmd_index, force) = (command.index, command.force != 0);
+/// `ex_breakadd()`: `:breakadd` and `:profile`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_breakadd(command: ExCommand<'_>) {
+    let arg = command.arg_cstr();
+    let (cmd_index, force) = (command.cmdidx, command.forceit != 0);
     let table = if cmd_index == CMD_PROFILE {
         BreakTable::Profiling
     } else {
@@ -766,9 +761,11 @@ pub(super) fn find_delete_index<'a>(
     }
 }
 
-pub(crate) fn reovim_debug_delete(command: &ExCommand) {
-    let arg = command_arg_cstr(command);
-    let cmd_index = command.index;
+/// `ex_breakdel()`: `:breakdel` and `:profdel`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_breakdel(command: ExCommand<'_>) {
+    let arg = command.arg_cstr();
+    let cmd_index = command.cmdidx;
     let arg_bytes = arg.to_bytes();
     let table = if cmd_index == CMD_PROFDEL {
         BreakTable::Profiling
@@ -835,7 +832,9 @@ pub(crate) fn reovim_debug_delete(command: &ExCommand) {
     }
 }
 
-pub(crate) fn reovim_debug_list() {
+/// `ex_breaklist()`: `:breaklist`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_breaklist(_command: ExCommand<'_>) {
     let snapshot: Vec<BreakKey> = retired::with_table(BreakTable::Breakpoints, |entries| {
         entries.iter().map(|e| e.key.clone()).collect()
     });
@@ -1000,7 +999,7 @@ fn dispatch_debug_prompt_action(
     }
 }
 
-pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
+pub fn reovim_debug_loop(cmd_cstr: &CStr) {
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
     let saved_silent_command = reovim_base::editor_globals::cmd_silent();
     let saved_silent_message = reovim_base::editor_globals::msg_silent();

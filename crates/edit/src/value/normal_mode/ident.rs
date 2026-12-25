@@ -246,7 +246,8 @@ pub unsafe fn reovim_find_decl(
 ) -> bool {
     unsafe {
         // Preserve the spelling before moving the cursor, which can replace the cached line.
-        let word_chars = crate::value::normal_mode::retired::vim_iswordp(word);
+        let word_chars =
+            crate::value::expression::text::is_word_char(crate::utf8::reovim_utf_ptr2char(word));
         let mut pattern = Vec::with_capacity(len + 7);
         pattern.extend_from_slice(br"\V");
         if word_chars {
@@ -507,7 +508,9 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 p.offset_from((crate::value::normal_mode::retired::get_cursor_line_ptr)().cast())
                     as i32,
             );
-            if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
+            if !g
+                && crate::value::expression::text::is_word_char(crate::utf8::reovim_utf_ptr2char(p))
+            {
                 command.extend_from_slice(br"\<");
             }
             reovim_base::editor_globals::set_no_smartcase(true);
@@ -601,7 +604,9 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 } else {
                     end
                 };
-                if crate::value::normal_mode::retired::vim_iswordp(last) {
+                if crate::value::expression::text::is_word_char(crate::utf8::reovim_utf_ptr2char(
+                    last,
+                )) {
                     command.extend_from_slice(br"\>");
                 }
             }

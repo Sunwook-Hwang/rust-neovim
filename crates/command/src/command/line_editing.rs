@@ -515,10 +515,10 @@ pub fn reovim_do_ascii() {
             };
             let mut extra = [0u8; 20];
             if vim_isprintc(character) && !(32..=126).contains(&character) {
-                let mut nonprint = [0u8; 7];
+                let mut nonprint = [0u8; 5];
                 transchar_nonprint(
-                    super::ranges::cur_buffer(),
-                    nonprint.as_mut_ptr(),
+                    crate::value::window::host::curbuf_live(),
+                    &mut nonprint,
                     character,
                 );
                 let len = string_len(nonprint.as_ptr());

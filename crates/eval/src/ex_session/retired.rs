@@ -24,8 +24,8 @@ pub(super) use crate::profile_retired::hash_removed;
 pub(super) use crate::runtime::commands::do_source;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_makemap as makemap;
+pub(super) use crate::value::expression::evaluator::reovim_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::expression::evaluator::vars::get_globvar_dict;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::window::retired::tabpage_index;
 
 /// `DOSO_NONE`

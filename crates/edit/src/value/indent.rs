@@ -270,8 +270,7 @@ fn indent_size_no_ts_bytes(bytes: &[u8], tab: i32) -> i32 {
     col
 }
 fn indent_size_no_ts(bytes: &[u8]) -> i32 {
-    // SAFETY: Main-thread editor runtime; byte2cells table is live.
-    let tab_cells = unsafe { retired::byte2cells(9) };
+    let tab_cells = crate::value::expression::text::byte2cells(b'\t');
     indent_size_no_ts_bytes(bytes, tab_cells)
 }
 export!(reovim_indent_size_no_ts,(s:*const u8) -> i32 => indent_size_no_ts(core::ffi::CStr::from_ptr(s.cast()).to_bytes()));

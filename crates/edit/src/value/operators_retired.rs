@@ -133,9 +133,6 @@ use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
 use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::reovim_callback_call as callback_call;
 use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
-use crate::value::expression::text::retired::entry_getwhitecols as getwhitecols;
-use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
-use crate::value::expression::text::retired::entry_vim_str2nr as vim_str2nr;
 use crate::value::indent::retired::entry_change_indent as change_indent;
 pub(crate) use crate::value::indent::retired::entry_fix_indent as fix_indent;
 use crate::value::indent::retired::entry_get_expr_indent as get_expr_indent;
@@ -175,6 +172,7 @@ pub(crate) use crate::value::textformat::retired::entry_op_format as op_format;
 pub(crate) use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
 use crate::value::typval_retired::entry_tv_clear as tv_clear;
 use crate::value::typval_retired::entry_tv_dict_add_nr as tv_dict_add_nr;
+use reovim_base::text::reovim_text_str2nr as vim_str2nr;
 
 // Verified offsets and constants (from C build headers).
 const WIN_BUFFER: usize = 8;

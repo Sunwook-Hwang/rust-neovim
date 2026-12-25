@@ -105,8 +105,7 @@ fn find_match_limit(initc: i32, flags: i32, maxline: i64) -> Option<Position> {
 
 #[inline]
 fn is_id_i32(c: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `vim_isIDc` table is initialized.
-    unsafe { retired::vim_isIDc(c) }
+    crate::value::expression::text::retired::is_id_char(c)
 }
 
 #[inline]

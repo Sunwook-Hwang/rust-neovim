@@ -7,6 +7,10 @@ use core::{ffi::CStr, marker::PhantomData, ops::Deref, ptr};
 /// The scalar fields and raw text pointers of the C record are readable through `Deref`. There is
 /// no `DerefMut`: `arg` and `cmd` can only move along the text they already point to, so the slices
 /// from [`ExCommand::arg`] and [`ExCommand::cmd`] stay inside a NUL-terminated line.
+///
+/// It is passed as the `exarg_T *` it holds, so a C entry point can take it by value; the C caller then
+/// owes what [`ExCommand::new`] asks for.
+#[repr(transparent)]
 pub struct ExCommand<'a> {
     raw: &'a mut Exarg,
     text: PhantomData<&'a mut [u8]>,
@@ -48,6 +52,14 @@ impl<'a> ExCommand<'a> {
                 text: PhantomData,
             }
         })
+    }
+
+    /// The same command for a callee that takes it by value.
+    pub fn reborrow(&mut self) -> ExCommand<'_> {
+        ExCommand {
+            raw: self.raw,
+            text: PhantomData,
+        }
     }
 
     /// The record for a callee that still takes `exarg_T *`.

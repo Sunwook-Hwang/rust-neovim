@@ -5,11 +5,8 @@
 //! working libintl (`ENABLE_LIBINTL=OFF`, so `_(x)` is `(char *)(x)`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    BreakKind, BreakTable, BreakpointEntry, ExCommand, OwnedCStr, OwnedRegProg, no_breakpoints,
-    reovim_debug_add, reovim_debug_breakpoint, reovim_debug_check_breakpoint,
-    reovim_debug_check_skipped, reovim_debug_command, reovim_debug_delete,
-    reovim_debug_find_breakpoint, reovim_debug_greedy, reovim_debug_has_profiling,
-    reovim_debug_list, reovim_debug_loop,
+    BreakKind, BreakTable, BreakpointEntry, OwnedCStr, OwnedRegProg, no_breakpoints,
+    reovim_debug_breakpoint, reovim_debug_find_breakpoint, reovim_debug_loop,
 };
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
@@ -440,48 +437,29 @@ pub(super) fn execute_line(line: &CStr, flags: i32) -> i32 {
 /// `reovim_debug_redraw`: `redraw_all_later(kind)`.
 pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as reovim_debugger_native_redraw;
 
-macro_rules! entry {
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Retains the C entry point of the retired `debugger.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-            // SAFETY: Caller upholds the C entry-point contract of retired `debugger.c`.
-            unsafe{$body}
-        }
-    };
-    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        #[unsafe(export_name = $c)]
-        pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-            $body
-        }
-    };
-    (internal $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Internal Rust entry point of the retired `debugger.c`.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-            // SAFETY: Caller upholds the internal Rust entry-point contract of retired `debugger.c`.
-            unsafe{$body}
-        }
-    };
+/// `do_debug()`: reads debugger commands before `cmd` runs.
+///
+/// # Safety
+/// `cmd` is a C string.
+#[unsafe(export_name = "do_debug")]
+pub unsafe extern "C-unwind" fn do_debug(cmd: *mut u8) {
+    // SAFETY: the caller's contract is that of the callee.
+    unsafe { reovim_debug_loop(core::ffi::CStr::from_ptr(cmd.cast())) }
 }
-entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(core::ffi::CStr::from_ptr(cmd.cast())));
-entry!("ex_debug",entry_ex_debug,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_command(&*eap.cast()));
-entry!(internal "dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
-    reovim_debug_check_breakpoint(&*eap));
-entry!(internal "dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)->bool,
-    reovim_debug_check_skipped(&mut *eap));
-entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_add(&*eap.cast()));
-entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_greedy(&*eap.cast()));
-entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_delete(&*eap.cast()));
-entry!(safe "ex_breaklist",entry_ex_breaklist,(_eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_list());
-entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
-if no_breakpoints() {
-    0
-} else {
-    reovim_debug_find_breakpoint(file,core::ffi::CStr::from_ptr(fname.cast()),after)
-});
-entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
-    reovim_debug_has_profiling(file,core::ffi::CStr::from_ptr(fname.cast()),fp.as_mut()));
+
+/// `dbg_find_breakpoint()`: the line of the first breakpoint after `after`, 0 for none.
+///
+/// # Safety
+/// `fname` is a C string.
+#[unsafe(export_name = "dbg_find_breakpoint")]
+pub unsafe extern "C-unwind" fn dbg_find_breakpoint(file: bool, fname: *mut u8, after: i32) -> i32 {
+    if no_breakpoints() {
+        return 0;
+    }
+    // SAFETY: the caller passes a C string.
+    reovim_debug_find_breakpoint(file, unsafe { CStr::from_ptr(fname.cast()) }, after)
+}
+
 pub fn entry_dbg_breakpoint(name: *mut u8, lnum: i32) {
     reovim_debug_breakpoint(name, lnum);
 }

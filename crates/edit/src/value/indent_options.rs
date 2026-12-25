@@ -78,8 +78,7 @@ pub(crate) fn get_sw_value_indent(b: BufferRef, left: bool) -> i32 {
     let mut pos = crate::value::window::host::curwin_live()
         .expect("live curwin")
         .read(win::CURSOR);
-    // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
-    pos.col = unsafe { retired::getwhitecols_curline() } as i32;
+    pos.col = crate::value::expression::text::cursor_line_white_columns() as i32;
     get_sw_value_pos(b, pos, left)
 }
 

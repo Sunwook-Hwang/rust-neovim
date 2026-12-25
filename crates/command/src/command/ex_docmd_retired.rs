@@ -538,12 +538,12 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redra
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
 pub(super) use crate::value::control::reovim_value_dict_add_str as tv_dict_add_str;
 use crate::value::expression::callback_release;
+pub(super) use crate::value::expression::evaluator::parser::reovim_v_exception as v_exception;
+pub(super) use crate::value::expression::evaluator::parser::reovim_v_throwpoint as v_throwpoint;
 use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname as get_scriptlocal_funcname;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throwpoint as v_throwpoint;
+pub(super) use crate::value::expression::evaluator::vars::get_vim_var_str;
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
 #[inline]
 fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: i32) {
@@ -666,9 +666,9 @@ pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
+pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_start as var_redir_start;
+pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
 use crate::value::expression::evaluator::reovim_callback_call as callback_call;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
 #[inline]
 pub(crate) extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
@@ -732,7 +732,7 @@ use crate::message::reovim_wait_return as wait_return;
 pub(super) use crate::runtime::retired::c_do_finish as do_finish;
 use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno as ask_yesno;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_restart as ui_call_restart;
-pub(super) use crate::value::expression::evaluator::debugger::retired::entry_dbg_check_breakpoint as dbg_check_breakpoint;
+pub(super) use crate::value::expression::evaluator::debugger::reovim_debug_check_breakpoint as dbg_check_breakpoint;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_do_return as do_return;
 
 // ---------------------------------------------------------------------------
@@ -1109,8 +1109,7 @@ pub(super) extern "C-unwind" fn reovim_command_restart_canonical(err: *mut ApiEr
 }
 
 pub(super) fn reovim_command_restart_executable() -> *const u8 {
-    // SAFETY: Main-thread v:progpath query.
-    unsafe { get_vim_var_str(VV_PROGPATH) }
+    get_vim_var_str(VV_PROGPATH)
 }
 
 pub(super) fn reovim_command_restart_argv() -> *const List {
@@ -1166,13 +1165,6 @@ pub(super) fn reovim_commandline_source_line() -> *mut i32 {
 
 pub(super) fn reovim_commandline_has_ui() -> bool {
     has_ui_capability(UiCapability::Cmdline)
-}
-
-pub(super) extern "C-unwind" fn reovim_commandline_debug(text: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated debug command string on the editor thread.
-    unsafe {
-        do_debug(text.cast_mut());
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1790,11 +1782,10 @@ pub(super) use crate::upcalls_l5_input::{
     reovim_upcall_l5i_reg_write_contents as write_reg_contents,
 };
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as draw_tabline;
-use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
-use crate::value::expression::evaluator::debugger::retired::entry_do_debug as do_debug;
+use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 pub(super) use crate::value::expression::evaluator::next_copy_id as get_copyID;
 pub(super) use crate::value::expression::evaluator::retired::skip_expr;
-pub(super) use crate::value::expression::text::retired::entry_backslash_halve as backslash_halve;
+pub(super) use crate::value::expression::text::retired::backslash_halve;
 use crate::value::mbyte::retired::utf8len_tab;
 pub(super) use crate::value::window::retired::win_new_tabpage;
 

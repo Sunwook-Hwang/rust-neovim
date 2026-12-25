@@ -167,7 +167,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             let mut did_do_comment = false;
 
             let virtcol = crate::input::edit::ui::reovim_get_nolist_virtcol()
-                + retired::char2cells(if c != 0 {
+                + crate::value::expression::text::reovim_char2cells(if c != 0 {
                     c
                 } else {
                     crate::cursor::reovim_gchar_cursor()
@@ -1370,7 +1370,8 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                         );
                     } else if second_indent > 0 {
                         // the "leader" for FO_Q_SECOND
-                        let indent = retired::getwhitecols_curline() as i32;
+                        let indent =
+                            crate::value::expression::text::cursor_line_white_columns() as i32;
 
                         if indent > 0 {
                             crate::storage::change::delete_bytes(indent, false, false);

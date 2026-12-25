@@ -118,10 +118,10 @@ fn start_profile(item: *mut c_void, sid: i32) {
     unsafe {
         let mut force = false;
         if !load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF)
-            && reovim_expr::value::expression::evaluator::debugger::retired::entry_has_profiling(
+            && reovim_expr::value::expression::evaluator::debugger::reovim_debug_has_profiling(
                 true,
-                scripts::name(sid),
-                &mut force,
+                CStr::from_ptr(scripts::name(sid).cast()),
+                Some(&mut force),
             )
         {
             crate::upcalls_features::reovim_upcall_feat_prof_init(item);
@@ -337,7 +337,7 @@ pub(crate) fn reovim_do_source_ext(
             cookie.fileformat = if retired::ffs_is_empty() { 1 } else { -1 };
         }
         cookie.state = BodyState::start(
-            reovim_expr::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(
+            reovim_expr::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(
                 true,
                 name.as_mut_ptr(),
                 0,

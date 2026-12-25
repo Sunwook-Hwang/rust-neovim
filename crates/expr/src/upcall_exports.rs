@@ -9,7 +9,6 @@ use crate::value::expression::evaluator::{
     iteration as ei, parser as ep, retired as er,
     userfunc::{self as eu, retired as eur},
     vars as evv,
-    vars::retired as evr,
 };
 use crate::value::expression::{self as ex, text as et};
 use crate::value::{Callback as Cb, Dict, List, Value as Tv};
@@ -55,10 +54,11 @@ e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
 e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eu::reovim_user_get_return_cmd(value));
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
-e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evr::entry_set_vim_var_char(c));
-e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
-e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakadd(eap.cast()));
-e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, edr::entry_dbg_check_skipped(eap));
+e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::reovim_vars_set_char(c));
+e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evv::reovim_vars_complete(expand, idx));
+e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand),
+    ee::debugger::ex_breakadd(reovim_features::ex_command::ExCommand::new(&mut *eap.cast())));
+e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, ee::debugger::reovim_debug_check_skipped(&mut *eap));
 e!(reovim_upcall_l4e_x_get_expr_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
 e!(reovim_upcall_l4e_x_get_function_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));
 e!(reovim_upcall_l4e_x_modify_fname, (a: *mut u8, b: B, c: *mut usize, d: *mut *mut u8, e: *mut *mut u8, f: *mut usize) -> N, crate::value::fs::retired::entry_modify_fname(a, b, c, d, e, f));
@@ -130,23 +130,23 @@ mod c6b {
 
     use crate::value::expression::text::{self as et, retired as etr};
     e!(reovim_upcall_l4e_t_chartab, () -> U, etr::reovim_chartab());
-    e!(reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::entry_vim_isprintc(a));
-    e!(reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, etr::entry_vim_iswordc(a));
-    e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, etr::entry_vim_iswordp(a));
+    e!(reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::vim_isprintc(a));
+    e!(reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, et::is_word_char(a));
+    e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, et::is_word_char(crate::utf8::reovim_utf_ptr2char(a)));
     e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
-    e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, etr::entry_ptr2cells(a));
+    e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, et::reovim_ptr2cells(a));
     #[unsafe(export_name = "reovim_upcall_l4e_t_char2cells")]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_char2cells(c: N) -> N {
         et::reovim_char2cells(c)
     }
-    e!(reovim_upcall_l4e_t_rem_backslash, (a: U) -> B, etr::entry_rem_backslash(a));
-    e!(reovim_upcall_l4e_t_transchar, (a: N) -> *mut u8, etr::entry_transchar(a));
-    e!(reovim_upcall_l4e_t_transchar_byte_buf, (a: CV, b: N) -> *mut u8, et::reovim_transchar_byte_buf(a, b));
+    e!(reovim_upcall_l4e_t_rem_backslash, (a: U) -> B, et::reovim_rem_backslash(a));
+    e!(reovim_upcall_l4e_t_transchar, (a: N) -> *mut u8, et::transchar_static(a, etr::curbuf_fileformat()));
+    e!(reovim_upcall_l4e_t_transchar_byte_buf, (a: CV, b: N) -> *mut u8, et::transchar_byte(reovim_base::typed_refs::LiveBuffer::from_raw(a.cast_mut()), b));
     e!(reovim_upcall_l4e_t_trans_characters, (a: *mut u8, b: N), et::reovim_trans_characters(a, b));
-    e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::entry_backslash_halve_save(a));
-    e!(reovim_upcall_l4e_t_vim_strsize, (a: U) -> N, etr::entry_vim_strsize(a));
-    e!(reovim_upcall_l4e_t_vim_strnsize, (a: U, b: N) -> N, etr::entry_vim_strnsize(a, b));
-    e!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, etr::entry_getwhitecols_curline());
+    e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::backslash_halve_save(a));
+    e!(reovim_upcall_l4e_t_vim_strsize, (a: U) -> N, etr::vim_strnsize(a, N::MAX));
+    e!(reovim_upcall_l4e_t_vim_strnsize, (a: U, b: N) -> N, etr::vim_strnsize(a, b));
+    e!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
     e!(reovim_upcall_l4e_t_buf_init_chartab, (a: V, b: B) -> N, et::reovim_buf_init_chartab(a, b));
     e!(reovim_upcall_l4e_t_parse_isopt, (a: U, b: V, c: B) -> N, et::reovim_parse_isopt(a, b, c));
     e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
@@ -182,21 +182,21 @@ mod c6b {
             _ => et::reovim_f_utf16idx(args, ret),
         }
     });
-    use crate::value::expression::evaluator::{parser as ep2, vars as ev, vars::retired as evr};
-    e!(reovim_upcall_l4e_v_get_nr, (a: N) -> i64, evr::entry_get_vim_var_nr(a));
-    e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, evr::entry_get_vim_var_str(a));
+    use crate::value::expression::evaluator::{parser as ep2, vars as ev};
+    e!(reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
+    e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));
     e!(reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
     e!(reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
-    e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), evr::entry_set_vim_var_string(a, b, c));
-    e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), evr::entry_set_vim_var_type(a, b));
+    e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ee::reovim_set_vim_var_string(a, b, c));
+    e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::reovim_vars_set_type(a, b));
     e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::reovim_vars_set_value(a, b));
     e!(reovim_upcall_l4e_v_set_char, (a: N), ev::reovim_vars_set_char(a));
-    e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), evr::entry_vars_clear(a));
+    e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), ev::reovim_vars_clear(a));
     e!(reovim_upcall_l4e_v_unref_dict, (a: *mut crate::value::Dict), ev::reovim_vars_unref_dict(a));
     e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::reovim_vars_diff(a, b, c));
     e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::reovim_vars_patch(a, b, c));
     e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, ev::reovim_vars_charconvert(a, b, c, d));
-    e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, evr::entry_get_var_value(a));
+    e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, ev::reovim_vars_get_var_value(a));
     e!(
         reovim_upcall_l4e_v_reset_options,
         (),
@@ -205,9 +205,9 @@ mod c6b {
     e!(reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, ev::reovim_vars_heredoc(a.cast(), b, c));
     e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());
     e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::reovim_vars_internal_string(a, b));
-    e!(reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, evr::entry_eval_spell_expr(a, b));
-    e!(reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, evr::entry_get_spellword(a, b));
-    e!(reovim_upcall_l4e_v_check_ro, (a: N, b: U, c: usize) -> B, evr::entry_var_check_ro(a, b, c));
+    e!(reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::reovim_vars_spell_expr(a, b));
+    e!(reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, ev::reovim_vars_spellword(a, b));
+    e!(reovim_upcall_l4e_v_check_ro, (a: N, b: U, c: usize) -> B, ee::reovim_var_check_ro(a, b, c));
     e!(reovim_upcall_l4e_p_do_unlet, (a: U, b: usize, c: B) -> N, ep2::reovim_do_unlet(a, b, c));
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
     e!(reovim_upcall_l4e_p_f_string, (a: *mut crate::value::Value, b: *mut crate::value::Value), ep2::reovim_f_string(a, b));

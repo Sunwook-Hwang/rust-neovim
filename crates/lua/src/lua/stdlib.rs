@@ -540,8 +540,8 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         } else {
             let mut type_error = false;
             if dict
-                == crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict()
-                && !crate::value::expression::evaluator::vars::retired::entry_before_set_vvar(
+                == crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict()
+                && !crate::value::expression::evaluator::reovim_before_set_vvar(
                     key,
                     item,
                     &mut input,

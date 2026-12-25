@@ -89,7 +89,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
             if col > first {
                 let live = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
                 col -= reovim_base::option_values::with_showbreak(live, |text| {
-                    crate::value::normal_mode::retired::vim_strsize(text.as_ptr().cast())
+                    crate::value::expression::text::strsize(text)
                 });
             }
             let code = crate::utf8::reovim_utf_ptr2char(

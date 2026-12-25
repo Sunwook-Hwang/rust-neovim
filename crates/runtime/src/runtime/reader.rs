@@ -13,7 +13,7 @@ use core::{
 };
 
 use reovim_expr::value::expression::evaluator::debugger::retired::{
-    entry_dbg_breakpoint as dbg_breakpoint, entry_dbg_find_breakpoint as dbg_find_breakpoint,
+    dbg_find_breakpoint, entry_dbg_breakpoint as dbg_breakpoint,
 };
 
 fn byte_array(growsize: i32) -> GArray {

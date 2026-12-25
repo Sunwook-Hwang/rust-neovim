@@ -8,10 +8,6 @@ use super::*;
 pub fn curbuf_fileformat() -> reovim_base::text::FileFormat {
     reovim_base::typed_refs::buffer_file_format(crate::value::window::host::curbuf_live())
 }
-#[inline]
-fn curbuf() -> *mut *mut u8 {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
 pub(super) use crate::ffi::libc_ext::isspace;
@@ -21,7 +17,6 @@ use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
 pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var as find_cmdline_var;
-use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
 pub(super) use crate::value::control::reovim_value_bool_checked as tv_get_bool_chk;
 pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
 pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
@@ -34,10 +29,7 @@ pub(super) use crate::value::mbyte::retired::mb_toupper;
 pub(super) use crate::value::mbyte::retired::utf_char2cells;
 pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
 
-const BUF_B_CHARTAB: usize = 5592;
 const K_OPT_DY_FLAG_UHEX: u32 = 0x4;
-const MAXCOL: i32 = i32::MAX;
-const CT_PRINT_CHAR: u8 = 0x10;
 const CT_ID_CHAR: u32 = 0x20;
 const CT_FNAME_CHAR: u32 = 0x40;
 
@@ -62,6 +54,13 @@ pub(super) fn chartab_initialized_ptr() -> *mut bool {
 #[inline]
 pub(super) fn transchar_charbuf_ptr() -> *mut u8 {
     TRANSCHAR_CHARBUF.with(core::cell::UnsafeCell::get).cast()
+}
+
+/// Keeps `text` in the static buffer that `transchar()` returns.
+pub(super) fn store_transchar(text: [u8; 11]) -> *mut u8 {
+    // SAFETY: a main-thread cell; no reference to it is kept anywhere.
+    unsafe { *transchar_charbuf_ptr().cast::<[u8; 11]>() = text };
+    transchar_charbuf_ptr()
 }
 
 /// The option that says which characters are identifier (0), printable (1) or file name characters.
@@ -110,120 +109,87 @@ pub extern "C" fn reovim_chartab() -> *const u8 {
     G_CHARTAB.get().cast_const().cast()
 }
 
-macro_rules! entry {
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `charset.c`; same contract as the C function.
-        #[allow(unused_unsafe)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract of retired `charset.c`.
-            unsafe { $body }
-        }
-    };
-    (internal $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Internal Rust entry point of the retired `charset.c`.
-        #[allow(unused_unsafe)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the internal Rust entry-point contract of retired `charset.c`.
-            unsafe { $body }
-        }
-    };
+/// `transchar_buf()`: the text shown for `c` in a buffer, in the static buffer of `charset.c`.
+#[unsafe(no_mangle)]
+pub extern "C" fn transchar_buf(buf: Option<LiveBuffer<'_>>, c: i32) -> *mut u8 {
+    super::transchar_static(c, buffer_file_format(buf))
 }
 
-entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8,
-    entry_transchar_buf((*curbuf()).cast_const().cast(), c));
-entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mut u8,
-crate::text::reovim_text_translate(
-    c,
-    transchar_charbuf_ptr(),
-    G_CHARTAB.get().cast_const().cast(),
-    *chartab_initialized_ptr(),
-    reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
-    text_uhex(),
-));
-entry!("transchar_nonprint", entry_transchar_nonprint,
-(buf: *const c_void, charbuf: *mut u8, c: i32) -> (),
-crate::text::reovim_text_nonprint(
-    charbuf,
-    c,
-    reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
-    text_uhex(),
-));
-entry!("transchar_hex", entry_transchar_hex, (buf: *mut u8, c: i32) -> usize,
-    crate::text::reovim_text_hexchar(buf, c));
-entry!("rl_mirror_ascii", entry_rl_mirror_ascii, (s: *mut u8, end: *mut u8) -> (),
-    crate::text::reovim_text_reverse(s, end));
-entry!(internal "byte2cells", entry_byte2cells, (b: i32) -> i32,
-    crate::text::reovim_text_byte_cells(b, G_CHARTAB.get().cast_const().cast()));
-entry!("char2cells", entry_char2cells, (c: i32) -> i32,
-    reovim_char2cells(c));
-entry!("ptr2cells", entry_ptr2cells, (p: *const u8) -> i32,
-    reovim_ptr2cells(p));
-entry!(internal "vim_strsize", entry_vim_strsize, (s: *const u8) -> i32, {
-    let options = crate::value::mbyte::retired::reovim_width_options();
-    crate::text::reovim_text_screen_size(
-        s,
-        MAXCOL,
-        &raw const options,
-        crate::value::mbyte::retired::reovim_unicode_property,
-        utf8proc_grapheme_break_stateful,
-        reovim_base::live_state::arabic_shaping(),
-    )
-});
-entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
-    let options = crate::value::mbyte::retired::reovim_width_options();
-    crate::text::reovim_text_screen_size(
-        s,
-        len,
-        &raw const options,
-        crate::value::mbyte::retired::reovim_unicode_property,
-        utf8proc_grapheme_break_stateful,
-        reovim_base::live_state::arabic_shaping(),
-    )
-});
-entry!("vim_isIDc", entry_vim_is_idc, (c: i32) -> bool,
-    crate::text::reovim_text_chartab(c, G_CHARTAB.get().cast_const().cast(), CT_ID_CHAR, false));
-entry!(internal "vim_iswordc", entry_vim_iswordc, (c: i32) -> bool,
-crate::unicode::reovim_isword(
-    c,
-    (*curbuf()).add(BUF_B_CHARTAB).cast(),
-    crate::value::mbyte::retired::reovim_unicode_property,
-));
-entry!("vim_iswordc_tab", entry_vim_iswordc_tab, (c: i32, chartab: *const u64) -> bool, {
-    reovim_base::unicode::iswordc_tab(c, &*chartab.cast::<[u64; 4]>())
-});
-entry!(internal "vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
-    reovim_vim_iswordp_buf(p, (*curbuf()).cast()));
-entry!("vim_isfilec", entry_vim_isfilec, (c: i32) -> bool,
-    crate::text::reovim_text_chartab(c, G_CHARTAB.get().cast_const().cast(), CT_FNAME_CHAR, true));
-entry!("vim_is_fname_char", entry_vim_is_fname_char, (c: i32) -> bool,
-    crate::text::reovim_text_fname(c, G_CHARTAB.get().cast_const().cast()));
-entry!("vim_isprintc", entry_vim_isprintc, (c: i32) -> bool, {
-    if c < 0x100 {
-        return c > 0 && ((*G_CHARTAB.get())[c as usize] & CT_PRINT_CHAR) != 0;
+/// `transchar_nonprint()`: the text of an unprintable byte.
+#[unsafe(no_mangle)]
+pub extern "C" fn transchar_nonprint(buf: Option<LiveBuffer<'_>>, charbuf: &mut [u8; 5], c: i32) {
+    crate::text::nonprint_bytes(charbuf, c, buffer_file_format(buf), text_uhex());
+}
+
+/// `vim_strnsize()`: the number of cells of the first `len` bytes of `s`.
+///
+/// # Safety
+/// `s` is null, or readable for `len` bytes or up to its NUL.
+#[unsafe(export_name = "vim_strnsize")]
+pub unsafe extern "C" fn vim_strnsize(s: *const u8, len: i32) -> i32 {
+    // SAFETY: the caller's contract is that of the callee; the options are a live local.
+    unsafe {
+        let options = crate::value::mbyte::retired::reovim_width_options();
+        crate::text::reovim_text_screen_size(
+            s,
+            len,
+            &raw const options,
+            crate::value::mbyte::retired::reovim_unicode_property,
+            utf8proc_grapheme_break_stateful,
+            reovim_base::live_state::arabic_shaping(),
+        )
     }
-    crate::unicode::reovim_isprint(c, G_CHARTAB.get().cast_const().cast())
-});
-entry!(internal "getwhitecols_curline", entry_getwhitecols_curline, () -> isize,
-    crate::text::reovim_text_white_columns(get_cursor_line_ptr()));
-entry!(internal "getwhitecols", entry_getwhitecols, (p: *const u8) -> isize,
-    crate::text::reovim_text_white_columns(p));
-entry!("skiptowhite_esc", entry_skiptowhite_esc, (p: *const u8) -> *mut u8,
-    crate::text::reovim_text_skip_escaped(p));
-entry!("vim_isblankline", entry_vim_isblankline, (lbuf: *mut u8) -> bool,
-    crate::text::reovim_text_blank(lbuf));
-entry!("vim_str2nr", entry_vim_str2nr,
-    (start: *const u8, prep: *mut i32, len: *mut i32, what: i32, nptr: *mut i64, unptr: *mut u64, maxlen: i32, strict: bool, overflow: *mut bool) -> (),
-    crate::text::reovim_text_str2nr(start, prep, len, what, nptr, unptr, maxlen, strict, overflow));
-entry!("hex2nr", entry_hex2nr, (c: i32) -> i32,
-    crate::text::reovim_text_hex(c));
-entry!("hexhex2nr", entry_hexhex2nr, (p: *const u8) -> i32,
-    crate::text::reovim_text_hexbyte(p));
-entry!("rem_backslash", entry_rem_backslash, (s: *const u8) -> bool,
-    reovim_rem_backslash(s));
-entry!("backslash_halve", entry_backslash_halve, (p: *mut u8) -> (),
-    crate::text::reovim_text_halve(p, entry_rem_backslash));
-entry!("backslash_halve_save", entry_backslash_halve_save, (p: *const u8) -> *mut u8,
-    crate::text::reovim_text_halve_save(p, entry_rem_backslash, xmalloc));
+}
+
+/// `vim_isIDc()`: a character of 'isident'.
+#[unsafe(export_name = "vim_isIDc")]
+pub extern "C" fn is_id_char(c: i32) -> bool {
+    host::with_chartab_state(|table, _| crate::text::chartab_has_mask(c, table, CT_ID_CHAR, false))
+}
+
+/// `vim_iswordc_tab()`: a keyword character by the table of a buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn vim_iswordc_tab(c: i32, chartab: &[u64; 4]) -> bool {
+    reovim_base::unicode::iswordc_tab(c, chartab)
+}
+
+/// `vim_isfilec()`: a character of 'isfname'.
+#[unsafe(export_name = "vim_isfilec")]
+pub extern "C" fn vim_isfilec(c: i32) -> bool {
+    host::with_chartab_state(|table, _| {
+        crate::text::chartab_has_mask(c, table, CT_FNAME_CHAR, true)
+    })
+}
+
+/// `vim_is_fname_char()`: a character of 'isfname', or one of the four that a file name may have.
+#[unsafe(export_name = "vim_is_fname_char")]
+pub extern "C" fn vim_is_fname_char(c: i32) -> bool {
+    c >= 0x100
+        || (c > 0 && host::with_chartab_state(|table, _| crate::text::is_fname_char(c, table)))
+}
+
+/// `vim_isprintc()`: a character that is shown as itself.
+#[unsafe(export_name = "vim_isprintc")]
+pub extern "C" fn vim_isprintc(c: i32) -> bool {
+    host::with_chartab_state(|table, _| crate::unicode::isprint_with_chartab(c, table))
+}
+
+/// `backslash_halve()`: drops, in place, the backslashes that `rem_backslash()` names.
+///
+/// # Safety
+/// `p` is a writable C string.
+#[unsafe(export_name = "backslash_halve")]
+pub unsafe extern "C" fn backslash_halve(p: *mut u8) {
+    // SAFETY: the caller's contract is that of the callee.
+    unsafe { crate::text::reovim_text_halve(p, reovim_rem_backslash) }
+}
+
+/// `backslash_halve_save()`: `backslash_halve()` on an allocated copy.
+///
+/// # Safety
+/// `p` is a C string.
+#[unsafe(export_name = "backslash_halve_save")]
+pub unsafe extern "C" fn backslash_halve_save(p: *const u8) -> *mut u8 {
+    // SAFETY: the caller's contract is that of the callee.
+    unsafe { crate::text::reovim_text_halve_save(p, reovim_rem_backslash, xmalloc) }
+}

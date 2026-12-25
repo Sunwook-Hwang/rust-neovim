@@ -2,9 +2,7 @@
 use super::*;
 use crate::ex_cmds_table::{Handler, Preview};
 use reovim_display::diff::retired as diff;
-use reovim_expr::value::expression::evaluator::{
-    debugger::retired as debugger, retired as evaluator, userfunc, vars::retired as vars,
-};
+use reovim_expr::value::expression::evaluator::{debugger, retired as evaluator, userfunc, vars};
 use reovim_features::{
     completion::user_context::usercmd_retired as user_commands,
     ex_command::{ExCommand, Exarg},
@@ -258,17 +256,17 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::BuflistList => reovim_state::storage::buffer_retired::buflist_list,
         Handler::Abbreviate => outer().abbreviate,
         Handler::Abclear => outer().abclear,
-        Handler::Breakadd => debugger::entry_ex_breakadd,
-        Handler::Breakdel => debugger::entry_ex_breakdel,
-        Handler::Breaklist => debugger::entry_ex_breaklist,
+        Handler::Breakadd => return debugger::ex_breakadd(command.reborrow()),
+        Handler::Breakdel => return debugger::ex_breakdel(command.reborrow()),
+        Handler::Breaklist => return debugger::ex_breaklist(command.reborrow()),
         Handler::BufferAll => reovim_state::storage::buffer_retired::ex_buffer_all,
         Handler::Call => userfunc::reovim_user_ex_call,
         Handler::Changes => return (outer().changes)(command),
         Handler::Clearjumps => return (outer().clearjumps)(command),
         Handler::Comclear => user_commands::ex_comclear,
         Handler::Command => user_commands::ex_command,
-        Handler::Debug => debugger::entry_ex_debug,
-        Handler::Debuggreedy => debugger::entry_ex_debuggreedy,
+        Handler::Debug => return debugger::ex_debug(command.reborrow()),
+        Handler::Debuggreedy => return debugger::ex_debuggreedy(command.reborrow()),
         Handler::Delcommand => user_commands::ex_delcommand,
         Handler::Delfunction => userfunc::reovim_user_ex_delfunction,
         Handler::Delmarks => outer().delmarks,
@@ -291,10 +289,10 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Intro => outer().intro,
         Handler::Jumps => return (outer().jumps)(command),
         Handler::Language => reovim_state::environment::locale::ex_language,
-        Handler::Let => vars::entry_ex_let,
+        Handler::Let => vars::retired::ex_let,
         Handler::Loadkeymap => outer().loadkeymap,
         Handler::Loadview => outer().loadview,
-        Handler::Lockvar => vars::entry_ex_lockvar,
+        Handler::Lockvar => return vars::ex_lockvar(command.reborrow()),
         Handler::Lua => outer().lua,
         Handler::Luado => outer().luado,
         Handler::Luafile => outer().luafile,
@@ -326,7 +324,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Trust => outer().trust,
         Handler::Undojoin => undo::entry_ex_undojoin,
         Handler::Undolist => undo::entry_ex_undolist,
-        Handler::Unlet => vars::entry_ex_unlet,
+        Handler::Unlet => return vars::ex_unlet(command.reborrow()),
         Handler::Unmap => outer().unmap,
         Handler::Version => outer().version,
         Handler::Spelldump => spell::incoming::reovim_spell_ex_dump_direct,

@@ -331,11 +331,11 @@ fn chartab_bytes() -> &'static [u8; 256] {
 }
 
 fn with_transchar_bytes<R>(c: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    // SAFETY: Single-threaded editor runtime; `transchar(c)` returns a NUL-terminated buffer.
-    let bytes = unsafe {
-        let translated = crate::value::normal_mode::retired::transchar(c);
-        core::ffi::CStr::from_ptr(translated.cast()).to_bytes()
-    };
+    let text = crate::value::expression::text::transchar(
+        c,
+        crate::value::expression::text::retired::curbuf_fileformat(),
+    );
+    let bytes = text.split(|&b| b == 0).next().unwrap_or_default();
     let normalized = if bytes == b" " { b"<20>" } else { bytes };
     f(normalized)
 }

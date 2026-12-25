@@ -23,10 +23,6 @@ pub(super) use crate::search::patterns::retired::{
 };
 pub(super) use crate::storage::memline::native::{ml_get, ml_get_pos};
 pub(super) use crate::text::vim_strsize;
-pub(super) use crate::value::expression::text::retired::{
-    entry_getwhitecols_curline as getwhitecols_curline, entry_vim_is_idc as vim_isIDc,
-    entry_vim_iswordc as vim_iswordc, entry_vim_iswordp as vim_iswordp,
-};
 pub(super) use crate::value::indent::retired::{
     entry_fixthisline as fixthisline, entry_get_expr_indent as get_expr_indent,
     entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,

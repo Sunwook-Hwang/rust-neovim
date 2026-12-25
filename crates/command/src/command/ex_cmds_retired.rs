@@ -68,10 +68,9 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_wi
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_indent;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
-pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
-pub(super) use crate::value::expression::text::retired::entry_transchar_nonprint as transchar_nonprint;
-pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
-pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+pub(super) use crate::value::expression::text::retired::is_id_char as vim_isIDc;
+pub(super) use crate::value::expression::text::retired::transchar_nonprint;
+pub(super) use crate::value::expression::text::retired::vim_isprintc;
 #[inline]
 pub(super) fn add_win_cmd_modifiers(
     buf: *mut u8,
@@ -127,8 +126,8 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladva
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_h_add as add_to_history;
 pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
+pub(super) use crate::value::expression::evaluator::reovim_set_vim_var_string as set_vim_var_string;
+pub(super) use crate::value::expression::evaluator::vars::get_vim_var_str;
 
 pub(super) use crate::ffi::libc_ext::strtod;
 

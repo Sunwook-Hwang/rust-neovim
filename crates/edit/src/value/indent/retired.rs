@@ -43,8 +43,6 @@ pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_do_c_expr_indent as do_c_expr_indent,
 };
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
-pub(super) use crate::value::expression::text::retired::entry_byte2cells as byte2cells;
-pub(crate) use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
 pub(crate) use crate::value::expression::tv_get_lnum;
 use crate::value::operators::retired::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;

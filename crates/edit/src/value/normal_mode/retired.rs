@@ -261,11 +261,8 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_win_cursorline_standout as win_c
 use crate::upcalls_l6_ui::reovim_upcall_l6u_c_msg_showcmd as ui_call_msg_showcmd;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_stack_free_all as syn_stack_free_all;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_reg_var as set_reg_var;
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vcount as set_vcount;
-pub(super) use crate::value::expression::text::retired::entry_transchar as transchar;
-pub(super) use crate::value::expression::text::retired::entry_vim_iswordp as vim_iswordp;
-pub(super) use crate::value::expression::text::retired::entry_vim_strsize as vim_strsize;
+pub(super) use crate::value::expression::evaluator::parser::reovim_set_reg_var as set_reg_var;
+pub(super) use crate::value::expression::evaluator::parser::reovim_set_vcount as set_vcount;
 use crate::value::marks::retired::entry_get_jumplist as get_jumplist;
 use crate::value::marks::retired::entry_mark_get as mark_get;
 use crate::value::marks::retired::entry_mark_move_to as mark_move_to;

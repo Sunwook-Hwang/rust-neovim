@@ -136,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());
             reovim_ex_profile_command(&e, stack.cast(), getter, cookie);
             if !reovim_base::editor_globals::exiting() {
-                super::ex_docmd_retired::dbg_check_breakpoint((&mut e as *mut Exarg).cast());
+                super::ex_docmd_retired::dbg_check_breakpoint(&*(&raw const e).cast());
             }
             if e.skip == 0 && reovim_base::editor_globals::got_int() {
                 e.skip = 1;

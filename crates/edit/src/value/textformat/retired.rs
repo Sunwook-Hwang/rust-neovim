@@ -45,13 +45,9 @@ pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_get_c_indent as get_c_indent,
 };
 pub(super) use crate::value::expression::evaluator::reovim_eval_to_number as eval_to_number;
-pub(super) use crate::value::expression::evaluator::vars::retired::{
-    entry_set_vim_var_char as set_vim_var_char, entry_set_vim_var_nr as set_vim_var_nr,
-    entry_set_vim_var_string as set_vim_var_string,
-};
-pub(super) use crate::value::expression::text::retired::{
-    entry_char2cells as char2cells, entry_getwhitecols_curline as getwhitecols_curline,
-};
+pub(super) use crate::value::expression::evaluator::reovim_set_vim_var_string as set_vim_var_string;
+pub(super) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_vim_var_char;
+pub(super) use crate::value::expression::evaluator::vars::reovim_vars_set_number as set_vim_var_nr;
 pub(super) use crate::value::indent::retired::{
     entry_change_indent as change_indent, entry_get_expr_indent as get_expr_indent,
     entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,

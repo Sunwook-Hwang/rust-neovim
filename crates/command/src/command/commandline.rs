@@ -583,10 +583,8 @@ pub unsafe fn reovim_do_cmdline(
                 && reovim_base::editor_globals::ex_nesting_level()
                     < reovim_base::editor_globals::debug_break_level()
             {
-                super::ex_docmd_retired::reovim_commandline_debug(
-                    commandline_error_text(if is_script { 5 } else { 6 })
-                        .as_ptr()
-                        .cast(),
+                crate::value::expression::evaluator::debugger::reovim_debug_loop(
+                    commandline_error_text(if is_script { 5 } else { 6 }),
                 );
             }
         }

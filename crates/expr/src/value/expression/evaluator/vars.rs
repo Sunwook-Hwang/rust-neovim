@@ -5,6 +5,7 @@ use super::option_value::OptionRef;
 use super::*;
 use core::ffi::CStr;
 use core::mem::offset_of;
+use reovim_features::ex_command::ExCommand;
 #[repr(C)]
 pub struct VimItem {
     value: Value,
@@ -554,9 +555,14 @@ fn list_scope_vars(scope: VarScope, first: &mut i32) {
     }
 }
 
-variable!(reovim_vars_get_string,(index:i32)->*mut u8,{
-    crate::value::control::reovim_value_get_string(slot(index)).cast_mut()
-});
+/// `get_vim_var_str()`: the text of a `v:` variable, up to the next text made from a number.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn get_vim_var_str(index: i32) -> *mut u8 {
+    with_vim_value(index, |value| safe_tv::get_string(value).as_ptr())
+        .unwrap_or(c"".as_ptr())
+        .cast_mut()
+        .cast()
+}
 /// A `v:` variable that holds a string.
 #[derive(Clone, Copy)]
 pub enum StringVariable {
@@ -1827,37 +1833,42 @@ variable!(reovim_vars_assert_error,(array:*const GArray)->(),{
     );
 });
 
-variable!(reovim_vars_ex_unlet,(command:*mut crate::value::abi_types::Exarg)->(),{
-    let command = command.cast::<userfunc::ExCommand>();
-    let force = (*command).force != 0;
+/// `ex_unlet()`: `:unlet`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_unlet(mut command: ExCommand<'_>) {
+    let force = command.forceit != 0;
     let flags = if force { retired::GLV_QUIET } else { 0 };
-    let arg = (*command).arg;
-    let skip = (*command).skip != 0;
-    let text = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
-    if let Some(end) = unletlock(text, skip, flags, VarAction::Unlet { force }) {
-        (*command).next = super::eval_host::next_command(arg.add(end));
+    let skip = command.skip != 0;
+    if let Some(end) = unletlock(command.arg_cstr(), skip, flags, VarAction::Unlet { force }) {
+        continue_after(&mut command, end);
     }
-});
-variable!(reovim_vars_ex_lock,(command:*mut crate::value::abi_types::Exarg)->(),{
-    let command = command.cast::<userfunc::ExCommand>();
-    let mut arg = (*command).arg;
-    let deep = if (*command).force != 0 {
+}
+/// Goes on with the command after the bar at `end` in the argument, if there is one.
+fn continue_after(command: &mut ExCommand<'_>, end: usize) {
+    let arg = command.arg_cstr();
+    let next = super::next_command(&arg[end..]).map(|next| arg.count_bytes() - next.count_bytes());
+    command.set_next_in_arg(next);
+}
+/// `ex_lockvar()`: `:lockvar` and `:unlockvar`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_lockvar(mut command: ExCommand<'_>) {
+    let mut cursor = Cursor::new(command.arg_cstr());
+    let deep = if command.forceit != 0 {
         -1
-    } else if (*arg).is_ascii_digit() {
-        let value =
-            crate::value::expression::text::reovim_getdigits_int(&mut arg, false, -1);
-        arg = whitespace(arg);
-        value
+    } else if cursor.peek().is_ascii_digit() {
+        let (deep, digits) = reovim_base::text::getdigits_i32_bytes(cursor.bytes(), false, -1);
+        cursor.advance_white(digits);
+        deep
     } else {
         2
     };
-    let lock = retired::reovim_evaluator_command_lock(command.cast());
-    let skip = (*command).skip != 0;
-    let text = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
-    if let Some(end) = unletlock(text, skip, 0, VarAction::Lock { lock, deep }) {
-        (*command).next = super::eval_host::next_command(arg.add(end));
+    let start = cursor.pos();
+    let lock = command.cmdidx == retired::CMD_LOCKVAR;
+    let skip = command.skip != 0;
+    if let Some(end) = unletlock(cursor.rest(), skip, 0, VarAction::Lock { lock, deep }) {
+        continue_after(&mut command, start + end);
     }
-});
+}
 variable!(reovim_vars_list_global,(first:*mut i32)->(),{
     reovim_vars_list_table(
         dict_table(crate::value::expression::evaluator::eval_host::global_dict()),
