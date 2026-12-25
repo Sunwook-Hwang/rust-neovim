@@ -195,17 +195,6 @@ pub(super) fn cleanup() {
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::retired::set_need_clean(false);
 }
-macro_rules! export {
-    ($name:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Host and editor-owned storage obey the Native autocommand lifetime contract.
-        pub unsafe fn $name($($arg:$ty,)* _h:*const core::ffi::c_void) -> $ret {
-            // SAFETY: Caller obeys the Neovim `autocmd` registry C ABI.
-            unsafe { ($body)() }
-        }
-    };
-}
-export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(&mut *ac));
 pub fn reovim_autocmd_cleanup(_h: *const core::ffi::c_void) {
     cleanup();
 }

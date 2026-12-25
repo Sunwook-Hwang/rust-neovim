@@ -69,34 +69,28 @@ pub(super) fn apply(
             if super::retired::shell_busy() && flags & (SHELL | SHELL_POST) != 0 {
                 break 'run;
             }
-            if super::reovim_autocmd_event_ignored(
+            if super::is_event_ignored(
                 event,
-                reovim_base::option_values::EVENTIGNORE
-                    .read()
-                    .as_ptr()
-                    .cast_mut()
-                    .cast(),
-                ptr::null(),
+                reovim_base::option_values::EVENTIGNORE.read().to_bytes(),
+                true,
             ) {
                 break 'run;
             }
             let mut win_ignore = false;
             if super::retired::EVENT_NAMES[event as usize].event <= 0 {
                 if buf == *super::CURRENT_BUFFER {
-                    win_ignore = super::reovim_autocmd_event_ignored(
-                        event,
-                        *field::<*mut u8>(*crate::autocmd::registration::WINDOW, WINDOW[1]),
-                        ptr::null(),
-                    );
+                    let eiw = *field::<*mut u8>(*crate::autocmd::registration::WINDOW, WINDOW[1]);
+                    win_ignore = super::groups::opt_cstr(eiw)
+                        .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false));
                 } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
                     // Ignored when every window that shows the buffer ignores the event.
                     win_ignore = !reovim_base::live_state::all_windows().any(|win| {
-                        win.buffer().is_some_and(|b| b.as_ptr() == buf)
-                            && !super::reovim_autocmd_event_ignored(
-                                event,
-                                *field::<*mut u8>(win.as_ptr(), WINDOW[1]),
-                                ptr::null(),
-                            )
+                        win.buffer().is_some_and(|b| b.as_ptr() == buf) && {
+                            let eiw = *field::<*mut u8>(win.as_ptr(), WINDOW[1]);
+                            !super::groups::opt_cstr(eiw).is_some_and(|s| {
+                                super::is_event_ignored(event, s.to_bytes(), false)
+                            })
+                        }
                     });
                 }
             }
@@ -356,22 +350,6 @@ pub(super) fn apply(
         result
     }
 }
-/// # Safety
-/// Arguments and actual editor-owned host state follow the Native autocommand contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
-) -> bool {
-    apply(event, fname, io, force, group, buf, eap, data)
-}
-
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&ENGINE_FLAGS`
