@@ -1,9 +1,8 @@
 //! Direct Rust methods replacing collapsed `OptionHost` C callback pointers.
 use super::*;
 use crate::{
-    script::api_object::HlAttrs,
     script::api_object::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
-    value::{Callback, Dict, List, Value, mbyte::Position},
+    value::{Dict, List, Value, mbyte::Position},
 };
 use core::ffi::c_void;
 
@@ -18,14 +17,6 @@ macro_rules! host_forward {
         #[inline]
         pub unsafe fn $name($($arg: $typ),*) $(-> $ret)? {
             // SAFETY: Caller obeys the forwarded upcall/module C-ABI contract on the main thread.
-            unsafe { $target($($arg),*) }
-        }
-    };
-    (with_messages $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $target:path) => {
-        $(#[$meta])*
-        #[inline]
-        pub unsafe fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Caller obeys the forwarded message C-ABI contract.
             unsafe { $target($($arg),*) }
         }
     };
@@ -98,10 +89,6 @@ pub(super) mod host_fns {
             core::slice::from_raw_parts(b, b_len),
         )
     });
-    #[inline]
-    pub fn completion_is_user_command(index: i32) -> bool {
-        index < 0
-    }
     #[inline]
     pub fn cmdline_color_error_limit() -> i32 {
         1
@@ -183,17 +170,10 @@ pub(super) mod host_fns {
         }
     });
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells as char_cells;
-    host_forward!(call digits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32 => {
-        let slice = core::ffi::CStr::from_ptr((*pp).cast()).to_bytes();
-        let (val, consumed) = reovim_base::text::getdigits_i32_bytes(slice, strict, def);
-        *pp = (*pp).add(consumed);
-        val
-    });
     host_forward!(call completion_translate_byte(c: i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_byte_buf(*crate::value::window::host::current_buf(), c));
     host_forward!(call menu_separator(name: *const u8) -> bool => {
         reovim_base::text::menu_is_separator_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
     });
-    host_forward!(completion_next_command(p: *const u8) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd);
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
     host_forward!(call option_as_tv(value: OptionValue, numbool: bool) -> Value => {
@@ -203,7 +183,6 @@ pub(super) mod host_fns {
     host_forward!(call script_heredoc(command: *mut c_void, cmd: *mut u8, script: bool) -> *mut List => crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command.cast(), cmd, script));
     host_forward!(cmdline_color_global_dictionary() -> *mut Dict => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
     host_forward!(cmdline_set_variable_character(c: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char);
-    host_forward!(call completion_hash_insert(ht: *mut crate::hashtab::HashTable, hi: *mut crate::hashtab::HashItem, key: *mut u8, hash: usize) => crate::hashtab::reovim_hash_add_item_full( ht, hi, key, hash ));
     host_forward!(call call_user_lua(xp: *mut c_void, result: *mut Value) => crate::upcalls::reovim_lua_user_expand(xp, result));
     host_forward!(call completion_lua_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32 => crate::upcalls::reovim_lua_expand_get_matches( count, results, ));
     host_forward!(call completion_lua_pattern(xp: *mut c_void) => crate::upcalls::reovim_lua_expand_pat(xp));
