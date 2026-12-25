@@ -2042,15 +2042,6 @@ pub(super) fn function_exists(name: &CStr) -> bool {
             && translated_function_exists(owned.as_ptr())
     }
 }
-function!(safe get_lambda_name,reovim_user_get_lambda_name,()->NativeString,{
-    let counter = fn_host::next_lambda_counter();
-    // SAFETY: `fn_host::lambda_buffer()` has at least 30 writable bytes on the main thread.
-    unsafe {
-        let out = core::slice::from_raw_parts_mut(fn_host::lambda_buffer(), 30);
-        let length = format_lambda_name_into(counter, out);
-        NativeString{data:fn_host::lambda_buffer(),len:length}
-    }
-});
 function!(register_luafunc,reovim_user_register_luafunc,(lua:i32)->*mut u8,{
     register_script_ref(crate::script::ScriptEngine::Lua, lua)
 });

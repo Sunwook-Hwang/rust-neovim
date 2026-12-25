@@ -162,7 +162,7 @@ type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *m
 
 pub(super) use crate::storage::buffer_retired::buf_hide;
 use crate::storage::buffer_retired::{bt_prompt, bt_quickfix, buflist_getfile, fileinfo};
-pub(super) use crate::value::expression::evaluator::retired::prompt_invoke_callback;
+pub(super) use crate::value::expression::evaluator::prompt::prompt_invoke_callback;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 use crate::command::ex_docmd_retired::do_cmdline;

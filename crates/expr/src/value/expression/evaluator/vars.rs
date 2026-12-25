@@ -344,7 +344,7 @@ variable!(reovim_vars_set_const,(name:*const u8,length:usize,input:*mut Value,co
                     name,
                     length,
                 )
-                || var_check_lock(e, i32::from((*item).flags), name, length)
+                || var_check_lock(i32::from((*item).flags), name, length)
             {
                 return;
             }
@@ -481,9 +481,6 @@ pub extern "C" fn reovim_vars_get_global_table() -> *mut HashTable {
 pub extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::vim_dict()
 }
-variable!(reovim_vars_get_name,(index:i32)->*mut u8,{
-    (*retired::var_runtime_host::vimvars().add(index as usize)).name
-});
 pub extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
     slot(index)
 }
@@ -528,19 +525,6 @@ variable!(reovim_vars_set_number,(index:i32,value:i64)->(),{
     let output = &mut *slot(index);
     output.clear();
     output.set_payload(TypedPayload::Number(value));
-});
-variable!(reovim_vars_set_bool,(index:i32,value:i32)->(),{
-    let output = &mut *slot(index);
-    output.clear();
-    output.set_payload(TypedPayload::Bool(value));
-});
-variable!(reovim_vars_set_special,(index:i32,value:i32)->(),{
-    let output = &mut *slot(index);
-    output.clear();
-    output.set_payload(TypedPayload::Special(value));
-});
-variable!(reovim_vars_set_partial,(index:i32,value:*mut Partial)->(),{
-    (*slot(index)).set_payload(TypedPayload::Partial(value));
 });
 variable!(reovim_vars_set_char,(character:i32)->(),{
     let mut buffer = [0u8; 22];
@@ -600,10 +584,6 @@ pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
         value.set_payload(TypedPayload::Text(text));
     });
 }
-variable!(reovim_vars_find_table,(name:*const u8,length:usize,key:*mut *const u8)->*mut HashTable,{
-    let mut dict = ptr::null_mut();
-    reovim_find_var_ht_dict(name, length, key, &mut dict)
-});
 variable!(reovim_vars_get_var_value,(name:*const u8)->*mut u8,{
     let item = reovim_find_var(
         name,

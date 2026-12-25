@@ -173,17 +173,6 @@ pub fn split_backtrace_frames(mut bytes: &[u8]) -> Vec<&[u8]> {
     }
 }
 
-/// # Safety
-/// Text is NULL or NUL-terminated.
-pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
-    if text.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-    let bytes = unsafe { CStr::from_ptr(text.cast()) }.to_bytes();
-    count_backtrace_frames(bytes)
-}
-
 fn check_backtrace_level() {
     if reovim_base::editor_globals::debug_backtrace_level() < 0 {
         reovim_base::editor_globals::set_debug_backtrace_level(0);

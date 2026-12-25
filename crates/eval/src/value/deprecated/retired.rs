@@ -15,7 +15,7 @@ pub(super) use crate::event::channel::retired::{
 use crate::startup::globals_retired::{firstbuf};
 pub(super) use crate::value::expression::evaluator::channel_builtins::channel_builtins_funcs_retired::f_jobstop;
 pub(super) use crate::value::expression::evaluator::job_start::job_start_funcs_retired::f_jobstart;
-pub(super) use crate::value::expression::evaluator::retired::find_job;
+pub(super) use crate::value::expression::evaluator::system::reovim_system_find_job as find_job;
 
 /// `kChannelStdinPipe` (channel_defs.h) and `kChannelPartRpc` (channel.h).
 pub(super) const CHANNEL_STDIN_PIPE: i32 = 0;

@@ -270,13 +270,14 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
     retired::assert_error(&msg_garray(&mut msg));
     (*ret).set_number(1);
 });
-builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
+/// `test_garbagecollect_now()`.
+pub(super) fn reovim_testing_garbagecollect() {
     if retired::get_vim_var_nr(retired::VV_TESTING) == 0 {
         retired::emsg_cstr(c"E1142: Calling test_garbagecollect_now() while v:testing is not set");
     } else {
         retired::garbage_collect(true);
     }
-});
+}
 builtin!(reovim_testing_write_list_log, (h, args, _ret), {
     let mut buffer = [0; 65];
     let text = reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());

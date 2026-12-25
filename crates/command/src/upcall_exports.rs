@@ -147,7 +147,7 @@ e_safe!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a));
 e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b));
 e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a));
 e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b));
-e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, edr::setting_native::evaluate(a, b, c));
+e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, crate::value::expression::evaluator::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c));
 
 e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));
 e!(reovim_upcall_l4e_cmd_get_arglist_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));

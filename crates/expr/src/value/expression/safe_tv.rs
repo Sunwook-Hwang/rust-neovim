@@ -213,7 +213,7 @@ pub(crate) fn values_equal(a: &Value, b: &Value, ic: bool) -> bool {
     unsafe { value_equal(ptr::from_ref(a).cast_mut(), ptr::from_ref(b).cast_mut(), ic) }
 }
 
-/// Safe wrapper around `eval_expr_ext` / `expression_evaluate` for 2-argument callbacks.
+/// Safe wrapper around `eval_expr_ext` for 2-argument callbacks.
 #[inline]
 pub(crate) fn eval_expr(
     expr: &mut Value,
@@ -223,7 +223,7 @@ pub(crate) fn eval_expr(
 ) -> bool {
     // SAFETY: `expr`, `argv` (2 active args + sentinel), and `ret` are live on the main thread.
     unsafe {
-        crate::value::expression::evaluator::retired::hosts::expression_evaluate(
+        crate::value::expression::evaluator::reovim_eval_expr_typval(
             expr,
             is_reduce,
             argv.as_mut_ptr(),
@@ -357,7 +357,7 @@ pub(crate) fn deep_copy_into(src: &mut Value, dst: &mut Value, ref_copy: bool, u
     // SAFETY: `src` and `dst` are valid `Value` references on the editor main thread.
     unsafe {
         let id = if use_copy_id {
-            crate::value::expression::evaluator::retired::get_copyID()
+            crate::value::expression::evaluator::next_copy_id()
         } else {
             0
         };

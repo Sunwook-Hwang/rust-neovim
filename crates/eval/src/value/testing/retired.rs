@@ -10,10 +10,10 @@ pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
+pub(super) use crate::value::expression::evaluator::gc::collect as garbage_collect;
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
     retired_encode_tv2echo as encode_tv2echo, retired_encode_tv2string as encode_tv2string,
 };
-pub(super) use crate::value::expression::evaluator::retired::garbage_collect;
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_assert_error as assert_error, entry_get_vim_var_nr as get_vim_var_nr,
     entry_get_vim_var_str as get_vim_var_str, entry_get_vim_var_tv as get_vim_var_tv,
@@ -34,6 +34,15 @@ pub(super) const VV_TESTING: i32 = 76;
 /// `ESTACK_NONE` of `estack_arg_T`.
 pub(super) const ESTACK_NONE: i32 = 0;
 
+/// `test_garbagecollect_now()`: takes no argument and gives no result.
+#[unsafe(no_mangle)]
+pub extern "C" fn f_test_garbagecollect_now(
+    _args: *mut Value,
+    _ret: *mut Value,
+    _data: *mut c_void,
+) {
+    super::reovim_testing_garbagecollect();
+}
 // C entry points of the retired file; each calls the Rust builtin.
 macro_rules! entry {
     ($($name:ident => $kernel:ident;)*) => {$(
@@ -60,6 +69,5 @@ entry! {
     f_assert_notmatch => reovim_testing_assert_notmatch;
     f_assert_report => reovim_testing_assert_report;
     f_assert_true => reovim_testing_assert_true;
-    f_test_garbagecollect_now => reovim_testing_garbagecollect;
     f_test_write_list_log => reovim_testing_write_list_log;
 }

@@ -58,7 +58,7 @@ pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
     })
 }
 
-pub(crate) fn prompt_invoke_callback() {
+pub fn prompt_invoke_callback() {
     let Some(mut cb_buf) = crate::value::window::host::curbuf_live_mut() else {
         return;
     };

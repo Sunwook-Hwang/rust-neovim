@@ -522,24 +522,6 @@ fn build_block_bytes(start: usize, text: &[u8], end: usize) -> Vec<u8> {
     out
 }
 
-pub(crate) fn reovim_builtin_block_string(
-    block: &crate::value::abi_types::BlockDefinition,
-) -> crate::decoration::ApiString {
-    let start = usize::try_from(block.start_spaces).unwrap_or(0);
-    let end = usize::try_from(block.end_spaces).unwrap_or(0);
-    let length = usize::try_from(block.text_length).unwrap_or(0);
-    let text = if length == 0 || block.text.is_null() {
-        &[]
-    } else {
-        // SAFETY: `block.text` is non-null and valid for `length` readable bytes.
-        unsafe { core::slice::from_raw_parts(block.text, length) }
-    };
-    let bytes = build_block_bytes(start, text, end);
-    let size = bytes.len();
-    let data = crate::value::duplicate_bytes(&bytes);
-    crate::decoration::ApiString { data, size }
-}
-
 struct ScopedValue(Value);
 
 impl Drop for ScopedValue {

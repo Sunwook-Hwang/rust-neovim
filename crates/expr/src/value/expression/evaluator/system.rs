@@ -334,7 +334,7 @@ pub(crate) fn reovim_system_job_callbacks(
     true
 }
 
-pub(crate) fn reovim_system_find_job(id: u64, show: bool) -> *mut u8 {
+pub fn reovim_system_find_job(id: u64, show: bool) -> *mut u8 {
     // SAFETY: Looks up `Channel` by `id` on the main thread; non-null `channel` points to a live `Channel` struct.
     let (channel, is_proc, stopped) = unsafe {
         let channel = crate::event::channel::find(id).cast::<u8>();

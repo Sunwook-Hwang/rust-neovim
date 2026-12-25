@@ -564,7 +564,7 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redra
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
 pub(super) use crate::value::control::reovim_value_dict_add_str as tv_dict_add_str;
 use crate::value::expression::callback_release;
-use crate::value::expression::evaluator::retired::set_ref_in_callback;
+use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_get_scriptlocal_funcname as get_scriptlocal_funcname;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
@@ -641,22 +641,6 @@ pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resi
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 pub(crate) use crate::value::window::retired::win_split;
 #[inline]
-pub(crate) extern "C-unwind" fn eval_to_string(
-    arg: *mut u8,
-    convert: bool,
-    use_sandbox: bool,
-) -> *mut u8 {
-    // SAFETY: Caller passes a NUL-terminated expression string on the editor main thread.
-    unsafe {
-        crate::value::expression::evaluator::retired::eval_to_string(
-            arg.cast(),
-            convert,
-            use_sandbox,
-        )
-        .cast()
-    }
-}
-#[inline]
 fn set_option_value_give_err(opt_idx: i32, value: OptionValue, opt_flags: i32) {
     // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
     unsafe {
@@ -708,7 +692,7 @@ pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
-use crate::value::expression::evaluator::retired::callback_call;
+use crate::value::expression::evaluator::reovim_callback_call as callback_call;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
@@ -1321,7 +1305,6 @@ pub(crate) mod setting_native {
     /// Former `SettingHost.runtime_flags` (`DIP_ALL`).
     pub(crate) const RUNTIME_FLAGS: i32 = 1;
     /// Former `SettingHost.evaluate`.
-    pub(crate) use super::eval_to_string as evaluate;
     /// Former `SettingHost.kind`.
     pub(crate) fn kind(kind: reovim_base::message_kind::MessageKind) {
         msg_ext_set_kind(kind)
@@ -1529,7 +1512,7 @@ pub mod filename_native {
         list_stack: *mut c_void,
     ) -> bool {
         // SAFETY: `set_ref_in_callback` marks GC references on the editor main thread.
-        unsafe { set_ref_in_callback(callback.cast(), copy, ht_stack, list_stack) }
+        unsafe { set_ref_in_callback(callback.cast(), copy, ht_stack.cast(), list_stack.cast()) }
     }
 }
 
@@ -1854,7 +1837,7 @@ pub(super) use crate::upcalls_l5_input::{
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as draw_tabline;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
 use crate::value::expression::evaluator::debugger::retired::entry_do_debug as do_debug;
-pub(super) use crate::value::expression::evaluator::retired::get_copyID;
+pub(super) use crate::value::expression::evaluator::next_copy_id as get_copyID;
 pub(super) use crate::value::expression::evaluator::retired::skip_expr;
 pub(super) use crate::value::expression::text::retired::entry_backslash_halve as backslash_halve;
 use crate::value::mbyte::retired::utf8len_tab;

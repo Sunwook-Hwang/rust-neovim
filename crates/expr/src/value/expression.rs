@@ -369,12 +369,15 @@ pub fn tv_get_lnum(tv: &Value) -> i32 {
     let before = reovim_base::editor_globals::did_emsg();
     let mut line = safe_tv::number_or_minus_one(tv) as i32;
     if line <= 0 && before == reovim_base::editor_globals::did_emsg() && tv.kind != NUMBER {
-        // SAFETY: `tv` is a live `Value` reference on the editor main thread.
-        let resolved = unsafe {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_line_position(tv)
+        let window = evaluator::retired::hosts::curwin();
+        let mut file = 0;
+        // SAFETY: the current window is live; the answer is null or a position that stays until the
+        // next look at one.
+        let position = unsafe {
+            evaluator::position::reovim_var2fpos(tv, true, &mut file, false, window.cast()).as_ref()
         };
-        if resolved != i64::MIN {
-            line = resolved as i32;
+        if let Some(position) = position {
+            line = position.line;
         }
     }
     line
@@ -431,16 +434,6 @@ pub fn vim_num_divide(a: i64, b: i64) -> i64 {
 #[inline]
 pub fn vim_num_modulus(a: i64, b: i64) -> i64 {
     if b == 0 { 0 } else { a.wrapping_rem(b) }
-}
-
-/// Pure character classification exported with the original C ABI.
-pub extern "C" fn reovim_eval_isdictc(c: i32) -> bool {
-    is_dict_char(c)
-}
-
-/// Pure character classification exported with the original C ABI.
-pub extern "C" fn reovim_eval_isnamec(c: i32) -> bool {
-    is_name_char(c)
 }
 
 /// Pure character classification exported with the original C ABI.
@@ -567,22 +560,6 @@ fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> *mut u
         duplicate_bytes(&with_nul[start..end as usize])
     }
 }
-expression!(char_from_string, reovim_char_from_string, (_e, s: *const u8, idx: i64) -> *mut u8, {
-    if s.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: caller passes a valid NUL-terminated C string when non-null.
-    let cstr = unsafe { CStr::from_ptr(s.cast()) };
-    char_from_string_cstr(cstr, idx)
-});
-expression!(string_slice, reovim_string_slice, (_e, s: *const u8, first: i64, last: i64, exclusive: bool) -> *mut u8, {
-    if s.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: caller passes a valid NUL-terminated C string when non-null.
-    let cstr = unsafe { CStr::from_ptr(s.cast()) };
-    string_slice_cstr(cstr, first, last, exclusive)
-});
 /// Pure Safe Rust scanner for environment variable name bytes using Vim's `g_chartab` (`0x20` = ID char).
 #[inline]
 pub fn scan_env_len_bytes(source: &[u8], chartab: &[u8; 256]) -> usize {
@@ -599,14 +576,6 @@ pub(crate) fn env_name_len(source: &[u8]) -> usize {
     };
     scan_env_len_bytes(source, chartab)
 }
-expression!(get_env_len, reovim_get_env_len, (e, arg: *mut *const u8) -> i32, {
-    // SAFETY: `*arg` is a valid NUL-terminated C string.
-    unsafe {
-        let len = env_name_len(CStr::from_ptr((*arg).cast()).to_bytes());
-        *arg = (*arg).add(len);
-        len as i32
-    }
-});
 /// Pure Safe Rust Vimscript identifier scanner matching `get_id_len`: returns `(id_len, next_offset)`
 /// where `next_offset` skips trailing spaces/tabs when `id_len != 0`.
 #[inline]
@@ -1031,10 +1000,6 @@ pub fn reovim_f_range(args: &mut [Value], ret: &mut Value) {
         i = i.wrapping_add(plan.stride);
     }
 }
-#[inline]
-pub(crate) fn reovim_non_zero_arg(arg: &Value) -> bool {
-    safe_tv::is_non_zero(arg)
-}
 /// Pure Safe Rust `splitmix32` PRNG step matching Vim's `srand()` seeding step.
 #[inline]
 pub fn splitmix32_step(state: &mut u32) -> u32 {
@@ -1118,7 +1083,7 @@ pub(crate) fn flatten_common(
                 ptr::null(),
                 src_list,
                 false,
-                crate::value::expression::evaluator::retired::get_copyID(),
+                crate::value::expression::evaluator::next_copy_id(),
             );
             ret.set_payload(TypedPayload::List(copied));
             if copied.is_null() {
@@ -1672,7 +1637,7 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
                 ptr::null(),
                 one,
                 false,
-                crate::value::expression::evaluator::retired::get_copyID(),
+                crate::value::expression::evaluator::next_copy_id(),
             );
             if one.is_null() {
                 return;
@@ -1748,7 +1713,7 @@ fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
                 ptr::null(),
                 one,
                 false,
-                crate::value::expression::evaluator::retired::get_copyID(),
+                crate::value::expression::evaluator::next_copy_id(),
             );
             if one.is_null() {
                 return;
@@ -2005,27 +1970,33 @@ pub fn callback_text(cb: &Callback) -> std::ffi::CString {
     text.truncate(99);
     CString::new(text).unwrap_or_default()
 }
-expression!(tv_dict_watcher_add, reovim_tv_dict_watcher_add, (_e, d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> (), {
-    // SAFETY: callback bytes transfer ownership to an allocated watcher linked at the existing queue tail.
+/// Watches the keys of `dict` that match `pattern`. The watcher takes the callback over.
+pub(crate) fn tv_dict_watcher_add(dict: &mut Dict, pattern: &[u8], callback: Callback) {
+    let watcher = DictWatcher {
+        callback,
+        pattern: crate::value::duplicate_bytes(pattern),
+        len: pattern.len(),
+        node: Queue {
+            next: ptr::null_mut(),
+            prev: ptr::null_mut(),
+        },
+        busy: false,
+        needs_free: false,
+    };
+    let head = &raw mut dict.watchers;
+    // SAFETY: the new allocation holds one watcher, and the neighbours in the queue of a live
+    // dictionary are its head or live watchers.
     unsafe {
-        if d.is_null() {
-            return;
-        }
         let w = crate::allocation::xmalloc(size_of::<DictWatcher>()).cast::<DictWatcher>();
-        ptr::copy_nonoverlapping(cb, ptr::addr_of_mut!((*w).callback), 1);
-        (*w).pattern = duplicate(pattern, len);
-        (*w).len = len;
-        (*w).busy = false;
-        (*w).needs_free = false;
-        let head = ptr::addr_of_mut!((*d).watchers);
-        let node = ptr::addr_of_mut!((*w).node);
+        w.write(watcher);
+        let node = &raw mut (*w).node;
         let tail = (*head).prev;
         (*node).prev = tail;
         (*node).next = head;
         (*tail).next = node;
         (*head).prev = node;
     }
-});
+}
 expression!(tv_dict_watcher_free, reovim_tv_dict_watcher_free, (e, w: *mut DictWatcher) -> (), {
     // SAFETY: detached owned watcher releases callback, pattern, then its allocation once.
     unsafe {
@@ -2034,14 +2005,15 @@ expression!(tv_dict_watcher_free, reovim_tv_dict_watcher_free, (e, w: *mut DictW
         crate::allocation::xfree(w.cast());
     }
 });
+fn watcher_pattern(w: &DictWatcher) -> &[u8] {
+    if w.len == 0 {
+        return &[];
+    }
+    // SAFETY: `w.pattern` is valid for `w.len` bytes.
+    unsafe { core::slice::from_raw_parts(w.pattern, w.len) }
+}
 fn tv_dict_watcher_matches(w: &DictWatcher, key: &CStr) -> bool {
-    let pattern = if w.len == 0 {
-        &[]
-    } else {
-        // SAFETY: `w.pattern` is valid for `w.len` bytes.
-        unsafe { core::slice::from_raw_parts(w.pattern, w.len) }
-    };
-    dict_watcher_pattern_matches(pattern, key.to_bytes())
+    dict_watcher_pattern_matches(watcher_pattern(w), key.to_bytes())
 }
 #[inline]
 fn watcher(node: *mut Queue) -> *mut DictWatcher {
@@ -2059,42 +2031,32 @@ unsafe fn unlink(node: *mut Queue) {
         (*prev).next = next;
     }
 }
-expression!(tv_dict_watcher_remove, reovim_tv_dict_watcher_remove, (e, d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> bool, {
-    // SAFETY: traversal tracks earlier busy watchers and defers freeing when the queue is busy.
+/// Ends the first watch of `dict` with this pattern and callback: at once, or after the
+/// notification that is under way. False when there is none.
+pub(crate) fn tv_dict_watcher_remove(dict: &mut Dict, pattern: &[u8], callback: &Callback) -> bool {
+    let head = &raw mut dict.watchers;
+    let mut busy = false;
+    // SAFETY: the queue of a live dictionary holds live watchers, each with a pattern of `len`
+    // bytes, and leads back to its head. A watcher is freed after it left the queue.
     unsafe {
-        if d.is_null() {
-            return false;
-        }
-        let pat = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(pattern, len)
-        };
-        let head = ptr::addr_of_mut!((*d).watchers);
         let mut node = (*head).next;
-        let mut busy = false;
         while node != head {
             let w = watcher(node);
             busy |= (*w).busy;
-            let w_pat = if (*w).len == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts((*w).pattern, (*w).len)
-            };
-            if callback_equal(&(*w).callback, &*cb) && w_pat == pat {
+            if callback_equal(&(*w).callback, callback) && watcher_pattern(&*w) == pattern {
                 if busy {
                     (*w).needs_free = true;
                 } else {
                     unlink(node);
-                    tv_dict_watcher_free(e, w);
+                    reovim_tv_dict_watcher_free(w);
                 }
                 return true;
             }
             node = (*node).next;
         }
-        false
     }
-});
+    false
+}
 expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut Dict, key: *const u8, new_value: *mut Value, old_value: *mut Value) -> (), {
     // SAFETY: retains dictionary during callbacks; `key` is NUL-terminated; queue iteration saves `next` before callbacks.
     unsafe {
@@ -2130,7 +2092,7 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
             if !(*w).busy && tv_dict_watcher_matches(&*w, key_cstr) {
                 let mut ret = empty_value();
                 (*w).busy = true;
-                crate::value::expression::evaluator::retired::callback_call(
+                crate::value::expression::evaluator::reovim_callback_call(
                     ptr::addr_of_mut!((*w).callback).cast(),
                     3,
                     args.as_mut_ptr().cast(),
@@ -2894,7 +2856,7 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
             .is_none_or(|ptr| {
                 // SAFETY: `as_partial_ptr()` returned a non-null `Partial` pointer from a `PARTIAL` `Value`.
                 unsafe {
-                    let p = crate::value::expression::evaluator::retired::hosts::expression_partial_name(ptr);
+                    let p = crate::value::expression::evaluator::reovim_partial_name(ptr.cast());
                     p.is_null() || *p == 0
                 }
             }),

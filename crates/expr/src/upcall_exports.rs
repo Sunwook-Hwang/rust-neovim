@@ -47,14 +47,14 @@ e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip:
 e!(reovim_upcall_l4e_x_iteration_eval, (_h: CV, arg: U, error: *mut B, cmd: V, ctx: *mut EvalArg) -> V, Box::into_raw(ei::reovim_iteration_eval(core::ffi::CStr::from_ptr(arg.cast()), &mut *error, cmd.cast::<crate::value::abi_types::ExCommand>().as_mut(), &mut *ctx)).cast());
 e!(reovim_upcall_l4e_x_iteration_next, (_h: CV, state: V, arg: *mut u8) -> B, ei::reovim_iteration_next(&mut *state.cast(), core::ffi::CStr::from_ptr(arg.cast())));
 e!(reovim_upcall_l4e_x_iteration_free, (_h: CV, state: V), ei::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
-e!(reovim_upcall_l4e_x_free_for_info, (state: V), er::free_for_info(state));
+e!(reovim_upcall_l4e_x_free_for_info, (state: V), ei::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
 e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_user_get_funccal_local_ht, () -> *mut HashTable, eu::reovim_user_get_funccal_local_ht());
-e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eur::entry_func_tbl_get());
-e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eur::entry_get_current_funccal());
-e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eur::entry_do_return(cmd, reanimate, is_cmd, value));
-e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eur::entry_get_return_cmd(value));
-e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eur::entry_get_user_func_name(ctx, idx));
+e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
+e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
+e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
+e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eu::reovim_user_get_return_cmd(value));
+e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evr::entry_set_vim_var_char(c));
 e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
 e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakadd(eap.cast()));
@@ -250,8 +250,8 @@ mod c6b {
     e!(reovim_upcall_l4e_e_set_vim_var_list, (a: N, b: *mut crate::value::List), ee::direct::set_vim_var_list(a, b));
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
     e!(reovim_upcall_l4e_e_valid_varname, (a: U) -> B, ee::reovim_valid_varname(a));
-    e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ee::retired::call_func_retlist(a, b, c));
-    e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ee::retired::call_func_retstr(a, b, c));
+    e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retlist(a.cast(), b, c.cast()).cast());
+    e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retstr(a.cast(), b, c.cast()).cast());
     #[cfg(feature = "exitfree")]
     #[cfg(feature = "exitfree")]
     e!(
@@ -259,21 +259,25 @@ mod c6b {
         (),
         ee::retired::eval_clear()
     );
-    e!(reovim_upcall_l4e_e_eval_expr, (a: V, b: V) -> V, ee::retired::eval_expr(a, b));
-    e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ee::retired::eval_foldexpr(a, b));
+    e!(reovim_upcall_l4e_e_eval_expr, (a: V, b: V) -> V, ee::lifecycle::eval_expr(core::ffi::CStr::from_ptr(a.cast()), b.cast::<crate::value::abi_types::ExCommand>().as_mut()).cast());
+    e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ep2::reovim_eval_foldexpr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
     e!(reovim_upcall_l4e_e_eval_has_provider, (a: U, b: B) -> B, ee::provider::direct::eval_has_provider(a, b));
-    e!(reovim_upcall_l4e_e_eval_init, (), ee::retired::eval_init());
-    e!(reovim_upcall_l4e_e_eval_to_string, (a: V, b: B, c: B) -> V, ee::retired::eval_to_string(a, b, c));
-    e!(reovim_upcall_l4e_e_eval_to_string_safe, (a: V, b: B, c: B) -> V, ee::retired::eval_to_string_safe(a, b, c));
-    e!(reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::retired::get_echo_hl_id());
-    e!(reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::retired::last_set_msg(a));
-    e!(reovim_upcall_l4e_e_set_argv_var, (a: V, b: N), ee::retired::set_argv_var(a, b));
-    e!(reovim_upcall_l4e_e_set_context_for_expr, (a: V, b: V, c: N), ee::retired::set_context_for_expression(a, b, c));
+    e!(
+        reovim_upcall_l4e_e_eval_init,
+        (),
+        ee::lifecycle::eval_init()
+    );
+    e!(reovim_upcall_l4e_e_eval_to_string, (a: V, b: B, c: B) -> V, ee::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c).cast());
+    e!(reovim_upcall_l4e_e_eval_to_string_safe, (a: V, b: B, c: B) -> V, ep2::reovim_eval_to_string_safe(a.cast(), b, c).cast());
+    e!(reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::message::get_echo_hl_id());
+    e!(reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::message::last_set_msg(a));
+    e!(reovim_upcall_l4e_e_set_argv_var, (a: V, b: N), ee::lifecycle::set_argv_var(if a.is_null() || b <= 0 { &[] } else { core::slice::from_raw_parts(a.cast::<*mut u8>(), b as usize) }));
+    e!(reovim_upcall_l4e_e_set_context_for_expr, (a: V, b: V, c: N), ee::completion::reovim_expression_context(a.cast(), b.cast(), c));
     e!(
         reovim_upcall_l4e_e_timer_teardown,
         (),
-        ee::retired::timer_teardown()
+        ee::timer::reovim_timer_teardown()
     );
     e!(reovim_upcall_l4e_e_gc_collect, (a: B) -> B, ee::gc::collect(a));
     e!(reovim_upcall_l4e_e_gc_item, (a: *mut Tv, b: N, c: V, d: V) -> B, ee::gc::reovim_gc_item(&*a, b, c.cast::<*mut ee::gc::HashStack>().as_mut(), d.cast::<*mut ee::gc::ListStack>().as_mut()));
@@ -428,7 +432,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                 vval.cast::<u8>()
             } else {
                 *base.add(32).cast::<*mut c_void>() = vval;
-                crate::value::expression::evaluator::retired::hosts::expression_partial_name(vval)
+                crate::value::expression::evaluator::reovim_partial_name(vval.cast())
             };
             crate::value::expression::evaluator::eval_host::call_func(
                 name,

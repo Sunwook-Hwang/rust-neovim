@@ -135,8 +135,8 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as upda
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
 use crate::value::expression::callback_release;
-use crate::value::expression::evaluator::retired::callback_call;
-use crate::value::expression::evaluator::retired::set_ref_in_callback;
+use crate::value::expression::evaluator::reovim_callback_call as callback_call;
+use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
 use crate::value::expression::text::retired::entry_getwhitecols as getwhitecols;
 use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
 use crate::value::expression::text::retired::entry_vim_str2nr as vim_str2nr;

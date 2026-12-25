@@ -204,11 +204,13 @@ pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
 pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
     if e.arg().is_empty() {
         reovim_base::editor_globals::add_emsg_off(1);
-        // SAFETY: The expression is an owned copy, and a non-null result is owned NUL-terminated text.
+        let value = crate::value::expression::evaluator::lifecycle::eval_to_string(
+            c"g:colors_name",
+            false,
+            false,
+        );
+        // SAFETY: A non-null result is owned NUL-terminated text.
         let name = unsafe {
-            let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast());
-            let value = super::ex_docmd_retired::eval_to_string(expr, false, false);
-            reovim_xfree(expr.cast());
             let name =
                 (!value.is_null()).then(|| core::ffi::CStr::from_ptr(value.cast()).to_owned());
             reovim_xfree(value.cast());

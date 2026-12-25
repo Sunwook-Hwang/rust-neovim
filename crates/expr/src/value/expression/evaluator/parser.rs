@@ -1375,16 +1375,6 @@ pub fn check_luafunc_name_bytes(source: &[u8], paren: bool) -> i32 {
 
 /// # Safety
 /// `source` is a valid NUL-terminated C string per caller contract.
-pub unsafe extern "C-unwind" fn reovim_skip_luafunc_name(source: *const u8) -> *const u8 {
-    // SAFETY: `source` is a valid NUL-terminated C string per caller contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        source.add(skip_luafunc_name_bytes(bytes))
-    }
-}
-
-/// # Safety
-/// `source` is a valid NUL-terminated C string per caller contract.
 pub unsafe extern "C-unwind" fn reovim_check_luafunc_name(source: *const u8, paren: bool) -> i32 {
     // SAFETY: `source` is a valid NUL-terminated C string per caller contract.
     let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
@@ -1564,18 +1554,6 @@ fn with_buf_line_bytes(buffer: *mut c_void, line: i32, f: impl FnOnce(&[u8], boo
         core::ffi::CStr::from_ptr(s.cast()).to_bytes()
     };
     f(bytes, arabic)
-}
-
-/// # Safety
-/// `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
-pub unsafe extern "C-unwind" fn reovim_buf_byteidx_to_charidx(
-    buffer: *mut c_void,
-    line: i32,
-    byte: i32,
-) -> i32 {
-    with_buf_line_bytes(buffer, line, |bytes, arabic| {
-        byteidx_to_charidx_bytes(bytes, byte, |rest| cluster_len_slice_bytes(rest, arabic))
-    })
 }
 
 /// # Safety
@@ -2168,19 +2146,6 @@ pub fn is_builtin_function_bytes(name: &[u8]) -> bool {
     !name.contains(&b'#')
 }
 
-/// # Safety
-/// Caller supplies a NUL-terminated string (if `length == -1`) or `length` readable bytes.
-pub unsafe extern "C-unwind" fn reovim_builtin_function(name: *const u8, length: i32) -> bool {
-    // SAFETY: Caller supplies a NUL-terminated string (if `length == -1`) or `length` readable bytes.
-    let bytes = unsafe {
-        if length == -1 {
-            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
-        } else {
-            core::slice::from_raw_parts(name, length as usize)
-        }
-    };
-    is_builtin_function_bytes(bytes)
-}
 /// Pure Safe Rust script-prefix length (`<SID>`/`<SNR>` case-insensitively -> 5, `s:` -> 2, else 0).
 #[inline]
 pub fn eval_fname_script_bytes(name: &[u8]) -> i32 {
@@ -3121,30 +3086,6 @@ pub(super) fn conv_error_entries(
     }
 }
 
-/// # Safety
-/// `message` and `object` are NUL-terminated; `stack` is a live `ConversionStack`.
-pub unsafe extern "C-unwind" fn reovim_conv_error(
-    message: *const u8,
-    stack: *const c_void,
-    object: *const u8,
-) -> i32 {
-    // SAFETY: `message` and `object` are NUL-terminated; `stack` is a live `ConversionStack`.
-    let (message, entries, object) = unsafe {
-        let mut size = 0usize;
-        let ptr = encoding::retired::reovim_codec_stack(stack, &mut size);
-        let entries = if size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(ptr, size)
-        };
-        (
-            CStr::from_ptr(message.cast()),
-            entries,
-            CStr::from_ptr(object.cast()),
-        )
-    };
-    conv_error_entries(message, entries, object)
-}
 pub use crate::value::abi_types::ScriptContext;
 parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
     with_saved_funccal(|| {

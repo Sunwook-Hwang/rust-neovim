@@ -2540,6 +2540,18 @@ fn read_only_error(flags: i32) -> Option<&'static CStr> {
         None
     }
 }
+/// Reports a variable that is locked or cannot change.
+///
+/// # Safety
+/// `name` is valid for `len` bytes, or a terminated text for one of the special lengths.
+unsafe fn var_check_lock(flags: i32, name: *const u8, len: usize) -> bool {
+    let Some(message) = locked_error(flags) else {
+        return false;
+    };
+    // SAFETY: the caller keeps the contract above.
+    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
+    true
+}
 fn locked_error(flags: i32) -> Option<&'static CStr> {
     (flags & 8 != 0).then_some(c"E1122: Variable is locked: %.*s")
 }
@@ -2548,14 +2560,6 @@ evaluation!(var_check_ro, reovim_var_check_ro, (e, flags: i32, name: *const u8, 
         return false;
     };
     // SAFETY: the caller's name, of `len` bytes or as `len` says.
-    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
-    true
-});
-evaluation!(var_check_lock, reovim_var_check_lock, (e, flags: i32, name: *const u8, len: usize) -> bool, {
-    let Some(message) = locked_error(flags) else {
-        return false;
-    };
-    // SAFETY: as above.
     unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
     true
 });
@@ -3736,7 +3740,6 @@ pub(crate) fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"dict");
         return;
     }
-    let frame = EvaluatorFrame::new();
     let Some(dict) = TypvalRef::from_ref(&args[0]).as_dict_ptr() else {
         variable_error(
             c"E46: Cannot change read-only variable \"%.*s\"",
@@ -3756,16 +3759,9 @@ pub(crate) fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
         return;
     };
-    // SAFETY: `dict` is a non-null live `Dict` and `key` is NUL-terminated.
-    unsafe {
-        tv_dict_watcher_add(
-            &frame.expression,
-            dict,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            &callback,
-        );
-    }
+    // SAFETY: the argument holds the live dictionary, and nothing else uses it here.
+    let dict = unsafe { &mut *dict };
+    tv_dict_watcher_add(dict, key.to_bytes(), callback);
 }
 
 pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
@@ -3784,24 +3780,17 @@ pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
     let Some(key) = safe_tv::get_string_buf(&args[1], &mut buf) else {
         return;
     };
-    let frame = EvaluatorFrame::new();
     let Some(mut callback) = callback_of_value(&args[2]) else {
         return;
     };
-    // SAFETY: `args[0]` was validated as `DICT`, `key` is NUL-terminated, and `callback` is freed.
-    let removed = unsafe {
-        let ok = tv_dict_watcher_remove(
-            &frame.expression,
-            TypvalRef::from_ref(&args[0])
-                .as_dict_ptr()
-                .unwrap_or(ptr::null_mut()),
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            &callback,
-        );
-        callback_release(&mut callback);
-        ok
-    };
+    let removed = TypvalRef::from_ref(&args[0])
+        .as_dict_ptr()
+        .is_some_and(|dict| {
+            // SAFETY: the argument holds the live dictionary, and nothing else uses it here.
+            let dict = unsafe { &mut *dict };
+            tv_dict_watcher_remove(dict, key.to_bytes(), &callback)
+        });
+    callback_release(&mut callback);
     if !removed {
         safe_tv::emit_error(c"Couldn't find a watcher matching key and callback");
     }

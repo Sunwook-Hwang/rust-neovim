@@ -37,10 +37,6 @@ pub(crate) fn did_echo_string_emsg_set(val: bool) {
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
-pub(crate) unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
-    // SAFETY: `eval_msgpack_type_lists` is initialized on the editor main thread.
-    unsafe { (*eval_msgpack_type_lists.get())[MP_STRING] }
-}
 pub(crate) fn reovim_codec_json_error(kind: i32, text: &[u8]) {
     let fmt = if kind == 0 {
         c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
@@ -65,32 +61,6 @@ pub(crate) unsafe extern "C" fn reovim_codec_stack(
         let stack = stack.cast::<ConversionStack>();
         *size = (*stack).size;
         (*stack).items
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_codec_path(
-    kind: i32,
-    index: i32,
-    key: *const u8,
-) -> *const u8 {
-    use crate::message::{FormatArg, format_to_buf};
-    // SAFETY: `IObuff` provides `IOSIZE` writable bytes on the main thread and `key` is NUL-terminated when used.
-    unsafe {
-        let buffer = IObuff.get().cast::<u8>();
-        let out = core::slice::from_raw_parts_mut(buffer, IOSIZE);
-        match kind {
-            0 => format_to_buf(out, c"key %s", &[FormatArg::from_ptr(key)]),
-            1 => format_to_buf(out, c"index %i", &[FormatArg::Signed(i64::from(index))]),
-            2 => format_to_buf(
-                out,
-                c"key %s at index %i from special map",
-                &[
-                    FormatArg::from_ptr(key),
-                    FormatArg::Signed(i64::from(index)),
-                ],
-            ),
-            _ => format_to_buf(out, c"argument %i", &[FormatArg::Signed(i64::from(index))]),
-        };
-        buffer
     }
 }
 pub use super::super::{

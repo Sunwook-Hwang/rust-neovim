@@ -53,7 +53,7 @@ use crate::value::textformat::retired::entry_has_format_option as has_format_opt
 pub(super) fn eval_to_number(expr: &core::ffi::CStr, simple: bool) -> i64 {
     // SAFETY: `expr` is a valid NUL-terminated expression string; editor evaluator is live.
     unsafe {
-        crate::value::expression::evaluator::retired::eval_to_number(
+        crate::value::expression::evaluator::reovim_eval_to_number(
             expr.as_ptr().cast_mut().cast(),
             simple,
         )

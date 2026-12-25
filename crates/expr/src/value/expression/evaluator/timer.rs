@@ -116,7 +116,7 @@ impl TimerRecord {
         unsafe {
             crate::event::watchers::entry_time_watcher_start(
                 self.watcher_ptr(),
-                hosts::reovim_timer_due_cb,
+                reovim_timer_due,
                 timeout,
                 timeout,
             );
@@ -149,10 +149,6 @@ pub(super) fn for_each_timer_callback(mut visit: impl FnMut(&Callback)) {
     for_each_timer(|timer| {
         visit(&timer.callback.borrow());
     });
-}
-
-pub fn reovim_timer_find(number: i64) -> *mut u8 {
-    find_timer(number).map_or(ptr::null_mut(), |t| Rc::as_ptr(&t).cast_mut().cast())
 }
 
 fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
@@ -194,12 +190,16 @@ pub(crate) fn reovim_timer_stop(timer: &TimerRecord) {
     unsafe {
         crate::event::watchers::entry_time_watcher_close(
             timer.watcher_ptr(),
-            Some(super::retired::timer_close_cb),
+            Some(reovim_timer_closed),
         );
     }
 }
 
-pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_void) {
+/// Releases the record of a timer whose watcher is closed.
+///
+/// # Safety
+/// `data` is null or the record that the watcher was started with.
+unsafe extern "C" fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_void) {
     let Some(raw) = ptr::NonNull::new(data.cast::<TimerRecord>()) else {
         return;
     };
@@ -240,7 +240,11 @@ pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: Callback) 
     key
 }
 
-pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) {
+/// The due time of a timer.
+///
+/// # Safety
+/// `data` is null or the record of a live timer.
+unsafe extern "C" fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) {
     let Some(raw) = ptr::NonNull::new(data.cast::<TimerRecord>()) else {
         return;
     };

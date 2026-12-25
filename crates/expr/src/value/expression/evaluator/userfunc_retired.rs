@@ -40,7 +40,7 @@ pub(super) unsafe fn get_sourced_lnum(
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
 pub(super) use crate::runtime::retired::c_estack_push_ufunc as estack_push_ufunc;
-pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
+pub(super) use crate::value::expression::evaluator::message::last_set_msg;
 
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 

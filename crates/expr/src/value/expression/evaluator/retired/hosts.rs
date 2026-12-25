@@ -207,15 +207,6 @@ unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
 }
 
 // --- reovim_expression_host -------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8, n: i32) {
-    // SAFETY: Caller passes a valid NUL-terminated format string with one integer specifier.
-    unsafe {
-        crate::message::semsg_fmt(
-            core::ffi::CStr::from_ptr(fmt.cast()),
-            &[crate::message::FormatArg::Signed(i64::from(n))],
-        );
-    }
-}
 /// Reports `format`, whose `%.*s` is `text`: a part of a longer string, so its length counts and
 /// no NUL need follow it.
 pub(crate) fn prefix_error(format: &core::ffi::CStr, text: &[u8]) {
@@ -226,30 +217,6 @@ pub(crate) fn prefix_error(format: &core::ffi::CStr, text: &[u8]) {
             crate::message::FormatArg::Bytes(text),
         ],
     );
-}
-pub(crate) unsafe extern "C" fn reovim_expression_line_count(buf: *const c_void) -> i64 {
-    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
-    unsafe {
-        i64::from(
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut())
-                .read(reovim_state::typed_refs::buf::LINES),
-        )
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_expression_line_position(
-    tv: *const crate::value::Value,
-) -> i64 {
-    let mut fnum = 0i32;
-    let win = curwin();
-    // SAFETY: Caller supplies a valid `Value` pointer on the editor main thread.
-    unsafe {
-        let p = super::var2fpos(tv.cast(), true, (&raw mut fnum).cast(), false, win);
-        if p.is_null() {
-            i64::MIN
-        } else {
-            i64::from(p.cast::<i32>().read())
-        }
-    }
 }
 /// Pure Safe Rust bounded single-`%s` formatter into a NUL-terminated buffer `dst`.
 pub(crate) fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
@@ -317,28 +284,14 @@ pub(crate) unsafe extern "C" fn tv_get_float_chk(
         crate::value::headers::reovim_header_checked_float(tv, ret, reovim_header_float_error)
     }
 }
-pub(crate) unsafe fn expression_evaluate(
-    expr: *const crate::value::Value,
-    want_func: bool,
-    argv: *mut crate::value::Value,
-    argc: i32,
-    ret: *mut crate::value::Value,
-) -> i32 {
-    // SAFETY: Caller supplies valid `expr`, `argv[..argc]`, and `ret` pointers on the main thread.
-    unsafe { super::eval_expr_typval(expr.cast(), want_func, argv.cast(), argc, ret.cast()) }
-}
-pub unsafe fn expression_partial_name(p: *const c_void) -> *const u8 {
-    // SAFETY: Caller supplies a valid `partial_T*` on the editor main thread.
-    unsafe { super::partial_name(p.cast_mut()).cast() }
-}
 
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
 pub(crate) unsafe extern "C" fn reovim_parser_window_context(
     window: *const c_void,
-) -> super::ScriptContext {
+) -> crate::value::expression::evaluator::parser::ScriptContext {
     const FOLDEXPR_CTX: reovim_state::typed_refs::FieldOffset<
         reovim_state::typed_refs::WindowTag,
-        super::ScriptContext,
+        crate::value::expression::evaluator::parser::ScriptContext,
     > = reovim_state::typed_refs::FieldOffset::new(W_FOLDEXPR_CONTEXT);
     // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
     unsafe {
@@ -464,10 +417,6 @@ pub(crate) fn reovim_timer_new_queue() -> *mut c_void {
         .cast()
     }
 }
-pub(crate) unsafe extern "C" fn reovim_timer_due_cb(watcher: *mut c_void, data: *mut c_void) {
-    // SAFETY: Caller invokes libuv timer callback with live watcher and `TimerRecord` pointer.
-    unsafe { super::timer_due_cb(watcher, data) }
-}
 
 pub static reovim_timer_host: u8 = 0;
 
@@ -475,46 +424,11 @@ pub static reovim_timer_host: u8 = 0;
 pub static reovim_prompt_host: u8 = 0;
 
 // --- reovim_system_host -----------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 {
-    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-            .read(reovim_state::typed_refs::buf::LINES)
-    }
-}
 pub(crate) fn reovim_system_missing_buffer(number: i64) {
     crate::message::semsg_fmt(
         reovim_base::errors::E_NOBUFNR,
         &[crate::message::FormatArg::Signed(number)],
     );
-}
-pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
-    // SAFETY: Caller supplies null or NUL-terminated `text` on the editor main thread.
-    unsafe {
-        use crate::message::{FormatArg, semsg_fmt};
-        match code {
-            0 => _ = semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::from_ptr(text)]),
-            1 => _ = emsg_cstr(reovim_base::errors::E_INVARG),
-            3 => _ = emsg_cstr(reovim_base::errors::E_INVCHANJOB),
-            4 => _ = emsg_cstr(reovim_base::errors::E_INVCHAN),
-            _ => {
-                let mut buf = [0u8; IOSIZE];
-                let cmd_bytes = if text.is_null() {
-                    b"(null)".as_slice()
-                } else {
-                    core::ffi::CStr::from_ptr(text.cast()).to_bytes()
-                };
-                format_single_s(&mut buf, b"'%s' is not executable", cmd_bytes);
-                semsg_fmt(
-                    reovim_base::errors::E_INVARGNVAL,
-                    &[
-                        FormatArg::Str(c"cmd"),
-                        FormatArg::Str(core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"")),
-                    ],
-                );
-            }
-        }
-    }
 }
 pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
     // SAFETY: Caller supplies a valid NUL-terminated command string on the editor main thread.

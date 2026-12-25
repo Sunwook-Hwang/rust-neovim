@@ -379,11 +379,6 @@ pub(crate) fn reovim_evaluator_redraw_some() {
     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID)
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_sourcing(eap: *const c_void) -> bool {
-    // SAFETY: Caller supplies a valid `exarg_T*` on the editor main thread.
-    unsafe { sourcing_a_script(eap.cast_mut().cast()) != 0 }
-}
-
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as reovim_evaluator_aborting;
 
 pub(crate) fn reovim_evaluator_lua_callback(ref_id: i32) -> bool {
