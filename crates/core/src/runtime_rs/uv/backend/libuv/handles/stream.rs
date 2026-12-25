@@ -91,26 +91,47 @@ const UV_PIPE_NO_TRUNCATE: u32 = 1;
 struct SocketStorage([u8; 128]);
 
 impl SocketStorage {
-    fn for_address(address: SocketAddr) -> UvResult<Self> {
+    fn for_address(address: SocketAddr) -> Self {
         let mut storage = Self([0; 128]);
-        let name = CString::new(address.ip().to_string()).map_err(|_| INVALID)?;
-        let port = i32::from(address.port());
-        let raw = storage.0.as_mut_ptr().cast();
-        // SAFETY: this sockaddr_storage is suitably aligned and large enough for v4 and v6.
         match address {
-            SocketAddr::V4(_) => status(unsafe { ffi::uv_ip4_addr(name.as_ptr(), port, raw) })?,
-            SocketAddr::V6(address) => {
-                status(unsafe { ffi::uv_ip6_addr(name.as_ptr(), port, raw) })?;
-                // sin6_flowinfo and sin6_scope_id are at byte offsets 4 and 24 respectively.
-                storage.0[4..8].copy_from_slice(&address.flowinfo().to_be_bytes());
-                storage.0[24..28].copy_from_slice(&address.scope_id().to_ne_bytes());
+            SocketAddr::V4(addr) => {
+                let bytes = &mut storage.0[..16];
+                write_sockaddr_family(bytes, AF_INET);
+                bytes[2..4].copy_from_slice(&addr.port().to_be_bytes());
+                bytes[4..8].copy_from_slice(&addr.ip().octets());
+            }
+            SocketAddr::V6(addr) => {
+                let bytes = &mut storage.0[..28];
+                write_sockaddr_family(bytes, AF_INET6);
+                bytes[2..4].copy_from_slice(&addr.port().to_be_bytes());
+                bytes[4..8].copy_from_slice(&addr.flowinfo().to_be_bytes());
+                bytes[8..24].copy_from_slice(&addr.ip().octets());
+                bytes[24..28].copy_from_slice(&addr.scope_id().to_ne_bytes());
             }
         }
-        Ok(storage)
+        storage
     }
 
     fn ptr(&self) -> *const c_void {
         self.0.as_ptr().cast()
+    }
+}
+
+const AF_INET: u16 = 2;
+
+fn write_sockaddr_family(buf: &mut [u8], family: u16) {
+    if cfg!(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "aix"
+    )) {
+        buf[0] = buf.len() as u8;
+        buf[1] = family as u8;
+    } else {
+        buf[0..2].copy_from_slice(&family.to_ne_bytes());
     }
 }
 
@@ -154,7 +175,7 @@ pub(in crate::runtime_rs::uv) fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<S
         u16::from_ne_bytes([bytes[0], bytes[1]])
     };
     match family {
-        2 if bytes.len() >= 8 => Some(SocketAddr::V4(SocketAddrV4::new(
+        AF_INET if bytes.len() >= 8 => Some(SocketAddr::V4(SocketAddrV4::new(
             Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]),
             u16::from_be_bytes([bytes[2], bytes[3]]),
         ))),
@@ -259,7 +280,7 @@ pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
 
 pub fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    let address = SocketStorage::for_address(address)?;
+    let address = SocketStorage::for_address(address);
     // SAFETY: the registry keeps handle live, and address lives through bind.
     status(unsafe { ffi::uv_tcp_bind(handle, address.ptr(), 0) })
 }
@@ -394,7 +415,7 @@ unsafe extern "C" fn completed(request: *mut c_void, code: i32) {
 
 fn connect(id: TcpId, address: SocketAddr, completion: Completion) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    let address = SocketStorage::for_address(address)?;
+    let address = SocketStorage::for_address(address);
     Request::submit(UV_CONNECT, completion, |request| {
         // SAFETY: this live TCP handle belongs to the main loop; libuv consumes address here.
         unsafe { ffi::uv_tcp_connect(request, handle, address.ptr(), completed) }
@@ -845,26 +866,10 @@ pub fn pipe_pending_type(id: PipeId) -> UvResult<Option<&'static str>> {
 mod tests {
     use super::*;
 
-    fn set_family(buf: &mut [u8], family: u16) {
-        if cfg!(any(
-            target_vendor = "apple",
-            target_os = "freebsd",
-            target_os = "dragonfly",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "aix"
-        )) {
-            buf[0] = buf.len() as u8;
-            buf[1] = family as u8;
-        } else {
-            buf[0..2].copy_from_slice(&family.to_ne_bytes());
-        }
-    }
-
     #[test]
     fn decode_sockaddr_bytes_ipv4() {
         let mut buf = [0u8; 16];
-        set_family(&mut buf, 2);
+        write_sockaddr_family(&mut buf, AF_INET);
         buf[2..4].copy_from_slice(&8080u16.to_be_bytes());
         buf[4..8].copy_from_slice(&[127, 0, 0, 1]);
         assert_eq!(
@@ -879,7 +884,7 @@ mod tests {
     #[test]
     fn decode_sockaddr_bytes_ipv6() {
         let mut buf = [0u8; 28];
-        set_family(&mut buf, AF_INET6);
+        write_sockaddr_family(&mut buf, AF_INET6);
         buf[2..4].copy_from_slice(&443u16.to_be_bytes());
         buf[4..8].copy_from_slice(&0x1234u32.to_be_bytes());
         buf[23] = 1; // ::1
@@ -896,17 +901,36 @@ mod tests {
     }
 
     #[test]
+    fn for_address_roundtrips_ipv4_and_ipv6() {
+        let v4 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 9001));
+        assert_eq!(
+            decode_sockaddr_bytes(&SocketStorage::for_address(v4).0[..16]),
+            Some(v4)
+        );
+        let v6 = SocketAddr::V6(SocketAddrV6::new(
+            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1),
+            8443,
+            0x0001_2345,
+            9,
+        ));
+        assert_eq!(
+            decode_sockaddr_bytes(&SocketStorage::for_address(v6).0[..28]),
+            Some(v6)
+        );
+    }
+
+    #[test]
     fn decode_sockaddr_bytes_rejects_short_or_unknown() {
         assert_eq!(decode_sockaddr_bytes(&[]), None);
         assert_eq!(decode_sockaddr_bytes(&[0]), None);
         let mut short_v4 = [0u8; 7];
-        set_family(&mut short_v4, 2);
+        write_sockaddr_family(&mut short_v4, AF_INET);
         assert_eq!(decode_sockaddr_bytes(&short_v4), None);
         let mut short_v6 = [0u8; 27];
-        set_family(&mut short_v6, AF_INET6);
+        write_sockaddr_family(&mut short_v6, AF_INET6);
         assert_eq!(decode_sockaddr_bytes(&short_v6), None);
         let mut unknown = [0u8; 16];
-        set_family(&mut unknown, 99);
+        write_sockaddr_family(&mut unknown, 99);
         assert_eq!(decode_sockaddr_bytes(&unknown), None);
     }
 }
