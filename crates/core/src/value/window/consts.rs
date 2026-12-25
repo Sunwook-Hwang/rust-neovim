@@ -673,8 +673,10 @@ pub const FILE_INFO_ACCESS_SECONDS: usize = 96;
 pub const WRITE_EX_FORCE_ENCODING: usize = 148;
 /// `offsetof(exarg_T,force_bin)`
 pub const WRITE_EX_FORCE_BINARY: usize = 132;
-/// `WRITEBUFSIZE`
+/// The block a text is written in when it needs no conversion.
 pub const WRITE_BUFFER_SIZE: i32 = 256 * 1024;
+/// `WRITEBUFSIZE`
+pub const WRITE_CONVERSION_BLOCK: usize = 8192;
 /// `FORCE_BIN`
 pub const WRITE_FORCE_BINARY: i32 = 1;
 /// `ICONV_MULT`

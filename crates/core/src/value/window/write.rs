@@ -1272,7 +1272,6 @@ fn buf_write(
             );
         }
         reovim_base::editor_globals::set_msg_scroll(0);
-        let size = state.capacity();
         let mut error = WriteError::default();
         let mut permissions = 0;
         let (mut new_file, mut device, mut readonly) = (false, false, false);
@@ -1411,6 +1410,11 @@ fn buf_write(
                 live_buf.read(buf::FILEENCODING)
             };
             let converted = eval_retired::reovim_write_need_conversion(encoding);
+            if converted {
+                // "CONVERSION ERROR in line N" counts from the last block written: nvim's blocks.
+                state.buffer.truncate(super::WRITE_CONVERSION_BLOCK);
+            }
+            let size = state.capacity();
             let mut write_flags = 0;
             if converted {
                 write_flags = eval_retired::get_fio_flags(encoding);
