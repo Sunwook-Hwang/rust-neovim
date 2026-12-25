@@ -46,11 +46,7 @@ const OPT_FLAG_FUNC: u32 = 16777216;
 pub(crate) const GLV_QUIET: i32 = 2;
 
 const fn zero_value(kind: i32) -> Value {
-    Value {
-        kind,
-        lock: 0,
-        data: Payload { number: 0 },
-    }
+    Value::new(TypedPayload::empty(kind))
 }
 
 const fn zero_dict() -> Dict {

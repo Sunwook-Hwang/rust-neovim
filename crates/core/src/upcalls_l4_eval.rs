@@ -345,7 +345,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_partial_name(partial: *mut Partial) -> *mut u8;
     pub fn reovim_upcall_l4e_x_var_wrong_func_name(name: U, new_var: B) -> B;
     pub fn reovim_upcall_l4e_x_global_dict() -> *mut Dict;
-    pub fn reovim_upcall_l4e_x_get_copy_id() -> N;
+    pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
     pub fn reovim_upcall_l4e_x_eval_to_bool(
         _h: CV,
         arg: *mut u8,

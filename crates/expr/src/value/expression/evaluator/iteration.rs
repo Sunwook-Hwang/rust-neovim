@@ -216,11 +216,7 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
             };
             fi.byte_index += character.len();
             let string = OwnedXString::from_bytes(character).into_raw();
-            *value.as_mut() = Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string },
-            };
+            *value.as_mut() = Value::new(TypedPayload::Text(string));
         } else {
             let index = fi.blob_index as usize;
             let byte = safe_tv::with_blob_mut(fi.blob.as_ref(), |blob| {

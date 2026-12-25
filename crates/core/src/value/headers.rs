@@ -43,13 +43,13 @@ pub unsafe extern "C" fn reovim_header_checked_float(
     error: unsafe extern "C" fn(),
 ) -> bool {
     unsafe {
-        match (*value).kind {
-            FLOAT => {
-                *output = (*value).data.float;
+        match (*value).payload() {
+            TypedPayload::Float(float) => {
+                *output = float;
                 true
             }
-            NUMBER => {
-                *output = (*value).data.number as f64;
+            TypedPayload::Number(number) => {
+                *output = number as f64;
                 true
             }
             _ => {

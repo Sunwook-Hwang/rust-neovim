@@ -67,6 +67,24 @@ pub enum TypedPayload {
 }
 
 impl TypedPayload {
+    /// What a value of this kind holds before it is given something: zero, or no text or container.
+    #[inline]
+    pub const fn empty(kind: i32) -> Self {
+        match kind {
+            NUMBER => Self::Number(0),
+            FLOAT => Self::Float(0.0),
+            BOOL => Self::Bool(0),
+            SPECIAL => Self::Special(0),
+            STRING => Self::Text(ptr::null_mut()),
+            FUNC => Self::Func(ptr::null_mut()),
+            LIST => Self::List(ptr::null_mut()),
+            DICT => Self::Dict(ptr::null_mut()),
+            BLOB => Self::Blob(ptr::null_mut()),
+            PARTIAL => Self::Partial(ptr::null_mut()),
+            _ => Self::Unknown,
+        }
+    }
+
     /// The kind and the member of the union that belong together: the mirror of [`Value::payload`].
     #[inline]
     const fn sealed(self) -> (i32, Payload) {
@@ -314,42 +332,37 @@ impl Value {
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
-        self.kind = NUMBER;
-        self.data.number = n;
+        self.set_payload(TypedPayload::Number(n));
     }
 
     /// Sets this `Value` to an empty (null-pointer) Vimscript `String` (leaving `lock` unchanged).
     #[inline]
     pub fn set_empty_string(&mut self) {
-        self.kind = STRING;
-        self.data.string = ptr::null_mut();
+        self.set_payload(TypedPayload::Text(ptr::null_mut()));
     }
 
     /// Sets this `Value` to a Vimscript `String` taking ownership of a C-allocated buffer (or null).
     #[inline]
     pub fn set_owned_string(&mut self, owned: *mut u8) {
-        self.kind = STRING;
-        self.data.string = owned;
+        self.set_payload(TypedPayload::Text(owned));
     }
 
     /// Sets this `Value` to a freshly allocated Vimscript `String` copied from `bytes`.
     #[inline]
     pub fn set_bytes(&mut self, bytes: &[u8]) {
-        self.kind = STRING;
-        self.data.string = duplicate_bytes(bytes);
+        self.set_payload(TypedPayload::Text(duplicate_bytes(bytes)));
     }
 
     /// Sets this `Value` to a Vimscript `Blob`, incrementing its refcount when `Some` (leaving `lock` unchanged).
     #[inline]
     pub fn set_blob(&mut self, blob: Option<&mut Blob>) {
-        self.kind = BLOB;
-        match blob {
+        self.set_payload(TypedPayload::Blob(match blob {
             Some(b) => {
                 b.refs += 1;
-                self.data.blob = b;
+                b
             }
-            None => self.data.blob = ptr::null_mut(),
-        }
+            None => ptr::null_mut(),
+        }));
     }
 
     /// Allocates a Vimscript `Blob` into this `Value` slot (preserving `lock`) and returns a mutable reference.
@@ -357,8 +370,7 @@ impl Value {
     pub fn alloc_blob(&mut self) -> &'static mut Blob {
         let b = Blob::alloc_new();
         b.refs += 1;
-        self.kind = BLOB;
-        self.data.blob = b;
+        self.set_payload(TypedPayload::Blob(b));
         b
     }
 
@@ -367,9 +379,7 @@ impl Value {
     pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
         let l = List::alloc_new(len)?;
         l.refs += 1;
-        self.kind = LIST;
-        self.lock = 0;
-        self.data.list = l;
+        *self = Self::new(TypedPayload::List(l));
         Some(ListMut(l))
     }
 
@@ -377,27 +387,21 @@ impl Value {
     #[inline]
     pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
         let d = Dict::alloc_new(1)?;
-        self.kind = DICT;
-        self.data.dict = d;
+        self.set_payload(TypedPayload::Dict(d));
         Some(DictMut(d))
     }
 
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk` semantics.
     pub fn get_number(&self, error: Option<&mut bool>) -> i64 {
-        // SAFETY: only the active union member is read; successful reads leave error untouched.
-        unsafe {
-            match self.kind {
-                FUNC | PARTIAL | LIST | DICT | BLOB | FLOAT => {
-                    (crate::value::typval_retired::reovim_value_message)(host::num_error_for(
-                        self.kind,
-                    ));
-                }
-                NUMBER => return self.data.number,
-                STRING => {
-                    let mut n = 0;
-                    if !self.data.string.is_null() {
+        match self.payload() {
+            TypedPayload::Number(number) => return number,
+            TypedPayload::Text(text) => {
+                let mut n = 0;
+                if !text.is_null() {
+                    // SAFETY: a String value holds a NUL-terminated text, and only `n` is written.
+                    unsafe {
                         crate::text::reovim_text_str2nr(
-                            self.data.string,
+                            text,
                             ptr::null_mut(),
                             ptr::null_mut(),
                             15,
@@ -408,18 +412,24 @@ impl Value {
                             ptr::null_mut(),
                         );
                     }
-                    return n;
                 }
-                BOOL => return i64::from(self.data.small == 1),
-                SPECIAL => return 0,
-                UNKNOWN => {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        host::intern_error(),
-                        c"tv_get_number(UNKNOWN)".as_ptr().cast(),
-                    );
-                }
-                _ => {}
+                return n;
             }
+            TypedPayload::Bool(small) => return i64::from(small == 1),
+            TypedPayload::Special(_) => return 0,
+            // SAFETY: both messages are static text.
+            TypedPayload::Unknown => unsafe {
+                (crate::value::typval_retired::reovim_value_string_error)(
+                    host::intern_error(),
+                    c"tv_get_number(UNKNOWN)".as_ptr().cast(),
+                );
+            },
+            // SAFETY: as above.
+            _ => unsafe {
+                (crate::value::typval_retired::reovim_value_message)(host::num_error_for(
+                    self.kind,
+                ));
+            },
         }
         match error {
             None => -1,
@@ -432,45 +442,26 @@ impl Value {
 
     /// Duplicates strings/functions or increments container refcounts after copying non-scalar payload bits.
     fn dup_non_scalar_payload(&mut self) {
-        // SAFETY: `self.kind` selects the active union payload; `self.data` is valid for copying/refcounting.
+        // SAFETY: the payload is a copy of one that another value owns: the text is terminated and
+        // a container that is not null is live.
         unsafe {
-            match self.kind {
-                STRING | FUNC => {
-                    let s = self.data.string;
-                    if !s.is_null() {
-                        self.data.string = duplicate(s, garray::string_len(s));
-                        if self.kind == FUNC {
-                            crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(
-                                core::ffi::CStr::from_ptr(self.data.string.cast()),
-                            );
-                        }
-                    }
+            match self.payload() {
+                TypedPayload::Text(s) if !s.is_null() => {
+                    let copy = duplicate(s, garray::string_len(s));
+                    self.set_payload(TypedPayload::Text(copy));
                 }
-                PARTIAL => {
-                    let p = self.data.pointer.cast::<i32>();
-                    if !p.is_null() {
-                        *p += 1;
-                    }
+                TypedPayload::Func(s) if !s.is_null() => {
+                    let copy = duplicate(s, garray::string_len(s));
+                    self.set_payload(TypedPayload::Func(copy));
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(
+                        core::ffi::CStr::from_ptr(copy.cast()),
+                    );
                 }
-                BLOB => {
-                    let b = self.data.blob;
-                    if !b.is_null() {
-                        (*b).refs += 1;
-                    }
-                }
-                LIST => {
-                    let l = self.data.list;
-                    if !l.is_null() {
-                        (*l).refs += 1;
-                    }
-                }
-                DICT => {
-                    let d = self.data.dict;
-                    if !d.is_null() {
-                        (*d).refs += 1;
-                    }
-                }
-                UNKNOWN => {
+                TypedPayload::Partial(p) if !p.is_null() => (*p).refs.update(|refs| refs + 1),
+                TypedPayload::Blob(b) if !b.is_null() => (*b).refs += 1,
+                TypedPayload::List(l) if !l.is_null() => (*l).refs += 1,
+                TypedPayload::Dict(d) if !d.is_null() => (*d).refs += 1,
+                TypedPayload::Unknown => {
                     (crate::value::typval_retired::reovim_value_string_error)(
                         host::intern_error(),
                         c"tv_copy(UNKNOWN)".as_ptr().cast(),
@@ -496,11 +487,11 @@ impl Value {
     fn slice_blob(&mut self, len: i32, n1_arg: i64, n2_arg: i64, exclusive: bool) -> i32 {
         if let Some((start, count)) = resolve_blob_slice_range(len, n1_arg, n2_arg, exclusive) {
             let new_blob = Blob::alloc_new();
-            // SAFETY: pinned C reads the source from `self.data.blob`; copy completes before `self.clear()`.
+            // SAFETY: the source is read from the blob of `self`, which is not null for this range; copy completes before `self.clear()`.
             unsafe {
                 garray::grow(ptr::addr_of_mut!(new_blob.array), count as i32);
                 new_blob.array.len = count as i32;
-                let src = core::slice::from_raw_parts((*self.data.blob).array.data, len as usize);
+                let src = core::slice::from_raw_parts((*self.blob_ptr()).array.data, len as usize);
                 let dst = core::slice::from_raw_parts_mut(new_blob.array.data, count);
                 dst.copy_from_slice(&src[start..start + count]);
             }
@@ -951,11 +942,7 @@ impl<'a> DictMut<'a> {
     #[inline]
     pub fn add_owned_dict(&mut self, key: &[u8], dict: DictMut<'_>) -> bool {
         let added = self.0.add_dict_ptr(key, dict.0) != 0;
-        let mut owned = Value {
-            kind: DICT,
-            lock: 0,
-            data: Payload { dict: dict.0 },
-        };
+        let mut owned = Value::new(TypedPayload::Dict(dict.0));
         owned.clear();
         added
     }
@@ -1147,11 +1134,7 @@ pub struct ScopeItem {
 
 impl ScopeItem {
     pub const EMPTY: Self = Self {
-        value: Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        },
+        value: Value::new(TypedPayload::Unknown),
         flags: 0,
         key: 0,
     };
@@ -1274,42 +1257,26 @@ impl List {
     /// Appends an already-allocated NUL-terminated string pointer (or null) to this list.
     #[inline]
     pub fn append_allocated_string(&mut self, string: *mut u8) {
-        self.append_owned(Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload { string },
-        });
+        self.append_owned(Value::new(TypedPayload::Text(string)));
     }
 
     /// Appends an `i64` number to this list.
     #[inline]
     pub fn append_number(&mut self, number: i64) {
-        self.append_owned(Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number },
-        });
+        self.append_owned(Value::new(TypedPayload::Number(number)));
     }
 
     /// Appends a copied byte string to this list.
     #[inline]
     pub fn append_bytes(&mut self, bytes: &[u8]) {
         let string = duplicate_bytes(bytes);
-        self.append_owned(Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload { string },
-        });
+        self.append_owned(Value::new(TypedPayload::Text(string)));
     }
 
     /// Appends a child list to this list, incrementing its reference count.
     #[inline]
     pub fn append_list(&mut self, inner: &mut List) {
-        self.append_owned(Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload { list: inner },
-        });
+        self.append_owned(Value::new(TypedPayload::List(inner)));
         inner.refs += 1;
     }
 
@@ -1324,11 +1291,7 @@ impl List {
     /// Appends a dictionary to this list, incrementing its reference count.
     #[inline]
     pub fn append_dict(&mut self, dict: &mut Dict) {
-        self.append_owned(Value {
-            kind: DICT,
-            lock: 0,
-            data: Payload { dict },
-        });
+        self.append_owned(Value::new(TypedPayload::Dict(dict)));
         dict.refs += 1;
     }
 
@@ -1521,17 +1484,15 @@ impl Dict {
         // SAFETY: ownership of `value` transfers even when duplicate insertion fails.
         unsafe {
             let item = dict_item_alloc(key.as_ptr(), key.len());
-            (*item).value.kind = value.kind;
-            (*item).value.data = value.data;
-            match value.kind {
-                LIST if share => {
-                    let l = value.data.list;
+            let payload = value.payload();
+            (*item).value.set_payload(payload);
+            match payload {
+                TypedPayload::List(l) if share => {
                     if !l.is_null() {
                         (*l).refs += 1;
                     }
                 }
-                DICT if share => {
-                    let d = value.data.dict;
+                TypedPayload::Dict(d) if share => {
                     if ptr::eq(d, self) {
                         self.refs += 1;
                     } else if !d.is_null() {
@@ -1551,79 +1512,37 @@ impl Dict {
     /// Adds a numeric entry (`key -> n`) to this dictionary.
     #[inline]
     pub fn add_number(&mut self, key: &[u8], number: i64) -> i32 {
-        self.add_owned(
-            key,
-            Value {
-                kind: NUMBER,
-                lock: 0,
-                data: Payload { number },
-            },
-        )
+        self.add_owned(key, Value::new(TypedPayload::Number(number)))
     }
 
     /// Adds a float entry (`key -> float`) to this dictionary.
     #[inline]
     pub fn add_float(&mut self, key: &[u8], float: f64) -> i32 {
-        self.add_owned(
-            key,
-            Value {
-                kind: FLOAT,
-                lock: 0,
-                data: Payload { float },
-            },
-        )
+        self.add_owned(key, Value::new(TypedPayload::Float(float)))
     }
 
     /// Adds a boolean entry (`key -> small`) to this dictionary.
     #[inline]
     pub fn add_bool(&mut self, key: &[u8], small: i32) -> i32 {
-        self.add_owned(
-            key,
-            Value {
-                kind: BOOL,
-                lock: 0,
-                data: Payload { small },
-            },
-        )
+        self.add_owned(key, Value::new(TypedPayload::Bool(small)))
     }
 
     /// Adds an already-allocated NUL-terminated string pointer (or null) under `key`.
     #[inline]
     pub fn add_allocated_string(&mut self, key: &[u8], string: *mut u8) -> i32 {
-        self.add_owned(
-            key,
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string },
-            },
-        )
+        self.add_owned(key, Value::new(TypedPayload::Text(string)))
     }
 
     /// Adds a list entry (`key -> list`) to this dictionary.
     #[inline]
     pub fn add_list(&mut self, key: &[u8], list: &mut List) -> i32 {
-        self.add_owned(
-            key,
-            Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list },
-            },
-        )
+        self.add_owned(key, Value::new(TypedPayload::List(list)))
     }
 
     /// Adds a dictionary pointer entry (`key -> dict`) to this dictionary.
     #[inline]
     pub fn add_dict_ptr(&mut self, key: &[u8], dict: *mut Dict) -> i32 {
-        self.add_owned(
-            key,
-            Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict },
-            },
-        )
+        self.add_owned(key, Value::new(TypedPayload::Dict(dict)))
     }
 
     #[inline]
@@ -1767,10 +1686,7 @@ pub unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
 fn clear_scalar_ref(tv: &mut Value) -> bool {
     match tv.scalar_snapshot() {
         Some(ScalarSnapshot::Unknown) => return true,
-        Some(ScalarSnapshot::Number(_)) => tv.data.number = 0,
-        Some(ScalarSnapshot::Float(_)) => tv.data.float = 0.0,
-        Some(ScalarSnapshot::Bool(_)) | Some(ScalarSnapshot::Special(_)) => tv.data.small = 0,
-        Some(ScalarSnapshot::NullContainer(_)) => {}
+        Some(_) => tv.forget_payload(),
         None => return false,
     }
     tv.lock = 0;
@@ -2058,7 +1974,7 @@ kernel!(list_append_list, reovim_tv_list_append_list, (l: *mut List, inner: *mut
     // SAFETY: nullable nested list (possibly aliasing `l`), reference increment follows insertion as in C.
     unsafe {
         if let Some(list) = l.as_mut() {
-            list.append_owned(Value { kind: LIST, lock: 0, data: Payload { list: inner } });
+            list.append_owned(Value::new(TypedPayload::List(inner)));
             if ptr::eq(l, inner) {
                 list.refs += 1;
             } else if !inner.is_null() {
@@ -2071,7 +1987,7 @@ kernel!(list_append_dict, reovim_tv_list_append_dict, (l: *mut List, dict: *mut 
     // SAFETY: nullable nested dictionary, exactly one additional reference.
     unsafe {
         if let Some(list) = l.as_mut() {
-            list.append_owned(Value { kind: DICT, lock: 0, data: Payload { dict } });
+            list.append_owned(Value::new(TypedPayload::Dict(dict)));
         }
         if !dict.is_null() { (*dict).refs += 1; }
     }
@@ -2131,15 +2047,15 @@ pub fn float_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
 kernel!(value_float, reovim_tv_get_float, (tv: *const Value) -> f64, {
     // SAFETY: tag selects one initialized union member; diagnostic strings follow pinned C.
     unsafe {
-        match (*tv).kind {
-            NUMBER => (*tv).data.number as f64,
-            FLOAT => (*tv).data.float,
-            UNKNOWN => {
+        match (*tv).payload() {
+            TypedPayload::Number(number) => number as f64,
+            TypedPayload::Float(float) => float,
+            TypedPayload::Unknown => {
                 (crate::value::typval_retired::reovim_value_string_error)(host::intern_error(), c"tv_get_float(UNKNOWN)".as_ptr().cast());
                 0.0
             }
-            kind => {
-                if let Some(error) = float_conversion_error(kind) {
+            _ => {
+                if let Some(error) = float_conversion_error((*tv).kind) {
                     (crate::value::typval_retired::reovim_value_message)(error.as_ptr().cast());
                 }
                 0.0
@@ -2191,23 +2107,22 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
 kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8, {
     // SAFETY: output has NUMBUFLEN bytes; tables and tagged values are borrowed from C.
     unsafe {
-        match (*tv).kind {
-            NUMBER => {
-                let _ = format_i64_into(core::slice::from_raw_parts_mut(buf, 22), (*tv).data.number);
+        match (*tv).payload() {
+            TypedPayload::Number(number) => {
+                let _ = format_i64_into(core::slice::from_raw_parts_mut(buf, 22), number);
                 buf
             }
-            FLOAT => { (crate::value::typval_retired::reovim_value_format_float)(buf, (*tv).data.float); buf }
-            STRING => { if (*tv).data.string.is_null() { host::empty() } else { (*tv).data.string } }
-            BOOL | SPECIAL => {
-                if let Some(name) = bool_or_special_name((*tv).kind, (*tv).data.small) {
+            TypedPayload::Float(float) => { (crate::value::typval_retired::reovim_value_format_float)(buf, float); buf }
+            TypedPayload::Text(text) => { if text.is_null() { host::empty() } else { text } }
+            TypedPayload::Bool(small) | TypedPayload::Special(small) => {
+                if let Some(name) = bool_or_special_name((*tv).kind, small) {
                     core::slice::from_raw_parts_mut(buf, name.len()).copy_from_slice(name);
                 }
                 buf
             }
-            PARTIAL | FUNC | LIST | DICT | BLOB | UNKNOWN => {
+            _ => {
                 (crate::value::typval_retired::reovim_value_message)(host::str_error_for((*tv).kind)); ptr::null()
             }
-            _ => ptr::null(),
         }
     }
 });
@@ -2259,7 +2174,7 @@ kernel!(list_extend, reovim_tv_list_extend, (dest: *mut List, source: *const Lis
 kernel!(list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *mut Value) -> i32, {
     // SAFETY: copies acquire references; destination payload is not overwritten on non-empty-copy failure.
     unsafe {
-        (*tv).kind = LIST; (*tv).lock = 0;
+        *tv = Value::new(TypedPayload::List(ptr::null_mut()));
         let l = if l1.is_null() && l2.is_null() { ptr::null_mut() }
         else if l1.is_null() { list_copy(ptr::null(), l2, false, 0) }
         else {
@@ -2268,7 +2183,7 @@ kernel!(list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *
             l
         };
         if l.is_null() && !(l1.is_null() && l2.is_null()) { return 0; }
-        (*tv).data.list = l; 1
+        (*tv).set_payload(TypedPayload::List(l)); 1
     }
 });
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2318,7 +2233,7 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
     let _ = list;
     // SAFETY: copy or slice before clearing the old container, allowing its final reference to disappear.
     unsafe {
-        let len = i64::from(list_len((*tv).data.list));
+        let len = i64::from(list_len((*tv).list_ptr()));
         match normalize_list_slice_bounds(len, range, n1_arg, n2_arg, exclusive) {
             None => {
                 if verbose {
@@ -2330,16 +2245,15 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
                 return 0;
             }
             Some(ListSliceOp::Range(n1, n2)) => {
-                let Some(l) = List::slice((*tv).data.list.as_mut(), n1, n2) else {
+                let Some(l) = List::slice((*tv).list_ptr().as_mut(), n1, n2) else {
                     return 0;
                 };
                 (*tv).clear();
-                (*tv).kind = LIST;
                 l.refs += 1;
-                (*tv).data.list = l;
+                (*tv).set_payload(TypedPayload::List(l));
             }
             Some(ListSliceOp::Index(n1)) => {
-                let item = list_find((*tv).data.list, n1 as i32);
+                let item = list_find((*tv).list_ptr(), n1 as i32);
                 let mut value = Value::default();
                 (*item).value.clone_into(&mut value);
                 (*tv).clear();
@@ -2421,8 +2335,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut Li
         while !item.is_null() && i64::from(done) < maxitems {
             let next = (*item).next;
             (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); if reovim_base::editor_globals::got_int() { return; }
-            if (*item).value.kind == LIST {
-                let inner = (*item).value.data.list;
+            if let TypedPayload::List(inner) = (*item).value.payload() {
                 list_drop(l, item, item); list_extend(l, inner, next);
                 if maxdepth > 0 {
                     let start = if (*item).prev.is_null() { (*l).first } else { (*(*item).prev).next };
@@ -2483,7 +2396,7 @@ kernel!(dict_item_alloc, reovim_tv_dict_item_alloc_len, (key: *const u8, len: us
             key_buf[..len].copy_from_slice(core::slice::from_raw_parts(key, len));
         }
         key_buf[len] = 0;
-        (*di).flags = 16; (*di).value.lock = 0; (*di).value.kind = UNKNOWN;
+        (*di).flags = 16; (*di).value = Value::unknown();
         di
     }
 });
@@ -2680,7 +2593,7 @@ kernel!(dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, l
     unsafe {
         let Some(dict) = d.as_mut() else { return 0; };
         let key_bytes = if len == 0 { &[] } else { core::slice::from_raw_parts(key, len) };
-        dict.add_owned(key_bytes, Value { kind: LIST, lock: 0, data: Payload { list } })
+        dict.add_owned(key_bytes, Value::new(TypedPayload::List(list)))
     }
 });
 kernel!(dict_add_dict, reovim_tv_dict_add_dict, (d: *mut Dict, key: *const u8, len: usize, dict: *mut Dict) -> i32, {
@@ -2751,7 +2664,7 @@ kernel!(dict_add_func, reovim_tv_dict_add_func, (d: *mut Dict, key: *const u8, k
     // SAFETY: host marshals ufunc's name span; function reference is added only after successful insertion.
     unsafe {
         let string = duplicate(name, name_len);
-        let item = dict_item_alloc(key, key_len); (*item).value.kind = FUNC; (*item).value.data.string = string;
+        let item = dict_item_alloc(key, key_len); (*item).value.set_payload(TypedPayload::Func(string));
         if dict_add(d, item) == 0 { dict_item_free(item); return 0; }
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(core::ffi::CStr::from_ptr(string.cast())); 1
     }
@@ -2916,7 +2829,7 @@ kernel!(blob_index, reovim_tv_blob_index, (blob: *const Blob, len: i32, idx_arg:
     unsafe {
         match resolve_blob_index(len, idx_arg) {
             Ok(idx) => {
-                let src = core::slice::from_raw_parts((*(*tv).data.blob).array.data, len as usize);
+                let src = core::slice::from_raw_parts((*(*tv).blob_ptr()).array.data, len as usize);
                 let value = src[idx];
                 (*tv).clear();
                 (*tv).set_number(i64::from(value));
@@ -2932,7 +2845,7 @@ kernel!(blob_index, reovim_tv_blob_index, (blob: *const Blob, len: i32, idx_arg:
 kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (blob: *const Blob, range: bool, n1: i64, n2: i64, exclusive: bool, tv: *mut Value) -> i32, {
     // SAFETY: length comes from rettv as in C; the explicit blob argument is passed through unchanged.
     unsafe {
-        let len = blob_len((*tv).data.blob);
+        let len = blob_len((*tv).blob_ptr());
         if range {
             (*tv).slice_blob(len, n1, n2, exclusive)
         } else {
@@ -2963,7 +2876,7 @@ kernel!(blob_check_range, reovim_tv_blob_check_range, (len: i32, n1: i64, n2: i6
 kernel!(blob_set_range, reovim_tv_blob_set_range, (dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32, {
     // SAFETY: valid destination range; self-assignment covers the entire Blob and leaves every byte unchanged.
     unsafe {
-        let source = (*src).data.blob;
+        let source = (*src).blob_ptr();
         if n2.wrapping_sub(n1).wrapping_add(1) != i64::from(blob_len(source)) {
             (crate::value::typval_retired::reovim_value_message)(c"E972: Blob value does not have the right number of bytes".as_ptr().cast()); return 0;
         }
@@ -2994,7 +2907,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, a
     unsafe {
         let eval_args = EvalArgs::from_raw(args);
         let Some(first) = eval_args.get(0) else { return; };
-        let b = first.0.data.blob;
+        let b = first.0.blob_ptr();
         if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, TV_TRANSLATE) { return; }
         let Some(idx_arg) = eval_args.get(1).and_then(ValueRef::number_checked) else { return; };
         let len = blob_len(b);
@@ -3022,7 +2935,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, a
         let bytes = core::slice::from_raw_parts_mut((*b).array.data, len as usize);
         match end_opt {
             None => {
-                (*tv).data.number = i64::from(bytes[idx]);
+                (*tv).set_number(i64::from(bytes[idx]));
                 bytes.copy_within((idx + 1).., idx);
                 (*b).array.len -= 1;
             }
@@ -3047,7 +2960,7 @@ kernel!(blob_to_list, reovim_f_blob2list, (args: *mut Value, tv: *mut Value) -> 
     unsafe {
         let Some(mut list) = (*tv).alloc_list(-3) else { return; };
         if !arg_check::ArgType::Blob.check(&*args, 0) { return; }
-        let b = (*args).data.blob;
+        let b = (*args).blob_ptr();
         let len = blob_len(b) as usize;
         if len > 0 {
             let bytes = core::slice::from_raw_parts((*b).array.data, len);
@@ -3062,7 +2975,7 @@ kernel!(list_to_blob, reovim_f_list2blob, (args: *mut Value, tv: *mut Value) -> 
     unsafe {
         let b = (*tv).alloc_blob();
         if !arg_check::ArgType::List.check(&*args, 0) { return; }
-        let l = (*args).data.list; if l.is_null() { return; }
+        let l = (*args).list_ptr(); if l.is_null() { return; }
         let mut item = (*l).first;
         while !item.is_null() {
             let mut error = false; let n = (*item).value.get_number(Some(&mut error));
@@ -3371,34 +3284,30 @@ kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: boo
             host::equal_limit().fetch_sub(1, Ordering::Relaxed);
             return true;
         }
-        match kind1 {
-            LIST | DICT => {
+        match ((*tv1).payload(), (*tv2).payload()) {
+            (TypedPayload::List(l1), TypedPayload::List(l2)) => {
                 let _guard = EqualDepthGuard::enter();
-                if kind1 == LIST {
-                    list_equal((*tv1).data.list, (*tv2).data.list, ic)
-                } else {
-                    dict_equal((*tv1).data.dict, (*tv2).data.dict, ic)
-                }
+                list_equal(l1, l2, ic)
             }
-            PARTIAL | FUNC => {
-                if (kind1 == PARTIAL && (*tv1).data.pointer.is_null())
-                    || (kind2 == PARTIAL && (*tv2).data.pointer.is_null())
-                {
-                    return false;
-                }
+            (TypedPayload::Dict(d1), TypedPayload::Dict(d2)) => {
+                let _guard = EqualDepthGuard::enter();
+                dict_equal(d1, d2, ic)
+            }
+            (TypedPayload::Partial(p), _) | (_, TypedPayload::Partial(p)) if p.is_null() => false,
+            (TypedPayload::Partial(_) | TypedPayload::Func(_), _) => {
                 let _guard = EqualDepthGuard::enter();
                 host::func_equal(tv1, tv2, ic)
             }
-            BLOB => blob_equal((*tv1).data.blob, (*tv2).data.blob),
-            NUMBER => (*tv1).data.number == (*tv2).data.number,
-            FLOAT => (*tv1).data.float == (*tv2).data.float,
-            STRING => {
-                let s1 = if (*tv1).data.string.is_null() { host::empty() } else { (*tv1).data.string };
-                let s2 = if (*tv2).data.string.is_null() { host::empty() } else { (*tv2).data.string };
+            (TypedPayload::Blob(b1), TypedPayload::Blob(b2)) => blob_equal(b1, b2),
+            (TypedPayload::Number(n1), TypedPayload::Number(n2)) => n1 == n2,
+            (TypedPayload::Float(f1), TypedPayload::Float(f2)) => f1 == f2,
+            (TypedPayload::Text(s1), TypedPayload::Text(s2)) => {
+                let s1 = if s1.is_null() { host::empty() } else { s1 };
+                let s2 = if s2.is_null() { host::empty() } else { s2 };
                 (host::compare_string())(ic, s1, s2) == 0
             }
-            BOOL | SPECIAL => (*tv1).data.small == (*tv2).data.small,
-            UNKNOWN => false,
+            (TypedPayload::Bool(b1), TypedPayload::Bool(b2))
+            | (TypedPayload::Special(b1), TypedPayload::Special(b2)) => b1 == b2,
             _ => false,
         }
     }
@@ -3407,18 +3316,16 @@ kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
     // SAFETY: container references are released before the separately allocated value itself.
     unsafe {
         if tv.is_null() { return; }
-        match (*tv).kind {
-            PARTIAL => { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref((*tv).data.pointer); }
-            FUNC => {
-                let name = (*tv).data.string;
+        match (*tv).payload() {
+            TypedPayload::Partial(partial) => { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(partial.cast()); }
+            TypedPayload::Func(name) => {
                 if !name.is_null() { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(core::ffi::CStr::from_ptr(name.cast())); }
                 crate::allocation::xfree(name.cast());
             }
-            STRING => { crate::allocation::xfree((*tv).data.string.cast()); }
-            BLOB => blob_unref((*tv).data.blob),
-            LIST => list_unref((*tv).data.list),
-            DICT => dict_unref((*tv).data.dict),
-            BOOL | SPECIAL | NUMBER | FLOAT | UNKNOWN => {}
+            TypedPayload::Text(text) => { crate::allocation::xfree(text.cast()); }
+            TypedPayload::Blob(blob) => blob_unref(blob),
+            TypedPayload::List(list) => list_unref(list),
+            TypedPayload::Dict(dict) => dict_unref(dict),
             _ => {}
         }
         crate::allocation::xfree(tv.cast());
@@ -3426,27 +3333,26 @@ kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
 });
 kernel!(value_locked, reovim_tv_islocked, (tv: *const Value) -> bool, {// SAFETY: only list/dict containers participate in this predicate, preserving C's blob exception.
     unsafe {
-        (*tv).lock == 1 || match (*tv).kind {
-            LIST => { let l = (*tv).data.list; !l.is_null() && (*l).lock == 1 }
-            DICT => { let d = (*tv).data.dict; !d.is_null() && (*d).lock == 1 }
+        (*tv).lock == 1 || match (*tv).payload() {
+            TypedPayload::List(l) => !l.is_null() && (*l).lock == 1,
+            TypedPayload::Dict(d) => !d.is_null() && (*d).lock == 1,
             _ => false,
         }
     }
 });
 kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: active union member follows the tag; NULL and empty containers remain false.
     unsafe {
-        match (*tv).kind {
-            NUMBER => (*tv).data.number != 0,
-            FLOAT => (*tv).data.float != 0.0,
-            PARTIAL => !(*tv).data.pointer.is_null(),
-            FUNC | STRING => !(*tv).data.string.is_null() && *(*tv).data.string != 0,
-            LIST => !(*tv).data.list.is_null() && (*(*tv).data.list).len > 0,
-            DICT => !(*tv).data.dict.is_null() && (*(*tv).data.dict).table.used > 0,
-            BOOL => (*tv).data.small == 1,
-            SPECIAL => (*tv).data.small != 0,
-            BLOB => !(*tv).data.blob.is_null() && (*(*tv).data.blob).array.len > 0,
-            UNKNOWN => false,
-            _ => false,
+        match (*tv).payload() {
+            TypedPayload::Number(number) => number != 0,
+            TypedPayload::Float(float) => float != 0.0,
+            TypedPayload::Partial(partial) => !partial.is_null(),
+            TypedPayload::Func(text) | TypedPayload::Text(text) => !text.is_null() && *text != 0,
+            TypedPayload::List(list) => !list.is_null() && (*list).len > 0,
+            TypedPayload::Dict(dict) => !dict.is_null() && (*dict).table.used > 0,
+            TypedPayload::Bool(small) => small == 1,
+            TypedPayload::Special(small) => small != 0,
+            TypedPayload::Blob(blob) => !blob.is_null() && (*blob).array.len > 0,
+            TypedPayload::Unknown => false,
         }
     }
 });

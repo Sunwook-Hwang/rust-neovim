@@ -230,7 +230,7 @@ fn reference_count(value: &Value) -> Option<&Cell<i32>> {
         match value.kind {
             LIST => &mut (*typed.as_list_ptr()?).refs,
             DICT => &mut (*typed.as_dict_ptr()?).refs,
-            BLOB if !value.data.blob.is_null() => &mut (*value.data.blob).refs,
+            BLOB => &mut value.blob_ptr().as_mut()?.refs,
             _ => return None,
         }
     };

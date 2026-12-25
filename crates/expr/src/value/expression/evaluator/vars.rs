@@ -414,11 +414,7 @@ variable!(reovim_vars_set,(name:*const u8,length:usize,input:*mut Value,copy:boo
     reovim_vars_set_const(name, length, input, copy, false)
 });
 variable!(reovim_vars_internal_string,(name:*const u8,text:*mut u8)->(),{
-    let mut input = Value {
-        kind: STRING,
-        lock: 0,
-        data: Payload { string: text },
-    };
+    let mut input = Value::new(TypedPayload::Text(text));
     reovim_vars_set_const(name, garray::string_len(name), &mut input, true, false)
 });
 
@@ -457,31 +453,34 @@ variable!(reovim_vars_get_name,(index:i32)->*mut u8,{
 pub extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
     slot(index)
 }
-/// Reads the numeric value of a `v:` variable by bounds-checked table index.
+/// Runs `f` on the value of the `v:` variable at `index`; `None` when the table has no such index.
+#[inline]
+fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
+    usize::try_from(index)
+        .ok()
+        .filter(|&index| index < retired::VIMVAR_COUNT)?;
+    // SAFETY: the table has this index, and every variable in it has a value from the start.
+    Some(f(unsafe { &*slot(index) }))
+}
+/// The number that a `v:` variable holds, 0 when it holds none.
 #[inline]
 pub fn vim_var_number(index: i32) -> i64 {
-    let Ok(idx) = usize::try_from(index) else {
-        return 0;
-    };
-    if idx >= retired::VIMVAR_COUNT {
-        return 0;
-    }
-    // SAFETY: `idx < retired::VIMVAR_COUNT`, so `slot(index)` points to a live `VimVar` `Value`.
-    unsafe { (*slot(index)).data.number }
+    with_vim_value(index, Value::as_number)
+        .flatten()
+        .unwrap_or(0)
 }
 pub extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
     vim_var_number(index)
 }
 variable!(reovim_vars_get_list,(index:i32)->*mut List,{
-    (*slot(index)).data.list
+    (*slot(index)).list_ptr()
 });
 variable!(reovim_vars_get_dict,(index:i32)->*mut Dict,{
-    (*slot(index)).data.dict
+    (*slot(index)).dict_ptr()
 });
 /// The partial that `v:lua` holds, which stands for "a Lua function".
 pub(super) fn lua_partial() -> *mut Partial {
-    // SAFETY: `v:lua` has its slot from the start, and always holds a partial.
-    unsafe { (*slot(VV_LUA_INDEX)).data.pointer.cast() }
+    with_vim_value(VV_LUA_INDEX, Value::partial_ptr).unwrap_or(ptr::null_mut())
 }
 variable!(reovim_vars_set_value,(index:i32,input:*mut Value)->(),{
     let output = &mut *slot(index);
@@ -489,27 +488,25 @@ variable!(reovim_vars_set_value,(index:i32,input:*mut Value)->(),{
     (*input).clone_into(output);
 });
 variable!(reovim_vars_set_type,(index:i32,kind:i32)->(),{
-    (*slot(index)).kind = kind
+    (*slot(index)).set_payload(TypedPayload::empty(kind));
 });
 variable!(reovim_vars_set_number,(index:i32,value:i64)->(),{
     let output = &mut *slot(index);
     output.clear();
-    output.data.number = value;
+    output.set_payload(TypedPayload::Number(value));
 });
 variable!(reovim_vars_set_bool,(index:i32,value:i32)->(),{
     let output = &mut *slot(index);
     output.clear();
-    output.kind = BOOL;
-    output.data.small = value;
+    output.set_payload(TypedPayload::Bool(value));
 });
 variable!(reovim_vars_set_special,(index:i32,value:i32)->(),{
     let output = &mut *slot(index);
     output.clear();
-    output.kind = SPECIAL;
-    output.data.small = value;
+    output.set_payload(TypedPayload::Special(value));
 });
 variable!(reovim_vars_set_partial,(index:i32,value:*mut Partial)->(),{
-    (*slot(index)).data.pointer = value.cast();
+    (*slot(index)).set_payload(TypedPayload::Partial(value));
 });
 variable!(reovim_vars_set_char,(character:i32)->(),{
     let mut buffer = [0u8; 22];
@@ -652,11 +649,7 @@ variable!(reovim_vars_init,()->(),{
         list.refs += 1;
         let item = reovim_tv_dict_item_alloc_len(key, garray::string_len(key));
         (*item).flags |= 1 | 4;
-        (*item).value = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload { list },
-        };
+        (*item).value = Value::new(TypedPayload::List(list));
         *list_slot = list;
         if reovim_tv_dict_add(types, item) == 0 {
             std::process::abort();
@@ -679,12 +672,12 @@ variable!(reovim_vars_init,()->(),{
         }
         let output = &mut *slot(seed.index);
         output.clear();
-        if seed.kind == NUMBER {
-            output.set_number(seed.value);
-        } else {
-            output.kind = seed.kind;
-            output.data.small = seed.value as i32;
-        }
+        output.set_payload(match seed.kind {
+            NUMBER => TypedPayload::Number(seed.value),
+            BOOL => TypedPayload::Bool(seed.value as i32),
+            SPECIAL => TypedPayload::Special(seed.value as i32),
+            kind => TypedPayload::empty(kind),
+        });
     }
     number(indices[7], i64::MAX);
     number(indices[8], i64::MIN);
@@ -697,7 +690,7 @@ variable!(reovim_vars_init,()->(),{
     let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
     (*partial).name = crate::allocation::xcalloc(1, 1).cast();
     (*partial).refs.set(1);
-    (*slot(VV_LUA_INDEX)).data.pointer = partial.cast();
+    (*slot(VV_LUA_INDEX)).set_payload(TypedPayload::Partial(partial));
     parser::reovim_set_reg_var(0);
     let env = c"__NVIM_STARTREASON".as_ptr().cast();
     let reason = crate::environment::reovim_os_getenv_noalloc(env).cast_const();
@@ -718,16 +711,15 @@ variable!(reovim_vars_clear_all,()->(),{
     );
     for variable in vimvars {
         let value = &mut variable.item.value;
-        if value.kind == STRING {
-            crate::allocation::xfree(value.data.string.cast());
-            value.data.string = ptr::null_mut();
-        } else if value.kind == LIST {
-            reovim_tv_list_unref(value.data.list);
-            value.data.list = ptr::null_mut();
+        match value.payload() {
+            TypedPayload::Text(text) => crate::allocation::xfree(text.cast()),
+            TypedPayload::List(list) => reovim_tv_list_unref(list),
+            _ => continue,
         }
+        value.forget_payload();
     }
-    super::reovim_partial_unref((*slot(VV_LUA_INDEX)).data.pointer.cast());
-    (*slot(VV_LUA_INDEX)).data.pointer = ptr::null_mut();
+    super::reovim_partial_unref(lua_partial());
+    (*slot(VV_LUA_INDEX)).forget_payload();
     let vim_table = dict_table(super::eval_host::vim_dict());
     crate::hashtab::reovim_hash_clear(vim_table);
     crate::hashtab::reovim_hash_init(vim_table);
@@ -788,10 +780,10 @@ fn format_cmdarg_bytes(opts: CmdArgOpts<'_>) -> Vec<u8> {
 
 variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->*mut u8,{
     let value = slot(22_i32);
-    let old = (*value).data.string;
+    let old = (*value).text_ptr();
     if command.is_null() {
         crate::allocation::xfree(old.cast());
-        (*value).data.string = oldarg;
+        (*value).set_payload(TypedPayload::Text(oldarg));
         return ptr::null_mut();
     }
     let encoding = if (*command).encoding != 0 {
@@ -809,7 +801,7 @@ variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->
         mkdir: (*command).mkdir != 0,
     });
     let output = crate::value::duplicate_bytes(&formatted);
-    (*value).data.string = output;
+    (*value).set_payload(TypedPayload::Text(output));
     old
 });
 
@@ -1073,11 +1065,7 @@ fn ex_let(command: &mut userfunc::ExCommand) {
                 return;
             }
             (*list).refs += 1;
-            let mut list = Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list },
-            };
+            let mut list = Value::new(TypedPayload::List(list));
             value = lvalue::OwnedValue::take(&mut list);
         }
         LetMode {
@@ -1683,11 +1671,11 @@ variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,
             })
         });
         if evaluated {
-            if result.kind != LIST {
+            if let TypedPayload::List(list) = result.payload() {
+                list
+            } else {
                 safe_tv::clear_val(&mut result);
                 ptr::null_mut()
-            } else {
-                result.data.list
             }
         } else {
             ptr::null_mut()
@@ -1788,10 +1776,10 @@ variable!(reovim_vars_new_script,(index:i32)->(),{
 variable!(reovim_vars_assert_error,(array:*const GArray)->(),{
     let index = core::slice::from_raw_parts(retired::var_runtime_host::init_indices(), 12)[5];
     let value = slot(index);
-    if (*value).kind != LIST || (*value).data.list.is_null() {
+    if (*value).list_ptr().is_null() {
         reovim_set_vim_var_list(index, reovim_tv_list_alloc(1));
     }
-    reovim_tv_list_append_string((*slot(index)).data.list,
+    reovim_tv_list_append_string((*slot(index)).list_ptr(),
         (*array).data,
         (*array).len as isize,
     );

@@ -195,7 +195,7 @@ pub(crate) fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
     // SAFETY: `arguments` is a valid `Value` slice and `result` is a writable return `Value` on the main thread.
     unsafe {
         value::reovim_tv_dict_alloc_ret(result);
-        let dict = &mut *result.data.dict;
+        let dict = &mut *result.dict_ptr();
         let Some(first) = arguments.first() else {
             return;
         };
