@@ -5,7 +5,7 @@ use super::{
         shell_native as native, substitution_native as sub, write_controller_native as wc,
     },
     operations::cursor,
-    ranges::{Exarg, lines},
+    ranges::lines,
     substitute_controller::UI_MESSAGES,
     substitution::{reovim_filter_command, reovim_filter_has_previous},
     write_commands::reovim_write_secure,
@@ -226,7 +226,14 @@ pub(crate) fn reovim_do_bang(
             );
             reovim_do_shell(command, 0);
         } else {
-            reovim_do_filter(first, last, e.as_mut_ptr(), command, input, output);
+            reovim_do_filter(
+                first,
+                last,
+                e,
+                CStr::from_ptr(command.cast()),
+                input,
+                output,
+            );
             crate::autocmd::apply_autocmds(
                 id(1),
                 ptr::null(),
@@ -237,16 +244,16 @@ pub(crate) fn reovim_do_bang(
         }
     }
 }
-/// # Safety
-/// Filter file/pipe services may reenter or change current buffers; modifier/counter restoration follows Native branch ordering.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
+/// Runs a shell filter over `first..=last`, replacing or feeding lines according to `input`/`output`.
+fn reovim_do_filter(
     first: i32,
     last: i32,
-    e: *mut Exarg,
-    cmd: *mut u8,
+    e: &mut ExCommand<'_>,
+    cmd: &CStr,
     input: bool,
     output: bool,
 ) {
+    // SAFETY: Filter file/pipe services run on the editor main thread; buffer/window refs are re-read after callbacks.
     unsafe {
         let mut itmp = ptr::null_mut();
         let mut otmp = ptr::null_mut();
@@ -257,7 +264,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         let original_start = cur_buf.read(reovim_state::typed_refs::buf::OP_START);
         let original_end = cur_buf.read(reovim_state::typed_refs::buf::OP_END);
         let temp = reovim_base::option_values::SHELLTEMP.get();
-        if *cmd == 0 {
+        if cmd.to_bytes().is_empty() {
             return;
         }
         let modifier = ptr::addr_of_mut!((*native::modifiers()).flags);
@@ -316,7 +323,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     ptr::null_mut(),
                     first,
                     last,
-                    e.cast(),
+                    e.as_mut_ptr().cast(),
                     false,
                     false,
                     false,
@@ -338,7 +345,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             if !output {
                 crate::message::msg_putchar(10);
             }
-            let command = reovim_filter_command(cmd, itmp, otmp, input);
+            let command = reovim_filter_command(cmd.as_ptr().cast_mut().cast(), itmp, otmp, input);
             super::ex_cmds_retired::ui_cursor_goto(
                 super::ex_cmds_retired::printing_native::rows() - 1,
                 0,
@@ -366,7 +373,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                         last,
                         0,
                         i32::MAX,
-                        e,
+                        e.as_mut_ptr(),
                         id(8),
                         false,
                     ) != 1
