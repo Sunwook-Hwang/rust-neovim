@@ -216,20 +216,13 @@ pub unsafe extern "C" fn extmark_set(
         }
     }
 }
-/// # Safety
-/// Buffer and id refer to Native extended-mark storage.
-pub unsafe extern "C" fn extmark_setraw(
-    b: *mut c_void,
-    id: u64,
-    row: i32,
-    col: i32,
-    invalid: bool,
-) {
-    // SAFETY: Caller passes a live buffer `b` and marktree key id from undo metadata.
+fn extmark_setraw(mut buf: LiveBufferMut<'_>, id: u64, row: i32, col: i32, invalid: bool) {
+    let b = buf.as_ptr();
+    let t = tree(buf.as_ref());
+    let mut itr = Iter::default();
+    // SAFETY: `LiveBufferMut` guarantees `buf` owns a live marktree `t`, and `id` comes from
+    // this buffer's undo metadata.
     unsafe {
-        let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
-        let t = tree(buf.as_ref());
-        let mut itr = Iter::default();
         let key = marktree_lookup(&mut *t, id, Some(&mut itr));
         let moving = key.pos != (Pos { row, col });
         if key.pos.row < 0 || (!moving && !invalid) {
@@ -283,26 +276,28 @@ pub unsafe extern "C" fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> boo
         let mut itr = Iter::default();
         let key = marktree_lookup_ns(tree(buf), ns, id, false, &mut itr);
         if key.id != 0 {
-            extmark_del(b, &mut itr, key, false);
+            extmark_del(buf, &mut itr, key, false);
         }
         key.id > 0
     }
 }
 /// # Safety
-/// Iterator and key select a live mark in this buffer.
-pub unsafe extern "C" fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Key, restore: bool) {
-    // SAFETY: Caller passes a live buffer `b` and valid iterator `itr` positioned at `key`.
+/// `itr` is positioned at the live mark `key` in the marktree of `buf`.
+unsafe fn extmark_del(buf: LiveBuffer<'_>, itr: &mut Iter, mut key: Key, restore: bool) {
+    debug_assert!(key.pos.row >= 0);
+    let b = buf.as_ptr();
+    let t = tree(buf);
+    // SAFETY: `LiveBuffer` guarantees `buf` owns a live marktree `t`, and the caller positioned
+    // `itr` at `key` within `t`.
     unsafe {
-        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
-        debug_assert!(key.pos.row >= 0);
         let mut otherkey = key;
-        let other = marktree_del_itr(&mut *tree(buf), &mut *itr, false);
+        let other = marktree_del_itr(&mut *t, itr, false);
         if other != 0 {
-            otherkey = marktree_lookup(&mut *tree(buf), other, Some(&mut *itr));
+            otherkey = marktree_lookup(&mut *t, other, Some(&mut *itr));
             debug_assert!(otherkey.pos.row >= 0);
-            marktree_del_itr(&mut *tree(buf), &mut *itr, false);
+            marktree_del_itr(&mut *t, itr, false);
             if restore {
-                marktree_itr_get(tree(buf), key.pos.row, key.pos.col, itr);
+                marktree_itr_get(t, key.pos.row, key.pos.col, itr);
             }
         }
         if key.flags & DECOR_MASK != 0 {
@@ -415,7 +410,7 @@ pub unsafe extern "C" fn extmark_clear(
             }
             if key.namespace == ns || all {
                 any = true;
-                extmark_del(b, &mut itr, key, true);
+                extmark_del(buf, &mut itr, key, true);
             } else {
                 marktree_itr_next(tree(buf), &mut itr);
             }
@@ -448,13 +443,6 @@ fn push_mark_if_selected(array: &mut NativeVec<Pair>, ns: u32, filter: i32, mark
     if selected(mark.start, ns, filter) {
         push(array, mark);
     }
-}
-/// # Safety
-/// Output vector is exclusively owned and mark decoration remains live.
-pub unsafe extern "C" fn push_mark(array: *mut NativeVec<Pair>, ns: u32, filter: i32, mark: Pair) {
-    // SAFETY: Caller guarantees `array` is a live exclusively owned `NativeVec<Pair>`.
-    let array_ref = unsafe { &mut *array };
-    push_mark_if_selected(array_ref, ns, filter, mark);
 }
 fn mark_matches_filter(
     mark_ns: u32,
@@ -712,7 +700,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
                     ucol,
                 ) {
                     if mark.flags & NO_UNDO != 0 {
-                        extmark_del(b, &mut itr, mark, true);
+                        extmark_del(buf, &mut itr, mark, true);
                         continue;
                     }
                     copy = true;
@@ -808,7 +796,8 @@ pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
             UndoObject::LineSplice(s) => apply_splice(s.counted(0)),
             UndoObject::SavePos(p) => {
                 if undoing && p.old_row >= 0 {
-                    extmark_setraw(*current_buf(), p.mark, p.old_row, p.old_col, p.invalidated);
+                    let buf = LiveBufferMut::from_raw(*current_buf()).expect("non-null buffer");
+                    extmark_setraw(buf, p.mark, p.old_row, p.old_col, p.invalidated);
                 }
             }
             UndoObject::Move(m) => {
