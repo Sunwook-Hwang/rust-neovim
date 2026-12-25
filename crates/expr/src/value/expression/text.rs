@@ -2248,18 +2248,6 @@ fn clamp_digits_i32(number: i64, strict: bool, default: i32) -> i32 {
 
 /// # Safety
 /// `cursor` must satisfy `reovim_getdigits` invariants.
-pub unsafe extern "C" fn reovim_getdigits_int(
-    cursor: *mut *mut u8,
-    strict: bool,
-    default: i32,
-) -> i32 {
-    // SAFETY: `cursor` obeys `reovim_getdigits` invariants.
-    let n = unsafe { reovim_getdigits(cursor, strict, i64::from(default)) };
-    clamp_digits_i32(n, strict, default)
-}
-
-/// # Safety
-/// `cursor` must satisfy `reovim_getdigits` invariants.
 pub unsafe extern "C" fn reovim_getdigits_int32(
     cursor: *mut *mut u8,
     strict: bool,
