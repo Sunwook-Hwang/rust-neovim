@@ -17,7 +17,10 @@ use core::{
     hash::{BuildHasher, Hash, Hasher},
     ptr::{self, NonNull},
 };
-use reovim_base::expand::Expand;
+use reovim_base::{
+    expand::Expand,
+    registers::{self, Slot},
+};
 use reovim_state::typed_refs::{
     BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut,
     LiveWindow, TypedRef, WindowIter, WindowRef, WindowTag, buf, win,
@@ -2053,15 +2056,17 @@ pub(crate) mod host {
         unsafe { crate::value::reovim_tv_dict_alloc_lock(lock) }
     }
 
-    pub(super) enum DictField<'a> {
+    pub(crate) enum DictField<'a> {
         Bytes(&'a [u8]),
         Bool(bool),
         Tv(*const Value),
         Dict(*mut Dict),
+        /// The dictionary holds the list from then on.
+        List(&'a mut crate::value::List),
     }
 
     #[inline]
-    pub(super) fn dict_set(dict: *mut Dict, key: &CStr, field: DictField<'_>) -> i32 {
+    pub(crate) fn dict_set(dict: *mut Dict, key: &CStr, field: DictField<'_>) -> i32 {
         let key_ptr = key.as_ptr().cast();
         let key_len = key.count_bytes();
         // SAFETY: `dict` is a live `Dict`, `key` is NUL-terminated, and each variant's payload is valid.
@@ -2084,6 +2089,9 @@ pub(crate) mod host {
                 DictField::Dict(sub) => {
                     crate::value::reovim_tv_dict_add_dict(dict, key_ptr, key_len, sub)
                 }
+                DictField::List(list) => {
+                    crate::value::reovim_tv_dict_add_list(dict, key_ptr, key_len, list)
+                }
             }
         }
     }
@@ -2095,7 +2103,7 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn dict_set_readonly(dict: *mut Dict) {
+    pub(crate) fn dict_set_readonly(dict: *mut Dict) {
         // SAFETY: `dict` is a live `Dict` on the main editor thread.
         unsafe { crate::value::reovim_tv_dict_set_keys_readonly(dict) }
     }
@@ -2647,31 +2655,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn free_register(reg: *mut super::super::register::YankRegister) {
-        if !reg.is_null() {
-            // SAFETY: `reg` was returned by `reovim_copy_register`.
-            unsafe { super::super::register::reovim_free_register(reg) }
-        }
-    }
-
-    #[inline]
-    pub(super) fn register_lines<'a>(
-        reg: *mut super::super::register::YankRegister,
-    ) -> &'a [ApiString] {
-        if reg.is_null() {
-            return &[];
-        }
-        // SAFETY: `reg` is a live `YankRegister` returned by `reovim_copy_register`.
-        unsafe {
-            if (*reg).lines.is_null() || (*reg).count == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts((*reg).lines, (*reg).count)
-            }
-        }
-    }
-
-    #[inline]
     pub(super) fn option_value_is_word(bytes: &[u8]) -> bool {
         let Some(&b) = bytes.first() else {
             return false;
@@ -2804,13 +2787,13 @@ impl Drop for GlobalI32Guard {
 }
 
 /// Unwind-safe RAII guard managing `v:event` save/restore around autocommands.
-struct VEventGuard {
+pub(super) struct VEventGuard {
     saved: crate::value::expression::evaluator::parser::SavedEvent,
-    event: *mut Dict,
+    pub(super) event: *mut Dict,
 }
 
 impl VEventGuard {
-    fn enter() -> Self {
+    pub(super) fn enter() -> Self {
         let mut saved = crate::input::empty_saved_event();
         // SAFETY: `saved` is initialized and `reovim_get_v_event` returns the live `v:event` Dict.
         let event =
@@ -8132,28 +8115,11 @@ fn get_register_completion() {
             prefix_eq_n(candidate, orig_bytes, orig_bytes.len())
         }
     };
-    struct CopiedRegister(*mut super::register::YankRegister);
-    impl Drop for CopiedRegister {
-        fn drop(&mut self) {
-            host::free_register(self.0);
-            host::xfree(self.0.cast());
-        }
-    }
-    for index in 0..39 {
-        let name = super::register::name(index) as i32;
-        if !super::register::reovim_valid_yank_reg(name, false) || name == 95 {
-            continue;
-        }
-        let register = CopiedRegister(super::register::reovim_copy_register(name));
-        let lines = host::register_lines(register.0);
-        if lines.is_empty() {
-            continue;
-        }
-        for line_api in lines {
-            if line_api.data.is_null() {
-                continue;
-            }
-            let bytes = api_bytes(*line_api);
+    for slot in (0..Slot::COUNT).filter_map(Slot::at) {
+        let name = i32::from(slot.name());
+        let register = registers::get(super::register::yank_register(name, 0));
+        for line in register.lines() {
+            let bytes = line.as_bytes();
             if adding {
                 if bytes.is_empty() {
                     continue;

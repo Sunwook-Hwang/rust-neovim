@@ -147,7 +147,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_reg_cmdline_paste(a: N, b: B, c: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_get_expr() -> N;
     pub safe fn reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
-    pub fn reovim_upcall_l5i_reg_op_global_iter(a: CV, b: *mut u8, c: V, d: *mut B) -> CV;
     pub safe fn reovim_upcall_l5i_reg_default_name() -> N;
     pub safe fn reovim_upcall_l5i_reg_clear();
     pub fn reovim_upcall_l5i_reg_format_type(a: N, b: N, c: *mut u8, d: usize);
@@ -318,7 +317,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_get_type(N, *mut N) -> N;
         reovim_upcall_l5i_reg_get_unname() -> N;
         reovim_upcall_l5i_reg_get_yank(N, N) -> V;
-        reovim_upcall_l5i_reg_op_global_iter(CV, *mut u8, V, *mut B) -> CV;
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;
         reovim_upcall_l5i_reg_op_yank(V, B) -> B;
         reovim_upcall_l5i_reg_set_expr_line(*mut u8);

@@ -239,7 +239,6 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::message::msg_putchar_safe as putchar;
     pub(crate) use crate::options::reovim_clear_string_option as clear_option;
     pub(crate) use crate::regex::boundaries::reovim_regex_free_program as regfree;
-    pub(crate) use crate::text::reovim_save_upper as save_upper;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf as word;
     /// `:syntax` errors whose message embeds the offending argument (`%s`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

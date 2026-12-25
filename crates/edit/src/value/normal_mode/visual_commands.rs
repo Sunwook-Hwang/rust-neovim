@@ -3,6 +3,7 @@ use super::*;
 use crate::cursor::{mouse::control::Command, viewport};
 use crate::input::register;
 use crate::value::textobject;
+use reovim_base::registers;
 
 const VISUAL_LINE: i32 = b'V' as i32;
 const VISUAL_CHAR: i32 = b'v' as i32;
@@ -286,7 +287,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
         } else if cmd == b'z' {
             flags |= PUT_BLOCK_INNER;
         }
-        let mut saved = ptr::null_mut();
+        let mut saved = None;
         let mut empty = false;
         let visual = reovim_base::editor_globals::visual_active();
         if visual {
@@ -294,7 +295,8 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             let clip = matches!(u8::try_from(name), Ok(b'+' | b'*'))
                 && crate::input::clipboard::unnamed_clipboard_active();
             if matches!(u8::try_from(name), Ok(0 | b'"' | b'-' | b'0'..=b'9')) || clip {
-                saved = register::reovim_copy_register(name);
+                // What the deletion below writes does not change the register that is held.
+                saved = Some(registers::get(register::yank_register(name, 0)));
             }
             *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 0;
             if !reovim_base::editor_globals::visual_active()
@@ -348,11 +350,13 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             };
             reovim_base::editor_globals::set_visual_active(true);
         }
-        register::put::reovim_do_put(cap.operator.register, saved, dir, cap.count_one, flags);
-        if !saved.is_null() {
-            register::reovim_free_register(saved);
-            crate::allocation::reovim_xfree(saved.cast());
-        }
+        register::put::do_put(
+            cap.operator.register,
+            saved.as_deref(),
+            dir,
+            cap.count_one,
+            flags,
+        );
         if visual {
             if saved_fold != 0 {
                 *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 1;

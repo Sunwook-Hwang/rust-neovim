@@ -251,7 +251,7 @@ pub unsafe fn reovim_do_mouse(
             }
             if *state & 0x10 != 0 {
                 if regname == 46 {
-                    register::reovim_insert_reg(regname, ptr::null_mut(), true);
+                    register::insert_reg(regname, None, true);
                 } else {
                     if regname == 0
                         && crate::value::expression::evaluator::provider::reovim_provider_has(
@@ -262,13 +262,17 @@ pub unsafe fn reovim_do_mouse(
                     {
                         regname = 42;
                     }
-                    let mut reg = ptr::null_mut();
-                    if *state & 0x100 != 0
-                        && !register::reovim_yank_register_mline(regname, &mut reg)
-                    {
-                        register::reovim_insert_reg(regname, reg, true);
+                    let replacing = *state & 0x100 != 0;
+                    let source = if replacing {
+                        register::yank_register_mline(regname)
                     } else {
-                        register::put::reovim_do_put(regname, reg, -1, 1, i32::from(fixindent) | 2);
+                        None
+                    };
+                    let reg = source.as_ref().map(|(reg, _)| &**reg);
+                    if replacing && !matches!(source, Some((_, true))) {
+                        register::insert_reg(regname, reg, true);
+                    } else {
+                        register::put::do_put(regname, reg, -1, 1, i32::from(fixindent) | 2);
                         input_buffer::reovim_append_char_to_redobuff(18);
                         input_buffer::reovim_append_char_to_redobuff(if fixindent {
                             16
@@ -616,8 +620,8 @@ pub unsafe fn reovim_do_mouse(
             {
                 regname = 42;
             }
-            let mut reg = ptr::null_mut();
-            if register::reovim_yank_register_mline(regname, &mut reg) {
+            let source = register::yank_register_mline(regname);
+            if matches!(source, Some((_, true))) {
                 if reovim_base::editor_globals::mouse_past_bottom() {
                     dir = 1;
                 }
@@ -637,7 +641,8 @@ pub unsafe fn reovim_do_mouse(
                     ),
                 ));
             }
-            register::put::reovim_do_put(regname, reg, dir, count, i32::from(fixindent) | 2);
+            let reg = source.as_ref().map(|(reg, _)| &**reg);
+            register::put::do_put(regname, reg, dir, count, i32::from(fixindent) | 2);
         } else if (reovim_base::editor_globals::mod_mask() & 4 != 0
             || reovim_base::editor_globals::mod_mask() & 0x60 == 0x20)
             && crate::storage::buffer::reovim_buffer_type(

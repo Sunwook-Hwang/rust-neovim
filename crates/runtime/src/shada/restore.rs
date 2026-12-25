@@ -16,7 +16,6 @@ use crate::{
         reovim_upcall_l4e_v_get_list as get_vim_var_list,
     },
     upcalls_l5_input::reovim_upcall_l5i_h_init as init_history,
-    value::abi_types::YankRegister,
     value::{
         List,
         abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
@@ -44,9 +43,13 @@ use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fnam
 use crate::search::patterns::{ExtraKeys, Offset, Pattern, SharedText, state as search_state};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
 use reovim_base::jump_list::{FromShada, Jump};
+use reovim_base::{
+    registers::{self, Slot},
+    yank_register::{RegisterLine, YankRegister},
+};
 use reovim_edit::input::{
-    register::{reovim_op_reg_get as op_reg_get_raw, reovim_op_reg_set as op_reg_set},
-    reovim_clr_history as clr_history, reovim_hist_get_array as hist_get_array_raw,
+    register::op_reg_set, reovim_clr_history as clr_history,
+    reovim_hist_get_array as hist_get_array_raw,
 };
 use reovim_edit::value::marks::direct::mark_set_global;
 use reovim_edit::value::marks::mark_set_local;
@@ -123,33 +126,33 @@ fn replacement(mut e: Entry, force: bool) {
     }
 }
 fn register(mut e: Entry, force: bool) {
-    // SAFETY: Main-thread register restore; transfers ownership of `contents` and `extra` when saved.
-    unsafe {
-        let EntryData::Register(r) = e.data else {
-            return;
-        };
-        let save = matches!(r.kind, 0..=2)
-            && (force
-                || op_reg_get_raw(r.name as i8)
-                    .cast::<YankRegister>()
-                    .as_ref()
-                    .is_some_and(|v| v.timestamp < e.timestamp))
-            && op_reg_set(
-                r.name as i8,
-                YankRegister {
-                    lines: r.contents,
-                    count: r.count,
-                    motion: r.kind,
-                    width: r.width as i32,
-                    timestamp: e.timestamp,
-                    additional: e.extra,
-                },
-                r.unnamed,
-            );
-        if save {
-            e.disarm();
-        }
+    let EntryData::Register(r) = e.data else {
+        return;
+    };
+    let Some(slot) = Slot::of_name(i32::from(r.name)) else {
+        return;
+    };
+    if !matches!(r.kind, 0..=2) || !(force || registers::get(slot).timestamp < e.timestamp) {
+        return;
     }
+    // SAFETY: The entry owns `count` texts of `size` bytes and a NUL, their array and its extra keys.
+    // They move into the register, and `disarm` keeps the entry from freeing them.
+    let value = unsafe {
+        let lines = if r.contents.is_null() {
+            Vec::new()
+        } else {
+            core::slice::from_raw_parts(r.contents, r.count)
+                .iter()
+                .map(|line| RegisterLine::from_raw(line.data, line.size))
+                .collect()
+        };
+        let mut value = YankRegister::new(r.kind, r.width as i32, e.timestamp, lines);
+        value.set_additional(e.extra);
+        e.disarm();
+        xfree(r.contents.cast());
+        value
+    };
+    op_reg_set(r.name as i8, value, r.unnamed);
 }
 /// The number of the buffer `mark` is in, or 0 and the name of its file. The name is dropped when
 /// there is a buffer.

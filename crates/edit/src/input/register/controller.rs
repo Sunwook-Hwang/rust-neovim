@@ -1,7 +1,11 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
 use super::{BlockDefinition, YankRegister};
+use crate::input::complete::{
+    VEventGuard,
+    host::{DictField, dict_set, dict_set_readonly},
+};
+use crate::value::List;
 use crate::{
-    decoration::ApiString,
     input::buffer::OperatorArguments,
     storage::memline,
     value::{self, mbyte::Position},
@@ -10,6 +14,11 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::{
+    registers::{self, Slot},
+    yank_register::RegisterLine,
+};
+use reovim_state::typed_refs::buf;
 #[inline]
 pub(crate) fn block_prepare(
     oap: &mut OperatorArguments,
@@ -48,21 +57,11 @@ pub(crate) fn character_prepare(
 }
 #[inline]
 pub(crate) fn has_event() -> bool {
-    crate::autocmd::dispatch::reovim_autocmd_has_event(super::reg_hf::recording_events()[2])
+    crate::autocmd::dispatch::reovim_autocmd_has_event(super::retired::RECORDING_EVENTS[2])
 }
 pub(crate) use crate::value::operators::reovim_get_op_char as operation_character;
-#[inline]
-pub(crate) fn autocommands() {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and autocommand dispatch are live.
-    unsafe {
-        crate::autocmd::dispatch::reovim_autocmd_apply(
-            super::reg_hf::recording_events()[2],
-            ptr::null_mut(),
-            ptr::null_mut(),
-            false,
-            reovim_base::live_state::current_buffer_ptr(),
-        );
-    }
+fn autocommands() {
+    crate::input::os::os_hf::apply_event(super::retired::RECORDING_EVENTS[2]);
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 #[inline]
@@ -102,14 +101,8 @@ pub(crate) fn alternate_name(name: &mut *mut u8) -> bool {
         crate::value::window::reovim_buflist_name_nr(0, name, &mut line) != 0
     }
 }
-fn buf() -> *mut u8 {
+fn current_buffer() -> *mut u8 {
     crate::cursor::curbuf().as_ptr().cast::<u8>()
-}
-fn op_start() -> *mut Position {
-    crate::cursor::curbuf().field(reovim_state::typed_refs::buf::OP_START)
-}
-fn op_end() -> *mut Position {
-    crate::cursor::curbuf().field(reovim_state::typed_refs::buf::OP_END)
 }
 fn contains(s: &[u8], ch: u8) -> bool {
     s.contains(&ch)
@@ -212,204 +205,203 @@ const EMPTY_BLOCK_DEF: BlockDefinition = BlockDefinition {
     remaining_fields: [0; 10],
 };
 
-/// # Safety
-/// Operator/register state and current buffer/window obey Native yank ownership.
-pub unsafe fn reovim_op_yank_reg(
-    o: *mut OperatorArguments,
+/// The text of the operator as a new register.
+fn yanked_text(o: &mut OperatorArguments) -> YankRegister {
+    let mut motion = o.motion;
+    let mut last = o.end.line;
+    let sel_is_old = reovim_base::option_values::SELECTION.first_byte() == b'o';
+    if should_promote_yank_to_linewise(
+        o.motion,
+        o.start.col,
+        o.end.col,
+        o.inclusive,
+        o.visual,
+        sel_is_old,
+        o.line_count as usize,
+    ) {
+        motion = 1;
+        last -= 1;
+    }
+    let mut width = 0;
+    if motion == 2 {
+        width = o.end_column - o.start_column;
+        if reovim_base::window_cursor::current().curswant() == i32::MAX && width > 0 {
+            width -= 1;
+        }
+    }
+    let mut block = EMPTY_BLOCK_DEF;
+    let time = crate::os_time::entry_os_time();
+    let lines = (o.start.line..last + 1).map(|line| match motion {
+        2 => {
+            block_prepare(o, &mut block, line, false);
+            block_text(&block, o.exclude_whitespace)
+        }
+        1 => {
+            let size = memline::reovim_ml_length(line) as usize;
+            let text = memline::reovim_ml_get(line);
+            // SAFETY: the line has `size` bytes, which are copied before the next line is read.
+            RegisterLine::new(unsafe { core::slice::from_raw_parts(text, size) })
+        }
+        0 => {
+            character_prepare(o.start, o.end, &mut block, line, o.inclusive);
+            // SAFETY: the text lies in the line that is read now, which ends with a NUL.
+            let text = unsafe { CStr::from_ptr(block.text.cast()) }.to_bytes();
+            let text = &text[..text.len().min(block.text_length as usize)];
+            let (start, end) = (block.start_spaces as usize, block.end_spaces as usize);
+            super::yanked_line(text, start, end, false)
+        }
+        _ => std::process::abort(),
+    });
+    YankRegister::new(motion, width, time, lines)
+}
+
+/// The part of a line that `block` covers.
+fn block_text(block: &BlockDefinition, exclude_whitespace: bool) -> RegisterLine {
+    let length = block.text_length as usize;
+    let text = if length == 0 {
+        &[][..]
+    } else {
+        // SAFETY: the block was just prepared: its text lies in the line that is read now.
+        unsafe { core::slice::from_raw_parts(block.text, length) }
+    };
+    super::yanked_line(
+        text,
+        block.start_spaces as usize,
+        block.end_spaces as usize,
+        exclude_whitespace,
+    )
+}
+
+/// Adds a yank to a register that is set: lines make it linewise, and characters go on in its last
+/// line unless 'cpoptions' has ">".
+fn append_yanked(target: &mut YankRegister, mut lines: Vec<RegisterLine>, motion: i32) {
+    if motion == 1 {
+        target.motion = 1;
+    }
+    if target.motion == 0
+        && !lines.is_empty()
+        && !contains(
+            reovim_base::option_values::CPOPTIONS.read().to_bytes(),
+            b'>',
+        )
+        && let Some(last) = target.lines_mut().last_mut()
+    {
+        last.push(lines.remove(0).as_bytes());
+    }
+    target.append_lines(lines);
+}
+
+/// Yanks the text of the operator into the register `slot`, or adds it there.
+pub fn op_yank_reg(o: &mut OperatorArguments, message: bool, slot: Slot, append: bool) {
+    let append = append && registers::get(slot).is_set();
+    if !append {
+        // The old text goes first: both are never there together.
+        registers::clear(slot);
+    }
+    let mut yanked = yanked_text(o);
+    let (motion, line_count) = (yanked.motion, yanked.lines().len());
+    if append {
+        let lines = yanked.take_lines();
+        registers::change(slot, |target| append_yanked(target, lines, motion));
+    } else {
+        registers::set(slot, yanked);
+    }
+    finish_yank(o, message, motion, line_count);
+}
+
+/// `op_yank_reg` for a register of C code.
+pub(super) fn op_yank_into(
+    o: &mut OperatorArguments,
     message: bool,
-    target: *mut YankRegister,
+    target: &mut YankRegister,
     append: bool,
 ) {
-    unsafe {
-        let mut temporary = super::retired::EMPTY;
-        let reg = if append && !(*target).lines.is_null() {
-            ptr::addr_of_mut!(temporary)
+    let mut yanked = yanked_text(o);
+    let (motion, line_count) = (yanked.motion, yanked.lines().len());
+    if append && target.is_set() {
+        append_yanked(target, yanked.take_lines(), motion);
+    } else {
+        *target = yanked;
+    }
+    finish_yank(o, message, motion, line_count);
+}
+
+/// Says how much was yanked and sets the marks '[ and '].
+fn finish_yank(o: &OperatorArguments, message: bool, motion: i32, line_count: usize) {
+    if message {
+        let reported = if motion == 0 && line_count == 1 {
+            0
         } else {
-            super::reovim_free_register(target);
-            target
+            line_count
         };
-        let mut motion = (*o).motion;
-        let mut line_count = (*o).line_count as usize;
-        let mut last = (*o).end.line;
-        let sel_is_old = reovim_base::option_values::SELECTION.first_byte() == b'o';
-        if should_promote_yank_to_linewise(
-            (*o).motion,
-            (*o).start.col,
-            (*o).end.col,
-            (*o).inclusive,
-            (*o).visual,
-            sel_is_old,
-            line_count,
-        ) {
-            motion = 1;
-            last -= 1;
-            line_count -= 1;
+        if reported > reovim_base::option_values::REPORT.get() as usize {
+            // SAFETY: the current window is live.
+            unsafe { update_top(reovim_base::live_state::current_window_ptr()) };
+            if reovim_base::editor_globals::must_redraw() != 0 {
+                update_screen();
+            }
+            yank_message(reported, motion, o.register);
         }
-        (*reg).count = line_count;
-        (*reg).motion = motion;
-        (*reg).width = 0;
-        (*reg).lines =
-            crate::input::allocate(line_count * core::mem::size_of::<ApiString>()).cast();
-        ptr::write_bytes((*reg).lines, 0, line_count);
-        (*reg).additional = ptr::null_mut();
-        (*reg).timestamp = crate::os_time::entry_os_time();
-        if motion == 2 {
-            (*reg).width = (*o).end_column - (*o).start_column;
-            if *(*super::reg_hf::current_window() as *mut u8)
-                .add(crate::input::register::retired::WIN_CURSWANT)
-                .cast::<i32>()
-                == i32::MAX
-                && (*reg).width > 0
-            {
-                (*reg).width -= 1;
-            }
+    }
+    if crate::startup::globals_retired::cmdmod.int(0) & 0x800 == 0 {
+        let (mut start, mut end) = (o.start, o.end);
+        if motion == 1 {
+            start.col = 0;
+            end.col = i32::MAX;
+        } else if !o.inclusive {
+            memline::reovim_ml_decrement_skip(&mut end);
         }
-        let mut block = EMPTY_BLOCK_DEF;
-        for (index, line) in ((*o).start.line..=last).enumerate() {
-            match motion {
-                2 => {
-                    block_prepare(&mut *o, &mut block, line, false);
-                    super::reovim_yank_copy_line(reg, &mut block, index, (*o).exclude_whitespace);
-                }
-                1 => {
-                    let text = memline::reovim_ml_get(line);
-                    let size = memline::reovim_ml_length(line) as usize;
-                    *(*reg).lines.add(index) = ApiString {
-                        data: super::duplicate(if size == 0 || text.is_null() {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts(text, size)
-                        }),
-                        size,
-                    };
-                }
-                0 => {
-                    character_prepare((*o).start, (*o).end, &mut block, line, (*o).inclusive);
-                    block.text_length = block
-                        .text_length
-                        .min(CStr::from_ptr(block.text.cast()).to_bytes().len() as i32);
-                    super::reovim_yank_copy_line(reg, &mut block, index, false);
-                }
-                _ => std::process::abort(),
-            }
-        }
-        if target != reg {
-            let mut index = (*target).count;
-            let new_lines =
-                crate::input::allocate((index + (*reg).count) * core::mem::size_of::<ApiString>())
-                    .cast::<ApiString>();
-            ptr::copy_nonoverlapping((*target).lines, new_lines, index);
-            crate::input::free((*target).lines.cast());
-            (*target).lines = new_lines;
-            if motion == 1 {
-                (*target).motion = 1;
-            }
-            let mut start = 0;
-            if (*target).motion == 0
-                && !contains(
-                    reovim_base::option_values::CPOPTIONS.read().to_bytes(),
-                    b'>',
-                )
-            {
-                index -= 1;
-                let old = *new_lines.add(index);
-                let first = *(*reg).lines;
-                let total_len = old.size + first.size;
-                let output = crate::input::allocate(total_len + 1).cast::<u8>();
-                let prefix = CStr::from_ptr(old.data.cast()).to_bytes();
-                let suffix = CStr::from_ptr(first.data.cast()).to_bytes();
-                let out_slice = core::slice::from_raw_parts_mut(output, total_len + 1);
-                concat_cstr_bytes_into(out_slice, prefix, suffix);
-                crate::input::free(old.data.cast());
-                *new_lines.add(index) = ApiString {
-                    data: output,
-                    size: total_len,
-                };
-                index += 1;
-                crate::input::free(first.data.cast());
-                *(*reg).lines = ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                };
-                start = 1;
-            }
-            for item in start..(*reg).count {
-                *new_lines.add(index) = *(*reg).lines.add(item);
-                index += 1;
-            }
-            (*target).count = index;
-            crate::input::free((*reg).lines.cast());
-        }
-        if message {
-            let reported = if motion == 0 && line_count == 1 {
-                0
-            } else {
-                line_count
-            };
-            if reported > reovim_base::option_values::REPORT.get() as usize {
-                update_top(*super::reg_hf::current_window());
-                if reovim_base::editor_globals::must_redraw() != 0 {
-                    update_screen();
-                }
-                yank_message(reported, motion, (*o).register);
-            }
-        }
-        if crate::startup::globals_retired::cmdmod.int(0) & 0x800 == 0 {
-            *op_start() = (*o).start;
-            *op_end() = (*o).end;
-            if motion == 1 {
-                (*op_start()).col = 0;
-                (*op_end()).col = i32::MAX;
-            }
-            if motion != 1 && !(*o).inclusive {
-                memline::reovim_ml_decrement_skip(&mut *op_end());
-            }
-        }
+        let mut buffer = value::window::host::curbuf_live_mut().expect("live curbuf");
+        buffer.write(buf::OP_START, start);
+        buffer.write(buf::OP_END, end);
     }
 }
 
-/// # Safety
-/// Register strings and event state remain owned through Native autocommand reentry.
-pub unsafe fn reovim_do_autocmd_textyankpost(o: *mut OperatorArguments, reg: *mut YankRegister) {
-    unsafe {
-        if !has_event() {
-            return;
-        }
-        let Some(_yank_guard) = super::YankPostGuard::try_enter() else {
-            return;
-        };
-        let mut saved = crate::input::empty_saved_event();
-        let dict = value::expression::evaluator::parser::reovim_get_v_event(&mut saved);
-        let list = value::reovim_tv_list_alloc((*reg).count as isize);
-        for index in 0..(*reg).count {
-            let string = &*(*reg).lines.add(index);
-            value::reovim_tv_list_append_string(list, string.data, string.size as i32 as isize);
-        }
-        (*list).lock = 2;
-        value::reovim_tv_dict_add_list(dict, c"regcontents".as_ptr().cast(), 11, list);
-        let mut text = [0u8; 34];
-        let _ = format_reg_type_into((*reg).motion, (*reg).width, &mut text);
-        value::reovim_tv_dict_add_str_len(dict, c"regtype".as_ptr().cast(), 7, text.as_ptr(), -1);
-        text[0] = (*o).register as u8;
-        text[1] = 0;
-        value::reovim_tv_dict_add_str_len(dict, c"regname".as_ptr().cast(), 7, text.as_ptr(), -1);
-        value::reovim_tv_dict_add_bool(
-            dict,
-            c"inclusive".as_ptr().cast(),
-            9,
-            i32::from((*o).inclusive),
-        );
-        text[0] = operation_character((*o).operation) as u8;
-        text[1] = 0;
-        value::reovim_tv_dict_add_str_len(dict, c"operator".as_ptr().cast(), 8, text.as_ptr(), -1);
-        value::reovim_tv_dict_add_bool(dict, c"visual".as_ptr().cast(), 6, i32::from((*o).visual));
-        value::reovim_tv_dict_set_keys_readonly(dict);
-        let textlock = &crate::startup::globals_retired::textlock;
-        textlock.set_int(0, textlock.int(0) + 1);
-        autocommands();
-        textlock.set_int(0, textlock.int(0) - 1);
-        value::expression::evaluator::parser::reovim_restore_v_event(dict, &mut saved);
+/// The lines of `register` as a new list.
+pub(crate) fn list_of_lines(register: &YankRegister) -> &'static mut List {
+    let lines = register.lines();
+    let Some(list) = List::alloc_new(lines.len() as isize) else {
+        std::process::abort();
+    };
+    for line in lines {
+        list.append_bytes(line.as_bytes());
     }
+    list
+}
+
+/// Runs the `TextYankPost` autocommands for `register`, which they may write.
+pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
+    if !has_event() {
+        return;
+    }
+    let Some(_yank_guard) = super::YankPostGuard::try_enter() else {
+        return;
+    };
+    let list = list_of_lines(register);
+    list.lock = 2;
+    let mut kind = [0u8; 34];
+    let _ = format_reg_type_into(register.motion, register.width, &mut kind);
+    let kind = &kind[..memchr::memchr(0, &kind).unwrap_or(kind.len())];
+    // The character, or nothing for 0.
+    let (name, operator) = (o.register as u8, operation_character(o.operation) as u8);
+    let (name, operator) = ([name], [operator]);
+    let guard = VEventGuard::enter();
+    let set = |key, field| dict_set(guard.event, key, field);
+    set(c"regcontents", DictField::List(list));
+    set(c"regtype", DictField::Bytes(kind));
+    set(
+        c"regname",
+        DictField::Bytes(&name[..usize::from(name[0] != 0)]),
+    );
+    set(c"inclusive", DictField::Bool(o.inclusive));
+    set(
+        c"operator",
+        DictField::Bytes(&operator[..usize::from(operator[0] != 0)]),
+    );
+    set(c"visual", DictField::Bool(o.visual));
+    dict_set_readonly(guard.event);
+    let _lock = reovim_base::live_state::TextLock::enter();
+    autocommands();
 }
 
 /// # Safety
@@ -426,37 +418,36 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         message_kind(reovim_base::message_kind::MessageKind::ListCmd);
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         title();
-        for index in -1..39 {
+        for index in 0..=Slot::COUNT {
             if reovim_base::editor_globals::got_int() {
                 break;
             }
-            let name = super::name(index) as i32;
+            let slot = index.checked_sub(1).and_then(Slot::at);
+            let name = i32::from(super::name(slot));
             if !argument.is_null()
                 && !contains(CStr::from_ptr(argument.cast()).to_bytes(), name as u8)
             {
                 continue;
             }
-            let kind = match super::reovim_get_reg_type(name, ptr::null_mut()) {
-                1 => b'l',
-                0 => b'c',
+            let kind = match super::register_type(name) {
+                Some((1, _)) => b'l',
+                Some((0, _)) => b'c',
                 _ => b'b',
             };
-            let prev = super::previous_reg_get();
-            let mut reg = if index == -1 && !prev.is_null() {
-                prev
-            } else {
-                super::reg_hf::registers().add(index.max(0) as usize)
-            };
-            super::super::clipboard::reovim_clipboard_get(name, &mut reg, true);
+            let previous = registers::previous();
+            let mut shown = slot.or(previous).unwrap_or(Slot::YANKED);
+            if let Some((provided, _)) = super::super::clipboard::clipboard_get(name, true) {
+                shown = provided;
+            }
             if name == value::mbyte::reovim_mb_tolower(reovim_base::editor_globals::redir_reg())
-                || (reovim_base::editor_globals::redir_reg() == 34 && reg == prev)
+                || (reovim_base::editor_globals::redir_reg() == 34 && Some(shown) == previous)
             {
                 continue;
             }
-            if !(*reg).lines.is_null() {
-                let show = (*reg).count == 0
-                    || (0..(*reg).count)
-                        .any(|i| !filter(CStr::from_ptr((*(*reg).lines.add(i)).data.cast())));
+            let register = registers::get(shown);
+            if register.is_set() {
+                let lines = register.lines();
+                let show = lines.is_empty() || lines.iter().any(|line| !filter(line.as_c_str()));
                 if show {
                     put_character(10);
                     put_string(b"  ");
@@ -465,7 +456,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                     put_character(name);
                     put_string(b"   ");
                     let mut room = crate::value::window::host::columns_val() - 11;
-                    for index in 0..(*reg).count {
+                    for (index, line) in lines.iter().enumerate() {
                         if room <= 1 {
                             break;
                         }
@@ -473,11 +464,9 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                             put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
                             room -= 2;
                         }
-                        let text = (*(*reg).lines.add(index)).data;
-                        let line = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                        show_clusters(line, &mut room);
+                        show_clusters(line.as_c_str().to_bytes(), &mut room);
                     }
-                    if room > 1 && (*reg).motion == 1 {
+                    if room > 1 && register.motion == 1 {
                         put_highlight(b"^J", crate::input::register::retired::HLF_8, false);
                     }
                 }
@@ -493,7 +482,11 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                 1 => (b':', last_cmdline.as_deref(), false, &b"\n  c  \":   "[..]),
                 _ => (
                     b'%',
-                    text_of(*buf().add(super::FILENAME_OFFSET).cast::<*mut u8>()),
+                    text_of(
+                        *current_buffer()
+                            .add(super::FILENAME_OFFSET)
+                            .cast::<*mut u8>(),
+                    ),
                     false,
                     &b"\n  c  \"%   "[..],
                 ),

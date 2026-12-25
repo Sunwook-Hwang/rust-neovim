@@ -88,6 +88,7 @@ pub mod os_pty_fallback;
 pub mod os_shell_argv;
 pub mod os_win_pty_quote;
 pub mod paths;
+pub mod registers;
 pub mod render;
 pub mod sha256;
 pub mod tabpage_store;
@@ -108,6 +109,7 @@ pub mod vterm;
 pub mod win32;
 pub mod window_cursor;
 pub mod window_store;
+pub mod yank_register;
 
 /// Single-source-of-truth count of Ex commands (matches `reovim_state::EX_COMMAND_COUNT`).
 pub(crate) const EX_COMMAND_COUNT: i32 = 557;

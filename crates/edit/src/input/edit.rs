@@ -1,6 +1,7 @@
 //! Replace-stack ownership, replay text and literal input use the Rust input kernels.
 use crate::{decoration::ApiString, value::mbyte::Position};
 use core::{cell::RefCell, ffi::c_void, ptr};
+use reovim_base::yank_register::RegisterLine;
 pub(crate) const PROMPT_TEXT_OFFSET: usize = 11176;
 pub(crate) const BYTE_LIMIT: usize = 21;
 pub(crate) const ZERO_KEY: i32 = -22783;
@@ -466,15 +467,16 @@ pub fn reovim_free_last_insert() {
 pub fn reovim_get_last_insert() -> ApiString {
     with_edit_state(|s| s.last_insert.as_api_string())
 }
-export!(safe reovim_get_last_insert_save, () -> *mut u8, h, {
+/// The text of the last insert without the <Esc> that ended it.
+pub(crate) fn last_insert_text() -> Option<RegisterLine> {
     with_edit_state(|s| {
-        let Some(slice) = s.last_insert.as_slice() else {
-            return ptr::null_mut();
-        };
-        let trimmed = LastInsertBuf::trim_trailing_esc(slice);
-        crate::allocation::reovim_xmemdupz(trimmed.as_ptr().cast(), trimmed.len()).cast::<u8>()
+        let text = LastInsertBuf::trim_trailing_esc(s.last_insert.as_slice()?);
+        Some(RegisterLine::new(text))
     })
-});
+}
+pub fn reovim_get_last_insert_save() -> *mut u8 {
+    last_insert_text().map_or(ptr::null_mut(), RegisterLine::into_raw)
+}
 export!(safe reovim_set_last_insert, (character: i32) -> (), h, {
     let mut stack = [0u8; BYTE_LIMIT * 3 + 5];
     let mut len = 0usize;

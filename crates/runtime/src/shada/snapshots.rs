@@ -7,13 +7,13 @@ use crate::upcalls_l5_edit::{
 use crate::{
     search::patterns::state::remembered_pattern,
     storage::buffer::{BufferTypeKind, buffer_type_live},
-    upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::jump_list::Jump;
+use reovim_base::registers::{self, Slot};
 use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf};
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
@@ -192,53 +192,31 @@ pub(super) fn reovim_shada_add_search_pattern(
     }
 }
 pub(super) fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i32) {
-    // SAFETY: Main-thread iteration over global yank registers.
-    unsafe {
-        let mut iter = ptr::null();
-        loop {
-            let mut reg = crate::value::abi_types::YankRegister {
-                lines: ptr::null_mut(),
-                count: 0,
-                motion: 0,
-                width: 0,
-                timestamp: 0,
-                additional: ptr::null_mut(),
-            };
-            let mut name = 0;
-            let mut unnamed = false;
-            iter = reovim_upcall_l5i_reg_op_global_iter(
-                iter,
-                &raw mut name,
-                (&raw mut reg).cast(),
-                &raw mut unnamed,
-            );
-            if name == 0 {
-                break;
-            }
-            if limit < 0 || reg.count <= limit as usize {
-                let index = (retired::snapshots().reg_index)(i32::from(name)) as usize;
-                regs[index] = Entry {
-                    owned: false,
-                    timestamp: reg.timestamp,
-                    extra: reg.additional,
-                    data: EntryData::Register(Register {
-                        name,
-                        kind: reg.motion,
-                        contents: reg.lines,
-                        unnamed,
-                        count: reg.count,
-                        width: if reg.motion == 2 {
-                            reg.width as usize
-                        } else {
-                            0
-                        },
-                    }),
-                };
-            }
-            if iter.is_null() {
-                break;
-            }
+    for slot in (0..Slot::OWN).filter_map(Slot::at) {
+        let reg = registers::get(slot);
+        let lines = reg.lines();
+        if reg.is_empty() || (limit >= 0 && lines.len() > limit as usize) {
+            continue;
         }
+        // The table keeps the text and the extra keys while the entry borrows them: nothing writes
+        // a register until the file is written. A line is laid out as an `ApiString`.
+        regs[slot.index()] = Entry {
+            owned: false,
+            timestamp: reg.timestamp,
+            extra: reg.additional().cast_mut(),
+            data: EntryData::Register(Register {
+                name: slot.name(),
+                kind: reg.motion,
+                contents: lines.as_ptr().cast::<ApiString>().cast_mut(),
+                unnamed: registers::previous() == Some(slot),
+                count: lines.len(),
+                width: if reg.motion == 2 {
+                    reg.width as usize
+                } else {
+                    0
+                },
+            }),
+        };
     }
 }
 pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut entry: Entry) {

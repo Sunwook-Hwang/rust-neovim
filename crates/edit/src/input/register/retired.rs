@@ -5,20 +5,20 @@
 //! here. Every scalar host field is the value of the original C initializer and every pointer
 //! names the same object or function (checked by `tests/input_retired_register_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{YankRegister, controller, put};
+use super::{SpecialRegister, YankRegister, controller, put};
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{
-    cell::UnsafeCell,
-    ffi::{c_char, c_void},
-    ptr,
+    ffi::{CStr, c_char, c_void},
+    ptr, slice,
+};
+use reovim_base::{
+    registers::{self, Slot},
+    yank_register::RegisterLine,
 };
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 pub(super) use crate::paths::file_search::file_name_at_cursor;
-pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_search_pat;
 
-/// `NUM_REGISTERS`
-const NUM_REGISTERS: usize = 39;
 /// `offsetof(win_T, w_alt_fnum)`
 /// `offsetof(win_T, w_curswant)`
 pub(crate) const WIN_CURSWANT: usize = 148;
@@ -48,33 +48,6 @@ pub(crate) const YANK_FORMATS: [&core::ffi::CStr; 4] = [
     c"%lld lines yanked%s",
 ];
 
-pub(super) const EMPTY: YankRegister = YankRegister {
-    lines: ptr::null_mut(),
-    count: 0,
-    motion: 0,
-    width: 0,
-    timestamp: 0,
-    additional: ptr::null_mut(),
-};
-
-// Thread-local register storage replacing `y_regs` and `reovim_empty_register` `SyncCell`s
-// (0 `SyncCell`s in `register/retired.rs`).
-thread_local! {
-    static Y_REGS: UnsafeCell<[YankRegister; NUM_REGISTERS]> =
-        const { UnsafeCell::new([EMPTY; NUM_REGISTERS]) };
-    static EMPTY_REGISTER: UnsafeCell<YankRegister> = const { UnsafeCell::new(EMPTY) };
-}
-
-#[inline]
-pub(super) fn registers_ptr() -> *mut YankRegister {
-    Y_REGS.with(|cell| cell.get().cast())
-}
-
-#[inline]
-pub(super) fn empty_register_ptr() -> *mut YankRegister {
-    EMPTY_REGISTER.with(UnsafeCell::get)
-}
-
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
 pub(super) fn reovim_register_plural<'a>(
     one: &'a core::ffi::CStr,
@@ -83,9 +56,6 @@ pub(super) fn reovim_register_plural<'a>(
 ) -> &'a core::ffi::CStr {
     if count == 1 { one } else { many }
 }
-
-// SAFETY: the tables are immutable after initialization; the pointers they hold refer to
-// process-lifetime C/Rust objects that Neovim only touches from the main thread.
 
 // C entry points of the retired file.
 macro_rules! entry {
@@ -105,82 +75,152 @@ macro_rules! entry {
     };
 }
 type Register = *mut YankRegister;
-entry!(safe "get_unname_register",entry_get_unname_register,()->i32,super::reovim_get_unname_register());
-entry!(safe "get_y_register",entry_get_y_register,(reg:i32)->Register,super::reovim_get_y_register(reg));
-entry!(safe "get_y_previous",entry_get_y_previous,()->Register,super::reovim_get_y_previous());
+/// The bytes of a C argument; none when `length` is 0.
+///
+/// # Safety
+/// `text` has `length` bytes that nothing changes during `'a`.
+unsafe fn bytes<'a>(text: *const u8, length: usize) -> &'a [u8] {
+    if length == 0 || text.is_null() {
+        return &[];
+    }
+    // SAFETY: as the caller promises.
+    unsafe { slice::from_raw_parts(text, length) }
+}
+
+entry!(safe "get_unname_register",entry_get_unname_register,()->i32,
+    registers::previous().map_or(-1,|slot| slot.index() as i32));
+entry!(safe "get_y_register",entry_get_y_register,(reg:i32)->Register,
+    usize::try_from(reg).ok().and_then(Slot::at).map_or(ptr::null_mut(),registers::address));
+entry!(safe "get_y_previous",entry_get_y_previous,()->Register,
+    registers::previous().map_or(ptr::null_mut(),registers::address));
 entry!(safe "get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
-entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),super::reovim_set_expr_line(new_line));
-entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,super::reovim_get_expr_line());
-entry!(safe "get_expr_line_src",entry_get_expr_line_src,()->*mut u8,super::reovim_get_expr_line_src());
+entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),{
+    let line=super::owned_text(new_line);
+    super::set_expression(line.as_ref().map(RegisterLine::as_bytes));
+});
+entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,
+    super::expression_result().map_or(ptr::null_mut(),RegisterLine::into_raw));
+entry!(safe "get_expr_line_src",entry_get_expr_line_src,()->*mut u8,
+    super::expression_source().map_or(ptr::null_mut(),RegisterLine::into_raw));
 entry!(safe "valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bool,
     super::reovim_valid_yank_reg(regname,writing));
 entry!(safe "get_default_register_name",entry_get_default_register_name,()->i32,
     super::reovim_get_default_register_name());
 entry!("op_reg_iter",entry_op_reg_iter,
-    (iter:*const c_void,regs:*const YankRegister,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,
-    super::reovim_op_reg_iter(iter,regs,name,reg,is_unnamed));
+    (iter:*const c_void,regs:*const YankRegister,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,{
+    *name=0;
+    let from=if iter.is_null() {0} else {iter.cast::<YankRegister>().offset_from(regs) as usize};
+    let all=slice::from_raw_parts(regs,Slot::OWN);
+    let next=|from:usize| (from..Slot::OWN).find(|&index| !all[index].is_empty());
+    let Some(slot)=next(from).and_then(Slot::at) else {return ptr::null();};
+    let found=&raw const all[slot.index()];
+    *name=slot.name();
+    ptr::copy_nonoverlapping(found,reg,1);
+    *is_unnamed=registers::previous().is_some_and(|slot| ptr::eq(registers::address(slot),found));
+    next(slot.index()+1).map_or(ptr::null(),|index| regs.add(index).cast())
+});
+// The iterator is the number of the next register: the table is not one array.
 entry!("op_global_reg_iter",entry_op_global_reg_iter,
-    (iter:*const c_void,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,
-    super::reovim_op_global_reg_iter(iter,name,reg,is_unnamed));
-entry!(safe "op_reg_amount",entry_op_reg_amount,()->usize,super::reovim_op_reg_amount());
-entry!("op_reg_set",entry_op_reg_set,(name:c_char,reg:YankRegister,is_unnamed:bool)->bool,
-    super::reovim_op_reg_set(name as i8,reg,is_unnamed));
-entry!(safe "op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,super::reovim_op_reg_get(name as i8));
+    (iter:*const c_void,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,{
+    *name=0;
+    let Some(slot)=super::next_filled(iter.addr()) else {return ptr::null();};
+    *name=slot.name();
+    ptr::copy_nonoverlapping(registers::address(slot),reg,1);
+    *is_unnamed=registers::previous()==Some(slot);
+    super::next_filled(slot.index()+1).map_or(ptr::null(),|slot| ptr::without_provenance(slot.index()))
+});
+entry!(safe "op_reg_amount",entry_op_reg_amount,()->usize,super::filled_count());
+entry!(safe "op_reg_set",entry_op_reg_set,(name:c_char,reg:YankRegister,is_unnamed:bool)->bool,
+    super::op_reg_set(name as i8,reg,is_unnamed));
+entry!(safe "op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,
+    Slot::of_name(i32::from(name)).map_or(ptr::null(),|slot| registers::address(slot).cast_const()));
 entry!(safe "op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,
-    super::reovim_op_reg_set_previous(name as i8));
-entry!("update_yankreg_width",entry_update_yankreg_width,(reg:Register)->(),
-    super::reovim_update_yankreg_width(reg));
+    super::set_previous_by_name(name as i8));
+entry!("update_yankreg_width",entry_update_yankreg_width,(reg:Register)->(),super::widen_block(&mut *reg));
 entry!(safe "get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,
-    super::reovim_get_yank_register(regname,mode));
-entry!("yank_register_mline",entry_yank_register_mline,(regname:i32,reg:*mut Register)->bool,
-    super::reovim_yank_register_mline(regname,reg));
-entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,super::reovim_copy_register(name));
-entry!(safe "do_record",entry_do_record,(c:i32)->i32,super::reovim_do_record(c));
+    registers::address(super::yank_register(regname,mode)));
+entry!("yank_register_mline",entry_yank_register_mline,(regname:i32,reg:*mut Register)->bool,{
+    *reg=ptr::null_mut();
+    if (regname!=0 && !super::reovim_valid_yank_reg(regname,false)) || regname==95 {return false;}
+    *reg=registers::address(super::yank_register(regname,0));
+    (**reg).motion==1
+});
+entry!(safe "copy_register",entry_copy_register,(name:i32)->Register,{
+    let copy=YankRegister::clone(&registers::get(super::yank_register(name,0)));
+    // SAFETY: the allocation has the size of a register; C frees it with `free_register` and `xfree`.
+    unsafe {
+        let place=crate::input::allocate(size_of::<YankRegister>()).cast::<YankRegister>();
+        place.write(copy);
+        place
+    }
+});
+entry!(safe "do_record",entry_do_record,(c:i32)->i32,i32::from(super::do_record(c)));
 entry!(safe "do_execreg",entry_do_execreg,(regname:i32,colon:i32,addcr:i32,silent:i32)->i32,
-    super::reovim_do_execreg(regname,colon,addcr,silent));
+    i32::from(super::do_execreg(regname,colon!=0,addcr!=0,silent!=0)));
 entry!("insert_reg",entry_insert_reg,(regname:i32,reg:Register,literally_arg:bool)->i32,
-    super::reovim_insert_reg(regname,reg,literally_arg));
-entry!("get_spec_reg",entry_get_spec_reg,(regname:i32,argp:*mut *mut u8,allocated:*mut bool,errmsg:bool)->bool,
-    super::reovim_get_spec_reg(regname,argp,allocated,errmsg));
+    i32::from(super::insert_reg(regname,reg.as_ref(),literally_arg)));
+entry!("get_spec_reg",entry_get_spec_reg,(regname:i32,argp:*mut *mut u8,allocated:*mut bool,errmsg:bool)->bool,{
+    let text=match super::special_register(regname,errmsg) {
+        SpecialRegister::Text(text)=>text.into_raw(),
+        SpecialRegister::Missing=>ptr::null_mut(),
+        SpecialRegister::NotSpecial=>{*argp=ptr::null_mut();*allocated=false;return false;}
+    };
+    *argp=text;*allocated=true;
+    true
+});
 entry!(safe "cmdline_paste_reg",entry_cmdline_paste_reg,(regname:i32,literally_arg:bool,remcr:bool)->bool,
-    super::reovim_cmdline_paste_reg(regname,literally_arg,remcr));
+    super::cmdline_paste_reg(regname,literally_arg,remcr));
 entry!(safe "shift_delete_registers",entry_shift_delete_registers,(y_append:bool)->(),
     super::reovim_shift_delete_registers(y_append));
-entry!(safe "clear_registers",entry_clear_registers,()->(),super::reovim_clear_registers());
-entry!("free_register",entry_free_register,(reg:Register)->(),super::reovim_free_register(reg));
+entry!("free_register",entry_free_register,(reg:Register)->(),(*reg).clear());
 entry!("op_yank_reg",entry_op_yank_reg,(oap:*mut OperatorArguments,message:bool,reg:Register,append:bool)->(),
-    controller::reovim_op_yank_reg(oap,message,reg,append));
+    controller::op_yank_into(&mut *oap,message,&mut *reg,append));
 entry!("format_reg_type",entry_format_reg_type,(reg_type:i32,reg_width:i32,buf:*mut u8,buf_len:usize)->(),{
     debug_assert!(buf_len > 1);
-    let _ = controller::format_reg_type_into(reg_type,reg_width,core::slice::from_raw_parts_mut(buf,buf_len));
+    let _ = controller::format_reg_type_into(reg_type,reg_width,slice::from_raw_parts_mut(buf,buf_len));
 });
 entry!("do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:*mut OperatorArguments,reg:Register)->(),
-    controller::reovim_do_autocmd_textyankpost(oap,reg));
-entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,super::reovim_op_yank(oap,message));
+    controller::do_autocmd_textyankpost(&*oap,&*reg));
+entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,
+    super::op_yank(&mut *oap.cast::<OperatorArguments>(),message));
 entry!("do_put",entry_do_put,(regname:i32,reg:Register,dir:i32,count:i32,flags:i32)->(),
-    put::reovim_do_put(regname,reg,dir,count,flags));
+    put::do_put(regname,reg.as_ref(),dir,count,flags));
 entry!("ex_display",entry_ex_display,(eap:*mut crate::value::abi_types::Exarg)->(),controller::reovim_ex_display(eap.cast()));
-entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,
-    super::reovim_get_reg_type(regname,reg_width));
+entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,{
+    let Some((motion,width))=super::register_type(regname) else {return -1;};
+    if let (Some(width),Some(output))=(width,reg_width.as_mut()) {*output=width;}
+    motion
+});
 entry!(safe "get_reg_contents",entry_get_reg_contents,(regname:i32,flags:i32)->*mut c_void,
-    super::reovim_get_reg_contents(regname,flags));
+    super::register_contents(regname,flags));
 entry!("write_reg_contents",entry_write_reg_contents,(name:i32,str:*const u8,len:isize,must_append:i32)->(),
-    super::reovim_write_reg_contents(name,str,len,must_append));
+    entry_write_reg_contents_ex(name,str,len,must_append!=0,-1,-1));
 entry!("write_reg_contents_lst",entry_write_reg_contents_lst,
-    (name:i32,strings:*mut *mut u8,must_append:bool,yank_type:i32,block_len:i32)->(),
-    super::reovim_write_reg_contents_lst(name,strings,must_append,yank_type,block_len));
+    (name:i32,strings:*mut *mut u8,must_append:bool,yank_type:i32,block_len:i32)->(),{
+    let count=(0..).take_while(|&index| !(*strings.add(index)).is_null()).count();
+    let texts:Vec<&[u8]>=slice::from_raw_parts(strings,count).iter()
+        .map(|&text| CStr::from_ptr(text.cast()).to_bytes()).collect();
+    super::write_register_lines(name,&texts,must_append,yank_type,block_len);
+});
 entry!("write_reg_contents_ex",entry_write_reg_contents_ex,
-    (name:i32,str:*const u8,len:isize,must_append:bool,yank_type:i32,block_len:i32)->(),
-    super::reovim_write_reg_contents_ex(name,str,len,must_append,yank_type,block_len));
+    (name:i32,str:*const u8,len:isize,must_append:bool,yank_type:i32,block_len:i32)->(),{
+    let length=usize::try_from(len).unwrap_or_else(|_| CStr::from_ptr(str.cast()).count_bytes());
+    super::write_register(name,bytes(str,length),must_append,yank_type,block_len);
+});
+// C fills in the lines afterwards, so the old fields are overwritten and not freed.
 entry!("prepare_yankreg_from_object",entry_prepare_yankreg_from_object,
-    (reg:Register,regtype:ApiString,lines:usize)->bool,
-    super::reovim_prepare_yankreg_from_object(reg,regtype,lines));
+    (reg:Register,regtype:ApiString,_lines:usize)->bool,{
+    let register=super::prepare_register(bytes(regtype.data,regtype.size));
+    let valid=register.is_some();
+    if let Some(register)=register {reg.write(register);}
+    valid
+});
 entry!("finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:Register,clipboard_adjust:bool)->(),
-    super::reovim_finish_yankreg_from_object(reg,clipboard_adjust));
+    super::finish_register(&mut *reg,clipboard_adjust));
 
 #[cfg(test)]
 mod tests {
-    use super::{EMPTY, NUM_REGISTERS, empty_register_ptr, registers_ptr, reovim_register_plural};
+    use super::reovim_register_plural;
 
     #[test]
     fn plural_matches_ngettext_fallback() {
@@ -188,18 +228,5 @@ mod tests {
         assert_eq!(reovim_register_plural(one, many, 1), one);
         assert_eq!(reovim_register_plural(one, many, 0), many);
         assert_eq!(reovim_register_plural(one, many, 2), many);
-    }
-
-    #[test]
-    fn register_table_slots_are_disjoint_and_stable() {
-        assert_eq!(NUM_REGISTERS, 39);
-        assert!(EMPTY.lines.is_null() && EMPTY.count == 0);
-        let regs = registers_ptr();
-        let empty = empty_register_ptr();
-        assert!(!regs.is_null());
-        assert!(!empty.is_null());
-        assert_ne!(regs, empty);
-        assert_eq!(regs, registers_ptr());
-        assert_eq!(empty, empty_register_ptr());
     }
 }

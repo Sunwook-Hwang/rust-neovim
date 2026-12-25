@@ -712,8 +712,9 @@ pub unsafe fn reovim_text_escape_keys(
         out
     }
 }
+/// Takes the escapes of `escape_keys_into` out again and returns the new length.
 #[inline]
-fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) -> usize {
+pub fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) -> usize {
     let mut src = 0;
     let mut dst = 0;
     while src < bytes.len() {
@@ -1068,8 +1069,6 @@ pub unsafe fn reovim_text_escape(
         out
     }
 }
-
-pub use crate::text::reovim_text_trim_end as entry_del_trailing_spaces;
 
 #[cfg(windows)]
 pub unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {

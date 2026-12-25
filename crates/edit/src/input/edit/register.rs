@@ -1,8 +1,7 @@
 //! Insert-register dispatch connects Rust register lookup, replay and undo boundaries.
 use super::cursor;
 use crate::input::{buffer, register};
-use core::ptr;
-use reovim_base::window_cursor::set_cursor;
+use reovim_base::{registers, window_cursor::set_cursor};
 /// `kOptBoFlagRegister`.
 pub(crate) const BEEP_FLAGS: u32 = 32768;
 pub(crate) use crate::value::normal_mode::reovim_end_visual_mode as end_visual;
@@ -43,23 +42,19 @@ pub fn reovim_ins_reg() {
             crate::input::edit::movement::beep(BEEP_FLAGS);
             redraw = true;
         } else {
-            let source = register::reovim_get_yank_register(name, 0);
+            let line_count = registers::get(register::yank_register(name, 0))
+                .lines()
+                .len();
             if matches!(literal, 15 | 16) {
                 buffer::reovim_append_char_to_redobuff(18);
                 buffer::reovim_append_char_to_redobuff(literal);
                 buffer::reovim_append_char_to_redobuff(name);
-                register::put::reovim_do_put(
-                    name,
-                    ptr::null_mut(),
-                    -1,
-                    1,
-                    if literal == 16 { 3 } else { 2 },
-                );
-            } else if (*source).count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
+                register::put::do_put(name, None, -1, 1, if literal == 16 { 3 } else { 2 });
+            } else if line_count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
                 buffer::reovim_append_char_to_redobuff(18);
                 buffer::reovim_append_char_to_redobuff(name);
-                register::put::reovim_do_put(name, ptr::null_mut(), -1, 1, 2);
-            } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0) == 0 {
+                register::put::do_put(name, None, -1, 1, 2);
+            } else if !register::insert_reg(name, None, literal != 0) {
                 crate::input::edit::movement::beep(BEEP_FLAGS);
                 redraw = true;
             } else if reovim_base::editor_globals::stop_insert_mode() {

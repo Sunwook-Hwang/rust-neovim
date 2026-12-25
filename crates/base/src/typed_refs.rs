@@ -573,23 +573,6 @@ impl<Tag> TypedRef<Tag> {
     pub fn raw_field<T>(self, offset: usize) -> *mut T {
         self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
     }
-
-    /// Reads a `Copy` value at a dynamic byte offset.
-    ///
-    /// # Safety
-    /// `offset` must be in-bounds, properly aligned, and initialized for `T` within `self`.
-    #[inline(always)]
-    pub unsafe fn read_raw<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: Caller guarantees `offset` is an initialized `T` field within `self`.
-        unsafe {
-            self.ptr
-                .as_ptr()
-                .cast::<u8>()
-                .add(offset)
-                .cast::<T>()
-                .read()
-        }
-    }
 }
 
 macro_rules! typed_getter {

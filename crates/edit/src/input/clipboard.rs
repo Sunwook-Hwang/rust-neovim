@@ -9,6 +9,10 @@ use crate::{
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use core::{ffi::CStr, ptr};
+use reovim_base::{
+    registers::{self, Slot},
+    yank_register::RegisterLine,
+};
 
 static BATCH_CHANGE_COUNT: AtomicI32 = AtomicI32::new(0);
 static CLIPBOARD_DELAY_UPDATE: AtomicBool = AtomicBool::new(false);
@@ -69,12 +73,14 @@ pub(crate) fn unnamed_clipboard_active() -> bool {
     cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0
 }
 
-pub fn reovim_clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> *mut YankRegister {
+/// The system register that `name` means now, if there is a clipboard; `name` becomes the one that
+/// the provider is asked for.
+pub(crate) fn clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> Option<Slot> {
     let explicit = matches!(*name, 42 | 43);
     let flags = cb_flags();
     let implicit = *name == 0 && flags & (UNNAMED | UNNAMED_PLUS) != 0;
     if !explicit && !implicit {
-        return ptr::null_mut();
+        return None;
     }
     // SAFETY: Single-threaded editor runtime; `"clipboard"` is a static NUL-terminated C string.
     let has_provider = unsafe { dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) };
@@ -87,22 +93,26 @@ pub fn reovim_clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> *m
             CLIPBOARD_DIDWARN.store(true, Ordering::Relaxed);
             clipboard_message(ClipboardMessage::NoProvider);
         }
-        return ptr::null_mut();
+        return None;
     }
     if explicit {
         let star = *name == 42;
-        let target = register::reovim_get_y_register(if star { 37 } else { 38 });
+        let target = if star {
+            Slot::SELECTION
+        } else {
+            Slot::CLIPBOARD
+        };
         if writing && flags & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
             CLIPBOARD_NEEDS_UPDATE.store(false, Ordering::Relaxed);
         }
-        return target;
+        return Some(target);
     }
     if writing && CLIPBOARD_DELAY_UPDATE.load(Ordering::Relaxed) {
         CLIPBOARD_NEEDS_UPDATE.store(true, Ordering::Relaxed);
-        return ptr::null_mut();
+        return None;
     }
     if !writing && CLIPBOARD_NEEDS_UPDATE.load(Ordering::Relaxed) {
-        return ptr::null_mut();
+        return None;
     }
     if flags & UNNAMED_PLUS != 0 {
         *name = if flags & UNNAMED != 0 && writing {
@@ -110,37 +120,39 @@ pub fn reovim_clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> *m
         } else {
             43
         };
-        register::reovim_get_y_register(38)
+        Some(Slot::CLIPBOARD)
     } else {
         *name = 42;
-        register::reovim_get_y_register(37)
+        Some(Slot::SELECTION)
     }
 }
 
-pub(crate) fn reovim_clipboard_get(
-    mut name: i32,
-    target: &mut *mut YankRegister,
-    quiet: bool,
-) -> bool {
-    let reg = reovim_clipboard_adjust(&mut name, quiet, false);
-    if reg.is_null() {
-        return false;
-    }
-    // SAFETY: `reg` is a live yank register returned by `reovim_clipboard_adjust`; provider values
-    // and allocated lines follow Neovim's single-threaded register ownership contract.
+/// Reads the clipboard into its register. `None` when `name` is not a system register now; false
+/// when the provider gave nothing usable, and the register is empty then.
+pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> {
+    let slot = clipboard_adjust(&mut name, quiet, false)?;
+    registers::clear(slot);
+    let motion = registers::get(slot).motion;
+    let (register, success) = provided_register(name as u8, motion);
+    registers::set(slot, register);
+    Some((slot, success))
+}
+
+/// The answer of the provider for `name`. An empty register, whose type is `motion` unless the
+/// answer had one, and false when it is not valid.
+fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
+    // SAFETY: the lists are the editor's own values; `result` keeps those of the answer alive.
     unsafe {
-        register::reovim_free_register(reg);
         let args = value::reovim_tv_list_alloc(1);
-        let byte = name as u8;
-        value::reovim_tv_list_append_string(args, &byte, 1);
+        value::reovim_tv_list_append_string(args, &name, 1);
         let result = clipboard_provider(false, &mut *args);
         let mut show_error = true;
-        let success = 'convert: {
+        let register = 'convert: {
             if result.kind != 4 {
                 if result.as_number() == Some(0) {
                     show_error = false;
                 }
-                break 'convert false;
+                break 'convert None;
             }
             let list = result.list_ptr();
             let lines;
@@ -152,118 +164,82 @@ pub(crate) fn reovim_clipboard_get(
             if let Some((first, kind)) = pair {
                 lines = first.list_ptr();
                 if kind.kind != 2 {
-                    break 'convert false;
+                    break 'convert None;
                 }
                 let text = kind.text_ptr();
                 if text.is_null() || CStr::from_ptr(text.cast()).to_bytes().len() > 1 {
-                    break 'convert false;
+                    break 'convert None;
                 }
-                (*reg).motion = match *text {
+                motion = match *text {
                     0 => MOTION_UNKNOWN,
                     b'v' | b'c' => MOTION_CHAR,
                     b'V' | b'l' => MOTION_LINE,
                     b'b' | 22 => MOTION_BLOCK,
-                    _ => break 'convert false,
+                    _ => break 'convert None,
                 };
             } else {
                 lines = list;
-                (*reg).motion = MOTION_UNKNOWN;
+                motion = MOTION_UNKNOWN;
             }
             let count = lines.as_ref().map_or(0, |lines| lines.items.len());
-            (*reg).lines =
-                allocation::reovim_xcalloc(count, core::mem::size_of::<ApiString>()).cast();
-            (*reg).count = count;
-            (*reg).width = 0;
-            (*reg).additional = ptr::null_mut();
-            (*reg).timestamp = 0;
+            let mut texts = Vec::with_capacity(count);
             // A list only this call holds (not the provider's cache) gives its
             // strings to the register instead of being copied line by line.
             let owned = !lines.is_null() && (*list).refs == 1 && (*lines).refs == 1;
             for index in 0..count {
                 let Some(line) = (*lines).items.get_mut(index).filter(|line| line.kind == 2) else {
-                    break 'convert false;
+                    break 'convert None;
                 };
-                let given = line.text_ptr();
-                let text = if given.is_null() {
-                    c"".as_ptr().cast()
-                } else {
-                    given
-                };
-                let len = CStr::from_ptr(text.cast()).to_bytes().len();
-                let data = if owned && !given.is_null() {
+                let text = line.text_ptr();
+                texts.push(if text.is_null() {
+                    RegisterLine::new(b"")
+                } else if owned {
                     line.set_owned_string(ptr::null_mut());
-                    given
+                    register::owned_text(text).unwrap_or(RegisterLine::EMPTY)
                 } else {
-                    crate::input::save_string(text, len)
-                };
-                *(*reg).lines.add(index) = ApiString { data, size: len };
+                    RegisterLine::new(CStr::from_ptr(text.cast()).to_bytes())
+                });
             }
-            if (*reg).count > 0 && (*(*reg).lines.add((*reg).count - 1)).size == 0 {
-                if (*reg).motion != MOTION_CHAR {
-                    crate::input::free((*(*reg).lines.add((*reg).count - 1)).data.cast());
-                    (*reg).count -= 1;
-                    if (*reg).motion == MOTION_UNKNOWN {
-                        (*reg).motion = MOTION_LINE;
-                    }
-                }
-            } else if (*reg).motion == MOTION_UNKNOWN {
-                (*reg).motion = MOTION_CHAR;
-            }
-            register::reovim_update_yankreg_width(reg);
-            true
+            let mut register = YankRegister::new(motion, 0, 0, texts);
+            register::finish_register(&mut register, true);
+            Some(register)
         };
-        if !success {
-            if !(*reg).lines.is_null() {
-                for index in 0..(*reg).count {
-                    crate::input::free((*(*reg).lines.add(index)).data.cast());
-                }
-                crate::input::free((*reg).lines.cast());
-            }
-            (*reg).lines = ptr::null_mut();
-            (*reg).count = 0;
-            (*reg).additional = ptr::null_mut();
-            (*reg).timestamp = 0;
-            if show_error {
-                clipboard_message(ClipboardMessage::InvalidData);
-            }
+        if let Some(register) = register {
+            return (register, true);
         }
-        *target = reg;
-        success
+        if show_error {
+            clipboard_message(ClipboardMessage::InvalidData);
+        }
+        let mut register = YankRegister::EMPTY;
+        register.motion = motion;
+        (register, false)
     }
 }
 
-pub fn reovim_clipboard_set(mut name: i32, reg: &YankRegister) {
-    if reovim_clipboard_adjust(&mut name, false, true).is_null() {
+/// Gives the text of `register` to the clipboard provider when `name` stands for the clipboard.
+pub(crate) fn clipboard_set(mut name: i32, register: &YankRegister) {
+    if clipboard_adjust(&mut name, false, true).is_none() {
         return;
     }
-    // SAFETY: `reg` is a valid `YankRegister` whose `lines` has `reg.count` initialized entries.
-    unsafe {
-        let lines = value::reovim_tv_list_alloc(
-            reg.count as isize + isize::from(reg.motion != MOTION_CHAR),
-        );
-        for index in 0..reg.count {
-            let line = &*reg.lines.add(index);
-            value::reovim_tv_list_append_string(lines, line.data, line.size as i32 as isize);
-        }
-        let kind = if reg.motion == MOTION_LINE {
-            value::reovim_tv_list_append_string(lines, ptr::null(), 0);
-            b'V'
-        } else if reg.motion == MOTION_CHAR {
-            b'v'
-        } else if reg.motion == MOTION_BLOCK {
-            value::reovim_tv_list_append_string(lines, ptr::null(), 0);
-            b'b'
-        } else {
-            std::process::abort()
-        };
-        let args = value::reovim_tv_list_alloc(3);
-        value::reovim_tv_list_append_list(args, lines);
-        value::reovim_tv_list_append_string(args, &kind, 1);
-        let byte = name as u8;
-        value::reovim_tv_list_append_string(args, &byte, 1);
-        clipboard_provider(true, &mut *args);
+    let kind = match register.motion {
+        MOTION_LINE => b"V",
+        MOTION_CHAR => b"v",
+        MOTION_BLOCK => b"b",
+        _ => std::process::abort(),
+    };
+    let lines = register::controller::list_of_lines(register);
+    if register.motion != MOTION_CHAR {
+        lines.append_allocated_string(ptr::null_mut());
     }
+    let Some(args) = List::alloc_new(3) else {
+        std::process::abort();
+    };
+    args.append_list(lines);
+    args.append_bytes(kind);
+    args.append_bytes(&[name as u8]);
+    clipboard_provider(true, args);
 }
+
 /// Nested batches defer provider writes until the outermost batch ends.
 pub fn reovim_clipboard_start() {
     let count = BATCH_CHANGE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
@@ -278,18 +254,16 @@ pub fn reovim_clipboard_end() {
     }
     CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
     if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
-        // SAFETY: Single-threaded editor runtime; `reovim_get_y_previous` returns a live register.
-        let prev = unsafe { &*register::reovim_get_y_previous() };
-        reovim_clipboard_set(0, prev);
+        let previous = registers::previous().unwrap_or(Slot::NOTHING);
+        clipboard_set(0, &registers::get(previous));
     }
 }
 pub fn reovim_clipboard_save() -> i32 {
     let saved = BATCH_CHANGE_COUNT.swap(0, Ordering::Relaxed);
     CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
     if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
-        // SAFETY: Single-threaded editor runtime; `reovim_get_y_previous` returns a live register.
-        let prev = unsafe { &*register::reovim_get_y_previous() };
-        reovim_clipboard_set(0, prev);
+        let previous = registers::previous().unwrap_or(Slot::NOTHING);
+        clipboard_set(0, &registers::get(previous));
     }
     saved
 }
@@ -303,5 +277,4 @@ pub fn reovim_clipboard_restore(saved: i32) {
 }
 
 pub use reovim_clipboard_end as end_batch_changes;
-pub use reovim_clipboard_set as set_clipboard;
 pub use reovim_clipboard_start as start_batch_changes;

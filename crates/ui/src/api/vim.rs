@@ -19,11 +19,7 @@ use crate::{
     event_args::{ApiValue, Arg},
     highlight::{self, core as hlcore},
     highlight_group,
-    input::{
-        buffer, mapping, os,
-        register::{self, YankRegister},
-        state,
-    },
+    input::{buffer, mapping, os, register, state},
     keycodes,
     screen::{self, Screen},
     upcalls as executor,
@@ -1447,61 +1443,75 @@ pub(crate) fn paste(
         plan.result
     }
 }
-fn put_text(
-    lines: Array,
-    type_: String,
-    after: bool,
-    follow: bool,
-    arena: *mut Arena,
-    err: &mut Error,
-) {
-    // SAFETY: `lines.items` has `lines.size` initialized `Object`s and `arena` is caller-owned.
-    unsafe {
-        let mut reg = YankRegister {
-            lines: ptr::null_mut(),
-            count: 0,
-            motion: 0,
-            width: 0,
-            timestamp: 0,
-            additional: ptr::null_mut(),
-        };
-        if !register::reovim_prepare_yankreg_from_object(&mut reg, type_, lines.size) {
-            helpers::invalid_cstr(err, c"type", helpers::text_or_null(&type_), 0, true);
-            return;
-        }
-        let src_lines = helpers::array_items(&lines);
-        if src_lines.is_empty() {
-            return;
-        }
-        reg.lines =
-            allocation::reovim_arena_alloc(arena, lines.size * mem::size_of::<String>(), true)
-                .cast();
-        reg.count = lines.size;
-        let dst_lines = core::slice::from_raw_parts_mut(reg.lines, lines.size);
-        for (dst, o) in dst_lines.iter_mut().zip(src_lines) {
-            let Some(text) = helpers::expect_string(o, c"line", err) else {
-                return;
-            };
-            let line = helpers::reovim_api_copy_string(*text, arena);
-            crate::text::reovim_text_memsub(line.data, 0, b'\n' as _, line.size);
-            *dst = line;
-        }
-        register::reovim_finish_yankreg_from_object(&mut reg, false);
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        let visual = reovim_base::editor_globals::visual_active();
-        reovim_base::editor_globals::add_msg_silent(1);
-        register::put::reovim_do_put(
-            0,
-            &mut reg,
-            if after { 1 } else { -1 },
-            1,
-            if follow { PUT_END } else { 0 },
-        );
-        reovim_base::editor_globals::add_msg_silent(-1);
-        reovim_base::editor_globals::set_visual_active(visual);
-        helpers::try_leave(&saved, err);
+fn put_text(lines: Array, type_: String, after: bool, follow: bool, err: &mut Error) {
+    let Some(regtype) = register::parse_yankreg_type(helpers::string_bytes(&type_)) else {
+        helpers::invalid_cstr(err, c"type", helpers::text_or_null(&type_), 0, true);
+        return;
+    };
+    let src_lines = helpers::array_items(&lines);
+    if src_lines.is_empty() {
+        return;
     }
+    let mut size = 0;
+    for line in src_lines {
+        let Some(text) = helpers::expect_string(line, c"line", err) else {
+            return;
+        };
+        size += text.size + 1;
+    }
+    // The lines one after the other, each with a NUL. Most puts are small and need no allocation.
+    let (mut small, mut large) = ([0u8; 512], Vec::new());
+    let buffer = if size <= small.len() {
+        &mut small[..size]
+    } else {
+        large.resize(size, 0);
+        &mut large[..]
+    };
+    let mut rest = &mut *buffer;
+    for line in src_lines {
+        if let Some(ApiValue::String(text)) = ApiValue::decode(line) {
+            let (line, after) = rest.split_at_mut(text.size + 1);
+            let line = &mut line[..text.size];
+            line.copy_from_slice(helpers::string_bytes(text));
+            // A NUL in the text is kept as a line break, as in the text of a buffer.
+            if let Some(first) = memchr::memchr(0, line) {
+                for byte in line[first..].iter_mut().filter(|byte| **byte == 0) {
+                    *byte = b'\n';
+                }
+            }
+            rest = after;
+        }
+    }
+    let mut rest = &*buffer;
+    let mut texts = core::iter::from_fn(|| {
+        let line = CStr::from_bytes_until_nul(rest).ok()?;
+        rest = &rest[line.count_bytes() + 1..];
+        Some(line)
+    });
+    let (mut few, many);
+    let texts: &[&CStr] = if src_lines.len() <= 8 {
+        few = [c""; 8];
+        few.iter_mut()
+            .zip(&mut texts)
+            .for_each(|(at, line)| *at = line);
+        &few[..src_lines.len()]
+    } else {
+        many = texts.collect::<Vec<_>>();
+        &many
+    };
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    let visual = reovim_base::editor_globals::visual_active();
+    reovim_base::editor_globals::add_msg_silent(1);
+    register::put_as(
+        regtype,
+        texts,
+        if after { 1 } else { -1 },
+        if follow { PUT_END } else { 0 },
+    );
+    reovim_base::editor_globals::add_msg_silent(-1);
+    reovim_base::editor_globals::set_visual_active(visual);
+    helpers::try_leave(&saved, err);
 }
 
 extern "C" fn term_pause(_pause: bool, _data: *mut c_void) {}
@@ -2615,7 +2625,7 @@ api_entry_export!("nvim_list_tabpages",nvim_list_tabpages,(arena:*mut Arena)->Ar
 api_entry!("nvim_get_current_tabpage",nvim_get_current_tabpage,safe,()->i32,get_current_tab());
 api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,(id:i32,err:*mut Error)->(),set_current_tab(id,&mut *err));
 api_entry!("nvim_paste",nvim_paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool,paste(id,data,crlf,phase,arena,&mut *err));
-api_entry!("nvim_put",nvim_put,(lines:Array,type_:String,after:bool,follow:bool,arena:*mut Arena,err:*mut Error)->(),put_text(lines,type_,after,follow,arena,&mut *err));
+api_entry!("nvim_put",nvim_put,(lines:Array,type_:String,after:bool,follow:bool,_arena:*mut Arena,err:*mut Error)->(),put_text(lines,type_,after,follow,&mut *err));
 api_entry!("nvim_get_color_by_name",nvim_get_color_by_name,safe,(name:String)->i64,color(name));
 api_entry!("nvim_get_color_map",nvim_get_color_map,(arena:*mut Arena)->Dict,color_map(arena.as_mut()));
 api_entry!("nvim_get_context",nvim_get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict,get_context(&*opts,arena,&mut *err));

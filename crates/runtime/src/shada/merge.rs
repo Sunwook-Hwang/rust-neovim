@@ -4,6 +4,7 @@ use crate::{
     event::packer::Buffer as Packer, upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
     value::abi_types::ExtendedMark,
 };
+use reovim_base::registers::{self, Slot};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct FileMarks {
@@ -244,13 +245,8 @@ pub(super) fn reovim_shada_read_when_writing(
                     let idx = (retired::snapshots().reg_index)(i32::from(name));
                     if let Some(slot) = w.registers.get_mut(idx as usize) {
                         if slot.is_empty()
-                            && let Some(reg) =
-                                reovim_edit::input::register::reovim_op_reg_get(name as i8)
-                                    .cast::<crate::value::abi_types::YankRegister>()
-                                    .as_ref()
-                            && (reg.lines.is_null()
-                                || reg.count == 0
-                                || reg.count == 1 && reg.motion == 0 && (*reg.lines).size == 0)
+                            && let Some(reg) = Slot::of_name(i32::from(name)).map(registers::get)
+                            && reg.is_empty()
                             && reg.timestamp >= e.timestamp
                         {
                             continue;

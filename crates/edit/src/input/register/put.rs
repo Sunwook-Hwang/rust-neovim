@@ -1,7 +1,5 @@
 //! Character, line and block puts own their mutation sequence in Rust.
-use super::YankRegister;
 use crate::{
-    decoration::ApiString,
     input::{buffer, edit, edit::lifecycle::cursor_character as character},
     storage::{change, memline, undo},
     value::{
@@ -10,12 +8,18 @@ use crate::{
         operators::{XmallocLineBuf, reovim_adjust_cursor_eol as adjust_eol},
     },
 };
+use core::ops::Range;
 use core::{ffi::CStr, ptr};
-use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_line, update_cursor};
+use reovim_base::{
+    registers,
+    window_cursor::{cursor, set_cursor, set_cursor_line, update_cursor},
+    yank_register::{RegisterLine, YankRegister},
+};
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     WindowRef, buf, win,
 };
+use std::borrow::Cow;
 use std::ffi::CString;
 
 const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
@@ -102,10 +106,15 @@ fn stuff_ascii_readbuff(bytes: &[u8]) {
 }
 
 #[inline]
-fn terminal_paste(count: i32, lines: &[ApiString]) {
-    // SAFETY: `lines` slice is valid for `lines.len()` entries; terminal paste API is live.
+fn terminal_paste(count: i32, lines: &[RegisterLine]) {
+    // SAFETY: a `RegisterLine` is laid out as the `String` of the API, and `lines` is valid for
+    // `lines.len()` of them; the terminal only reads them.
     unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(count, lines.as_ptr(), lines.len())
+        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(
+            count,
+            lines.as_ptr().cast(),
+            lines.len(),
+        )
     }
 }
 
@@ -172,11 +181,6 @@ fn append_lines(after_line: i32, lines: &[&CStr]) -> usize {
 #[inline]
 fn append_one(after_line: i32, line: &CStr) -> i32 {
     append_lines(after_line, &[line]) as i32
-}
-
-#[inline]
-fn append_entry(after_line: i32, entry: &ApiString) -> i32 {
-    append_one(after_line, api_entry_cstr(entry))
 }
 
 #[inline]
@@ -271,24 +275,6 @@ fn tabstop_padding_at(col: i32) -> i32 {
     unsafe { crate::render::reovim_tabstop_padding(col, ts, vts) }
 }
 
-#[inline]
-/// A register entry's bytes including its NUL terminator.
-fn api_entry_with_nul(entry: &ApiString) -> &[u8] {
-    if entry.data.is_null() {
-        return b"\0";
-    }
-    // SAFETY: Non-null register `ApiString` entries hold `size` bytes plus a NUL terminator.
-    unsafe { core::slice::from_raw_parts(entry.data, entry.size + 1) }
-}
-/// A register entry as a C string; the line ends at its first NUL, as memline readers see it.
-fn api_entry_cstr(entry: &ApiString) -> &CStr {
-    CStr::from_bytes_until_nul(api_entry_with_nul(entry)).unwrap_or(c"")
-}
-fn api_entry_bytes(entry: &ApiString) -> &[u8] {
-    let with_nul = api_entry_with_nul(entry);
-    &with_nul[..with_nul.len() - 1]
-}
-
 struct BlockWidthScan {
     byte_offset: usize,
     virtual_col: i32,
@@ -299,7 +285,7 @@ struct BlockWidthScan {
 
 enum BlockScanTarget<'a> {
     CurbufLine { line: i32, limit_col: i32 },
-    ApiEntry(&'a ApiString),
+    RegisterLine(&'a CStr),
 }
 
 fn scan_block_columns(
@@ -309,14 +295,14 @@ fn scan_block_columns(
 ) -> BlockWidthScan {
     let (line_num, limit_col) = match target {
         BlockScanTarget::CurbufLine { line, limit_col } => (line, Some(limit_col)),
-        BlockScanTarget::ApiEntry(_) => (0, None),
+        BlockScanTarget::RegisterLine(_) => (0, None),
     };
-    // SAFETY: `ml_get` and `ApiString::data` yield null or NUL-terminated lines on the editor thread;
-    // `win` is a live `WindowRef` and `chartab` is the 256-byte global character-width table.
+    // SAFETY: `ml_get` yields null or a NUL-terminated line, a register line ends in a NUL, and both
+    // are only read; `win` is live and `chartab` is the 256-byte global character-width table.
     unsafe {
         let text = match target {
             BlockScanTarget::CurbufLine { line, .. } => memline::reovim_ml_get(line),
-            BlockScanTarget::ApiEntry(entry) => entry.data,
+            BlockScanTarget::RegisterLine(line) => line.as_ptr().cast_mut().cast(),
         };
         if text.is_null() {
             return BlockWidthScan {
@@ -359,58 +345,17 @@ fn scan_block_columns(
 enum SpecRegFetch {
     Abort,
     NotSpecial,
-    Owned {
-        motion: i32,
-        width: i32,
-        lines: Vec<Vec<u8>>,
-    },
+    Owned(YankRegister),
 }
 
 fn fetch_spec_reg(name: i32) -> SpecRegFetch {
-    let mut data: *mut u8 = ptr::null_mut();
-    let mut allocated = false;
-    // SAFETY: `data` and `allocated` are valid out-parameters; returned pointer is NUL-terminated
-    // and freed via `crate::input::free` when `allocated` is true.
-    unsafe {
-        if super::reovim_get_spec_reg(name, &mut data, &mut allocated, true) && data.is_null() {
-            return SpecRegFetch::Abort;
+    match super::special_register(name, true) {
+        super::SpecialRegister::Missing => SpecRegFetch::Abort,
+        super::SpecialRegister::NotSpecial => SpecRegFetch::NotSpecial,
+        super::SpecialRegister::Text(text) => {
+            let (motion, lines) = build_special_register_lines(name, text.as_c_str().to_bytes());
+            SpecRegFetch::Owned(YankRegister::new(motion, 0, 0, lines))
         }
-        if data.is_null() {
-            return SpecRegFetch::NotSpecial;
-        }
-        let bytes = CStr::from_ptr(data.cast()).to_bytes();
-        let (motion, lines) = build_special_register_lines(name, bytes);
-        if allocated {
-            crate::input::free(data.cast());
-        }
-        SpecRegFetch::Owned {
-            motion,
-            width: 0,
-            lines,
-        }
-    }
-}
-
-fn read_yank_register_entries<'a>(
-    name: i32,
-    reg: Option<ptr::NonNull<YankRegister>>,
-) -> (i32, i32, &'a [ApiString]) {
-    let reg_ptr = reg.map_or_else(
-        || super::reovim_get_yank_register(name, 0),
-        ptr::NonNull::as_ptr,
-    );
-    // SAFETY: `reg_ptr` is a live `YankRegister` whose `lines` array is valid for `count` entries.
-    unsafe {
-        let motion = (*reg_ptr).motion;
-        let width = (*reg_ptr).width;
-        let count = (*reg_ptr).count;
-        let lines = (*reg_ptr).lines;
-        let entries = if count == 0 || lines.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(lines, count)
-        };
-        (motion, width, entries)
     }
 }
 
@@ -620,13 +565,71 @@ fn build_charwise_head_line(old_prefix: &[u8], first_yank: &[u8]) -> XmallocLine
     out
 }
 
-/// Computes `(last_line_size, total_splice_bytes)` across a multi-line put register slice.
-fn compute_put_splice_bytes(entries: &[ApiString]) -> (i32, isize) {
-    let Some((last, head)) = entries.split_last() else {
+/// The lines to put: those of a register, or texts of a caller that has no register.
+#[derive(Clone, Copy)]
+enum PutLines<'a> {
+    Register(&'a [RegisterLine]),
+    Texts(&'a [&'a CStr]),
+}
+
+impl<'a> PutLines<'a> {
+    fn len(self) -> usize {
+        match self {
+            Self::Register(lines) => lines.len(),
+            Self::Texts(lines) => lines.len(),
+        }
+    }
+
+    fn bytes(self, index: usize) -> &'a [u8] {
+        match self {
+            Self::Register(lines) => lines[index].as_bytes(),
+            Self::Texts(lines) => lines[index].to_bytes(),
+        }
+    }
+
+    fn c_str(self, index: usize) -> &'a CStr {
+        match self {
+            Self::Register(lines) => lines[index].as_c_str(),
+            Self::Texts(lines) => lines[index],
+        }
+    }
+
+    fn c_strs(self, range: Range<usize>) -> Cow<'a, [&'a CStr]> {
+        match self {
+            Self::Register(lines) => lines[range].iter().map(RegisterLine::as_c_str).collect(),
+            Self::Texts(lines) => Cow::Borrowed(&lines[range]),
+        }
+    }
+}
+
+/// What a put inserts: the lines with their type (0 characters, 1 lines, 2 a block) and, for a
+/// block, the width minus one.
+#[derive(Clone, Copy)]
+struct PutText<'a> {
+    motion: i32,
+    width: i32,
+    lines: PutLines<'a>,
+}
+
+impl<'a> PutText<'a> {
+    fn of(register: &'a YankRegister) -> Self {
+        Self {
+            motion: register.motion,
+            width: register.width,
+            lines: PutLines::Register(register.lines()),
+        }
+    }
+}
+
+/// Computes `(last_line_size, total_splice_bytes)` of the lines of a put.
+fn compute_put_splice_bytes(entries: PutLines<'_>) -> (i32, isize) {
+    let Some(last) = entries.len().checked_sub(1) else {
         return (0, 0);
     };
-    let head_bytes: isize = head.iter().map(|e| e.size as isize + 1).sum();
-    let last_size = last.size as i32;
+    let head_bytes: isize = (0..last)
+        .map(|index| entries.bytes(index).len() as isize + 1)
+        .sum();
+    let last_size = entries.bytes(last).len() as i32;
     (last_size, head_bytes + last_size as isize)
 }
 
@@ -640,27 +643,19 @@ fn clamp_put_cursor_col(col: i32, line_len: i32, ve: u32) -> (i32, i32) {
     }
 }
 
-/// Build NUL-terminated line buffers for a special or expression (`=`) register.
-fn build_special_register_lines(name: i32, bytes: &[u8]) -> (i32, Vec<Vec<u8>>) {
+/// Build the type and the lines of a special or expression (`=`) register.
+fn build_special_register_lines(name: i32, bytes: &[u8]) -> (i32, Vec<RegisterLine>) {
     if name == 61 {
         let (_, expr_motion) = expr_register_line_layout(bytes);
         let mut work = bytes.to_vec();
         let segments = split_expr_register_lines(&mut work);
         let lines = segments
             .into_iter()
-            .map(|(offset, seg_len)| {
-                let mut line = Vec::with_capacity(seg_len + 1);
-                line.extend_from_slice(&work[offset..offset + seg_len]);
-                line.push(0);
-                line
-            })
+            .map(|(offset, seg_len)| RegisterLine::new(&work[offset..offset + seg_len]))
             .collect();
         (expr_motion, lines)
     } else {
-        let mut line = Vec::with_capacity(bytes.len() + 1);
-        line.extend_from_slice(bytes);
-        line.push(0);
-        (0, vec![line])
+        (0, vec![RegisterLine::new(bytes)])
     }
 }
 
@@ -673,7 +668,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
         direction,
     );
     if flags & 8 != 0 {
-        do_put_inner(95, None, direction, 1, 8);
+        do_put(95, None, direction, 1, 8);
         buffer::reovim_stuff_char(command);
         while count > 0 {
             edit::text::reovim_stuff_inserted(0, 1, count != 1);
@@ -718,7 +713,7 @@ fn msgmore(added: i32) {
 }
 
 fn put_blockwise(
-    entries: &[ApiString],
+    entries: PutLines<'_>,
     width: i32,
     direction: i32,
     count: i32,
@@ -780,7 +775,7 @@ fn put_blockwise(
     });
 
     let mut context = crate::input::empty_character_size_context();
-    for (index, bytes) in entries.iter().enumerate() {
+    for index in 0..entries.len() {
         let mut appended = 0;
         let total_lines = line_count();
         if cursor().line > total_lines {
@@ -805,13 +800,13 @@ fn put_blockwise(
         text_col = scan.byte_offset as i32;
         let short = scan.virtual_col < col || (scan.virtual_col == col && scan.at_end);
         let padding = if flags & 64 == 0 {
-            let entry_width =
-                scan_block_columns(win, &mut context, BlockScanTarget::ApiEntry(bytes)).virtual_col;
+            let target = BlockScanTarget::RegisterLine(entries.c_str(index));
+            let entry_width = scan_block_columns(win, &mut context, target).virtual_col;
             (width + 1 - entry_width).max(0)
         } else {
             0
         };
-        let yank_slice = api_entry_bytes(bytes);
+        let yank_slice = entries.bytes(index);
         let built_line = crate::cursor::with_buf_line(curbuf_ref(), cur_line, |old_slice| {
             let splice_plan =
                 compute_block_line_splice(old_slice, text_col, scan.virtual_col, col, increment);
@@ -888,14 +883,14 @@ fn put_blockwise(
 
 /// Single-line charwise (`motion == 0 && entries.len() == 1`) put in Safe Rust.
 fn put_charwise_single(
-    entries: &[ApiString],
+    entries: PutLines<'_>,
     mut number: i32,
     mut col: i32,
     count: i32,
     flags: i32,
 ) {
     let win = curwin_ref();
-    let yank_length = entries[0].size as i32;
+    let yank_length = entries.bytes(0).len() as i32;
     let starting = number;
     let mut last = 0;
     let mut vcol = 0;
@@ -923,7 +918,7 @@ fn put_charwise_single(
         too_long();
     } else {
         total = count as usize * yank_length as usize;
-        let yank_slice = api_entry_bytes(&entries[0]);
+        let yank_slice = entries.bytes(0);
         loop {
             let old_length = line_len(number);
             if number > starting {
@@ -989,7 +984,7 @@ struct MultiLinePutParams {
 }
 
 /// Multi-line charwise or linewise put in Safe Rust; returns updated `added` line count.
-fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) -> i32 {
+fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) -> i32 {
     let MultiLinePutParams {
         motion,
         direction,
@@ -1015,8 +1010,8 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         let mut index = 0;
         if motion == 0 {
             number = new_cursor.line;
-            let last_bytes = api_entry_bytes(&entries[size - 1]);
-            let first_yank = api_entry_bytes(&entries[0]);
+            let last_bytes = entries.bytes(size - 1);
+            let first_yank = entries.bytes(0);
             let (tail_line, head_line) =
                 crate::cursor::with_buf_line(curbuf_ref(), number, |old_bytes| {
                     let split_col = (col.max(0) as usize).min(old_bytes.len());
@@ -1034,7 +1029,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         if flags & 1 == 0 && index < size {
             let end_idx = if motion != 0 { size } else { size - 1 };
             if end_idx > index {
-                let bulk: Vec<&CStr> = entries[index..end_idx].iter().map(api_entry_cstr).collect();
+                let bulk = entries.c_strs(index..end_idx);
                 let inserted = append_lines(number, &bulk);
                 new_line += inserted as i32;
                 number += inserted as i32;
@@ -1052,7 +1047,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         }
         while index < size {
             if motion != 0 || index < size - 1 {
-                if append_entry(number, &entries[index]) == 0 {
+                if append_one(number, entries.c_str(index)) == 0 {
                     break 'copies;
                 }
                 new_line += 1;
@@ -1135,8 +1130,8 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         changed_lines(start_line, 0, start_line, added);
     }
 
-    let last_entry_bytes = api_entry_bytes(&entries[size - 1]);
-    col = (entries[size - 1].size as i32 - length_diff).max(0);
+    let last_entry_bytes = entries.bytes(size - 1);
+    col = (last_entry_bytes.len() as i32 - length_diff).max(0);
     let end_col = if col > 1 {
         let mut value = col - 1;
         if !last_entry_bytes.is_empty() {
@@ -1194,13 +1189,22 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
     added
 }
 
-fn do_put_inner(
-    name: i32,
-    reg: Option<ptr::NonNull<YankRegister>>,
-    mut direction: i32,
-    count: i32,
-    flags: i32,
-) {
+/// Puts `register`, or the register `name` when there is none.
+pub fn do_put(name: i32, register: Option<&YankRegister>, direction: i32, count: i32, flags: i32) {
+    put(name, register.map(PutText::of), direction, count, flags);
+}
+
+/// Puts `lines` once, as if a register of the type `motion` and the width `width` held them.
+pub fn put_texts(lines: &[&CStr], motion: i32, width: i32, direction: i32, flags: i32) {
+    let text = PutText {
+        motion,
+        width,
+        lines: PutLines::Texts(lines),
+    };
+    put(0, Some(text), direction, 1, flags);
+}
+
+fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, flags: i32) {
     let original_start = op_start();
     let original_end = op_end();
     let ve = virtual_flags();
@@ -1210,24 +1214,16 @@ fn do_put_inner(
     let cur = cursor();
     set_op_start(cur);
     set_op_end(cur);
-    if name == 46 && reg.is_none() {
+    if name == 46 && text.is_none() {
         put_dot_register(direction, count, flags, ve);
         return;
     }
 
-    let mut spec_lines: Vec<Vec<u8>> = Vec::new();
-    let spec_meta = if reg.is_none() {
+    let special = if text.is_none() {
         match fetch_spec_reg(name) {
             SpecRegFetch::Abort => return,
             SpecRegFetch::NotSpecial => None,
-            SpecRegFetch::Owned {
-                motion,
-                width,
-                lines,
-            } => {
-                spec_lines = lines;
-                Some((motion, width))
-            }
+            SpecRegFetch::Owned(special) => Some(special),
         }
     } else {
         None
@@ -1238,25 +1234,29 @@ fn do_put_inner(
         return;
     }
 
-    let spec_api: Vec<ApiString> = spec_lines
-        .iter_mut()
-        .map(|line| ApiString {
-            data: line.as_mut_ptr(),
-            size: line.len().saturating_sub(1),
-        })
-        .collect();
-    let (mut motion, width, entries): (i32, i32, &[ApiString]) =
-        if let Some((motion, width)) = spec_meta {
-            (motion, width, &spec_api)
-        } else {
-            read_yank_register_entries(name, reg)
-        };
+    // What runs during the put may write the register: its text is held until the end. Saving for
+    // undo runs such things too, so the register is looked up after it.
+    let held;
+    let text = match text.or(special.as_ref().map(PutText::of)) {
+        Some(text) => text,
+        None => {
+            held = registers::get(super::yank_register(name, 0));
+            PutText::of(&held)
+        }
+    };
+    let (mut motion, width, entries) = (text.motion, text.width, text.lines);
 
     let mut added = 0;
     let mut split = 0;
     'body: {
         if is_terminal() {
-            terminal_paste(count, entries);
+            match entries {
+                PutLines::Register(lines) => terminal_paste(count, lines),
+                PutLines::Texts(texts) => {
+                    let lines = texts.iter().map(|text| RegisterLine::new(text.to_bytes()));
+                    terminal_paste(count, &lines.collect::<Vec<_>>());
+                }
+            }
             break 'body;
         }
         if motion == 1 {
@@ -1297,7 +1297,7 @@ fn do_put_inner(
         if flags & 8 != 0 {
             motion = 1;
         }
-        if entries.is_empty() {
+        if entries.len() == 0 {
             empty_register(name);
             break 'body;
         }
@@ -1355,7 +1355,7 @@ fn do_put_inner(
         } else {
             let mut number = cursor().line;
             let mut col = cursor().col;
-            let yank_length = entries[0].size as i32;
+            let yank_length = entries.bytes(0).len() as i32;
             if motion == 0 {
                 if direction == 1 && character() != 0 {
                     let pos = cursor();
@@ -1420,19 +1420,6 @@ fn do_put_inner(
         reovim_base::editor_globals::set_visual_active(false);
     }
     adjust_eol();
-}
-
-/// # Safety
-/// Native put arguments, register ownership and current state follow the original
-/// register contract. Undo may reenter before source register storage is borrowed.
-pub unsafe fn reovim_do_put(
-    name: i32,
-    reg: *mut YankRegister,
-    direction: i32,
-    count: i32,
-    flags: i32,
-) {
-    do_put_inner(name, ptr::NonNull::new(reg), direction, count, flags);
 }
 
 #[cfg(test)]
@@ -1589,36 +1576,26 @@ mod tests {
             b"prefirst"
         );
 
-        let entries = [
-            ApiString {
-                data: core::ptr::null_mut(),
-                size: 3,
-            },
-            ApiString {
-                data: core::ptr::null_mut(),
-                size: 5,
-            },
-            ApiString {
-                data: core::ptr::null_mut(),
-                size: 2,
-            },
-        ];
-        assert_eq!(compute_put_splice_bytes(&entries), (2, 12));
-        assert_eq!(compute_put_splice_bytes(&[]), (0, 0));
+        let entries = [&b"abc"[..], b"defgh", b"ij"].map(RegisterLine::new);
+        assert_eq!(
+            compute_put_splice_bytes(PutLines::Register(&entries)),
+            (2, 12)
+        );
+        assert_eq!(compute_put_splice_bytes(PutLines::Texts(&[])), (0, 0));
     }
 
     #[test]
     fn special_register_lines_handles_expr_and_plain_registers() {
-        let (motion, lines) = build_special_register_lines(61, b"foo\nbar\n");
-        assert_eq!(motion, 1);
-        assert_eq!(lines, vec![b"foo\0".to_vec(), b"bar\0".to_vec()]);
-
-        let (motion, lines) = build_special_register_lines(61, b"single");
-        assert_eq!(motion, 0);
-        assert_eq!(lines, vec![b"single\0".to_vec()]);
-
-        let (motion, lines) = build_special_register_lines(37, b"file.rs");
-        assert_eq!(motion, 0);
-        assert_eq!(lines, vec![b"file.rs\0".to_vec()]);
+        let special = |name, bytes: &[u8]| {
+            let (motion, lines) = build_special_register_lines(name, bytes);
+            let lines: Vec<_> = lines.iter().map(|line| line.as_bytes().to_vec()).collect();
+            (motion, lines)
+        };
+        assert_eq!(
+            special(61, b"foo\nbar\n"),
+            (1, vec![b"foo".to_vec(), b"bar".to_vec()])
+        );
+        assert_eq!(special(61, b"single"), (0, vec![b"single".to_vec()]));
+        assert_eq!(special(37, b"file.rs"), (0, vec![b"file.rs".to_vec()]));
     }
 }

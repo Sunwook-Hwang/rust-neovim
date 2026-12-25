@@ -518,10 +518,6 @@ fn gc_collect_inner(testing: bool) -> bool {
         }
     }
     drain_gc_cursor(|c| {
-        // SAFETY: Main-thread register iterator yields null or the next opaque register cursor.
-        unsafe { hosts::reovim_gc_register_next(c) }
-    });
-    drain_gc_cursor(|c| {
         // SAFETY: Main-thread mark iterator yields null or the next opaque mark cursor.
         unsafe { hosts::reovim_gc_mark_next(c) }
     });

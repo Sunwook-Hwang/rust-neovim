@@ -188,14 +188,6 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
         p.add(skip_escaped_offset(bytes)).cast_mut()
     }
 }
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(export_name = "vim_isblankline")]
-pub unsafe extern "C" fn reovim_text_blank(p: *const u8) -> bool {
-    // SAFETY: caller supplies a readable NUL-terminated string.
-    unsafe { matches!(*scan::<0, false>(p), 0 | b'\r' | b'\n') }
-}
 #[inline(always)]
 fn hex(c: i32) -> i32 {
     if (97..=102).contains(&c) {
@@ -209,29 +201,6 @@ fn hex(c: i32) -> i32 {
 #[unsafe(export_name = "hex2nr")]
 pub extern "C" fn reovim_text_hex(c: i32) -> i32 {
     hex(c)
-}
-#[inline(always)]
-fn hexbyte_pair(first: u8, second: u8) -> i32 {
-    if !first.is_ascii_hexdigit() || !second.is_ascii_hexdigit() {
-        -1
-    } else {
-        hex(i32::from(first)) * 16 + hex(i32::from(second))
-    }
-}
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(export_name = "hexhex2nr")]
-pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
-    // SAFETY: second byte is only read after verifying the first byte is a non-NUL hex digit.
-    let (first, second) = unsafe {
-        let a = *p;
-        if !a.is_ascii_hexdigit() {
-            return -1;
-        }
-        (a, *p.add(1))
-    };
-    hexbyte_pair(first, second)
 }
 #[inline(always)]
 fn nibble(n: u32) -> u8 {
@@ -422,60 +391,6 @@ pub unsafe extern "C" fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     hexchar_bytes(unsafe { core::slice::from_raw_parts_mut(out, cap) }, c)
 }
 #[inline]
-fn upper_copy_into(dst: &mut [u8], src: &[u8], terminated: bool) {
-    for (d, &s) in dst.iter_mut().zip(src.iter()) {
-        *d = s.to_ascii_uppercase();
-    }
-    if terminated {
-        dst[src.len()] = 0;
-    }
-}
-
-#[inline]
-fn upper_in_place(buf: &mut [u8], used: usize, terminated: bool) {
-    buf[..used].make_ascii_uppercase();
-    if terminated {
-        buf[used] = 0;
-    }
-}
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminated: bool) {
-    if !terminated && n == 0 {
-        return;
-    }
-    // SAFETY: caller guarantees `src` is readable and `dst` is writable for `used` (+1 if terminated) bytes.
-    unsafe {
-        let used = if terminated {
-            strnlen(src.cast(), n)
-        } else {
-            n
-        };
-        let dst_len = used + usize::from(terminated);
-        if dst.cast_const() == src {
-            upper_in_place(
-                core::slice::from_raw_parts_mut(dst, dst_len),
-                used,
-                terminated,
-            );
-        } else {
-            let src_slice = if used == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(src, used)
-            };
-            upper_copy_into(
-                core::slice::from_raw_parts_mut(dst, dst_len),
-                src_slice,
-                terminated,
-            );
-        }
-    }
-}
-#[inline]
 fn trim_end_len(bytes: &[u8]) -> usize {
     let mut n = bytes.len();
     // The original deliberately preserves the first character and escaped blanks.
@@ -488,15 +403,6 @@ fn trim_end_len(bytes: &[u8]) -> usize {
         n -= 1;
     }
     n
-}
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn reovim_text_trim_end(p: *mut u8) {
-    // SAFETY: caller supplies a writable NUL-terminated string.
-    clear_trailing_blanks(unsafe { core::slice::from_raw_parts_mut(p, length(p)) });
 }
 
 /// Puts NULs in place of the blanks that end `text`; one after a backslash or CTRL-V stays.
@@ -1075,28 +981,6 @@ pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: us
     }
 }
 /// # Safety
-/// The source is terminated and the native allocator satisfies ownership.
-pub unsafe fn reovim_save_upper(text: *const u8, len: usize, bounded: bool) -> *mut u8 {
-    // SAFETY: `text` is NUL-terminated (or has up to `len` readable bytes before NUL when `bounded`);
-    // `result` is freshly allocated with `used + 1` writable bytes.
-    unsafe {
-        let used = if bounded {
-            strnlen(text.cast(), len)
-        } else {
-            length(text)
-        };
-        let src = if used == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, used)
-        };
-        let result = crate::allocation::reovim_xmalloc(used + 1).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(result, used + 1);
-        upper_copy_into(dst, src, true);
-        result
-    }
-}
-/// # Safety
 /// Both sort slots contain live string pointers.
 pub unsafe extern "C" fn reovim_sort_compare(
     left: *const core::ffi::c_void,
@@ -1373,26 +1257,6 @@ pub unsafe fn concat_str_cstr(a: *const u8, b: *const u8) -> *mut u8 {
     }
 }
 
-/// # Safety
-/// `source`, `needle`, and `replacement` must be valid NUL-terminated C strings.
-/// Returns `null_mut()` if `needle` is not found, otherwise an `xmalloc`-owned NUL-terminated string.
-pub unsafe fn strrep_cstr(source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees valid NUL-terminated strings.
-    unsafe {
-        let sb = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        let nb = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        let rb = core::ffi::CStr::from_ptr(replacement.cast()).to_bytes();
-        let Some(replaced) = strrep_bytes(sb, nb, rb) else {
-            return core::ptr::null_mut();
-        };
-        let out = crate::allocation::reovim_xmalloc(replaced.len() + 1).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(out, replaced.len() + 1);
-        dst[..replaced.len()].copy_from_slice(&replaced);
-        dst[replaced.len()] = 0;
-        out
-    }
-}
-
 /// Pure Safe Rust signed decimal `i64` parser matching `strtoimax(..., 10)` clamping & overflow.
 pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
     let (negative, start) = match bytes.first() {
@@ -1623,9 +1487,6 @@ mod striequal_tests {
 
     #[test]
     fn pure_text_helpers_cover_halve_copy_scan_and_clamp() {
-        assert_eq!(hexbyte_pair(b'a', b'F'), 0xaf);
-        assert_eq!(hexbyte_pair(b'g', b'0'), -1);
-
         let mut buf = *b"a\\ b\\\\c\0";
         let len = halve_in_place(&mut buf, |tail| {
             tail.get(1) == Some(&b' ') || tail.get(1) == Some(&b'\\')
@@ -1719,13 +1580,6 @@ mod striequal_tests {
         assert_eq!(byte_cells_in_table(b'a' as i32, &table[..128]), 5);
         assert_eq!(byte_cells_in_table(-1, &table[..128]), 0);
         assert_eq!(byte_cells_in_table(128, &table[..128]), 0);
-
-        let mut up_buf = *b"abC!\0";
-        upper_in_place(&mut up_buf, 3, true);
-        assert_eq!(&up_buf[..4], b"ABC\0");
-        let mut up_copy = [0xffu8; 5];
-        upper_copy_into(&mut up_copy, b"abC!", true);
-        assert_eq!(&up_copy, b"ABC!\0");
 
         let mut cat_buf = *b"hi\0xxxxx";
         assert_eq!(strlcat_bytes(&mut cat_buf, b" there"), 8);

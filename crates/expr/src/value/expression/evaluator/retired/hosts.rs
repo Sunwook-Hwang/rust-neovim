@@ -77,7 +77,6 @@ pub(crate) use crate::value::mbyte::retired::utf_head_off;
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
 pub(crate) use crate::storage::buffer_retired::bt_prompt;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
-use crate::upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter as op_global_reg_iter;
 use crate::value::expression::evaluator::reovim_prepare_vimvar as prepare_vimvar;
 use crate::value::expression::evaluator::reovim_restore_vimvar as restore_vimvar;
 use crate::value::expression::evaluator::reovim_var_check_fixed as var_check_fixed;
@@ -355,23 +354,7 @@ pub(crate) fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
     }
 }
 #[repr(C, align(8))]
-struct YankReg([u8; YANKREG_SIZE]);
-#[repr(C, align(8))]
 struct XfMark([u8; XFMARK_SIZE]);
-pub(crate) unsafe extern "C" fn reovim_gc_register_next(cursor: *const c_void) -> *const c_void {
-    let mut reg = YankReg([0u8; YANKREG_SIZE]);
-    let mut name = 0u8;
-    let mut unnamed = false;
-    // SAFETY: `cursor` is a valid register iterator cursor; `reg`, `name`, and `unnamed` are valid out-params.
-    unsafe {
-        op_global_reg_iter(
-            cursor,
-            &raw mut name,
-            (&raw mut reg).cast(),
-            &raw mut unnamed,
-        )
-    }
-}
 pub(crate) unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *const c_void {
     let mut mark = XfMark([0u8; XFMARK_SIZE]);
     let mut name = 0u8;

@@ -374,16 +374,7 @@ pub struct HistoryEntry {
     pub additional: *mut c_void,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct YankRegister {
-    pub lines: *mut crate::decoration::ApiString,
-    pub count: usize,
-    pub motion: i32,
-    pub width: i32,
-    pub timestamp: u64,
-    pub additional: *mut c_void,
-}
+pub use reovim_base::yank_register::YankRegister;
 
 #[repr(C)]
 pub struct BlockDefinition {

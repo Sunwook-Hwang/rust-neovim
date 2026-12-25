@@ -447,7 +447,6 @@ pub(super) extern "C" fn expand_env_esc(
         )
     }
 }
-pub(super) use crate::text_unicode::entry_del_trailing_spaces as del_trailing_spaces;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5c_setmouse as setmouse;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;

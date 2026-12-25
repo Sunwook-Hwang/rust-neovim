@@ -18,6 +18,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_base::registers::{self, Slot};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
 use crate::cursor::CharSize;
@@ -82,19 +83,18 @@ use crate::input::buffer::retired::CancelRedo;
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) use crate::input::buffer::retired::stuffcharReadbuff;
 pub(crate) use crate::input::buffer::retired::stuffnumReadbuff;
-use crate::input::clipboard::set_clipboard;
+use crate::input::clipboard::clipboard_set;
 pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
 pub(crate) use crate::input::edit::retired::entry_display_dollar as display_dollar;
 use crate::input::edit::retired::entry_edit as edit;
 pub(crate) use crate::input::os::retired::line_breakcheck;
 pub(crate) use crate::input::os::retired::os_breakcheck;
-use crate::input::register::retired::entry_do_autocmd_textyankpost as do_autocmd_textyankpost;
-use crate::input::register::retired::entry_get_y_register as get_y_register;
-use crate::input::register::retired::entry_get_yank_register as get_yank_register;
+use crate::input::register::controller::{do_autocmd_textyankpost, op_yank_reg};
 use crate::input::register::retired::entry_op_yank as op_yank;
-use crate::input::register::retired::entry_op_yank_reg as op_yank_reg;
-use crate::input::register::retired::entry_shift_delete_registers as shift_delete_registers;
-use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
+use crate::input::register::{
+    reovim_shift_delete_registers as shift_delete_registers,
+    reovim_valid_yank_reg as valid_yank_reg, yank_register,
+};
 use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_msgmore as msgmore;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
@@ -640,39 +640,36 @@ pub(crate) use clearop as reovim_ops_clearop;
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
     // SAFETY: Caller passes a valid `OperatorArguments` (`oparg_T*`) on the main editor thread.
     unsafe {
-        let oap = &*p.cast::<OperatorArguments>();
+        let oap = &mut *p.cast::<OperatorArguments>();
         let regname = oap.register;
         if regname != i32::from(b'_') {
-            let mut reg = ptr::null_mut();
-            let mut did_yank = false;
+            let mut written = None;
             let append = (i32::from(b'A')..=i32::from(b'Z')).contains(&regname);
             if regname != 0 {
                 if !valid_yank_reg(regname, true) {
                     beep_flush();
                     return false;
                 }
-                reg = get_yank_register(regname, YREG_YANK);
-                op_yank_reg(p.cast(), false, reg, append);
-                did_yank = true;
+                let slot = yank_register(regname, YREG_YANK);
+                op_yank_reg(oap, false, slot, append);
+                written = Some(slot);
             }
             if oap.motion == K_MT_LINE_WISE || oap.line_count > 1 || oap.use_register_one {
                 shift_delete_registers(append);
-                reg = get_y_register(1);
-                op_yank_reg(p.cast(), false, reg, false);
-                did_yank = true;
+                op_yank_reg(oap, false, Slot::DELETED, false);
+                written = Some(Slot::DELETED);
             }
             if regname == 0 && oap.motion != K_MT_LINE_WISE && oap.line_count == 1 {
-                reg = get_yank_register(i32::from(b'-'), YREG_YANK);
-                op_yank_reg(p.cast(), false, reg, false);
-                did_yank = true;
+                let slot = yank_register(i32::from(b'-'), YREG_YANK);
+                op_yank_reg(oap, false, slot, false);
+                written = Some(slot);
             }
-            if did_yank || regname == 0 {
-                if reg.is_null() {
-                    std::process::abort();
-                }
-                set_clipboard(regname, &*reg);
-                do_autocmd_textyankpost(p.cast(), reg);
-            }
+            let Some(slot) = written else {
+                std::process::abort();
+            };
+            let register = registers::get(slot);
+            clipboard_set(regname, &register);
+            do_autocmd_textyankpost(oap, &register);
         }
         true
     }

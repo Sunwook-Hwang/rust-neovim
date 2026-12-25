@@ -42,7 +42,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save as strcase_save
 pub use reovim_base::text::concat_str_cstr as concat_str;
 
 pub use super::reovim_sort_strings as sort_strings;
-pub use reovim_base::text::strrep_cstr as strrep;
 
 // --- Vimscript string builtins ---------------------------------------------------------
 
