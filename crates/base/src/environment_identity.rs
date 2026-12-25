@@ -75,17 +75,6 @@ pub fn write_hostname(dst: &mut [u8]) {
     }
 }
 
-/// # Safety
-/// When `capacity > 0`, `dst` must be writable for `capacity` bytes.
-pub unsafe fn os_get_hostname(dst: *mut u8, capacity: usize) {
-    if capacity == 0 || dst.is_null() {
-        return;
-    }
-    // SAFETY: Caller guarantees `dst` is writable for `capacity` bytes.
-    let buf = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
-    write_hostname(buf);
-}
-
 pub fn os_get_pid() -> i64 {
     reovim_os_get_pid()
 }

@@ -113,7 +113,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_dig_get_for_char(a: N) -> *mut u8;
     pub safe fn reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
     pub safe fn reovim_upcall_l5i_dig_list(a: B);
-    pub fn reovim_upcall_l5i_dig_put(a: *mut u8);
     pub safe fn reovim_upcall_l5i_dig_do(a: N) -> N;
     pub safe fn reovim_upcall_l5i_dig_get(a: B) -> N;
     pub fn reovim_upcall_l5i_dig_keymap_ga_clear(a: V);
@@ -181,7 +180,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_h_get_history_arg(a: &reovim_base::expand::Expand, b: N) -> *mut u8;
 }
 
-// The keys are lent here, so the Rust ABI is used.
+// The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
     /// Puts `keys` in the typeahead; returns false after an error when it would become too long.
@@ -192,6 +191,7 @@ unsafe extern "Rust" {
         not_typed: bool,
         silent: bool,
     ) -> bool;
+    pub safe fn reovim_upcall_l5i_dig_put(definitions: &[u8]);
 }
 
 #[cfg(test)]
@@ -204,6 +204,9 @@ pub fn reovim_upcall_l5i_buf_insert_typeahead(
 ) -> bool {
     true
 }
+
+#[cfg(test)]
+pub fn reovim_upcall_l5i_dig_put(_: &[u8]) {}
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
@@ -256,7 +259,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_dig_keymap_ga_clear(V);
         reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
         reovim_upcall_l5i_dig_list(B);
-        reovim_upcall_l5i_dig_put(*mut u8);
         reovim_upcall_l5i_edit_beginline(N);
         reovim_upcall_l5i_edit_buf_prompt_text(CV) -> *mut u8;
         reovim_upcall_l5i_edit_cursor_down_inner(V, N, B);

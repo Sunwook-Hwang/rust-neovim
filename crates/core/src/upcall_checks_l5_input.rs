@@ -107,7 +107,7 @@ c!(reovim_upcall_l5i_compl_clear_cpt, (V, N));
 c!(reovim_upcall_l5i_dig_get_for_char, (N) -> *mut u8);
 c!(reovim_upcall_l5i_dig_keymap_init, () -> *mut u8);
 c!(reovim_upcall_l5i_dig_list, (B));
-c!(reovim_upcall_l5i_dig_put, (*mut u8));
+c!(reovim_upcall_l5i_dig_put, rust (&[u8]) -> ());
 c!(reovim_upcall_l5i_dig_do, (N) -> N);
 c!(reovim_upcall_l5i_dig_get, (B) -> N);
 c!(reovim_upcall_l5i_dig_keymap_ga_clear, (V));

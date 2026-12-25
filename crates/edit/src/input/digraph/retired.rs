@@ -178,7 +178,6 @@ entry! {
 }
 entry! {
     body
-    putdigraph(str: *mut u8) -> () => super::reovim_putdigraph(core::ffi::CStr::from_ptr(str.cast()).to_bytes());
     digraph_getlist_common(list_all: bool, rettv: *mut Value) -> () => super::reovim_digraph_getlist_common(list_all, &mut *rettv);
     ex_loadkeymap(eap: *mut crate::value::abi_types::Exarg) -> () => super::reovim_ex_loadkeymap(eap.cast());
     keymap_ga_clear(kmap_ga: *mut GArray) -> () => super::reovim_keymap_ga_clear(&mut *kmap_ga);

@@ -135,16 +135,8 @@ fn lookup(src: &[u8], dst: &mut [u8]) -> Option<(Vec<u8>, usize)> {
         dst[..len].copy_from_slice(&src[..len]);
         dst[len] = 0;
         if len > 0 {
-            // SAFETY: `dst[1..=len]` is NUL-terminated; returned pointer (if non-null) is owned and freed below.
-            let bytes = unsafe {
-                let raw = super::users::reovim_os_get_userdir(dst.as_ptr().add(1));
-                if raw.is_null() {
-                    return None;
-                }
-                let bytes = CStr::from_ptr(raw.cast()).to_bytes().to_vec();
-                xfree(raw.cast());
-                bytes
-            };
+            let name = CStr::from_bytes_until_nul(&dst[1..=len]).ok()?;
+            let bytes = super::users::userdir(name)?.into_bytes();
             return Some((bytes, len));
         }
     }

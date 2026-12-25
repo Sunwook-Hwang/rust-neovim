@@ -304,7 +304,6 @@ pub mod native {
     }
     pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
     pub(crate) use crate::environment::home::home_replace_c as home_replace;
-    pub(crate) use crate::environment::identity::os_get_hostname;
     pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
     pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
     pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;

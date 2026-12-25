@@ -120,8 +120,8 @@ impl StorageError<'_> {
 use crate::autocmd::apply_autocmds;
 use crate::environment::expand::reovim_expand_env as expand_env;
 use crate::environment::home::home_replace_save_c as home_replace_save;
+pub(crate) use crate::environment::users::current_username;
 use crate::environment::users::entry_os_get_uname as os_get_uname;
-pub(crate) use crate::environment::users::entry_os_get_username as os_get_username;
 #[cfg(unix)]
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
 pub(super) use crate::fileio::retired::{c_modname as modname, c_readfile as readfile};
@@ -137,7 +137,7 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(super) use message::reovim_msg_reset_scroll as msg_reset_scroll;
 
 pub(crate) use crate::environment::home::home_replace_c as home_replace;
-pub(crate) use crate::environment::identity::{os_get_hostname, reovim_os_get_pid as os_get_pid};
+pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
 pub(super) use crate::filesystem::operations::os_remove;
 pub(super) use crate::filesystem::os_isdir;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;

@@ -192,7 +192,10 @@ e!(reovim_upcall_l5i_compl_clear_cpt, (a: V, b: N), ic::reovim_clear_cpt_callbac
 e!(safe reovim_upcall_l5i_dig_get_for_char, (a: N) -> *mut u8, idr::get_digraph_for_char(a));
 e!(safe reovim_upcall_l5i_dig_keymap_init, () -> *mut u8, idr::keymap_init());
 e!(safe reovim_upcall_l5i_dig_list, (a: B), idr::listdigraphs(a));
-e!(reovim_upcall_l5i_dig_put, (a: *mut u8), idr::putdigraph(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_dig_put(definitions: &[u8]) {
+    crate::input::digraph::reovim_putdigraph(definitions);
+}
 e!(safe reovim_upcall_l5i_dig_do, (a: N) -> N, id::reovim_do_digraph(a));
 e!(safe reovim_upcall_l5i_dig_get, (a: B) -> N, id::reovim_get_digraph(a));
 e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mut *a.cast()));

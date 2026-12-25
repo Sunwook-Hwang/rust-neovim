@@ -174,8 +174,7 @@ pub(crate) fn reovim_ex_folddo(e: &mut ExCommand<'_>) {
 
 pub(crate) fn reovim_ex_digraphs(e: &mut ExCommand<'_>) {
     if !e.arg().is_empty() {
-        // SAFETY: `arg` is the NUL-terminated argument of the live command.
-        unsafe { super::ex_docmd_retired::putdigraph(e.arg) };
+        super::ex_docmd_retired::putdigraph(e.arg());
     } else {
         super::ex_docmd_retired::listdigraphs(e.forceit != 0);
     }

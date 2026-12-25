@@ -170,7 +170,7 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
                 true,
             );
             if zero.filename[0] == b'~' {
-                super::native::os_get_username(user.as_mut_ptr(), 40)
+                super::native::current_username(&mut user)
             } else {
                 1
             }
@@ -298,8 +298,7 @@ fn new_zero_block(buf_mut: &mut LiveBufferMut<'_>, page_size: u32) -> ZeroBlock 
         let changed = buf_mut.read(buf::CHANGED) != 0;
         set_dirty_and_fileformat(&mut z.filename, changed, fileformat, false);
         reovim_storage_header_name(&mut z, buf_mut);
-        // SAFETY: `z.user` has room for 40 bytes.
-        unsafe { super::native::os_get_username(z.user.as_mut_ptr(), 40) };
+        super::native::current_username(&mut z.user);
         z.user[39] = 0;
         reovim_base::environment_identity::write_hostname(&mut z.hostname);
         z.hostname[39] = 0;

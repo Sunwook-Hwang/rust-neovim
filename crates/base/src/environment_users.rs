@@ -1,5 +1,4 @@
 //! Account lookup, enumeration and cached username completion.
-use crate::allocation::xstrdup;
 use core::{ffi::CStr, ptr};
 use std::{ffi::CString, io::Write, sync::Mutex};
 
@@ -195,29 +194,19 @@ pub fn current_username(out: &mut [u8]) -> i32 {
     format_uname(uid, out)
 }
 
-pub unsafe fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
-    if out.is_null() || size == 0 {
-        return 0;
+/// The home directory of the user `name`; none when it is empty or not a user.
+pub fn userdir(name: &CStr) -> Option<CString> {
+    #[cfg(unix)]
+    if !name.is_empty() {
+        // SAFETY: `getpwnam` returns null or a static record, which is copied before anything else asks for one.
+        return unsafe {
+            let user = getpwnam(name.as_ptr().cast()).cast::<Passwd>();
+            (!user.is_null()).then(|| CStr::from_ptr((*user).pw_dir.cast()).to_owned())
+        };
     }
-    // SAFETY: Caller supplies writable `out[..size]`.
-    let slice = unsafe { core::slice::from_raw_parts_mut(out, size) };
-    current_username(slice)
-}
-
-pub unsafe fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller supplies null or a valid NUL-terminated username; `getpwnam` returns static `Passwd`.
-    unsafe {
-        #[cfg(unix)]
-        if !name.is_null() && *name != 0 {
-            let user = getpwnam(name).cast::<Passwd>();
-            if !user.is_null() {
-                return xstrdup((*user).pw_dir);
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = name;
-        ptr::null_mut()
-    }
+    #[cfg(not(unix))]
+    let _ = name;
+    None
 }
 
 fn reovim_init_users() {
@@ -275,8 +264,6 @@ fn match_user_prefix(prefix: &[u8]) -> i32 {
     }
     result
 }
-
-pub use reovim_os_get_username as entry_os_get_username;
 
 /// # Safety
 /// Retains Neovim's `os_get_uname` C entry point contract.
