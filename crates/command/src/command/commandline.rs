@@ -1,7 +1,7 @@
 //! Command-line loops, conditional unwinding and error environments remain in Rust.
 use super::{
     execution::reovim_do_one_cmd,
-    lines::{Cookie, Getter, StoredLine, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
+    lines::{Cookie, Getter, StoredLine, innermost_source},
     normal::{
         DebugState, reovim_handle_did_throw, reovim_restore_debug, reovim_save_debug,
         reovim_verbose_command,
@@ -10,6 +10,7 @@ use super::{
 };
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
+use crate::value::expression::evaluator::userfunc::running_function;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     ex_eval::{
@@ -26,6 +27,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::line_source::{BodyKind, RunningBody};
 fn commandline_error_text(kind: i32) -> &'static CStr {
     match kind {
         0 => c"E169: Command too recursive",
@@ -79,6 +81,57 @@ impl Drop for WorkingLine {
         unsafe { reovim_xfree(self.text.cast()) };
     }
 }
+/// The script or function whose lines `getter` and `cookie` read, seen through the loops in it.
+///
+/// # Safety
+/// `cookie` belongs to `getter`, and what it reads is not freed during `'a`.
+pub(super) unsafe fn running_body<'a>(
+    getter: Option<Getter>,
+    cookie: *mut c_void,
+) -> Option<RunningBody<'a>> {
+    let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
+    // SAFETY: A script getter comes with the cookie of a script, a function getter with a call.
+    unsafe {
+        let (source, cookie) = innermost_source(raw, cookie);
+        if source == normal_native::function_getter() {
+            Some(running_function(&*cookie.cast()))
+        } else if source == commandline_native::source_getter() {
+            Some(RunningBody {
+                kind: BodyKind::Script,
+                state: &*crate::runtime::lines::script_state(cookie),
+            })
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether no more lines of `body` run: `:finish`, `:return`, or an error in an `abort` function.
+fn has_ended(body: &RunningBody) -> bool {
+    body.state.finished.get()
+        || (body.aborts()
+            && reovim_base::editor_globals::did_emsg() != 0
+            && !reovim_features::reovim_upcall_feat_ex_aborted_in_try())
+}
+
+/// The name by which breakpoints are set in `body`.
+fn debugger_name(body: &RunningBody) -> *const u8 {
+    match body.kind {
+        BodyKind::Script => super::ex_docmd_retired::reovim_commandline_source_name().cast_const(),
+        BodyKind::Function { name, .. } => name.as_ptr().cast(),
+    }
+}
+
+/// Looks up the breakpoint of `body` that comes after `line`.
+fn find_next_breakpoint(body: &RunningBody, line: i32) {
+    body.state
+        .set_breakpoint(commandline_native::find_breakpoint(
+            body.is_script(),
+            debugger_name(body),
+            line,
+        ));
+}
+
 /// # Safety
 /// Native command/error globals and callback cookies remain live; every stack/cookie passed to a recursive callback has function scope lifetime.
 pub unsafe fn reovim_do_cmdline(
@@ -99,9 +152,6 @@ pub unsafe fn reovim_do_cmdline(
         let mut stack = ConditionalStack::default();
         let mut lines: Vec<StoredLine> = Vec::new();
         let mut current_line = 0;
-        let mut name = ptr::null_mut();
-        let mut breakpoint = ptr::null_mut();
-        let mut debug_tick = ptr::null_mut();
         let mut saved_debug = DebugState::default();
         let mut private_messages: *mut Message = ptr::null_mut();
         let mut loop_cookie = Cookie::default();
@@ -173,24 +223,19 @@ pub unsafe fn reovim_do_cmdline(
             armed: true,
         };
         let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
-        let real_cookie = reovim_cmd_getline_cookie(raw, cookie);
-        let equal = |wanted| reovim_cmd_getline_equal(raw, cookie, wanted);
-        let mut is_function = equal(normal_native::function_getter());
+        let (source, real_cookie) = innermost_source(raw, cookie);
+        let body = running_body(getter, cookie);
+        let body = body.as_ref();
+        let aborts = body.is_some_and(RunningBody::aborts);
+        let is_script = body.is_some_and(RunningBody::is_script);
+        let is_function = body.is_some_and(RunningBody::is_function);
         if is_function
-            && reovim_base::editor_globals::ex_nesting_level()
-                == super::ex_docmd_retired::func_level(real_cookie)
+            && body.is_some_and(|body| {
+                body.state.level.get() == reovim_base::editor_globals::ex_nesting_level()
+            })
         {
             reovim_base::editor_globals::add_ex_nesting_level(1);
             cmdline_cleanup.inc_nesting = true;
-        }
-        if is_function {
-            name = super::ex_docmd_retired::func_name(real_cookie);
-            breakpoint = super::ex_docmd_retired::func_breakpoint(real_cookie);
-            debug_tick = super::ex_docmd_retired::func_dbg_tick(real_cookie);
-        } else if equal(commandline_native::source_getter()) {
-            name = super::ex_docmd_retired::reovim_commandline_source_name();
-            breakpoint = crate::runtime::lines::reovim_source_breakpoint(real_cookie);
-            debug_tick = crate::runtime::lines::reovim_source_dbg_tick(real_cookie);
         }
         if *commandline_native::recursive() == 0 {
             reovim_base::editor_globals::set_force_abort(false);
@@ -203,74 +248,59 @@ pub unsafe fn reovim_do_cmdline(
         let initial_try = reovim_base::editor_globals::trylevel();
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_did_emsg(0);
-        let ex_getter = normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
-        if flags & 8 == 0 && !equal(ex_getter) {
+        let from_ex_prompt =
+            source == normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
+        if flags & 8 == 0 && !from_ex_prompt {
             reovim_base::editor_globals::set_key_typed(false);
         }
         // `next` is the rest of the line `copy` has in use; it ends at `line_end`, null when not known.
         let mut next = cmdline;
         let mut line_end: *mut u8 = ptr::null_mut();
         loop {
-            is_function = equal(normal_native::function_getter());
             if next.is_null()
                 && !reovim_base::editor_globals::force_abort()
                 && stack.index < 0
-                && !(is_function && super::ex_docmd_retired::func_has_abort(real_cookie) != 0)
+                && !aborts
             {
                 reovim_base::editor_globals::set_did_emsg(0);
             }
             if stack.loop_level > 0 && current_line < lines.len() as i32 {
-                if is_function {
-                    if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
+                if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
+                    if is_function {
                         super::ex_docmd_retired::func_line_end(real_cookie);
+                    } else if is_script {
+                        super::ex_docmd_retired::script_line_end();
                     }
-                    if super::ex_docmd_retired::func_has_ended(real_cookie) != 0 {
+                }
+                if let Some(body) = body {
+                    if has_ended(body) {
                         result = 0;
                         break;
                     }
-                } else if reovim_base::editor_globals::do_profiling()
-                    == *normal_native::ids().add(9)
-                    && equal(commandline_native::source_getter())
-                {
-                    super::ex_docmd_retired::script_line_end();
-                }
-                if crate::runtime::lines::reovim_source_finished(getter, cookie) {
-                    result = 0;
-                    break;
-                }
-                if !breakpoint.is_null()
-                    && !debug_tick.is_null()
-                    && *debug_tick != reovim_base::editor_globals::debug_tick()
-                {
-                    *breakpoint = commandline_native::find_breakpoint(
-                        equal(commandline_native::source_getter()),
-                        name,
-                        *super::ex_docmd_retired::reovim_commandline_source_line(),
-                    );
-                    *debug_tick = reovim_base::editor_globals::debug_tick();
+                    if body.state.is_outdated() {
+                        find_next_breakpoint(
+                            body,
+                            *super::ex_docmd_retired::reovim_commandline_source_line(),
+                        );
+                    }
                 }
                 let stored = &lines[current_line as usize];
                 (next, line_end) = copy.hold(stored.text());
                 *super::ex_docmd_retired::reovim_commandline_source_line() = stored.number;
-                if !breakpoint.is_null()
-                    && *breakpoint != 0
-                    && *breakpoint <= *super::ex_docmd_retired::reovim_commandline_source_line()
-                {
+                if let Some(body) = body.filter(|body| body.state.stops_at(|| stored.number)) {
                     commandline_native::breakpoint(
-                        name,
+                        debugger_name(body),
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     );
-                    *breakpoint = commandline_native::find_breakpoint(
-                        equal(commandline_native::source_getter()),
-                        name,
+                    find_next_breakpoint(
+                        body,
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     );
-                    *debug_tick = reovim_base::editor_globals::debug_tick();
                 }
                 if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                     if is_function {
                         super::ex_docmd_retired::func_line_start(real_cookie);
-                    } else if equal(commandline_native::source_getter()) {
+                    } else if is_script {
                         super::ex_docmd_retired::script_line_start();
                     }
                 }
@@ -281,7 +311,7 @@ pub unsafe fn reovim_do_cmdline(
                 } else {
                     (stack.index + 1) * 2
                 };
-                if count == 1 && equal(ex_getter) {
+                if count == 1 && from_ex_prompt {
                     if super::ex_docmd_retired::reovim_commandline_has_ui() {
                         let last = reovim_base::editor_globals::LAST_CMDLINE.get();
                         super::ex_docmd_retired::ui_ext_cmdline_block_append(
@@ -308,7 +338,7 @@ pub unsafe fn reovim_do_cmdline(
                 used_getter = true;
                 if super::ex_docmd_retired::reovim_commandline_has_ui()
                     && count > 0
-                    && equal(ex_getter)
+                    && from_ex_prompt
                 {
                     super::ex_docmd_retired::ui_ext_cmdline_block_append(indent as usize, next);
                 }
@@ -391,7 +421,7 @@ pub unsafe fn reovim_do_cmdline(
             if next.is_null() {
                 copy.in_use = false;
                 line_end = ptr::null_mut();
-                if equal(ex_getter)
+                if from_ex_prompt
                     && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
                 {
                     reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
@@ -402,8 +432,8 @@ pub unsafe fn reovim_do_cmdline(
             }
             if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()
-                && equal(normal_native::function_getter())
-                && super::ex_docmd_retired::func_has_abort(real_cookie) == 0
+                && is_function
+                && !aborts
             {
                 reovim_base::editor_globals::set_did_emsg(0);
             }
@@ -422,13 +452,10 @@ pub unsafe fn reovim_do_cmdline(
                         current_line = stack.lines[stack.index as usize];
                         stack.loop_flags |= 1;
                         super::ex_docmd_retired::line_breakcheck();
-                        if !breakpoint.is_null() && lines.len() as i32 > current_line {
-                            *breakpoint = commandline_native::find_breakpoint(
-                                equal(commandline_native::source_getter()),
-                                name,
-                                lines[current_line as usize].number - 1,
-                            );
-                            *debug_tick = reovim_base::editor_globals::debug_tick();
+                        if let Some(body) = body
+                            && lines.len() as i32 > current_line
+                        {
+                            find_next_breakpoint(body, lines[current_line as usize].number - 1);
                         }
                     } else if stack.index >= 0 {
                         let next_index = stack.index - 1;
@@ -481,7 +508,7 @@ pub unsafe fn reovim_do_cmdline(
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
                     && used_getter
-                    && equal(ex_getter))
+                    && from_ex_prompt)
                 || (next.is_null() && stack.index < 0 && flags & 4 == 0)
             {
                 break;
@@ -494,10 +521,7 @@ pub unsafe fn reovim_do_cmdline(
             if !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
                 && !reovim_aborting()
-                && ((equal(commandline_native::source_getter())
-                    && !crate::runtime::lines::reovim_source_finished(getter, cookie))
-                    || (equal(normal_native::function_getter())
-                        && super::ex_docmd_retired::func_has_ended(real_cookie) == 0))
+                && body.is_some_and(|body| !has_ended(body))
             {
                 let active = stack.flags[stack.index as usize];
                 crate::message::emsg_cstr(commandline_error_text(if active & 256 != 0 {
@@ -524,7 +548,7 @@ pub unsafe fn reovim_do_cmdline(
         }
         reovim_do_errthrow(
             (&mut stack as *mut ConditionalStack).cast(),
-            if equal(normal_native::function_getter()) {
+            if is_function {
                 c"endfunction".as_ptr().cast()
             } else {
                 ptr::null()
@@ -543,33 +567,26 @@ pub unsafe fn reovim_do_cmdline(
         if reovim_base::editor_globals::did_throw() {
             reovim_base::editor_globals::set_need_rethrow(true);
         }
-        if (equal(commandline_native::source_getter())
-            && reovim_base::editor_globals::ex_nesting_level()
-                > crate::runtime::lines::reovim_source_level(real_cookie))
-            || (equal(normal_native::function_getter())
-                && reovim_base::editor_globals::ex_nesting_level()
-                    > super::ex_docmd_retired::func_level(real_cookie) + 1)
-        {
+        // The level of a function was raised by one when it started.
+        if body.is_some_and(|body| {
+            reovim_base::editor_globals::ex_nesting_level()
+                > body.state.level.get() + i32::from(is_function)
+        }) {
             if !reovim_base::editor_globals::did_throw() {
                 reovim_base::editor_globals::set_check_cstack(true);
             }
         } else {
-            if equal(normal_native::function_getter()) {
+            if is_function {
                 reovim_base::editor_globals::add_ex_nesting_level(-1);
             }
-            if (equal(commandline_native::source_getter())
-                || equal(normal_native::function_getter()))
+            if body.is_some()
                 && reovim_base::editor_globals::ex_nesting_level()
                     < reovim_base::editor_globals::debug_break_level()
             {
                 super::ex_docmd_retired::reovim_commandline_debug(
-                    commandline_error_text(if equal(commandline_native::source_getter()) {
-                        5
-                    } else {
-                        6
-                    })
-                    .as_ptr()
-                    .cast(),
+                    commandline_error_text(if is_script { 5 } else { 6 })
+                        .as_ptr()
+                        .cast(),
                 );
             }
         }
@@ -630,7 +647,8 @@ pub(crate) struct CompiledBody {
     saved_messages: *mut *mut Message,
     initial_try: i32,
     stack: ConditionalStack,
-    cookie: *mut c_void,
+    /// The function is `abort`: an error ends it.
+    aborts: bool,
     entered_nesting: bool,
     /// The frame of the statement between `run_pre` and `run_post`.
     statement: Option<super::execution::CommandFrame>,
@@ -647,9 +665,10 @@ pub(crate) struct PendingTry {
 impl CompiledBody {
     /// Prologue. `None` when the call is too deep (E169 reported, nothing to run).
     ///
-    /// Main thread; `cookie` is the live `funccall` of the function being run.
-    pub(crate) fn begin(cookie: *mut c_void) -> Option<Box<Self>> {
-        // SAFETY: Main-thread command/exception globals and `cookie` funccall are valid.
+    /// Main thread; the function being run started at nesting `level`, and an error ends it when it
+    /// `aborts`.
+    pub(crate) fn begin(level: i32, aborts: bool) -> Option<Box<Self>> {
+        // SAFETY: Main-thread command/exception globals are valid.
         unsafe {
             // Built where it stays: the conditional stack is more than a kilobyte.
             let mut body = Box::write(
@@ -659,7 +678,7 @@ impl CompiledBody {
                     saved_messages: *ex_exc::messages(),
                     initial_try: 0,
                     stack: ConditionalStack::default(),
-                    cookie,
+                    aborts,
                     entered_nesting: false,
                     statement: None,
                 },
@@ -671,9 +690,7 @@ impl CompiledBody {
                 *ex_exc::messages() = body.saved_messages;
                 return None;
             }
-            if reovim_base::editor_globals::ex_nesting_level()
-                == super::ex_docmd_retired::func_level(cookie)
-            {
+            if reovim_base::editor_globals::ex_nesting_level() == level {
                 reovim_base::editor_globals::add_ex_nesting_level(1);
                 body.entered_nesting = true;
             }
@@ -722,7 +739,7 @@ impl CompiledBody {
             *commandline_native::recursive() -= 1;
             if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()
-                && super::ex_docmd_retired::func_has_abort(self.cookie) == 0
+                && !self.aborts
             {
                 reovim_base::editor_globals::set_did_emsg(0);
             }

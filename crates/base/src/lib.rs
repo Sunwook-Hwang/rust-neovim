@@ -63,6 +63,7 @@ pub mod keycodes;
 pub mod layout;
 pub mod libc_ext;
 pub mod line_shift;
+pub mod line_source;
 pub mod literal_replace;
 pub mod live_state;
 pub mod logging_records;

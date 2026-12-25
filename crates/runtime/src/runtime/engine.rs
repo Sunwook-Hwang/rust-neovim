@@ -18,13 +18,13 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::line_source::BodyState;
 
 #[repr(C)]
 pub(super) struct Cookie {
     pub(super) file: *mut c_void,
     pub(super) next: *mut u8,
     pub(super) line: i32,
-    pub(super) finished: bool,
     pub(super) from_memory: bool,
     pub(super) buffer_line: i32,
     pub(super) lines: GArray,
@@ -32,10 +32,8 @@ pub(super) struct Cookie {
     pub(super) fileformat: i32,
     #[cfg(windows)]
     pub(super) format_error: bool,
-    pub(super) breakpoint: i32,
     pub(super) filename: *mut u8,
-    pub(super) tick: i32,
-    pub(super) level: i32,
+    pub(super) state: BodyState,
     pub(super) conversion: Conversion,
 }
 
@@ -338,15 +336,14 @@ pub(crate) fn reovim_do_source_ext(
         {
             cookie.fileformat = if retired::ffs_is_empty() { 1 } else { -1 };
         }
-        cookie.breakpoint =
+        cookie.state = BodyState::start(
             reovim_expr::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(
                 true,
                 name.as_mut_ptr(),
                 0,
-            );
+            ),
+        );
         cookie.filename = name.as_mut_ptr();
-        cookie.tick = reovim_base::editor_globals::debug_tick();
-        cookie.level = reovim_base::editor_globals::ex_nesting_level();
 
         let timed = retired::time_fd_active();
         let (mut relative, mut start, mut wait) = (0, 0, 0);

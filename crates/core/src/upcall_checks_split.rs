@@ -1065,24 +1065,9 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_search_path_validate
 );
 check_upcall_same!(
-    reovim_upcall_rt_source_breakpoint,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_source_breakpoint,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_source_breakpoint
-);
-check_upcall_same!(
-    reovim_upcall_rt_source_dbg_tick,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_source_dbg_tick,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_source_dbg_tick
-);
-check_upcall_same!(
-    reovim_upcall_rt_source_finished,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_source_finished,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_source_finished
-);
-check_upcall_same!(
-    reovim_upcall_rt_source_level,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_source_level,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_source_level
+    reovim_upcall_rt_script_state,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_script_state,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_script_state
 );
 check_upcall_same!(
     reovim_upcall_rt_source_runtime,

@@ -139,15 +139,18 @@ pub(crate) fn reovim_getsourceline(
     unsafe {
         let cookie = &mut *cookie.cast::<Cookie>();
         let from_buffer = cookie.from_memory;
-        if cookie.tick < reovim_base::editor_globals::debug_tick() && !from_buffer {
-            cookie.breakpoint = dbg_find_breakpoint(true, cookie.filename, source_line(None));
-            cookie.tick = reovim_base::editor_globals::debug_tick();
+        if cookie.state.is_outdated() && !from_buffer {
+            cookie.state.set_breakpoint(dbg_find_breakpoint(
+                true,
+                cookie.filename,
+                source_line(None),
+            ));
         }
         if reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_end();
         }
         source_line(Some(cookie.line + 1));
-        let mut line = if cookie.finished || (!from_buffer && cookie.file.is_null()) {
+        let mut line = if cookie.state.finished.get() || (!from_buffer && cookie.file.is_null()) {
             ptr::null_mut()
         } else if cookie.next.is_null() {
             reovim_get_one_sourceline(cookie)
@@ -191,12 +194,13 @@ pub(crate) fn reovim_getsourceline(
                 line = converted;
             }
         }
-        if !from_buffer && cookie.breakpoint != 0 && cookie.breakpoint <= source_line(None) {
+        if !from_buffer && cookie.state.stops_at(|| source_line(None)) {
             let name = cookie.filename;
             let lnum = source_line(None);
             dbg_breakpoint(name, lnum);
-            cookie.breakpoint = dbg_find_breakpoint(true, name, lnum);
-            cookie.tick = reovim_base::editor_globals::debug_tick();
+            cookie
+                .state
+                .set_breakpoint(dbg_find_breakpoint(true, name, lnum));
         }
         line
     }

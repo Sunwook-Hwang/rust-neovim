@@ -10,21 +10,12 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_command::command::{
-    commandline::source_getter,
-    lines::{reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
-};
-pub(crate) fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
+use reovim_base::line_source::BodyState;
+use reovim_command::command::{commandline::source_getter, lines::innermost_source};
+/// What the line loop keeps about the script that `cookie` reads.
+pub(crate) fn script_state(cookie: *mut c_void) -> *const BodyState {
     // SAFETY: `cookie` points to a valid `Cookie`.
-    unsafe { &raw mut (*cookie.cast::<Cookie>()).breakpoint }
-}
-pub(crate) fn reovim_source_dbg_tick(cookie: *mut c_void) -> *mut i32 {
-    // SAFETY: `cookie` points to a valid `Cookie`.
-    unsafe { &raw mut (*cookie.cast::<Cookie>()).tick }
-}
-pub(crate) fn reovim_source_level(cookie: *mut c_void) -> i32 {
-    // SAFETY: `cookie` points to a valid `Cookie`.
-    unsafe { (*cookie.cast::<Cookie>()).level }
+    unsafe { &raw const (*cookie.cast::<Cookie>()).state }
 }
 pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
     if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
@@ -35,20 +26,12 @@ pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_voi
     }
 }
 fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
-    // SAFETY: `reovim_cmd_getline_equal` only compares function/cookie identities.
-    unsafe { reovim_cmd_getline_equal(getter, cookie, source_getter()) }
+    // SAFETY: Callers pass the pair of a running command.
+    unsafe { innermost_source(getter, cookie).0 == source_getter() }
 }
 pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
     // SAFETY: `e` points to a valid `Exarg`.
     unsafe { i32::from(is_source((*e).ea_getline, (*e).cookie)) }
-}
-pub(crate) fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void) -> bool {
-    let func = getter.map_or(ptr::null(), |f| f as *const c_void);
-    // SAFETY: `cookie` matches `getter` and points to a valid `Cookie` when `is_source` is true.
-    unsafe {
-        is_source(func, cookie)
-            && (*reovim_cmd_getline_cookie(func, cookie).cast::<Cookie>()).finished
-    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LineContinuation<'a> {
@@ -121,8 +104,8 @@ pub(super) fn reovim_do_source_str_init(cookie: &mut super::engine::Cookie, text
 }
 
 pub(super) fn cookie(e: &Exarg) -> *mut c_void {
-    // SAFETY: `reovim_cmd_getline_cookie` inspects `e.ea_getline` and `e.cookie`.
-    unsafe { reovim_cmd_getline_cookie(e.ea_getline, e.cookie) }
+    // SAFETY: `e` has the pair of a running command.
+    unsafe { innermost_source(e.ea_getline, e.cookie).1 }
 }
 
 pub(super) fn buffer_lines(cookie: &mut super::engine::Cookie) -> &mut GArray {
@@ -135,8 +118,8 @@ pub(super) fn start_buffer(cookie: &mut super::engine::Cookie, first: i32) {
     cookie.line = first;
 }
 
-pub(super) fn set_finished(cookie: &mut super::engine::Cookie, value: bool) {
-    cookie.finished = value;
+pub(super) fn set_finished(cookie: &super::engine::Cookie, value: bool) {
+    cookie.state.finished.set(value);
 }
 
 #[cfg(test)]

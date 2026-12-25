@@ -566,12 +566,6 @@ pub(super) use crate::value::control::reovim_value_dict_add_str as tv_dict_add_s
 use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
-pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_breakpoint as func_breakpoint;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_func_dbg_tick as func_dbg_tick;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_func_has_abort as func_has_abort;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_func_has_ended as func_has_ended;
-pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_level as func_level;
-pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_name as func_name;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_get_scriptlocal_funcname as get_scriptlocal_funcname;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
@@ -1801,7 +1795,6 @@ use crate::command::ui::reovim_ex_tabs;
 use crate::ex_eval::reovim_modifier_len;
 
 use crate::command::arguments::reovim_cmd_get_bad_opt;
-use crate::command::lines::{reovim_cmd_getline_cookie, reovim_cmd_getline_equal};
 use crate::command::lookup::{
     reovim_cmd_exists, reovim_cmd_find_ex_command, reovim_cmd_fullcommand,
 };

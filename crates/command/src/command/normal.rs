@@ -4,7 +4,7 @@ use super::{
     ex_docmd_retired::normal_native as native,
     filename::filename_error_cstr,
     lifecycle::reovim_cmd_expression_locked,
-    lines::{Getter, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
+    lines::{Getter, innermost_source},
     operations::Operator,
     ranges::Exarg,
 };
@@ -634,9 +634,10 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
             || reovim_base::editor_globals::did_throw();
         if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
             let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
-            if reovim_cmd_getline_equal(getter, cookie, native::function_getter()) {
-                super::ex_docmd_retired::func_line_exec(reovim_cmd_getline_cookie(getter, cookie));
-            } else if reovim_cmd_getline_equal(getter, cookie, native::source_getter()) {
+            let (source, cookie) = innermost_source(getter, cookie);
+            if source == native::function_getter() {
+                super::ex_docmd_retired::func_line_exec(cookie);
+            } else if source == native::source_getter() {
                 super::ex_docmd_retired::script_line_exec();
             }
         }

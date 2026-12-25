@@ -8,6 +8,7 @@ pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
+use reovim_base::line_source::{BodyKind, BodyState, RunningBody};
 use reovim_features::safe_facade::TypvalMut;
 #[path = "userfunc_vm.rs"]
 mod vm;
@@ -968,33 +969,23 @@ function!(safe get_funccal,reovim_user_get_funccal,()->*mut Call,{
         fc
     }
 });
-function!(func_has_ended,reovim_user_func_has_ended,(cookie:*mut core::ffi::c_void)->i32,{
-    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline`.
+/// The function that `call` runs, as `do_cmdline` sees it.
+pub fn running_function(call: &Call) -> RunningBody<'_> {
+    let function = call.function;
+    // SAFETY: A call holds a reference to its function, whose name is `name_len` bytes and a NUL.
     unsafe {
-        let fc = &*cookie.cast::<Call>();
-        i32::from(func_aborted(&*fc.function) || fc.returned != 0)
+        RunningBody {
+            kind: BodyKind::Function {
+                name: CStr::from_bytes_with_nul_unchecked(core::slice::from_raw_parts(
+                    name(function),
+                    (*function).name_len + 1,
+                )),
+                aborts: (*function).flags & FC_ABORT != 0,
+            },
+            state: &call.state,
+        }
     }
-});
-function!(func_has_abort,reovim_user_func_has_abort,(cookie:*mut core::ffi::c_void)->i32,{
-    // SAFETY: `cookie` is a live `Call*` with a valid `function` pointer on the main thread.
-    unsafe {(*(*cookie.cast::<Call>()).function).flags&1}
-});
-function!(func_name,reovim_user_func_name,(cookie:*mut core::ffi::c_void)->*mut u8,{
-    // SAFETY: `cookie` is a live `Call*` with a valid `function` pointer on the main thread.
-    unsafe {name((*cookie.cast::<Call>()).function)}
-});
-function!(func_breakpoint,reovim_user_func_breakpoint,(cookie:*mut core::ffi::c_void)->*mut i32,{
-    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline` on the main thread.
-    unsafe {ptr::addr_of_mut!((*cookie.cast::<Call>()).breakpoint)}
-});
-function!(func_dbg_tick,reovim_user_func_dbg_tick,(cookie:*mut core::ffi::c_void)->*mut i32,{
-    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline` on the main thread.
-    unsafe {ptr::addr_of_mut!((*cookie.cast::<Call>()).debug_tick)}
-});
-function!(func_level,reovim_user_func_level,(cookie:*mut core::ffi::c_void)->i32,{
-    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline` on the main thread.
-    unsafe {(*cookie.cast::<Call>()).level}
-});
+}
 #[derive(Clone, Copy)]
 enum CallSlot {
     Current,
@@ -1014,8 +1005,8 @@ fn with_current_call<R>(f: impl FnOnce(&mut Call) -> R) -> Option<R> {
     with_call_slot(CallSlot::Current, f)
 }
 
-function!(safe current_func_returned,reovim_user_current_func_returned,()->i32,{
-    with_current_call(|fc| fc.returned).unwrap_or(0)
+function!(safe current_func_returned,reovim_user_current_func_returned,()->bool,{
+    with_current_call(|fc| fc.state.finished.get()).unwrap_or(false)
 });
 
 /// Pure Safe Rust formatter for `cat_func_name` (expands leading `K_SPECIAL`/`<SNR>` byte into `"<SNR>"`).
@@ -2122,13 +2113,13 @@ pub fn dump_userfunc_stats() {
 function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
     // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline` on the editor main thread.
     unsafe {
-        let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;
-        if (*fc).debug_tick!=reovim_base::editor_globals::debug_tick() {
-            (*fc).breakpoint=crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line());(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
+        let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;let state=&(*fc).state;
+        if state.is_outdated() {
+            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
         }
         if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_end(cookie);}
         let mut line=ptr::null_mut();
-        if !func_aborted(&*fp) && (*fc).returned == 0 {
+        if !func_aborted(&*fp) && !state.finished.get() {
             while (*fc).line<(*fp).lines.len && (*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize)).is_null(){(*fc).line+=1;}
             if (*fc).line<(*fp).lines.len {
                 let source=*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize);
@@ -2137,9 +2128,9 @@ function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core
                 if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_start(cookie);}
             }
         }
-        if (*fc).breakpoint!=0 && (*fc).breakpoint<=*retired::reovim_userfunc_source_line() {
+        if state.stops_at(|| *retired::reovim_userfunc_source_line()) {
             retired::reovim_userfunc_breakpoint(name(fp),*retired::reovim_userfunc_source_line());
-            (*fc).breakpoint=crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line());(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
+            state.set_breakpoint(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), *retired::reovim_userfunc_source_line()));
         }
         line
     }
@@ -2440,7 +2431,7 @@ function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanim
         let mut value = value.cast::<Value>();
         let cur = fn_host::current_call();
         if reanimate {
-            (*cur).returned = 0;
+            (*cur).state.finished.set(false);
         }
         let index = if stack.is_null() {
             -1
@@ -2471,7 +2462,7 @@ function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanim
 reovim_features::ex_eval::pending::Held::Return(value.as_ref()),
 );
         } else {
-            (*cur).returned = 1;
+            (*cur).state.finished.set(true);
             if !reanimate && let Some(src_val) = value.as_ref() {
                 let result = &mut *(*cur).result;
                 TypvalMut::from_mut(result).clear();
@@ -3822,7 +3813,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();let mut redo = SavedRedo::default();let saved_redo=!retired::ins_compl_active();
         if saved_redo{retired::saveRedobuff(ptr::addr_of_mut!(redo).cast());}
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
-        (*fc).level= reovim_base::editor_globals::ex_nesting_level();(*fc).breakpoint=crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), 0);(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
+        (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), 0));
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
         let lambda=CStr::from_ptr(name(fp).cast()).to_bytes().starts_with(b"<lambda>");let mut fixed=0;
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).locals),ptr::addr_of_mut!((*fc).local_scope).cast(),2);

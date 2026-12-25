@@ -7,7 +7,7 @@ use super::{
     },
     dispatch::{NativeModifiers, reovim_undo_cmdmod},
     filename::{reovim_append_command, reovim_separate_nextcmd},
-    lines::reovim_cmd_getline_equal,
+    lines::innermost_source,
     lookup::reovim_cmd_after_range,
     operations::cursor,
     ranges::{
@@ -90,7 +90,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             }
             if *(*e).cmd == 0
                 && reovim_base::editor_globals::exmode_active()
-                && reovim_cmd_getline_equal((*e).ea_getline, (*e).cookie, native::ex_getter())
+                && innermost_source((*e).ea_getline, (*e).cookie).0 == native::ex_getter()
                 && (*cursor()).line < lines()
             {
                 (*e).cmd = dispatch_native::exmode_plus();

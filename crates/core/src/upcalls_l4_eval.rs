@@ -330,7 +330,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_find_cmdline_var(a: U, b: *mut usize) -> isize;
     pub fn reovim_upcall_l4e_cmd_changedir_func(a: *mut u8, b: N) -> B;
     pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(a: U, b: N) -> N;
-    pub fn reovim_upcall_l4e_cmd_body_begin(a: V) -> V;
     pub fn reovim_upcall_l4e_cmd_body_run_pre(a: V);
     pub fn reovim_upcall_l4e_cmd_body_run_post(a: V, b: U) -> B;
     pub fn reovim_upcall_l4e_cmd_body_enter_try(a: V);
@@ -422,6 +421,7 @@ unsafe extern "C-unwind" {
 
 // References of callbacks and functions: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
@@ -544,7 +544,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);
-        reovim_upcall_l4e_cmd_body_begin(V) -> V;
         reovim_upcall_l4e_cmd_body_end(V);
         reovim_upcall_l4e_cmd_body_enter_finally(V) -> V;
         reovim_upcall_l4e_cmd_body_enter_try(V);

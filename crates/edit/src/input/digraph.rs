@@ -99,11 +99,8 @@ pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u
 fn source_getter(command: &crate::command::ranges::Exarg) -> bool {
     // SAFETY: `command` is a valid `Exarg` reference on the main editor thread.
     unsafe {
-        crate::command::lines::reovim_cmd_getline_equal(
-            command.ea_getline,
-            command.cookie,
-            retired::getsourceline as *const c_void,
-        )
+        let source = crate::command::lines::innermost_source(command.ea_getline, command.cookie);
+        source.0 == retired::getsourceline as *const c_void
     }
 }
 #[repr(C)]

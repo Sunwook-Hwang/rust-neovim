@@ -631,7 +631,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
     if reovim_base::editor_globals::do_profiling() == 1
         || super::host_verbose() >= 12
         || reovim_base::editor_globals::debug_tick() != 0
-        || fc.breakpoint != 0
+        || fc.state.breakpoint.get() != 0
         // `:debug` or a debugger step: each line is stopped at.
         || reovim_base::editor_globals::debug_break_level() >= 0
     {
@@ -644,7 +644,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
     if !super::parser::ParserRecurseGuard::fits(compiled.max_depth) {
         return false;
     }
-    let Some(mut body) = CompiledBody::begin(fc) else {
+    let Some(mut body) = CompiledBody::begin(fc.state.level.get(), fp.flags & FC_ABORT != 0) else {
         return true;
     };
     let counter = if compiled.slots {
@@ -773,7 +773,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                         ret = !crate::value::expression::safe_tv::is_aborting();
                     }
                     if ret {
-                        fc.returned = 1;
+                        fc.state.finished.set(true);
                     }
                 });
                 if ret {
@@ -922,10 +922,8 @@ mod compiled_body {
     }
 
     impl CompiledBody {
-        pub(super) fn begin(fc: &mut super::Call) -> Option<Self> {
-            let body =
-                // SAFETY: Main thread; `fc` is the live `funccall` of the function being run.
-                unsafe { up::reovim_upcall_l4e_cmd_body_begin(core::ptr::from_mut(fc).cast()) };
+        pub(super) fn begin(level: i32, aborts: bool) -> Option<Self> {
+            let body = up::reovim_upcall_l4e_cmd_body_begin(level, aborts);
             (!body.is_null()).then_some(Self(body))
         }
 

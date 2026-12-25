@@ -3,7 +3,7 @@ use super::{
     arguments::*,
     dispatch::*,
     filename::*,
-    lines::{Getter, reovim_cmd_getline_equal},
+    lines::{Getter, innermost_source},
     lookup::*,
     normal::reovim_ex_profile_command,
     operations::cursor,
@@ -98,15 +98,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         e.line1 = 1;
         e.line2 = 1;
         let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
-        if *super::lifecycle::quit_more() != 0
-            && !reovim_cmd_getline_equal(raw_getter, cookie, normal_native::function_getter())
-            && !reovim_cmd_getline_equal(
-                raw_getter,
-                cookie,
-                crate::autocmd::retired::getnextac as *const c_void,
-            )
-        {
-            *super::lifecycle::quit_more() -= 1;
+        if *super::lifecycle::quit_more() != 0 {
+            let (source, _) = innermost_source(raw_getter, cookie);
+            if source != normal_native::function_getter()
+                && source != crate::autocmd::retired::getnextac as *const c_void
+            {
+                *super::lifecycle::quit_more() -= 1;
+            }
         }
         let mut saved_mods = super::ex_docmd_retired::empty_native_modifiers();
         ptr::copy_nonoverlapping(dispatch_native::modifiers(), &raw mut saved_mods, 1);
@@ -411,13 +409,11 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if reovim_base::editor_globals::need_rethrow() {
                 (ex_life::do_throw())(stack.cast());
             } else if reovim_base::editor_globals::check_cstack() {
-                if crate::runtime::lines::reovim_source_finished(getter, cookie) {
+                let body = super::commandline::running_body(getter, cookie);
+                if body.is_some_and(|body| body.is_script() && body.state.finished.get()) {
                     super::ex_docmd_retired::do_finish(&mut e, true);
-                } else if reovim_cmd_getline_equal(
-                    raw_getter,
-                    cookie,
-                    normal_native::function_getter(),
-                ) && super::ex_docmd_retired::current_func_returned() != 0
+                } else if body.is_some_and(|body| body.is_function())
+                    && super::ex_docmd_retired::current_func_returned()
                 {
                     super::ex_docmd_retired::do_return(
                         (&mut e as *mut Exarg).cast(),

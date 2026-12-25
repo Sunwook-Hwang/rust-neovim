@@ -52,36 +52,22 @@ fn source_line() -> *mut i32 {
             .cast()
     }
 }
+/// The getter and the cookie under the loops that `getter` and `cookie` read through.
+///
 /// # Safety
-/// Getter identities and nested cookies follow Native get_loop_line contracts.
-pub unsafe extern "C" fn reovim_cmd_getline_cookie(
+/// `cookie` belongs to `getter`; the cookie of a loop is alive, and so are the ones inside it.
+pub unsafe fn innermost_source(
     mut getter: *const c_void,
     mut cookie: *mut c_void,
-) -> *mut c_void {
-    unsafe {
-        while getter == native::loop_getter() {
-            let c = cookie.cast::<Cookie>();
-            getter = (*c).getter.map_or(ptr::null(), |f| f as *const c_void);
-            cookie = (*c).cookie;
-        }
-        cookie
+) -> (*const c_void, *mut c_void) {
+    let loop_getter = native::loop_getter();
+    while getter == loop_getter {
+        // SAFETY: The caller passes the live loop cookie that belongs to this getter.
+        let inner = unsafe { &*cookie.cast::<Cookie>() };
+        getter = inner.getter.map_or(ptr::null(), |f| f as *const c_void);
+        cookie = inner.cookie;
     }
-}
-/// # Safety
-/// Getter identities and nested cookies follow Native get_loop_line contracts.
-pub unsafe extern "C" fn reovim_cmd_getline_equal(
-    mut getter: *const c_void,
-    mut cookie: *mut c_void,
-    function: *const c_void,
-) -> bool {
-    unsafe {
-        while getter == native::loop_getter() {
-            let c = cookie.cast::<Cookie>();
-            getter = (*c).getter.map_or(ptr::null(), |f| f as *const c_void);
-            cookie = (*c).cookie;
-        }
-        getter == function
-    }
+    (getter, cookie)
 }
 /// # Safety
 /// Cookie and borrowed array stay valid across getline callbacks; returned strings are Native-owned.

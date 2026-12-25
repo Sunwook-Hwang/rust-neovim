@@ -438,14 +438,8 @@ uf_entry!("ex_call", entry_ex_call, reovim_user_ex_call, (command:*mut crate::va
 uf_entry!(internal "do_return", entry_do_return, reovim_user_do_return, (command:*mut core::ffi::c_void, reanimate:bool, is_cmd:bool, value:*mut core::ffi::c_void) -> bool);
 uf_entry!(internal "get_return_cmd", entry_get_return_cmd, reovim_user_get_return_cmd, (value:*mut core::ffi::c_void) -> *mut u8);
 uf_entry!(internal "get_func_line", entry_get_func_line, reovim_user_get_func_line, (c:i32, cookie:*mut core::ffi::c_void, indent:i32, do_concat:bool) -> *mut u8);
-uf_entry!(internal "func_has_ended", entry_func_has_ended, reovim_user_func_has_ended, (cookie:*mut core::ffi::c_void) -> i32);
-uf_entry!(internal "func_has_abort", entry_func_has_abort, reovim_user_func_has_abort, (cookie:*mut core::ffi::c_void) -> i32);
 uf_entry!(internal "make_partial", entry_make_partial, reovim_user_make_partial, (selfdict:*mut Dict, result:*mut Value) -> ());
-uf_entry!("func_name", entry_func_name, reovim_user_func_name, (cookie:*mut core::ffi::c_void) -> *mut u8);
-uf_entry!("func_breakpoint", entry_func_breakpoint, reovim_user_func_breakpoint, (cookie:*mut core::ffi::c_void) -> *mut i32);
-uf_entry!(internal "func_dbg_tick", entry_func_dbg_tick, reovim_user_func_dbg_tick, (cookie:*mut core::ffi::c_void) -> *mut i32);
-uf_entry!("func_level", entry_func_level, reovim_user_func_level, (cookie:*mut core::ffi::c_void) -> i32);
-uf_entry!(safe "current_func_returned", entry_current_func_returned, reovim_user_current_func_returned, () -> i32);
+uf_entry!(safe "current_func_returned", entry_current_func_returned, reovim_user_current_func_returned, () -> bool);
 uf_entry!(safe "free_unref_funccal", entry_free_unref_funccal, reovim_user_free_unref_funccal, (id:i32, testing:i32) -> bool);
 uf_entry!(safe "get_funccal", entry_get_funccal, reovim_user_get_funccal, () -> *mut Call);
 uf_entry!(safe "get_funccal_local_dict", entry_get_funccal_local_dict, reovim_user_get_funccal_local_dict, () -> *mut Dict);

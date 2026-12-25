@@ -9,6 +9,7 @@ use crate::value::{
     expr_types::StackEntry,
 };
 use core::ffi::c_void;
+use reovim_base::line_source::BodyState;
 
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
@@ -69,10 +70,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_free_autoload_scriptnames();
     pub fn reovim_upcall_rt_search_path_validate();
     pub fn reovim_upcall_rt_rtp_generation() -> u64;
-    pub fn reovim_upcall_rt_source_finished(getter: Option<Getter>, cookie: *mut c_void) -> bool;
-    pub fn reovim_upcall_rt_source_level(cookie: *mut c_void) -> i32;
-    pub fn reovim_upcall_rt_source_dbg_tick(cookie: *mut c_void) -> *mut i32;
-    pub fn reovim_upcall_rt_source_breakpoint(cookie: *mut c_void) -> *mut i32;
+    pub fn reovim_upcall_rt_script_state(cookie: *mut c_void) -> *const BodyState;
     pub fn reovim_upcall_rt_runtime_inspect(arena: *mut Arena) -> Array;
     pub fn reovim_upcall_rt_runtime_get_named(
         lua: bool,
@@ -180,10 +178,7 @@ mod test_stubs {
         reovim_upcall_rt_free_autoload_scriptnames();
         reovim_upcall_rt_search_path_validate();
         reovim_upcall_rt_rtp_generation() -> u64;
-        reovim_upcall_rt_source_finished(Option<Getter>, *mut c_void) -> bool;
-        reovim_upcall_rt_source_level(*mut c_void) -> i32;
-        reovim_upcall_rt_source_dbg_tick(*mut c_void) -> *mut i32;
-        reovim_upcall_rt_source_breakpoint(*mut c_void) -> *mut i32;
+        reovim_upcall_rt_script_state(*mut c_void) -> *const BodyState;
         reovim_upcall_rt_runtime_inspect(*mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named(bool, Array, bool, *mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named_thread(bool, Array, bool) -> Array;

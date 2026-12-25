@@ -171,7 +171,6 @@ pub struct FixedItem<const N: usize> {
 pub struct Call {
     pub function: *mut Function,
     pub line: i32,
-    pub returned: i32,
     pub fixed: [FixedItem<21>; 12],
     pub locals: Dict,
     pub local_scope: FixedItem<1>,
@@ -180,9 +179,7 @@ pub struct Call {
     pub varargs: List,
     pub arg_items: [ListItem; 20],
     pub result: *mut Value,
-    pub breakpoint: i32,
-    pub debug_tick: i32,
-    pub level: i32,
+    pub state: reovim_base::line_source::BodyState,
     pub defer: GArray,
     pub profile_child: u64,
     pub caller: *mut Call,

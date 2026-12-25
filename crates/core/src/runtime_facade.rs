@@ -30,12 +30,7 @@ pub mod commands {
 }
 
 pub mod lines {
-    pub use crate::upcalls_runtime::{
-        reovim_upcall_rt_source_breakpoint as reovim_source_breakpoint,
-        reovim_upcall_rt_source_dbg_tick as reovim_source_dbg_tick,
-        reovim_upcall_rt_source_finished as reovim_source_finished,
-        reovim_upcall_rt_source_level as reovim_source_level,
-    };
+    pub use crate::upcalls_runtime::reovim_upcall_rt_script_state as script_state;
 }
 
 pub mod named {

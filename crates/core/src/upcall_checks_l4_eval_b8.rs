@@ -31,7 +31,7 @@ c!(reovim_upcall_l4e_cmd_exists, (U) -> N);
 c!(reovim_upcall_l4e_cmd_find_cmdline_var, (U, *mut usize) -> isize);
 c!(reovim_upcall_l4e_cmd_changedir_func, (*mut u8, N) -> B);
 c!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (U, N) -> N);
-c!(reovim_upcall_l4e_cmd_body_begin, (V) -> V);
+r!(reovim_upcall_l4e_cmd_body_begin, (N, B) -> V);
 c!(reovim_upcall_l4e_cmd_body_run_pre, (V));
 c!(reovim_upcall_l4e_cmd_body_run_post, (V, U) -> B);
 c!(reovim_upcall_l4e_cmd_body_enter_try, (V));

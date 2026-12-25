@@ -11,6 +11,7 @@ use crate::value::{
     expr_types::StackEntry,
 };
 use core::ffi::{CStr, c_void};
+use reovim_base::line_source::BodyState;
 
 type RtpCb = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
@@ -91,10 +92,7 @@ e!(
     rt::cache::reovim_runtime_search_path_validate()
 );
 e!(reovim_upcall_rt_rtp_generation, () -> u64, rt::cache::rtp_generation());
-e!(reovim_upcall_rt_source_finished, (getter: Option<Getter>, cookie: *mut c_void) -> bool, rt::lines::reovim_source_finished(getter, cookie));
-e!(reovim_upcall_rt_source_level, (cookie: *mut c_void) -> i32, rt::lines::reovim_source_level(cookie));
-e!(reovim_upcall_rt_source_dbg_tick, (cookie: *mut c_void) -> *mut i32, rt::lines::reovim_source_dbg_tick(cookie));
-e!(reovim_upcall_rt_source_breakpoint, (cookie: *mut c_void) -> *mut i32, rt::lines::reovim_source_breakpoint(cookie));
+e!(reovim_upcall_rt_script_state, (cookie: *mut c_void) -> *const BodyState, rt::lines::script_state(cookie));
 e!(reovim_upcall_rt_runtime_inspect, (arena: *mut Arena) -> Array, rt::named::reovim_runtime_inspect(arena));
 e!(reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: Array, all: bool, arena: *mut Arena) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
 e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
