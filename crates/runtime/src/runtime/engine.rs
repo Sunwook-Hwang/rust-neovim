@@ -20,9 +20,8 @@ use core::{
 };
 use reovim_base::line_source::BodyState;
 
-#[repr(C)]
 pub(super) struct Cookie {
-    pub(super) file: *mut c_void,
+    pub(super) file: Option<std::io::BufReader<std::fs::File>>,
     pub(super) next: *mut u8,
     pub(super) line: i32,
     pub(super) from_memory: bool,
@@ -38,14 +37,35 @@ pub(super) struct Cookie {
 }
 
 impl Cookie {
+    fn new(conversion: Conversion) -> Self {
+        Self {
+            file: None,
+            next: ptr::null_mut(),
+            line: 0,
+            from_memory: false,
+            buffer_line: 0,
+            lines: GArray {
+                len: 0,
+                maxlen: 0,
+                itemsize: 0,
+                growsize: 0,
+                data: ptr::null_mut(),
+            },
+            #[cfg(windows)]
+            fileformat: 0,
+            #[cfg(windows)]
+            format_error: false,
+            filename: ptr::null_mut(),
+            state: BodyState::default(),
+            conversion,
+        }
+    }
+
     fn cleanup(&mut self) {
+        self.file = None;
         // SAFETY: `Cookie` is private and only constructed in `reovim_do_source_ext`; each
         // owned resource is cleared idempotently so `cleanup` can run before `SourcePost` and in `Drop`.
         unsafe {
-            if !self.file.is_null() {
-                crate::ffi::libc_ext::fclose(self.file);
-                self.file = ptr::null_mut();
-            }
             if self.from_memory {
                 ga_clear_strings(&mut self.lines);
                 self.from_memory = false;
@@ -249,7 +269,7 @@ pub(crate) fn reovim_do_source_ext(
 ) -> i32 {
     // SAFETY: All sourcing globals and `Cookie` pointers run on the main thread.
     unsafe {
-        let mut cookie: Cookie = core::mem::zeroed();
+        let mut cookie = Cookie::new(core::mem::zeroed());
         let saved_break_level = reovim_base::editor_globals::debug_break_level();
         let Some(mut name) = (if let Some(fname) = fname {
             if let Some(text) = text {
@@ -320,11 +340,11 @@ pub(crate) fn reovim_do_source_ext(
             cookie.file =
                 super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
         }
-        if cookie.file.is_null() && check_other && alternate_rc(&mut name) {
+        if cookie.file.is_none() && check_other && alternate_rc(&mut name) {
             cookie.file =
                 super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
         }
-        if cookie.file.is_null() && !cookie.from_memory {
+        if cookie.file.is_none() && !cookie.from_memory {
             verbose(1, fname);
             return 0;
         }
@@ -492,12 +512,7 @@ pub(crate) fn reovim_do_source_ext(
 
 /// `source_getter` as the `Getter` callback it is.
 fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
-    // SAFETY: reovim-command hands out the address of its `Getter`-typed source line reader.
-    unsafe {
-        core::mem::transmute::<*const core::ffi::c_void, crate::upcalls_l4_eval::Getter>(
-            reovim_command::command::commandline::source_getter(),
-        )
-    }
+    crate::upcall_exports::reovim_upcall_rt_getsourceline
 }
 
 #[cfg(test)]

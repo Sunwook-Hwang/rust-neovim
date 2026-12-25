@@ -52,19 +52,16 @@ fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
                 ga_append(&mut arr, 0);
                 arr.len
             } else {
-                let file = cookie.file;
-                let dest = arr.data.add(arr.len as usize);
-                let capacity = arr.maxlen - arr.len;
-                let read = loop {
-                    let status = super::script_bytes::script_read_line(file, dest, capacity);
-                    if status >= 0 {
-                        break status != 0;
-                    }
-                };
-                if !read {
+                let Some(file) = cookie.file.as_mut() else {
                     break;
-                }
-                arr.len + CStr::from_ptr(dest.cast()).count_bytes() as i32
+                };
+                let capacity = (arr.maxlen - arr.len) as usize;
+                let dest =
+                    core::slice::from_raw_parts_mut(arr.data.add(arr.len as usize), capacity);
+                let Some(n) = super::script_bytes::script_read_line(file, dest) else {
+                    break;
+                };
+                arr.len + n as i32
             };
             let bytes = core::slice::from_raw_parts_mut(arr.data, len as usize);
             #[cfg(windows)]
@@ -150,7 +147,7 @@ pub(crate) fn reovim_getsourceline(
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_end();
         }
         source_line(Some(cookie.line + 1));
-        let mut line = if cookie.state.finished.get() || (!from_buffer && cookie.file.is_null()) {
+        let mut line = if cookie.state.finished.get() || (!from_buffer && cookie.file.is_none()) {
             ptr::null_mut()
         } else if cookie.next.is_null() {
             reovim_get_one_sourceline(cookie)

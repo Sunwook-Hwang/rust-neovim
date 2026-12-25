@@ -7,10 +7,7 @@ use crate::{
     value::abi_types::Exarg,
     value::mbyte::{reovim_convert_setup_ext, reovim_enc_canonize},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 
 const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 
@@ -150,22 +147,16 @@ pub(crate) fn reovim_ex_options() {
     reovim_cmd_source(OPTIONS_SCRIPT, None);
 }
 
-/// Opens a buffered stdio stream for `:source`, or returns null on failure.
-pub(super) fn reovim_open_script(filename: &CStr) -> *mut c_void {
-    // SAFETY: `filename` is a valid NUL-terminated C string.
-    unsafe {
-        let fd =
-            crate::filesystem::reovim_os_open(filename.as_ptr().cast(), retired::OPEN_FLAGS, 0);
-        if fd < 0 {
-            return ptr::null_mut();
-        }
-        crate::filesystem::descriptors::os_set_cloexec(fd);
-        let stream = crate::ffi::libc_ext::fdopen(fd, c"rb".as_ptr().cast());
-        if stream.is_null() {
-            crate::ffi::libc_ext::close(fd);
-        }
-        stream
-    }
+/// Opens a buffered file reader for `:source`, or returns `None` on failure.
+pub(super) fn reovim_open_script(filename: &CStr) -> Option<std::io::BufReader<std::fs::File>> {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(filename.to_bytes())
+    };
+    #[cfg(not(unix))]
+    let path = std::str::from_utf8(filename.to_bytes()).ok()?;
+    std::fs::File::open(path).ok().map(std::io::BufReader::new)
 }
 
 pub(super) fn reovim_do_source_buffer_init(
