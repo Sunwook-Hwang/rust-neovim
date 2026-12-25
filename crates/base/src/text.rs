@@ -1102,22 +1102,6 @@ pub struct KeyValue {
     pub value: *mut u8,
     pub length: usize,
 }
-/// # Safety
-/// Non-NULL inputs are terminated, and the callback retains native locale semantics.
-pub unsafe fn reovim_striequal(
-    left: *const u8,
-    right: *const u8,
-    compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-) -> bool {
-    if left == right {
-        return true;
-    }
-    if left.is_null() || right.is_null() {
-        return false;
-    }
-    // SAFETY: both pointers are non-NULL NUL-terminated strings compatible with `compare`.
-    unsafe { compare(left, right, usize::MAX) == 0 }
-}
 
 pub use entry_xstrlcpy as xstrlcpy;
 

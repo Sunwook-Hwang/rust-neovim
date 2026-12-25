@@ -388,16 +388,7 @@ pub fn append_bytes(
 }
 
 /// # Safety
-/// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
-pub unsafe fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
-    // SAFETY: `p` is NUL-terminated; `alpha` obeys the host predicate contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        has_head(bytes, flags, |b| alpha(i32::from(b)) != 0)
-    }
-}
-/// # Safety
-/// p is terminated; alpha has the same contract as reovim_path_head.
+/// p is terminated; alpha is the host's unsigned-byte isalpha predicate.
 pub unsafe fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: `p` is NUL-terminated; returned pointer aliases `p`.
     unsafe {
@@ -487,15 +478,6 @@ pub unsafe fn reovim_path_invocation(
             *out = range.len();
         }
         p.add(range.start)
-    }
-}
-/// # Safety
-/// p is a terminated pathname.
-pub unsafe fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
-    // SAFETY: `p` is NUL-terminated; ASCII separators cannot be swallowed by cluster traversal.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(next_offset(bytes, flags))
     }
 }
 /// # Safety
