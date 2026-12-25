@@ -77,43 +77,32 @@ pub(crate) fn record(entry: &'static str, detail: Option<&str>) {
     }
 }
 
-/// Record a Lua entry event with an optional NUL-terminated C string detail.
-///
-/// # Safety
-/// If `ptr` is non-null, it must point to a valid NUL-terminated C string for the
-/// duration of this call.
+/// Whether `RVI_LUA_ENTRY_TRACE` is active in this process.
 #[inline]
-pub(crate) unsafe fn record_cstr(entry: &'static str, ptr: *const u8) {
-    if sink().is_none() {
-        return;
-    }
-    let detail = if ptr.is_null() {
-        None
-    } else {
-        // SAFETY: Caller guarantees `ptr` is a valid NUL-terminated C string.
-        let bytes = unsafe { CStr::from_ptr(ptr.cast()) }.to_bytes();
-        Some(String::from_utf8_lossy(bytes))
-    };
-    record(entry, detail.as_deref());
+pub(crate) fn is_enabled() -> bool {
+    sink().is_some()
 }
 
-/// Record a Lua entry event with an optional `(ptr, len)` byte slice detail.
-///
-/// # Safety
-/// If `ptr` is non-null and `len > 0`, `ptr` must be valid for reads of `len` bytes.
+/// Record a Lua entry event with an optional NUL-terminated C string detail.
 #[inline]
-pub(crate) unsafe fn record_slice(entry: &'static str, ptr: *const u8, len: usize) {
+pub(crate) fn record_cstr(entry: &'static str, detail: Option<&CStr>) {
     if sink().is_none() {
         return;
     }
-    let detail = if ptr.is_null() || len == 0 {
-        None
-    } else {
-        // SAFETY: Caller guarantees `ptr` is readable for `len` bytes.
-        let bytes = unsafe { core::slice::from_raw_parts(ptr, len.min(256)) };
-        Some(String::from_utf8_lossy(bytes))
-    };
-    record(entry, detail.as_deref());
+    let text = detail.map(|c| String::from_utf8_lossy(c.to_bytes()));
+    record(entry, text.as_deref());
+}
+
+/// Record a Lua entry event with an optional byte slice detail.
+#[inline]
+pub(crate) fn record_bytes(entry: &'static str, detail: Option<&[u8]>) {
+    if sink().is_none() {
+        return;
+    }
+    let text = detail
+        .filter(|bytes| !bytes.is_empty())
+        .map(|bytes| String::from_utf8_lossy(&bytes[..bytes.len().min(256)]));
+    record(entry, text.as_deref());
 }
 
 #[cfg(test)]

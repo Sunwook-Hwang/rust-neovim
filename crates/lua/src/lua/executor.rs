@@ -636,12 +636,12 @@ runtime!(reovim_lua_typval_exec,(_h,text:*const u8,length:usize,name:*const u8,a
     exec_values(text, length, name, args, count, special, result)
 });
 runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Value)->(),{
-    entry_trace::record_slice("nlua_typval_eval", text.data, text.size);
     let src = if text.size == 0 || text.data.is_null() {
         &[]
     } else {
         core::slice::from_raw_parts(text.data, text.size)
     };
+    entry_trace::record_bytes("nlua_typval_eval", Some(src));
     let output = build_command(src, b"local _A=select(1,...) return (", b")");
     exec_values(
         output.as_ptr(),
@@ -654,12 +654,12 @@ runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Va
     );
 });
 runtime!(reovim_lua_typval_call,(_h,text:*const u8,length:usize,args:*mut Value,count:i32,result:*mut Value)->(),{
-    entry_trace::record_slice("nlua_typval_call", text, length);
     let src = if length == 0 || text.is_null() {
         &[]
     } else {
         core::slice::from_raw_parts(text, length)
     };
+    entry_trace::record_bytes("nlua_typval_call", Some(src));
     let output = build_command(src, b"return ", b"(...)");
     exec_values(
         output.as_ptr(),
@@ -691,7 +691,12 @@ runtime!(reovim_lua_pop_retval,(_h,state:*mut State,mode:i32,arena:*mut Arena,be
     pop_result(LuaStack::from_raw(state), mode, arena, before, error)
 });
 runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    entry_trace::record_slice("nlua_exec", text.data, text.size);
+    let text_bytes = if text.data.is_null() || text.size == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text.data, text.size)
+    };
+    entry_trace::record_bytes("nlua_exec", Some(text_bytes));
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
     let top = lua.get_top();
@@ -699,11 +704,6 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
         c"<nvim>"
     } else {
         core::ffi::CStr::from_ptr(name.cast())
-    };
-    let text_bytes = if text.data.is_null() || text.size == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(text.data, text.size)
     };
     if lua.load_buffer(text_bytes, chunk_name) != 0 {
         let err = lua.bytes_at(-1);
@@ -721,14 +721,15 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
     pop_result(lua, mode, arena, top, error)
 });
 runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    entry_trace::record_cstr(if fast { "nlua_call_ref_ctx" } else { "nlua_call_ref" }, name);
+    let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
+    entry_trace::record_cstr(if fast { "nlua_call_ref_ctx" } else { "nlua_call_ref" }, name_cstr);
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
     let top = lua.get_top();
     lua.raw_geti(REGISTRY, ref_);
     let mut nargs = args.size as i32;
-    if !name.is_null() {
-        lua.push_cstr(core::ffi::CStr::from_ptr(name.cast()));
+    if let Some(name_cstr) = name_cstr {
+        lua.push_cstr(name_cstr);
         nargs += 1;
     }
     for index in 0..args.size {
@@ -1272,10 +1273,10 @@ extern "C-unwind" fn rvim_load_embedded_stdlib(lua: LuaStack) -> i32 {
 #[repr(C, align(16))]
 struct StreamStorage([u8; 256]);
 runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
-    entry_trace::record_cstr("nlua_exec_file", path);
+    let path_cstr = CStr::from_ptr(path.cast());
+    entry_trace::record_cstr("nlua_exec_file", Some(path_cstr));
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
-    let path_cstr = std::ffi::CStr::from_ptr(path.cast());
     let path_bytes = path_cstr.to_bytes();
     if path_bytes != b"-" && try_load_embedded_stdlib(lua, path_bytes) {
         if pcall_lua(lua, 0, 0) != 0 {
@@ -1341,7 +1342,10 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
     true
 });
 runtime!(reovim_lua_exec_ga,(h,array:*mut crate::garray::GArray,name:*const u8)->(),{
-    entry_trace::record_cstr("nlua_exec_ga", name);
+    if entry_trace::is_enabled() {
+        let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
+        entry_trace::record_cstr("nlua_exec_ga", name_cstr);
+    }
     let code = crate::lua::OwnedCAlloc::from_xmalloc(
         crate::garray::reovim_ga_concat_strings(array, c"\n".as_ptr().cast()),
     );
@@ -1356,7 +1360,11 @@ runtime!(reovim_lua_exec_ga,(h,array:*mut crate::garray::GArray,name:*const u8)-
 });
 runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
     let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
-    entry_trace::record_cstr("ex_lua", (*command).arg);
+    if entry_trace::is_enabled() {
+        let arg = (*command).arg;
+        let arg_cstr = (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()));
+        entry_trace::record_cstr("ex_lua", arg_cstr);
+    }
     if *(*command).arg == 0 {
         if (*command).address_count > 0 {
             retired::cmd_source_buffer(command.cast(), true);
