@@ -4,7 +4,7 @@ use super::{
     state::{activate, deactivate, with_active},
 };
 use crate::{
-    event::{loop_state as lp, multiqueue as q, runtime, watchers},
+    event::{loop_state as lp, watchers},
     input::tui::stream::{controller::tinput_init, tinput_destroy, tinput_start, tinput_stop},
     runtime_rs::uv::{legacy, timer as uv_timer},
     terminfo::entries::{Cap, TermCaps},
@@ -65,7 +65,6 @@ pub(crate) fn stop() {
     if with_active(Tui::begin_stop) != Some(true) {
         return;
     }
-    let loop_ = main_loop();
     let deadline = Instant::now() + Duration::from_secs(1);
     let done = || with_active(|tui| tui.stopped || tui.input.did_eof()).unwrap_or(true);
     while !done() {
@@ -78,17 +77,9 @@ pub(crate) fn stop() {
             );
             break;
         }
-        // SAFETY: `main_loop` outlives the TUI, and no borrow of the TUI is live here.
-        unsafe {
-            let events = *loop_.byte_add(runtime::LOOP_EVENTS).cast::<*mut q::Queue>();
-            if !events.is_null() && !q::reovim_multiqueue_empty(events) {
-                q::reovim_multiqueue_process_events(events);
-            } else {
-                // Round up: a zero timeout would spin until the deadline.
-                let ms = remaining.as_millis() as i64 + 1;
-                lp::reovim_event_loop_loop_poll_events(loop_, ms);
-            }
-        }
+        // Round up: a zero timeout would spin until the deadline.
+        let ms = remaining.as_millis() as i64 + 1;
+        crate::ui_client::retired::process_or_poll_main_loop(ms);
     }
     with_active(Tui::finish_stop);
 }

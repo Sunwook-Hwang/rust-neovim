@@ -1359,19 +1359,7 @@ pub(crate) fn free_all() {
 
 fn wait() {
     while crate::ui::reovim_ui_active() == 0 {
-        // SAFETY: Event loop polling runs on the main thread while waiting for UI attach.
-        unsafe {
-            let main_loop = crate::startup::globals_retired::main_loop
-                .get()
-                .cast::<c_void>();
-            let q: *mut crate::event::multiqueue::Queue =
-                crate::event::loop_state::read(main_loop, crate::event::runtime::LOOP_EVENTS);
-            if !q.is_null() && !crate::event::multiqueue::reovim_multiqueue_empty(q) {
-                crate::event::multiqueue::reovim_multiqueue_process_events(q);
-            } else {
-                crate::event::loop_state::reovim_event_loop_loop_poll_events(main_loop, -1);
-            }
-        }
+        crate::ui_client::retired::process_or_poll_main_loop(-1);
     }
 }
 

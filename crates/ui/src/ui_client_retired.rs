@@ -335,8 +335,10 @@ pub(super) fn reovim_ui_client_parse_highlight(
     valid
 }
 
-pub(super) fn reovim_ui_client_process_events() {
-    // SAFETY: `main_loop` is initialized on the main thread during UI client execution
+/// Processes pending events on `main_loop`'s primary event queue, or polls `main_loop` for up to
+/// `timeout_ms` milliseconds (`-1` to wait indefinitely) when the queue is empty.
+pub(crate) fn process_or_poll_main_loop(timeout_ms: i64) {
+    // SAFETY: `main_loop` is initialized on the main thread during UI/TUI execution
     // and `LOOP_EVENTS` holds its primary event `Queue*`.
     unsafe {
         let events = main_loop
@@ -347,9 +349,13 @@ pub(super) fn reovim_ui_client_process_events() {
         if !events.is_null() && !multiqueue_empty(events.cast()) {
             multiqueue_process_events(events.cast());
         } else {
-            loop_poll_events(main_loop.get().cast(), -1);
+            loop_poll_events(main_loop.get().cast(), timeout_ms);
         }
     }
+}
+
+pub(super) fn reovim_ui_client_process_events() {
+    process_or_poll_main_loop(-1);
 }
 
 const EVENT_HANDLER_NAMES: [&[u8]; 27] = [
