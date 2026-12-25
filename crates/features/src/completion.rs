@@ -1316,7 +1316,9 @@ impl FuzzyMatchEntry {
 thread_local! {
     static EXPAND_PLAIN_BUF: RefCell<Vec<*mut u8>> = const { RefCell::new(Vec::new()) };
     static EXPAND_FUZZY_BUF: RefCell<Vec<FuzzyMatchEntry>> = const { RefCell::new(Vec::new()) };
-    static CMDLINE_PUM_ITEMS: RefCell<Vec<PopupItem>> = const { RefCell::new(Vec::new()) };
+    /// The popup menu of command-line completion, `None` while there is none. A menu can have
+    /// no entries: an external UI is shown an empty one, which must be removed like any other.
+    static CMDLINE_PUM: RefCell<Option<Vec<PopupItem>>> = const { RefCell::new(None) };
     static LUA_NAME_CACHE: RefCell<LuaNameCache> = const { RefCell::new(LuaNameCache::new()) };
 }
 
@@ -1567,8 +1569,6 @@ pub use crate::value::abi_types::PopupItem;
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct CompletionRuntime {
-    pub matches: *mut *mut PopupItem,
-    pub size: *mut i32,
     pub selected: *mut i32,
     pub column: *mut i32,
     pub show_tail: *mut bool,
@@ -1577,44 +1577,39 @@ pub struct CompletionRuntime {
 safe_export!(reovim_cmdline_pum_create, (line:*mut c_void,xp:&Expand,matches:*mut *mut u8,count:i32,show_tail:bool,no_select:bool) -> (), {
     let state = crate::completion::retired::reovim_completion_runtime();
     let n = count.max(0) as usize;
-    CMDLINE_PUM_ITEMS.with_borrow_mut(|items| {
-        items.clear();
-        items.reserve(n);
-        for index in 0..n {
-            let text = *matches.add(index);
-            items.push(PopupItem{
-                text:if show_tail { reovim_showmatches_gettail(text,false) } else { text },
-                kind:ptr::null_mut(),extra:ptr::null_mut(),info:ptr::null_mut(),
-                source:0,abbr_highlight:-1,kind_highlight:-1,
-            });
-        }
-        *state.matches = if items.is_empty() { ptr::null_mut() } else { items.as_mut_ptr() };
-    });
-    *state.size = count;
+    let mut items = Vec::with_capacity(n);
+    for index in 0..n {
+        let text = *matches.add(index);
+        items.push(PopupItem{
+            text:if show_tail { reovim_showmatches_gettail(text,false) } else { text },
+            kind:ptr::null_mut(),extra:ptr::null_mut(),info:ptr::null_mut(),
+            source:0,abbr_highlight:-1,kind_highlight:-1,
+        });
+    }
+    CMDLINE_PUM.set(Some(items));
     let pattern = xp.pattern.get();
     let end = if show_tail { reovim_showmatches_gettail(pattern.cast_mut(),no_select) } else { pattern.cast_mut() };
     let position = end.offset_from(command_load::<*mut u8>(line,0)) as i32;
     *state.column = if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && (*crate::value::window::host::cmdline_win()).is_null() { position }
         else { reovim_cmd_screencol(position) };
 });
+fn cmdline_pum_exists() -> bool {
+    CMDLINE_PUM.with_borrow(Option::is_some)
+}
 safe_export!(reovim_cmdline_pum_display, (changed:bool) -> (), {
     let state = crate::completion::retired::reovim_completion_runtime();
-    crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display((*state.matches).cast(),*state.size,*state.selected,changed,*state.column);
+    // The borrow ends before the call: a UI callback may come back here.
+    let (items,size) = CMDLINE_PUM.with_borrow(|menu| {
+        menu.as_ref().map_or((ptr::null(),0), |items| (items.as_ptr(),items.len() as i32))
+    });
+    crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(items.cast_mut().cast(),size,*state.selected,changed,*state.column);
 });
 safe_export!(reovim_cmdline_pum_active, () -> bool, {
-    crate::options::host::popup_visible() && !(*crate::completion::retired::reovim_completion_runtime().matches).is_null()
+    crate::options::host::popup_visible() && cmdline_pum_exists()
 });
 safe_export!(reovim_cmdline_pum_remove, (defer:bool) -> (), {
     crate::options::host::popup_undisplay(!defer);
-    let state = crate::completion::retired::reovim_completion_runtime();
-    CMDLINE_PUM_ITEMS.with_borrow_mut(|items| {
-        items.clear();
-        if items.capacity() > 4096 {
-            items.shrink_to(4096);
-        }
-    });
-    *state.matches = ptr::null_mut();
-    *state.size = 0;
+    CMDLINE_PUM.set(None);
 });
 safe_export!(reovim_get_next_or_prev_match, (mode:i32,xp:&Expand) -> *mut u8, {
     let count = xp.file_count.get();
@@ -1640,7 +1635,7 @@ safe_export!(reovim_get_next_or_prev_match, (mode:i32,xp:&Expand) -> *mut u8, {
             else if index < 0 { count-1 } else { 0 };
     }
     if reovim_base::option_values::WILDMENU.get() {
-        if !(*state.matches).is_null() {
+        if cmdline_pum_exists() {
             *state.selected = index;
             reovim_cmdline_pum_display(false);
         } else if crate::options::host::completion_use_popup(true) {
@@ -1700,7 +1695,7 @@ safe_export!(reovim_ExpandOne, (xp:&Expand,pattern:*mut u8,original:*mut u8,opti
     }
     if xp.file_count.get() != -1 && !matches!(mode,6 | 7) {
         reovim_ExpandCleanup(xp);
-        if !(*crate::completion::retired::reovim_completion_runtime().matches).is_null() { reovim_cmdline_pum_remove(false); }
+        if cmdline_pum_exists() { reovim_cmdline_pum_remove(false); }
     }
     xp.selected.set(if options & 0x4000 != 0 { -1 } else { 0 });
     if mode == 1 { return ptr::null_mut(); }

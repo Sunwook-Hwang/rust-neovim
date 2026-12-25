@@ -16,9 +16,9 @@ use super::user_context::usercmd_retired::{
     get_user_commands,
 };
 use super::{
-    CompletionRuntime, GenericCompletion, PopupItem, reovim_f_cmdcomplete_info,
-    reovim_f_getcompletion, reovim_f_getcompletiontype,
-    reovim_get_breakadd_arg as get_breakadd_arg, reovim_get_filetypecmd_arg as get_filetypecmd_arg,
+    CompletionRuntime, GenericCompletion, reovim_f_cmdcomplete_info, reovim_f_getcompletion,
+    reovim_f_getcompletiontype, reovim_get_breakadd_arg as get_breakadd_arg,
+    reovim_get_filetypecmd_arg as get_filetypecmd_arg,
     reovim_get_healthcheck_names as get_healthcheck_names, reovim_get_lsp_arg as get_lsp_arg,
     reovim_get_scriptnames_arg as get_scriptnames_arg,
 };
@@ -45,8 +45,6 @@ struct CompletionState {
     cmd_showtail: Cell<bool>,
     may_expand_pattern: Cell<bool>,
     pre_incsearch_pos: Cell<Position>,
-    compl_match_array: Cell<*mut PopupItem>,
-    compl_match_arraysize: Cell<i32>,
     compl_startcol: Cell<i32>,
     compl_selected: Cell<i32>,
     cmdline_orig: Cell<*mut u8>,
@@ -65,8 +63,6 @@ thread_local! {
                 col: 0,
                 extra: 0,
             }),
-            compl_match_array: Cell::new(ptr::null_mut()),
-            compl_match_arraysize: Cell::new(0),
             compl_startcol: Cell::new(0),
             compl_selected: Cell::new(0),
             cmdline_orig: Cell::new(ptr::null_mut()),
@@ -152,8 +148,6 @@ pub fn set_completion_selector(selector: i32, value: i32) {
 
 pub fn reovim_completion_runtime() -> CompletionRuntime {
     COMPLETION_STATE.with(|s| CompletionRuntime {
-        matches: s.compl_match_array.as_ptr(),
-        size: s.compl_match_arraysize.as_ptr(),
         selected: s.compl_selected.as_ptr(),
         column: s.compl_startcol.as_ptr(),
         show_tail: s.cmd_showtail.as_ptr(),
