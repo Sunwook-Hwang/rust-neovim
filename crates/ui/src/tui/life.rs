@@ -4,13 +4,13 @@ use super::{
     state::{activate, deactivate, with_active},
 };
 use crate::{
-    event::{loop_state as lp, watchers},
+    event::loop_state as lp,
     input::tui::stream::{controller::tinput_init, tinput_destroy, tinput_start, tinput_stop},
-    runtime_rs::uv::{legacy, timer as uv_timer},
+    runtime_rs::uv::{legacy, signal as uv_signal, timer as uv_timer},
     terminfo::entries::{Cap, TermCaps},
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
-use core::{ffi::c_void, ptr, time::Duration};
+use core::{ffi::c_void, time::Duration};
 use reovim_base::editor_globals as globals;
 use std::{ffi::CString, time::Instant};
 
@@ -43,12 +43,11 @@ fn main_loop() -> *mut c_void {
 pub(crate) fn start() -> Started {
     let loop_ = main_loop();
     let mut tui = Tui::new(loop_);
-    let signal = (&raw mut tui.winch_handle).cast();
-    // SAFETY: `main_loop` is initialized before the UI client runs. The handle lives in the box,
-    // at a stable address, until `free_all_mem`.
-    unsafe {
-        watchers::reovim_event_signal_signal_watcher_init(loop_, signal, ptr::null_mut());
-        watchers::reovim_event_signal_signal_watcher_start(signal, winch_cb, SIGWINCH);
+    if let Ok(signal) = uv_signal::signal_new() {
+        let _ = uv_signal::signal_start(signal, SIGWINCH, |_| {
+            with_active(Tui::sigwinch);
+        });
+        tui.winch_signal = Some(signal);
     }
     tui.terminal_start();
     if let Ok(timer) = uv_timer::timer_new() {
@@ -191,12 +190,13 @@ impl Tui {
         if let Some(timer) = self.startup_delay_timer.take() {
             uv_timer::timer_close(timer);
         }
-        let signal = (&raw mut self.winch_handle).cast();
-        // SAFETY: `start` initialized the input and signal handle, and this runs once.
+        if let Some(signal) = self.winch_signal.take() {
+            let _ = uv_signal::signal_stop(signal);
+            uv_signal::signal_close(signal);
+        }
+        // SAFETY: `start` initialized the input, and this runs once.
         unsafe {
             tinput_destroy(self.input_ptr());
-            watchers::reovim_event_signal_signal_watcher_stop(signal);
-            watchers::reovim_event_signal_signal_watcher_close(signal, None);
         }
     }
 
@@ -236,9 +236,6 @@ impl Tui {
     }
 }
 
-extern "C" fn winch_cb(_: *mut c_void, _: i32, _: *mut c_void) {
-    with_active(Tui::sigwinch);
-}
 pub(crate) fn handle_tui_startup_timeout() {
     with_active(Tui::terminal_after_startup);
 }
