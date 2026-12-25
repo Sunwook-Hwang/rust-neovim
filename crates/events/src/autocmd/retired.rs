@@ -98,7 +98,6 @@ pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as re
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as check_pos;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;
@@ -112,7 +111,8 @@ pub(super) use reovim_expr::value::expression::evaluator::userfunc::{
     reovim_user_restore_funccal as restore_funccal, reovim_user_save_funccal as save_funccal,
 };
 pub(super) use reovim_expr::value::expression::evaluator::vars::{
-    get_vim_var_str, reovim_vars_cmdarg as set_cmdarg, vim_var_number as get_vim_var_nr,
+    get_vim_var_str, reovim_vars_cmdarg as set_cmdarg, set_vim_number as set_vim_var_nr,
+    vim_var_number as get_vim_var_nr,
 };
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
@@ -509,8 +509,7 @@ pub(super) fn reovim_autocmd_get_bang() -> i64 {
 }
 
 pub(super) fn reovim_autocmd_set_bang(number: i64) {
-    // SAFETY: Editor main thread with initialized v: variables.
-    unsafe { set_vim_var_nr(VV_CMDBANG, number) }
+    set_vim_var_nr(VV_CMDBANG, number);
 }
 
 pub(super) fn reovim_autocmd_deep_error() {
