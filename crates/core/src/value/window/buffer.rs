@@ -3328,6 +3328,14 @@ fn resolve_close_buffer_actions(
     (unload, delete, wipe)
 }
 
+/// Whether a window of any tab page shows the buffer.
+fn is_in_a_window(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    use reovim_base::typed_refs::win;
+    TabpageId::all()
+        .flat_map(|tab| core::iter::successors(first_win_of_tab(tab), |w| w.next()))
+        .any(|w| w.read(win::BUFFER) == buffer.as_ptr())
+}
+
 fn close_buffer(
     live_win_arg: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
@@ -3353,6 +3361,15 @@ fn close_buffer(
     let (unload, mut delete, wipe) =
         resolve_close_buffer_actions(action, has_terminal, bufhidden_first);
     if (delete || wipe) && !can_unload_buffer(Some(live_buf.as_ref())) {
+        return false;
+    }
+    // Who has no window to close can only wipe out a buffer that is in none: the command-line window
+    // may have been moved to another tab page or be the last window, and would show a freed buffer.
+    if wipe
+        && live_win_arg.is_none()
+        && live_buf.read(buf::WINDOWS) > 0
+        && is_in_a_window(live_buf.as_ref())
+    {
         return false;
     }
     // SAFETY: `live_buf` and optional `live_win_arg` are live pointers on the editor main thread.
