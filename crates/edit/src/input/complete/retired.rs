@@ -4,11 +4,9 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Match, NextState, Source, reovim_f_complete, reovim_f_complete_check, reovim_f_complete_info,
+    NextState, Source, reovim_f_complete, reovim_f_complete_check, reovim_f_complete_info,
     tail::{reovim_f_complete_add, reovim_f_preinserted},
 };
-use crate::fileio::retired::c_vim_fgets as vim_fgets;
-use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
 use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::{
     decoration::ApiString,
@@ -25,17 +23,8 @@ use reovim_state::typed_refs::BufferRef;
 const _: () = assert!(size_of::<Source>() == 32);
 const _: () = assert!(offset_of!(Source, start_column) == 4);
 
-#[repr(transparent)]
-struct SyncMutPtr(*mut u8);
-// SAFETY: points to immutable static C string literals or null.
-unsafe impl Sync for SyncMutPtr {}
-
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
-}
-
-const fn sm(text: &CStr) -> SyncMutPtr {
-    SyncMutPtr(text.as_ptr().cast::<u8>().cast_mut())
 }
 
 pub(super) const EMPTY_STRING: ApiString = ApiString {
@@ -51,53 +40,6 @@ pub(super) const EMPTY_POS: Position = Position {
     extra: 0,
 };
 
-// File-scope statics previously owned by `insexpand.c`.
-static ctrl_x_msgs: [SyncMutPtr; 20] = [
-    sm(c" Keyword completion (^N^P)"),
-    sm(c" ^X mode (^]^D^E^F^I^K^L^N^O^P^Rs^U^V^Y)"),
-    SyncMutPtr(ptr::null_mut()),
-    sm(c" Whole line completion (^L^N^P)"),
-    sm(c" File name completion (^F^N^P)"),
-    sm(c" Tag completion (^]^N^P)"),
-    sm(c" Path pattern completion (^N^P)"),
-    sm(c" Definition completion (^D^N^P)"),
-    SyncMutPtr(ptr::null_mut()),
-    sm(c" Dictionary completion (^K^N^P)"),
-    sm(c" Thesaurus completion (^T^N^P)"),
-    sm(c" Command-line completion (^V^N^P)"),
-    sm(c" User defined completion (^U^N^P)"),
-    sm(c" Omni completion (^O^N^P)"),
-    sm(c" Spelling suggestion (^S^N^P)"),
-    sm(c" Keyword Local completion (^N^P)"),
-    SyncMutPtr(ptr::null_mut()),
-    sm(c" Command-line completion (^V^N^P)"),
-    SyncMutPtr(ptr::null_mut()),
-    sm(c" Register completion (^N^P)"),
-];
-
-static ctrl_x_mode_names: [SyncMutPtr; 20] = [
-    sm(c"keyword"),
-    sm(c"ctrl_x"),
-    sm(c"scroll"),
-    sm(c"whole_line"),
-    sm(c"files"),
-    sm(c"tags"),
-    sm(c"path_patterns"),
-    sm(c"path_defines"),
-    sm(c"unknown"),
-    sm(c"dictionary"),
-    sm(c"thesaurus"),
-    sm(c"cmdline"),
-    sm(c"function"),
-    sm(c"omni"),
-    sm(c"spell"),
-    SyncMutPtr(ptr::null_mut()),
-    sm(c"eval"),
-    sm(c"cmdline"),
-    SyncMutPtr(ptr::null_mut()),
-    sm(c"register"),
-];
-
 // Live `insexpand.c` entry points re-exported directly without redundant wrappers.
 pub use super::{
     reovim_ctrl_x_mode_not_default as ctrl_x_mode_not_default,
@@ -105,13 +47,12 @@ pub use super::{
     reovim_did_set_omnifunc as did_set_omnifunc,
     reovim_did_set_thesaurusfunc as did_set_thesaurusfunc,
     reovim_ins_compl_add_infercase as ins_compl_add_infercase,
-    reovim_ins_compl_check_keys as ins_compl_check_keys, reovim_ins_complete as ins_complete,
+    reovim_ins_compl_check_keys as ins_compl_check_keys,
     reovim_set_buflocal_cfu_callback as set_buflocal_cfu_callback,
     reovim_set_buflocal_cpt_callbacks as set_buflocal_cpt_callbacks,
     reovim_set_buflocal_ofu_callback as set_buflocal_ofu_callback,
     reovim_set_ref_in_cpt_callbacks as set_ref_in_cpt_callbacks,
     reovim_set_ref_in_insexpand_funcs as set_ref_in_insexpand_funcs,
-    reovim_vim_is_ctrl_x_key as vim_is_ctrl_x_key,
     tail::{
         reovim_compl_status_adding as compl_status_adding,
         reovim_compl_status_sol as compl_status_sol, reovim_ins_compl_active as ins_compl_active,
@@ -201,10 +142,6 @@ pub mod host_retired {
         i32::MAX
     }
     #[inline(always)]
-    pub fn match_reference_capacity() -> usize {
-        81
-    }
-    #[inline(always)]
     pub fn dictionary_number_buffer() -> *mut u8 {
         reovim_dictionary_number_buffer.get().cast::<u8>()
     }
@@ -243,16 +180,6 @@ pub mod host_retired {
     pub fn buffer_chartab(buf: BufferRef) -> [u64; 4] {
         // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_chartab` at offset 5592.
         unsafe { *buf.as_ptr().byte_add(5592).cast::<[u64; 4]>() }
-    }
-    #[inline(always)]
-    pub fn buffer_tagfunc(buf: BufferRef) -> *const u8 {
-        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_p_tfu` at offset 10328.
-        unsafe { *buf.as_ptr().byte_add(10328).cast::<*const u8>() }
-    }
-    #[inline(always)]
-    pub fn buffer_thesaurusfunc(buf: BufferRef) -> *const u8 {
-        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_p_tsrfu` at offset 10904.
-        unsafe { *buf.as_ptr().byte_add(10904).cast::<*const u8>() }
     }
     #[inline(always)]
     pub fn deferred_keys() -> [i32; 3] {
@@ -347,28 +274,10 @@ pub mod host_retired {
         i32::MAX
     }
     #[inline(always)]
-    pub fn mode_names() -> *const *mut u8 {
-        (&raw const ctrl_x_mode_names).cast()
-    }
-    #[inline(always)]
     pub fn text_lock() -> *mut i32 {
         crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>()
-    }
-    #[inline(always)]
-    pub fn first_buffer() -> *const *mut c_void {
-        crate::startup::globals_retired::firstbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub fn first_window() -> *const *mut c_void {
-        crate::startup::globals_retired::firstwin
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub fn buffer_scan_offsets() -> [usize; 5] {
@@ -395,10 +304,6 @@ pub mod host_retired {
         0
     }
     #[inline(always)]
-    pub fn list_required() -> *const u8 {
-        s(c"E714: List required")
-    }
-    #[inline(always)]
     pub fn dictionary_capacity() -> i32 {
         512
     }
@@ -406,20 +311,11 @@ pub mod host_retired {
     pub fn spell_offset() -> usize {
         1036
     }
-    pub(crate) use crate::fileio::retired::c_vim_fgets as read_dictionary;
-    #[inline(always)]
-    pub fn deleted_completion_error() -> *const u8 {
-        s(c"E840: Completion function deleted text")
-    }
     #[inline(always)]
     pub fn dictionary_offsets() -> [usize; 2] {
         [10880, 10896]
     }
 
-    #[inline(always)]
-    pub fn ctrl_x_message() -> *const *const u8 {
-        (&raw const ctrl_x_msgs[1]).cast()
-    }
     #[inline(always)]
     pub fn completion_beep() -> u32 {
         8
@@ -442,10 +338,6 @@ pub mod host_retired {
         cfg!(windows)
     }
     #[inline(always)]
-    pub fn option_not_set() -> *const u8 {
-        s(c"E764: Option '%s' is not set")
-    }
-    #[inline(always)]
     pub fn mode_keys() -> [i32; 2] {
         [-17003, -16715]
     }
@@ -460,24 +352,8 @@ pub mod host_retired {
         259
     }
     #[inline(always)]
-    pub fn comments_offset() -> usize {
-        10224
-    }
-    #[inline(always)]
-    pub fn submode_messages() -> *const *mut u8 {
-        (&raw const ctrl_x_msgs).cast()
-    }
-    #[inline(always)]
     pub fn highlights() -> [i32; 4] {
         [6, 26, 76, 18]
-    }
-    #[inline(always)]
-    pub fn status_errors() -> [*const u8; 2] {
-        [s(c"Hit end of paragraph"), s(c"Pattern not found")]
-    }
-    #[inline(always)]
-    pub fn buffer_name_offset() -> usize {
-        176
     }
     #[inline(always)]
     pub fn next_state() -> *mut NextState {
@@ -498,10 +374,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn complete_slash_offset() -> usize {
         0
-    }
-    #[inline(always)]
-    pub fn local_flags_offset() -> usize {
-        10248
     }
     #[inline(always)]
     pub fn find_define() -> i32 {
