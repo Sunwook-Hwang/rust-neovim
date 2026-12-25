@@ -37,6 +37,13 @@ const IID_IPERSIST_FILE: Guid = Guid {
 };
 
 #[repr(C)]
+struct IUnknownVtbl {
+    _query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+    _add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+}
+
+#[repr(C)]
 struct IShellLinkWVtbl {
     query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
     add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
@@ -107,15 +114,9 @@ unsafe extern "C" fn win_link_target(object: *mut c_void, name: *mut u16, size: 
         ((*vtbl).get_path)(object, name, size, find_data.as_mut_ptr().cast(), 0)
     }
 }
-unsafe extern "C" fn win_release_persist(object: *mut c_void) {
+unsafe extern "C" fn win_release_unknown(object: *mut c_void) {
     unsafe {
-        let vtbl = *object.cast::<*const IPersistFileVtbl>();
-        ((*vtbl).release)(object);
-    }
-}
-unsafe extern "C" fn win_release_link(object: *mut c_void) {
-    unsafe {
-        let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+        let vtbl = *object.cast::<*const IUnknownVtbl>();
         ((*vtbl).release)(object);
     }
 }
@@ -125,8 +126,8 @@ static WIN_SHORTCUT: Shortcut = Shortcut {
     query_persist: win_query_persist,
     load: win_load_link,
     target: win_link_target,
-    release_persist: win_release_persist,
-    release_link: win_release_link,
+    release_persist: win_release_unknown,
+    release_link: win_release_unknown,
 };
 
 pub(crate) unsafe fn reovim_os_resolve_shortcut(
