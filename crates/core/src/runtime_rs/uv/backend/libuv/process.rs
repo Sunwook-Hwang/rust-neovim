@@ -3,6 +3,7 @@ use super::handles::{self, HandleKind};
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
     process::{ExitStatus, ProcessId, SpawnOptions, StdioSpec},
+    registry::HandleId,
 };
 use core::{
     cell::RefCell,
@@ -75,8 +76,8 @@ fn stdio(spec: StdioSpec) -> UvResult<Stdio> {
             data: StdioData { fd },
         },
         StdioSpec::Pipe(pipe) => {
-            let stream = handles::handle_ptr(pipe.0, HandleKind::Pipe)?;
-            let flags = if stream_has_fd(stream) {
+            let (stream, has_fd) = lookup_stream_with_fd(pipe.0, HandleKind::Pipe)?;
+            let flags = if has_fd {
                 INHERIT_STREAM
             } else {
                 CREATE_PIPE | READABLE_PIPE | WRITABLE_PIPE
@@ -87,8 +88,8 @@ fn stdio(spec: StdioSpec) -> UvResult<Stdio> {
             }
         }
         StdioSpec::Tcp(tcp) => {
-            let stream = handles::handle_ptr(tcp.0, HandleKind::Tcp)?;
-            if !stream_has_fd(stream) {
+            let (stream, has_fd) = lookup_stream_with_fd(tcp.0, HandleKind::Tcp)?;
+            if !has_fd {
                 return Err(UvError::INVALID);
             }
             Stdio {
@@ -111,11 +112,14 @@ fn stdio(spec: StdioSpec) -> UvResult<Stdio> {
     })
 }
 
-fn stream_has_fd(stream: *const c_void) -> bool {
+fn lookup_stream_with_fd(id: HandleId, kind: HandleKind) -> UvResult<(*mut c_void, bool)> {
+    let stream = handles::handle_ptr(id, kind)?;
     let mut fd = MaybeUninit::<isize>::uninit();
-    // SAFETY: called with a valid typed stream. An isize-sized slot fits uv_os_fd_t
-    // (a Windows HANDLE or Unix int), and only the status is inspected.
-    (unsafe { ffi::uv_fileno(stream, fd.as_mut_ptr().cast()) }) == 0
+    // SAFETY: `handles::handle_ptr` validated that `stream` is a live handle of `kind`.
+    // An isize-sized slot fits `uv_os_fd_t` (a Windows HANDLE or Unix int), and only the status
+    // is inspected.
+    let has_fd = (unsafe { ffi::uv_fileno(stream, fd.as_mut_ptr().cast()) }) == 0;
+    Ok((stream, has_fd))
 }
 
 unsafe extern "C" fn exited(raw: *mut c_void, code: i64, signal: i32) {
