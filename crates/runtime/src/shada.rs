@@ -18,7 +18,9 @@ pub(crate) fn write_file(path: *const c_char, nomerge: bool) -> i32 {
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,
-    environment::{expand::expand_env, home::home_replace, stdpaths::stdpaths_user_state_subpath},
+    environment::{
+        expand::expand_env_owned, home::home_replace, stdpaths::stdpaths_user_state_subpath,
+    },
     event::loop_state::{read, write},
     filesystem::buffered::file_open,
     unicode::char2bytes_slice,
@@ -319,11 +321,6 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
     u64::from_be_bytes(buf)
 }
 
-fn expand_env_into(src: &CStr, dst: &mut [u8]) -> usize {
-    // SAFETY: `src` is NUL-terminated and `dst` has `dst.len()` writable bytes.
-    unsafe { expand_env(src.as_ptr().cast(), dst.as_mut_ptr(), dst.len() as i32) }
-}
-
 fn home_replace_into(src: &CStr, dst: &mut [u8]) -> usize {
     // SAFETY: `src` is NUL-terminated and `dst` has `dst.len()` writable bytes.
     unsafe {
@@ -449,10 +446,8 @@ fn reovim_shada_filename(name: Option<&CStr>) -> Option<std::ffi::CString> {
         Some(name) if !name.is_empty() => name,
         _ => reovim_shada_get_default_file(),
     };
-    let max = retired::io().maxpath;
-    let mut tmp = vec![0u8; max.max(1)];
-    let len = expand_env_into(raw, &mut tmp);
-    let prefix = tmp[..len].split(|&b| b == 0).next().unwrap_or(&[]);
+    let expanded = expand_env_owned(raw);
+    let prefix = expanded.split(|&b| b == 0).next().unwrap_or(&[]);
     std::ffi::CString::new(prefix).ok()
 }
 fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
