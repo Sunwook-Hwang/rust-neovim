@@ -33,6 +33,14 @@ pub(super) static ERROR_TEXTS: [&core::ffi::CStr; 14] = [
 
 // C entry points of the retired `sign.c`, calling the Rust controllers directly.
 macro_rules! entry {
+    (raw $c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)? {
+            $body
+        }
+    };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
@@ -56,10 +64,10 @@ pub(crate) unsafe fn argvars_slice<'a>(argvars: *mut Value) -> &'a mut [Value] {
     }
 }
 
-entry!("buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,super::buf_has_signs(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
+entry!(raw "buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,reovim_state::typed_refs::BufferRef::from_raw(buf).is_some_and(super::buf_has_signs));
 entry!("describe_sign_text",describe_sign_text,(buf:*mut u8,sign_text:*mut u32)->usize,super::describe_sign_text(buf,sign_text));
 entry!("init_sign_text",init_sign_text,(sp:*mut Definition,sign_text:*mut u32,text:*mut u8)->i32,super::init_sign_text(sp,sign_text,text));
-entry!("get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,super::get_buffer_signs(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
+entry!(raw "get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,reovim_state::typed_refs::BufferRef::from_raw(buf).map_or(core::ptr::null_mut(),super::get_buffer_signs));
 entry!("set_context_in_sign_cmd",set_context_in_sign_cmd,(xp:*mut c_void,arg:*mut u8),commands::set_context_in_sign_cmd(xp,arg));
 // `void f_*(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`; `fptr` is unused.
 entry!("f_sign_define",f_sign_define,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_define(argvars_slice(argvars),&mut *rettv));
