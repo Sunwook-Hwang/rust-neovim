@@ -27,8 +27,7 @@ impl Drop for TabScope {
         unsafe {
             super::host::vars_clear(&raw mut (*dict).table);
             crate::hashtab::reovim_hash_init(&raw mut (*dict).table);
-            (*dict).leave_scope();
-            crate::value::reovim_tv_dict_unref(dict);
+            drop((*dict).leave_scope());
         }
     }
 }

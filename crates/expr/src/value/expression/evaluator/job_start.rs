@@ -254,7 +254,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             cwd,
             width,
             height,
-            env,
+            env.into_raw(),
             &mut status,
         );
         result.set_number(status);

@@ -249,17 +249,16 @@ pub(crate) fn reovim_qf_add_entries(
         while let Some(walk) = &mut walk
             && let Some(entry) = walk.step_to_new(Value::dict_ptr)
         {
-            let added = !entry.is_null();
-            if added {
-                // The list may lose the entry meanwhile.
-                (*entry).refs += 1;
+            // The list may lose the entry meanwhile.
+            let entry = entry.as_mut().map(crate::value::owned::OwnedDict::share);
+            let added = entry.is_some();
+            if let Some(entry) = entry {
                 result = add_dict(
                     l,
-                    DictRef::from_ref(&*entry),
+                    DictRef::from_ref(&entry),
                     walk.position() == Some(0),
                     &mut valid,
                 );
-                crate::value::reovim_tv_dict_unref(entry);
             }
             if result == 0 {
                 break;

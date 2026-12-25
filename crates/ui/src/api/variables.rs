@@ -138,8 +138,8 @@ impl Variables<'_> {
     /// Moves `value` under the new `key`, or releases it when the key is taken.
     fn insert(&mut self, key: &[u8], value: Value) {
         // SAFETY: the dictionary is live and `self` is the only view of it in use.
-        if let Some(mut dict) = unsafe { DictMut::from_raw(self.dict.as_ptr()) } {
-            dict.insert_value(key, value);
+        if let Some(dict) = unsafe { self.dict.as_ptr().as_mut() } {
+            dict.insert(key, value);
         }
     }
 

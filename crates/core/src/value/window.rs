@@ -186,7 +186,7 @@ macro_rules! export {
                     first_scroll.as_mut(),
                     first_size.as_mut(),
                     crate::value::ListMut::from_raw(windows),
-                    crate::value::DictMut::from_raw(event),
+                    event.as_mut().map(crate::value::DictMut::from),
                 )
             };
             $kernel(count_ref, scroll_ref, size_ref, windows_mut, event_mut);
@@ -866,7 +866,7 @@ fn get_win_info_ptr(
     win: i16,
 ) -> *mut Dict {
     wp.and_then(|live_wp| get_win_info_live(live_wp, tab, win))
-        .map_or(ptr::null_mut(), DictMut::into_raw)
+        .map_or(ptr::null_mut(), |mut info| info.as_ptr())
 }
 export!(live_win reovim_get_win_info, get_win_info_ptr, (tab: i16, win: i16) -> *mut Dict);
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.

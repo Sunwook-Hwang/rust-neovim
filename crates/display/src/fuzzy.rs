@@ -1034,7 +1034,7 @@ unsafe fn fuzzy_match_in_list(
             }
             let mut returned = Value::new(TypedPayload::Unknown);
             let mut text = ptr::null_mut();
-            let mut held = ptr::null_mut();
+            let mut held = None;
             if value.kind == 2 {
                 text = value.text_ptr();
             } else if value.kind == 5 && (key.is_some() || !(*callback).is_none()) {
@@ -1044,10 +1044,9 @@ unsafe fn fuzzy_match_in_list(
                         .map_or(ptr::null_mut(), |dict| dict.text_ptr(key));
                 } else {
                     let dictionary = value.dict_ptr();
-                    held = dictionary;
-                    if let Some(dictionary) = dictionary.as_mut() {
-                        dictionary.refs += 1;
-                    }
+                    held = dictionary
+                        .as_mut()
+                        .map(crate::value::owned::OwnedDict::share);
                     let mut args = [
                         Value::new(TypedPayload::Dict(dictionary)),
                         Value::new(TypedPayload::Unknown),
@@ -1096,7 +1095,7 @@ unsafe fn fuzzy_match_in_list(
                 }
             }
             crate::value::typval_retired::entry_tv_clear(&mut returned);
-            reovim_tv_dict_unref(held);
+            drop(held);
         }
         if !items.is_empty() {
             items.sort_unstable_by(|a, b| {

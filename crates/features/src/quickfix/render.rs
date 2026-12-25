@@ -283,15 +283,14 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
             retired::qftf_cb_ptr()
         };
         if !(*cb).is_none() {
-            let d = value::Dict::alloc_with_lock(2);
+            let mut d = value::owned::OwnedDict::new();
+            d.lock = 2;
             d.add_number(b"quickfix", i64::from((*l).kind == 0));
             d.add_number(b"winid", i64::from(win));
             d.add_number(b"id", i64::from((*l).id));
             d.add_number(b"start_idx", i64::from(first));
             d.add_number(b"end_idx", i64::from(last));
-            d.refs += 1;
-            let d = ptr::from_mut(d);
-            let mut argument = Value::new(TypedPayload::Dict(d));
+            let mut argument = d.as_value();
             let mut ret = retired::empty_value();
             *retired::textlock_ptr() += 1;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
@@ -309,7 +308,7 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
                 value::clear_value(&raw mut ret);
             }
             *retired::textlock_ptr() -= 1;
-            value::reovim_tv_dict_unref(d);
+            drop(d);
         }
         result
     }

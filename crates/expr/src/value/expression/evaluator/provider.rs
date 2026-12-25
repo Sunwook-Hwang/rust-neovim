@@ -220,9 +220,7 @@ fn provider_call(
         reovim_base::editor_globals::set_provider_call_nesting(
             reovim_base::editor_globals::provider_call_nesting() + 1,
         );
-        if let Some(list) = arg_ptr.as_mut() {
-            list.refs += 1;
-        }
+        let held = arg_ptr.as_mut().map(crate::value::owned::OwnedList::share);
         userfunc::reovim_user_call_func(
             buffer.as_ptr(),
             len,
@@ -231,7 +229,7 @@ fn provider_call(
             args.as_mut_ptr(),
             &mut execution,
         );
-        crate::value::reovim_tv_list_unref(arg_ptr);
+        drop(held);
         userfunc::reovim_user_restore_funccal();
         CALLER_SCOPE.set(saved);
     }

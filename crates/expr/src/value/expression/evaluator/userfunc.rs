@@ -2874,9 +2874,10 @@ pub fn ex_call(command: &mut ExCommand<'_>) {
         if owned.is_null() {
             return;
         }
-        if let Some(d) = dict.dict.as_mut() {
-            d.refs += 1;
-        }
+        let held = dict
+            .dict
+            .as_mut()
+            .map(crate::value::owned::OwnedDict::share);
         let mut len = garray::string_len(owned.as_ptr()) as i32;
         let mut found = false;
         let key = parser::reovim_deref_func_name(
@@ -2932,7 +2933,7 @@ pub fn ex_call(command: &mut ExCommand<'_>) {
                 }
             }
         }
-        crate::value::reovim_tv_dict_unref(dict.dict);
+        drop(held);
     }
 }
 

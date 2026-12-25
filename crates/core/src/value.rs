@@ -362,6 +362,13 @@ impl Value {
         unsafe { self.dict_ptr().as_mut() }
     }
 
+    /// As [`Self::as_list`], to change the list.
+    #[inline]
+    pub fn as_list_mut(&mut self) -> Option<&mut List> {
+        // SAFETY: as `as_list`. No reference to a list lives while script code runs.
+        unsafe { self.list_ptr().as_mut() }
+    }
+
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
@@ -963,32 +970,9 @@ impl<'a> DictMut<'a> {
         Some(DictMut(Dict::alloc_new(0)))
     }
 
-    /// Allocates a new owned Vimscript dictionary (`refs == 1`) on the editor main thread.
-    /// Intended for callers returning a standalone `*mut Dict` that will later be `dict_unref`'d.
-    #[inline]
-    pub fn alloc_owned() -> Option<DictMut<'static>> {
-        Some(DictMut(Dict::alloc_new(1)))
-    }
-
-    /// Wraps a non-null raw `*mut Dict` at an FFI boundary.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `Dict` valid for `'a` on the editor main thread.
-    #[inline]
-    pub unsafe fn from_raw(ptr: *mut Dict) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
-        unsafe { ptr.as_mut().map(Self) }
-    }
-
     /// Returns the raw `*mut Dict` pointer for interop.
     #[inline]
     pub fn as_ptr(&mut self) -> *mut Dict {
-        self.0 as *mut Dict
-    }
-
-    /// Consumes this handle and returns the underlying raw `*mut Dict` pointer.
-    #[inline]
-    pub fn into_raw(self) -> *mut Dict {
         self.0 as *mut Dict
     }
 
@@ -1021,16 +1005,6 @@ impl<'a> DictMut<'a> {
     #[inline(always)]
     pub fn insert_value(&mut self, key: &[u8], value: Value) -> bool {
         self.0.insert(key, value)
-    }
-
-    /// Transfers an owned dictionary (`refs >= 1`) into `self` under `key`.
-    /// Releases the caller's reference on both success and failure.
-    #[inline]
-    pub fn add_owned_dict(&mut self, key: &[u8], dict: DictMut<'_>) -> bool {
-        let added = self.0.add_dict_ptr(key, dict.0);
-        let mut owned = Value::new(TypedPayload::Dict(dict.0));
-        owned.clear();
-        added
     }
 
     /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
@@ -1343,9 +1317,13 @@ impl List {
     }
 
     #[inline]
-    fn copy_mode<const DEEP: bool>(&mut self, conv: *const c_void, copy_id: i32) -> *mut Self {
-        let copy = Self::alloc_new(self.items.len() as isize);
-        copy.refs += 1;
+    fn copy_mode<const DEEP: bool>(
+        &mut self,
+        conv: *const c_void,
+        copy_id: i32,
+    ) -> Option<owned::OwnedList> {
+        let mut handle = owned::OwnedList::share(Self::alloc_new(self.items.len() as isize));
+        let copy = &mut *handle;
         if copy_id != 0 {
             self.copy_id = copy_id;
             self.copy_list = copy;
@@ -1362,8 +1340,7 @@ impl List {
                 let mut copied = Value::unknown();
                 if DEEP {
                     if host::deep_copy(conv, value, &raw mut copied, DEEP, copy_id) == 0 {
-                        list_unref(copy);
-                        return ptr::null_mut();
+                        return None;
                     }
                 } else {
                     value.clone_into(&mut copied);
@@ -1371,7 +1348,12 @@ impl List {
                 copy.append_owned(copied);
             }
         }
-        copy
+        Some(handle)
+    }
+
+    /// A list with the same values. The containers among them are shared.
+    pub fn copy(&mut self, copy_id: i32) -> Option<owned::OwnedList> {
+        self.copy_mode::<false>(ptr::null(), copy_id)
     }
 
     /// Returns a newly allocated shallow slice of `src` covering normalized inclusive bounds
@@ -1431,10 +1413,11 @@ impl Dict {
         self.table.used == 0
     }
 
-    /// Gives back the references that keep the dictionary of a scope alive, all but one, which the
-    /// caller releases with `tv_dict_unref()`.
-    pub(crate) fn leave_scope(&mut self) {
-        self.refs = self.refs.wrapping_sub(i32::MAX / 2 - 1);
+    /// Gives back the references that keep the dictionary of a scope alive. The last one is given
+    /// back when the result is dropped.
+    pub(crate) fn leave_scope(&mut self) -> owned::OwnedDict {
+        self.refs = self.refs.wrapping_sub(i32::MAX / 2);
+        owned::OwnedDict::share(self)
     }
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
@@ -1622,8 +1605,13 @@ impl Dict {
     }
 
     #[inline]
-    fn copy_mode<const DEEP: bool>(&mut self, conv: *const c_void, copy_id: i32) -> *mut Self {
-        let copy = Self::alloc_new(0);
+    fn copy_mode<const DEEP: bool>(
+        &mut self,
+        conv: *const c_void,
+        copy_id: i32,
+    ) -> Option<owned::OwnedDict> {
+        let handle = owned::OwnedDict::new();
+        let copy = handle.as_ptr();
         if copy_id != 0 {
             self.copy_id = copy_id;
             self.copy_dict = copy;
@@ -1669,14 +1657,8 @@ impl Dict {
                 }
                 true
             });
-            copy.refs += 1;
-            if reovim_base::editor_globals::got_int() {
-                dict_unref(copy);
-                ptr::null_mut()
-            } else {
-                copy
-            }
         }
+        (!reovim_base::editor_globals::got_int()).then_some(handle)
     }
 }
 
@@ -1976,11 +1958,12 @@ kernel!(list_copy, reovim_tv_list_copy, (conv: *const c_void, orig: *mut List, d
     let Some(orig) = (unsafe { orig.as_mut() }) else {
         return ptr::null_mut();
     };
-    if deep {
+    let copy = if deep {
         orig.copy_mode::<true>(conv, copy_id)
     } else {
         orig.copy_mode::<false>(conv, copy_id)
-    }
+    };
+    copy.map_or(ptr::null_mut(), owned::Owned::into_raw)
 });
 /// Puts copies of the values of `source` before the value at `at` of `dest`, or behind the last one.
 ///
@@ -2758,11 +2741,12 @@ kernel!(dict_copy, reovim_tv_dict_copy, (conv: *const c_void, orig: *mut Dict, d
     let Some(orig) = (unsafe { orig.as_mut() }) else {
         return ptr::null_mut();
     };
-    if deep {
+    let copy = if deep {
         orig.copy_mode::<true>(conv, copy_id)
     } else {
         orig.copy_mode::<false>(conv, copy_id)
-    }
+    };
+    copy.map_or(ptr::null_mut(), owned::Owned::into_raw)
 });
 kernel!(list_equal, reovim_tv_list_equal, (l1: *mut List, l2: *mut List, ic: bool) -> bool, {
     // SAFETY: equal lengths and non-empty checks precede node traversal; recursive values use the shared limit.
@@ -2910,6 +2894,7 @@ pub mod list;
 pub mod dict_walk;
 pub mod list_items;
 pub mod list_walk;
+pub mod owned;
 pub mod refusal;
 
 pub mod typval_retired;

@@ -285,7 +285,9 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, fin
             reovim_free_msglist(ex_ref.messages);
         }
         reovim_base::allocation::ops::free(ex_ref.throw_name.cast());
-        (life::list_unref())(ex_ref.stacktrace);
+        drop(crate::value::owned::OwnedList::from_raw(
+            ex_ref.stacktrace.cast(),
+        ));
         reovim_base::allocation::ops::free(ex.cast());
     }
 }

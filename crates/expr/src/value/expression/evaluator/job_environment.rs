@@ -1,6 +1,7 @@
 //! Child environment assembly shares Rust dictionary and process-environment logic.
 use self::job_environment_funcs_retired::{PTY_IGNORED_ENV_VARS, REQUIRED_ENV_VARS, job_server};
 use super::*;
+use crate::value::owned::OwnedDict;
 use core::ffi::CStr;
 
 const MICROSOFT: bool = cfg!(windows);
@@ -28,20 +29,18 @@ pub unsafe fn reovim_job_environment(
     pty: bool,
     address: bool,
     term: *const u8,
-) -> *mut Dict {
+) -> OwnedDict {
     // SAFETY: Caller supplies a valid optional `term` C string on main thread.
     unsafe {
-        let env = Dict::alloc_new(0);
+        let mut env = OwnedDict::new();
         if !clear {
             let mut temporary = crate::value::expression::empty_value();
             environment::reovim_f_environ(&mut temporary);
-            if let Some(temp_dict) = TypvalRef::from_ref(&temporary).as_dict_ptr() {
-                add_all(env, temp_dict);
-                crate::value::reovim_tv_dict_free(temp_dict);
-            }
+            add_all(&env, &temporary);
+            temporary.clear();
             if pty {
                 for key in PTY_IGNORED_ENV_VARS {
-                    remove(env, key);
+                    remove(&mut env, key);
                 }
                 if reovim_base::option_values::TERMGUICOLORS.get() {
                     env.add_text(b"COLORTERM", Some(c"truecolor"));
@@ -49,16 +48,16 @@ pub unsafe fn reovim_job_environment(
             }
         }
         if pty && !term.is_null() {
-            replace(env, c"TERM", CStr::from_ptr(term.cast()));
+            replace(&mut env, c"TERM", CStr::from_ptr(term.cast()));
         }
         if address {
             let name = job_server();
             if *name != 0 {
-                replace(env, c"NVIM", CStr::from_ptr(name.cast()));
+                replace(&mut env, c"NVIM", CStr::from_ptr(name.cast()));
             }
         }
-        if let Some(custom_dict) =
-            custom.and_then(|custom| TypvalRef::from_ref(custom).as_dict_ptr())
+        if let Some((custom, custom_dict)) =
+            custom.and_then(|custom| Some((custom, TypvalRef::from_ref(custom).as_dict_ptr()?)))
         {
             if MICROSOFT {
                 crate::value::each_dict(custom_dict, |_, item| {
@@ -66,12 +65,12 @@ pub unsafe fn reovim_job_environment(
                         CStr::from_ptr(crate::value::dict_key(item).cast()),
                     );
                     let text = safe_tv::get_string(&(*item).value);
-                    replace(env, CStr::from_ptr(key.cast()), text);
+                    replace(&mut env, CStr::from_ptr(key.cast()), text);
                     crate::allocation::xfree(key.cast());
                     true
                 });
             } else {
-                add_all(env, custom_dict);
+                add_all(&env, custom);
             }
         }
         if pty {
@@ -93,11 +92,10 @@ pub unsafe fn reovim_job_environment(
 pub mod job_environment_funcs_retired;
 
 /// Copies the items of `from` into `env`.
-fn add_all(env: *mut Dict, from: *mut Dict) {
-    let dict = |dict| crate::value::Value::new(crate::value::TypedPayload::Dict(dict));
+fn add_all(env: &OwnedDict, from: &Value) {
     crate::value::dict_walk::extend_dict(
-        &dict(env),
-        &dict(from),
+        &env.as_value(),
+        from,
         crate::value::dict_walk::ExtendAction::Force,
     );
 }

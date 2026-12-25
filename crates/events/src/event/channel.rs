@@ -26,8 +26,9 @@ use crate::{
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
     },
     value::{
-        self, Callback, Dict, List, Payload, TypedPayload, Value,
+        Callback, Dict, List, Payload, TypedPayload, Value,
         abi_types::CallbackReader as Reader,
+        owned::{Owned, OwnedDict, OwnedList},
     },
 };
 use core::{
@@ -1020,14 +1021,14 @@ pub(crate) fn send(
         written
     }
 }
-fn buffer_list(bytes: &[u8]) -> *mut List {
+fn buffer_list(bytes: &[u8]) -> OwnedList {
     // SAFETY: Allocates a Vim `List` on the main thread and encodes `bytes` into it.
     unsafe {
-        let list = List::alloc_new(LIST_LEN);
+        let mut list = OwnedList::share(List::alloc_new(LIST_LEN));
         list.append_bytes(b"");
         if !bytes.is_empty() {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(
-                ptr::from_mut(list).cast(),
+                list.as_ptr().cast(),
                 bytes.as_ptr(),
                 bytes.len(),
             );
@@ -1152,8 +1153,8 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
                                 &[]
                             }
                         };
-                        let list = buffer_list(bytes);
-                        (*dict).add_list(name, &mut *list);
+                        let mut list = buffer_list(bytes);
+                        (*dict).add_list(name, &mut list);
                     } else {
                         let kind_cstr = crate::autocmd::opt_cstr(kind);
                         retired::channel_error(retired::ChannelError::DuplicateStreamKey {
@@ -1223,7 +1224,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
     unsafe {
         let mut argv = [value(); 4];
         argv[0] = Value::new(TypedPayload::Number((*ch.cast::<ChannelRepr>()).id as i64));
-        let has_reader = slot.is_some();
+        let mut lines = None;
         let callback = match slot {
             Some(s) => {
                 let reader_ref = (*ch.cast::<ChannelRepr>()).reader_mut(s);
@@ -1235,9 +1236,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
                 } else {
                     &[]
                 };
-                let list = buffer_list(bytes);
-                (*list).refs += 1;
-                argv[1] = Value::new(TypedPayload::List(list));
+                argv[1] = lines.insert(buffer_list(bytes)).as_value();
                 garray::reovim_ga_clear(&raw mut reader_ref.buffer);
                 argv[2].data = Payload {
                     string: reader_ref.kind.cast_mut(),
@@ -1262,9 +1261,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
             &mut ret,
         );
         crate::value::typval_retired::entry_tv_clear(&mut ret);
-        if has_reader {
-            value::reovim_tv_list_unref(argv[1].list_ptr());
-        }
+        drop(lines);
     }
 }
 pub(crate) fn terminal_alloc(buf: *mut c_void, ch: Channel) {
@@ -1614,6 +1611,7 @@ pub(crate) fn job_start(
 ) -> Channel {
     // SAFETY: Caller obeys the Neovim `channel_job_start` C ABI and transfers ownership of `out`/`err`/`on_exit`.
     unsafe {
+        let env = OwnedDict::from_raw(env);
         let ch = alloc(StreamKind::Job as i32);
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let (p, proc_in, proc_out, proc_err, ch_events) = live.with_mut(|ch_ref| {
@@ -1632,9 +1630,6 @@ pub(crate) fn job_start(
             if detach {
                 retired::channel_error(retired::ChannelError::PtyDetach);
                 reovim_shell_free_argv(argv);
-                if !env.is_null() {
-                    value::reovim_tv_dict_free(env);
-                }
                 destroy_early(live);
                 *status = 0;
                 return ptr::null_mut();
@@ -1666,7 +1661,11 @@ pub(crate) fn job_start(
         write(p, crate::event::proc_host::EVENTS, ch_events);
         write(p, proc_host::DETACH, detach);
         write(p, PROCESS_CWD, cwd);
-        write(p, PROCESS_ENV, env);
+        write(
+            p,
+            PROCESS_ENV,
+            env.as_ref().map_or(ptr::null_mut(), Owned::as_ptr),
+        );
         write(p, PROCESS_OVERLAPPED, overlapped);
         if WINDOWS {
             write(p, PROCESS_NOINHERIT, true);
@@ -1700,19 +1699,13 @@ pub(crate) fn job_start(
                 name: Some(cmd.as_c_str()),
                 errno: result,
             });
-            let env = read::<*mut Dict>(p, PROCESS_ENV);
-            if !env.is_null() {
-                value::reovim_tv_dict_free(env);
-            }
+            drop(env);
             destroy_early(live);
             *status = read::<i32>(p, proc_host::STATUS) as i64;
             return ptr::null_mut();
         }
         drop(cmd);
-        let env = read::<*mut Dict>(p, PROCESS_ENV);
-        if !env.is_null() {
-            value::reovim_tv_dict_free(env);
-        }
+        drop(env);
         if has_in {
             wstream::reovim_event_wstream_wstream_init(proc_in, 0);
         }

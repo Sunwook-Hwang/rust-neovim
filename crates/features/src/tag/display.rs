@@ -415,7 +415,7 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
     unsafe {
         let mut name = [0u8; 129];
         let mut fname = Vec::with_capacity(super::files::MAX_PATH + 1);
-        let list = value::List::alloc_new(0);
+        let mut list = value::owned::OwnedList::new();
         // The pattern of the last match that had one, NUL-terminated. An entry at line 0 gets it
         // too: with a pattern, even an empty one, the entry is valid and :lnext goes there.
         let mut pattern = vec![0];
@@ -464,12 +464,12 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
         title.push(0);
         crate::quickfix::lifecycle::reovim_qf_set_errors(
             *super::retired::curwin_ptr(),
-            list,
+            list.as_ptr(),
             i32::from(b' '),
             title.as_mut_ptr(),
             ptr::null_mut(),
         );
-        value::reovim_tv_list_free(list);
+        drop(list);
         1
     }
 }

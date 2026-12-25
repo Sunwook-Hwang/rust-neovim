@@ -9,8 +9,8 @@ use crate::{
     os_shell::utfc_ptr2len,
     paths::{full_name_save, native::path_tail_slice},
     value::{
-        BOOL, Callback, List, STRING, TypedPayload, Value, reovim_tv_list_copy,
-        reovim_tv_list_find_str, reovim_tv_list_free,
+        BOOL, Callback, LIST, STRING, TypedPayload, Value, owned::OwnedList,
+        reovim_tv_list_find_str,
     },
 };
 use core::{
@@ -995,7 +995,7 @@ pub fn reovim_find_callback() -> *mut Callback {
         native::find_callback()
     }
 }
-fn call_findfunc(pattern: &CStr, complete: bool) -> *mut List {
+fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
     // SAFETY: `pattern` is NUL-terminated (callback_call reads argv as a Vimscript string)
     // and main-thread findfunc callback state is initialized.
     unsafe {
@@ -1015,15 +1015,11 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> *mut List {
         let status = native::callback_call(cb, 2, args.as_mut_ptr(), &raw mut result);
         *native::context() = saved;
         native::set_textlock(native::textlock() - 1);
-        let mut list = ptr::null_mut();
+        let mut list = None;
         if status {
-            if let Some(res_list) = TypvalRef::from_ref(&result).as_list_ptr() {
-                list = reovim_tv_list_copy(
-                    ptr::null(),
-                    res_list,
-                    false,
-                    super::ex_docmd_retired::get_copyID(),
-                );
+            if result.kind == LIST {
+                let copy_id = super::ex_docmd_retired::get_copyID();
+                list = result.as_list_mut().and_then(|names| names.copy(copy_id));
             } else {
                 emsg_cstr(filename_error_cstr(12));
             }
@@ -1039,20 +1035,15 @@ fn collect_list_strings<'a>(list: ListRef<'a>) -> Vec<&'a [u8]> {
 
 /// The names that `'findfunc'` gives for `pattern`, or `None` when it gives no list or an empty one.
 pub fn reovim_expand_findfunc(pattern: &CStr) -> Option<FoundNames> {
-    let list = call_findfunc(pattern, true);
-    // SAFETY: `list` is null or a list that only this function has; it is freed once.
-    unsafe {
-        let names = ListRef::from_ptr(list)?;
-        let found = (!names.is_empty()).then(|| {
-            let mut found = FoundNames::with_room(names.len() as usize);
-            for name in collect_list_strings(names) {
-                found.push(name);
-            }
-            found
-        });
-        reovim_tv_list_free(list);
+    let list = call_findfunc(pattern, true)?;
+    let names = ListRef::from_ref(&list);
+    (!names.is_empty()).then(|| {
+        let mut found = FoundNames::with_room(names.len() as usize);
+        for name in collect_list_strings(names) {
+            found.push(name);
+        }
         found
-    }
+    })
 }
 
 fn format_findfunc_error(more: bool, pattern: &[u8]) -> Option<std::ffi::CString> {
@@ -1078,29 +1069,17 @@ pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> *mut u8 {
     pat_buf.push(0);
     let pat_cstr = CStr::from_bytes_until_nul(&pat_buf).unwrap_or(c"");
     let list = call_findfunc(pat_cstr, false);
-    // SAFETY: `list` is null or an owned `List` returned by `call_findfunc` and freed once below.
-    unsafe {
-        let n = ListRef::from_ptr(list).map_or(0, |l| l.len());
-        let mut result = ptr::null_mut();
-        if n == 0 {
-            if let Some(msg) = format_findfunc_error(false, pattern) {
-                emsg_cstr(&msg);
-            }
-        } else if count > n {
-            if let Some(msg) = format_findfunc_error(true, pattern) {
-                emsg_cstr(&msg);
-            }
-        } else {
-            let found = list.as_ref().and_then(|list| list.find(count - 1));
-            if let Some(bytes) = found.and_then(|found| TypvalRef::from_ref(found).as_str_bytes()) {
-                result = reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
-            }
+    let n = list.as_ref().map_or(0, |list| list.len());
+    if n == 0 || count > n {
+        if let Some(msg) = format_findfunc_error(n != 0, pattern) {
+            emsg_cstr(&msg);
         }
-        if !list.is_null() {
-            reovim_tv_list_free(list);
-        }
-        result
+        return ptr::null_mut();
     }
+    list.as_ref()
+        .and_then(|list| list.find(count - 1))
+        .and_then(|found| TypvalRef::from_ref(found).as_str_bytes())
+        .map_or(ptr::null_mut(), crate::value::duplicate_bytes)
 }
 pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *const u8 {
     // SAFETY: the callback slot belongs to the live buffer; the name is an owned allocation.
@@ -1277,7 +1256,7 @@ mod tests {
         use crate::value::NUMBER;
         let s1 = b"alpha.rs\0";
         let s2 = b"beta.rs\0";
-        let mut list = List::default();
+        let mut list = crate::value::List::default();
         for payload in [
             TypedPayload::Text(s1.as_ptr().cast_mut()),
             TypedPayload::Number(99),

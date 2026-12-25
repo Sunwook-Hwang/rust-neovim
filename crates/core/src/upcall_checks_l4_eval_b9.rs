@@ -111,7 +111,7 @@ c!(reovim_upcall_l4e_v_patch, (U, U, U));
 c!(reovim_upcall_l4e_v_charconvert, (U, U, U, U) -> N);
 c!(reovim_upcall_l4e_v_get_var_value, (U) -> *mut u8);
 c!(reovim_upcall_l4e_v_reset_options, ());
-r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> *mut crate::value::List);
+r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
 c!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict);
 c!(reovim_upcall_l4e_v_internal_str, (U, *mut u8));
 c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);

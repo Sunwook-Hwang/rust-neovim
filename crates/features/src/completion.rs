@@ -2223,28 +2223,26 @@ fn expand_user_defined(
     }
     Some(found)
 }
-safe_export!(user_list_names, (list:*mut crate::value::List) -> FoundNames, {
+fn user_list_names(list: &crate::value::List) -> FoundNames {
     let mut found = FoundNames::default();
-    if let Some(list_ref) = ListRef::from_ptr(list) {
-        for item in list_ref.iter() {
-            if let Some(text) = item.as_str_ptr() { found.push(bytes(text)); }
-        }
+    for text in ListRef::from_ref(list)
+        .iter()
+        .filter_map(|item| item.as_str_bytes())
+    {
+        found.push(text);
     }
-    crate::value::reovim_tv_list_unref(list);
     found
-});
+}
 safe_export!(expand_user_list, (xp:&Expand) -> Option<FoundNames>, {
     let list = reovim_call_user_expand_func(crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist,xp).cast::<crate::value::List>();
-    (!list.is_null()).then(|| user_list_names(list))
+    crate::value::owned::OwnedList::from_raw(list).map(|list| user_list_names(&list))
 });
 safe_export!(expand_user_lua, (xp:&Expand) -> Option<FoundNames>, {
     let mut value = crate::value::Value::new(TypedPayload::Unknown);
     crate::upcalls::reovim_lua_user_expand(xp,&mut value);
-    let Some(list) = TypvalRef::from_ref(&value).as_list_ptr() else {
-        TypvalMut::from_mut(&mut value).clear();
-        return None;
-    };
-    Some(user_list_names(list))
+    let names = value.as_list().map(user_list_names);
+    value.clear();
+    names
 });
 fn cached_name(names: &[CString], index: i32) -> *mut u8 {
     usize::try_from(index)
@@ -3496,21 +3494,16 @@ pub fn reovim_script_get(command: &mut ExCommand<'_>) -> Option<Vec<u8>> {
     if !argument.starts_with(b"<<") || command.source.get().is_none() {
         return (!skip).then(|| argument.to_vec());
     }
-    let list = crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command, 2, true);
-    // SAFETY: The list is null or owned here.
-    unsafe {
-        let lines = ListRef::from_ptr(list)?;
-        let mut script = Vec::new();
-        if !skip {
-            let mut number = [0u8; 65];
-            for line in lines.iter() {
-                script.extend_from_slice(bytes(line.to_cstr_or_empty(&mut number)));
-                script.push(b'\n');
-            }
-        }
-        crate::value::reovim_tv_list_free(list);
-        (!skip).then_some(script)
+    let list = crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command, 2, true)?;
+    if skip {
+        return None;
     }
+    let mut script = Vec::new();
+    for line in list.iter().filter_map(|line| line.as_text()) {
+        script.extend_from_slice(line.to_bytes());
+        script.push(b'\n');
+    }
+    Some(script)
 }
 /// The completion that belongs to a command line under edit (`xpc` of `CommandLineState`).
 fn state_expansion<'a>(state: *mut c_void) -> &'a Expand {

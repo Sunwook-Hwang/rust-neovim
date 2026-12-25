@@ -341,13 +341,13 @@ unsafe extern "Rust" {
     /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
     pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
-    /// Reads the here-document whose marker is at byte `at` of the argument of `command`; null when
-    /// it is wrong. The caller owns the list.
+    /// Reads the here-document whose marker is at byte `at` of the argument of `command`; `None`
+    /// when it is wrong.
     pub safe fn reovim_upcall_l4e_v_heredoc(
         command: &mut crate::value::ex_command::ExCommand<'_>,
         at: usize,
         script: B,
-    ) -> *mut crate::value::List;
+    ) -> Option<crate::value::owned::OwnedList>;
     pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
     pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);

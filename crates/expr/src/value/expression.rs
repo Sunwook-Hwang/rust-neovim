@@ -1974,26 +1974,23 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
     // SAFETY: retains dictionary during callbacks; `key` is NUL-terminated; queue iteration saves `next` before callbacks.
     unsafe {
         let key_cstr = CStr::from_ptr(key.cast());
-        let Some(mut owned_data) = crate::value::DictMut::alloc_owned() else {
-            return;
-        };
+        let mut data = crate::value::owned::OwnedDict::new();
         if let Some(nv) = new_value.as_ref() {
-            owned_data.add_copy(b"new", nv);
+            data.add_copy(b"new", nv);
         }
         if let Some(ov) = old_value.as_ref()
             && ov.kind != UNKNOWN
         {
-            owned_data.add_copy(b"old", ov);
+            data.add_copy(b"old", ov);
         }
-        let data = owned_data.into_raw();
         let mut key_val = empty_value();
         ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
         let mut args = [
             Value::new(TypedPayload::Dict(d)),
             key_val,
-            Value::new(TypedPayload::Dict(data)),
+            data.as_value(),
         ];
-        (*d).refs += 1;
+        let held = crate::value::owned::OwnedDict::share(&mut *d);
         let head = ptr::addr_of_mut!((*d).watchers);
         let mut node = (*head).next;
         let mut any_free = false;
@@ -2027,9 +2024,9 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
                 node = next;
             }
         }
-        dict_unref(d);
+        drop(held);
         clear_val(&mut args[1]);
-        clear_val(&mut args[2]);
+        drop(data);
     }
 });
 fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {

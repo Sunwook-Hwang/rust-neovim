@@ -36,11 +36,6 @@ use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
 
-#[inline]
-pub(super) extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
-    // SAFETY: `l` is a valid `list_T*` (or null) on the editor main thread.
-    unsafe { crate::value::typval_retired::entry_tv_list_unref(l.cast()) }
-}
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped;
 
 /// `IOSIZE`
@@ -99,8 +94,6 @@ pub(super) fn stacktrace() -> *mut c_void {
         list.cast()
     }
 }
-
-use tv_list_unref as reovim_exception_list_unref;
 
 extern "C-unwind" fn reovim_exception_set_string(kind: i32, value: *const u8, length: isize) {
     // SAFETY: `value` is a valid string pointer (or null when `length == -1`) on the editor main thread.
@@ -295,10 +288,6 @@ pub mod life {
     #[inline(always)]
     pub(crate) fn io_size() -> usize {
         IOSIZE
-    }
-    #[inline(always)]
-    pub(crate) fn list_unref() -> extern "C-unwind" fn(*mut c_void) {
-        reovim_exception_list_unref
     }
     #[inline(always)]
     pub(crate) fn set_string() -> extern "C-unwind" fn(i32, *const u8, isize) {

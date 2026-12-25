@@ -3,6 +3,7 @@ use super::lvalue::{LValue, LvalueError};
 use super::option_value::OptionRef;
 use super::*;
 use crate::value::list_walk::ListWalk;
+use crate::value::owned::OwnedList;
 use core::ffi::CStr;
 use core::mem::offset_of;
 use reovim_base::line_source::SourceLine;
@@ -1200,7 +1201,7 @@ pub extern "C-unwind" fn ex_let(mut command: ExCommand<'_>) {
         let Some(lines) = heredoc(&mut command, marker, false) else {
             return;
         };
-        value = lines;
+        *value.as_mut() = lines.into();
         LetMode {
             constant,
             endchars: Some(b"="),
@@ -1447,7 +1448,7 @@ fn source_line(command: &mut ExCommand<'_>) -> userfunc::OwnedXString {
 }
 /// `heredoc_get()`: the lines after `=<<`, whose header starts at `at` of the argument of `command`.
 /// `None` after an error. `script` is for `:lua << marker`.
-pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<lvalue::OwnedValue> {
+pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<OwnedList> {
     // With line breaks in the command itself, the lines come from there.
     let inline = memchr::memchr(b'\n', &command.arg()[at..])
         .map(|line_break| command.split_arg_at(at + line_break).to_vec());
@@ -1481,9 +1482,8 @@ pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<l
         text_indent: (!parsed.trim).then(Vec::new),
         evaluate: parsed.evaluate && command.skip == 0,
         failed: false,
-        lines: lvalue::OwnedValue::empty(),
+        lines: OwnedList::new(),
     };
-    reader.lines.as_mut().alloc_list(0);
     let mut ended = false;
     if let Some(tail) = inline {
         let mut next = 0;
@@ -1520,7 +1520,7 @@ struct HeredocReader {
     evaluate: bool,
     /// An expression failed; the lines up to the marker are only skipped.
     failed: bool,
-    lines: lvalue::OwnedValue,
+    lines: OwnedList,
 }
 impl HeredocReader {
     /// Takes one line; true when it is the marker.
@@ -1539,16 +1539,13 @@ impl HeredocReader {
         let text = &line[common_prefix_len(line, indent)..];
         if self.evaluate {
             match lvalue::with_terminated(text, parser::eval_all_expr_in_str) {
-                Some(text) => self.append(&text),
+                Some(text) => self.lines.append_bytes(&text),
                 None => self.failed = true,
             }
         } else {
-            self.append(text);
+            self.lines.append_bytes(text);
         }
         false
-    }
-    fn append(&mut self, text: &[u8]) {
-        append_text(self.lines.as_mut(), text);
     }
 }
 /// Adds a String to the List that `value` holds.
@@ -2137,12 +2134,10 @@ mod vars_safe_tests {
             text_indent: (!trim).then(Vec::new),
             evaluate: false,
             failed: false,
-            lines: super::lvalue::OwnedValue::empty(),
+            lines: super::OwnedList::new(),
         };
-        reader.lines.as_mut().alloc_list(0);
         let ended = text.iter().any(|line| reader.ends_at(line));
-        let list = reader.lines.as_ref().as_list().expect("a list");
-        let lines = list.iter().filter_map(|value| value.as_text());
+        let lines = reader.lines.iter().filter_map(|value| value.as_text());
         (lines.map(|line| line.to_bytes().to_vec()).collect(), ended)
     }
 

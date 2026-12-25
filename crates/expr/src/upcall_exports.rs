@@ -223,9 +223,8 @@ mod c6b {
         command: &mut reovim_features::ex_command::ExCommand<'_>,
         at: usize,
         script: bool,
-    ) -> *mut crate::value::List {
+    ) -> Option<crate::value::owned::OwnedList> {
         ev::heredoc(command, at, script)
-            .map_or(core::ptr::null_mut(), |lines| lines.into_value().list_ptr())
     }
     e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());
     e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::set_variable_text(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
@@ -412,12 +411,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     unsafe {
         let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(single_match));
         let expr = expr.cast::<Value>();
-        let matched = List::alloc_new(10);
-        matched.refs = 1;
+        let mut matched = crate::value::owned::OwnedList::share(List::alloc_new(10));
         matched.lock = 2;
         let mut ret = Value::new(TypedPayload::Text(core::ptr::null_mut()));
         let mut args = [Value::new(TypedPayload::Unknown); 2];
-        args[0].set_payload(TypedPayload::List(matched));
+        args[0] = matched.as_value();
         if matches!((*expr).kind, 3 | 9) {
             #[repr(C, align(8))]
             struct FuncExeBuf([u8; 64]);
@@ -444,7 +442,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
             );
         }
         drop(_guard);
-        crate::value::reovim_tv_list_unref(matched);
+        drop(matched);
         let out = if ret.kind == 0 {
             core::ptr::null_mut()
         } else {

@@ -452,7 +452,7 @@ fn create_environment(
 ) -> *mut c_void {
     // SAFETY: Main-thread job environment creation with optional dict/pty pointers.
     unsafe {
-        (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(None, clear_env, is_terminal, is_rpc, pty_name)).cast()
+        (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(None, clear_env, is_terminal, is_rpc, pty_name)).into_raw().cast()
     }
 }
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;

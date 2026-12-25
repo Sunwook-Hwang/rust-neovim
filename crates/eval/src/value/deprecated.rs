@@ -107,9 +107,9 @@ builtin!(termopen, (args, ret, _data), {
     if retired::check_secure() {
         return;
     }
-    let must_free = (*args.add(1)).kind == UNKNOWN;
-    if must_free {
-        (*args.add(1)).set_payload(TypedPayload::Dict(Dict::alloc_new(0)));
+    let own_options = ((*args.add(1)).kind == UNKNOWN).then(crate::value::owned::OwnedDict::new);
+    if let Some(options) = &own_options {
+        *args.add(1) = options.as_value();
     }
     if (*args.add(1)).kind != DICT {
         crate::message::semsg_fmt(
@@ -122,9 +122,6 @@ builtin!(termopen, (args, ret, _data), {
         options.add_bool(b"term", true);
     }
     reovim_job_start(core::slice::from_raw_parts_mut(args, 2), &mut *ret);
-    if must_free {
-        reovim_tv_dict_free((*args.add(1)).dict_ptr());
-    }
 });
 builtin!(last_buffer_nr, (_args, ret, _data), {
     let mut number = 0;

@@ -1,6 +1,7 @@
 //! Frame resizing and separator allocation preserve the editor's traversal order.
 use super::switch_win_noblock;
 use super::*;
+use crate::value::owned::OwnedDict;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::ClickArea;
@@ -1453,8 +1454,8 @@ fn make_win_info_dict_owned(
     topfill: i32,
     leftcol: i32,
     skipcol: i32,
-) -> Option<DictMut<'static>> {
-    let mut d = DictMut::alloc_owned()?;
+) -> OwnedDict {
+    let mut d = OwnedDict::new();
     for (key, value) in [
         (b"width".as_slice(), width),
         (b"height".as_slice(), height),
@@ -1465,7 +1466,7 @@ fn make_win_info_dict_owned(
     ] {
         d.add_number(key, i64::from(value));
     }
-    Some(d)
+    d
 }
 #[allow(non_snake_case)]
 pub extern "C" fn reovim_make_win_info_dict(
@@ -1476,8 +1477,7 @@ pub extern "C" fn reovim_make_win_info_dict(
     leftcol: i32,
     skipcol: i32,
 ) -> *mut Dict {
-    make_win_info_dict_owned(width, height, topline, topfill, leftcol, skipcol)
-        .map_or(ptr::null_mut(), DictMut::into_raw)
+    make_win_info_dict_owned(width, height, topline, topfill, leftcol, skipcol).into_raw()
 }
 fn check_window_scroll_resize(
     mut size_count: Option<&mut i32>,
@@ -1544,13 +1544,11 @@ fn check_window_scroll_resize(
         {
             let delta =
                 fields.map(|(source, previous)| live_win.read(source) - live_win.read(previous));
-            let Some(dictionary) = make_win_info_dict_owned(
+            let dictionary = make_win_info_dict_owned(
                 delta[0], delta[1], delta[2], delta[3], delta[4], delta[5],
-            ) else {
-                break;
-            };
+            );
             let key = WindowDecimal::new(i64::from(live_win.read(win::HANDLE)));
-            if !ev.add_owned_dict(key.digits(), dictionary) {
+            if !ev.insert(key.digits(), dictionary.into()) {
                 break;
             }
             for (total, change) in totals.iter_mut().zip(delta) {
@@ -1559,12 +1557,11 @@ fn check_window_scroll_resize(
         }
         window = live_win.into_next();
     }
-    if let Some(ev) = event.as_mut()
-        && let Some(all) = make_win_info_dict_owned(
+    if let Some(ev) = event.as_mut() {
+        let all = make_win_info_dict_owned(
             totals[0], totals[1], totals[2], totals[3], totals[4], totals[5],
-        )
-    {
-        let _ = ev.add_owned_dict(b"all", all);
+        );
+        let _ = ev.insert(b"all", all.into());
     }
 }
 export!(scroll_resize reovim_check_window_scroll_resize, check_window_scroll_resize);
@@ -4159,8 +4156,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         let variables = live_win.read(win::VARS).cast::<Dict>();
         super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
-        (*variables).leave_scope();
-        crate::value::reovim_tv_dict_unref(variables);
+        drop((*variables).leave_scope());
         if live_state::previous_window_id() == id {
             live_state::set_previous_window(None);
         }
@@ -4903,10 +4899,9 @@ fn may_trigger_win_scrolled_resized() {
         if let Some(windows) = windows.as_deref_mut() {
             check_window_scroll_resize(None, None, None, Some(windows.into()), None);
         }
-        let mut scroll_dict = ptr::null_mut();
-        if scroll {
-            scroll_dict = ptr::from_mut(Dict::alloc_new(1));
-            check_window_scroll_resize(None, None, None, None, DictMut::from_raw(scroll_dict));
+        let mut scroll_dict = scroll.then(OwnedDict::new);
+        if let Some(sizes) = scroll_dict.as_deref_mut() {
+            check_window_scroll_resize(None, None, None, None, Some(sizes.into()));
         }
         snapshot_windows_scroll_size();
         RECURSIVE.store(true, Ordering::Relaxed);
@@ -4939,16 +4934,16 @@ fn may_trigger_win_scrolled_resized() {
             }
             super::host::restore_event(&mut *event, &mut save);
         }
-        if scroll {
+        if let Some(sizes) = scroll_dict {
             let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
             crate::value::dict_walk::extend_dict(
                 &crate::value::Value::new(crate::value::TypedPayload::Dict(event)),
-                &crate::value::Value::new(crate::value::TypedPayload::Dict(scroll_dict)),
+                &sizes.as_value(),
                 crate::value::dict_walk::ExtendAction::Keep,
             );
             (*event).set_keys_readonly();
-            reovim_tv_dict_unref(scroll_dict);
+            drop(sizes);
             super::host::autocmd_named(
                 super::EVENT_WINSCROLLED,
                 Some(scroll_name.as_c_str()),
