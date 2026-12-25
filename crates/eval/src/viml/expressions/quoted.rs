@@ -153,10 +153,11 @@ pub struct Token {
     pub(super) data: TokenData,
 }
 #[derive(Clone, Copy)]
-struct QuotedToken {
-    start: Position,
-    length: usize,
-    closed: bool,
+pub(crate) struct QuotedToken {
+    pub(crate) start: Position,
+    pub(crate) length: usize,
+    pub(crate) double: bool,
+    pub(crate) closed: bool,
 }
 #[derive(Clone, Copy)]
 struct Shift {
@@ -278,85 +279,79 @@ fn decode_double_quoted_escape(src: &[u8], position: &mut usize, buf: &mut Vec<u
     }
     unrecognized
 }
-/// # Safety
-/// Token is a string token in the reader's buffered line. Its closed flag and span
-/// come from the lexer; node owns its resulting allocation after this call.
-pub(crate) unsafe fn reovim_viml_quoted_string(
+pub(crate) fn reovim_viml_quoted_string(
     state: &mut State,
     node: &mut Node,
-    token: Token,
+    token: QuotedToken,
     invalid: bool,
 ) {
-    // SAFETY: Caller guarantees `state`, `node`, and `token` span a valid buffered line in the reader.
-    unsafe {
-        if state.line_bytes(token.start.line).is_none() {
-            return;
+    let Some(end) = token.length.checked_sub(usize::from(token.closed)) else {
+        return;
+    };
+    let Some(src_end) = token.start.column.checked_add(end) else {
+        return;
+    };
+    if state
+        .line_bytes(token.start.line)
+        .and_then(|line| line.get(token.start.column..src_end))
+        .is_none()
+    {
+        return;
+    }
+    let groups = quote_highlight_groups(token.double, invalid);
+    highlight(state, token.start.line, token.start.column, 1, groups.quote);
+    let Some(src) = state
+        .line_bytes(token.start.line)
+        .and_then(|line| line.get(token.start.column..src_end))
+    else {
+        return;
+    };
+    let mut shifts: Vec<Shift> = Vec::new();
+    let mut buf: Vec<u8> = Vec::with_capacity(end.saturating_sub(1));
+    let mut position = 1;
+    let special = if token.double { b'\\' } else { b'\'' };
+    while position < end {
+        let start = position;
+        position += find_next_special(&src[position..], special);
+        if position > start {
+            buf.extend_from_slice(&src[start..position]);
         }
-        let closed = token.data.closed;
-        let end = token.length - usize::from(closed);
-        let double = token.kind == 16;
-        let groups = quote_highlight_groups(double, invalid);
-        highlight(state, token.start.line, token.start.column, 1, groups.quote);
-        let Some(line) = state.line_bytes(token.start.line) else {
-            return;
-        };
-        let src = &line[token.start.column..token.start.column + end];
-        let mut shifts: Vec<Shift> = Vec::new();
-        let mut buf: Vec<u8> = Vec::with_capacity(end - 1);
-        let mut position = 1;
-        let special = if double { b'\\' } else { b'\'' };
-        while position < end {
-            let start = position;
-            position += find_next_special(&src[position..], special);
-            if position > start {
-                buf.extend_from_slice(&src[start..position]);
-            }
+        if position == end {
+            break;
+        }
+        let original = position;
+        let mut unrecognized = false;
+        if !token.double {
+            buf.push(src[position]);
+            position += 2;
+        } else {
+            position += 1;
             if position == end {
+                buf.push(src[original]);
                 break;
             }
-            let original = position;
-            let mut unrecognized = false;
-            if !double {
-                buf.push(src[position]);
-                position += 2;
-            } else {
-                position += 1;
-                if position == end {
-                    buf.push(src[original]);
-                    break;
-                }
-                unrecognized = decode_double_quoted_escape(src, &mut position, &mut buf);
-            }
-            if state.has_colors() {
-                shifts.push(Shift {
-                    start: token.start.column + original,
-                    length: position - original,
-                    unknown: unrecognized,
-                });
-            }
+            unrecognized = decode_double_quoted_escape(src, &mut position, &mut buf);
         }
-        let size = buf.len();
-        let output = if size == 0 {
-            ptr::null_mut()
-        } else {
-            crate::allocation::xmemdupz(buf.as_ptr().cast(), size).cast::<u8>()
-        };
-        node.data.string = StringValue {
-            value: output,
-            size,
-        };
-        apply_quote_highlights(
-            state,
-            QuotedToken {
-                start: token.start,
-                length: token.length,
-                closed,
-            },
-            end,
-            &shifts,
-            &groups,
-        );
+        if state.has_colors() {
+            shifts.push(Shift {
+                start: token.start.column + original,
+                length: position - original,
+                unknown: unrecognized,
+            });
+        }
     }
+    let size = buf.len();
+    let output = if size == 0 {
+        ptr::null_mut()
+    } else {
+        // SAFETY: `buf` is a live slice of `size > 0` bytes; `node` owns the returned buffer.
+        unsafe { crate::allocation::xmemdupz(buf.as_ptr().cast(), size).cast::<u8>() }
+    };
+    node.data.string = StringValue {
+        value: output,
+        size,
+    };
+    apply_quote_highlights(state, token, end, &shifts, &groups);
 }
 crate::foundations::layout!(
     reovim_parser_token_layout,

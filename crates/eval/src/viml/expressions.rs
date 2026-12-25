@@ -198,7 +198,7 @@ crate::foundations::layout!(reovim_final_layout_55, Ast { error, root });
 
 mod quoted;
 pub use quoted::Token;
-pub(crate) use quoted::reovim_viml_quoted_string;
+pub(crate) use quoted::{QuotedToken, reovim_viml_quoted_string};
 
 const NODE_PROPERTIES: [(i32, i32); 39] = [
     (0, 110),  // kExprNodeMissing

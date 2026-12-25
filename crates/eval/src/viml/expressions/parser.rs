@@ -1049,7 +1049,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     }
                     15 | 16 => {
                         let double = token_kind == 16;
-                        if !token.data.closed {
+                        let closed = token.data.closed;
+                        if !closed {
                             if double {
                                 error!(c"E114: Missing double quote: %.*s");
                             } else {
@@ -1061,7 +1062,17 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         }
                         let node = new!(if double { 27 } else { 26 });
                         *top = node;
-                        reovim_viml_quoted_string(&mut *state, &mut *node, token, invalid);
+                        reovim_viml_quoted_string(
+                            &mut *state,
+                            &mut *node,
+                            QuotedToken {
+                                start: token.start,
+                                length: token.length,
+                                double,
+                                closed,
+                            },
+                            invalid,
+                        );
                         wanted = 0;
                     }
                     26 => {
