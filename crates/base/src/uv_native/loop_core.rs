@@ -1,4 +1,4 @@
-//! Native `uv_loop_t` event loop core (`uv_loop_*`, `uv_run`, `uv_stop`, `uv_walk`, `uv_now`, `uv_metrics_*`).
+//! Native `uv_loop_t` event loop core (`uv_loop_*`, `uv_run`, `uv_stop`, `uv_walk`).
 
 use core::cmp::Ordering as CmpOrdering;
 use core::ffi::{c_int, c_void};
@@ -24,8 +24,6 @@ const UV_RUN_DEFAULT: i32 = 0;
 const UV_RUN_ONCE: i32 = 1;
 const UV_RUN_NOWAIT: i32 = 2;
 
-#[cfg(test)]
-const UV_METRICS_IDLE_TIME: i32 = 1;
 const TOKEN_WAKEUP: usize = usize::MAX;
 
 pub struct Completion {
@@ -97,24 +95,11 @@ impl PartialOrd for TimerEntry {
     }
 }
 
-#[repr(C)]
-struct UvMetrics {
-    loop_count: u64,
-    events: u64,
-    events_waiting: u64,
-    reserved: [*mut c_void; 13],
-}
-
 pub struct LoopInner {
     poller: Poller,
     wakeup_rd: File,
     now_ms: u64,
     stop_flag: bool,
-    track_idle_time: bool,
-    idle_time_ns: u64,
-    loop_count: u64,
-    events_total: u64,
-    events_waiting: u64,
     active_handles: u32,
     active_reqs: u32,
     next_timer_id: u64,
@@ -369,17 +354,6 @@ impl NativeLoop {
     #[cfg(test)]
     pub fn timer_heap_len(&self) -> usize {
         self.inner().timers.len()
-    }
-
-    #[cfg(test)]
-    fn configure_option(&mut self, option: i32) -> i32 {
-        match option {
-            UV_METRICS_IDLE_TIME => {
-                self.inner_mut().track_idle_time = true;
-                0
-            }
-            _ => -EINVAL,
-        }
     }
 
     pub fn inc_active_handles(&mut self) {
@@ -704,11 +678,6 @@ pub unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
         wakeup_rd,
         now_ms: uv_hrtime() / 1_000_000,
         stop_flag: false,
-        track_idle_time: false,
-        idle_time_ns: 0,
-        loop_count: 0,
-        events_total: 0,
-        events_waiting: 0,
         active_handles: 0,
         active_reqs: 0,
         next_timer_id: 0,
@@ -779,42 +748,12 @@ pub unsafe fn uv_stop(loop_: *mut c_void) {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub unsafe fn uv_now(loop_: *const c_void) -> u64 {
-    if loop_.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller supplies an initialized `NativeLoop`.
-    unsafe { (*loop_.cast::<NativeLoop>()).now_ms() }
-}
-
-/// # Safety
-/// `loop_` must point to an initialized `NativeLoop`.
-pub unsafe fn uv_update_time(loop_: *mut c_void) {
-    if loop_.is_null() {
-        return;
-    }
-    // SAFETY: Caller supplies an initialized `NativeLoop`.
-    unsafe { (*loop_.cast::<NativeLoop>()).update_time() }
-}
-
-/// # Safety
-/// `loop_` must point to an initialized `NativeLoop`.
 pub unsafe fn uv_backend_fd(loop_: *const c_void) -> i32 {
     if loop_.is_null() {
         return -1;
     }
     // SAFETY: Caller supplies an initialized `NativeLoop`.
     unsafe { (*loop_.cast::<NativeLoop>()).inner().poller.backend_fd() }
-}
-
-/// # Safety
-/// `loop_` must point to an initialized `NativeLoop`.
-pub unsafe fn uv_backend_timeout(loop_: *const c_void) -> i32 {
-    if loop_.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller supplies an initialized `NativeLoop`.
-    unsafe { (*loop_.cast::<NativeLoop>().cast_mut()).compute_timeout() }
 }
 
 /// # Safety
@@ -838,35 +777,6 @@ pub unsafe fn uv_walk(
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub unsafe fn uv_metrics_idle_time(loop_: *mut c_void) -> u64 {
-    if loop_.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller supplies an initialized `NativeLoop`.
-    unsafe { (*loop_.cast::<NativeLoop>()).inner().idle_time_ns }
-}
-
-/// # Safety
-/// `loop_` must be an initialized `NativeLoop`; `metrics` must point to writable `uv_metrics_t`.
-pub unsafe fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -> i32 {
-    if loop_.is_null() || metrics.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies valid `NativeLoop` and `UvMetrics` storage.
-    unsafe {
-        let inner = (*loop_.cast::<NativeLoop>()).inner();
-        metrics.cast::<UvMetrics>().write(UvMetrics {
-            loop_count: inner.loop_count,
-            events: inner.events_total,
-            events_waiting: inner.events_waiting,
-            reserved: [ptr::null_mut(); 13],
-        });
-    }
-    0
-}
-
-/// # Safety
-/// `loop_` must point to an initialized `NativeLoop`.
 pub unsafe fn uv_run(loop_: *mut c_void, mode: i32) -> i32 {
     if loop_.is_null() {
         return -EINVAL;
@@ -879,7 +789,6 @@ pub unsafe fn uv_run(loop_: *mut c_void, mode: i32) -> i32 {
             lp.update_time();
         }
         while r && !lp.inner().stop_flag {
-            lp.inner_mut().loop_count = lp.inner().loop_count.wrapping_add(1);
             lp.run_timers();
             lp.run_completions();
             let idles = lp.inner().idles.clone();
@@ -893,19 +802,8 @@ pub unsafe fn uv_run(loop_: *mut c_void, mode: i32) -> i32 {
                 lp.compute_timeout()
             };
 
-            let track = lp.inner().track_idle_time;
-            let poll_start = if track { uv_hrtime() } else { 0 };
             let mut ready = core::mem::take(&mut lp.inner_mut().ready_buf);
             let _ = lp.inner().poller.poll(timeout, &mut ready);
-            if track {
-                lp.inner_mut().idle_time_ns = lp
-                    .inner()
-                    .idle_time_ns
-                    .saturating_add(uv_hrtime().saturating_sub(poll_start));
-            }
-            let ev_count = ready.len() as u64;
-            lp.inner_mut().events_waiting = ev_count;
-            lp.inner_mut().events_total = lp.inner().events_total.wrapping_add(ev_count);
 
             let mut woke = false;
             for ev in &ready {
@@ -1029,7 +927,6 @@ mod tests {
         // SAFETY: All stack handles outlive `uv_run` and `uv_loop_close`.
         unsafe {
             assert_eq!(uv_loop_init((&raw mut lp).cast()), 0);
-            assert_eq!(lp.configure_option(UV_METRICS_IDLE_TIME), 0);
 
             let lp_ptr = (&raw mut lp).cast::<c_void>();
             let timer_ptr = (&raw mut timer).cast::<c_void>();
