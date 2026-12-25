@@ -14,13 +14,6 @@ pub use super::grid_put_linebuf as reovim_grid_grid_put_linebuf;
 pub use super::schar_from_char as reovim_grid_schar_from_char;
 use super::*;
 /// # Safety
-/// `g` is a valid writable `Grid` pointer on the main editor thread.
-pub unsafe extern "C" fn reovim_grid_screengrid_line_start(g: *mut Grid, row: i32, col: i32) {
-    // SAFETY: Caller passes a live mutable `Grid`.
-    unsafe { super::screengrid_line_start(&mut *g, row, col) };
-}
-
-/// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) {
     unsafe {

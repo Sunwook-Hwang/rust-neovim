@@ -822,7 +822,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let buffer = scratch.buffer.as_slice();
     let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
     let start_column = column;
-    if !ui_event { crate::grid::controller::abi::reovim_grid_screengrid_line_start(grid.cast(), row, 0); }
+    if !ui_event { crate::grid::controller::screengrid_line_start(&mut *grid.cast(), row, 0); }
     let mut current_attribute = attribute;
     let mut current_group = group;
     // Builder highlight arrays end with a record whose `start` is null.
