@@ -183,18 +183,26 @@ pub fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
     0
 }
 
+pub fn current_username(out: &mut [u8]) -> i32 {
+    if out.is_empty() {
+        return 0;
+    }
+    #[cfg(unix)]
+    // SAFETY: `getuid` is always safe to call on Unix and takes no pointers.
+    let uid = unsafe { getuid() };
+    #[cfg(not(unix))]
+    let uid = 0;
+
+    format_uname(uid, out)
+}
+
 pub unsafe fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
     if out.is_null() || size == 0 {
         return 0;
     }
-    #[cfg(unix)]
-    // SAFETY: `getuid` is always safe to call on Unix; caller supplies writable `out[..size]`.
-    let (uid, slice) = unsafe { (getuid(), core::slice::from_raw_parts_mut(out, size)) };
-    #[cfg(not(unix))]
     // SAFETY: Caller supplies writable `out[..size]`.
-    let (uid, slice) = (0, unsafe { core::slice::from_raw_parts_mut(out, size) });
-
-    format_uname(uid, slice)
+    let slice = unsafe { core::slice::from_raw_parts_mut(out, size) };
+    current_username(slice)
 }
 
 pub unsafe fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
@@ -299,4 +307,43 @@ pub unsafe fn entry_match_user(name: *const u8) -> i32 {
     // SAFETY: Caller upholds `match_user` C contract for NUL-terminated `name`.
     let prefix = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
     match_user_prefix(prefix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{current_username, write_cstr_truncated};
+    use core::ffi::CStr;
+
+    #[test]
+    fn current_username_handles_empty_single_byte_and_normal_buffers() {
+        assert_eq!(current_username(&mut []), 0);
+
+        let mut one = [0xAAu8];
+        let rc_one = current_username(&mut one);
+        assert!(matches!(rc_one, 0 | 1));
+        assert_eq!(one, [0]);
+
+        let mut buf = [0xAAu8; 64];
+        let rc = current_username(&mut buf);
+        assert!(matches!(rc, 0 | 1));
+        let name = CStr::from_bytes_until_nul(&buf).expect("NUL-terminated username");
+        assert!(!name.to_bytes().is_empty());
+    }
+
+    #[test]
+    fn write_cstr_truncated_respects_capacity_and_nul_terminates() {
+        write_cstr_truncated(b"alice", &mut []);
+
+        let mut one = [0xFFu8];
+        write_cstr_truncated(b"alice", &mut one);
+        assert_eq!(one, [0]);
+
+        let mut short = [0xFFu8; 4];
+        write_cstr_truncated(b"alice", &mut short);
+        assert_eq!(short, *b"ali\0");
+
+        let mut exact = [0xFFu8; 6];
+        write_cstr_truncated(b"alice", &mut exact);
+        assert_eq!(exact, *b"alice\0");
+    }
 }

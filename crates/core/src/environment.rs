@@ -19,7 +19,6 @@ pub use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
 pub use stdpaths::{
     reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var, store_display_name,
 };
-pub(crate) use users::reovim_os_get_username;
 
 use crate::allocation::{xfree, xmemdupz};
 use core::{

@@ -5,7 +5,7 @@ use super::{
     os_getperm, os_isdir,
 };
 use crate::allocation::reovim_xmemdupz;
-use crate::environment::{access::env_exists, reovim_expand_env, reovim_os_get_username};
+use crate::environment::{access::env_exists, reovim_expand_env};
 use crate::fileio::retired::{
     MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, TempLogEvent, temp_log as log, temp_mask,
     vim_tempdir_dp,
@@ -107,10 +107,7 @@ fn set(name: &CStr) -> bool {
 
 fn make() {
     let mut username = [0u8; 40];
-    // SAFETY: `username` is a writable 40-byte stack buffer.
-    unsafe {
-        reovim_os_get_username(username.as_mut_ptr(), username.len());
-    }
+    reovim_base::environment_users::current_username(&mut username);
     for byte in &mut username {
         if matches!(*byte, b'/' | b'\\') {
             *byte = b'_';
