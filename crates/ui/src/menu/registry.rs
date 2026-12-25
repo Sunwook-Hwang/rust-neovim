@@ -340,7 +340,7 @@ pub(crate) unsafe fn reovim_ex_menu(
         let flags_consumed =
             parse_menu_flags_prefix(crate::options::bytes(arg), &mut remap, &mut silent);
         arg = arg.add(flags_consumed);
-        if super::prefix(arg, b"icon=") {
+        if crate::options::bytes(arg).starts_with(b"icon=") {
             arg = arg.add(5);
             let icon_buf_len = crate::options::bytes(arg).len() + 1;
             let icon_buf = core::slice::from_raw_parts_mut(arg, icon_buf_len);

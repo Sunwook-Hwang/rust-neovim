@@ -73,7 +73,7 @@ pub(super) fn lookup_translation_without_ampersand(displayed: &[u8]) -> Option<*
 pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: unsafe extern "C-unwind" fn()) {
     // SAFETY: Caller passes a valid mutable NUL-terminated Ex argument string.
     unsafe {
-        if super::prefix(arg, b"clear")
+        if crate::options::bytes(arg).starts_with(b"clear")
             && crate::completion::user::reovim_ends_excmd(*skipwhite(arg.add(5)) as i32) != 0
         {
             MENU_TRANSLATIONS.with_borrow_mut(MenuTranslationTable::clear);

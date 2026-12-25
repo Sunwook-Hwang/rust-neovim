@@ -10,11 +10,6 @@ const COMMAND: i32 = 32;
 const TERMINAL: i32 = 64;
 const TIP: i32 = 128;
 
-unsafe fn prefix(name: *const u8, expected: &[u8]) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated byte string.
-    unsafe { bytes(name) }.starts_with(expected)
-}
-
 pub(crate) fn menu_is_menubar_bytes(name: &[u8]) -> bool {
     !name.starts_with(b"PopUp")
         && !name.starts_with(b"ToolBar")
@@ -143,7 +138,6 @@ macro_rules! predicate {
         }
     };
 }
-predicate!(reovim_menu_is_winbar, b"WinBar");
 predicate!(reovim_menu_is_popup, b"PopUp");
 predicate!(reovim_menu_is_toolbar, b"ToolBar");
 /// # Safety
@@ -163,33 +157,6 @@ pub unsafe extern "C" fn reovim_menu_is_separator(name: *const u8) -> bool {
 pub unsafe extern "C" fn reovim_menu_is_hidden(name: *const u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated menu name.
     menu_is_hidden_bytes(unsafe { bytes(name) })
-}
-/// # Safety
-/// Both names must be NUL-terminated menu names.
-pub unsafe extern "C" fn reovim_menu_namecmp(name: *const u8, other: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated menu names.
-    let (a, b) = unsafe { (bytes(name), bytes(other)) };
-    menu_namecmp_bytes(a, b)
-}
-/// # Safety
-/// Native menu name fields obey the original nullable translation contract.
-pub unsafe extern "C" fn reovim_menu_name_equal(
-    name: *const u8,
-    translated: *const u8,
-    displayed: *const u8,
-    english: *const u8,
-    english_displayed: *const u8,
-) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated menu name pointers; `english_displayed` is valid when `english` is non-null.
-    let (name, translated, displayed, english) = unsafe {
-        (
-            bytes(name),
-            bytes(translated),
-            bytes(displayed),
-            (!english.is_null()).then(|| (bytes(english), bytes(english_displayed))),
-        )
-    };
-    menu_name_equal_bytes(name, translated, displayed, english)
 }
 /// # Safety
 /// Cmd is the Native command spelling; optional output pointers are writable.

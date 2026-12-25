@@ -2,18 +2,9 @@
 use super::ownership::Menu;
 use super::retired;
 use super::tree::reovim_menu_getbyname;
-use core::ffi::c_void;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Position {
-    pub line: i32,
-    pub column: i32,
-    pub added: i32,
-}
 use crate::screen::load;
-unsafe fn store<T>(object: *mut c_void, offset: usize, value: T) {
-    unsafe { object.cast::<u8>().add(offset).cast::<T>().write(value) }
-}
+use core::ffi::c_void;
+use reovim_base::Position;
 pub extern "C" fn reovim_get_menu_mode(
     state: i32,
     active: bool,
@@ -49,16 +40,17 @@ pub extern "C" fn reovim_get_menu_mode_flag(
 }
 /// Shows the popup menu for the given editor mode snapshot.
 pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
+    let mode = reovim_get_menu_mode(state, active, select, finish);
+    if mode == -1 {
+        return;
+    }
+    let mode_idx = mode as usize;
+    let mode_name = retired::MENU_MODE_NAMES[mode_idx];
     // SAFETY: Main-thread menu tree, `curbuf`, and `menu_mode_chars` are initialized.
     unsafe {
-        let mode = reovim_get_menu_mode(state, active, select, finish);
-        if mode == -1 {
-            return;
-        }
         let name = *(&raw const retired::menu_mode_chars)
             .cast::<*const u8>()
-            .add(mode as usize);
-        let mode_length = crate::options::bytes(name).len();
+            .add(mode_idx);
         let _ = retired::apply_autocmds(
             retired::EVENT_MENUPOPUP,
             name.cast_mut(),
@@ -66,7 +58,6 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
             false,
             crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr()),
         );
-        let mode_name = core::slice::from_raw_parts(name, mode_length);
         let popup = super::ownership::with_root_menus(|mut menus| {
             menus
                 .find(|menu| {
@@ -118,50 +109,41 @@ pub unsafe fn reovim_execute_menu(
                 let line2 = load::<i32>(eap, retired::EXECUTION_OFFSETS[2]);
                 let curbuf = crate::value::window::host::curbuf_live()
                     .map_or(core::ptr::null_mut(), |b| b.as_ptr());
-                let curwin = crate::value::window::host::curwin_live()
-                    .map_or(core::ptr::null_mut(), |w| w.as_ptr());
+                let mut curwin = crate::value::window::host::curwin_live_mut()
+                    .expect("current window must be live during menu execution");
                 let visual = curbuf.cast::<u8>().add(retired::EXECUTION_OFFSETS[3]);
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2
                 {
                     reovim_base::editor_globals::set_visual_mode(load(visual.cast(), 24));
                     end = load::<Position>(visual.cast(), 12);
-                    store(
-                        curwin,
-                        retired::EXECUTION_OFFSETS[4],
-                        load::<Position>(visual.cast(), 0),
-                    );
-                    store(
-                        curwin,
-                        retired::EXECUTION_OFFSETS[5],
-                        load::<i32>(visual.cast(), 28),
-                    );
+                    curwin.set_cursor(load::<Position>(visual.cast(), 0));
+                    curwin.set_curswant(load::<i32>(visual.cast(), 28));
                 } else {
                     reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
-                    store(curwin, retired::EXECUTION_OFFSETS[4], line1);
-                    store(curwin, retired::EXECUTION_OFFSETS[4] + 4, 1i32);
+                    curwin.set_cursor(Position {
+                        line: line1,
+                        col: 1,
+                        ..curwin.as_ref().cursor()
+                    });
                     end = Position {
                         line: line2,
-                        column: i32::MAX,
-                        added: 0,
+                        col: i32::MAX,
+                        extra: 0,
                     };
                 }
                 reovim_base::editor_globals::set_visual_active(true);
                 reovim_base::editor_globals::set_visual_reselect(1);
-                check_cursor(curwin);
-                let start: Position = load(curwin, retired::EXECUTION_OFFSETS[4]);
-                reovim_base::editor_globals::VISUAL.set(reovim_base::Position {
-                    line: start.line,
-                    col: start.column,
-                    extra: start.added,
-                });
-                store(curwin, retired::EXECUTION_OFFSETS[4], end);
-                check_cursor(curwin);
+                check_cursor(curwin.as_ptr());
+                reovim_base::editor_globals::VISUAL.set(curwin.as_ref().cursor());
+                curwin.set_cursor(end);
+                check_cursor(curwin.as_ptr());
                 if reovim_base::option_values::SELECTION.first_byte() == b'e'
                     && cursor_character() != 0
                 {
-                    let column = load::<i32>(curwin, retired::EXECUTION_OFFSETS[4] + 4);
-                    store(curwin, retired::EXECUTION_OFFSETS[4] + 4, column + 1);
+                    let mut cursor = curwin.as_ref().cursor();
+                    cursor.col += 1;
+                    curwin.set_cursor(cursor);
                 }
             }
         }
