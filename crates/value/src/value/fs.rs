@@ -942,7 +942,14 @@ fn read_chunk_eintr(file: &mut std::fs::File, buf: &mut [u8]) -> usize {
     }
 }
 
-fn read_blob_vec(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Option<Vec<u8>>, ()> {
+/// Reads what `readblob(file, offset, size)` asks for into the bytes that `grow` gives for a length.
+/// `Err` when there is less to read.
+fn read_blob<'a>(
+    file: &mut std::fs::File,
+    offset: i64,
+    size: i64,
+    grow: impl FnOnce(i32) -> &'a mut [u8],
+) -> Result<(), ()> {
     let Ok(meta) = file.metadata() else {
         return Err(());
     };
@@ -956,7 +963,7 @@ fn read_blob_vec(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Opt
     let Some((seek_offset, read_len, whence)) =
         resolve_blob_read_range(offset, size, meta.len() as i64, is_char_device)
     else {
-        return Ok(None);
+        return Ok(());
     };
     if seek_offset != 0 {
         let pos = if whence == SEEK_SET {
@@ -964,15 +971,18 @@ fn read_blob_vec(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Opt
         } else {
             std::io::SeekFrom::End(seek_offset)
         };
-        if std::io::Seek::seek(file, pos).is_err() {
-            return Ok(None);
+        // A device can take a place before its start, which stdio refuses.
+        if !std::io::Seek::seek(file, pos).is_ok_and(|at| i64::try_from(at).is_ok()) {
+            return Ok(());
         }
     }
-    let mut bytes = vec![0u8; read_len];
-    if std::io::Read::read_exact(file, &mut bytes).is_err() {
+    // The length of a blob is an `int`, so Neovim cuts the size: 3 GB are no length and an error,
+    // of 4 GB and 5 bytes the first 5 bytes are read.
+    let len = read_len as i32;
+    if len < 0 {
         return Err(());
     }
-    Ok(Some(bytes))
+    std::io::Read::read_exact(file, grow(len)).map_err(|_| ())
 }
 
 filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,always_blob:bool)->(),{
@@ -1022,25 +1032,19 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         );
     } else if let Ok(mut file) = open_readable_file(name_bytes) {
         if blob {
-            match read_blob_vec(&mut file, offset, size) {
-                Ok(None) => {}
-                Ok(Some(bytes)) => {
-                    let blob_ptr = (*result).blob_ptr();
-                    let read_len = bytes.len();
-                    garray::reovim_ga_grow(
-                        ptr::addr_of_mut!((*blob_ptr).array),
-                        read_len as i32,
-                    );
-                    (*blob_ptr).array.len = read_len as i32;
-                    core::slice::from_raw_parts_mut((*blob_ptr).array.data, read_len)
-                        .copy_from_slice(&bytes);
+            let blob_ptr = (*result).blob_ptr();
+            let read = read_blob(&mut file, offset, size, |len| {
+                if len == 0 {
+                    return &mut [];
                 }
-                Err(()) => {
-                    let blob_ptr = (*result).blob_ptr();
-                    blob_free(blob_ptr);
-                    (*result).set_blob(None);
-                    (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
-                }
+                garray::reovim_ga_grow(ptr::addr_of_mut!((*blob_ptr).array), len);
+                (*blob_ptr).array.len = len;
+                core::slice::from_raw_parts_mut((*blob_ptr).array.data, len as usize)
+            });
+            if read.is_err() {
+                blob_free(blob_ptr);
+                (*result).set_blob(None);
+                (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
             }
         } else {
             let list = (*result).list_ptr();
