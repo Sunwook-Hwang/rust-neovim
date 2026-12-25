@@ -543,11 +543,11 @@ pub fn reovim_do_outofmem_msg(size: usize) {
     }
     ops::report(size);
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_try_malloc(size: usize) -> *mut c_void {
+/// Allocates `size` bytes (normalized to at least 1), retrying once after OOM recovery.
+pub fn reovim_try_malloc(size: usize) -> *mut c_void {
     let allocated = normalize_alloc_size(size);
-    // SAFETY: Caller supplies a live `AllocationHost` and upholds allocator contract.
+    // SAFETY: `ops::malloc` accepts any non-zero byte count and returns null when it fails; the
+    // recovery between the two calls is a safe function.
     unsafe {
         let mut result = ops::malloc(allocated);
         if result.is_null() {
@@ -560,8 +560,7 @@ pub unsafe fn reovim_try_malloc(size: usize) -> *mut c_void {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
-    // SAFETY: Allocates `size` bytes via the configured editor allocator.
-    let result = unsafe { reovim_try_malloc(size) };
+    let result = reovim_try_malloc(size);
     if result.is_null() {
         reovim_do_outofmem_msg(size);
     }
@@ -570,8 +569,7 @@ pub unsafe fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xmalloc(size: usize) -> *mut c_void {
-    // SAFETY: Allocates `size` bytes via the configured editor allocator.
-    let result = unsafe { reovim_try_malloc(size) };
+    let result = reovim_try_malloc(size);
     if result.is_null() {
         ops::exit(ops::out_of_memory());
     }

@@ -124,8 +124,12 @@ macro_rules! entry {
         }
     )*};
 }
+/// `try_malloc` of `memory.h`; safe, because it takes a plain size.
+#[unsafe(no_mangle)]
+pub extern "C" fn try_malloc(size: usize) -> *mut c_void {
+    reovim_try_malloc(size)
+}
 entry! {
-    try_malloc => reovim_try_malloc(size: usize) -> *mut c_void;
     verbose_try_malloc => reovim_verbose_try_malloc(size: usize) -> *mut c_void;
     xmalloc => reovim_xmalloc(size: usize) -> *mut c_void;
     xfree => reovim_xfree(ptr: *mut c_void) -> ();
