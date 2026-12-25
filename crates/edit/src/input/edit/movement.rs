@@ -4,7 +4,7 @@ use super::{
     window_cursor,
 };
 use crate::cursor::plines::getvcol_nolist;
-use crate::cursor::{curbuf, curwin, with_line_walker};
+use crate::cursor::{curbuf, curwin};
 use core::ffi::c_void;
 use reovim_state::typed_refs::win;
 /// Every former `MovementHost` field is a constant or a direct reference now; the type stays as an
@@ -144,10 +144,7 @@ pub fn reovim_ins_right() {
             super::motion::reovim_oneright();
         } else {
             let pos = cursor();
-            let next = with_line_walker(curbuf(), pos.line, |walker| {
-                walker.char_at(pos.col as usize).1
-            });
-            set_cursor_col(next as i32);
+            set_cursor_col(pos.col + super::motion::character_len(pos));
         }
         super::with_edit_state(|s| {
             s.revins.legal += 1;

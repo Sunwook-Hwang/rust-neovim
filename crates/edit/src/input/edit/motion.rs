@@ -32,6 +32,13 @@ fn with_text_at<R>(pos: Position, f: impl FnOnce(&[u8]) -> R) -> R {
     })
 }
 
+/// Bytes from `pos` to the next character, composing characters included. A position inside the
+/// bytes of a character is left for the next byte, not for the end of that character.
+pub(super) fn character_len(pos: Position) -> i32 {
+    let arabic = reovim_base::live_state::arabic_shaping();
+    with_text_at(pos, |text| cluster_len_in_cstr(text, 0, arabic) as i32)
+}
+
 /// Cells of the character that `text` starts with; a tab and an unprintable character count as one.
 fn character_cells(text: &[u8]) -> i32 {
     let Some(&first) = text.first() else {
