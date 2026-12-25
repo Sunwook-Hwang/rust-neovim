@@ -13,6 +13,7 @@ use crate::upcalls::{
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
 use core::ptr;
+use core::sync::atomic::Ordering;
 use reovim_base::{
     live_state,
     typed_refs::{LiveExarg, exarg},
@@ -136,18 +137,14 @@ pub fn ex_mkspell(command: LiveExarg<'_>) {
 /// # Safety
 /// Live `'mkspellmem'` option string is NUL-terminated.
 pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
-    // SAFETY: reads process-lifetime `'mkspellmem'` option string and updates spell compression limits.
-    unsafe {
-        let Some(limits) =
-            parse_mkspellmem(reovim_base::option_values::MKSPELLMEM.read().to_bytes())
-        else {
-            return FAIL;
-        };
-        *compress_start.get() = limits.start;
-        *compress_inc.get() = limits.incr;
-        *compress_added.get() = limits.added;
-        OK
-    }
+    let Some(limits) = parse_mkspellmem(reovim_base::option_values::MKSPELLMEM.read().to_bytes())
+    else {
+        return FAIL;
+    };
+    compress_start.store(limits.start, Ordering::Relaxed);
+    compress_inc.store(limits.incr, Ordering::Relaxed);
+    compress_added.store(limits.added, Ordering::Relaxed);
+    OK
 }
 
 #[cfg(test)]

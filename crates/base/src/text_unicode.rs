@@ -37,8 +37,9 @@ pub fn reovim_text_charlen(c: i32) -> i32 {
     char_encoded_len(c) as i32
 }
 
+/// Whether `bytes` holds only whole encoded characters, by lead byte length and continuation bytes.
 #[inline]
-fn valid_utf8_bytes(bytes: &[u8]) -> bool {
+pub fn valid_utf8_bytes(bytes: &[u8]) -> bool {
     let mut i = 0;
     while i < bytes.len() {
         let lead = bytes[i];

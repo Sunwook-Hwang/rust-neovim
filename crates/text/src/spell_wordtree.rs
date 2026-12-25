@@ -8,15 +8,15 @@ use crate::upcalls::{
 };
 use core::ffi::CStr;
 use core::num::NonZeroU32;
-use reovim_base::SyncCell;
+use core::sync::atomic::{AtomicI32, Ordering};
 use std::collections::HashMap;
 
 #[allow(non_upper_case_globals)]
-pub static compress_start: SyncCell<i32> = SyncCell::new(30000);
+pub static compress_start: AtomicI32 = AtomicI32::new(30000);
 #[allow(non_upper_case_globals)]
-pub static compress_inc: SyncCell<i32> = SyncCell::new(100);
+pub static compress_inc: AtomicI32 = AtomicI32::new(100);
 #[allow(non_upper_case_globals)]
-pub static compress_added: SyncCell<i32> = SyncCell::new(500000);
+pub static compress_added: AtomicI32 = AtomicI32::new(500000);
 
 const SBLOCKSIZE: usize = 16000;
 const MAXWLEN: usize = 254;
@@ -435,14 +435,9 @@ pub fn add_word_slice(
         spin.sugtree,
     );
     spin.msg_count += 1;
-    // SAFETY: Main-thread reads of `compress_inc`, `compress_start`, `compress_added` globals.
-    let (inc, start, added) = unsafe {
-        (
-            *compress_inc.get(),
-            *compress_start.get(),
-            *compress_added.get(),
-        )
-    };
+    let inc = compress_inc.load(Ordering::Relaxed);
+    let start = compress_start.load(Ordering::Relaxed);
+    let added = compress_added.load(Ordering::Relaxed);
     if spin.compress_cnt > 1 {
         spin.compress_cnt -= 1;
         if spin.compress_cnt == 1 {
@@ -490,11 +485,7 @@ pub fn has_valid_spell_word_chars(bytes: &[u8]) -> bool {
 }
 
 pub fn valid_word_bytes(word: &[u8]) -> bool {
-    // SAFETY: `[word.as_ptr(), word.as_ptr().add(word.len()))` is a valid readable slice.
-    let valid_utf8 = unsafe {
-        reovim_base::text_unicode::reovim_text_valid(word.as_ptr(), word.as_ptr().add(word.len()))
-    };
-    valid_utf8 && has_valid_spell_word_chars(word)
+    reovim_base::text_unicode::valid_utf8_bytes(word) && has_valid_spell_word_chars(word)
 }
 #[allow(clippy::too_many_arguments)]
 fn add_with_prefixes(
