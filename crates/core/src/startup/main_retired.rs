@@ -112,9 +112,11 @@ pub(super) fn diffopt_horizontal() -> bool {
     unsafe { crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal() }
 }
 
-pub(super) unsafe fn time_init(fname: *const c_char, proc_name: *const c_char) {
-    // SAFETY: Caller passes valid NUL-terminated C strings (or NULL) for `time_init`.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_init(fname.cast(), proc_name.cast()) }
+pub(super) fn time_init(fname: Option<&CStr>, proc_name: Option<&CStr>) {
+    let fname_ptr = fname.map_or(ptr::null(), |s| s.as_ptr().cast());
+    let proc_ptr = proc_name.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `fname_ptr` and `proc_ptr` are valid NUL-terminated C strings (or NULL) for `time_init`.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_init(fname_ptr, proc_ptr) }
 }
 
 pub(super) fn time_start(mesg: &CStr) {
