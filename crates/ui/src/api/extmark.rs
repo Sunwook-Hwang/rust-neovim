@@ -1215,23 +1215,15 @@ fn sign_highlight() -> decoration::SignHighlight {
 }
 
 fn resolve_conceal_char(conceal: String) -> Option<u32> {
-    if conceal.size == 0 || conceal.data.is_null() {
+    let raw = helpers::string_bytes(&conceal);
+    if raw.is_empty() {
         return Some(0);
     }
-    // SAFETY: Non-empty `ApiString` points to NUL-terminated text; grid and chartab globals are live.
-    unsafe {
-        let mut ch = 0;
-        let sc = crate::grid::controller::api_schar(
-            conceal.data,
-            &mut ch,
-            crate::decoration::Decorations.grids(),
-        );
-        if sc == 0 || !crate::unicode::reovim_isprint(ch, crate::value::expression::text::chartab())
-        {
-            None
-        } else {
-            Some(sc)
-        }
+    let (sc, ch) = crate::grid::controller::api_schar_bytes(raw);
+    if sc == 0 || !crate::value::mbyte::isprintc_direct(ch) {
+        None
+    } else {
+        Some(sc)
     }
 }
 

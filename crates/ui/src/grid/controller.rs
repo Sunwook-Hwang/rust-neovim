@@ -2106,6 +2106,33 @@ pub unsafe fn grid_draw_border(
     );
 }
 
+/// Encodes the first screen character in `bytes` into `(schar, first_codepoint)`.
+///
+/// Matches [`api_schar`] for NUL-terminated text by stopping at the first NUL byte.
+pub(crate) fn api_schar_bytes(bytes: &[u8]) -> (u32, i32) {
+    let bytes = match bytes.iter().position(|&b| b == 0) {
+        Some(end) => &bytes[..end],
+        None => bytes,
+    };
+    if bytes.is_empty() {
+        return (0, 0);
+    }
+    if bytes[0] < 0x80 && (bytes.len() == 1 || bytes[1] < 0x80) {
+        return (u32::from(bytes[0]), i32::from(bytes[0]));
+    }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::render::ptr2schar_slice(
+        bytes,
+        |c| c >= 128 && !crate::utf8proc::grapheme_break(32, c),
+        |a, b, state| {
+            crate::grapheme::composes_with(a, b, state, arabic, |x, y, s| {
+                crate::utf8proc::grapheme_break_stateful(x, y, Some(s))
+            })
+        },
+        schar_from_slice,
+    )
+}
+
 /// Borrowed API text uses the same glyph owner and composing policy as Native screen characters.
 ///
 /// # Safety
