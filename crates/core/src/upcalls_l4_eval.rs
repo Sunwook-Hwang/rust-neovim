@@ -158,12 +158,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_sub_set_replacement(a: Replacement);
     pub safe fn reovim_upcall_l4e_filetype_maybe_enable();
     pub safe fn reovim_upcall_l4e_filetype_plugin_enable();
-    #[cfg(feature = "exitfree")]
-    pub safe fn reovim_upcall_l4e_free_prev_shellcmd();
     pub safe fn reovim_upcall_l4e_free_cd_dir();
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> B;
     pub fn reovim_upcall_l4e_expand_filename(a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N;
-    pub safe fn reovim_upcall_l4e_ex_close_tab(a: N);
     pub fn reovim_upcall_l4e_cmd_dialog_changed(a: V, b: B);
     pub safe fn reovim_upcall_l4e_ex_new_tab();
     pub fn reovim_upcall_l4e_cmd_close_terminal(a: V) -> B;
@@ -284,9 +281,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_valid_varname(a: U) -> B;
     pub fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
     pub fn reovim_upcall_l4e_e_call_func_retstr(a: CV, b: N, c: V) -> V;
-    #[cfg(feature = "exitfree")]
-    #[cfg(feature = "exitfree")]
-    pub fn reovim_upcall_l4e_e_eval_clear();
     pub fn reovim_upcall_l4e_e_eval_expr(a: V, b: V) -> V;
     pub fn reovim_upcall_l4e_e_eval_foldexpr(a: CV, b: V) -> N;
     pub fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);

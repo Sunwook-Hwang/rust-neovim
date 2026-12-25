@@ -21,9 +21,6 @@ const PLATFORM_FLAGS: u32 = 1;
 #[cfg(windows)]
 const PLATFORM_FLAGS: u32 = 2 | 4;
 
-#[cfg(feature = "exitfree")]
-pub(crate) unsafe fn free_findfile() {}
-
 use crate::autocmd::apply_autocmds;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::paths::retired::{

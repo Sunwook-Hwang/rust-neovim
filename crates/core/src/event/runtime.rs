@@ -30,7 +30,6 @@ pub(crate) const RUN_ONCE: i32 = 1;
 pub(crate) const RUN_NOWAIT: i32 = 2;
 pub const RUN_DEFAULT: i32 = 0;
 pub(crate) const BUSY: i32 = -16;
-pub(crate) const EXITFREE: bool = cfg!(feature = "exitfree");
 
 pub mod runtime_hf {}
 

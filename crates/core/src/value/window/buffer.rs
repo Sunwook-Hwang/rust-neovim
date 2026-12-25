@@ -2367,7 +2367,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     let buffer = live_buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
     // SAFETY: `live_buf` is a live `buf_T` on the editor main thread.
     unsafe {
-        if reovim_base::editor_globals::visual_active() && eval_retired::reovim_buffer_may_end_visual() {
+        if reovim_base::editor_globals::visual_active() {
             crate::value::window::eval_retired::end_visual_mode();
         }
         if let Some(mut cur_win) = super::host::curwin_live_mut() {
@@ -3461,7 +3461,6 @@ fn close_buffer(
             super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr());
         if was_current_buffer
             && reovim_base::editor_globals::visual_active()
-            && eval_retired::reovim_buffer_may_end_visual()
         {
             crate::value::window::eval_retired::end_visual_mode();
         }
@@ -3487,9 +3486,7 @@ fn close_buffer(
         }
         if wipe
             && live_buf.read(buf::WINDOWS) <= 0
-            && (!live_buf.read(buf::PREV).is_null()
-                || !live_buf.read(buf::NEXT).is_null()
-                || !eval_retired::reovim_buffer_may_end_visual())
+            && (!live_buf.read(buf::PREV).is_null() || !live_buf.read(buf::NEXT).is_null())
         {
             if clear_window_buffer && let Some(mut w) = LiveWindowMut::from_raw(window) {
                 w.write(win::BUFFER, ptr::null_mut());

@@ -71,13 +71,6 @@ upcall_opt_host!(reovim_upcall_opt_or_c_didset_window_options, (window: *mut c_v
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_fish_like_shell() -> bool {
     crate::options::option_retired::c_fish_like_shell()
 }
-#[unsafe(export_name = "reovim_upcall_opt_or_c_free_all_options")]
-pub unsafe extern "C-unwind" fn reovim_upcall_opt_or_c_free_all_options() {
-    {
-        #[cfg(feature = "exitfree")]
-        crate::options::option_retired::c_free_all_options()
-    }
-}
 #[unsafe(export_name = "reovim_upcall_opt_or_c_get_option")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption {
     crate::options::option_retired::c_get_option(index)

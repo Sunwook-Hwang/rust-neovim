@@ -205,16 +205,6 @@ pub extern "C-unwind" fn did_set_tagfunc(args: &mut OptionSet<'_>) -> *const u8 
     reovim_tag_option_set(args)
 }
 
-/// `void free_tagfunc_option(void)`
-///
-/// # Safety
-/// Runs on exit under `exitfree`.
-#[cfg(feature = "exitfree")]
-pub(crate) extern "C" fn free_tagfunc_option() {
-    // SAFETY: `tfu_cb_ptr()` points to the thread-local global `tagfunc` callback.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *tfu_cb_ptr().cast()) }
-}
-
 /// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`
 pub(crate) fn do_tag(tag: *mut u8, kind: i32, count: i32, forceit: i32, verbose: bool) {
     reovim_tag_control(tag, kind, count, forceit, verbose);

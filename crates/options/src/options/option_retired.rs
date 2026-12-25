@@ -40,17 +40,8 @@ unsafe impl Sync for DependentOptionField {}
 // OptionCompletionState Sync impl moved to reovim_base::options_consts.
 
 use crate::startup::globals_retired::empty_string_option;
-#[cfg(feature = "exitfree")]
-#[cfg(feature = "exitfree")]
-pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option as free_tagfunc_option;
-use reovim_base::editor_globals::SPO_FLAGS;
-#[cfg(not(feature = "exitfree"))]
-pub(super) fn free_tagfunc_option() {}
-#[cfg(feature = "exitfree")]
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_free_findfunc_opt as free_findfunc_option;
-#[cfg(feature = "exitfree")]
-pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_free_operatorfunc as free_operatorfunc_option;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_init as langmap_init;
+use reovim_base::editor_globals::SPO_FLAGS;
 
 // File-scope state of option.c.
 static P_TERM: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
@@ -96,8 +87,6 @@ pub(super) static STARTUP_INDICES: [i32; 11] = [
 ];
 /// offsetof(buf_T,b_p_ac), offsetof(buf_T,b_p_ar), offsetof(buf_T,b_p_fs).
 pub(super) static STARTUP_SENTINELS: [usize; 3] = [10104, 10848, 10532];
-pub(super) static STARTUP_CLEAR_STRINGS: crate::value::abi_types::SyncWrap<[*mut *mut u8; 2]> =
-    crate::value::abi_types::SyncWrap([P_TERM.get(), P_TTYTYPE.get()]);
 
 static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
     index: EXPAND_OPTION_IDX.get(),
@@ -840,8 +829,6 @@ static PASTE_FIELDS: [DependentOptionField; 5] = [
 pub use initial::reovim_set_helplang_default as c_set_helplang_default;
 pub use lifecycle::reovim_set_init_tablocal as c_set_init_tablocal;
 pub use lifecycle::reovim_set_title_defaults as c_set_title_defaults;
-#[cfg(feature = "exitfree")]
-pub use startup::reovim_free_all_options as c_free_all_options;
 pub use startup::reovim_set_init_1 as c_set_init_1;
 pub use startup::reovim_set_init_2 as c_set_init_2;
 pub use startup::reovim_set_init_3 as c_set_init_3;

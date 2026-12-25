@@ -170,25 +170,6 @@ fn skipped() -> &'static AtomicI16 {
     }
 }
 
-/// Nothing of the editor is left to write a record with.
-#[cfg(feature = "exitfree")]
-fn abort_in_cleanup(record: &Record<'_>) -> ! {
-    let or_null = |name: Option<&CStr>| name.unwrap_or(c"(null)").to_string_lossy().into_owned();
-    let mut line = format!(
-        "FATAL: error in free_all_mem\n {} {} {}: ",
-        or_null(record.context),
-        or_null(record.function),
-        record.line
-    )
-    .into_bytes();
-    line.extend_from_slice(record.text);
-    if record.newline {
-        line.push(b'\n');
-    }
-    let _ = io::stderr().lock().write_all(&line);
-    std::process::abort()
-}
-
 pub(super) fn log(record: &Record<'_>) -> bool {
     static REPORTED_RECURSION: AtomicBool = AtomicBool::new(false);
     if LOG_FILE.get().is_none() {
@@ -197,10 +178,6 @@ pub(super) fn log(record: &Record<'_>) -> bool {
     }
     if record.level < reovim_base::editor_globals::g_min_log_level() {
         return false;
-    }
-    #[cfg(feature = "exitfree")]
-    if crate::startup::shutdown::exitfree::entered_free_all_mem.load(Ordering::Acquire) {
-        abort_in_cleanup(record);
     }
     let lock = LogLock::new();
     let Some(_writing) = Writing::begin(&lock) else {

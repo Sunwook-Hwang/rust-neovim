@@ -102,7 +102,6 @@ check_upcall_ev!(reovim_upcall_ev_ac_autocmd_window_needed, (*mut c_void) -> boo
 check_upcall_ev!(reovim_upcall_ev_ch_init, ());
 check_upcall_ev!(reovim_upcall_ev_ch_teardown, ());
 check_upcall_ev!(reovim_upcall_ev_ch_alloc, (i32) -> *mut c_void);
-check_upcall_ev!(reovim_upcall_ev_ch_free_all_mem, ());
 check_upcall_ev!(reovim_upcall_ev_ch_find_native, (u64) -> *mut c_void);
 check_upcall_ev!(
     reovim_upcall_ev_ch_for_each_native,
@@ -137,4 +136,3 @@ check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, *mut *m
 check_upcall_ev!(reovim_upcall_ev_rpc_write_raw, (u64, *mut reovim_state::event::wstream::Buffer) -> bool);
 check_upcall_ev!(reovim_upcall_ev_rpc_set_client_info, (u64, ApiDict));
 check_upcall_ev!(reovim_upcall_ev_rpc_get_client_info, (*mut c_void, *const u8) -> *const u8);
-check_upcall_ev!(reovim_upcall_ev_rpc_free_all_mem, ());

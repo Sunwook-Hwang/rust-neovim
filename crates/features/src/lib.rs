@@ -28,11 +28,6 @@ pub mod upcall_exports {
     use crate::tag::retired as tr;
     use core::ffi::c_void;
 
-    #[unsafe(export_name = "reovim_upcall_feat_tag_free_tagfunc_option")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_free_tagfunc_option() {
-        #[cfg(feature = "exitfree")]
-        tr::free_tagfunc_option();
-    }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_ref_in_tagfunc")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_set_ref_in_tagfunc(copy_id: i32) -> bool {
         tag::resources::reovim_tag_option_reference(copy_id)

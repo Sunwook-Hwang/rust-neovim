@@ -1,6 +1,6 @@
 //! Retired `eval.c` (`REOVIM_RUST_CORE`): the C file no longer compiles. Its 104 C entry
-//! points (105 with `exitfree`), its file-scope state (`eval_lavars_used`, `echo_hl_id`, the
-//! timer map and id, the parser recursion counters, the position result) and the fifteen host
+//! points, its file-scope state (`eval_lavars_used`, `echo_hl_id`, the
+//! timer map and id, the parser recursion counters) and the fifteen host
 //! tables it defined live here; `hosts.rs` holds the tables and the `static` C callbacks they
 //! name. Every entry point forwards to the same Rust kernel the C wrapper called, with the same
 //! host table. Checked by `tests/eval_retired_eval_verify.py`.
@@ -29,15 +29,6 @@ pub fn eval_lavars_used_ptr() -> *mut *mut bool {
 #[inline]
 pub fn reovim_callback_depth_ptr() -> *mut i32 {
     REOVIM_CALLBACK_DEPTH.with(core::cell::Cell::as_ptr)
-}
-
-/// `void eval_clear(void)` (`#ifdef EXITFREE`).
-///
-/// # Safety
-/// Same contract as the C function.
-#[cfg(feature = "exitfree")]
-pub extern "C-unwind" fn eval_clear() {
-    crate::value::expression::evaluator::lifecycle::eval_clear();
 }
 
 /// `num_divide()` of the retired `eval.c`.

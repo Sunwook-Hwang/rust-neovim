@@ -96,12 +96,9 @@ c!(reovim_upcall_l4e_getfile, (N, *mut u8, *mut u8, B, N, B) -> N);
 c!(reovim_upcall_l4e_sub_set_replacement, (Replacement));
 c!(reovim_upcall_l4e_filetype_maybe_enable, ());
 c!(reovim_upcall_l4e_filetype_plugin_enable, ());
-#[cfg(feature = "exitfree")]
-c!(reovim_upcall_l4e_free_prev_shellcmd, ());
 c!(reovim_upcall_l4e_free_cd_dir, ());
 c!(reovim_upcall_l4e_expr_map_locked, () -> B);
 c!(reovim_upcall_l4e_expand_filename, (*mut Exarg, *mut *mut u8, *mut U) -> N);
-c!(reovim_upcall_l4e_ex_close_tab, (N));
 c!(reovim_upcall_l4e_cmd_dialog_changed, (V, B));
 c!(reovim_upcall_l4e_ex_new_tab, ());
 c!(reovim_upcall_l4e_cmd_close_terminal, (V) -> B);

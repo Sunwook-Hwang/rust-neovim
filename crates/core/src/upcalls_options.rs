@@ -24,7 +24,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
     pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
-    pub fn reovim_upcall_opt_or_c_free_all_options();
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
     pub fn reovim_upcall_opt_or_c_is_tty_option(name: *const u8) -> bool;

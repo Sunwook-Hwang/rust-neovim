@@ -8,9 +8,6 @@ publish = false
 name = "reovim_events"
 path = "src/lib.rs"
 
-[features]
-exitfree = []
-
 [dependencies]
 reovim-base = { path = "../base" }
 reovim-expr = { path = "../expr" }

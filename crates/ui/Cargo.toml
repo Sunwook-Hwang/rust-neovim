@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [features]
-exitfree = ["reovim-command/exitfree", "reovim-state/exitfree"]
 selftest = ["reovim-state/selftest"]
 
 [dependencies]

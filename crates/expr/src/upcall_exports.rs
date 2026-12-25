@@ -258,13 +258,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_valid_varname, (a: U) -> B, ee::reovim_valid_varname(a));
     e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retlist(a.cast(), b, c.cast()).cast());
     e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retstr(a.cast(), b, c.cast()).cast());
-    #[cfg(feature = "exitfree")]
-    #[cfg(feature = "exitfree")]
-    e!(
-        reovim_upcall_l4e_e_eval_clear,
-        (),
-        ee::retired::eval_clear()
-    );
     e!(reovim_upcall_l4e_e_eval_expr, (a: V, b: V) -> V, ee::lifecycle::eval_expr(core::ffi::CStr::from_ptr(a.cast()), b.cast::<crate::value::abi_types::ExCommand>().as_mut()).cast());
     e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ep2::reovim_eval_foldexpr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));

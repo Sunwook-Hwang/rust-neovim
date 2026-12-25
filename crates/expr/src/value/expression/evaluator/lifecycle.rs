@@ -10,20 +10,6 @@ pub(crate) fn eval_init() {
     userfunc::reovim_user_func_init();
 }
 
-#[cfg(feature = "exitfree")]
-pub(crate) fn eval_clear() {
-    // SAFETY: Runs EXITFREE teardown on the main thread after all active execution ends.
-    unsafe {
-        // Native eval_clear (EXITFREE): free_locales() is a no-op without HAVE_WORKING_LIBINTL,
-        // which this build never defines (the removed cleanup table named it NULL).
-        vars::reovim_vars_clear_all();
-        crate::runtime::reovim_free_scriptnames();
-        crate::runtime::reovim_free_autoload_scriptnames();
-        gc::reovim_gc_collect(crate::value::expression::evaluator::eval_host::gc(), false);
-    }
-    userfunc::reovim_user_free_all_functions();
-}
-
 /// Evaluates `source` and returns its value as an owned string, NULL on failure.
 pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
     super::eval_to_owned_string(&super::EvaluatorFrame::new(), source, join, simple)

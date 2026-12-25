@@ -235,16 +235,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
     slot: *mut Terminal,
     status: i32,
     save: Terminal,
-    free_all: bool,
 ) {
     unsafe {
         let term = *slot;
         let h = retired::owner();
         let t = retired::transport();
-        if free_all {
-            reovim_terminal_destroy(slot);
-            return;
-        }
         if read::<bool>(term, h.destroy) {
             return;
         }

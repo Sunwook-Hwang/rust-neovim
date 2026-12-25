@@ -166,9 +166,6 @@ c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 c!(reovim_upcall_l4e_e_valid_varname, (U) -> B);
 c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);
 c!(reovim_upcall_l4e_e_call_func_retstr, (CV, N, V) -> V);
-#[cfg(feature = "exitfree")]
-#[cfg(feature = "exitfree")]
-c!(reovim_upcall_l4e_e_eval_clear, ());
 c!(reovim_upcall_l4e_e_eval_expr, (V, V) -> V);
 c!(reovim_upcall_l4e_e_eval_foldexpr, (CV, V) -> N);
 c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));

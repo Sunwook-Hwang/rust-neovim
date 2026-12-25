@@ -73,9 +73,8 @@ pub mod retired {
         reovim_channel_terminal_alloc_native as channel_terminal_alloc,
     };
     pub use crate::upcalls_events::{
-        reovim_upcall_ev_ch_connect as channel_connect,
-        reovim_upcall_ev_ch_free_all_mem as channel_free_all_mem,
-        reovim_upcall_ev_ch_init as channel_init, reovim_upcall_ev_ch_teardown as channel_teardown,
+        reovim_upcall_ev_ch_connect as channel_connect, reovim_upcall_ev_ch_init as channel_init,
+        reovim_upcall_ev_ch_teardown as channel_teardown,
     };
 
     pub use crate::upcalls_l6_grid::{

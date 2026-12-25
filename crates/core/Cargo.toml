@@ -9,8 +9,6 @@ build = false
 crate-type = ["staticlib", "rlib"]
 
 [features]
-# `free_all_mem` of the retired memory.c; CMake enables it for EXITFREE builds.
-exitfree = ["reovim-command/exitfree", "reovim-events/exitfree", "reovim-features/exitfree", "reovim-options/exitfree", "reovim-state/exitfree", "reovim-ui/exitfree", "reovim-lua/exitfree"]
 # C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
 # while keeping standalone C ABI test drivers free of duplicate `main` symbols.
 nvim-main = ["reovim-state/nvim-main"]

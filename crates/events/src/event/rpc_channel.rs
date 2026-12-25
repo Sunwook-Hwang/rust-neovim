@@ -1084,11 +1084,6 @@ pub(crate) fn set_info(channel_id: u64, info: Dict) {
     live.with_mut(|c| c.rpc.client = client);
     channel::info_changed(ch, false);
 }
-#[cfg(feature = "exitfree")]
-pub(crate) fn free_all() {
-    // SAFETY: Runs under `exitfree` shutdown; frees `ch_before_blocking_events`.
-    unsafe { q::reovim_multiqueue_free(*retired::before_blocking()) }
-}
 
 #[cfg(test)]
 mod tests {

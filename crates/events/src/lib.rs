@@ -157,11 +157,6 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_ch_init, ch::init, ());
     safe_export!(reovim_upcall_ev_ch_teardown, ch::teardown, ());
     safe_export!(reovim_upcall_ev_ch_alloc, ch::alloc, (kind: i32) -> *mut c_void);
-    #[unsafe(export_name = "reovim_upcall_ev_ch_free_all_mem")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ch_free_all_mem() {
-        #[cfg(feature = "exitfree")]
-        ch::free_all();
-    }
     #[unsafe(export_name = "reovim_upcall_ev_ch_find_native")]
     pub extern "C-unwind" fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void {
         ch::find(id)
@@ -206,9 +201,4 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_rpc_write_raw, rpc::write_raw, (id: u64, buffer: *mut crate::event::wstream::Buffer) -> bool);
     safe_export!(reovim_upcall_ev_rpc_set_client_info, rpc::set_info, (id: u64, info: ApiDict));
     safe_export!(reovim_upcall_ev_rpc_get_client_info, rpc::get_info, (chan: *mut c_void, key: *const u8) -> *const u8);
-    #[unsafe(export_name = "reovim_upcall_ev_rpc_free_all_mem")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_rpc_free_all_mem() {
-        #[cfg(feature = "exitfree")]
-        rpc::free_all();
-    }
 }

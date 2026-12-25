@@ -3294,8 +3294,6 @@ pub mod host {
 
 pub use frame::{free_tabpage, reovim_check_colorcolumn};
 
-pub(crate) use frame::reovim_win_free_all;
-
 pub use frame::reovim_buf_ensure_loaded;
 
 pub use frame::{reovim_can_close_in_cmdwin, reovim_win_set_buf, win_new_tabpage};

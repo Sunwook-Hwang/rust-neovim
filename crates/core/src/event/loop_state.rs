@@ -385,7 +385,7 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
                 super::libuv_proc::retired::reovim_event_loop_report_hang(uv);
                 break;
             }
-            if !runtime::EXITFREE && !didstop {
+            if !didstop {
                 legacy::stop_loop(uv);
                 legacy::walk_handles(uv, legacy::loop_close_walk, ptr::null_mut());
                 didstop = true;

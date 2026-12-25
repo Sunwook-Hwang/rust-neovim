@@ -78,12 +78,6 @@ e_safe!(
     (),
     cst::filetype_plugin_enable()
 );
-#[cfg(feature = "exitfree")]
-e_safe!(
-    reovim_upcall_l4e_free_prev_shellcmd,
-    (),
-    ecr::free_prev_shellcmd()
-);
 e_safe!(reovim_upcall_l4e_ex_new_tab, (), cnv::reovim_ex_new_tab());
 e_safe!(
     reovim_upcall_l4e_get_local_additions,
@@ -143,7 +137,6 @@ e_safe!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_su
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
 e!(reovim_upcall_l4e_expand_filename, (a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N, cfn::reovim_expand_filename(a, b, c));
-e_safe!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a));
 e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b));
 e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a));
 e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b));

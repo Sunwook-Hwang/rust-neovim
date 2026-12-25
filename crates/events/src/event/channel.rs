@@ -429,8 +429,6 @@ impl<'a> LiveChannel<'a> {
 pub mod channel_hf {
     use super::{super::multiqueue as q, retired};
     use crate::startup::globals_retired;
-    #[cfg(feature = "exitfree")]
-    use crate::value::Callback;
     use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn next_id() -> u64 {
@@ -447,11 +445,6 @@ pub mod channel_hf {
     #[inline(always)]
     pub(crate) fn set_did_stdio(v: bool) {
         retired::set_did_stdio(v);
-    }
-    #[cfg(feature = "exitfree")]
-    #[inline(always)]
-    pub(crate) fn print_callback() -> *mut Callback {
-        globals_retired::on_print.get().cast()
     }
     #[inline(always)]
     pub(crate) fn loop_() -> *mut c_void {
@@ -860,21 +853,6 @@ pub(crate) fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
 pub(crate) fn teardown() {
     for id in sorted_ids() {
         close(id, ClosePart::All as i32, ptr::null_mut());
-    }
-}
-#[cfg(feature = "exitfree")]
-pub(crate) fn free_all() {
-    let remaining: Vec<Channel> = CHANNELS.with_borrow_mut(|m| {
-        let v = m.values().copied().collect();
-        m.clear();
-        v
-    });
-    for ch in remaining {
-        destroy(ch);
-    }
-    // SAFETY: Runs under `exitfree` shutdown; frees the global print callback.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *channel_hf::print_callback());
     }
 }
 pub(crate) fn init() {

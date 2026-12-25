@@ -114,25 +114,3 @@ option_safe!(reovim_set_init_3, () -> (), {
     }
     lifecycle::reovim_set_title_defaults();
 });
-option_safe!(reovim_free_all_options, () -> (), {
-    for option in &super::option_retired::table::OPTIONS {
-        if let OptionVariable::Text(text) = option.variable {
-            drop(text.replace(OptionText::unset()));
-        }
-        option.default.release();
-    }
-    // Only `free_all_options` (EXITFREE) calls this; the host entries were NULL otherwise.
-    #[cfg(feature = "exitfree")]
-    {
-        super::option_retired::free_operatorfunc_option();
-        super::option_retired::free_tagfunc_option();
-        super::option_retired::free_findfunc_option();
-    }
-    reovim_base::editor_globals::FENC_DEFAULT.take();
-    let clear_strings = super::option_retired::STARTUP_CLEAR_STRINGS.0.as_ptr();
-    for index in 0..2 {
-        let slot = *clear_strings.add(index);
-        crate::allocation::xfree((*slot).cast());
-        *slot = ptr::null_mut();
-    }
-});

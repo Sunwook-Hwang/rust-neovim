@@ -4062,51 +4062,6 @@ fn with_aucmd_slot<R>(index: usize, f: impl FnOnce(&mut *mut c_void) -> R) -> Op
         Some(f(slot))
     }
 }
-fn win_free_all() {
-    // SAFETY: Tears down all live windows and tabpages on editor shutdown on the main thread.
-    unsafe {
-        reovim_base::editor_globals::set_cmdwin_type(0);
-        *super::host::cmdwin_buffer() = ptr::null_mut();
-        *super::host::command_win() = ptr::null_mut();
-        *super::host::cmdwin_old_win() = ptr::null_mut();
-        while reovim_base::tabpage_store::first()
-            .and_then(TabpageId::next)
-            .is_some()
-        {
-            super::host::close_current_tab();
-        }
-        while let Some(mut lw) = super::host::lastwin_live_mut()
-            && lw.as_ref().is_floating()
-        {
-            let window = lw.as_ptr();
-            win_remove(Some(&mut lw), None);
-            let mut direction = 0;
-            win_free_mem(Some(lw.as_ref()), Some(&mut direction), None);
-            for index in 0..*super::AUCMD_COUNT {
-                with_aucmd_slot(index, |slot| {
-                    if *slot == window {
-                        *slot = ptr::null_mut();
-                    }
-                });
-            }
-        }
-        for index in 0..*super::AUCMD_COUNT {
-            let window = with_aucmd_slot(index, |slot| core::mem::replace(slot, ptr::null_mut()))
-                .unwrap_or(ptr::null_mut());
-            if !window.is_null() {
-                let mut direction = 0;
-                win_free_mem(LiveWindow::from_raw(window), Some(&mut direction), None);
-            }
-        }
-        eval_retired::reovim_window_destroy_aucmd_vec();
-        while let Some(first) = super::host::firstwin_live() {
-            let mut direction = 0;
-            win_free_mem(Some(first), Some(&mut direction), None);
-        }
-        super::host::set_current_win(ptr::null_mut());
-    }
-}
-export!(safe reovim_win_free_all,win_free_all,()->());
 
 /// `true` when `link` names the window behind the C handle `window`.
 fn is_win(link: Option<LiveWindow<'_>>, window: *mut c_void) -> bool {

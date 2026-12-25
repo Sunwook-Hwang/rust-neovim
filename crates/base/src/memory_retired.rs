@@ -1,7 +1,6 @@
 //! Retired `memory.c` (REOVIM_RUST_CORE): its C entry points (`xmalloc` and friends, the
 //! arena), the `reovim_allocation_host` table, the `static` callbacks and file-scope state
-//! the table named, the `UNIT_TESTING` allocator hooks and, with the `exitfree` feature,
-//! `free_all_mem`. The kernels stay in `crate::allocation`; every entry point calls them
+//! the table named and the `UNIT_TESTING` allocator hooks. The kernels stay in `crate::allocation`; every entry point calls them
 //! with this table, exactly as the C wrappers did (checked by
 //! `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]

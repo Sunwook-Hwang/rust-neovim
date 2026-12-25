@@ -197,13 +197,6 @@ impl ExCmdsRuntimeState {
     }
 }
 
-#[cfg(feature = "exitfree")]
-pub(crate) fn free_prev_shellcmd() {
-    let command = EX_CMDS_STATE.with(|s| s.prevcmd.get());
-    // SAFETY: The previous shell command is null or an allocation that nothing else frees.
-    unsafe { crate::allocation::xfree(command.cast()) }
-}
-
 /// Takes the indent `:change` left for the first line `:append` reads, if any.
 pub(super) fn take_append_indent() -> Option<i32> {
     EX_CMDS_STATE.with(|s| s.append_indent.replace(None))

@@ -131,8 +131,7 @@ pub unsafe extern "C" fn fill_foldcolumn(
     }
 }
 
-/// `void drawline_free_all_mem(void)`: `#ifdef EXITFREE` in C; exported unconditionally
-/// (only `foundations/memory_retired.rs` calls it, under the `exitfree` feature).
+/// `void drawline_free_all_mem(void)`: `#ifdef EXITFREE` in C; nothing calls it here.
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawline.c`; called once at exit.

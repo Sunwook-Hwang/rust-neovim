@@ -165,7 +165,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ch_init();
     pub fn reovim_upcall_ev_ch_teardown();
     pub fn reovim_upcall_ev_ch_alloc(kind: i32) -> *mut c_void;
-    pub fn reovim_upcall_ev_ch_free_all_mem();
     pub safe fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void;
     pub fn reovim_upcall_ev_ch_for_each_native(
         cb: extern "C" fn(*mut c_void, *mut c_void),
@@ -241,7 +240,6 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_ev_rpc_set_client_info(id: u64, info: ApiDict);
     pub fn reovim_upcall_ev_rpc_get_client_info(chan: *mut c_void, key: *const u8) -> *const u8;
-    pub fn reovim_upcall_ev_rpc_free_all_mem();
 }
 
 #[cfg(test)]
@@ -326,7 +324,6 @@ mod test_stubs {
         reovim_upcall_ev_ch_init();
         reovim_upcall_ev_ch_teardown();
         reovim_upcall_ev_ch_alloc(i32) -> *mut c_void;
-        reovim_upcall_ev_ch_free_all_mem();
         reovim_upcall_ev_ch_for_each_native(extern "C" fn(*mut c_void, *mut c_void), *mut c_void);
         reovim_upcall_ev_ch_incref_native(*mut c_void);
         reovim_upcall_ev_ch_decref_native(*mut c_void);
@@ -348,7 +345,6 @@ mod test_stubs {
         reovim_upcall_ev_rpc_write_raw(u64, *mut crate::event::wstream::Buffer) -> bool;
         reovim_upcall_ev_rpc_set_client_info(u64, ApiDict);
         reovim_upcall_ev_rpc_get_client_info(*mut c_void, *const u8) -> *const u8;
-        reovim_upcall_ev_rpc_free_all_mem();
     }
 
     stub_zero! {

@@ -1366,10 +1366,6 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn close_current_tab() {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
-    }
-    #[inline]
     pub(crate) fn assign_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
         // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
         unsafe {

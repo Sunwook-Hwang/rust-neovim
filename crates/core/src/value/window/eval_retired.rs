@@ -210,16 +210,6 @@ pub extern "C" fn reovim_window_shorten_names() {
     // SAFETY: Shortens buffer filenames on the main thread.
     unsafe { shorten_fnames(1) }
 }
-pub(crate) extern "C" fn reovim_window_destroy_aucmd_vec() {
-    // SAFETY: `aucmd_win_vec` is a main-thread `KVec` whose `items` buffer is owned by `xmalloc`.
-    unsafe {
-        let vec = &mut *aucmd_win_vec.get().cast::<KVec<*mut c_void>>();
-        xfree(vec.items.cast());
-        vec.size = 0;
-        vec.capacity = 0;
-        vec.items = ptr::null_mut();
-    }
-}
 const WIN_NS_SET_FIELD: reovim_base::typed_refs::FieldOffset<
     reovim_base::typed_refs::WindowTag,
     Set,
@@ -528,14 +518,6 @@ pub(crate) fn reovim_buffer_fix_filename_case(name: &mut [u8]) {
         unsafe { path_fix_case(name.as_mut_ptr()) }
     }
 }
-pub(crate) extern "C" fn reovim_buffer_may_end_visual() -> bool {
-    #[cfg(feature = "exitfree")]
-    {
-        !entered_free_all_mem.load(core::sync::atomic::Ordering::Acquire)
-    }
-    #[cfg(not(feature = "exitfree"))]
-    true
-}
 pub(crate) use buf_check_timestamp as reovim_buffer_check_timestamp;
 pub(crate) use keymap_init as reovim_buffer_keymap_init;
 pub(crate) use parse_spelllang as reovim_buffer_parse_spell_language;
@@ -695,8 +677,6 @@ use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::main_retired::getout;
-#[cfg(feature = "exitfree")]
-use crate::startup::shutdown::exitfree::entered_free_all_mem;
 fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
     let bytes = text.to_bytes();
     ApiString {

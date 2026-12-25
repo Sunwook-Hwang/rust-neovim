@@ -255,7 +255,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
     pub use up::reovim_upcall_opt_or_c_didset_window_options as c_didset_window_options;
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
-    pub use up::reovim_upcall_opt_or_c_free_all_options as c_free_all_options;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
     pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;

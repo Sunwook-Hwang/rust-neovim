@@ -19,7 +19,6 @@ macro_rules! check_upcall_feat {
     };
 }
 
-check_upcall_feat!(reovim_upcall_feat_tag_free_tagfunc_option, ());
 check_upcall_feat!(reovim_upcall_feat_tag_set_ref_in_tagfunc, (i32) -> bool);
 check_upcall_feat!(
     reovim_upcall_feat_tag_set_buflocal_tfu_callback,

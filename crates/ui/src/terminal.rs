@@ -48,8 +48,6 @@ pub(super) struct Transport {
 }
 use crate::input::buffer::retired::getcmdkeycmd;
 use crate::startup::globals_retired as globals;
-#[cfg(feature = "exitfree")]
-use crate::startup::shutdown::exitfree::entered_free_all_mem;
 /// `&curbuf`
 const CURBUF: *mut *mut c_void = globals::curbuf.get().cast();
 /// `&State`

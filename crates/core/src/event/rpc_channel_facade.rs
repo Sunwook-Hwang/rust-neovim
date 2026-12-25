@@ -37,7 +37,6 @@ pub use ue::{
 
 pub mod retired {
     pub use crate::upcalls_events::{
-        reovim_upcall_ev_rpc_free_all_mem as rpc_free_all_mem,
         reovim_upcall_ev_rpc_get_client_info as get_client_info,
         reovim_upcall_ev_rpc_send_call as rpc_send_call,
         reovim_upcall_ev_rpc_send_event as rpc_send_event,

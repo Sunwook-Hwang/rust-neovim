@@ -297,11 +297,6 @@ pub use reovim_home_replace as home_replace;
 pub use reovim_home_replace_save as home_replace_save;
 pub(crate) use reovim_init_homedir as init_homedir;
 
-#[cfg(feature = "exitfree")]
-pub(crate) fn free_homedir() {
-    clear_homedir();
-}
-
 #[cfg(test)]
 mod tests {
     use super::home_replace_bytes;

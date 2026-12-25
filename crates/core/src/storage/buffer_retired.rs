@@ -108,8 +108,6 @@ pub(super) fn top_number_load() -> i32 {
 pub extern "C" fn get_highest_fnum() -> i32 {
     reovim_buffer_highest_number()
 }
-#[cfg(feature = "exitfree")]
-pub use super::buffer::reovim_buffer_free_titles as free_titles;
 pub use super::buffer::{
     reovim_buffer_alt_position as buflist_altfpos,
     reovim_buffer_current_no_write as no_write_message, reovim_buffer_dispatch as do_buffer,

@@ -140,15 +140,6 @@ impl OptionDefault {
         }
     }
 
-    /// Frees a text of its own, for an editor that exits: the default reads as empty after this.
-    pub fn release(&self) {
-        if let Self::Text { own, .. } = self
-            && own.is_initialized()
-        {
-            drop(own.replace(OptionText::unset()));
-        }
-    }
-
     /// The default as the value of a hidden option, which has no other.
     pub(crate) const fn slot(&self) -> OptionSlot<'_> {
         match self {
@@ -392,8 +383,6 @@ mod tests {
         assert!(default.set(DefaultValue::Text(OptionText::copy_of(b"yes:2"))));
         default.make_own();
         assert_eq!(default.slot_text().as_deref(), Some(c"yes:2"));
-        default.release();
-        assert_eq!(default.slot_text().as_deref(), Some(c""));
     }
 
     #[test]

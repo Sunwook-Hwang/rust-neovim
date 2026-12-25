@@ -4,9 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[features]
-exitfree = ["reovim-state/exitfree"]
-
 [dependencies]
 memchr = "2.8"
 reovim-base = { path = "../base" }
