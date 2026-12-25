@@ -21,18 +21,16 @@ use super::{
     reovim_get_healthcheck_names as get_healthcheck_names, reovim_get_lsp_arg as get_lsp_arg,
     reovim_get_scriptnames_arg as get_scriptnames_arg,
 };
-pub(crate) use super::{
-    reovim_ExpandCleanup as ExpandCleanup, reovim_ExpandGeneric as ExpandGeneric,
-    reovim_ExpandOne as ExpandOne, reovim_globpath as globpath,
-};
+pub(crate) use super::{expand_generic, globpath};
 use crate::environment::get_env_name;
 use crate::environment::locale::{get_lang_arg, get_locales};
 use crate::options::OptionGetter;
 use crate::startup::globals_retired;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{Value, mbyte::Position};
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::{ffi::c_void, ptr};
+use std::ffi::CString;
 
 use crate::profile_retired::get_profile_name;
 
@@ -46,7 +44,7 @@ struct CompletionState {
     pre_incsearch_pos: Cell<Position>,
     compl_startcol: Cell<i32>,
     compl_selected: Cell<i32>,
-    cmdline_orig: Cell<*mut u8>,
+    cmdline_orig: RefCell<Option<CString>>,
     filetype_expand_what: Cell<i32>,
     breakpt_expand_what: Cell<i32>,
 }
@@ -64,7 +62,7 @@ thread_local! {
             }),
             compl_startcol: Cell::new(0),
             compl_selected: Cell::new(0),
-            cmdline_orig: Cell::new(ptr::null_mut()),
+            cmdline_orig: RefCell::new(None),
             filetype_expand_what: Cell::new(0),
             breakpt_expand_what: Cell::new(0),
         }
@@ -180,12 +178,9 @@ pub fn reovim_completion_search_origin_mut() -> *mut Position {
     COMPLETION_STATE.with(|s| s.pre_incsearch_pos.as_ptr())
 }
 
-pub fn reovim_completion_original_line() -> *mut u8 {
-    COMPLETION_STATE.with(|s| s.cmdline_orig.get())
-}
-
-pub fn reovim_completion_original_slot() -> *mut *mut u8 {
-    COMPLETION_STATE.with(|s| s.cmdline_orig.as_ptr())
+/// Lends the command line as it was before a completion changed it.
+pub(super) fn with_original_line<R>(change: impl FnOnce(&mut Option<CString>) -> R) -> R {
+    COMPLETION_STATE.with(|s| change(&mut s.cmdline_orig.borrow_mut()))
 }
 
 /// Retired `tests/completion_prefix_bench.c`: the production `:filetype` and `:breakadd`
@@ -308,7 +303,7 @@ mod context_tests {
                         context,
                         "mode {mode} seed {seed_index} tail {tail}"
                     );
-                    assert_eq!(state.pattern.get(), input.as_ptr().wrapping_add(offset));
+                    assert_eq!(state.start(), Some(offset));
                     let actual = super::completion_selector(mode as i32);
                     assert_eq!(actual, selector);
                     checks += 1;

@@ -1558,16 +1558,8 @@ pub mod host_fns {
             item.read(reovim_base::typed_refs::buf::LAST_USED)
         });
     }
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as completion_fuzzy_match;
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score as completion_fuzzy_score;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;
-    #[inline]
-    pub(crate) fn sort_buffer_completions(
-        matches: &mut [(reovim_base::typed_refs::LiveBuffer<'_>, *mut u8)],
-    ) {
-        sort_descending_by_key(matches, |&(buf, _)| {
-            buf.read(reovim_base::typed_refs::buf::LAST_USED)
-        });
-    }
     #[inline]
     pub(crate) fn copy_file_xattr(name: &CStr, backup: &CStr) {
         #[cfg(target_os = "linux")]

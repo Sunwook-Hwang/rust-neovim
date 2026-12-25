@@ -18,6 +18,7 @@ use core::{
     mem, ptr, slice,
 };
 use reovim_base::editor_globals::SharedCStr;
+use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::{
     expand::Expand, option_slot::OptionSlot, option_values::OptionText, options_consts::OptionSet,
 };
@@ -191,53 +192,31 @@ pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usiz
         }
     }
 }
-/// # Safety
-/// Completion and option buffers follow Native expand_T contracts; returned matches transfer allocator ownership.
-pub unsafe extern "C-unwind" fn reovim_expand_argopt(
-    pat: *mut u8,
+/// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
+#[unsafe(export_name = "reovim_upcall_l4e_expand_argopt")]
+pub fn reovim_expand_argopt(
+    typed: &CStr,
     xp: &Expand,
-    regex: *mut c_void,
-    matches: *mut *mut *mut u8,
-    count: *mut i32,
-) -> i32 {
-    let (pattern, line) = (xp.pattern.get(), xp.line.get());
-    let pat_len = xp.pattern_length.get();
-    // SAFETY: the pattern and the line of `xp` point into the same NUL-terminated command line.
-    unsafe {
-        let before_pattern = (pattern > line)
-            .then(|| slice::from_raw_parts(line, pattern.offset_from(line) as usize));
-        let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        match classify_argopt(before_pattern, pat_len, pat_bytes) {
-            ArgoptAction::None => 0,
-            ArgoptAction::ValueGetter(index) => {
-                let getter = super::ex_docmd_retired::ARGOPT_GETTERS[index];
-                crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
-                    pat, xp, regex, matches, count, getter, false,
-                );
-                1
-            }
-            ArgoptAction::FileFormatEquals => {
-                const FILEFORMAT_EQ: &[u8] = b"fileformat=";
-                *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
-                *count = 1;
-                **matches =
-                    reovim_xmemdupz(FILEFORMAT_EQ.as_ptr().cast(), FILEFORMAT_EQ.len()).cast();
-                1
-            }
-            ArgoptAction::DefaultArgopt => {
-                crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
-                    pat,
-                    xp,
-                    regex,
-                    matches,
-                    count,
-                    super::ex_docmd_retired::ARGOPT_GETTERS[3],
-                    false,
-                );
-                1
-            }
+    matches: &mut NameMatches<'_>,
+) -> Option<FoundNames> {
+    let (pattern, start, line) = (xp.pattern()?, xp.start()?, xp.text()?);
+    let before_pattern = (start > 0).then(|| &line.as_bytes()[..start]);
+    let getter = match classify_argopt(before_pattern, xp.pattern_length.get(), pattern.to_bytes())
+    {
+        ArgoptAction::None => return None,
+        ArgoptAction::ValueGetter(index) => super::ex_docmd_retired::ARGOPT_GETTERS[index],
+        ArgoptAction::FileFormatEquals => {
+            let mut found = FoundNames::default();
+            found.push(b"fileformat=");
+            return Some(found);
         }
-    }
+        ArgoptAction::DefaultArgopt => super::ex_docmd_retired::ARGOPT_GETTERS[3],
+    };
+    Some(
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
+            typed, xp, matches, &getter, false,
+        ),
+    )
 }
 fn utf8_char_len(bytes: &[u8]) -> usize {
     let Some(&first) = bytes.first() else {
@@ -989,18 +968,18 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     } else {
                         0
                     };
-                p = crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(
+                let expanded = crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(
                     id(33),
                     CStr::from_ptr((*e).arg.cast()),
                     flags,
                     id(34),
                 );
-                if p.is_null() {
+                let Some(expanded) = expanded else {
                     return 0;
-                }
+                };
                 let arg_len = CStr::from_ptr((*e).arg.cast()).count_bytes();
-                reovim_replace_cmdline(e, (*e).arg, arg_len, p, cmdline);
-                reovim_xfree(p.cast());
+                let expanded = expanded.as_ptr().cast_mut().cast();
+                reovim_replace_cmdline(e, (*e).arg, arg_len, expanded, cmdline);
             }
         }
         1

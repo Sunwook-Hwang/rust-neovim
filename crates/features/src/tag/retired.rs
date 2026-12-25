@@ -3,11 +3,8 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    controller::reovim_tag_control,
-    files::NameState,
-    resources::reovim_tag_option_set,
-    results::{reovim_tag_expand, reovim_tag_get_results},
-    search::reovim_tag_find,
+    controller::reovim_tag_control, files::NameState, resources::reovim_tag_option_set,
+    results::reovim_tag_get_results, search::reovim_tag_find,
 };
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
@@ -220,16 +217,6 @@ pub(crate) fn find_tags(
     buf_ffname: *mut u8,
 ) -> i32 {
     reovim_tag_find(pat, num_matches, matchesp, flags, mincount, buf_ffname)
-}
-
-/// `int expand_tags(bool tagnames, char *pat, int *num_file, char ***file)`
-pub(crate) fn expand_tags(
-    tagnames: bool,
-    pat: *mut u8,
-    num_file: *mut i32,
-    file: *mut *mut *mut u8,
-) -> i32 {
-    reovim_tag_expand(tagnames, pat, num_file, file)
 }
 
 /// `int get_tags(list_T *list, char *pat, char *buf_fname)`

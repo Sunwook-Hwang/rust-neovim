@@ -114,10 +114,16 @@ c!(reovim_upcall_l5i_dig_keymap_ga_clear, (V));
 c!(reovim_upcall_l5i_prompt_for_input, (*mut u8, N, B, *mut B) -> N);
 c!(reovim_upcall_l5i_prompt_ask_yesno, (U) -> N);
 c!(reovim_upcall_l5i_prompt_get_keystroke, (V) -> N);
-c!(reovim_upcall_l5i_map_set_context, (V, *mut u8, *mut u8, B, B, B, N) -> *mut u8);
+c!(reovim_upcall_l5i_map_set_context, rust (&reovim_base::expand::Expand, &core::ffi::CStr, &core::ffi::CStr, B, B, B, N) -> ());
 c!(reovim_upcall_l5i_map_makemap, (V, V) -> N);
 c!(reovim_upcall_l5i_map_put_escstr, (V, U, N) -> N);
-c!(reovim_upcall_l5i_map_expand, (*mut u8, V, *mut N, *mut *mut *mut u8) -> N);
+c!(
+    reovim_upcall_l5i_map_expand,
+    rust(
+        Option<&core::ffi::CStr>,
+        &mut reovim_base::found_names::NameMatches<'_>,
+    ) -> Option<reovim_base::found_names::FoundNames>
+);
 c!(reovim_upcall_l5i_map_check_abbr, (N, *mut u8, N, N) -> B);
 c!(reovim_upcall_l5i_map_to_exists_mode, (U, N, B) -> B);
 c!(reovim_upcall_l5i_map_add, (*mut u8, *mut u8, N, B));
@@ -175,6 +181,6 @@ mod b6 {
     c!(reovim_upcall_l5i_tui_input_timeout, (V));
     c!(reovim_upcall_l5i_tui_bg_query_timeout, (V));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
-    c!(reovim_upcall_l5i_h_get_history_arg, (&reovim_base::expand::Expand, N) -> *mut u8);
+    c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);
 }
 c!(reovim_upcall_l5i_buf_insert_typeahead, rust (&[u8], i32, usize, bool, bool) -> bool);

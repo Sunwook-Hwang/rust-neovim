@@ -127,14 +127,11 @@ pub mod groups {
         unsafe { ue::reovim_upcall_ev_ac_augroup_exists(name) }
     }
 
-    pub unsafe fn reovim_autocmd_event_no_group(
-        xp: *mut c_void,
-        idx: i32,
-        include_win: bool,
-        _host: *const c_void,
-    ) -> *mut u8 {
-        // SAFETY: Caller passes valid `expand_T` pointer on the main thread.
-        unsafe { ue::reovim_upcall_ev_ac_get_event_name_no_group(xp, idx, include_win) }
+    pub fn reovim_autocmd_event_no_group(
+        index: i32,
+        window: bool,
+    ) -> Option<&'static core::ffi::CStr> {
+        ue::reovim_upcall_ev_ac_get_event_name_no_group(index, window)
     }
 }
 

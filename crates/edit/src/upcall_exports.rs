@@ -15,6 +15,13 @@ macro_rules! e {
             $b
         }
     };
+    // For arguments that only Rust can pass.
+    (rust $n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub fn $n($($a: $t),*) -> $r {
+            $b
+        }
+    };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
@@ -46,10 +53,11 @@ e!(safe
     () -> B,
     crate::foundations::state_retired::entry_get_was_safe_state()
 );
-e!(safe
+e!(
+    rust
     reovim_upcall_l5i_h_get_history_arg,
-    (a: &reovim_base::expand::Expand, b: N) -> *mut u8,
-    crate::foundations::cmdhist_retired::entry_get_history_arg(a, b)
+    (xp: &reovim_base::expand::Expand, index: N) -> *mut u8,
+    crate::foundations::cmdhist_retired::entry_get_history_arg(xp, index)
 );
 e!(
     reovim_upcall_l5i_tui_input_timeout,

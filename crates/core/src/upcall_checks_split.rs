@@ -128,9 +128,9 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_escape_text
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_expand_cmdline,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_cmdline,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_cmdline
+    reovim_upcall_feat_cmp_expand_command_line,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_command_line,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_command_line
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_expand_generic,
@@ -258,9 +258,9 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_script_get
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_set_cmd_context,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_cmd_context,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_cmd_context
+    reovim_upcall_feat_cmp_set_text_context,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_text_context,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_text_context
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_text_locked,

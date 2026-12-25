@@ -4,6 +4,7 @@
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::marker::PhantomData;
+use std::rc::Rc;
 
 use crate::typed_refs::{LiveBufferMut, LiveWindowMut};
 
@@ -208,7 +209,7 @@ pub struct ListChars {
 pub struct FillChars {
     pub characters: [u32; 21],
 }
-pub type OptionGetter = unsafe extern "C-unwind" fn(&crate::expand::Expand, i32) -> *mut u8;
+pub type OptionGetter = fn(&crate::expand::Expand, i32) -> *mut u8;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptionContext {
@@ -217,16 +218,29 @@ pub struct OptionContext {
     pub line: i32,
     pub channel: u64,
 }
-#[repr(C)]
+/// What the completion of a `:set` argument knows about its option.
 pub struct OptionCompletionState {
-    pub index: *mut i32,
-    pub start_column: *mut i32,
-    pub flags: *mut i32,
-    pub append: *mut bool,
-    pub name: *mut u8,
+    /// Index of the option, -1 for one without an index: a terminal key.
+    pub index: Cell<i32>,
+    /// Where the value starts in the command.
+    pub start_column: Cell<i32>,
+    pub flags: Cell<i32>,
+    pub append: Cell<bool>,
+    /// The name of a terminal key, `t_xx`.
+    pub name: Cell<[u8; 4]>,
 }
-// SAFETY: `OptionCompletionState` is only accessed on the main editor thread.
-unsafe impl Sync for OptionCompletionState {}
+thread_local! {
+    static OPTION_COMPLETION: Rc<OptionCompletionState> = Rc::new(OptionCompletionState {
+        index: Cell::new(-1),
+        start_column: Cell::new(0),
+        flags: Cell::new(0),
+        append: Cell::new(false),
+        name: Cell::new(*b"t_\0\0"),
+    });
+}
+pub fn option_completion_state() -> Rc<OptionCompletionState> {
+    OPTION_COMPLETION.with(Rc::clone)
+}
 
 /// `offsetof(buf_T, b_p_script_ctx)`
 pub const BUFFER_SCRIPT_CONTEXTS: usize = 7896;
@@ -458,22 +472,10 @@ pub const BUFFER_UNDO_FILE: usize = 10936;
 pub const WINDOW_INDEX: i32 = 358;
 /// `STATUS_HEIGHT`
 pub const STATUS_HEIGHT: i32 = 1;
-/// `offsetof(expand_T,xp_line)`
-pub const EXPAND_LINE: usize = 112;
-/// `offsetof(expand_T,xp_shell)`
-pub const EXPAND_SHELL: usize = 76;
 /// `kOptWopFlagFuzzy`
 pub const WILDOPTION_FUZZY: u32 = 1;
 /// `sizeof(reovim_fuzzy_blocked_contexts)/sizeof(int)`
 pub const FUZZY_BLOCKED_COUNT: usize = 25;
-/// `offsetof(expand_T,xp_backslash)`
-pub const EXPAND_BACKSLASH: usize = 72;
-/// `offsetof(expand_T,xp_files)`
-pub const EXPAND_FILES: usize = 104;
-/// `offsetof(expand_T,xp_numfiles)`
-pub const EXPAND_FILE_COUNT: usize = 80;
-/// `offsetof(expand_T,xp_orig)`
-pub const EXPAND_ORIGINAL: usize = 96;
 /// `offsetof(win_T,w_p_arab)`
 pub const ARABIC_WINDOW: usize = 808;
 /// `kOptKeymap`
@@ -482,26 +484,14 @@ pub const KEYMAP_INDEX: i32 = 158;
 pub const BUFFER_SOFT_TABSTOP_SAVED: usize = 10768;
 /// `MODE_CMDLINE`
 pub const COMMAND_MODE: i32 = 8;
-/// `offsetof(expand_T,xp_arg)`
-pub const EXPAND_ARGUMENT: usize = 32;
 /// `EXPAND_UNSUCCESSFUL`
 pub const EXPAND_UNSUCCESSFUL: i32 = -2;
-/// `offsetof(expand_T,xp_prefix)`
-pub const EXPAND_PREFIX: usize = 24;
 /// `offsetof(exarg_T,cmdidx)`
 pub const EX_COMMAND_INDEX: usize = 64;
 /// `CMD_setlocal`
 pub const SETLOCAL_COMMAND: i32 = 402;
 /// `CMD_setglobal`
 pub const SETGLOBAL_COMMAND: i32 = 401;
-/// `offsetof(expand_T,xp_selected)`
-pub const EXPAND_SELECTED: usize = 88;
-/// `offsetof(expand_T,xp_pattern_len)`
-pub const EXPAND_PATTERN_LENGTH: usize = 16;
-/// `offsetof(expand_T,xp_search_dir)`
-pub const EXPAND_SEARCH_DIRECTION: usize = 376;
-/// `offsetof(expand_T,xp_col)`
-pub const EXPAND_COLUMN: usize = 84;
 /// `K_KENTER`
 pub const MENU_KEY_ENTER: i32 = -16715;
 /// `CMD_bang`
@@ -510,8 +500,6 @@ pub const BANG_COMMAND: i32 = 548;
 pub const TERMINAL_COMMAND: i32 = 471;
 /// `sizeof(reovim_star_literal_contexts)/sizeof(int)`
 pub const STAR_LITERAL_COUNT: usize = 12;
-/// `offsetof(expand_T,xp_script_ctx)`
-pub const EXPAND_SCRIPT_CONTEXT: usize = 48;
 /// `EXPAND_FINDFUNC`
 pub const COMPLETION_FIND_CONTEXT: i32 = 58;
 /// `kOptWopFlagExacttext`
@@ -560,8 +548,6 @@ pub const COMMAND_CHANGED_EVENT: i32 = 25;
 pub const COMMAND_ERROR_HIGHLIGHT: i32 = 6;
 /// `EXPAND_COMMANDS`
 pub const COMPLETION_COMMAND_CONTEXT: i32 = 1;
-/// `offsetof(expand_T,xp_pre_incsearch_pos)`
-pub const COMPLETION_PRESEARCH_OFFSET: usize = 380;
 /// `offsetof(buf_T,handle)`
 pub const CMDPREVIEW_BUFFER_HANDLE: usize = 0;
 /// `offsetof(buf_T,b_p_tw)`
@@ -616,12 +602,8 @@ pub const BUFFER_BINARY: usize = 10136;
 pub const WINDOW_SCROLLBIND_POS: usize = 4120;
 /// `SID_NONE`
 pub const NO_SCRIPT_ID: i32 = -6;
-/// `offsetof(expand_T,xp_pattern)`
-pub const EXPAND_PATTERN: usize = 0;
 /// `kOptFoldmethod`
 pub const FOLDMETHOD_INDEX: i32 = 109;
-/// `offsetof(expand_T,xp_context)`
-pub const EXPAND_CONTEXT: usize = 8;
 /// `offsetof(win_T,w_p_rl)`
 pub const RIGHTLEFT_WINDOW: usize = 1008;
 /// `offsetof(buf_T,b_ro_locked)`

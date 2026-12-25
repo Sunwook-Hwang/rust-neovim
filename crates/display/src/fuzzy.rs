@@ -663,9 +663,13 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str(text: *mut u8, pattern: *const u
             CStr::from_ptr(pattern.cast()).to_bytes(),
         )
     };
+    fuzzy_score(text_bytes, pattern_bytes).unwrap_or(i32::MIN)
+}
+/// How well `text` matches `pattern`; `None` when it does not.
+pub fn fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<i32> {
     let env = EditorFuzzyEnv::capture();
-    let (ok, score, _) = fuzzy_match_bytes(text_bytes, pattern_bytes, true, None, MAX, &env);
-    if ok { score } else { i32::MIN }
+    let (ok, score, _) = fuzzy_match_bytes(text, pattern, true, None, MAX, &env);
+    (ok && score != i32::MIN).then_some(score)
 }
 #[inline]
 fn accumulate_fuzzy_score(total: i32, current: i32) -> i32 {

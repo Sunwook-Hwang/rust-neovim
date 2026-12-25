@@ -1,4 +1,5 @@
 // Buffer identities and window history use borrowed native storage.
+use reovim_base::found_names::{FoundNames, highest_first};
 use reovim_base::typed_refs::BufferRef as BufHandle;
 
 fn resolve_buf_lookup_number(number: i32, alt_fnum: i32) -> i32 {
@@ -1849,28 +1850,27 @@ fn buflist_match(
     live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     ignore_case: bool,
 ) -> *mut u8 {
-    use reovim_base::typed_refs::{buf, regmatch};
     let (Some(rm), Some(live_buf)) = (rm, live_buf) else {
         return ptr::null_mut();
     };
-    let sfname = live_buf.read(buf::SFNAME);
-    if !sfname.is_null()
-        && with_cstr_bytes(live_buf.read_cstr_bytes(buf::SFNAME), |cstr| {
-            fname_matches_cstr(rm, cstr, ignore_case)
-        }) == Some(true)
+    matched_buffer_name(rm, live_buf, ignore_case)
+        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+}
+/// The name of the buffer that matches: the short one, else the full one.
+fn matched_buffer_name<'b>(
+    rm: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
+    buffer: reovim_base::typed_refs::LiveBuffer<'b>,
+    ignore_case: bool,
+) -> Option<&'b CStr> {
+    use reovim_base::typed_refs::{buf, regmatch};
+    if let Some(name) = buffer.read_cstr(buf::SFNAME)
+        && fname_matches_cstr(rm, name, ignore_case)
     {
-        return sfname;
+        return Some(name);
     }
-    let full_name = live_buf.read(buf::FULL_NAME);
-    if !full_name.is_null()
-        && !rm.read(regmatch::PROGRAM).is_null()
-        && with_cstr_bytes(live_buf.read_cstr_bytes(buf::FULL_NAME), |cstr| {
-            fname_matches_cstr(rm, cstr, ignore_case)
-        }) == Some(true)
-    {
-        return full_name;
-    }
-    ptr::null_mut()
+    buffer.read_cstr(buf::FULL_NAME).filter(|name| {
+        !rm.read(regmatch::PROGRAM).is_null() && fname_matches_cstr(rm, name, ignore_case)
+    })
 }
 export!(live_regmatch_buf reovim_buflist_match, buflist_match);
 /// Find the one buffer whose name matches the first `pat_len` bytes of `argument`. An error
@@ -4629,160 +4629,111 @@ pub(super) fn do_buffer_ext(
 }
 export!(safe reovim_do_buffer_ext,do_buffer_ext,(action:i32,start:i32,direction:i32,count:i32,flags:i32)->i32);
 
-struct FuzzyBufferCompletion {
-    index: i32,
-    name: *mut u8,
-    score: i32,
+/// The order of matching buffers: the highest of `ranks` first, but the `current` buffer last when
+/// it would be the first.
+fn completion_order(ranks: &[i64], current: Option<usize>) -> Vec<usize> {
+    let mut order = highest_first(ranks);
+    if current.is_some() && order.first().copied() == current {
+        order.rotate_left(1);
+    }
+    order
 }
 
-/// Orders fuzzy buffer matches like nvim's `fuzzymatches_to_strmatches()` without
-/// function sorting: best score first, ties keep buffer-list order.
-fn sorted_fuzzy_buffer_names(mut matches: Vec<FuzzyBufferCompletion>) -> Vec<*mut u8> {
-    matches.sort_unstable_by(|a, b| b.score.cmp(&a.score).then_with(|| a.index.cmp(&b.index)));
-    matches.into_iter().map(|m| m.name).collect()
-}
-#[allow(non_snake_case)]
-fn ExpandBufnames(
-    pattern_cstr: Option<&CStr>,
-    count_out: Option<&mut i32>,
-    files: Option<&mut *mut *mut u8>,
-    options: i32,
-) -> i32 {
+/// The names of the listed buffers that `pattern` matches.
+pub fn expand_buffer_names(pattern: &CStr, options: i32) -> Option<FoundNames> {
     use reovim_base::typed_refs::{LiveBuffer, LiveRegMatchMut, buf, regmatch, win};
-    let (Some(count_out), Some(files)) = (count_out, files) else {
-        return 0;
-    };
-    *count_out = 0;
-    *files = ptr::null_mut();
-    if options & super::COMPLETION_DIFF_FILTER != 0
-        && super::host::curwin_live().is_none_or(|w| w.read(win::DIFF) == 0)
-    {
-        return 0;
+    let only_diff = options & super::COMPLETION_DIFF_FILTER != 0;
+    if only_diff && super::host::curwin_live().is_none_or(|w| w.read(win::DIFF) == 0) {
+        return None;
     }
-    let pat_cstr = pattern_cstr.unwrap_or(c"");
-    let pattern = pat_cstr.as_ptr().cast_mut().cast();
-    // SAFETY: `pat_cstr` is a valid NUL-terminated pattern string and editor globals are accessed on the main thread.
-    unsafe {
-        let fuzzy = super::host::completion_fuzzy(pattern);
-        let mut storage = [0usize; 64];
+    let current = super::host::curbuf_live().map(LiveBuffer::as_ptr);
+    let mut storage = [0usize; 64];
+    // SAFETY: the storage is large enough for an empty regmatch, `pattern` is a C string and the
+    // buffers of the list are live on the main thread.
+    let (fuzzy, mut rm) = unsafe {
         let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
             .expect("stack regmatch");
+        let fuzzy = super::host::completion_fuzzy(pattern.as_ptr().cast());
         if !fuzzy {
-            rm.write(
-                regmatch::PROGRAM,
-                super::host::regex_compile(strip_leading_caret_cstr(pat_cstr)),
-            );
+            let program = super::host::regex_compile(strip_leading_caret_cstr(pattern));
+            if program.is_null() {
+                return None;
+            }
+            rm.write(regmatch::PROGRAM, program);
         }
-        let mut completions: Option<Vec<(LiveBuffer<'_>, *mut u8)>> = None;
-        let mut fuzzy_completions: Vec<FuzzyBufferCompletion> = Vec::new();
-        let mut allocated_cap = 0usize;
-        let mut count = 0;
-        for round in 1..=2 {
-            count = 0;
-            for live_buf in super::host::buffers_live_iter() {
-                if live_buf.read(buf::LISTED) == 0
-                    || (options & super::COMPLETION_DIFF_FILTER != 0
-                        && (live_buf.as_ptr() == *super::host::current_buf()
-                            || !super::host::buffer_diffmode(live_buf.as_ptr())))
-                {
-                    continue;
-                }
-                let mut name;
-                let mut score = 0;
-                if !fuzzy {
-                    if rm.read(regmatch::PROGRAM).is_null() {
-                        return 0;
-                    }
-                    name = buflist_match(
-                        Some(&mut rm),
-                        Some(live_buf),
-                        reovim_base::option_values::WILDIGNORECASE.get(),
-                    );
-                } else {
-                    name = ptr::null_mut();
-                    let sfname = live_buf.read(buf::SFNAME);
-                    score = super::host::completion_fuzzy_match(sfname, pattern);
-                    if score != super::COMPLETION_FUZZY_NONE {
-                        name = sfname;
-                    }
-                    if name.is_null() {
-                        let ffname = live_buf.read(buf::FULL_NAME);
-                        score = super::host::completion_fuzzy_match(ffname, pattern);
-                        if score != super::COMPLETION_FUZZY_NONE {
-                            name = ffname;
-                        }
-                    }
-                }
-                if name.is_null() {
-                    continue;
-                }
-                if round == 1 {
-                    count += 1;
-                    continue;
-                }
-                let copied = if options & super::COMPLETION_HOME_REPLACE != 0 {
-                    eval_retired::reovim_buffer_replace_home(live_buf.as_ptr(), name)
-                } else {
-                    crate::allocation::reovim_xstrdup(name)
-                };
-                if !fuzzy {
-                    if let Some(ref mut list) = completions {
-                        list.push((live_buf, copied));
-                    } else {
-                        let out_files = core::slice::from_raw_parts_mut(*files, allocated_cap);
-                        out_files[count as usize] = copied;
-                    }
-                } else {
-                    fuzzy_completions.push(FuzzyBufferCompletion {
-                        index: count,
-                        name: copied,
-                        score,
-                    });
-                }
-                count += 1;
-            }
-            if count == 0 {
-                break;
-            }
-            if round == 1 {
-                allocated_cap = count as usize;
-                if !fuzzy {
-                    *files =
-                        crate::allocation::xmalloc(allocated_cap * core::mem::size_of::<*mut u8>())
-                            .cast();
-                    if options & super::COMPLETION_LAST_USED != 0 {
-                        completions = Some(Vec::with_capacity(allocated_cap));
-                    }
-                } else {
-                    fuzzy_completions.reserve_exact(allocated_cap);
-                }
-            }
+        (fuzzy, rm)
+    };
+    // SAFETY: the buffer is live.
+    let in_diff_mode =
+        |buffer: LiveBuffer<'_>| unsafe { super::host::buffer_diffmode(buffer.as_ptr()) };
+    let last_used = !fuzzy && options & super::COMPLETION_LAST_USED != 0;
+    let ignore_case = reovim_base::option_values::WILDIGNORECASE.get();
+    let mut found = FoundNames::with_room(16);
+    let mut ranks = Vec::new();
+    let mut current_position = None;
+    for buffer in super::host::buffers_live_iter() {
+        let is_current = Some(buffer.as_ptr()) == current;
+        if buffer.read(buf::LISTED) == 0
+            || (only_diff && (is_current || !in_diff_mode(buffer)))
+        {
+            continue;
         }
-        if !fuzzy {
-            super::host::free_regex(&mut rm, regmatch::PROGRAM);
-            if let Some(mut list) = completions {
-                if list.len() > 1 {
-                    super::host::sort_buffer_completions(&mut list);
+        let name = if fuzzy {
+            let scored = [buf::SFNAME, buf::FULL_NAME].into_iter().find_map(|field| {
+                let name = buffer.read_cstr(field)?;
+                let score = super::host::completion_fuzzy_score(name.to_bytes(), pattern.to_bytes())?;
+                Some((name, i64::from(score)))
+            });
+            let Some((name, score)) = scored else { continue };
+            ranks.push(score);
+            name
+        } else {
+            let Some(name) = matched_buffer_name(&mut rm, buffer, ignore_case) else {
+                continue;
+            };
+            if last_used {
+                if is_current {
+                    current_position = Some(found.len());
                 }
-                let out_files = core::slice::from_raw_parts_mut(*files, list.len());
-                let move_first_to_end =
-                    !list.is_empty() && list[0].0.as_ptr() == *super::host::current_buf();
-                let names: Vec<*mut u8> = list.iter().map(|&(_, name)| name).collect();
-                reorder_buffer_completions(&names, move_first_to_end, out_files);
+                ranks.push(buffer.read(buf::LAST_USED));
             }
-        } else if !fuzzy_completions.is_empty() {
-            // The caller frees the returned array with FreeWild(), so it must be xmalloc'ed.
-            let names = sorted_fuzzy_buffer_names(fuzzy_completions);
-            let out = crate::allocation::xmalloc(core::mem::size_of_val(names.as_slice()))
-                .cast::<*mut u8>();
-            ptr::copy_nonoverlapping(names.as_ptr(), out, names.len());
-            *files = out;
+            name
+        };
+        if options & super::COMPLETION_HOME_REPLACE != 0 {
+            found.push_with(|text| push_home_replaced(buffer, name.to_bytes(), text));
+        } else {
+            found.push(name.to_bytes());
         }
-        *count_out = count;
-        i32::from(count != 0)
     }
+    if !fuzzy {
+        super::host::free_regex(&mut rm, regmatch::PROGRAM);
+    }
+    if fuzzy || last_used {
+        found.arrange(completion_order(&ranks, current_position));
+    }
+    (!found.is_empty()).then_some(found)
 }
-export!(expand_bufnames reovim_ExpandBufnames, ExpandBufnames);
+
+/// Writes `name` as nvim shows a file name of `buffer`: only its tail in a help buffer, else with
+/// the home directory as `~`.
+fn push_home_replaced(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    name: &[u8],
+    text: &mut Vec<u8>,
+) {
+    if buffer.read(reovim_base::typed_refs::buf::HELP) {
+        text.extend_from_slice(reovim_base::paths::tail_bytes(
+            name,
+            reovim_base::paths::HOST_PATH_FLAGS,
+            |byte| byte.is_ascii_alphabetic(),
+        ));
+        return;
+    }
+    let start = text.len();
+    text.resize(start + name.len() + 3, 0);
+    let length = crate::environment::home::home_replace_into(name, &mut text[start..], true);
+    text.truncate(start + length);
+}
 
 /// Pure Safe Rust helper stripping a single leading `^` anchor from a pattern `CStr`.
 #[inline]
@@ -4794,40 +4745,22 @@ fn strip_leading_caret_cstr(pattern: &CStr) -> &CStr {
     }
 }
 
-/// Pure Safe Rust ordering helper for buffer completions:
-/// copies `items` into `out`, rotating the first entry to the end when `move_first_to_end` is true.
-fn reorder_buffer_completions<T: Copy>(items: &[T], move_first_to_end: bool, out: &mut [T]) {
-    if items.is_empty() || out.len() < items.len() {
-        return;
-    }
-    if move_first_to_end {
-        out[..items.len() - 1].copy_from_slice(&items[1..]);
-        out[items.len() - 1] = items[0];
-    } else {
-        out[..items.len()].copy_from_slice(items);
-    }
-}
-
 #[cfg(test)]
 mod buffer_layout_tests {
     use super::{
-        FuzzyBufferCompletion, compute_rel_pos_counts, encode_buffer_line_bytes,
-        extract_modeline_commands, find_modeline_start, reorder_buffer_completions,
-        resolve_close_buffer_actions, should_append_line_newline, sorted_fuzzy_buffer_names,
+        completion_order, compute_rel_pos_counts, encode_buffer_line_bytes,
+        extract_modeline_commands, find_modeline_start, resolve_close_buffer_actions,
+        should_append_line_newline,
     };
     use core::mem::size_of;
 
     #[test]
-    fn fuzzy_buffer_names_sort_by_score_then_buffer_order() {
-        let names: Vec<*mut u8> = (1..=4usize).map(|n| n as *mut u8).collect();
-        let entry = |index: i32, score: i32| FuzzyBufferCompletion {
-            index,
-            name: names[index as usize],
-            score,
-        };
-        let sorted = sorted_fuzzy_buffer_names(vec![entry(0, 5), entry(1, 9), entry(2, 5), entry(3, 9)]);
-        assert_eq!(sorted, vec![names[1], names[3], names[0], names[2]]);
-        assert!(sorted_fuzzy_buffer_names(Vec::new()).is_empty());
+    fn matching_buffers_are_ordered_and_the_current_one_is_not_first() {
+        assert_eq!(completion_order(&[5, 9, 5, 9], None), [1, 3, 0, 2]);
+        assert_eq!(completion_order(&[5, 9, 5, 9], Some(1)), [3, 0, 2, 1]);
+        assert_eq!(completion_order(&[5, 9, 5, 9], Some(3)), [1, 3, 0, 2]);
+        assert_eq!(completion_order(&[7], Some(0)), [0]);
+        assert!(completion_order(&[], None).is_empty());
     }
 
     #[test]
@@ -5101,23 +5034,6 @@ mod buffer_layout_tests {
             resolve_close_buffer_actions(1, true, b' '),
             (true, true, true)
         );
-    }
-
-    #[test]
-    fn completion_reordering_invariants() {
-        let mut out = [0u32; 4];
-        reorder_buffer_completions(&[10, 20, 30, 40], true, &mut out);
-        assert_eq!(out, [20, 30, 40, 10]);
-
-        reorder_buffer_completions(&[10, 20, 30, 40], false, &mut out);
-        assert_eq!(out, [10, 20, 30, 40]);
-
-        let mut single = [0u32; 1];
-        reorder_buffer_completions(&[99], true, &mut single);
-        assert_eq!(single, [99]);
-
-        let mut empty: [u32; 0] = [];
-        reorder_buffer_completions(&[], true, &mut empty);
     }
 
     #[test]

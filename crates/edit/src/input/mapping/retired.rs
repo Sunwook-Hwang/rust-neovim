@@ -159,10 +159,6 @@ entry! {
         -> bool;
     map_to_exists_mode => reovim_map_to_exists_mode(rhs: *const u8, mode: i32, abbr: bool)
         -> bool;
-    set_context_in_map_cmd => reovim_set_context_in_map_cmd(xp: *mut c_void, cmd: *mut u8,
-        arg: *mut u8, forceit: bool, isabbrev: bool, isunmap: bool, cmdidx: i32) -> *mut u8;
-    ExpandMappings => reovim_ExpandMappings(pat: *mut u8, regmatch: *mut Match,
-        num_matches: *mut i32, matches: *mut *mut *mut u8) -> i32;
     check_abbr => reovim_check_abbr(c: i32, ptr: *mut u8, col: i32, mincol: i32) -> bool;
     eval_map_expr => reovim_eval_map_expr(mp: *mut MapBlock, c: i32) -> *mut u8;
     makemap => reovim_makemap(fd: *mut c_void, buf: *mut c_void) -> i32;

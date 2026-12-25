@@ -487,16 +487,8 @@ pub fn reovim_autocmd_expand_event(index: i32) -> *mut u8 {
     }
 }
 
-pub fn reovim_autocmd_event_no_group(
-    _xp: *mut c_void,
-    index: i32,
-    window: bool,
-    _h: *const c_void,
-) -> *mut u8 {
-    match event_entry_by_index(index, window) {
-        Some(i) => super::retired::EVENT_NAMES[i].name.cast_mut(),
-        None => ptr::null_mut(),
-    }
+pub fn reovim_autocmd_event_no_group(index: i32, window: bool) -> Option<&'static core::ffi::CStr> {
+    event_entry_by_index(index, window).map(|event| super::retired::EVENT_NAME_TEXT[event])
 }
 
 #[cfg(test)]

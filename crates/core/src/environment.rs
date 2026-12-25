@@ -3,7 +3,7 @@ pub mod access;
 pub use access::reovim_os_setenv;
 pub mod expand;
 pub mod home;
-pub use home::{reovim_home_replace, reovim_home_replace_save};
+pub use home::{home_replace_into, reovim_home_replace, reovim_home_replace_save};
 pub use reovim_base::environment_identity as identity;
 pub mod locale;
 pub mod runtime;
@@ -85,29 +85,15 @@ pub unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     }
 }
 
-fn write_env_name(buf: &mut [u8], index: i32) -> bool {
-    let Ok(idx) = usize::try_from(index) else {
-        return false;
-    };
-    let Some((key, _)) = std::env::vars_os().nth(idx) else {
-        return false;
-    };
-    let bytes = os_str_bytes(&key);
-    if !buf.is_empty() {
-        let copy_len = bytes.len().min(buf.len() - 1);
-        buf[..copy_len].copy_from_slice(&bytes[..copy_len]);
-        buf[copy_len] = 0;
-    }
-    true
+fn env_name(index: i32) -> Option<std::ffi::OsString> {
+    let (name, _) = std::env::vars_os().nth(usize::try_from(index).ok()?)?;
+    Some(name)
 }
 
-pub extern "C-unwind" fn get_env_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
-    let mut buf = [0u8; 256];
-    if !write_env_name(&mut buf, index) {
-        return ptr::null_mut();
-    }
-    xp.buffer.set(buf);
-    xp.buffer.as_ptr().cast()
+pub fn get_env_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+    env_name(index).map_or(ptr::null_mut(), |name| {
+        xp.write_name([&os_str_bytes(&name), b""])
+    })
 }
 
 pub unsafe extern "C" fn reovim_vim_env_iter(
@@ -155,10 +141,8 @@ mod tests {
     }
 
     #[test]
-    fn write_env_name_rejects_negative_and_out_of_range_indices() {
-        let mut buf = [0xAAu8; 16];
-        assert!(!write_env_name(&mut buf, -1));
-        assert!(!write_env_name(&mut buf, i32::MAX));
-        assert_eq!(buf, [0xAAu8; 16]);
+    fn env_name_rejects_negative_and_out_of_range_indices() {
+        assert!(env_name(-1).is_none());
+        assert!(env_name(i32::MAX).is_none());
     }
 }

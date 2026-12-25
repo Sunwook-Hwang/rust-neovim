@@ -16,6 +16,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicI32, Ordering},
 };
+use reovim_base::found_names::FoundNames;
 
 pub(super) use reovim_base::paths::MAXPATHL;
 
@@ -26,8 +27,6 @@ pub(super) const EVENT_SOURCECMD: i32 = 103;
 pub(super) const EVENT_SOURCEPOST: i32 = 104;
 pub(super) const EVENT_SOURCEPRE: i32 = 105;
 const EXPAND_RUNTIME: i32 = 51;
-const EXPAND_XP_PATTERN_OFF: usize = 0;
-const EXPAND_XP_CONTEXT_OFF: usize = 8;
 
 const UFUNC_UF_SCRIPT_CTX_OFF: usize = 184;
 const UFUNC_UF_NAME_EXP_OFF: usize = 224;
@@ -419,20 +418,8 @@ pub extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
     cache::reovim_did_set_runtimepackpath()
 }
 
-pub(crate) fn expand_runtime_cmd(
-    pat: *mut u8,
-    num_matches: *mut i32,
-    matches: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Main-thread completion call with valid pattern and output pointers.
-    unsafe {
-        complete::reovim_expand_runtime_cmd(
-            CStr::from_ptr(pat.cast()),
-            RUNTIME_EXPAND_FLAGS.load(Ordering::Relaxed),
-            &mut *num_matches,
-            &mut *matches,
-        )
-    }
+pub(crate) fn expand_runtime_cmd(pattern: &CStr) -> Option<FoundNames> {
+    complete::expand_runtime_cmd(pattern, RUNTIME_EXPAND_FLAGS.load(Ordering::Relaxed))
 }
 
 pub(crate) fn f_getscriptinfo(argvars: *const Value, rettv: *mut Value) {
@@ -449,17 +436,6 @@ pub unsafe extern "C-unwind" fn c_f_getscriptinfo(
     f_getscriptinfo(argvars, rettv);
 }
 
-pub(crate) fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {
-    // SAFETY: `xp` points to a valid `expand_T` struct and `arg` is a NUL-terminated C string.
-    unsafe {
-        let xp_context = &mut *xp.byte_add(EXPAND_XP_CONTEXT_OFF).cast::<i32>();
-        let xp_pattern = &mut *xp.byte_add(EXPAND_XP_PATTERN_OFF).cast::<*mut u8>();
-        source::reovim_set_context_in_runtime_cmd(
-            CStr::from_ptr(arg.cast()),
-            &RUNTIME_EXPAND_FLAGS,
-            xp_context,
-            EXPAND_RUNTIME,
-            xp_pattern,
-        );
-    }
+pub(crate) fn set_context_in_runtime_cmd(xp: &reovim_base::expand::Expand, argument: &CStr) {
+    source::reovim_set_context_in_runtime_cmd(xp, argument, &RUNTIME_EXPAND_FLAGS, EXPAND_RUNTIME);
 }

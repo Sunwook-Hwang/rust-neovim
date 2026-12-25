@@ -73,14 +73,6 @@ pub(crate) const BUFFER_STRINGS_AFTER_CINO: *const usize =
     crate::options::retired::BUFFER_STRINGS_AFTER_CINO.as_ptr();
 /// `opt_bt_values`
 pub(crate) const BUFFER_TYPE_VALUES: &[&CStr] = crate::options::retired::OPT_BT_VALUES;
-/// `&set_opt_callback_orig_option`
-pub(crate) const COMPLETION_ORIGINAL: *mut *mut u8 =
-    crate::options::retired::set_opt_callback_orig_option.get();
-/// `&set_opt_callback_func`
-pub(crate) const COMPLETION_GETTER: *mut Option<OptionGetter> =
-    crate::options::retired::set_opt_callback_func.get();
-/// `&expand_eiw`
-pub(crate) const EXPAND_EIW: *mut bool = crate::options::retired::expand_eiw.get();
 /// `opt_dip_algorithm_values`
 pub(crate) const DIFF_ALGORITHM_VALUES: &[&CStr] =
     crate::options::retired::OPT_DIP_ALGORITHM_VALUES;

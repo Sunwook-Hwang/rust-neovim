@@ -81,7 +81,6 @@ pub use crate::options::option_retired::c_get_option as get_option;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_indices as reovim_dependent_option_indices;
-pub use crate::options::option_retired::c_reovim_option_completion_state as reovim_option_completion_state;
 pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
 pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
 pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
@@ -113,12 +112,10 @@ use crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as source_ru
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
 // File-scope state of the retired file.
 
-/// `static char *set_opt_callback_orig_option = NULL;`
-pub(crate) static set_opt_callback_orig_option: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-/// `static char *((*set_opt_callback_func)(expand_T *, int));`
-pub(crate) static set_opt_callback_func: SyncCell<Option<OptionGetter>> = SyncCell::new(None);
-/// `static bool expand_eiw = false;`
-pub(crate) static expand_eiw: SyncCell<bool> = SyncCell::new(false);
+thread_local! {
+    /// Whether 'eventignorewin' is completed: only the events of a window are named.
+    pub(crate) static WINDOW_EVENTS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
 /// `static int reovim_option_syntax_recursion;`
 pub(crate) static reovim_option_syntax_recursion: SyncCell<i32> = SyncCell::new(0);
 /// `static char reovim_option_set_value_error[IOSIZE], reovim_option_set_direct_error[IOSIZE],
@@ -126,9 +123,8 @@ pub(crate) static reovim_option_syntax_recursion: SyncCell<i32> = SyncCell::new(
 pub(crate) static SET_VALUE_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
 pub(crate) static SET_DIRECT_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
 pub(crate) static SET_TTY_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
-/// `static char SHM_ALL[]`: every 'shortmess' flag (the letters before the NUL are removed
-/// flags that are ignored).
-pub(super) static SHM_ALL: [u8; 23] = *b"rmlwaWtToOsAIcCqFSnfxi\x00";
+/// Every 'shortmess' flag.
+pub(super) static SHM_ALL: &[u8] = b"rmlwaWtToOsAIcCqFSnfxi";
 
 /// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
 pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
@@ -783,7 +779,6 @@ pub(crate) use super::reovim_did_set_winborder as did_set_winborder;
 pub(crate) use super::reovim_did_set_winhighlight as did_set_winhighlight;
 pub(crate) use super::reovim_expand_set_chars_option as expand_set_chars_option;
 pub(crate) use super::reovim_expand_set_diffopt as expand_set_diffopt;
-pub(crate) use super::reovim_expand_set_opt_callback as expand_set_opt_callback;
 pub(super) use super::reovim_get_eventignore_name as get_eventignore_name;
 pub(crate) use super::strings::reovim_check_ff_value as check_ff_value;
 use super::strings::reovim_check_string_option as check_string_option;

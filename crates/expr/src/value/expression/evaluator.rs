@@ -3847,17 +3847,12 @@ thread_local! {
     static VARIABLE_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
 }
 
-evaluation!(get_expr_name, reovim_get_expr_name, (e, expand: &reovim_base::expand::Expand, index: i32) -> *mut u8, {
+pub fn reovim_get_expr_name(expand: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     if index == 0 {
         VARIABLE_INDEX.set(-1);
     }
     if VARIABLE_INDEX.get() < 0 {
-        // SAFETY: `expand` is a valid completion context owned by the caller.
-        let name = unsafe {
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_function_completion(
-                expand, index,
-            )
-        };
+        let name = vars::retired::reovim_evaluator_function_completion(expand, index);
         if !name.is_null() {
             return name;
         }
@@ -3865,7 +3860,7 @@ evaluation!(get_expr_name, reovim_get_expr_name, (e, expand: &reovim_base::expan
     let next = VARIABLE_INDEX.get().wrapping_add(1);
     VARIABLE_INDEX.set(next);
     vars::variable_completion(expand, next)
-});
+}
 #[repr(C)]
 pub struct RandomState {
     words: [u32; 4],

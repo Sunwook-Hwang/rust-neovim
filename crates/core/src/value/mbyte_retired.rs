@@ -937,7 +937,7 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
     }
 }
 
-pub extern "C-unwind" fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
+pub fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_encoding_name(idx)
 }
 

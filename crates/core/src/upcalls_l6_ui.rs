@@ -38,6 +38,24 @@ unsafe extern "Rust" {
     ) -> bool;
     pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
 }
+// The parsers of the arguments of Ex commands for completion: each sets in `xp` what `argument`
+// completes to.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_syn_set_context_echohl(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+    );
+    pub safe fn reovim_upcall_l6u_syn_set_context_syntax(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+    );
+    pub safe fn reovim_upcall_l6u_menu_set_context(
+        xp: &reovim_base::expand::Expand,
+        command: &core::ffi::CStr,
+        argument: &core::ffi::CStr,
+        force: bool,
+    );
+}
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_init();
@@ -130,8 +148,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
-    pub fn reovim_upcall_l6u_syn_set_context_echohl(xp: *mut c_void, arg: *const u8);
-    pub fn reovim_upcall_l6u_syn_set_context_syntax(xp: *mut c_void, arg: *const u8);
     pub fn reovim_upcall_l6u_syn_get_info(a0: *mut i32) -> i32;
     pub fn reovim_upcall_l6u_syn_get_id(
         w: *mut c_void,
@@ -144,21 +160,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_syn_get_stack_item(a0: i32) -> i32;
     pub safe fn reovim_upcall_l6u_syn_get_sub_char() -> i32;
     pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l6u_syn_get_syntax_name(
-        xp: &reovim_base::expand::Expand,
-        idx: i32,
-    ) -> *mut u8;
-    pub fn reovim_upcall_l6u_syn_get_syntime_arg(
-        xp: &reovim_base::expand::Expand,
-        idx: i32,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l6u_syn_maybe_enable();
     pub fn reovim_upcall_l6u_syn_stack_free_all(block: *mut c_void);
     pub fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32);
-    pub safe fn reovim_upcall_l6u_sign_get_name(
-        xp: &reovim_base::expand::Expand,
-        idx: i32,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l6u_sign_free_all();
     pub safe fn reovim_upcall_l6u_menu_show_popupmenu(
         state: i32,
@@ -166,14 +170,6 @@ unsafe extern "C-unwind" {
         visual_select: bool,
         finish_op: bool,
     );
-    pub fn reovim_upcall_l6u_menu_get_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8;
-    pub fn reovim_upcall_l6u_menu_get_names(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8;
-    pub fn reovim_upcall_l6u_menu_set_context(
-        xp: *mut c_void,
-        cmd: *const u8,
-        arg: *mut u8,
-        forceit: bool,
-    ) -> *mut u8;
     pub fn reovim_upcall_l6u_menu_get_cmd_modes(
         cmd: *const u8,
         forceit: bool,
@@ -185,10 +181,67 @@ unsafe extern "C-unwind" {
 #[cfg(test)]
 pub use ui_client_test_stubs::*;
 
+// The names that the generic completion asks for one at a time: the completion is lent, so the
+// Rust ABI is used.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_syn_get_syntax_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l6u_syn_get_syntime_arg(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l6u_sign_get_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l6u_menu_get_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l6u_menu_get_names(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+}
+
 #[cfg(test)]
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod ui_client_test_stubs {
     use super::*;
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_get_syntax_name(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_get_syntime_arg(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_sign_get_name(_: &reovim_base::expand::Expand, _: i32) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_menu_get_name(_: &reovim_base::expand::Expand, _: i32) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_menu_get_names(_: &reovim_base::expand::Expand, _: i32) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {}
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> B {
         false
@@ -279,23 +332,15 @@ mod link_test_stubs {
         reovim_upcall_l6u_refresh();
         reovim_upcall_l6u_rgb_attached() -> B;
         reovim_upcall_l6u_vim_beep(u32);
-        reovim_upcall_l6u_syn_set_context_echohl(V, U);
-        reovim_upcall_l6u_syn_set_context_syntax(V, U);
         reovim_upcall_l6u_syn_get_info(*mut N) -> N;
         reovim_upcall_l6u_syn_get_id(V, N, N, N, *mut B, N) -> N;
         reovim_upcall_l6u_syn_get_stack_item(N) -> N;
         reovim_upcall_l6u_syn_get_sub_char() -> N;
         reovim_upcall_l6u_syn_present(V) -> B;
-        reovim_upcall_l6u_syn_get_syntax_name(&reovim_base::expand::Expand, N) -> *mut u8;
-        reovim_upcall_l6u_syn_get_syntime_arg(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l6u_syn_maybe_enable();
         reovim_upcall_l6u_syn_stack_free_all(V);
         reovim_upcall_l6u_sign_describe_text(*mut u8, *mut u32);
-        reovim_upcall_l6u_sign_get_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l6u_sign_free_all();
-        reovim_upcall_l6u_menu_get_name(&reovim_base::expand::Expand, N) -> *mut u8;
-        reovim_upcall_l6u_menu_get_names(&reovim_base::expand::Expand, N) -> *mut u8;
-        reovim_upcall_l6u_menu_set_context(V, U, *mut u8, B) -> *mut u8;
         reovim_upcall_l6u_menu_get_cmd_modes(U, B, *mut N, *mut B) -> N;
         reovim_upcall_l6u_menu_get(*mut u8, N, *mut crate::value::List) -> B;
         ex_menutranslate(V);
@@ -314,7 +359,6 @@ mod link_test_stubs {
         reovim_upcall_l8_shada_encode_regs() -> S;
         reovim_upcall_l8_shada_read_everything(*const u8, B, B) -> N;
         reovim_upcall_l8_shada_read_string(S, N);
-        reovim_upcall_l2_sign_set_context_in_sign_cmd(V, *mut u8);
         reovim_upcall_l3_match_clear_matches(V);
         reovim_upcall_l3_reset_expand_highlight();
         reovim_upcall_l3_reset_synblock(V);

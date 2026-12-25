@@ -21,7 +21,7 @@ pub use uf::reovim_upcall_feat_cmp_cmdline_screen_cleared as reovim_cmdline_scre
 pub use uf::reovim_upcall_feat_cmp_cmdline_ui_flush as reovim_cmdline_ui_flush;
 pub use uf::reovim_upcall_feat_cmp_compute_cmdrow as reovim_compute_cmdrow;
 pub use uf::reovim_upcall_feat_cmp_curbuf_locked as reovim_curbuf_locked;
-pub use uf::reovim_upcall_feat_cmp_expand_cmdline as reovim_expand_cmdline;
+pub use uf::reovim_upcall_feat_cmp_expand_command_line as expand_command_line;
 pub use uf::reovim_upcall_feat_cmp_get_list_range as reovim_get_list_range;
 pub use uf::reovim_upcall_feat_cmp_getcmdline_prompt as reovim_getcmdline_prompt;
 pub use uf::reovim_upcall_feat_cmp_gotocmdline as reovim_gotocmdline;
@@ -29,7 +29,7 @@ pub use uf::reovim_upcall_feat_cmp_putcmdline as reovim_putcmdline;
 pub use uf::reovim_upcall_feat_cmp_redrawcmd as reovim_redrawcmd;
 pub use uf::reovim_upcall_feat_cmp_redrawcmdline as reovim_redrawcmdline;
 pub use uf::reovim_upcall_feat_cmp_script_get as reovim_script_get;
-pub use uf::reovim_upcall_feat_cmp_set_cmd_context as reovim_set_cmd_context;
+pub use uf::reovim_upcall_feat_cmp_set_text_context as set_text_context;
 pub use uf::reovim_upcall_feat_cmp_text_locked as reovim_text_locked;
 pub use uf::reovim_upcall_feat_cmp_tilde_replace as reovim_tilde_replace;
 pub use uf::reovim_upcall_feat_cmp_unputcmdline as reovim_unputcmdline;

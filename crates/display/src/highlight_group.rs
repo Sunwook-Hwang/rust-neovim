@@ -1713,29 +1713,22 @@ fn parse_highlight_command_header(line: &[u8], init: bool) -> HighlightCommandHe
         rest_start,
     }
 }
-/// # Safety
-/// Completion state follows native expand_T layout; arg is a terminated command string.
-pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(completion: *mut u8, arg: *const u8) {
-    // SAFETY: `arg` is a valid NUL-terminated command string.
-    let arg_bytes = unsafe { core::ffi::CStr::from_ptr(arg.cast()) }.to_bytes();
-    let ctx = compute_highlight_cmd_context(arg_bytes);
-    // SAFETY: `completion` follows native `expand_T` layout and `ctx.pattern_offset <= arg_bytes.len()`.
-    unsafe {
-        let context = completion.add(host::completion_context()).cast::<i32>();
-        let pattern = completion
-            .add(host::completion_pattern())
-            .cast::<*const u8>();
-        *context = if ctx.expand_nothing {
-            host::expand_nothing()
-        } else {
-            host::expand_highlight()
-        };
-        *pattern = arg.add(ctx.pattern_offset);
-        reovim_base::editor_globals::set_include_link(ctx.include_link);
-        reovim_base::editor_globals::set_include_default(i32::from(ctx.include_default));
-        if ctx.list_highlights {
-            list_highlight();
-        }
+/// Sets what the argument of `:highlight` completes to.
+pub fn reovim_set_context_in_highlight_cmd(
+    xp: &reovim_base::expand::Expand,
+    argument: &core::ffi::CStr,
+) {
+    let target = compute_highlight_cmd_context(argument.to_bytes());
+    let context = if target.expand_nothing {
+        host::expand_nothing()
+    } else {
+        host::expand_highlight()
+    };
+    xp.complete(context, argument, target.pattern_offset);
+    reovim_base::editor_globals::set_include_link(target.include_link);
+    reovim_base::editor_globals::set_include_default(i32::from(target.include_default));
+    if target.list_highlights {
+        list_highlight();
     }
 }
 

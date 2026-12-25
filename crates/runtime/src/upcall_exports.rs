@@ -10,6 +10,7 @@ use crate::value::{
     expr_types::StackEntry,
 };
 use core::ffi::{CStr, c_void};
+use reovim_base::found_names::FoundNames;
 use reovim_base::line_source::BodyState;
 
 type RtpCb = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
@@ -36,10 +37,26 @@ macro_rules! e {
 
 // Moved directly from upcall_exports_l4.rs:
 e!(reovim_upcall_l4e_estack_push, (a: i32, b: *mut u8, c: i32) -> *mut c_void, rt::reovim_estack_push(a, b, c).cast());
-e!(reovim_upcall_l4e_expand_runtime_cmd, (a: *mut u8, b: *mut i32, c: *mut *mut *mut u8) -> i32, rtr::expand_runtime_cmd(a, b, c));
-e!(reovim_upcall_l4e_expand_packadd_dir, (a: *mut u8, b: *mut i32, c: *mut *mut *mut u8) -> i32, rt::complete::reovim_expand_packadd_dir(a, b, c));
-e!(reovim_upcall_l4e_expand_rt_dir, (a: *mut u8, b: i32, c: *mut i32, d: *mut *mut *mut u8, e: *mut *mut u8) -> i32, rt::complete::reovim_expand_rt_dir(a, b, c, d, e.cast()));
-e!(reovim_upcall_l4e_set_ctx_runtime_cmd, (a: *mut c_void, b: *const u8), rtr::set_context_in_runtime_cmd(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_runtime_cmd(pattern: &CStr) -> Option<FoundNames> {
+    rtr::expand_runtime_cmd(pattern)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_packadd_dir(pattern: &CStr) -> Option<FoundNames> {
+    rt::complete::expand_packadd_dir(pattern)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_rt_dir(
+    pattern: &CStr,
+    flags: i32,
+    names: &[&CStr],
+) -> Option<FoundNames> {
+    rt::complete::expand_rt_dir(pattern, flags, names)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_set_ctx_runtime_cmd(xp: &reovim_base::expand::Expand, argument: &CStr) {
+    rtr::set_context_in_runtime_cmd(xp, argument);
+}
 e!(reovim_upcall_l4e_runtimepath_default, (a: bool) -> *mut u8, rt::defaults::reovim_runtimepath_default(a));
 e!(reovim_upcall_l4e_do_in_runtimepath, (a: *mut u8, b: i32, c: RtpCb, d: *mut c_void) -> i32, rt::reovim_do_in_runtimepath(a, b, c, d));
 e!(

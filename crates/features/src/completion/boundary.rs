@@ -120,10 +120,11 @@ pub(crate) fn reovim_ui_ext_cmdline_hide(abort: bool) {
     }
 }
 safe_internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(), {let slot=ex_getln_retired::c_reovim_cmdline_block();crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(slot.read());slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
-pub(crate) fn reovim_cmdline_compl_pattern() -> *mut u8 {
+/// The text that the completion of the command line replaced.
+pub(crate) fn reovim_cmdline_compl_pattern() -> Option<Rc<CString>> {
     command_line::with_current(published_expansion)
         .flatten()
-        .map_or(ptr::null_mut(), |xp| xp.original.get())
+        .and_then(Expand::original)
 }
 pub(crate) fn reovim_cmdline_compl_is_fuzzy() -> bool {
     command_line::with_current(published_expansion)
@@ -139,30 +140,21 @@ pub(crate) fn reovim_cmdline_compl_use_pum(need_menu: bool) -> bool {
         || (crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)
             && ex_getln_retired::reovim_command_popup_ui())
 }
-pub extern "C-unwind" fn reovim_get_mapclear_arg(
-    _context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_get_mapclear_arg(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     if index == 0 {
         c"<buffer>".as_ptr().cast_mut().cast()
     } else {
         ptr::null_mut()
     }
 }
-pub extern "C-unwind" fn reovim_get_messages_arg(
-    _context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_get_messages_arg(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     if index == 0 {
         c"clear".as_ptr().cast_mut().cast()
     } else {
         ptr::null_mut()
     }
 }
-pub extern "C-unwind" fn reovim_get_retab_arg(
-    _context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_get_retab_arg(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     if index == 0 {
         c"-indentonly".as_ptr().cast_mut().cast()
     } else {

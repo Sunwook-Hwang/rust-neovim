@@ -1,13 +1,7 @@
 //! Expression completion scanning owns context transitions in Rust.
-use super::*;
 use core::ffi::CStr;
+use reovim_base::expand::Expand;
 
-/// Prefix of `expand_T` (`xp_pattern` at offset 0, `xp_context` at offset 8).
-#[repr(C)]
-struct ExpandPrefix {
-    pattern: *mut u8,
-    context: i32,
-}
 /// `CMD_let`, `CMD_const`, `CMD_call`
 const COMMANDS: [i32; 3] = [231, 99, 53];
 /// `EXPAND_USER_VARS`, `EXPAND_FUNCTIONS`, `EXPAND_EXPRESSION`, `EXPAND_NOTHING`,
@@ -161,20 +155,24 @@ pub(crate) fn resolve_expression_context(bytes: &[u8], command: i32) -> (i32, us
     (context, arg)
 }
 
-pub(crate) unsafe fn reovim_expression_context(xp: *mut c_void, arg: *mut u8, command: i32) {
-    // SAFETY: `xp` is a live `expand_T*` and `arg` is a NUL-terminated mutable command line buffer.
-    unsafe {
-        let bytes = CStr::from_ptr(arg.cast()).to_bytes();
-        let (ctx, offset) = resolve_expression_context(bytes, command);
-        let prefix = &mut *xp.cast::<ExpandPrefix>();
-        prefix.context = ctx;
-        prefix.pattern = arg.add(offset);
-    }
+/// Sets what the expression argument of `command` completes to.
+pub(crate) fn reovim_expression_context(xp: &Expand, argument: &CStr, command: i32) {
+    let (context, offset) = resolve_expression_context(argument.to_bytes(), command);
+    xp.complete(context, argument, offset);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reovim_expression_context_points_the_pattern_into_the_argument() {
+        let xp = Expand::empty();
+        let argument = c"a = $HO";
+        reovim_expression_context(&xp, argument, COMMANDS[0]);
+        assert_eq!(xp.context.get(), reovim_base::expand::ENV_VARS);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &argument.to_bytes()[5..]);
+    }
 
     #[test]
     fn resolve_expression_context_handles_let_call_env_and_options() {

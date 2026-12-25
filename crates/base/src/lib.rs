@@ -44,6 +44,7 @@ pub mod expand;
 pub mod filesystem_attributes;
 pub mod float_config;
 pub mod format;
+pub mod found_names;
 pub mod frame_store;
 pub mod garray;
 pub mod garray_retired;

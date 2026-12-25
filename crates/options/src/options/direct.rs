@@ -136,9 +136,9 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id as prompt_generation;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum as completion_use_popup;
     host_forward!(cmdline_init_search(state: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch);
+    pub use crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd as completion_sign_context;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as no_search_highlight;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide as cmdline_ui_hide;
-    host_forward!(completion_sign_context(xp: *mut c_void, arg: *mut u8) => crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd);
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
     pub extern "C" fn cmdline_message_check() {
@@ -182,9 +182,6 @@ pub(super) mod host_fns {
     host_forward!(call script_heredoc(command: *mut c_void, cmd: *mut u8, script: bool) -> *mut List => crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command.cast(), cmd, script));
     host_forward!(cmdline_color_global_dictionary() -> *mut Dict => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char as cmdline_set_variable_character;
-    host_forward!(call call_user_lua(xp: *mut c_void, result: *mut Value) => crate::upcalls::reovim_lua_user_expand(xp, result));
-    host_forward!(call completion_lua_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32 => crate::upcalls::reovim_lua_expand_get_matches( count, results, ));
-    pub use crate::upcalls::reovim_lua_expand_pat as completion_lua_pattern;
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as completion_beep_flush;
@@ -199,10 +196,10 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc as cmdline_unget_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
-    host_forward!(call completion_mappings(pat: *mut u8, regmatch: *mut crate::value::abi_types::Match, count: *mut i32, matches: *mut *mut *mut u8) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_map_expand( pat, regmatch.cast(), count, matches, ));
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_expand as completion_mappings;
     host_forward!(cmdline_check_abbreviation(c: i32, line: *mut u8, col: i32, mincol: i32) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr);
     host_forward!(command_language_mapping(rhs: *const u8, mode: i32, abbr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode);
-    host_forward!(#[allow(clippy::too_many_arguments)] completion_map_context(xp: *mut c_void, cmd: *mut u8, arg: *mut u8, force: bool, abbrev: bool, unmap: bool, index: i32) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context as completion_map_context;
     host_forward!(call cmdwin_add_mapping(lhs: *const u8, rhs: *const u8, mode: i32, buffer: bool) => crate::upcalls_l5_input::reovim_upcall_l5i_map_add( lhs.cast_mut(), rhs.cast_mut(), mode, buffer, ));
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked as expression_map_locked;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as cmdline_valid_register;

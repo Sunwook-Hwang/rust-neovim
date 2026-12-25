@@ -151,6 +151,11 @@ pub unsafe fn gen_expand_wildcards(
     unsafe { reovim_path_generate(count, patterns, num, files, flags, PLATFORM) }
 }
 
+/// Whether the file `name` ends with one of the suffixes that `option` (`'suffixes'`) lists.
+pub fn has_listed_suffix(name: &[u8], option: &[u8]) -> bool {
+    super::compare::has_listed_suffix(name, option, PLATFORM)
+}
+
 pub use super::wildcard::reovim_path_free_wild as free_wild;
 
 pub use super::compare::reovim_path_with_extension as path_with_extension;

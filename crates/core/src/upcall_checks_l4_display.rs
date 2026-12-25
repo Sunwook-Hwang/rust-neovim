@@ -92,8 +92,15 @@ c!(reovim_upcall_l4d_hg_syn_ns_id2attr, (N, N, *mut B) -> N);
 c!(reovim_upcall_l4d_hg_changed, ());
 c!(reovim_upcall_l4d_hg_init, (B, B));
 c!(reovim_upcall_l4d_hg_free_all, ());
-c!(reovim_upcall_l4d_hg_set_context_cmd, (*mut u8, *const u8));
-c!(reovim_upcall_l4d_hg_get_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+const _: () = {
+    type Parser = fn(&reovim_base::expand::Expand, &core::ffi::CStr);
+    let _: Parser = decls::reovim_upcall_l4d_hg_set_context_cmd;
+    let _: Parser = defs::reovim_upcall_l4d_hg_set_context_cmd;
+};
+const _: fn(&reovim_base::expand::Expand, N) -> *mut u8 = decls::reovim_upcall_l4d_hg_get_name;
+const _: fn(&reovim_base::expand::Expand, N) -> *mut u8 = defs::reovim_upcall_l4d_hg_get_name;
+const _: fn(&[u8], &[u8]) -> Option<N> = decls::reovim_upcall_l4d_fuzzy_score;
+const _: fn(&[u8], &[u8]) -> Option<N> = defs::reovim_upcall_l4d_fuzzy_score;
 
 // Moved L2 highlight_core upcalls.
 c_l2!(reovim_upcall_l2_hl_invalidate_blends, ());

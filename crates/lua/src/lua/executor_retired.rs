@@ -1,6 +1,6 @@
 //! Retired `lua/executor.c` (REOVIM_RUST_CORE): its C entry points, `active_lstate`, the
 //! file-scope state (`global_lstate`, `in_fast_callback`, `in_script`, `require_ref`,
-//! `main_thread`, `expand_result_array`, `reovim_lua_key_recursive`), the generated
+//! `main_thread`, `reovim_lua_key_recursive`), the generated
 //! `builtin_modules` table, and luv/event/timer host helpers live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
@@ -106,11 +106,6 @@ pub(super) const LOOP_CLOSING: usize = 1924;
 pub(crate) const TIME_WATCHER_SIZE: usize = 192;
 pub(crate) const TIME_WATCHER_EVENTS: usize = 176;
 pub(crate) const CMD_equal: i32 = 552;
-/// `offsetof(expand_T, xp_luaref / xp_pattern / xp_line / xp_col)`.
-pub(crate) use crate::script::lua_abi::XP_LUAREF;
-pub(crate) const XP_PATTERN: usize = reovim_base::options_consts::EXPAND_PATTERN;
-pub(crate) const XP_LINE: usize = reovim_base::options_consts::EXPAND_LINE;
-pub(crate) const XP_COL: usize = reovim_base::options_consts::EXPAND_COLUMN;
 /// `sizeof(lua_Debug)` and `offsetof(lua_Debug, what / source / currentline / linedefined)`.
 pub(crate) const LUA_DEBUG_SIZE: usize = 120;
 pub(crate) const LUA_DEBUG_WHAT: usize = 24;
@@ -164,14 +159,11 @@ pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
 pub(crate) static in_script: AtomicBool = AtomicBool::new(false);
 pub(crate) static require_ref: AtomicI32 = AtomicI32::new(LUA_REFNIL);
 static main_thread: std::sync::Mutex<ThreadId> = std::sync::Mutex::new(ThreadId::UNRECORDED);
-/// `static garray_T expand_result_array = GA_EMPTY_INIT_VALUE;`
-pub(crate) static expand_result_array: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 1,
-    data: ptr::null_mut(),
-});
+thread_local! {
+    /// The names `vim._expand_pat` gave, until the completion takes them.
+    pub(super) static EXPANDED_NAMES: core::cell::RefCell<reovim_base::found_names::FoundNames> =
+        core::cell::RefCell::default();
+}
 pub(crate) static reovim_lua_key_recursive: AtomicBool = AtomicBool::new(false);
 
 /// `static ModuleDef builtin_modules[]` (lua/vim_module.generated.h), embedded by `build.rs`.

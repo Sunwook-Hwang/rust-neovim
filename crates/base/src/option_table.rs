@@ -3,17 +3,32 @@
 //! Everything a row says about an option is fixed at compile time, except its flags, its default
 //! value and the place where it was last set, which are cells of their own.
 use crate::editor_globals::OptionFlags;
+use crate::expand::Expand;
+use crate::found_names::{FoundNames, NameMatches};
 use crate::option_slot::OptionSlot;
 use crate::option_text::{OptionText, StringOption};
 use crate::option_values::{BoolOption, NumberOption};
 use crate::options_consts::{OptionContext, OptionData, OptionSet, OptionString, OptionValue};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// Called after the option was set; returns an error message or null.
 pub type DidSetOption = unsafe extern "C" fn(&mut OptionSet<'_>) -> *const u8;
-/// Lists the values that complete the option.
-pub type ExpandOption = unsafe extern "C" fn(*mut c_void, *mut i32, *mut *mut *mut u8) -> i32;
+/// Lists the values that complete the option; `None` when nothing can be completed.
+pub type ExpandOption = fn(&mut OptionExpand<'_>) -> Option<FoundNames>;
+
+/// The option value that is completed.
+pub struct OptionExpand<'a> {
+    pub index: i32,
+    /// The value the option has, escaped as for a command line.
+    pub value: &'a [u8],
+    pub append: bool,
+    pub include_original: bool,
+    pub matches: &'a mut NameMatches<'a>,
+    pub context: &'a Expand,
+    /// The value on the command line, with the text after the cursor.
+    pub set_argument: &'a [u8],
+}
 
 /// The type of an option's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

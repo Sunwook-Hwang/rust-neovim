@@ -8,6 +8,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::expand::Expand;
 
 /// Formats an autocommand handler description (`"<handler> [<desc>]"` or `" [<desc>]"`)
 /// into a NUL-terminated fixed buffer, matching `snprintf(buf, 100, ...)` truncation at 99 bytes.
@@ -408,55 +409,47 @@ fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
         reovim_base::array_host::free(environment.cast());
     }
 }
-fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
-    // SAFETY: Caller guarantees `xp` is a valid `expand_T` and `arg` is a mutable NUL-terminated C string.
-    unsafe {
-        groups::set_include_groups(false);
-        let p = arg;
-        let (mut group, consumed) =
-            groups::parse_argument_group(CStr::from_ptr(arg.cast()).to_bytes());
-        arg = arg.add(consumed);
-        if *arg == 0 && group != -3 && !white(*arg.sub(1)) {
-            arg = p;
-            group = -3;
+/// Sets what the argument of `:autocmd` (or `:doautocmd`) completes to. The result is the offset
+/// in `argument` of the command to run on the event, once the cursor is in it.
+pub(crate) fn set_context_in_autocmd(
+    xp: &Expand,
+    argument: &CStr,
+    doautocmd: bool,
+) -> Option<usize> {
+    groups::set_include_groups(false);
+    let text = argument.to_bytes();
+    let (mut group, mut start) = groups::parse_argument_group(text);
+    // A group name that ends at the cursor is what is completed.
+    if start == text.len() && group != -3 && text.last().is_some_and(|&byte| !white(byte)) {
+        start = 0;
+        group = -3;
+    }
+    match scan_completion_tail(&text[start..], group != -3, doautocmd) {
+        CompletionTarget::Events {
+            include_groups,
+            pattern_offset,
+        } => {
+            if include_groups {
+                groups::set_include_groups(true);
+            }
+            xp.complete(CONTEXTS[0], argument, start + pattern_offset);
+            None
         }
-        let tail = CStr::from_ptr(arg.cast()).to_bytes();
-        match scan_completion_tail(tail, group != -3, doautocmd) {
-            CompletionTarget::Events {
-                include_groups,
-                pattern_offset,
-            } => {
-                if include_groups {
-                    groups::set_include_groups(true);
-                }
-                *field::<i32>(xp, CONTEXT) = CONTEXTS[0];
-                *field::<*mut u8>(xp, PATTERN) = arg.add(pattern_offset);
-                ptr::null_mut()
-            }
-            CompletionTarget::Command { offset } => arg.add(offset),
-            CompletionTarget::FilesOrNothing { context } => {
-                *field::<i32>(xp, CONTEXT) = context;
-                ptr::null_mut()
-            }
+        CompletionTarget::Command { offset } => Some(start + offset),
+        CompletionTarget::FilesOrNothing { context } => {
+            xp.context.set(context);
+            None
         }
     }
 }
 macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
 /// # Safety
-/// Host and mutable Native argument/expand storage follow original command contracts.
+/// Host and mutable Native argument storage follow original command contracts.
 pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
 export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
 pub fn reovim_autocmd_command(eap: *mut c_void, arg: *mut u8, force: i32, _h: *const c_void) {
     command(eap, arg, force);
-}
-pub fn reovim_autocmd_context(
-    xp: *mut c_void,
-    arg: *mut u8,
-    doautocmd: bool,
-    _h: *const c_void,
-) -> *mut u8 {
-    context(xp, arg, doautocmd)
 }
 export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
 export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
@@ -467,10 +460,6 @@ pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
 pub(crate) const CONTEXTS: [i32; 3] = [10, 2, 0];
 /// `offsetof(exarg_T, nextcmd)`
 pub(crate) const NEXT_COMMAND: usize = 32;
-/// `offsetof(expand_T, xp_context)`
-pub(crate) const CONTEXT: usize = 8;
-/// `offsetof(expand_T, xp_pattern)`
-pub(crate) const PATTERN: usize = 0;
 /// `&reovim_allocation_host`
 /// `&main_loop.events`
 pub(crate) const PARENT: *const *mut Queue = crate::startup::globals_retired::main_loop
@@ -492,6 +481,24 @@ pub(crate) const SHELLSLASH: *mut i32 = ptr::null_mut();
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_context_in_autocmd_completes_events_or_returns_the_command() {
+        let xp = Expand::empty();
+        let argument = c"BufNew,BufR";
+        assert_eq!(set_context_in_autocmd(&xp, argument, false), None);
+        assert_eq!(xp.context.get(), CONTEXTS[0]);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &argument.to_bytes()[7..]);
+
+        assert_eq!(set_context_in_autocmd(&xp, c"BufRead *.c", true), None);
+        assert_eq!(xp.context.get(), CONTEXTS[1]);
+        assert_eq!(set_context_in_autocmd(&xp, c"BufRead *.c", false), None);
+        assert_eq!(xp.context.get(), CONTEXTS[2]);
+
+        let command = set_context_in_autocmd(&xp, c"BufRead *.c echo", false);
+        assert_eq!(command, Some(11));
+        assert_eq!(xp.context.get(), CONTEXTS[2]);
+    }
 
     #[test]
     fn format_handler_desc_variants_and_truncation() {

@@ -74,13 +74,11 @@ pub mod upcall_exports {
         tag::files::reovim_tag_free_name(tnp.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_expand_tags")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_expand_tags(
-        tagnames: bool,
-        pat: *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-    ) -> i32 {
-        tr::expand_tags(tagnames, pat, num_file, file)
+    pub fn reovim_upcall_feat_tag_expand_tags(
+        names: bool,
+        pattern: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        tag::results::expand_tags(names, pattern)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tags")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
@@ -247,7 +245,16 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a));
     cmp_e_safe!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim());
     cmp_e_safe!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut i32, cog::c_reovim_cmdline_edit_key());
-    cmp_e_safe!(reovim_upcall_l4e_globpath, (a: *mut u8, b: *mut u8, c: *mut crate::garray::GArray, d: i32, e: bool), cor::globpath(a, b, c, d, e));
+    #[unsafe(export_name = "reovim_upcall_l4e_globpath")]
+    pub fn reovim_upcall_l4e_globpath(
+        path: &[u8],
+        file: &[u8],
+        found: &mut reovim_base::found_names::FoundNames,
+        options: i32,
+        directories: bool,
+    ) {
+        co::globpath(path, file, found, options, directories);
+    }
     cmp_e_safe!(reovim_upcall_l4e_ex_comclear, (a: *mut c_void), couc::ex_comclear(a.cast()));
     cmp_e_safe!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
 
@@ -291,8 +298,22 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_paste_str, (text: *const u8, literally: bool), co::reovim_cmdline_paste_str(text, literally));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_pum_display, (changed: bool), co::reovim_cmdline_pum_display(changed));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_pum_active, () -> bool, co::reovim_cmdline_pum_active());
-    cmp_e_safe!(reovim_upcall_feat_cmp_set_cmd_context, (xp: &reovim_base::expand::Expand, text: *mut u8, length: i32, column: i32, use_line: i32), co::reovim_set_cmd_context(xp, text, length, column, use_line));
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_cmdline, (xp: &reovim_base::expand::Expand, text: *const u8, column: i32, count: *mut i32, matches: *mut *mut *mut u8) -> i32, co::reovim_expand_cmdline(xp, text, column, count, matches));
+    /// `set_cmd_context()` for a text that is not the command line.
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_set_text_context")]
+    pub fn reovim_upcall_feat_cmp_set_text_context(
+        xp: &reovim_base::expand::Expand,
+        text: &core::ffi::CStr,
+        column: usize,
+    ) {
+        co::set_text_context(xp, text, column);
+    }
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_expand_command_line")]
+    pub fn reovim_upcall_feat_cmp_expand_command_line(
+        xp: &reovim_base::expand::Expand,
+        column: usize,
+    ) -> Result<reovim_base::found_names::FoundNames, i32> {
+        crate::completion::expand_command_line(xp, column)
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_list_range, (text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32, co::reovim_get_list_range(text, first, last));
     cmp_e_safe!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(&co::command_line::current(), character, shift));
@@ -318,9 +339,22 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_is_active, () -> bool, cob::reovim_cmdline_is_active());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_one_key, () -> bool, cob::reovim_cmdline_one_key());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_wants_mouse, () -> bool, cob::reovim_cmdline_wants_mouse());
-    cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_compl_pattern, () -> *mut u8, cob::reovim_cmdline_compl_pattern());
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_cmdline_compl_pattern")]
+    pub fn reovim_upcall_feat_cmp_cmdline_compl_pattern() -> Option<std::rc::Rc<std::ffi::CString>>
+    {
+        crate::completion::boundary::reovim_cmdline_compl_pattern()
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy, () -> bool, cob::reovim_cmdline_compl_is_fuzzy());
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_generic, (pat: *const u8, xp: &reovim_base::expand::Expand, regmatch: *mut c_void, matches: *mut *mut *mut u8, num_matches: *mut i32, func: OptionGetter, insensitive: bool), cor::ExpandGeneric(pat, xp, regmatch.cast(), matches, num_matches, func, insensitive));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_cmp_expand_generic(
+        pattern: &core::ffi::CStr,
+        xp: &reovim_base::expand::Expand,
+        matches: &mut reovim_base::found_names::NameMatches<'_>,
+        getter: &dyn Fn(&reovim_base::expand::Expand, i32) -> *mut u8,
+        escaped: bool,
+    ) -> reovim_base::found_names::FoundNames {
+        cor::expand_generic(pattern, xp, matches, getter, escaped)
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_add_win_cmd_modifiers, (buf: *mut u8, cmod: *const c_void, multi_mods: *mut bool) -> usize, couc::add_win_cmd_modifiers(buf, cmod, multi_mods));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));
@@ -358,7 +392,7 @@ pub mod upcall_exports {
         pattern: &core::ffi::CStr,
         options: i32,
         mode: i32,
-    ) -> *mut u8 {
+    ) -> Option<std::ffi::CString> {
         crate::completion::expand_text(context, pattern, options, mode)
     }
     #[unsafe(export_name = "reovim_upcall_feat_cmp_expand_matches")]

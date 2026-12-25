@@ -37,7 +37,6 @@ pub(crate) mod table {
 
 unsafe impl Sync for BufferOptionOperation {}
 unsafe impl Sync for DependentOptionField {}
-// OptionCompletionState Sync impl moved to reovim_base::options_consts.
 
 use crate::startup::globals_retired::empty_string_option;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_init as langmap_init;
@@ -63,12 +62,6 @@ static P_BIN_DEP_OPTS: [i32; 5] = [318, 368, 191, 90, -1];
 /// `p_paste_dep_opts`: kOptAutoindent, kOptExpandtab, kOptRuler, kOptShowmatch, kOptSmarttab,
 /// kOptSofttabstop, kOptTextwidth, kOptWrapmargin, kOptRevins, kOptVarsofttabstop, kOptInvalid.
 static P_PASTE_DEP_OPTS: [i32; 11] = [9, 90, 240, 272, 280, 282, 318, 368, 237, 337, -1];
-// `:set` completion state.
-static EXPAND_OPTION_IDX: SyncCell<i32> = SyncCell::new(-1); // kOptInvalid
-static EXPAND_OPTION_START_COL: SyncCell<i32> = SyncCell::new(0);
-static EXPAND_OPTION_NAME: SyncCell<[u8; 5]> = SyncCell::new(*b"t_\0\0\0");
-static EXPAND_OPTION_FLAGS: SyncCell<i32> = SyncCell::new(0);
-static EXPAND_OPTION_APPEND: SyncCell<bool> = SyncCell::new(false);
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
 /// kOptTtyfast, kOptTermbidi, kOptWindow, kOptShellpipe, kOptShellredir.
@@ -87,18 +80,6 @@ pub(super) static STARTUP_INDICES: [i32; 11] = [
 ];
 /// offsetof(buf_T,b_p_ac), offsetof(buf_T,b_p_ar), offsetof(buf_T,b_p_fs).
 pub(super) static STARTUP_SENTINELS: [usize; 3] = [10104, 10848, 10532];
-
-static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
-    index: EXPAND_OPTION_IDX.get(),
-    start_column: EXPAND_OPTION_START_COL.get(),
-    flags: EXPAND_OPTION_FLAGS.get(),
-    append: EXPAND_OPTION_APPEND.get(),
-    name: EXPAND_OPTION_NAME.get().cast(),
-};
-
-pub extern "C" fn c_reovim_option_completion_state() -> *const OptionCompletionState {
-    &raw const COMPLETION_STATE
-}
 
 const fn dep(
     value: usize,

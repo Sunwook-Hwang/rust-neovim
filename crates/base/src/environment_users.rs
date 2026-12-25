@@ -283,7 +283,7 @@ pub fn entry_free_users() {
     reovim_free_users();
 }
 
-pub extern "C-unwind" fn entry_get_users(_xp: &crate::expand::Expand, idx: i32) -> *mut u8 {
+pub fn entry_get_users(_xp: &crate::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_users(idx)
 }
 

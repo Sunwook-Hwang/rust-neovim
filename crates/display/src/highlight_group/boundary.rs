@@ -6,7 +6,7 @@ pub extern "C" fn reovim_group_free_highlight() {
     super::retired::clear_highlight_unames();
     super::retired::clear_highlight_names();
 }
-pub extern "C" fn reovim_group_get_highlight_name(
+pub fn reovim_group_get_highlight_name(
     _expand: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {

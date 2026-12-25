@@ -1820,12 +1820,7 @@ pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> 
         retired::drop_prefixed_name();
         return ptr::null_mut();
     };
-    // SAFETY: the pattern is null or a NUL-terminated part of the text being completed.
-    let pattern = unsafe {
-        let pattern = expand.pattern.get().cast::<core::ffi::c_char>();
-        (!pattern.is_null()).then(|| CStr::from_ptr(pattern))
-    };
-    if prefix == b'g' && !pattern.is_some_and(|text| text.to_bytes().starts_with(b"g:")) {
+    if prefix == b'g' && expand.pattern_head() != *b"g:" {
         return key.as_ptr().cast_mut().cast();
     }
     retired::prefixed_name(prefix, key)

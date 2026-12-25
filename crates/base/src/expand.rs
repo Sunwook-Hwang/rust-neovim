@@ -1,11 +1,12 @@
 //! State of one command-line completion (`expand_T`) and the kinds of thing it can complete.
-use crate::{Position, options_consts::OptionContext};
+use crate::{Position, found_names::FoundNames, options_consts::OptionContext};
 use core::{
-    cell::Cell,
-    ffi::{CStr, c_int, c_void},
-    mem::{offset_of, size_of},
+    cell::{Cell, RefCell},
+    ffi::{CStr, c_int},
+    ops::Deref,
     ptr,
 };
+use std::{ffi::CString, rc::Rc};
 
 // `xp_context` values: what the text at the cursor completes to (`EXPAND_*` of cmdexpand_defs.h).
 pub const UNSUCCESSFUL: i32 = -2;
@@ -76,16 +77,42 @@ pub struct UserCommandMatch {
     pub exact: bool,
 }
 
-/// `expand_T`: the state of one completion. The pattern and the line point into the text being
-/// completed, which outlives the completion; the match list and the original text are owned and
-/// released by `ExpandCleanup`.
+/// The pattern of a completion: the text being completed, from the pattern on. It shares the text,
+/// so it stays as it is while a callback runs that starts the same completion again.
+pub struct Pattern {
+    text: Rc<CString>,
+    start: usize,
+}
+
+impl Deref for Pattern {
+    type Target = CStr;
+
+    fn deref(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.text.as_bytes_with_nul()[self.start..])
+            .expect("the text ends with a NUL")
+    }
+}
+
+/// `expand_T`: the state of one completion. It owns a copy of the text being completed, and the
+/// pattern is an offset into it. A command line that changes after the copy was made is read by
+/// its owner from that offset on.
 ///
 /// Every field is a `Cell` because a completion is shared while it runs: the command line keeps a
 /// reference to it, and a user's completion function reads it again through `getcmdcompltype()` or
 /// `getcmdcomplpat()`.
-#[repr(C)]
+///
+/// No code reads a field by its offset.
 pub struct Expand {
-    pub pattern: Cell<*const u8>,
+    /// The text being completed, also what is after the cursor (`xp_line`).
+    text: RefCell<Option<Rc<CString>>>,
+    /// Where the text that the context parsers see ends: at the cursor.
+    end: Cell<usize>,
+    /// Where the command that the context parsers look at starts.
+    command: Cell<usize>,
+    /// Where the pattern starts (`xp_pattern`); `None` before a parser found one.
+    start: Cell<Option<usize>>,
+    /// The first two bytes of the pattern, which the getters look at for every match.
+    head: Cell<[u8; 2]>,
     pub context: Cell<i32>,
     pub pattern_length: Cell<usize>,
     pub prefix: Cell<i32>,
@@ -95,40 +122,28 @@ pub struct Expand {
     pub script_context: Cell<OptionContext>,
     pub backslash: Cell<i32>,
     pub shell: Cell<bool>,
-    pub file_count: Cell<i32>,
     pub column: Cell<i32>,
     pub selected: Cell<i32>,
-    pub original: Cell<*mut u8>,
-    pub files: Cell<*mut *mut u8>,
-    pub line: Cell<*const u8>,
-    pub buffer: Cell<[u8; 256]>,
+    /// The text that the first match replaced, to go back to.
+    original: RefCell<Option<Rc<CString>>>,
+    /// What was found; `None` before a search and after its result was dropped. The popup menu
+    /// shares it.
+    matches: RefCell<Option<Rc<FoundNames>>>,
+    /// The name a getter made up last; see `write_name`.
+    pub buffer: RefCell<[u8; 256]>,
     pub search_direction: Cell<i32>,
     pub pre_incsearch_position: Cell<Position>,
 }
 
-const _: () = {
-    assert!(size_of::<Expand>() == 392);
-    assert!(offset_of!(Expand, context) == crate::options_consts::EXPAND_CONTEXT);
-    assert!(offset_of!(Expand, pattern_length) == crate::options_consts::EXPAND_PATTERN_LENGTH);
-    assert!(offset_of!(Expand, prefix) == crate::options_consts::EXPAND_PREFIX);
-    assert!(offset_of!(Expand, argument) == crate::options_consts::EXPAND_ARGUMENT);
-    assert!(offset_of!(Expand, script_context) == crate::options_consts::EXPAND_SCRIPT_CONTEXT);
-    assert!(offset_of!(Expand, backslash) == crate::options_consts::EXPAND_BACKSLASH);
-    assert!(offset_of!(Expand, shell) == crate::options_consts::EXPAND_SHELL);
-    assert!(offset_of!(Expand, file_count) == crate::options_consts::EXPAND_FILE_COUNT);
-    assert!(offset_of!(Expand, column) == crate::options_consts::EXPAND_COLUMN);
-    assert!(offset_of!(Expand, selected) == crate::options_consts::EXPAND_SELECTED);
-    assert!(offset_of!(Expand, original) == crate::options_consts::EXPAND_ORIGINAL);
-    assert!(offset_of!(Expand, files) == crate::options_consts::EXPAND_FILES);
-    assert!(offset_of!(Expand, line) == crate::options_consts::EXPAND_LINE);
-    assert!(offset_of!(Expand, search_direction) == crate::options_consts::EXPAND_SEARCH_DIRECTION);
-};
-
 impl Expand {
-    /// The all-zero state.
+    /// The state before a command line is looked at: nothing to complete and no match list yet.
     pub const fn empty() -> Self {
         Self {
-            pattern: Cell::new(ptr::null()),
+            text: RefCell::new(None),
+            end: Cell::new(0),
+            command: Cell::new(0),
+            start: Cell::new(None),
+            head: Cell::new([0; 2]),
             context: Cell::new(NOTHING),
             pattern_length: Cell::new(0),
             prefix: Cell::new(0),
@@ -142,13 +157,11 @@ impl Expand {
             }),
             backslash: Cell::new(0),
             shell: Cell::new(false),
-            file_count: Cell::new(0),
             column: Cell::new(0),
             selected: Cell::new(0),
-            original: Cell::new(ptr::null_mut()),
-            files: Cell::new(ptr::null_mut()),
-            line: Cell::new(ptr::null()),
-            buffer: Cell::new([0; 256]),
+            original: RefCell::new(None),
+            matches: RefCell::new(None),
+            buffer: RefCell::new([0; 256]),
             search_direction: Cell::new(0),
             pre_incsearch_position: Cell::new(Position {
                 line: 0,
@@ -158,32 +171,22 @@ impl Expand {
         }
     }
 
-    /// The state before a command line is looked at: nothing to complete and no match list yet.
-    pub const fn initial() -> Self {
+    /// The initial state for a completion of `context`.
+    pub fn of(context: i32) -> Self {
         Self {
-            file_count: Cell::new(-1),
+            context: Cell::new(context),
             ..Self::empty()
         }
     }
 
-    /// The initial state for a completion of `context`.
-    pub const fn of(context: i32) -> Self {
-        Self {
-            context: Cell::new(context),
-            ..Self::initial()
-        }
-    }
-
-    /// The address of this completion, for the callers that still take an untyped `expand_T`.
-    pub const fn as_raw(&self) -> *mut c_void {
-        ptr::from_ref(self).cast_mut().cast()
-    }
-
-    /// Puts every field back to its initial value. The matches and the original text are not
-    /// released: that is `ExpandCleanup`.
+    /// Puts every field but the text back to its initial value.
     pub fn reset(&self) {
         let Self {
-            pattern,
+            text: _,
+            end: _,
+            command,
+            start,
+            head,
             context,
             pattern_length,
             prefix,
@@ -192,17 +195,17 @@ impl Expand {
             script_context,
             backslash,
             shell,
-            file_count,
             column,
             selected,
             original,
-            files,
-            line,
-            buffer,
+            matches,
+            buffer: _,
             search_direction,
             pre_incsearch_position,
-        } = Self::initial();
-        self.pattern.swap(&pattern);
+        } = Self::empty();
+        self.command.swap(&command);
+        self.start.swap(&start);
+        self.head.swap(&head);
         self.context.swap(&context);
         self.pattern_length.swap(&pattern_length);
         self.prefix.swap(&prefix);
@@ -211,15 +214,122 @@ impl Expand {
         self.script_context.swap(&script_context);
         self.backslash.swap(&backslash);
         self.shell.swap(&shell);
-        self.file_count.swap(&file_count);
         self.column.swap(&column);
         self.selected.swap(&selected);
         self.original.swap(&original);
-        self.files.swap(&files);
-        self.line.swap(&line);
-        self.buffer.swap(&buffer);
+        self.matches.swap(&matches);
         self.search_direction.swap(&search_direction);
         self.pre_incsearch_position.swap(&pre_incsearch_position);
+    }
+
+    /// How many names were found; -1 before a search.
+    pub fn file_count(&self) -> i32 {
+        self.matches
+            .borrow()
+            .as_ref()
+            .map_or(-1, |found| found.len() as i32)
+    }
+
+    /// What was found; the list stays as it is while a callback completes something else.
+    pub fn matches(&self) -> Option<Rc<FoundNames>> {
+        self.matches.borrow().clone()
+    }
+
+    /// Makes `found` the result of the completion.
+    pub fn set_matches(&self, found: FoundNames) {
+        self.matches.replace(Some(Rc::new(found)));
+    }
+
+    /// Drops the result of the completion and the text it replaced.
+    pub fn clear_matches(&self) {
+        self.matches.take();
+        self.original.take();
+    }
+
+    /// The text that the first match replaced.
+    pub fn original(&self) -> Option<Rc<CString>> {
+        self.original.borrow().clone()
+    }
+
+    /// Notes the text that the first match replaces.
+    pub fn set_original(&self, original: Option<CString>) {
+        self.original.replace(original.map(Rc::new));
+    }
+
+    /// Takes a copy of `text`, up to its first NUL, as the text to complete at byte `end`. The
+    /// result is the part before `end`, which the context parsers look at.
+    pub fn begin(&self, text: &[u8], end: usize) -> Rc<CString> {
+        let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
+        let end = end.min(text.len());
+        let owned = |bytes: &[u8]| Rc::new(CString::new(bytes).expect("cut at the first NUL"));
+        let whole = owned(text);
+        self.end.set(end);
+        self.start.set(None);
+        self.head.set([0; 2]);
+        self.text.replace(Some(Rc::clone(&whole)));
+        if end == text.len() {
+            whole
+        } else {
+            owned(&text[..end])
+        }
+    }
+
+    /// Writes `parts`, one after the other, as the name a getter gives; it stays until the next
+    /// one is written. What does not fit is cut off.
+    pub fn write_name(&self, parts: [&[u8]; 2]) -> *mut u8 {
+        let mut buffer = self.buffer.borrow_mut();
+        let mut length = 0;
+        for part in parts {
+            let part = &part[..part.len().min(buffer.len() - 1 - length)];
+            buffer[length..length + part.len()].copy_from_slice(part);
+            length += part.len();
+        }
+        buffer[length] = 0;
+        self.buffer.as_ptr().cast()
+    }
+
+    /// The text being completed.
+    pub fn text(&self) -> Option<Rc<CString>> {
+        self.text.borrow().clone()
+    }
+
+    /// Notes that `command`, the end of the text, is the command to look at next.
+    pub fn set_command(&self, command: &CStr) {
+        self.command.set(self.end.get() - command.count_bytes());
+    }
+
+    /// Where the pattern starts in the command that the parsers look at.
+    pub fn start_in_command(&self) -> usize {
+        self.start.get().unwrap_or(0) - self.command.get()
+    }
+
+    /// Where the pattern starts in the text.
+    pub fn start(&self) -> Option<usize> {
+        self.start.get()
+    }
+
+    /// Makes the text from byte `start` on the pattern.
+    pub fn set_start(&self, start: usize) {
+        let text = self.text.borrow();
+        let pattern = text
+            .as_ref()
+            .map_or(&[][..], |text| &text.as_bytes()[start..]);
+        let byte = |index| pattern.get(index).copied().unwrap_or(0);
+        self.head.set([byte(0), byte(1)]);
+        self.start.set(Some(start));
+    }
+
+    /// The pattern, with the text after the cursor.
+    pub fn pattern(&self) -> Option<Pattern> {
+        Some(Pattern {
+            text: self.text()?,
+            start: self.start.get()?,
+        })
+    }
+
+    /// The first two bytes of the pattern, 0 where it is shorter.
+    pub fn pattern_head(&self) -> [u8; 2] {
+        self.head.get()
     }
 
     /// Completes `context` with the text of `argument` from byte `offset` on as the pattern.
@@ -228,10 +338,22 @@ impl Expand {
         self.set_pattern(argument, offset);
     }
 
-    /// Makes the text of `argument` from byte `offset` on the pattern to complete.
+    /// Makes the text of `argument` from byte `offset` on the pattern to complete. `argument` is
+    /// the end of the text that `begin` gave back. Without such a text it is the whole text.
     pub fn set_pattern(&self, argument: &CStr, offset: usize) {
-        self.pattern
-            .set(argument.to_bytes_with_nul()[offset..].as_ptr());
+        let length = argument.count_bytes();
+        if self.text.borrow().is_none() {
+            self.begin(argument.to_bytes(), length);
+        }
+        self.set_start(self.end.get() - (length - offset));
+    }
+
+    /// Moves the start of the pattern by `bytes`. A negative number takes text before the pattern
+    /// back into it, at most to the start of the text.
+    pub fn move_pattern(&self, bytes: isize) {
+        if let Some(start) = self.start.get() {
+            self.set_start(start.saturating_add_signed(bytes));
+        }
     }
 }
 
@@ -239,19 +361,70 @@ impl Expand {
 mod tests {
     use super::*;
 
+    fn pattern(xp: &Expand) -> Vec<u8> {
+        xp.pattern().expect("a pattern").to_bytes().to_vec()
+    }
+
     #[test]
-    fn complete_points_the_pattern_into_the_argument() {
+    fn a_written_name_is_cut_to_the_room() {
+        let xp = Expand::empty();
+        let name = |length: usize| xp.buffer.borrow()[..length].to_vec();
+        xp.write_name([b"-", b"BufRead"]);
+        assert_eq!(name(9), b"-BufRead\0");
+        xp.write_name([b"@", b""]);
+        assert_eq!(name(3), b"@\0u");
+        xp.write_name([&[b'x'; 200], &[b'y'; 200]]);
+        assert_eq!((name(256)[254], name(256)[255]), (b'y', 0));
+    }
+
+    #[test]
+    fn complete_makes_the_end_of_the_argument_the_pattern() {
         let xp = Expand::empty();
         let argument = c"messages en_US";
         xp.complete(LOCALES, argument, 9);
         assert_eq!(xp.context.get(), LOCALES);
-        assert_eq!(xp.pattern.get(), argument.to_bytes()[9..].as_ptr());
+        assert_eq!((pattern(&xp), xp.start()), (b"en_US".to_vec(), Some(9)));
+        assert_eq!(xp.pattern_head(), *b"en");
         // The end of the argument is a valid, empty pattern.
         xp.set_pattern(argument, argument.count_bytes());
-        assert_eq!(
-            xp.pattern.get(),
-            argument.to_bytes_with_nul()[14..].as_ptr()
-        );
+        assert_eq!((pattern(&xp), xp.start()), (Vec::new(), Some(14)));
+        assert_eq!(xp.pattern_head(), [0, 0]);
+    }
+
+    #[test]
+    fn a_parser_sees_the_text_before_the_cursor_and_the_pattern_goes_on_after_it() {
+        let xp = Expand::empty();
+        let seen = xp.begin(b"echo|set bg=dark", 12);
+        assert_eq!(seen.to_bytes(), b"echo|set bg=");
+        let command = c"set bg=";
+        xp.set_command(command);
+        xp.set_pattern(command, 7);
+        assert_eq!((pattern(&xp), xp.start()), (b"dark".to_vec(), Some(12)));
+        assert_eq!(xp.start_in_command(), 7);
+    }
+
+    #[test]
+    fn a_pattern_outlives_a_new_start_of_its_completion() {
+        let xp = Expand::empty();
+        xp.begin(b"edit a", 6);
+        xp.set_start(5);
+        let old = xp.pattern().expect("a pattern");
+        xp.begin(b"b\0c", 9);
+        assert!(xp.pattern().is_none());
+        assert_eq!(old.to_bytes(), b"a");
+        assert_eq!(xp.text().expect("a text").to_bytes(), b"b");
+    }
+
+    #[test]
+    fn move_pattern_moves_the_start_within_the_text() {
+        let xp = Expand::empty();
+        xp.set_pattern(c"lua vim.api.nvim_", 4);
+        xp.move_pattern(8);
+        assert_eq!(pattern(&xp), b"nvim_");
+        xp.move_pattern(-4);
+        assert_eq!(pattern(&xp), b"api.nvim_");
+        xp.move_pattern(-90);
+        assert_eq!(xp.start(), Some(0));
     }
 
     #[test]
@@ -264,10 +437,15 @@ mod tests {
             (published.context.get(), published.selected.get()),
             (HELP, 3)
         );
+        let mut found = FoundNames::default();
+        found.push(b"help");
+        published.set_matches(found);
+        published.set_original(Some(c"he".to_owned()));
+        assert_eq!(xp.file_count(), 1);
         published.reset();
         assert_eq!((xp.context.get(), xp.selected.get()), (NOTHING, 0));
-        assert_eq!(xp.file_count.get(), -1);
-        assert!(xp.pattern.get().is_null());
+        assert_eq!((xp.file_count(), xp.original()), (-1, None));
+        assert!(xp.pattern().is_none());
     }
 }
 

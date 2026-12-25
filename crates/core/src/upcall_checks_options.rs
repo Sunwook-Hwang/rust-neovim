@@ -61,9 +61,6 @@ check_upcall_opt!(
     (i32, OptionValue, i32)
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_ExpandOldSetting, (*mut i32, *mut *mut *mut u8) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_ExpandSettingSubtract, (&reovim_base::expand::Expand, *mut c_void, *mut i32, *mut *mut *mut u8) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_ExpandStringSetting, (&reovim_base::expand::Expand, *mut c_void, *mut i32, *mut *mut *mut u8) -> i32);
 check_upcall_opt!(
     reovim_upcall_opt_reovim_buf_copy_options,
     (*mut c_void, i32)
@@ -136,6 +133,9 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) 
 
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
+const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
+    decls::reovim_upcall_opt_ret_get_fileformat_name;
+const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
+    defs::reovim_upcall_opt_ret_get_fileformat_name;
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));

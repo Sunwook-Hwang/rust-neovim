@@ -52,4 +52,3 @@ entry!(raw "buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,reovim_state::t
 entry!("describe_sign_text",describe_sign_text,(buf:*mut u8,sign_text:*mut u32)->usize,super::describe_sign_text(buf,sign_text));
 entry!("init_sign_text",init_sign_text,(sp:*mut Definition,sign_text:*mut u32,text:*mut u8)->i32,super::init_sign_text(sp,sign_text,text));
 entry!(raw "get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,reovim_state::typed_refs::BufferRef::from_raw(buf).map_or(core::ptr::null_mut(),super::get_buffer_signs));
-entry!("set_context_in_sign_cmd",set_context_in_sign_cmd,(xp:*mut c_void,arg:*mut u8),commands::set_context_in_sign_cmd(xp,arg));

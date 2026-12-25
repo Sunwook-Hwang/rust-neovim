@@ -1,7 +1,11 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
 use super::Pointers;
 use crate::value::{self, Dict, List};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::found_names::FoundNames;
 
 pub(super) fn has_bounded_c_prefix(haystack: &[u8], needle: &[u8], n: usize) -> bool {
     let h = &haystack[..haystack.len().min(n)];
@@ -93,14 +97,12 @@ fn format_duplicate_field(dst: &mut [u8], field: Option<&[u8]>) -> usize {
     pos
 }
 
-/// Pure Safe Rust builder for `<name>\0<kind>\0` prefix used by `reovim_tag_expand`.
-fn build_expanded_tag_prefix(name: &[u8], kind: Option<u8>, out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(name.len() + 3);
-    out.extend_from_slice(name);
-    out.push(0);
-    out.push(kind.filter(|&b| b != 0).unwrap_or(b'f'));
-    out.push(0);
+/// Writes what the list of tags shows of one tag: its name, kind and file with a NUL between them.
+fn push_listed_tag(name: &[u8], kind: Option<u8>, file: &[u8], text: &mut Vec<u8>) {
+    let kind = [0, kind.filter(|&byte| byte != 0).unwrap_or(b'f'), 0];
+    for part in [name, &kind, file] {
+        text.extend_from_slice(part);
+    }
 }
 
 fn duplicate(field: Option<&[u8]>) {
@@ -111,45 +113,47 @@ fn duplicate(field: Option<&[u8]>) {
     crate::message::smsg_bytes(0, &dst[..n]);
     crate::message::reovim_verbose_leave();
 }
-pub(crate) fn reovim_tag_expand(
-    names: bool,
-    pat: *mut u8,
-    count: *mut i32,
-    output: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller guarantees `pat`, `count`, `output`, `frame`, and `curbuf` are valid.
+/// The tags that `pattern` matches; the kind and the file of each too, unless only `names`.
+pub(crate) fn expand_tags(names: bool, pattern: &CStr) -> Option<FoundNames> {
+    let slash = pattern.to_bytes().starts_with(b"/");
+    let subject = &pattern.to_bytes_with_nul()[usize::from(slash)..];
+    let mut count = 0;
+    let mut records = ptr::null_mut();
+    // SAFETY: the current buffer is live; the search gives `count` allocated records, which are
+    // C strings that nothing else uses, and `parse_match` finds its places inside the record.
     unsafe {
-        let slash = *pat == b'/';
-        let flags = tag_expand_flags(names, slash);
         let filename =
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::retired::curbuf_ptr())
                 .read(reovim_state::typed_refs::buf::FULL_NAME);
-        let result = super::search::reovim_tag_find(
-            if slash { pat.add(1) } else { pat },
-            count,
-            output,
-            flags,
-            300,
+        let status = super::search::reovim_tag_find(
+            subject.as_ptr().cast_mut(),
+            &raw mut count,
+            &raw mut records,
+            tag_expand_flags(names, slash),
+            super::search::MANY,
             filename,
         );
-        if result == 1 && !names {
-            let mut scratch = Vec::with_capacity(100);
-            for i in 0..*count {
-                let mut t = Pointers::default();
-                let record = *(*output).add(i as usize);
-                super::parse_match(record, &mut t);
-                let name_len = t.name_end.offset_from(t.name) as usize;
-                let name_bytes = core::slice::from_raw_parts(t.name, name_len);
-                let kind_byte = (!t.kind.is_null()).then(|| *t.kind);
-                build_expanded_tag_prefix(name_bytes, kind_byte, &mut scratch);
-                let prefix_len = scratch.len();
-                let filename_len = t.filename_end.offset_from(t.filename) as usize;
-                ptr::copy(t.filename, record.add(prefix_len), filename_len);
-                *record.add(prefix_len + filename_len) = 0;
-                ptr::copy_nonoverlapping(scratch.as_ptr(), record, prefix_len);
+        let mut found = FoundNames::with_room(count as usize);
+        for index in 0..count as usize {
+            let record = *records.add(index);
+            if names || status != 1 {
+                found.push(CStr::from_ptr(record.cast()).to_bytes());
+                continue;
             }
+            let mut tag = Pointers::default();
+            super::parse_match(record, &mut tag);
+            let part = |start: *mut u8, end: *mut u8| {
+                core::slice::from_raw_parts(start, end.offset_from(start) as usize)
+            };
+            let kind = (!tag.kind.is_null()).then(|| *tag.kind);
+            let (name, file) = (
+                part(tag.name, tag.name_end),
+                part(tag.filename, tag.filename_end),
+            );
+            found.push_with(|text| push_listed_tag(name, kind, file, text));
         }
-        result
+        crate::paths::retired::entry_free_wild(count, records);
+        (status != 0).then_some(found)
     }
 }
 fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 {
@@ -326,19 +330,23 @@ mod tests {
     }
 
     #[test]
-    fn format_duplicate_field_and_expanded_tag_prefix_handle_edge_cases() {
+    fn a_duplicate_field_is_named() {
         let mut buf = [0xffu8; 40];
         let n = format_duplicate_field(&mut buf, Some(b"kind"));
         assert_eq!(&buf[..n + 1], b"Duplicate field name: kind\0");
         let n = format_duplicate_field(&mut buf, None);
         assert_eq!(&buf[..n + 1], b"Duplicate field name: [NULL]\0");
+    }
 
-        let mut prefix = Vec::new();
-        build_expanded_tag_prefix(b"my_fn", Some(b'v'), &mut prefix);
-        assert_eq!(prefix, b"my_fn\0v\0");
-        build_expanded_tag_prefix(b"my_fn", None, &mut prefix);
-        assert_eq!(prefix, b"my_fn\0f\0");
-        build_expanded_tag_prefix(b"my_fn", Some(0), &mut prefix);
-        assert_eq!(prefix, b"my_fn\0f\0");
+    #[test]
+    fn a_listed_tag_has_its_kind_and_file_after_it() {
+        let mut found = FoundNames::default();
+        for kind in [Some(b'v'), None, Some(0)] {
+            found.push_with(|text| push_listed_tag(b"my_fn", kind, b"a.c", text));
+        }
+        assert_eq!(
+            found.iter().collect::<Vec<_>>(),
+            [&b"my_fn\0v\0a.c"[..], b"my_fn\0f\0a.c", b"my_fn\0f\0a.c"]
+        );
     }
 }

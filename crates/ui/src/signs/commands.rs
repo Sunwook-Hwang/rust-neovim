@@ -690,36 +690,42 @@ fn resolve_sign_cmd_context(arg: &[u8]) -> Option<(usize, SignExpandTarget)> {
     Some((last + pattern_offset, target))
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8) {
-    // SAFETY: Caller passes valid `expand_T` and NUL-terminated `arg` on the main editor thread.
-    unsafe {
-        let context = expand
-            .cast::<u8>()
-            .add(host_expand_offsets()[0])
-            .cast::<i32>();
-        let pattern = expand
-            .cast::<u8>()
-            .add(host_expand_offsets()[1])
-            .cast::<*mut u8>();
-        *context = host_expand_contexts()[0];
-        set_sign_expand_state(0);
-        *pattern = arg;
-        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-        if let Some((pattern_offset, target)) = resolve_sign_cmd_context(arg_bytes) {
-            *pattern = arg.add(pattern_offset);
-            match target {
-                SignExpandTarget::State(state) => set_sign_expand_state(state),
-                SignExpandTarget::Context(idx) => *context = host_expand_contexts()[idx],
-            }
+/// Sets what the argument of `:sign` completes to.
+pub fn set_context_in_sign_cmd(xp: &reovim_base::expand::Expand, argument: &CStr) {
+    let contexts = host_expand_contexts();
+    set_sign_expand_state(0);
+    xp.complete(contexts[0], argument, 0);
+    if let Some((pattern_offset, target)) = resolve_sign_cmd_context(argument.to_bytes()) {
+        xp.set_pattern(argument, pattern_offset);
+        match target {
+            SignExpandTarget::State(state) => set_sign_expand_state(state),
+            SignExpandTarget::Context(index) => xp.context.set(contexts[index]),
         }
     }
 }
 
 #[cfg(test)]
 mod signs_commands_safe_tests {
-    use super::{SignExpandTarget, classify_sign_completion, resolve_sign_cmd_context};
+    use super::{
+        SignExpandTarget, classify_sign_completion, resolve_sign_cmd_context,
+        set_context_in_sign_cmd, sign_expand_state,
+    };
+
+    #[test]
+    fn set_context_in_sign_cmd_completes_the_last_argument() {
+        let xp = reovim_base::expand::Expand::empty();
+        let argument = c"define foo texthl=Error";
+        set_context_in_sign_cmd(&xp, argument);
+        assert_eq!(xp.context.get(), reovim_base::expand::HIGHLIGHT);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &argument.to_bytes()[18..]);
+
+        let argument = c"place 1 line=2 name=bar";
+        xp.begin(argument.to_bytes(), argument.count_bytes());
+        set_context_in_sign_cmd(&xp, argument);
+        assert_eq!(xp.context.get(), reovim_base::expand::SIGN);
+        assert_eq!(sign_expand_state(), 5);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &argument.to_bytes()[20..]);
+    }
 
     #[test]
     fn resolve_sign_cmd_context_splits_command_and_last_argument() {

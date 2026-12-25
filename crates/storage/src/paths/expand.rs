@@ -8,6 +8,7 @@ use super::{BACKSLASH, is_absolute_bytes};
 use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
 use core::{ffi::CStr, mem::size_of, ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
+use reovim_base::found_names::FoundNames;
 use reovim_base::garray::GArray;
 use reovim_base::text::strlcpy_bytes;
 use reovim_base::text_unicode::equals;
@@ -72,15 +73,15 @@ pub(super) fn reovim_path_expand_in(
             }
             paths.extend_from_slice(d.as_bytes());
         }
-        paths.push(0);
         let glob_flags = glob_flags_from_expand(expand);
-        globpath(
-            paths.as_mut_ptr(),
-            pattern.as_ptr().cast_mut().cast(),
-            gap,
-            glob_flags,
-            cd,
-        );
+        let mut found = FoundNames::default();
+        globpath(&paths, pattern.to_bytes(), &mut found, glob_flags, cd);
+        reovim_base::garray::reovim_ga_grow(gap, found.len() as i32);
+        for name in found.names() {
+            let copy = reovim_base::allocation::reovim_xstrdup(name.as_ptr().cast());
+            gap.data.cast::<*mut u8>().add(gap.len as usize).write(copy);
+            gap.len += 1;
+        }
     }
     gap.len
 }

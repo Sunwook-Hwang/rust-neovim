@@ -4424,8 +4424,12 @@ pub struct CompletionCursor {
     changed: i32,
     item: *mut HashItem,
 }
-function!(get_user_func_name,reovim_user_get_user_func_name,(context:&reovim_base::expand::Expand,index:i32)->*mut u8,{
-    // SAFETY: `context` is valid per the cmdline completion ABI; `io_buffer()` has `IOSIZE` writable bytes.
+pub fn reovim_user_get_user_func_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
+    // SAFETY: the cursor is only followed while the table of functions is unchanged, a live item is the
+    // name in a `Function`, and `io_buffer()` has `IOSIZE` writable bytes.
     unsafe {
         let mut cursor = fn_host::completion_get();
         if index == 0 {
@@ -4470,7 +4474,7 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(context:&reovim_bas
         );
         fn_host::io_buffer()
     }
-});
+}
 /// Lists the local variables of the running function.
 pub(super) fn list_func_vars(first: &mut i32) {
     with_current_call(|fc| {

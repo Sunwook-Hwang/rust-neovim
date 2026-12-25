@@ -29,6 +29,15 @@ macro_rules! c {
         };
     };
 }
+/// A downcall both sides declare as a safe Rust function.
+macro_rules! r {
+    ($name:ident, ($($arg:ty),* $(,)?) $(-> $ret:ty)?) => {
+        const _: () = {
+            let _: fn($($arg),*) $(-> $ret)? = decls::$name;
+            let _: fn($($arg),*) $(-> $ret)? = defs::$name;
+        };
+    };
+}
 c!(reovim_upcall_l6u_init, ());
 c!(reovim_upcall_l6u_do_autocmd_uienter_all, ());
 c!(reovim_upcall_l6u_flush, ());
@@ -112,21 +121,21 @@ const _: unsafe extern "C-unwind" fn(*mut c_void) =
     reovim_state::upcalls_l3::reovim_upcall_l3_syntax_clear;
 const _: unsafe extern "C-unwind" fn(*mut c_void) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_syntax_clear;
-c!(
+r!(
     reovim_upcall_l6u_syn_set_context_echohl,
-    (*mut c_void, *const u8)
+    (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
-c!(
+r!(
     reovim_upcall_l6u_syn_set_context_syntax,
-    (*mut c_void, *const u8)
+    (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
 c!(reovim_upcall_l6u_syn_get_info, (*mut i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_id, (*mut c_void, i32, i32, i32, *mut bool, i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_stack_item, (i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_sub_char, () -> i32);
 c!(reovim_upcall_l6u_syn_present, (*mut c_void) -> bool);
-c!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
-c!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32) -> *mut u8);
 c!(reovim_upcall_l6u_syn_maybe_enable, ());
 c!(reovim_upcall_l6u_syn_stack_free_all, (*mut c_void));
 const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
@@ -134,9 +143,9 @@ const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
 const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_can_spell;
 
-const _: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) =
+const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr) =
     reovim_state::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd;
-const _: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) =
+const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_sign_set_context_in_sign_cmd;
 const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
     reovim_state::upcalls_l2::reovim_upcall_l2_buf_has_signs;
@@ -147,12 +156,20 @@ const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
 const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs;
 c!(reovim_upcall_l6u_sign_describe_text, (*mut u8, *mut u32));
-c!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
 c!(reovim_upcall_l6u_sign_free_all, ());
 
 c!(reovim_upcall_l6u_menu_show_popupmenu, (N, B, B, B));
-c!(reovim_upcall_l6u_menu_get_name, (&reovim_base::expand::Expand, N) -> *mut u8);
-c!(reovim_upcall_l6u_menu_get_names, (&reovim_base::expand::Expand, N) -> *mut u8);
-c!(reovim_upcall_l6u_menu_set_context, (*mut c_void, *const u8, *mut u8, B) -> *mut u8);
+r!(reovim_upcall_l6u_menu_get_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(reovim_upcall_l6u_menu_get_names, (&reovim_base::expand::Expand, i32) -> *mut u8);
+r!(
+    reovim_upcall_l6u_menu_set_context,
+    (
+        &reovim_base::expand::Expand,
+        &core::ffi::CStr,
+        &core::ffi::CStr,
+        B
+    )
+);
 c!(reovim_upcall_l6u_menu_get_cmd_modes, (*const u8, B, *mut N, *mut B) -> N);
 c!("Rust" reovim_upcall_l6u_menu_get, (*mut u8, N, *mut crate::value::List) -> B);

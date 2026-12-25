@@ -3595,20 +3595,6 @@ fn expand_syn_keyword_optional(
 }
 
 /// Pure Safe Rust formatter for `@cluster` completion entries into `xp_buf`.
-fn format_cluster_completion_name(name: &[u8], out: &mut [u8]) -> usize {
-    if out.len() < 2 {
-        if let Some(first) = out.first_mut() {
-            *first = 0;
-        }
-        return 0;
-    }
-    let copy_len = name.len().min(out.len() - 2);
-    out[0] = b'@';
-    out[1..1 + copy_len].copy_from_slice(&name[..copy_len]);
-    out[1 + copy_len] = 0;
-    1 + copy_len
-}
-
 #[cfg(test)]
 mod syntax_safe_tests {
     use super::format_keyword_trailing_error_into;
@@ -4989,12 +4975,11 @@ fn reset_expand_highlight() {
     reovim_base::editor_globals::set_include_none(0);
 }
 export!(safe_entry "reset_expand_highlight", entry_reset_expand_highlight, reovim_reset_expand_highlight, reset_expand_highlight,()->());
-fn set_context_in_echohl_cmd(xp: &reovim_base::expand::Expand, arg: *const u8) {
-    xp.context.set(syn_hf::expand_highlight());
-    xp.pattern.set(arg);
+/// Completes the argument of `:echohl` and the like: a highlight group.
+pub(crate) fn set_context_in_echohl_cmd(xp: &reovim_base::expand::Expand, arg: &core::ffi::CStr) {
+    xp.complete(syn_hf::expand_highlight(), arg, 0);
     reovim_base::editor_globals::set_include_none(1);
 }
-export!(entry_body "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, (xp:*mut c_void,arg:*const u8)->(), set_context_in_echohl_cmd(&*xp.cast::<reovim_base::expand::Expand>(), arg));
 fn prefix_case_bytes(slice: &[u8], token: &[u8]) -> bool {
     slice.len() <= token.len() && slice.eq_ignore_ascii_case(&token[..slice.len()])
 }
@@ -5052,33 +5037,30 @@ fn classify_syntax_cmd_context(arg: &[u8]) -> SyntaxCmdContext {
         SyntaxCmdContext::Nothing { pattern_offset }
     }
 }
-fn set_context_in_syntax_cmd(xp: &reovim_base::expand::Expand, arg: &core::ffi::CStr) {
-    let bytes = arg.to_bytes();
+/// Sets what the argument of `:syntax` completes to.
+pub(crate) fn set_context_in_syntax_cmd(xp: &reovim_base::expand::Expand, arg: &core::ffi::CStr) {
     xp.context.set(syn_hf::expand_syntax());
     syn_hf::set_expand_what(0);
-    xp.pattern.set(bytes.as_ptr());
+    xp.set_pattern(arg, 0);
     reovim_base::editor_globals::set_include_link(0);
     reovim_base::editor_globals::set_include_default(0);
-    match classify_syntax_cmd_context(bytes) {
+    match classify_syntax_cmd_context(arg.to_bytes()) {
         SyntaxCmdContext::Subcommand => {}
         SyntaxCmdContext::ExpandWhat {
             pattern_offset,
             what,
         } => {
-            xp.pattern.set(bytes[pattern_offset..].as_ptr());
+            xp.set_pattern(arg, pattern_offset);
             syn_hf::set_expand_what(what);
         }
         SyntaxCmdContext::Highlight { pattern_offset } => {
-            xp.pattern.set(bytes[pattern_offset..].as_ptr());
-            xp.context.set(syn_hf::expand_highlight());
+            xp.complete(syn_hf::expand_highlight(), arg, pattern_offset);
         }
         SyntaxCmdContext::Nothing { pattern_offset } => {
-            xp.pattern.set(bytes[pattern_offset..].as_ptr());
-            xp.context.set(syn_hf::expand_nothing());
+            xp.complete(syn_hf::expand_nothing(), arg, pattern_offset);
         }
     }
 }
-export!(entry_body "set_context_in_syntax_cmd", entry_set_context_in_syntax_cmd, reovim_set_context_in_syntax_cmd, (xp:*mut c_void,arg:*const u8)->(), set_context_in_syntax_cmd(&*xp.cast::<reovim_base::expand::Expand>(), core::ffi::CStr::from_ptr(arg.cast())));
 fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     match syn_hf::expand_what() {
         0 => {
@@ -5123,21 +5105,13 @@ fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
         .unwrap_or(ptr::null())
         .cast_mut()
         .cast(),
-        4 => {
-            let source = with_clusters(block_key(window_block()), |clusters| {
-                clusters
-                    .get(index as usize)
-                    .map(|c| c.name.as_bytes().to_vec())
-            });
-            if let Some(name) = source {
-                let mut text = xp.buffer.get();
-                format_cluster_completion_name(&name, &mut text);
-                xp.buffer.set(text);
-                xp.buffer.as_ptr().cast()
-            } else {
-                ptr::null_mut()
-            }
-        }
+        4 => with_clusters(block_key(window_block()), |clusters| {
+            clusters
+                .get(index as usize)
+                .map_or(ptr::null_mut(), |cluster| {
+                    xp.write_name([b"@", cluster.name.as_bytes()])
+                })
+        }),
         _ => ptr::null_mut(),
     }
 }
@@ -7704,14 +7678,6 @@ mod tests {
             Ok(())
         );
         assert_eq!(emitted, vec![b"a".to_vec(), "aé".as_bytes().to_vec()]);
-
-        let mut buf = [0xAAu8; 6];
-        assert_eq!(format_cluster_completion_name(b"cTop", &mut buf), 5);
-        assert_eq!(&buf[..6], b"@cTop\0");
-
-        let mut tiny = [0xAAu8; 4];
-        assert_eq!(format_cluster_completion_name(b"abcdef", &mut tiny), 3);
-        assert_eq!(&tiny[..4], b"@ab\0");
     }
 
     #[test]
@@ -8183,23 +8149,26 @@ mod tests {
     fn set_context_helpers_update_expand_state_without_unsafe() {
         let xp = reovim_base::expand::Expand::empty();
         let arg = c"Comment";
-        set_context_in_echohl_cmd(&xp, arg.as_ptr().cast());
+        set_context_in_echohl_cmd(&xp, arg);
         assert_eq!(xp.context.get(), syn_hf::expand_highlight());
-        assert_eq!(xp.pattern.get(), arg.as_ptr().cast::<u8>());
+        assert_eq!(xp.pattern().unwrap().to_bytes(), arg.to_bytes());
 
         let case_arg = c"case ig";
+        xp.begin(case_arg.to_bytes(), case_arg.count_bytes());
         set_context_in_syntax_cmd(&xp, case_arg);
         assert_eq!(xp.context.get(), syn_hf::expand_syntax());
         assert_eq!(syn_hf::expand_what(), 1);
-        assert_eq!(xp.pattern.get(), case_arg.to_bytes()[5..].as_ptr());
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &case_arg.to_bytes()[5..]);
 
         let kw_arg = c"keyword Comment";
+        xp.begin(kw_arg.to_bytes(), kw_arg.count_bytes());
         set_context_in_syntax_cmd(&xp, kw_arg);
         assert_eq!(xp.context.get(), syn_hf::expand_highlight());
         assert_eq!(syn_hf::expand_what(), 0);
-        assert_eq!(xp.pattern.get(), kw_arg.to_bytes()[8..].as_ptr());
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &kw_arg.to_bytes()[8..]);
 
         let extra_arg = c"keyword Comment foo";
+        xp.begin(extra_arg.to_bytes(), extra_arg.count_bytes());
         set_context_in_syntax_cmd(&xp, extra_arg);
         assert_eq!(xp.context.get(), syn_hf::expand_nothing());
     }

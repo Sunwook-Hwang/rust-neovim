@@ -176,6 +176,19 @@ pub unsafe extern "C" fn reovim_home_replace(
             return reovim_text_strlcpy(dst, path_tail(src), capacity)
                 .min(capacity.wrapping_sub(1));
         }
+        home_replace_into(
+            CStr::from_ptr(src.cast()).to_bytes(),
+            core::slice::from_raw_parts_mut(dst, capacity),
+            one,
+        )
+    }
+}
+
+/// Copies `src` to `dst` with the home directory as `~`, for one name (`one`) or each name of a
+/// list; returns the length without the NUL.
+pub fn home_replace_into(src: &[u8], dst: &mut [u8], one: bool) -> usize {
+    // SAFETY: the home directories are C strings that nothing changes during the call.
+    unsafe {
         #[cfg(windows)]
         let env_buf = getenv_bytes(c"HOME").or_else(|| getenv_bytes(c"USERPROFILE"));
         #[cfg(not(windows))]
@@ -227,13 +240,11 @@ pub unsafe extern "C" fn reovim_home_replace(
             CStr::from_ptr(cached_ptr.cast()).to_bytes()
         };
         let homes = [cached_home, env_home];
-        let src_bytes = CStr::from_ptr(src.cast()).to_bytes();
-        let dst_slice = core::slice::from_raw_parts_mut(dst, capacity);
         let written = home_replace_bytes(
-            src_bytes,
+            src,
             &homes,
             one,
-            dst_slice,
+            dst,
             |b| is_pathsep(i32::from(b)),
             |a, b| {
                 // Both `a` and `b` are slices of valid buffers; `fnamencmp` compares `b.len()` bytes.

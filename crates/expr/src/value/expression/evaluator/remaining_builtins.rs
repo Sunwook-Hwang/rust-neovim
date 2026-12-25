@@ -100,55 +100,34 @@ fn should_prefix_global_user_func(name: &[u8], pattern: &[u8]) -> bool {
     !name.is_empty() && name[0] != b'<' && pattern.starts_with(b"g:")
 }
 
-fn format_builtin_completion_name(key: &[u8], zero_args: bool, dst: &mut [u8]) -> Option<usize> {
-    let suffix: &[u8] = if zero_args { b"()\0" } else { b"(\0" };
-    let total = key.len().checked_add(suffix.len())?;
-    let out = dst.get_mut(..total)?;
-    out[..key.len()].copy_from_slice(key);
-    out[key.len()..].copy_from_slice(suffix);
-    Some(total)
-}
-
-pub(crate) unsafe fn reovim_remaining_function_name(
+pub(crate) fn reovim_remaining_function_name(
     context: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
     if index == 0 {
         remaining_builtins_funcs_retired::set_name_index(-1);
     }
-    // SAFETY: `context` is a live `expand_T*`, and `IObuff` has `IO_BUFFER_SIZE` bytes.
-    unsafe {
-        if remaining_builtins_funcs_retired::get_name_index() < 0 {
-            let name = userfunc::reovim_user_get_user_func_name(context, index);
-            if !name.is_null() {
-                let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-                let pattern = context.pattern.get();
-                let pattern_bytes = if pattern.is_null() {
-                    &[][..]
-                } else {
-                    CStr::from_ptr(pattern.cast()).to_bytes()
-                };
-                if should_prefix_global_user_func(name_bytes, pattern_bytes) {
-                    return vars::retired::prefixed_name(b'g', CStr::from_ptr(name.cast()));
-                }
-                return name;
+    if remaining_builtins_funcs_retired::get_name_index() < 0 {
+        let name = userfunc::reovim_user_get_user_func_name(context, index);
+        if !name.is_null() {
+            // SAFETY: the name is a C string that stays until the next name is asked for.
+            let text = unsafe { CStr::from_ptr(name.cast()) };
+            if should_prefix_global_user_func(text.to_bytes(), &context.pattern_head()) {
+                return vars::retired::prefixed_name(b'g', text);
             }
+            return name;
         }
-        let next_idx = remaining_builtins_funcs_retired::get_name_index().wrapping_add(1);
-        remaining_builtins_funcs_retired::set_name_index(next_idx);
-        let Ok(idx) = usize::try_from(next_idx) else {
-            return ptr::null_mut();
-        };
-        let Some(definition) = DEFINITIONS.get(idx) else {
-            return ptr::null_mut();
-        };
-        let key_bytes = definition.name.to_bytes();
-        let dst = core::slice::from_raw_parts_mut(io(), IO_BUFFER_SIZE);
-        if format_builtin_completion_name(key_bytes, definition.max == 0, dst).is_none() {
-            return ptr::null_mut();
-        }
-        io()
     }
+    let next = remaining_builtins_funcs_retired::get_name_index().wrapping_add(1);
+    remaining_builtins_funcs_retired::set_name_index(next);
+    let Some(definition) = usize::try_from(next)
+        .ok()
+        .and_then(|next| DEFINITIONS.get(next))
+    else {
+        return ptr::null_mut();
+    };
+    let arguments: &[u8] = if definition.max == 0 { b"()" } else { b"(" };
+    context.write_name([definition.name.to_bytes(), arguments])
 }
 
 pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
@@ -328,8 +307,11 @@ pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value)
                     }
                 });
             } else {
-                let expanded = expand_text(context, text, options, WILD_ALL);
-                ValueMut::from_value(result).set_owned_string(expanded);
+                let mut output = ValueMut::from_value(result);
+                match expand_text(context, text, options, WILD_ALL) {
+                    Some(expanded) => output.set_bytes(expanded.to_bytes()),
+                    None => output.set_empty_string(),
+                }
             }
         }
     }
@@ -427,10 +409,7 @@ pub mod remaining_builtins_funcs_retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ParsedSearchFlags, format_builtin_completion_name, parse_search_flags,
-        should_prefix_global_user_func,
-    };
+    use super::{ParsedSearchFlags, parse_search_flags, should_prefix_global_user_func};
 
     #[test]
     fn parse_search_flags_decodes_direction_wrapscan_and_masks() {
@@ -460,22 +439,5 @@ mod tests {
         assert!(!should_prefix_global_user_func(b"", b"g:"));
         assert!(!should_prefix_global_user_func(b"<SNR>1_f", b"g:"));
         assert!(!should_prefix_global_user_func(b"Foo", b"g"));
-
-        let mut buf = [0u8; 16];
-        assert_eq!(
-            format_builtin_completion_name(b"len", false, &mut buf),
-            Some(5)
-        );
-        assert_eq!(&buf[..5], b"len(\0");
-        assert_eq!(
-            format_builtin_completion_name(b"pwd", true, &mut buf),
-            Some(6)
-        );
-        assert_eq!(&buf[..6], b"pwd()\0");
-        let mut tiny = [0u8; 4];
-        assert_eq!(
-            format_builtin_completion_name(b"pwd", true, &mut tiny),
-            None
-        );
     }
 }

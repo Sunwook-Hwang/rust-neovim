@@ -1,8 +1,7 @@
 //! Menu completion preserves the two independent Native iteration cursors.
 use super::ownership::{Menu, Siblings, menu_path_parts, named, with_root_menus};
-use super::retired;
-use crate::options::bytes;
-use core::{cell::RefCell, ptr};
+use core::{cell::RefCell, ffi::CStr, ptr};
+use reovim_base::expand::{self, Expand};
 
 struct MenuExpandState {
     menu: *mut Menu,
@@ -142,53 +141,37 @@ fn completion_level(path: &[u8], modes: i32) -> Option<*mut Menu> {
         Some(menu.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut()))
     })
 }
-/// # Safety
-/// Arguments, context/pattern fields and completion state follow Native contracts.
-pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
-    context: *mut i32,
-    pattern: *mut *mut u8,
-    command: *const u8,
-    argument: *mut u8,
-    force: bool,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid out-pointers and NUL-terminated `command`/`argument` strings.
-    unsafe {
-        *context = -2;
-        let cmd_bytes = bytes(command);
-        let arg_bytes = bytes(argument);
-        let parsed = parse_menu_cmd_context(cmd_bytes, arg_bytes);
-        MENU_EXPAND_STATE.with_borrow_mut(|st| st.emenu = parsed.is_emenu);
-        if parsed.names_only && parsed.stopped_at_white {
-            return ptr::null_mut();
-        }
-        if parsed.at_end {
-            let mut unmenu = false;
-            let mut modes =
-                super::reovim_get_menu_cmd_modes(command, force, ptr::null_mut(), &mut unmenu);
-            if !unmenu {
-                modes = 127;
-            }
-            MENU_EXPAND_STATE.with_borrow_mut(|st| st.modes = modes);
-            let path = if parsed.after_dot > parsed.arg_start {
-                &arg_bytes[parsed.arg_start..parsed.after_dot - 1]
-            } else {
-                &[][..]
-            };
-            let Some(menu) = completion_level(path, modes) else {
-                return ptr::null_mut();
-            };
-            *context = if parsed.names_only {
-                retired::EXPAND_MENUNAMES
-            } else {
-                retired::EXPAND_MENUS
-            };
-            *pattern = argument.add(parsed.after_dot);
-            MENU_EXPAND_STATE.with_borrow_mut(|st| st.menu = menu);
-        } else {
-            *context = 0;
-        }
-        ptr::null_mut()
+/// Sets what the argument of the menu command `command` completes to.
+pub(crate) fn set_context_in_menu_cmd(xp: &Expand, command: &CStr, argument: &CStr, force: bool) {
+    xp.context.set(expand::UNSUCCESSFUL);
+    let text = argument.to_bytes();
+    let parsed = parse_menu_cmd_context(command.to_bytes(), text);
+    MENU_EXPAND_STATE.with_borrow_mut(|st| st.emenu = parsed.is_emenu);
+    if parsed.names_only && parsed.stopped_at_white {
+        return;
     }
+    if !parsed.at_end {
+        xp.context.set(expand::NOTHING);
+        return;
+    }
+    let (modes, _, unmenu) = super::parse_menu_cmd_modes_bytes(command.to_bytes(), force);
+    let modes = if unmenu { modes } else { 127 };
+    MENU_EXPAND_STATE.with_borrow_mut(|st| st.modes = modes);
+    let path = if parsed.after_dot > parsed.arg_start {
+        &text[parsed.arg_start..parsed.after_dot - 1]
+    } else {
+        &[][..]
+    };
+    let Some(menu) = completion_level(path, modes) else {
+        return;
+    };
+    let context = if parsed.names_only {
+        expand::MENUNAMES
+    } else {
+        expand::MENUS
+    };
+    xp.complete(context, argument, parsed.after_dot);
+    MENU_EXPAND_STATE.with_borrow_mut(|st| st.menu = menu);
 }
 /// Cursor is the corresponding independent Native static; returned pointers are
 /// borrowed. The extra byte holds the terminator after a truncated name and
@@ -274,6 +257,24 @@ mod completion_safe_tests {
         assert_eq!(&buf[..255], &long[..255]);
         assert_eq!(buf[255], 1);
         assert_eq!(buf[256], 0);
+    }
+
+    #[test]
+    fn set_context_in_menu_cmd_completes_the_part_after_the_last_dot() {
+        use reovim_base::expand::{Expand, MENUNAMES, NOTHING, UNSUCCESSFUL};
+        let xp = Expand::empty();
+        let argument = c"10.20 Fi";
+        super::set_context_in_menu_cmd(&xp, c"menu", argument, false);
+        assert_eq!(xp.context.get(), MENUNAMES);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &argument.to_bytes()[6..]);
+
+        super::set_context_in_menu_cmd(&xp, c"menu", c"File.Open rhs", false);
+        assert_eq!(xp.context.get(), UNSUCCESSFUL);
+        super::set_context_in_menu_cmd(&xp, c"popup", c"File rhs", false);
+        assert_eq!(xp.context.get(), NOTHING);
+        // No menu is defined, so there is no level to complete in.
+        super::set_context_in_menu_cmd(&xp, c"emenu", c"Missing.It", false);
+        assert_eq!(xp.context.get(), UNSUCCESSFUL);
     }
 
     #[test]

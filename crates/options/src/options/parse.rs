@@ -291,21 +291,6 @@ pub(super) fn validate_variable_tabstops(text: &[u8]) -> bool {
 
 /// Formats an optional `'-'` prefix followed by `name` as a NUL-terminated string into `out`,
 /// truncating to `out.len().saturating_sub(1)` bytes.
-pub(super) fn format_event_name_into(out: &mut [u8], subtract: bool, name: &[u8]) {
-    if out.is_empty() {
-        return;
-    }
-    let max = out.len() - 1;
-    let mut pos = 0;
-    if subtract && pos < max {
-        out[pos] = b'-';
-        pos += 1;
-    }
-    let take = name.len().min(max - pos);
-    out[pos..pos + take].copy_from_slice(&name[..take]);
-    out[pos + take] = 0;
-}
-
 /// Copies one separator-delimited option part from `input` into `out` (NUL-terminated),
 /// handling leading `'.'` and backslash-escaped separators. Returns `(written_len, consumed_len)`
 /// where `consumed_len` advances past a non-comma terminator byte matching `copy_option_part`.
@@ -774,20 +759,6 @@ mod tests {
         assert!(!validate_variable_tabstops(b",8"));
         assert!(!validate_variable_tabstops(b"4,,8"));
         assert!(!validate_variable_tabstops(b"4,a"));
-    }
-
-    #[test]
-    fn format_event_name_into_handles_prefix_and_truncation() {
-        let mut buf = [0xAAu8; 16];
-        format_event_name_into(&mut buf, false, b"BufRead");
-        assert_eq!(&buf[..8], b"BufRead\0");
-
-        format_event_name_into(&mut buf, true, b"BufRead");
-        assert_eq!(&buf[..9], b"-BufRead\0");
-
-        let mut small = [0xAAu8; 4];
-        format_event_name_into(&mut small, true, b"BufRead");
-        assert_eq!(&small, b"-Bu\0");
     }
 
     #[test]

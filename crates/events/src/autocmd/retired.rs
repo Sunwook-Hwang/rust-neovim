@@ -237,7 +237,7 @@ const fn name(text: &'static core::ffi::CStr, event: i32) -> EventName {
 macro_rules! event_table {
     ($(($text:literal, $event:expr)),* $(,)?) => {
         pub static EVENT_NAMES: [EventName; NUM_EVENTS] = [$(name($text, $event)),*];
-        static EVENT_NAME_BYTES: [&'static [u8]; NUM_EVENTS] = [$($text.to_bytes()),*];
+        pub(super) static EVENT_NAME_TEXT: [&'static CStr; NUM_EVENTS] = [$($text),*];
     };
 }
 
@@ -407,7 +407,7 @@ pub(crate) static ENGINE_FLAGS: [u16; NUM_EVENTS] = [
 
 /// Safe accessor for the static event name bytes in `EVENT_NAMES[idx]`.
 pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
-    EVENT_NAME_BYTES[idx]
+    EVENT_NAME_TEXT[idx].to_bytes()
 }
 
 pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
@@ -592,10 +592,6 @@ entry_fn!(
     super::reovim_autocmd_event_name(event, NO_HOST)
 );
 entry_fn!(
-    get_event_name_no_group(xp: *mut c_void, idx: i32, win: bool) -> *mut u8,
-    groups::reovim_autocmd_event_no_group(xp, idx, win, NO_HOST)
-);
-entry_fn!(
     safe augroup_name(group: i32) -> *mut u8,
     groups::reovim_autocmd_group_name(group, NO_HOST)
 );
@@ -742,10 +738,6 @@ entry_fn!(
     execution::reovim_autocmd_has_match(event, sfname, buf, NO_HOST)
 );
 entry_fn!(
-    set_context_in_autocmd(xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8,
-    commands::reovim_autocmd_context(xp, arg, doautocmd, NO_HOST)
-);
-entry_fn!(
     autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32,
     registration::reovim_autocmd_delete_event(group, event, pat)
 );
@@ -831,7 +823,7 @@ mod tests {
     #[test]
     fn event_table_invariants() {
         assert_eq!(EVENT_NAMES.len(), NUM_EVENTS);
-        assert_eq!(EVENT_NAME_BYTES.len(), NUM_EVENTS);
+        assert_eq!(EVENT_NAME_TEXT.len(), NUM_EVENTS);
         assert_eq!(EVENT_HASH.len(), NUM_EVENTS);
         assert_eq!(ENGINE_FLAGS.len(), NUM_EVENTS);
 

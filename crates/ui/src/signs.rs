@@ -224,10 +224,6 @@ const REDRAW_INVALID: i32 = 40;
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
 #[inline(always)]
-pub(super) fn host_expand_offsets() -> [usize; 2] {
-    [8, 0]
-}
-#[inline(always)]
 pub(super) fn host_expand_contexts() -> [i32; 5] {
     [34, 0, 13, 2, 9]
 }

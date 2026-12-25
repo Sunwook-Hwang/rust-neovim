@@ -118,24 +118,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ac_unblock_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
     pub fn reovim_upcall_ev_ac_has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool;
-    pub safe fn reovim_upcall_ev_ac_expand_get_augroup_name(
-        xp: &reovim_base::expand::Expand,
-        idx: i32,
-    ) -> *mut u8;
-    pub fn reovim_upcall_ev_ac_set_context_in_autocmd(
-        xp: *mut c_void,
-        arg: *mut u8,
-        doautocmd: bool,
-    ) -> *mut u8;
-    pub safe fn reovim_upcall_ev_ac_expand_get_event_name(
-        xp: &reovim_base::expand::Expand,
-        idx: i32,
-    ) -> *mut u8;
-    pub fn reovim_upcall_ev_ac_get_event_name_no_group(
-        xp: *mut c_void,
-        idx: i32,
-        win: bool,
-    ) -> *mut u8;
     pub fn reovim_upcall_ev_ac_autocmd_supported(event: *const u8) -> bool;
     pub fn reovim_upcall_ev_ac_au_exists(arg: *const u8) -> bool;
     pub fn reovim_upcall_ev_ac_aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32;
@@ -236,14 +218,68 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_rpc_get_client_info(chan: *mut c_void, key: *const u8) -> *const u8;
 }
 
+// The argument is lent here, so the Rust ABI is used.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    /// Sets what the argument of `:autocmd` or `:doautocmd` completes to. The result is the offset
+    /// in `argument` of the command to run on the event.
+    pub safe fn reovim_upcall_ev_ac_set_context_in_autocmd(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+        doautocmd: bool,
+    ) -> Option<usize>;
+}
+
 #[cfg(test)]
 pub use test_stubs::*;
+
+// The names that the generic completion asks for one at a time: the completion is lent, so the
+// Rust ABI is used.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_ev_ac_expand_get_augroup_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_ev_ac_expand_get_event_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
+    /// The name of event `index` without the groups; with `window` only the events of a window.
+    pub safe fn reovim_upcall_ev_ac_get_event_name_no_group(
+        index: i32,
+        window: bool,
+    ) -> Option<&'static core::ffi::CStr>;
+}
 
 #[cfg(test)]
 #[allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 mod test_stubs {
     use super::*;
     use core::ptr;
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_expand_get_augroup_name(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_expand_get_event_name(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_get_event_name_no_group(
+        _: i32,
+        _: bool,
+    ) -> Option<&'static core::ffi::CStr> {
+        None
+    }
 
     macro_rules! stub_zero {
         (safe: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
@@ -293,8 +329,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_apply_autocmds_retval(i32, *mut u8, *mut u8, bool, *mut c_void, *mut i32) -> bool;
         reovim_upcall_ev_ac_apply_autocmds_group(i32, *mut u8, *mut u8, bool, i32, *mut c_void, *mut c_void, *mut ApiObject) -> bool;
         reovim_upcall_ev_ac_has_autocmd(i32, *mut u8, *mut c_void) -> bool;
-        reovim_upcall_ev_ac_set_context_in_autocmd(*mut c_void, *mut u8, bool) -> *mut u8;
-        reovim_upcall_ev_ac_get_event_name_no_group(*mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
         reovim_upcall_ev_ac_au_exists(*const u8) -> bool;
         reovim_upcall_ev_ac_aupat_get_buflocal_nr(*const u8, i32) -> i32;
@@ -328,6 +362,15 @@ mod test_stubs {
         reovim_upcall_ev_rpc_get_client_info(*mut c_void, *const u8) -> *const u8;
     }
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_set_context_in_autocmd(
+        _: &reovim_base::expand::Expand,
+        _: &core::ffi::CStr,
+        _: bool,
+    ) -> Option<usize> {
+        None
+    }
+
     stub_zero! {
         safe:
         reovim_upcall_ev_ac_has_event(i32) -> bool;
@@ -341,8 +384,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
         reovim_upcall_ev_ac_block_autocmds();
         reovim_upcall_ev_ac_unblock_autocmds();
-        reovim_upcall_ev_ac_expand_get_augroup_name(&reovim_base::expand::Expand, i32) -> *mut u8;
-        reovim_upcall_ev_ac_expand_get_event_name(&reovim_base::expand::Expand, i32) -> *mut u8;
         reovim_upcall_ev_ac_event_nr2name(i32) -> *const u8;
         reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
         reovim_upcall_ev_ac_dump_fire_stats();

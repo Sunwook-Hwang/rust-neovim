@@ -59,22 +59,6 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_reovim_ExpandOldSetting(
-        count: *mut i32,
-        atches: *mut *mut *mut u8,
-    ) -> i32;
-    pub fn reovim_upcall_opt_reovim_ExpandSettingSubtract(
-        context: &reovim_base::expand::Expand,
-        regex: *mut c_void,
-        count: *mut i32,
-        atches: *mut *mut *mut u8,
-    ) -> i32;
-    pub fn reovim_upcall_opt_reovim_ExpandStringSetting(
-        context: &reovim_base::expand::Expand,
-        regex: *mut c_void,
-        count: *mut i32,
-        atches: *mut *mut *mut u8,
-    ) -> i32;
     pub fn reovim_upcall_opt_reovim_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
     pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
@@ -193,17 +177,31 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_ret_get_fileformat_name(
+    pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
+    pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
+}
+
+// The names that the generic completion asks for one at a time: the completion is lent, so the
+// Rust ABI is used.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_opt_ret_get_fileformat_name(
         context: &reovim_base::expand::Expand,
         index: i32,
     ) -> *mut u8;
-    pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
-    pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
 }
 
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
 #[cfg(test)]
 mod link_test_stubs_split {
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_ret_get_fileformat_name(
+        _: &reovim_base::expand::Expand,
+        _: i32,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {

@@ -201,10 +201,30 @@ e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mu
 e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N, ipr::prompt_for_input(a, b, c, d));
 e!(reovim_upcall_l5i_prompt_ask_yesno, (a: U) -> N, ipr::ask_yesno(a));
 e!(reovim_upcall_l5i_prompt_get_keystroke, (a: V) -> N, ip::reovim_get_keystroke(a));
-e!(reovim_upcall_l5i_map_set_context, (a: V, b: *mut u8, c: *mut u8, d: B, e: B, f: B, g: N) -> *mut u8, imr::set_context_in_map_cmd(a, b, c, d, e, f, g));
+/// Sets what the argument of the mapping command `command` completes to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_map_set_context(
+    xp: &reovim_base::expand::Expand,
+    command: &core::ffi::CStr,
+    argument: &core::ffi::CStr,
+    force: B,
+    abbreviation: B,
+    unmap: B,
+    command_index: N,
+) {
+    inp::mapping::set_context_in_map_cmd(
+        xp,
+        command,
+        argument,
+        force,
+        abbreviation,
+        unmap,
+        command_index,
+    );
+}
 e!(reovim_upcall_l5i_map_makemap, (a: V, b: V) -> N, imr::makemap(a, b));
 e!(reovim_upcall_l5i_map_put_escstr, (a: V, b: U, c: N) -> N, imr::put_escstr(a, b, c));
-e!(reovim_upcall_l5i_map_expand, (a: *mut u8, b: V, c: *mut N, d: *mut *mut *mut u8) -> N, imr::ExpandMappings(a, b.cast(), c, d));
+pub use im::reovim_expand_mappings as reovim_upcall_l5i_map_expand;
 e!(reovim_upcall_l5i_map_check_abbr, (a: N, b: *mut u8, c: N, d: N) -> B, imr::check_abbr(a, b, c, d));
 e!(reovim_upcall_l5i_map_to_exists_mode, (a: U, b: N, c: B) -> B, imr::map_to_exists_mode(a, b, c));
 e!(reovim_upcall_l5i_map_add, (a: *mut u8, b: *mut u8, c: N, d: B), im::entry::reovim_mapping_add(a, b, c, d));

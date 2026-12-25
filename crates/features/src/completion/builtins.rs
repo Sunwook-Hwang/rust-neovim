@@ -2,11 +2,10 @@
 use super::user_context::usercmd_retired::{cmdcomplete_str_to_type, cmdcomplete_type_to_str};
 use super::{
     ArgumentParser, active_completion_context, command_line, command_line_c_string, completed_line,
-    cstr_tail, ex_getln_retired::set_new_position, published_expansion, reovim_ExpandCleanup,
-    reovim_ExpandOne, reovim_cmdline_fuzzy_completion_supported, reovim_cmdline_pum_active,
-    reovim_get_cmdline_type, reovim_set_cmd_context, retired::set_completion_selector,
-    set_cmdline_text, set_context_for_wildcard_arg, star_pattern, text_to_complete,
-    with_active_line, with_matches,
+    cstr_tail, ex_getln_retired::set_new_position, expand_one, published_expansion,
+    reovim_cmdline_fuzzy_completion_supported, reovim_cmdline_pum_active, reovim_get_cmdline_type,
+    retired::set_completion_selector, set_cmdline_text, set_context_for_wildcard_arg,
+    set_text_context, star_pattern, starred, with_active_line, with_matches,
 };
 use crate::options::host;
 use crate::value::arg_check::ArgType;
@@ -33,9 +32,14 @@ fn shown_completion<'a>() -> Option<(&'a Expand, i32)> {
 
 /// `getcmdcomplpat()`
 pub fn getcmdcomplpat(ret: &mut Value) {
-    match shown_completion().and_then(|(xp, _)| text_to_complete(xp)) {
-        Some(text) => ret.set_bytes(text.to_bytes()),
-        None => ret.set_empty_string(),
+    ret.set_empty_string();
+    if let Some(start) = shown_completion().and_then(|(xp, _)| xp.start()) {
+        // The line as it is now: a match may have replaced the text that was completed.
+        with_active_line(|line| {
+            if let Some(pattern) = line.text().get(start..) {
+                ret.set_bytes(pattern);
+            }
+        });
     }
 }
 
@@ -134,23 +138,15 @@ pub fn wildtrigger(_: &mut Value) {
     }
 }
 
-/// Finds out what the end of the command line `text` is.
-fn set_line_context(xp: &Expand, text: &CStr) {
-    let length = text.count_bytes() as i32;
-    let start = text.as_ptr().cast_mut().cast();
-    reovim_set_cmd_context(xp, start, length, length, 0);
-}
-
 /// Finds out what `text` is, for a completion of the type `kind`. False after an error message.
 fn set_context(xp: &Expand, text: &CStr, kind: &CStr) -> bool {
     if kind == c"cmdline" {
-        set_line_context(xp, text);
+        set_text_context(xp, text, text.count_bytes());
         return true;
     }
-    let start = text.as_ptr().cast();
     xp.reset();
-    xp.pattern.set(start);
-    xp.line.set(start);
+    xp.begin(text.to_bytes(), text.count_bytes());
+    xp.set_start(0);
     let context = cmdcomplete_str_to_type(kind.as_ptr().cast());
     xp.context.set(context);
     let function = match context {
@@ -209,31 +205,31 @@ pub fn getcompletion(args: &[Value], ret: &mut Value) {
         crate::message::emsg_cstr(c"E474: Invalid argument");
         return;
     }
-    let xp = &Expand::initial();
+    let xp = &Expand::empty();
     let text = pattern.as_text().unwrap_or_default();
     if !set_context(xp, text, kind.as_text().unwrap_or_default()) {
         return;
     }
     if xp.context.get() == LUA {
         xp.column.set(text.count_bytes() as i32);
-        // SAFETY: the main thread has the Lua state, and `xp` keeps its line while Lua reads it.
-        unsafe { host::completion_lua_pattern(xp) };
+        crate::upcalls::reovim_lua_expand_pat(xp);
     }
-    let pattern = text_to_complete(xp).unwrap_or_default();
+    let Some(pattern) = xp.pattern() else {
+        return;
+    };
     xp.pattern_length.set(pattern.count_bytes());
-    let mut pattern = if reovim_cmdline_fuzzy_completion_supported(xp) {
-        pattern.to_bytes_with_nul().to_vec()
+    let pattern = if reovim_cmdline_fuzzy_completion_supported(xp) {
+        std::ffi::CString::from(&*pattern)
     } else {
-        star_pattern(pattern.to_bytes(), xp.context.get())
+        starred(pattern.to_bytes(), xp.context.get())
     };
     // WILD_ALL_KEEP
-    reovim_ExpandOne(xp, pattern.as_mut_ptr(), ptr::null_mut(), options, 8);
+    expand_one(xp, &pattern, None, options, 8);
     with_matches(xp, |matches| {
         if let Some(mut list) = ret.alloc_list(matches.len() as isize) {
             matches.for_each(|name| list.append_bytes(name.to_bytes()));
         }
     });
-    reovim_ExpandCleanup(xp);
 }
 
 /// `getcompletiontype()`
@@ -242,10 +238,10 @@ pub fn getcompletiontype(args: &[Value], ret: &mut Value) {
     if !ArgType::String.check(&args[0], 0) {
         return;
     }
-    let xp = &Expand::initial();
-    set_line_context(xp, args[0].as_text().unwrap_or_default());
+    let xp = &Expand::empty();
+    let text = args[0].as_text().unwrap_or_default();
+    set_text_context(xp, text, text.count_bytes());
     ret.set_owned_string(cmdcomplete_type_to_str(xp.context.get(), xp.argument.get()));
-    reovim_ExpandCleanup(xp);
 }
 
 /// `cmdcomplete_info()`
@@ -254,13 +250,10 @@ pub fn cmdcomplete_info(ret: &mut Value) {
     let Some(mut info) = ret.alloc_dict() else {
         return;
     };
-    let Some(xp) = published_expansion(&line).filter(|xp| !xp.files.get().is_null()) else {
+    let Some(xp) = published_expansion(&line).filter(|xp| xp.file_count() > 0) else {
         return;
     };
-    info.add_string(
-        b"cmdline_orig",
-        completed_line().unwrap_or_default().to_bytes(),
-    );
+    info.add_string(b"cmdline_orig", completed_line().to_bytes());
     info.add_number(b"pum_visible", i64::from(host::popup_visible()));
     info.add_number(b"selected", i64::from(xp.selected.get()));
     with_matches(xp, |matches| {

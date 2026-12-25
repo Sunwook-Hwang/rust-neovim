@@ -330,10 +330,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
     }
 }
 /// Returns the command name for built-in or user command `index` during completion.
-pub extern "C-unwind" fn reovim_cmd_get_name(
-    _context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_cmd_get_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     if index >= self::count() {
         reovim_expand_user_command_name(index)
     } else {

@@ -269,11 +269,7 @@ pub fn reovim_hist_char2type(character: i32) -> i32 {
 pub fn reovim_get_history_arg(expansion: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     let short = b":=@>?/";
     if (0..6).contains(&index) {
-        let buffer: &Cell<[u8]> = &expansion.buffer;
-        let bytes = buffer.as_slice_of_cells();
-        bytes[0].set(short[index as usize]);
-        bytes[1].set(0);
-        expansion.buffer.as_ptr().cast()
+        expansion.write_name([&[short[index as usize]], b""])
     } else if (6..11).contains(&index) {
         HistoryKind::from_i32(index - 6)
             .and_then(HistoryKind::name)

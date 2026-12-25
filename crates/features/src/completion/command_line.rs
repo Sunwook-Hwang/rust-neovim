@@ -220,15 +220,13 @@ impl CommandLine {
 
     /// Makes room for `length` bytes, keeping the text. Returns the address the text had when it
     /// may have moved.
-    pub(super) fn grow(&self, length: i32) -> Option<usize> {
+    pub(super) fn grow(&self, length: i32) {
         let mut text = self.text.borrow_mut();
-        let text = text.as_mut()?;
-        if (length as usize) < text.capacity() {
-            return None;
+        if let Some(text) = text.as_mut()
+            && (length as usize) >= text.capacity()
+        {
+            text.reserve_exact(buffer_size(length) - text.len());
         }
-        let old = text.as_ptr().addr();
-        text.reserve_exact(buffer_size(length) - text.len());
-        Some(old)
     }
 
     /// Replaces the text, up to its first NUL.

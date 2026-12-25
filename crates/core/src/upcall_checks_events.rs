@@ -76,10 +76,14 @@ check_upcall_ev!(reovim_upcall_ev_ac_block_autocmds, ());
 check_upcall_ev!(reovim_upcall_ev_ac_unblock_autocmds, ());
 check_upcall_ev!(reovim_upcall_ev_ac_is_autocmd_blocked, () -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_has_autocmd, (i32, *mut u8, *mut c_void) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_expand_get_augroup_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
-check_upcall_ev!(reovim_upcall_ev_ac_set_context_in_autocmd, (*mut c_void, *mut u8, bool) -> *mut u8);
-check_upcall_ev!(reovim_upcall_ev_ac_expand_get_event_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
-check_upcall_ev!(reovim_upcall_ev_ac_get_event_name_no_group, (*mut c_void, i32, bool) -> *mut u8);
+const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_expand_get_augroup_name;
+const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr, bool) -> Option<usize> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_set_context_in_autocmd;
+const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_expand_get_event_name;
+const _: fn(i32, bool) -> Option<&'static core::ffi::CStr> =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_get_event_name_no_group;
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_supported, (*const u8) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_au_exists, (*const u8) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_aupat_get_buflocal_nr, (*const u8, i32) -> i32);

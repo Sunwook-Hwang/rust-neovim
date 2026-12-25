@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::TypedPayload;
 use reovim_base::arena::TabpageId;
+use reovim_base::found_names::FoundNames;
 #[path = "fs_retired.rs"]
 pub mod retired;
 #[repr(C)]
@@ -1231,7 +1232,10 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
     let pattern = core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast());
     let files = reovim_base::expand::FILES;
     if (*result).kind == STRING {
-        (*result).set_owned_string(crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(files, pattern, options, 6));
+        match crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(files, pattern, options, 6) {
+            Some(expanded) => (*result).set_bytes(expanded.to_bytes()),
+            None => (*result).set_empty_string(),
+        }
     } else {
         crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(files, pattern, options, &mut |matches| {
             list_alloc_ret(result, matches.len() as isize);
@@ -1266,63 +1270,24 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
         (*result).set_empty_string();
         return;
     }
-    let mut array = OwnedGArrayStrings::new(10);
+    let mut found = FoundNames::default();
     crate::upcalls_l4_eval::reovim_upcall_l4e_globpath(
-        control::reovim_value_get_string(args).cast_mut(),
-        file.cast_mut(),
-        array.as_mut_ptr(),
+        core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast()).to_bytes(),
+        core::ffi::CStr::from_ptr(file.cast()).to_bytes(),
+        &mut found,
         flags,
         false,
     );
     if (*result).kind == STRING {
-        (*result).set_owned_string(garray::reovim_ga_concat_strings(array.as_mut_ptr(), c"\n".as_ptr().cast()));
+        (*result).set_bytes(&found.joined(b"\n"));
     } else {
-        let slice = array.as_ptrs();
-        list_alloc_ret(result, slice.len() as isize);
-        for &item in slice {
-            list_append_string((*result).list_ptr(), item, -1);
+        list_alloc_ret(result, found.len() as isize);
+        for name in found.names() {
+            list_append_string((*result).list_ptr(), name.as_ptr().cast(), -1);
         }
     }
 });
 
-/// RAII wrapper around a `GArray` of `xmalloc`-owned NUL-terminated C strings.
-struct OwnedGArrayStrings(GArray);
-
-impl OwnedGArrayStrings {
-    fn new(growsize: i32) -> Self {
-        Self(GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: core::mem::size_of::<*mut u8>() as i32,
-            growsize,
-            data: ptr::null_mut(),
-        })
-    }
-
-    #[inline]
-    fn as_mut_ptr(&mut self) -> *mut GArray {
-        &mut self.0
-    }
-
-    #[inline]
-    fn as_ptrs(&self) -> &[*const u8] {
-        if self.0.len <= 0 || self.0.data.is_null() {
-            &[]
-        } else {
-            // SAFETY: `self.0` holds `self.0.len` initialized `*const u8` string pointers.
-            unsafe { core::slice::from_raw_parts(self.0.data.cast(), self.0.len as usize) }
-        }
-    }
-}
-
-impl Drop for OwnedGArrayStrings {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` owns its `GArray` buffer and string elements.
-        unsafe {
-            garray::reovim_ga_clear_strings(&mut self.0);
-        }
-    }
-}
 filesystem!(reovim_fs_glob2regpat,(h,args:*mut Value,result:*mut Value)->(),{
     let pattern = control::reovim_value_string_checked(args);
     (*result).set_payload(TypedPayload::Text(if pattern.is_null() {

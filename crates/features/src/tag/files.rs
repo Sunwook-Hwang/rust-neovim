@@ -56,18 +56,14 @@ pub(super) fn expand(filename: &CStr, tag_file: &CStr, wild: bool) -> *mut u8 {
     // SAFETY: both names are borrowed for the whole call; the expansion only reads the pattern and
     // returns an allocated string or null, and the path buffer has room for `MAX_PATH` bytes.
     unsafe {
-        let mut expanded = ptr::null_mut::<u8>();
+        let mut expanded = None;
         if wild
             && crate::paths::reovim_path_wild(start, PATH_FLAGS, 0)
             && !filename.to_bytes().contains(&b'`')
         {
             expanded = crate::completion::expand_text(expand::FILES, filename, 65, 2);
         }
-        let name = if expanded.is_null() {
-            filename.to_bytes()
-        } else {
-            CStr::from_ptr(expanded.cast()).to_bytes()
-        };
+        let name = expanded.as_deref().unwrap_or(filename).to_bytes();
         let from_tags_file = reovim_base::option_values::TAGRELATIVE.get()
             || crate::value::window::host::curbuf_live()
                 .is_some_and(|b| b.read(reovim_state::typed_refs::buf::HELP));
@@ -88,7 +84,6 @@ pub(super) fn expand(filename: &CStr, tag_file: &CStr, wild: bool) -> *mut u8 {
             *result.add(path.len()) = 0;
             super::retired::simplify_filename(result);
         }
-        crate::regex::free(expanded.cast());
         result
     }
 }

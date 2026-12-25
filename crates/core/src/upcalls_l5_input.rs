@@ -118,18 +118,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_prompt_for_input(a: *mut u8, b: N, c: B, d: *mut B) -> N;
     pub fn reovim_upcall_l5i_prompt_ask_yesno(a: U) -> N;
     pub fn reovim_upcall_l5i_prompt_get_keystroke(a: V) -> N;
-    pub fn reovim_upcall_l5i_map_set_context(
-        a: V,
-        b: *mut u8,
-        c: *mut u8,
-        d: B,
-        e: B,
-        f: B,
-        g: N,
-    ) -> *mut u8;
     pub fn reovim_upcall_l5i_map_makemap(a: V, b: V) -> N;
     pub fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
-    pub fn reovim_upcall_l5i_map_expand(a: *mut u8, b: V, c: *mut N, d: *mut *mut *mut u8) -> N;
     pub fn reovim_upcall_l5i_map_check_abbr(a: N, b: *mut u8, c: N, d: N) -> B;
     pub fn reovim_upcall_l5i_map_to_exists_mode(a: U, b: N, c: B) -> B;
     pub fn reovim_upcall_l5i_map_add(a: *mut u8, b: *mut u8, c: N, d: B);
@@ -176,7 +166,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_tui_input_timeout(a: V);
     pub fn reovim_upcall_l5i_tui_bg_query_timeout(a: V);
     pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
-    pub fn reovim_upcall_l5i_h_get_history_arg(a: &reovim_base::expand::Expand, b: N) -> *mut u8;
 }
 
 // The text is lent here, so the Rust ABI is used.
@@ -194,6 +183,21 @@ unsafe extern "Rust" {
         silent: bool,
     ) -> bool;
     pub safe fn reovim_upcall_l5i_dig_put(definitions: &[u8]);
+}
+
+// The command and its argument are lent here, so the Rust ABI is used.
+unsafe extern "Rust" {
+    /// Sets what the argument of the mapping command `command`, whose number is `command_index`,
+    /// completes to.
+    pub safe fn reovim_upcall_l5i_map_set_context(
+        xp: &reovim_base::expand::Expand,
+        command: &core::ffi::CStr,
+        argument: &core::ffi::CStr,
+        force: B,
+        abbreviation: B,
+        unmap: B,
+        command_index: N,
+    );
 }
 
 #[cfg(test)]
@@ -214,9 +218,38 @@ pub fn reovim_upcall_l5i_buf_command_key_line() -> Option<reovim_base::line_sour
 #[cfg(test)]
 pub fn reovim_upcall_l5i_dig_put(_: &[u8]) {}
 
+// The names that the generic completion asks for one at a time: the completion is lent, so the
+// Rust ABI is used.
+unsafe extern "Rust" {
+    /// The mappings and arguments of a mapping command that match: scored against `fuzzy` when
+    /// that is given.
+    pub safe fn reovim_upcall_l5i_map_expand(
+        fuzzy: Option<&core::ffi::CStr>,
+        matches: &mut reovim_base::found_names::NameMatches<'_>,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    pub safe fn reovim_upcall_l5i_h_get_history_arg(
+        a: &reovim_base::expand::Expand,
+        b: N,
+    ) -> *mut u8;
+}
+
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_map_expand(
+        _: Option<&core::ffi::CStr>,
+        _: &mut reovim_base::found_names::NameMatches<'_>,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_h_get_history_arg(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
@@ -272,7 +305,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_edit_has_event(N) -> B;
         reovim_upcall_l5i_h_add(N, U, usize, B, N);
         reovim_upcall_l5i_h_char2type(N) -> N;
-        reovim_upcall_l5i_h_get_history_arg(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l5i_h_idx_ptr(N) -> *mut N;
         reovim_upcall_l5i_h_init();
         reovim_upcall_l5i_h_len() -> N;
@@ -280,11 +312,9 @@ mod link_test_stubs {
         reovim_upcall_l5i_map_add(*mut u8, *mut u8, N, B);
         reovim_upcall_l5i_map_check_abbr(N, *mut u8, N, N) -> B;
         reovim_upcall_l5i_map_clear_mode(V, N, B, B);
-        reovim_upcall_l5i_map_expand(*mut u8, V, *mut N, *mut *mut *mut u8) -> N;
         reovim_upcall_l5i_map_langmap_adjust_mb(N) -> N;
         reovim_upcall_l5i_map_makemap(V, V) -> N;
         reovim_upcall_l5i_map_put_escstr(V, U, N) -> N;
-        reovim_upcall_l5i_map_set_context(V, *mut u8, *mut u8, B, B, B, N) -> *mut u8;
         reovim_upcall_l5i_map_to_exists_mode(U, N, B) -> B;
         reovim_upcall_l5i_nm_add_to_showcmd(N) -> B;
         reovim_upcall_l5i_nm_check_scrollbind(N, N);

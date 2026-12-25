@@ -57,6 +57,11 @@ mod ops {
     pub(super) fn ga_warn(_kind: i32, _a: usize, _b: usize) {}
 }
 
+/// Whether two file names are the same, with `'fileignorecase'`.
+pub(crate) fn same_file_name(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
+    a == b || ops::ga_compare(a, b) == 0
+}
+
 pub use crate::array_host::string_len;
 pub use ops::ga_free;
 pub use reovim_ga_append as ga_append;

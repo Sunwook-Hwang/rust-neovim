@@ -16,7 +16,9 @@ use reovim_base::editor_globals::{
     BKC_FLAGS, CIA_FLAGS, COT_FLAGS, SPO_FLAGS, SSOP_FLAGS, TC_FLAGS, VE_FLAGS,
 };
 use reovim_base::expand::Expand;
+use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::live_state::current_window;
+use reovim_base::option_table::OptionExpand;
 #[cfg(unix)]
 use reovim_base::{Mark, MarkView, Position, buffer_marks::BufferMark, typed_refs::LiveBufferMut};
 
@@ -2394,88 +2396,75 @@ option_cb!(reovim_did_set_buftype, (args:&mut OptionSet<'_>) -> *const u8, {
     ptr::null()
 });
 
-// OptionGetter moved to reovim_base::options_consts.
-#[repr(C)]
-pub struct OptionExpand<'a> {
-    pub index: i32,
-    pub value: *mut u8,
-    pub append: bool,
-    pub include_original: bool,
-    pub regex: *mut c_void,
-    pub context: &'a Expand,
-    pub set_argument: *mut u8,
-}
-
-export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const &'static CStr, count:usize, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    let values = core::slice::from_raw_parts(values, count);
-    let regex = (*args).regex;
-    let original_bytes = ((*args).include_original && *(*args).value != 0).then(|| bytes((*args).value));
-    let output_ptr = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
-    let output = core::slice::from_raw_parts_mut(output_ptr, count + 1);
-    *matches = output_ptr;
-    let mut length = 0;
-    if let Some(orig) = original_bytes {
-        output[length] = duplicate_option_text(orig);
-        length += 1;
+/// Those of `values` that match, after the value the option has.
+pub(crate) fn reovim_expand_set_opt_string(
+    args: &mut OptionExpand<'_>,
+    values: &[&'static CStr],
+) -> Option<FoundNames> {
+    let original = (args.include_original && !args.value.is_empty()).then_some(args.value);
+    let mut found = FoundNames::with_room(values.len() + 1);
+    if let Some(original) = original {
+        found.push(original);
     }
     for value in values {
-        let value_bytes = value.to_bytes();
-        if !value_bytes.is_empty()
-            && Some(value_bytes) != original_bytes
-            && crate::options::host::regex_execute(regex, value.as_ptr().cast(), 0) != 0
-        {
-            output[length] = duplicate_option_text(value_bytes);
-            length += 1;
+        let bytes = value.to_bytes();
+        if !bytes.is_empty() && Some(bytes) != original && (args.matches)(value) {
+            found.push(bytes);
         }
     }
-    if length == 0 { crate::allocation::xfree(output_ptr.cast()); *matches = ptr::null_mut(); return 0; }
-    *matches_count = length as i32;
-    1
-});
-option_cb!(extern "C-unwind" reovim_expand_set_opt_callback, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8, {
-    if index == 0 {
-        if (*COMPLETION_ORIGINAL).is_null() { c"".as_ptr().cast_mut().cast() } else { *COMPLETION_ORIGINAL }
-    } else { (*COMPLETION_GETTER).unwrap()(context,index-1) }
-});
-export!(reovim_expand_set_opt_generic, (args:*mut OptionExpand, getter:OptionGetter, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    *COMPLETION_ORIGINAL = if (*args).include_original { (*args).value } else { ptr::null_mut() };
-    *COMPLETION_GETTER = Some(getter);
-    crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(c"".as_ptr().cast(),(*args).context,(*args).regex.cast(),matches,matches_count,crate::options::retired::expand_set_opt_callback,false);
-    *COMPLETION_ORIGINAL = ptr::null_mut();
-    *COMPLETION_GETTER = None;
-    1
-});
-export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    let original = (*args).value;
-    let command = (*args).set_argument;
-    let append = (*args).append;
-    let include = (*args).include_original && *original != 0;
-    let flags = bytes(flags);
-    let command = bytes(command);
-    let original_flags = if append || include { bytes(original) } else { &[] };
-    let count = flags.len();
-    let output_ptr = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
-    let output = core::slice::from_raw_parts_mut(output_ptr, count + 1);
-    *matches = output_ptr;
-    let mut length = 0;
-    if include { output[length] = duplicate_option_text(original_flags); length += 1; }
+    (!found.is_empty()).then_some(found)
+}
+/// What `getter` names, after the value the option has.
+pub(crate) fn reovim_expand_set_opt_generic(
+    args: &mut OptionExpand<'_>,
+    getter: OptionGetter,
+) -> Option<FoundNames> {
+    let original = if args.include_original {
+        args.value
+    } else {
+        b""
+    };
+    let original = std::ffi::CString::new(original).expect("a value has no NUL");
+    Some(
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
+            c"",
+            args.context,
+            args.matches,
+            &|context, index| match index {
+                0 => original.as_ptr().cast_mut().cast(),
+                _ => getter(context, index - 1),
+            },
+            false,
+        ),
+    )
+}
+/// Those of `flags` that are not on the command line yet, after the value the option has.
+pub(crate) fn reovim_expand_set_opt_listflag(
+    args: &mut OptionExpand<'_>,
+    flags: &[u8],
+) -> Option<FoundNames> {
+    let include = args.include_original && !args.value.is_empty();
+    let mut found = FoundNames::with_room(flags.len() + 1);
+    if include {
+        found.push(args.value);
+    }
     for &flag in flags {
-        if append && original_flags.contains(&flag) { continue; }
-        if !command.contains(&flag) {
-            if include && original_flags == [flag] { continue; }
-            output[length] = duplicate_option_text(&[flag]);
-            length += 1;
+        let present =
+            args.append && args.value.contains(&flag) || args.set_argument.contains(&flag);
+        if !present && !(include && args.value == [flag]) {
+            found.push(&[flag]);
         }
     }
-    if length == 0 { crate::allocation::xfree(output_ptr.cast()); *matches = ptr::null_mut(); return 0; }
-    *matches_count = length as i32;
-    1
-});
-option_cb!(reovim_expand_set_chars_option, (args:*mut c_void, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    let args = args.cast::<OptionExpand>();
-    let list = (*args).index == ids::K_OPT_LISTCHARS;
-    reovim_expand_set_opt_generic(args,if list { crate::options::retired::get_listchars_name } else { crate::options::retired::get_fillchars_name },matches_count,matches)
-});
+    (!found.is_empty()).then_some(found)
+}
+pub(crate) fn reovim_expand_set_chars_option(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    let getter = if args.index == ids::K_OPT_LISTCHARS {
+        retired::get_listchars_name
+    } else {
+        retired::get_fillchars_name
+    };
+    reovim_expand_set_opt_generic(args, getter)
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DiffoptSuboption {
     Algorithm,
@@ -2496,34 +2485,39 @@ fn diffopt_suboption_kind(prefix: &[u8]) -> DiffoptSuboption {
     }
 }
 
-option_cb!(reovim_expand_set_diffopt, (args:*mut c_void, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    let args = args.cast::<OptionExpand>();
-    let pattern = (*args).context.pattern.get();
-    let start = (*args).set_argument.cast_const();
-    let prefix = if pattern > start {
-        core::slice::from_raw_parts(start, pattern.offset_from(start) as usize)
-    } else {
-        &[]
-    };
-    match diffopt_suboption_kind(prefix) {
-        DiffoptSuboption::Algorithm => {
-            reovim_expand_set_opt_string(args, DIFF_ALGORITHM_VALUES.as_ptr(), DIFF_ALGORITHM_VALUES.len(), matches_count, matches)
-        }
-        DiffoptSuboption::Inline => {
-            reovim_expand_set_opt_string(args, DIFF_INLINE_VALUES.as_ptr(), DIFF_INLINE_VALUES.len(), matches_count, matches)
-        }
-        DiffoptSuboption::UnknownColon => 0,
-        DiffoptSuboption::Generic => strings::reovim_expand_set_str_generic(args.cast(), matches_count, matches),
+pub(crate) fn reovim_expand_set_diffopt(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    let xp = args.context;
+    let typed = xp.text().zip(xp.start()).map_or(0, |(text, start)| {
+        args.set_argument
+            .len()
+            .saturating_sub(text.count_bytes() - start)
+    });
+    match diffopt_suboption_kind(&args.set_argument[..typed]) {
+        DiffoptSuboption::Algorithm => reovim_expand_set_opt_string(args, DIFF_ALGORITHM_VALUES),
+        DiffoptSuboption::Inline => reovim_expand_set_opt_string(args, DIFF_INLINE_VALUES),
+        DiffoptSuboption::UnknownColon => None,
+        DiffoptSuboption::Generic => strings::reovim_expand_set_str_generic(args),
     }
-});
-option_cb!(extern "C-unwind" reovim_get_eventignore_name, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8, {
-    let subtract = *context.pattern.get() == b'-';
-    if !subtract && index == 0 { return c"all".as_ptr().cast_mut().cast(); }
-    let name = crate::autocmd::groups::reovim_autocmd_event_no_group(context.as_raw(),index-1+i32::from(subtract),*EXPAND_EIW,ptr::null());
-    if name.is_null() { return ptr::null_mut(); }
-    parse::format_event_name_into(core::slice::from_raw_parts_mut(crate::options::host::io_buffer(),IO_CAPACITY),subtract,bytes(name));
-    crate::options::host::io_buffer()
-});
+}
+pub(crate) fn reovim_get_eventignore_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
+    let subtract = context.pattern_head()[0] == b'-';
+    if !subtract && index == 0 {
+        return c"all".as_ptr().cast_mut().cast();
+    }
+    let window = retired::WINDOW_EVENTS.get();
+    let index = index - 1 + i32::from(subtract);
+    let Some(name) = crate::autocmd::groups::reovim_autocmd_event_no_group(index, window) else {
+        return ptr::null_mut();
+    };
+    if subtract {
+        context.write_name([b"-", name.to_bytes()])
+    } else {
+        name.as_ptr().cast_mut().cast()
+    }
+}
 fn parse_rulerformat_width(text: &[u8]) -> Option<i32> {
     let mut rest = text.strip_prefix(b"%")?;
     rest = rest.strip_prefix(b"-").unwrap_or(rest);
@@ -3803,59 +3797,91 @@ option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::valu
     dict
 });
 
-// OptionCompletionState moved to reovim_base::options_consts.
-export!(reovim_escape_option_str_cmdline, (value:*mut u8) -> *mut u8, {
-    crate::text_unicode::reovim_text_escape(value,reovim_base::editor_globals::ESCAPE_CHARS.as_ptr().cast(),92,false,crate::options::retired::rem_backslash,reovim_base::live_state::arabic_shaping(),crate::options::retired::xmalloc)
-});
-export!(reovim_option_value2string, (option:&VimOption, flags:i32) -> (), {
-    let name_buf = core::slice::from_raw_parts_mut(crate::options::host::name_buffer(), PATH_CAPACITY);
-    match current_slot(option.index,flags) {
-        OptionSlot::Boolean(_) => name_buf[0] = 0,
+/// Lends the value of `option`, as `:set` shows it, to `read`. A NUL is somewhere after it.
+fn with_option_value<R>(option: &VimOption, flags: i32, read: impl FnOnce(&[u8]) -> R) -> R {
+    match current_slot(option.index, flags) {
+        OptionSlot::Boolean(_) => read(b""),
         OptionSlot::Number(number) => {
             let value = number.get();
-            if shows_key_name(option.index,value) {
-                parse::copy_cstr_into(name_buf, bytes(crate::keycodes::reovim_get_special_key_name(value as i32,0)));
-            } else if value != 0 && matches!(option.index,ids::K_OPT_WILDCHAR | ids::K_OPT_WILDCHARM) {
-                let mut text = [0; 11];
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(value as i32, &mut text);
-                parse::copy_cstr_into(name_buf, reovim_base::hashtab::cstr_prefix(&text).0);
-            } else { parse::format_i64_into(name_buf, value); }
-        },
+            if shows_key_name(option.index, value) {
+                let mut name = reovim_base::keycodes::special_key_name(value as i32, 0);
+                name.push(0);
+                return read(&name[..name.len() - 1]);
+            }
+            let mut text = [0; 24];
+            if value != 0 && matches!(option.index, ids::K_OPT_WILDCHAR | ids::K_OPT_WILDCHARM) {
+                let mut character = [0; 11];
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(value as i32, &mut character);
+                text[..11].copy_from_slice(&character);
+            } else {
+                parse::format_i64_into(&mut text, value);
+            }
+            read(reovim_base::hashtab::cstr_prefix(&text).0)
+        }
         OptionSlot::Text(text) => {
             let value = text.read();
-            if option.flags() & 1 != 0 { crate::environment::reovim_home_replace(false, value.as_ptr().cast_mut().cast(), crate::options::host::name_buffer(), PATH_CAPACITY, false); }
-            else { parse::copy_cstr_into(name_buf, value.to_bytes()); }
-        },
+            let bytes = value.to_bytes();
+            if option.flags() & 1 == 0 {
+                return read(&bytes[..bytes.len().min(PATH_CAPACITY - 1)]);
+            }
+            // `~` is not longer than what it stands for.
+            let mut out = vec![0; PATH_CAPACITY.min(bytes.len() + 1)];
+            let length = crate::environment::home_replace_into(bytes, &mut out, false);
+            read(&out[..length])
+        }
     }
-});
-export!(reovim_ExpandOldSetting, (count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    *count = 0;
-    *matches = crate::allocation::xmalloc(size_of::<*mut u8>()).cast();
-    let state = &*crate::options::retired::reovim_option_completion_state();
-    if *state.index == -1 { *state.index = lookup::find(bytes(state.name)); }
-    let value = if *state.index != -1 {
-        reovim_option_value2string(lifecycle::reovim_get_option(*state.index),*state.flags);
-        crate::options::host::name_buffer()
-    } else { c"".as_ptr().cast_mut().cast() };
-    **matches = reovim_escape_option_str_cmdline(value);
-    *count = 1;
-    1
-});
-export!(reovim_ExpandStringSetting, (context:&Expand, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    let state = &*crate::options::retired::reovim_option_completion_state();
-    if *state.index == -1 { return 0; }
-    let option = lifecycle::reovim_get_option(*state.index);
-    let callback = option.expand;
-    let Some(callback) = callback else { return 0; };
-    let set_argument = context.line.get().offset(*state.start_column as isize).cast_mut();
-    let mut args = OptionExpand{index:*state.index,value:ptr::null_mut(),append:*state.append,include_original:!*state.append && *set_argument == 0,regex,context,set_argument};
-    reovim_option_value2string(option,*state.flags);
-    let value = reovim_escape_option_str_cmdline(crate::options::host::name_buffer());
-    args.value = value;
-    let result = callback((&raw mut args).cast(),count,matches);
-    crate::allocation::xfree(value.cast());
-    result
-});
+}
+/// Characters that need a backslash in a command-line argument.
+const ARGUMENT_SPECIAL: &[u8] = reovim_base::editor_globals::ESCAPE_CHARS.to_bytes();
+/// The value the option of the command line has.
+pub fn expand_old_setting() -> FoundNames {
+    let state = option_completion_state();
+    if state.index.get() == -1 {
+        state.index.set(lookup::find(
+            reovim_base::hashtab::cstr_prefix(&state.name.get()).0,
+        ));
+    }
+    let mut found = FoundNames::default();
+    if state.index.get() == -1 {
+        found.push(b"");
+    } else {
+        let option = lifecycle::reovim_get_option(state.index.get());
+        with_option_value(option, state.flags.get(), |value| {
+            found.push_escaped(value, ARGUMENT_SPECIAL)
+        });
+    }
+    found
+}
+/// The values that complete the option on the command line; `None` when it has none.
+pub fn expand_string_setting(
+    context: &Expand,
+    matches: &mut NameMatches<'_>,
+) -> Option<FoundNames> {
+    let state = option_completion_state();
+    let index = state.index.get();
+    if index == -1 {
+        return None;
+    }
+    let option = lifecycle::reovim_get_option(index);
+    let expand = option.expand?;
+    let mut escaped = FoundNames::default();
+    with_option_value(option, state.flags.get(), |value| {
+        escaped.push_escaped(value, ARGUMENT_SPECIAL)
+    });
+    let append = state.append.get();
+    let text = context.text()?;
+    let start = state.start_column.get() as usize;
+    let set_argument = text.as_bytes().get(start..).unwrap_or_default();
+    expand(&mut OptionExpand {
+        index,
+        value: escaped.iter().next().unwrap_or_default(),
+        append,
+        include_original: !append && set_argument.is_empty(),
+        matches: &mut |name| matches(name),
+        context,
+        set_argument,
+    })
+}
 fn for_each_escaped_comma_item(input: &[u8], mut f: impl FnMut(&[u8])) {
     let mut start = 0usize;
     while start < input.len() {
@@ -3881,55 +3907,53 @@ fn for_each_escaped_comma_item(input: &[u8], mut f: impl FnMut(&[u8])) {
     }
 }
 
-export!(reovim_ExpandSettingSubtract, (context:&Expand, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
-    let state = &*crate::options::retired::reovim_option_completion_state();
-    if *state.index == -1 { return reovim_ExpandOldSetting(count,matches); }
-    let Some(text) = current_slot(*state.index,*state.flags).text() else { return reovim_ExpandOldSetting(count,matches); };
+/// What `:set opt-=` can take away: the items of a list, the flags of a flag list, else the value.
+pub fn expand_setting_subtract(
+    context: &Expand,
+    matches: &mut NameMatches<'_>,
+) -> Option<FoundNames> {
+    let state = option_completion_state();
+    let index = state.index.get();
+    if index == -1 {
+        return Some(expand_old_setting());
+    }
+    let Some(text) = current_slot(index, state.flags.get()).text() else {
+        return Some(expand_old_setting());
+    };
     let value = text.read();
-    let flags = lifecycle::reovim_get_option(*state.index).flags();
+    let value = value.to_bytes();
+    let flags = lifecycle::reovim_get_option(index).flags();
+    let mut found = FoundNames::default();
     if flags & OPTION_COMMA != 0 {
-        let value_bytes = value.to_bytes();
-        if value_bytes.is_empty() { return 0; }
-        let mut output = crate::garray::GArray{len:0,maxlen:0,itemsize:size_of::<*mut u8>() as i32,growsize:10,data:ptr::null_mut()};
-        let mut scratch = Vec::new();
-        for_each_escaped_comma_item(value_bytes, |item| {
-            if item.is_empty() {
-                return;
-            }
-            scratch.clear();
-            scratch.extend_from_slice(item);
-            scratch.push(0);
-            if crate::options::host::regex_execute(regex, scratch.as_ptr(), 0) != 0 {
-                let escaped = reovim_escape_option_str_cmdline(scratch.as_mut_ptr());
-                crate::garray::reovim_ga_grow(&mut output, 1);
-                output.data.cast::<*mut u8>().add(output.len as usize).write(escaped);
-                output.len += 1;
+        if value.is_empty() {
+            return None;
+        }
+        let mut name = Vec::new();
+        for_each_escaped_comma_item(value, |item| {
+            name.clear();
+            name.extend_from_slice(item);
+            name.push(0);
+            let name = CStr::from_bytes_with_nul(&name).expect("a value has no NUL");
+            if !item.is_empty() && matches(name) {
+                found.push_escaped(item, ARGUMENT_SPECIAL);
             }
         });
-        *matches = output.data.cast();
-        *count = output.len;
-        return 1;
+        return Some(found);
     }
     if flags & OPTION_FLAG_LIST != 0 {
-        if *context.pattern.get() != 0 { return 0; }
-        let value_bytes = value.to_bytes();
-        if value_bytes.is_empty() { return 0; }
-        let output_ptr = crate::allocation::xmalloc((value_bytes.len() + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
-        let output = core::slice::from_raw_parts_mut(output_ptr, value_bytes.len() + 1);
-        *matches = output_ptr;
-        output[0] = duplicate_option_text(value_bytes);
-        let mut written = 1usize;
-        if value_bytes.len() > 1 {
-            for &ch in value_bytes {
-                output[written] = duplicate_option_text(&[ch]);
-                written += 1;
+        if context.pattern_head()[0] != 0 || value.is_empty() {
+            return None;
+        }
+        found.push(value);
+        if value.len() > 1 {
+            for flag in value.chunks(1) {
+                found.push(flag);
             }
         }
-        *count = written as i32;
-        return 1;
+        return Some(found);
     }
-    reovim_ExpandOldSetting(count,matches)
-});
+    Some(expand_old_setting())
+}
 
 #[repr(C)]
 pub struct DependentOptionField {
@@ -4250,9 +4274,9 @@ export!(reovim_showoneopt, (option:&VimOption,flags:i32) -> (), {
     crate::message::msg_puts_bytes(bytes(option.name.as_ptr().cast::<u8>()));
     if !boolean {
         crate::message::reovim_msg_putchar(61);
-        reovim_option_value2string(option,flags);
-        let value = bytes(crate::options::host::name_buffer());
-        if !value.is_empty() { crate::message::msg_outtrans_bytes(value,0,false); }
+        with_option_value(option,flags,|value| {
+            if !value.is_empty() { crate::message::msg_outtrans_bytes(value,0,false); }
+        });
     }
     reovim_base::editor_globals::set_silent_mode(silent);
     reovim_base::editor_globals::set_info_message(false);
@@ -4273,13 +4297,12 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
             let length = if flags & 0x20 != 0 { *crate::value::window::host::columns() }
                 else if option.kind() == OptionKind::Boolean { 1 }
                 else {
-                    reovim_option_value2string(option,flags);
-                    let width = display_width_with(bytes(crate::options::host::name_buffer()), |slice| {
+                    let width = with_option_value(option,flags,|value| display_width_with(value, |slice| {
                         (
                             crate::options::retired::ptr2cells(slice.as_ptr()),
                             crate::options::host::cluster_length(slice.as_ptr()) as usize,
                         )
-                    });
+                    }));
                     bytes(name).len() as i32 + width + 1
                 };
             if (length <= 17 && run == 1) || (length > 17 && run == 2) { items.push(option); }

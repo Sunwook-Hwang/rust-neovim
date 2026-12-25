@@ -56,8 +56,6 @@ const EXPAND_NOTHING: i32 = 0;
 const EXPAND_HIGHLIGHT: i32 = 13;
 const HLATTRS_DICT_SIZE: usize = 24;
 
-const XP_PATTERN: usize = 0;
-const XP_CONTEXT: usize = 8;
 const WIN_NS_HL_ACTIVE: usize = 32;
 const MSG_GRID_BLENDING: usize = 58;
 const ESTACK_SIZE: usize = 32;
@@ -3432,14 +3430,6 @@ pub(super) mod host_fns {
             .cast::<u8>()
             .wrapping_add(MSG_GRID_BLENDING)
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn completion_context() -> usize {
-        XP_CONTEXT
-    }
-    #[inline(always)]
-    pub(crate) fn completion_pattern() -> usize {
-        XP_PATTERN
     }
     #[inline(always)]
     pub(crate) fn expand_highlight() -> i32 {

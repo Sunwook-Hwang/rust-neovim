@@ -6,9 +6,6 @@ use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicU64, Ordering as CounterOrdering};
 use reovim_base::SyncCell;
 
-/// `offsetof(expand_T, xp_luaref)`.
-pub const XP_LUAREF: usize = 40;
-
 /// Main LuaJIT state pointer (null until LuaJIT initializes).
 #[allow(non_upper_case_globals)]
 pub static global_lstate: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());

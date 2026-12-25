@@ -2,6 +2,7 @@
 use super::search::{Visit, reovim_do_in_cached_path, search_path};
 use crate::value::abi_types::Exarg;
 use core::ffi::{CStr, c_void};
+use reovim_base::expand::Expand;
 
 pub(super) type Callback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 pub(super) const ALL: i32 = 1;
@@ -88,14 +89,15 @@ pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
     );
 }
 
+/// Sets what the argument of `:runtime` completes to, and `flags` to the places to look in.
 pub(super) fn reovim_set_context_in_runtime_cmd(
-    arg: &CStr,
+    xp: &Expand,
+    argument: &CStr,
     flags: &core::sync::atomic::AtomicI32,
-    context: &mut i32,
-    context_id: i32,
-    pattern: &mut *mut u8,
+    context: i32,
 ) {
-    let mut rest = arg.to_bytes_with_nul();
+    let text = argument.to_bytes_with_nul();
+    let mut rest = text;
     let len = skip_to_white_len(&rest[..rest.len() - 1]);
     let parsed = if len == rest.len() - 1 {
         0
@@ -113,8 +115,7 @@ pub(super) fn reovim_set_context_in_runtime_cmd(
         }
         rest = skip_ascii_blank(&rest[next..]);
     }
-    *context = context_id;
-    *pattern = rest.as_ptr().cast_mut().cast();
+    xp.complete(context, argument, text.len() - rest.len());
 }
 
 fn has_ascii_extension(path: &[u8], ext: &[u8], ignore_case: bool) -> bool {
@@ -275,32 +276,28 @@ pub(super) fn reovim_source_in_path_vim_lua(path: &CStr, name: &CStr, flags: i32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::{
-        ptr,
-        sync::atomic::{AtomicI32, Ordering},
-    };
+    use core::sync::atomic::{AtomicI32, Ordering};
 
     #[test]
     fn runtime_cmd_context_parses_flags_and_advances_pattern() {
         let flags = AtomicI32::new(-1);
-        let mut ctx = 0;
-        let mut pat = ptr::null_mut();
+        let xp = Expand::empty();
 
         let arg = c"START";
-        reovim_set_context_in_runtime_cmd(arg, &flags, &mut ctx, 51, &mut pat);
+        reovim_set_context_in_runtime_cmd(&xp, arg, &flags, 51);
         assert_eq!(flags.load(Ordering::Relaxed), 0);
-        assert_eq!(ctx, 51);
-        assert_eq!(pat, arg.as_ptr().cast_mut().cast());
+        assert_eq!(xp.context.get(), 51);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), arg.to_bytes());
 
         let arg = c"START   foo/bar";
-        reovim_set_context_in_runtime_cmd(arg, &flags, &mut ctx, 51, &mut pat);
+        reovim_set_context_in_runtime_cmd(&xp, arg, &flags, 51);
         assert_eq!(flags.load(Ordering::Relaxed), START | NO_RTP);
-        assert_eq!(pat.cast_const(), arg.as_ptr().cast::<u8>().wrapping_add(8));
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &arg.to_bytes()[8..]);
 
         let arg = c"foo\\ bar baz";
-        reovim_set_context_in_runtime_cmd(arg, &flags, &mut ctx, 51, &mut pat);
+        reovim_set_context_in_runtime_cmd(&xp, arg, &flags, 51);
         assert_eq!(flags.load(Ordering::Relaxed), ALL);
-        assert_eq!(pat.cast_const(), arg.as_ptr().cast::<u8>().wrapping_add(9));
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &arg.to_bytes()[9..]);
     }
 
     #[test]

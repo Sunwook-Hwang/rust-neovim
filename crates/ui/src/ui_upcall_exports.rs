@@ -171,15 +171,41 @@ syn_upcall!(
 );
 syn_upcall!(reovim_upcall_l3_reset_synblock, (window: *mut c_void), crate::syntax::reovim_reset_synblock(window));
 syn_upcall!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast()));
-syn_upcall!(reovim_upcall_l6u_syn_set_context_echohl, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_echohl_cmd(xp, arg));
-syn_upcall!(reovim_upcall_l6u_syn_set_context_syntax, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_syntax_cmd(xp, arg));
+/// Sets what the argument of `:echohl` completes to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_set_context_echohl(
+    xp: &reovim_base::expand::Expand,
+    argument: &core::ffi::CStr,
+) {
+    crate::syntax::set_context_in_echohl_cmd(xp, argument);
+}
+/// Sets what the argument of `:syntax` completes to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_set_context_syntax(
+    xp: &reovim_base::expand::Expand,
+    argument: &core::ffi::CStr,
+) {
+    crate::syntax::set_context_in_syntax_cmd(xp, argument);
+}
 syn_upcall!(reovim_upcall_l6u_syn_get_info, (a0: *mut i32) -> i32, crate::syntax::entry_get_syntax_info(a0));
 syn_upcall!(reovim_upcall_l6u_syn_get_id, (w: *mut c_void, lnum: i32, col: i32, trans: i32, spellp: *mut bool, keep_state: i32) -> i32, crate::syntax::entry_syn_get_id(w, lnum, col, trans, spellp, keep_state));
 syn_upcall!(safe reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::reovim_syn_get_stack_item(a0));
 syn_upcall!(safe reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::reovim_syn_get_sub_char());
 syn_upcall!(reovim_upcall_l6u_syn_present, (w: *mut c_void) -> bool, crate::syntax::entry_syntax_present(w));
-syn_upcall!(safe reovim_upcall_l6u_syn_get_syntax_name, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8, crate::syntax::reovim_get_syntax_name(xp, idx));
-syn_upcall!(safe reovim_upcall_l6u_syn_get_syntime_arg, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8, crate::syntax::reovim_get_syntime_arg(xp, idx));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_get_syntax_name(
+    xp: &reovim_base::expand::Expand,
+    idx: i32,
+) -> *mut u8 {
+    crate::syntax::reovim_get_syntax_name(xp, idx)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_get_syntime_arg(
+    xp: &reovim_base::expand::Expand,
+    idx: i32,
+) -> *mut u8 {
+    crate::syntax::reovim_get_syntime_arg(xp, idx)
+}
 syn_upcall!(
     safe reovim_upcall_l6u_syn_maybe_enable,
     (),
@@ -203,15 +229,13 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
     }
 }
 
-/// # Safety
-/// Sets completion context for `:sign` command arguments.
-#[unsafe(export_name = "reovim_upcall_l2_sign_set_context_in_sign_cmd")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
-    xp: *mut c_void,
-    arg: *mut u8,
+/// Sets what the argument of `:sign` completes to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
+    xp: &reovim_base::expand::Expand,
+    argument: &core::ffi::CStr,
 ) {
-    // SAFETY: caller guarantees `xp` and `arg` are valid pointers.
-    unsafe { crate::signs::abi::reovim_sign_set_context_in_sign_cmd(xp, arg) }
+    crate::signs::abi::reovim_sign_set_context_in_sign_cmd(xp, argument);
 }
 
 /// # Safety
@@ -242,10 +266,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_describe_text(buf: *mut u
 
 /// Returns the `idx`-th defined sign name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_sign_get_name")]
-pub extern "C-unwind" fn reovim_upcall_l6u_sign_get_name(
-    xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn reovim_upcall_l6u_sign_get_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     crate::signs::commands::get_sign_name(xp, idx)
 }
 
@@ -267,33 +288,25 @@ pub extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(
 
 /// Returns the `idx`-th menu name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_get_name")]
-pub extern "C-unwind" fn reovim_upcall_l6u_menu_get_name(
-    xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn reovim_upcall_l6u_menu_get_name(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     crate::menu::retired::get_menu_name(xp, idx)
 }
 
 /// Returns the `idx`-th menu entry name for command-line completion.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_get_names")]
-pub extern "C-unwind" fn reovim_upcall_l6u_menu_get_names(
-    xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn reovim_upcall_l6u_menu_get_names(xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     crate::menu::retired::get_menu_names(xp, idx)
 }
 
-/// # Safety
-/// Sets completion context for `:menu` command arguments.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_set_context")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_set_context(
-    xp: *mut c_void,
-    cmd: *const u8,
-    arg: *mut u8,
-    forceit: bool,
-) -> *mut u8 {
-    // SAFETY: caller guarantees `xp`, `cmd`, and `arg` are valid pointers.
-    unsafe { crate::menu::retired::set_context_in_menu_cmd(xp, cmd, arg, forceit) }
+/// Sets what the argument of the menu command `command` completes to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_menu_set_context(
+    xp: &reovim_base::expand::Expand,
+    command: &core::ffi::CStr,
+    argument: &core::ffi::CStr,
+    force: bool,
+) {
+    crate::menu::completion::set_context_in_menu_cmd(xp, command, argument, force);
 }
 
 /// # Safety

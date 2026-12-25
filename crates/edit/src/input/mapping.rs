@@ -5,6 +5,8 @@ use crate::value::{Payload, TypedPayload, Value};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::expand::{self, Expand};
+use reovim_base::found_names::{FoundNames, NameMatches, highest_first};
 use reovim_base::hashtab::cstr_prefix;
 
 /// Safe Rust expansion context for `:map`/`:unmap`/`:abbrev` command-line completion,
@@ -188,12 +190,8 @@ pub struct KeymapOptions {
     pub replace_keycodes: bool,
 }
 pub(crate) const BUFFER_CONTROL_C: usize = 12496;
-pub(crate) const EXPANSION_CONTEXT_OFFSET: usize = 8;
-pub(crate) const EXPANSION_PATTERN_OFFSET: usize = 0;
 pub(crate) const COMMAND_MAP: i32 = 275;
 pub(crate) const COMMAND_UNMAP: i32 = 500;
-pub(crate) const EXPANSION_NOTHING: i32 = 0;
-pub(crate) const EXPANSION_MAPPINGS: i32 = 16;
 pub(crate) const SPECIAL_HIGHLIGHT: i32 = 1;
 pub(crate) const BUFFER_MAPS: usize = 5624;
 pub(crate) const BUFFER_ABBREVIATION: usize = 7672;
@@ -566,9 +564,10 @@ export!(reovim_map_to_exists,(text:*const u8,modes:*const u8,abbreviation:bool)-
 fn translate_mapping_bytes(
     text: &[u8],
     backslash: bool,
+    out: &mut Vec<u8>,
     mut append_special: impl FnMut(i32, i32, &mut Vec<u8>),
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
+) {
+    out.reserve(text.len());
     let mut i = 0usize;
     while i < text.len() {
         let mut character = i32::from(text[i]);
@@ -588,7 +587,7 @@ fn translate_mapping_bytes(
                 i += 2;
             }
             if character < 0 || modifiers != 0 {
-                append_special(character, modifiers, &mut out);
+                append_special(character, modifiers, out);
                 i = (i + 1).min(text.len());
                 continue;
             }
@@ -601,19 +600,12 @@ fn translate_mapping_bytes(
         }
         i += 1;
     }
-    out
 }
 
 export!(reovim_translate_mapping,(text:*const u8,compatibility:*const u8)->*mut u8,h,{
     let backslash=CStr::from_ptr(compatibility.cast()).to_bytes().contains(&b'B');
-    let out=translate_mapping_bytes(
-        CStr::from_ptr(text.cast()).to_bytes(),
-        backslash,
-        |character,modifiers,buf| {
-            let name=crate::keycodes::reovim_get_special_key_name(character,modifiers);
-            buf.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
-        },
-    );
+    let mut out=Vec::new();
+    translate_mapping_bytes(CStr::from_ptr(text.cast()).to_bytes(),backslash,&mut out,append_special_key);
     crate::value::operators::XmallocLineBuf::from_vec(out).into_xmalloc_cstr()
 });
 
@@ -857,27 +849,37 @@ export!(reovim_do_map,(maptype:i32,argument:*mut u8,mode:i32,abbreviation:bool)-
     crate::input::free(args.rhs.cast());crate::input::free(args.original_rhs.cast());
     result
 });
-export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,argument:*mut u8,force:bool,abbreviation:bool,unmap:bool,command_index:i32)->*mut u8,h,{
-    let context=expansion.cast::<u8>().add(EXPANSION_CONTEXT_OFFSET).cast::<i32>();
-    if force && command_index!=COMMAND_MAP && command_index!=COMMAND_UNMAP {
-        *context=EXPANSION_NOTHING;
-    } else {
-        let modes=if unmap {parse_command_mode(CStr::from_ptr(command.cast()).to_bytes(),force||abbreviation).0}
-            else if abbreviation {MODE_INSERT_CMDLINE} else {MODE_INSERT_CMDLINE|MODE_MAP_ALL};
-        *context=EXPANSION_MAPPINGS;
-        let rest=CStr::from_ptr(argument.cast()).to_bytes();
-        let (skip,local)=skip_map_cmd_args(rest);
-        MAP_EXPAND.with(|ctx|{
-            let mut ctx=ctx.borrow_mut();
-            ctx.modes=modes;
-            ctx.is_abbrev=abbreviation;
-            ctx.local=local;
-        });
-        let argument=argument.add(skip);
-        *expansion.cast::<u8>().add(EXPANSION_PATTERN_OFFSET).cast::<*mut u8>()=argument;
+/// Sets what the argument of the mapping command `command`, whose number is `command_index`,
+/// completes to.
+pub(crate) fn set_context_in_map_cmd(
+    xp: &Expand,
+    command: &CStr,
+    argument: &CStr,
+    force: bool,
+    abbreviation: bool,
+    unmap: bool,
+    command_index: i32,
+) {
+    if force && command_index != COMMAND_MAP && command_index != COMMAND_UNMAP {
+        xp.context.set(expand::NOTHING);
+        return;
     }
-    ptr::null_mut()
-});
+    let modes = if unmap {
+        parse_command_mode(command.to_bytes(), force || abbreviation).0
+    } else if abbreviation {
+        MODE_INSERT_CMDLINE
+    } else {
+        MODE_INSERT_CMDLINE | MODE_MAP_ALL
+    };
+    let (skip, local) = skip_map_cmd_args(argument.to_bytes());
+    MAP_EXPAND.with(|ctx| {
+        let mut ctx = ctx.borrow_mut();
+        ctx.modes = modes;
+        ctx.is_abbrev = abbreviation;
+        ctx.local = local;
+    });
+    xp.complete(expand::MAPPINGS, argument, skip);
+}
 export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations:*mut *mut MapBlock,keys:*const u8,args:*mut MapArguments,noremap:i32,mode:i32,abbreviation:bool,script_id:i32,line:i32,simplified:bool)->*mut MapBlock,h,{
     use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset};
     const BUF_MAPS: FieldOffset<BufferTag, *mut MapBlock> = FieldOffset::new(BUFFER_MAPS);
@@ -1637,87 +1639,82 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
     1
 });
 
-fn order_and_dedup_mapping_candidates<T>(
-    candidates: &mut Vec<(i32, T)>,
-    fuzzy: bool,
-    bytes_of: impl Fn(&T) -> &[u8],
-    mut on_dup: impl FnMut(T),
-) {
-    if candidates.len() <= 1 {
-        return;
-    }
-    if fuzzy {
-        // Stable sort preserves insertion index for equal scores, matching `reovim_fuzzy_match_str_sort`.
-        candidates.sort_by_key(|a| core::cmp::Reverse(a.0));
-    } else {
-        candidates.sort_by(|a, b| bytes_of(&a.1).cmp(bytes_of(&b.1)));
-    }
-    let mut write = 1usize;
-    let total = candidates.len();
-    for read in 1..total {
-        if bytes_of(&candidates[write - 1].1) != bytes_of(&candidates[read].1) {
-            if write != read {
-                candidates.swap(write, read);
-            }
-            write += 1;
-        }
-    }
-    for (_, dup) in candidates.drain(write..) {
-        on_dup(dup);
-    }
-}
-
-export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Match,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{
-    let fuzzy=crate::completion::reovim_cmdline_fuzzy_complete(pattern);
-    *count=0;*matches=ptr::null_mut();
-    let mut candidates: Vec<(i32, *mut u8)> = Vec::new();
-    let score=|text:*mut u8| {
-        if fuzzy {crate::options::host::fuzzy_string_match(text,pattern)}
-        else if crate::regex::reovim_vim_regexec_string(expression,text,0,false) {0}
-        else {i32::MIN}
-    };
-    let expand_ctx=MAP_EXPAND.with(|ctx|*ctx.borrow());
-    for (index,text) in [c"<silent>",c"<unique>",c"<script>",c"<expr>",c"<buffer>",c"<nowait>",c"<special>"].iter().enumerate() {
-        if index==4 && expand_ctx.local {continue;}
-        let value=text.as_ptr().cast::<u8>().cast_mut();
-        let value_score=score(value);
-        if value_score!=i32::MIN {
-            candidates.push((value_score, crate::input::save_string(value,text.count_bytes())));
-        }
-    }
-    for index in 0..bucket_count(expand_ctx.is_abbrev) {
+export!(safe each_completed_mapping,(local:bool,abbreviation:bool,modes:i32,visit:&mut dyn FnMut(&CStr))->(),h,{
+    let buffer=reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
+    for index in 0..bucket_count(abbreviation) {
         // The native abbreviation completion always uses the global list.
-        let mut entry=if expand_ctx.is_abbrev {*host::global_abbreviation()}
-            else {*head(reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer()),expand_ctx.local,false,index)};
-        while !entry.is_null() {
-            if (*entry).simplified==0 && (*entry).mode & expand_ctx.modes!=0 {
-                let text=reovim_translate_mapping((*entry).keys,reovim_base::option_values::CPOPTIONS.read().as_ptr().cast());
-                if !text.is_null() {
-                    let value_score=score(text);
-                    if value_score!=i32::MIN {candidates.push((value_score, text));}
-                    else {crate::input::free(text.cast());}
-                }
-            }
-            entry=(*entry).next;
+        let mut entry= *head(buffer,local&&!abbreviation,abbreviation,index);
+        while let Some(mapping)=entry.as_ref() {
+            if mapping.simplified==0 && mapping.mode & modes!=0 {visit(CStr::from_ptr(mapping.keys.cast()));}
+            entry=mapping.next;
         }
     }
-    if candidates.is_empty() {return 0;}
-    order_and_dedup_mapping_candidates(
-        &mut candidates,
-        fuzzy,
-        |&p| CStr::from_ptr(p.cast()).to_bytes(),
-        |dup| crate::input::free(dup.cast()),
-    );
-    let out = crate::allocation::reovim_xmalloc(candidates.len() * core::mem::size_of::<*mut u8>())
-        .cast::<*mut u8>();
-    for (i, (_, text)) in candidates.iter().enumerate() {
-        *out.add(i) = *text;
-    }
-    *matches = out;
-    let result = candidates.len() as i32;
-    *count = result;
-    i32::from(result != 0)
 });
+export!(safe append_special_key,(character:i32,modifiers:i32,text:&mut Vec<u8>)->(),h,{
+    let name=crate::keycodes::reovim_get_special_key_name(character,modifiers);
+    text.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
+});
+
+/// The left-hand sides of mappings and the arguments of `:map` that match: scored against `fuzzy`
+/// when that is given.
+#[unsafe(export_name = "reovim_upcall_l5i_map_expand")]
+pub fn reovim_expand_mappings(
+    fuzzy: Option<&CStr>,
+    is_match: &mut NameMatches<'_>,
+) -> Option<FoundNames> {
+    let context = MAP_EXPAND.with(|context| *context.borrow());
+    let mut found = FoundNames::with_room(32);
+    let mut scores = Vec::new();
+    let mut look_at = |name: &CStr| {
+        if let Some(pattern) = fuzzy {
+            let score = crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(
+                name.to_bytes(),
+                pattern.to_bytes(),
+            );
+            let Some(score) = score else { return };
+            scores.push(score);
+        } else if !is_match(name) {
+            return;
+        }
+        found.push(name.to_bytes());
+    };
+    for argument in [
+        c"<silent>",
+        c"<unique>",
+        c"<script>",
+        c"<expr>",
+        c"<buffer>",
+        c"<nowait>",
+        c"<special>",
+    ] {
+        if !(context.local && argument == c"<buffer>") {
+            look_at(argument);
+        }
+    }
+    let backslash = reovim_base::option_values::CPOPTIONS
+        .read()
+        .to_bytes()
+        .contains(&b'B');
+    let mut typed = Vec::new();
+    each_completed_mapping(
+        context.local,
+        context.is_abbrev,
+        context.modes,
+        &mut |keys| {
+            typed.clear();
+            translate_mapping_bytes(keys.to_bytes(), backslash, &mut typed, append_special_key);
+            typed.push(0);
+            look_at(CStr::from_bytes_until_nul(&typed).expect("a NUL was added"));
+        },
+    );
+    if fuzzy.is_some() {
+        found.arrange(highest_first(&scores));
+    } else {
+        found.sort_by(Ord::cmp);
+    }
+    found.drop_repeated(|before, name| before == name);
+    (!found.is_empty()).then_some(found)
+}
 
 fn api_text(text: Option<&CStr>) -> ApiObject {
     let (data, size) = match text {
@@ -2354,17 +2351,21 @@ mod tests {
 
     #[test]
     fn translate_mapping_bytes_escapes_specials_and_respects_cpo_b() {
-        let normal = super::translate_mapping_bytes(b"a b\\<c>", false, |_, _, _| {});
+        let translated = |text: &[u8], backslash, append: fn(i32, i32, &mut Vec<u8>)| {
+            let mut out = Vec::new();
+            super::translate_mapping_bytes(text, backslash, &mut out, append);
+            out
+        };
+        let normal = translated(b"a b\\<c>", false, |_, _, _| {});
         assert_eq!(normal, b"a\\ b\\\\\\<c>");
 
-        let cpo_b = super::translate_mapping_bytes(b"a b\\<c>", true, |_, _, _| {});
+        let cpo_b = translated(b"a b\\<c>", true, |_, _, _| {});
         assert_eq!(cpo_b, b"a\x16 b\\\x16<c>");
 
-        let with_special =
-            super::translate_mapping_bytes(&[128, 252, 4, b'a', b'x'], false, |ch, mods, buf| {
-                assert_eq!((ch, mods), (i32::from(b'a'), 4));
-                buf.extend_from_slice(b"<C-a>");
-            });
+        let with_special = translated(&[128, 252, 4, b'a', b'x'], false, |ch, mods, buf| {
+            assert_eq!((ch, mods), (i32::from(b'a'), 4));
+            buf.extend_from_slice(b"<C-a>");
+        });
         assert_eq!(with_special, b"<C-a>x");
     }
 
@@ -2538,32 +2539,6 @@ mod tests {
         let n = super::copy_bounded_cstr(&mut dst, b"abcdefghij", 5);
         assert_eq!(n, 5);
         assert_eq!(&dst[..6], b"abcde\0");
-    }
-
-    #[test]
-    fn order_and_dedup_mapping_candidates_handles_lex_and_fuzzy_modes() {
-        let mut lex = vec![(0, "zz"), (0, "aa"), (0, "mm"), (0, "aa")];
-        let mut dups = Vec::new();
-        super::order_and_dedup_mapping_candidates(
-            &mut lex,
-            false,
-            |s| s.as_bytes(),
-            |d| dups.push(d),
-        );
-        assert_eq!(lex, vec![(0, "aa"), (0, "mm"), (0, "zz")]);
-        assert_eq!(dups, vec!["aa"]);
-
-        // Fuzzy mode sorts by descending score while preserving insertion order on ties.
-        let mut fuz = vec![(10, "first"), (30, "best"), (10, "second"), (30, "best")];
-        let mut fdups = Vec::new();
-        super::order_and_dedup_mapping_candidates(
-            &mut fuz,
-            true,
-            |s| s.as_bytes(),
-            |d| fdups.push(d),
-        );
-        assert_eq!(fuz, vec![(30, "best"), (10, "first"), (10, "second")]);
-        assert_eq!(fdups, vec!["best"]);
     }
 
     #[test]

@@ -41,8 +41,6 @@ const ESTACK_LNUM: usize = 0;
 const VV_PROFILING: i32 = 37;
 /// `IOSIZE` (globals.h).
 pub const IOSIZE: i32 = 1025;
-/// `offsetof(expand_T, xp_context)`, `offsetof(expand_T, xp_pattern)`.
-const EXPAND_OFFSETS: [usize; 2] = [8, 0];
 /// `EXPAND_PROFILE`, `EXPAND_FILES`, `EXPAND_USER_FUNC`, `EXPAND_NOTHING` (cmdexpand_defs.h).
 const EXPAND_CONTEXTS: [i32; 4] = [35, 2, 19, 0];
 
@@ -200,12 +198,10 @@ pub static reovim_profile_native_callbacks: [Address; 5] = [
 ];
 /// The constants the callbacks and entry points use, in the order the verify test expects.
 #[allow(dead_code)]
-pub static reovim_profile_native_constants: [usize; 11] = [
+pub static reovim_profile_native_constants: [usize; 9] = [
     ESTACK_SIZE,
     ESTACK_LNUM,
     VV_PROFILING as usize,
-    EXPAND_OFFSETS[0],
-    EXPAND_OFFSETS[1],
     EXPAND_CONTEXTS[0] as usize,
     EXPAND_CONTEXTS[1] as usize,
     EXPAND_CONTEXTS[2] as usize,
@@ -268,28 +264,27 @@ entry_safe!("profile_reset", profile_reset, () -> (), owner::reovim_profile_rese
 entry!("ex_profile", ex_profile, (eap: *mut crate::value::abi_types::Exarg) -> (),
     reovim_profile_command(eap.cast(), pause_time_ptr()));
 #[unsafe(export_name = "get_profile_name")]
-pub extern "C-unwind" fn get_profile_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
+pub fn get_profile_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     owner::reovim_profile_completion_name(
         idx,
         with_profile_state(|s| s.pexpand_what),
         &pexpand_cmds.0,
     )
 }
-entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (), {
-    if let Some(expansion) = xp.cast::<reovim_base::expand::Expand>().as_ref()
-        && !arg.is_null()
-    {
-        let arg_cstr = core::ffi::CStr::from_ptr(arg.cast());
-        with_profile_state(|s| {
-            owner::reovim_profile_completion_context(
-                expansion,
-                arg_cstr,
-                &mut s.pexpand_what,
-                &EXPAND_CONTEXTS,
-            )
-        });
-    }
-});
+/// Sets what the argument of `:profile` completes to.
+pub(crate) fn set_context_in_profile_cmd(
+    xp: &reovim_base::expand::Expand,
+    argument: &core::ffi::CStr,
+) {
+    with_profile_state(|s| {
+        owner::reovim_profile_completion_context(
+            xp,
+            argument,
+            &mut s.pexpand_what,
+            &EXPAND_CONTEXTS,
+        );
+    });
+}
 entry_safe!("prof_input_start", prof_input_start, () -> (), {
     // SAFETY: Editor-thread input wait counter is initialized and owned by the main thread.
     unsafe {

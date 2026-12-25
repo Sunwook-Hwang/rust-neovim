@@ -202,27 +202,39 @@ pub unsafe extern "C" fn reovim_path_match_suffix(
 ) -> bool {
     // SAFETY: Caller passes valid NUL-terminated `name` and suffix `option` strings.
     unsafe {
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
-        let len = name_bytes.len();
-        let mut suffix = [0u8; 30]; // MAXSUFLEN, including its NUL
-        let mut pos = 0usize;
-        while pos < option_bytes.len() {
-            let (n, consumed) = copy_option_part_bytes(&option_bytes[pos..], b".,", &mut suffix);
-            let skip = skip_to_option_part_offset(&option_bytes[pos + consumed..]);
-            pos += consumed + skip;
-            if n == 0 {
-                if !tail_bytes(name_bytes, flags, |b| b.is_ascii_alphabetic()).contains(&b'.') {
-                    return true;
-                }
-            } else if len >= n
-                && reovim_path_fnamencmp(suffix.as_ptr(), name.add(len - n), n, flags) == 0
-            {
-                return true;
-            }
-        }
-        false
+        has_listed_suffix(
+            CStr::from_ptr(name.cast()).to_bytes(),
+            CStr::from_ptr(option.cast()).to_bytes(),
+            flags,
+        )
     }
+}
+
+/// Whether the file `name` ends with one of the suffixes that `option` (`'suffixes'`) lists. An
+/// empty one stands for a name without a dot.
+pub fn has_listed_suffix(name: &[u8], option: &[u8], flags: u32) -> bool {
+    let mut suffix = [0u8; 30]; // MAXSUFLEN, including its NUL
+    let mut pos = 0;
+    while pos < option.len() {
+        let (n, consumed) = copy_option_part_bytes(&option[pos..], b".,", &mut suffix);
+        pos += consumed + skip_to_option_part_offset(&option[pos + consumed..]);
+        let listed = if n == 0 {
+            !tail_bytes(name, flags, |b| b.is_ascii_alphabetic()).contains(&b'.')
+        } else {
+            name.len() >= n
+                && path_compare_inline(
+                    &suffix[..n],
+                    &name[name.len() - n..],
+                    n as i32,
+                    flags,
+                    ignore_case(),
+                ) == 0
+        };
+        if listed {
+            return true;
+        }
+    }
+    false
 }
 
 pub unsafe extern "C" fn reovim_path_fnamecmp(a: *const u8, b: *const u8, flags: u32) -> i32 {

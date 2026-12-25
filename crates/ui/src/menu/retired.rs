@@ -5,7 +5,7 @@
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/misc_retired_menu_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::completion::{reovim_get_menu_completion, reovim_set_context_in_menu_cmd};
+use super::completion::reovim_get_menu_completion;
 use super::execution::{reovim_ex_emenu, reovim_get_menu_mode_flag, reovim_show_popupmenu};
 use super::metadata::reovim_f_menu_info;
 pub(crate) use super::metadata::reovim_menu_get as menu_get;
@@ -51,9 +51,6 @@ pub(super) const HLF_D: i32 = 5;
 pub(super) const HLF_8: i32 = 1;
 /// `EVENT_MENUPOPUP` (auevents_enum.generated.h).
 pub(super) const EVENT_MENUPOPUP: i32 = 83;
-/// `EXPAND_MENUNAMES` and `EXPAND_MENUS` (cmdexpand_defs.h).
-pub(super) const EXPAND_MENUNAMES: i32 = 21;
-pub(super) const EXPAND_MENUS: i32 = 11;
 /// `exarg_T`, `buf_T` and `win_T` offsets of the original initializer, in its order:
 /// `addr_count`, `line1`, `line2`, `b_visual`, `w_cursor`, `w_curswant`, `arg`.
 pub(super) const EXECUTION_OFFSETS: [usize; 7] = [80, 84, 88, 1424, 136, 148, 0];
@@ -63,9 +60,6 @@ const EA_ARG: usize = 0;
 const EA_FORCEIT: usize = 76;
 const EA_ADDR_COUNT: usize = 80;
 const EA_LINE2: usize = reovim_base::typed_refs::exarg::LAST_LINE.offset();
-/// `expand_T` offsets: `xp_pattern`, `xp_context`.
-const XP_PATTERN: usize = 0;
-const XP_CONTEXT: usize = 8;
 pub(super) const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
@@ -195,8 +189,8 @@ use crate::screen::load as field;
 
 /// The constants the ported callbacks and entry points use, in this order, for the test:
 /// `HLF_D`, `HLF_8`, `EVENT_MENUPOPUP`, the `exarg_T` offsets of `cmd`, `arg`, `forceit`,
-/// `addr_count`, `line2`, the `expand_T` offsets of `xp_pattern` and `xp_context`.
-pub static reovim_menu_native_constants: [usize; 10] = [
+/// `addr_count`, `line2`.
+pub static reovim_menu_native_constants: [usize; 8] = [
     HLF_D as usize,
     HLF_8 as usize,
     EVENT_MENUPOPUP as usize,
@@ -205,8 +199,6 @@ pub static reovim_menu_native_constants: [usize; 10] = [
     EA_FORCEIT,
     EA_ADDR_COUNT,
     EA_LINE2,
-    XP_PATTERN,
-    XP_CONTEXT,
 ];
 
 // C entry points of the retired file; each calls the Rust kernel with the tables above.
@@ -224,27 +216,6 @@ pub unsafe extern "C-unwind" fn ex_menu(eap: *mut crate::value::abi_types::Exarg
             field(eap, EA_FORCEIT),
             field(eap, EA_ADDR_COUNT),
             field(eap, EA_LINE2),
-        )
-    }
-}
-/// `char *set_context_in_menu_cmd(expand_T *xp, const char *cmd, char *arg, bool forceit)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn set_context_in_menu_cmd(
-    xp: *mut c_void,
-    cmd: *const u8,
-    arg: *mut u8,
-    forceit: bool,
-) -> *mut u8 {
-    unsafe {
-        let xp = xp.cast::<u8>();
-        reovim_set_context_in_menu_cmd(
-            xp.add(XP_CONTEXT).cast(),
-            xp.add(XP_PATTERN).cast(),
-            cmd,
-            arg,
-            forceit,
         )
     }
 }

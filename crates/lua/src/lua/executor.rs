@@ -16,6 +16,7 @@ use crate::value::expression::evaluator::builtin_table::call_function;
 use crate::value::expression::evaluator::userfunc::FuncCallError;
 use core::ffi::CStr;
 use core::sync::atomic::Ordering;
+use reovim_base::{expand::Expand, found_names::FoundNames};
 use std::{ffi::CString, io::Write as _};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
@@ -322,14 +323,16 @@ fn exec_values(
         report(lua, c"E5108: Lua: %.*s");
         return None;
     }
-    want_result.then(|| {
-        let mut out = Value::new(TypedPayload::Unknown);
-        // SAFETY: `lua` is a live `LuaStack` and `out` is a valid stack-owned `Value`.
-        unsafe {
-            reovim_lua_pop_value(lua, &mut out);
-        }
-        out
-    })
+    want_result.then(|| popped_value(lua))
+}
+/// Takes the value at the top of the stack.
+fn popped_value(lua: LuaStack) -> Value {
+    let mut out = Value::new(TypedPayload::Unknown);
+    // SAFETY: `lua` is a live `LuaStack` and `out` is a valid stack-owned `Value`.
+    unsafe {
+        reovim_lua_pop_value(lua, &mut out);
+    }
+    out
 }
 /// Concatenates `prefix`, `text`, and `suffix` into an owned buffer for Lua evaluation.
 fn build_command(text: &[u8], prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
@@ -1439,113 +1442,100 @@ runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::abi_types::Exarg)->
     let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     reovim_lua_exec_file((*command).arg);
 });
-runtime!(reovim_lua_user_expand,(h,expansion:*mut c_void,result:*mut Value)->(),{
+#[unsafe(no_mangle)]
+pub fn reovim_lua_user_expand(xp: &Expand, result: &mut Value) {
     entry_trace::record("nlua_user_expand", None);
-    let state = ensure_global_lstate();
-    let lua = LuaStack::from_raw(state);
-    reovim_lua_push_ref(state, *expansion.byte_add(crate::lua::converter::executor::retired::XP_LUAREF).cast::<i32>());
-    let pat = *expansion.byte_add(crate::lua::converter::executor::retired::XP_PATTERN).cast::<*const u8>();
-    if pat.is_null() {
-        lua.push_nil();
-    } else {
-        lua.push_cstr(core::ffi::CStr::from_ptr(pat.cast()));
+    let Some(lua) = global_lua_stack() else {
+        return;
+    };
+    lua.raw_geti(REGISTRY, xp.lua_ref.get());
+    let (pattern, line) = (xp.pattern(), xp.text());
+    let line = line.as_deref().map(std::ffi::CString::as_c_str);
+    for text in [pattern.as_deref(), line] {
+        match text {
+            Some(text) => lua.push_cstr(text),
+            None => lua.push_nil(),
+        }
     }
-    let line = *expansion.byte_add(crate::lua::converter::executor::retired::XP_LINE).cast::<*const u8>();
-    if line.is_null() {
-        lua.push_nil();
-    } else {
-        lua.push_cstr(core::ffi::CStr::from_ptr(line.cast()));
-    }
-    lua.push_integer(*expansion.byte_add(crate::lua::converter::executor::retired::XP_COL).cast::<i32>() as isize);
+    lua.push_integer(xp.column.get() as isize);
     if pcall_lua(lua, 3, 1) != 0 {
-        reovim_lua_error(
-            state,
-            retired::reovim_lua_translate(c"E5108: Lua function: %.*s".as_ptr().cast()));
+        report(lua, c"E5108: Lua function: %.*s");
         return;
     }
-    reovim_lua_pop_value(lua, result);
-});
-runtime!(reovim_lua_expand_pat,(h,xp:&reovim_base::expand::Expand)->(),{
-    let expansion = xp.as_raw();
-    entry_trace::record("nlua_expand_pat", None);
-    let state = ensure_global_lstate();
-    let lua = LuaStack::from_raw(state);
+    *result = popped_value(lua);
+}
+const LUA_NUMBER: i32 = 3;
+const LUA_STRING: i32 = 4;
+const LUA_TABLE: i32 = 5;
+const LUA_FUNCTION: i32 = 6;
+/// The strings of the list at the top of the stack; `None` when something else is in it.
+fn listed_names(lua: LuaStack) -> Option<FoundNames> {
+    if lua.type_at(-1) != LUA_TABLE {
+        return None;
+    }
+    let count = lua.obj_len(-1);
+    let mut names = FoundNames::default();
+    for index in 1..=i32::try_from(count).ok()? {
+        lua.raw_geti(-1, index);
+        let string = lua.type_at(-1) == LUA_STRING;
+        if string {
+            // The names are C strings: one ends at its first NUL.
+            let name = lua.bytes_at(-1);
+            names.push(name.split(|&byte| byte == 0).next().unwrap_or_default());
+        }
+        lua.pop(1);
+        if !string {
+            return None;
+        }
+    }
+    let mut entries = 0;
+    lua.push_nil();
+    while lua.next(-2) {
+        lua.pop(1);
+        entries += 1;
+    }
+    (entries == count).then_some(names)
+}
+/// What `vim._expand_pat` gives for the text before the cursor: the names, and the bytes that
+/// come before the part they complete.
+fn expanded_pattern(lua: LuaStack, xp: &Expand) -> Option<FoundNames> {
     lua.get_field(GLOBALS, c"vim");
     lua.get_field(-1, c"_expand_pat");
-    lua.check_type(-1, 6);
-    let pattern = expansion.byte_add(crate::lua::converter::executor::retired::XP_PATTERN).cast::<*mut u8>();
-    let line = *expansion.byte_add(crate::lua::converter::executor::retired::XP_LINE).cast::<*mut u8>();
-    let column = *expansion.byte_add(crate::lua::converter::executor::retired::XP_COL).cast::<i32>();
-    let length = line.offset(column as isize).offset_from(*pattern);
-    lua.push_bytes(core::slice::from_raw_parts(*pattern, length as usize));
+    lua.check_type(-1, LUA_FUNCTION);
+    let pattern = xp.pattern()?;
+    let length = xp.column.get() as usize - xp.start().unwrap_or(0);
+    lua.push_bytes(&pattern.to_bytes()[..length.min(pattern.count_bytes())]);
     if pcall_lua(lua, 1, 2) != 0 {
-        reovim_lua_error(
-            state,
-            retired::reovim_lua_translate(c"vim._expand_pat: %.*s".as_ptr().cast()));
+        report(lua, c"vim._expand_pat: %.*s");
+        return None;
+    }
+    let prefix = lua.to_number(-1);
+    if lua.type_at(-1) != LUA_NUMBER || prefix.fract() != 0.0 || prefix > length as f64 {
+        return None;
+    }
+    lua.pop(1);
+    let names = listed_names(lua)?;
+    // A negative prefix takes text before the pattern back into it, as in nvim.
+    xp.move_pattern(prefix as isize);
+    Some(names)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_lua_expand_pat(xp: &Expand) {
+    entry_trace::record("nlua_expand_pat", None);
+    let Some(lua) = global_lua_stack() else {
         return;
-    }
-    let mut error = ApiError {
-        kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
     };
-    let mut arena = Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    };
-    let prefix = converter_retired::entry_nlua_pop_integer(state, &mut arena, &mut error) as isize;
-    let mut success = false;
-    if error.kind == super::ERROR_NONE && prefix <= length {
-        let completions = reovim_lua_pop_array(lua, &mut arena, &mut error);
-        if error.kind == super::ERROR_NONE {
-            crate::garray::reovim_ga_clear(crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>());
-            crate::garray::reovim_ga_init(
-                crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>(),
-                core::mem::size_of::<*mut u8>() as i32,
-                80,
-            );
-            success = true;
-            for index in 0..completions.size {
-                let value = *completions.items.add(index);
-                if value.kind != 4 {
-                    success = false;
-                    break;
-                }
-                let text = value.data.string;
-                let allocation =
-                    allocation::reovim_xmallocz(text.size).cast::<u8>();
-                ptr::copy_nonoverlapping(text.data, allocation, text.size);
-                crate::garray::reovim_ga_grow(crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>(), 1);
-                let array = &mut *crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>();
-                *array.data.cast::<*mut u8>().add(array.len as usize) = allocation;
-                array.len += 1;
-            }
-            if success {
-                *pattern = (*pattern).offset(prefix);
-            }
-        }
-        let memory = allocation::reovim_arena_finish(&mut arena);
-        allocation::reovim_arena_mem_free(memory);
-    }
-    if !success {
-        crate::garray::reovim_ga_clear(crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>());
-    }
-});
-runtime!(reovim_lua_expand_get_matches,(_h,count:*mut i32,results:*mut *mut *mut u8)->i32,{
-    *results = (*crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>()).data.cast();
-    *count = (*crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>()).len;
-    ptr::write(
-        crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>(),
-        crate::garray::GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
-        },
-    );
-    i32::from(*count > 0)
-});
+    let top = lua.get_top();
+    let names = expanded_pattern(lua, xp).unwrap_or_default();
+    lua.set_top(top);
+    retired::EXPANDED_NAMES.set(names);
+}
+/// The names the last `reovim_lua_expand_pat` found; `None` when there are none.
+#[unsafe(no_mangle)]
+pub fn reovim_lua_expand_get_matches() -> Option<FoundNames> {
+    let names = retired::EXPANDED_NAMES.take();
+    (!names.is_empty()).then_some(names)
+}
 
 runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
     let lua = LuaStack::from_raw(state);

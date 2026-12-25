@@ -22,9 +22,22 @@ cf!(reovim_upcall_l4e_init_incsearch, (V));
 cf!(reovim_upcall_l4e_ui_ext_cmdline_hide, (B));
 cf!(reovim_upcall_l4e_check_opt_wim, () -> N);
 cf!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut N);
-cf!(
+/// A downcall both sides declare as a safe Rust function.
+macro_rules! rf {
+    ($n:ident, ($($t:ty),*)) => {
+        const _: fn($($t),*) = crate::upcalls_l4_eval::$n;
+        const _: fn($($t),*) = reovim_features::upcall_exports::$n;
+    };
+}
+rf!(
     reovim_upcall_l4e_globpath,
-    (*mut u8, *mut u8, *mut crate::garray::GArray, N, B)
+    (
+        &[u8],
+        &[u8],
+        &mut reovim_base::found_names::FoundNames,
+        N,
+        B
+    )
 );
 cf!(reovim_upcall_l4e_ex_comclear, (V));
 cf!(reovim_upcall_l4e_uc_clear, (V));
@@ -35,10 +48,20 @@ macro_rules! crt {
     };
 }
 crt!(reovim_upcall_l4e_estack_push, (N, *mut u8, N) -> V);
-crt!(reovim_upcall_l4e_expand_runtime_cmd, (*mut u8, *mut N, *mut *mut *mut u8) -> N);
-crt!(reovim_upcall_l4e_expand_packadd_dir, (*mut u8, *mut N, *mut *mut *mut u8) -> N);
-crt!(reovim_upcall_l4e_expand_rt_dir, (*mut u8, N, *mut N, *mut *mut *mut u8, *mut *mut u8) -> N);
-crt!(reovim_upcall_l4e_set_ctx_runtime_cmd, (V, U));
+/// A downcall both sides declare as a safe Rust function.
+macro_rules! rrt {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: fn($($t),*) $(-> $r)? = reovim_runtime::upcall_exports::$n;
+    };
+}
+rrt!(reovim_upcall_l4e_expand_runtime_cmd, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
+rrt!(reovim_upcall_l4e_expand_packadd_dir, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
+rrt!(reovim_upcall_l4e_expand_rt_dir, (&core::ffi::CStr, N, &[&core::ffi::CStr]) -> Option<reovim_base::found_names::FoundNames>);
+rrt!(
+    reovim_upcall_l4e_set_ctx_runtime_cmd,
+    (&reovim_base::expand::Expand, &core::ffi::CStr)
+);
 crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
 crt!(reovim_upcall_l4e_do_in_runtimepath, (*mut u8, N, RtpCb, V) -> N);
 crt!(reovim_upcall_l4e_runtime_init, ());

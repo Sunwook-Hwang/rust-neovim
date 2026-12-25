@@ -20,13 +20,22 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch>;
-    /// What `pattern` expands to in a completion of its own: allocated text, or null.
+    /// What the pattern of `xp`, up to byte `column` of its text, completes to; the context as an
+    /// error when that has nothing to complete.
+    pub safe fn reovim_upcall_feat_cmp_expand_command_line(
+        xp: &reovim_base::expand::Expand,
+        column: usize,
+    ) -> Result<reovim_base::found_names::FoundNames, i32>;
+    /// The text that the completion of the command line replaced.
+    pub safe fn reovim_upcall_feat_cmp_cmdline_compl_pattern()
+    -> Option<std::rc::Rc<std::ffi::CString>>;
+    /// What `pattern` expands to in a completion of its own.
     pub safe fn reovim_upcall_feat_cmp_expand_text(
         context: i32,
         pattern: &core::ffi::CStr,
         options: i32,
         mode: i32,
-    ) -> *mut u8;
+    ) -> Option<std::ffi::CString>;
     /// Reads a command line that starts with `first`; none when it was left.
     pub safe fn reovim_upcall_feat_cmp_enter_command_line(
         first: i32,
@@ -53,6 +62,25 @@ unsafe extern "Rust" {
         options: i32,
         receive: &mut ReceiveMatches<'_>,
     );
+    /// Finds what `text` completes to at byte `column`.
+    pub safe fn reovim_upcall_feat_cmp_set_text_context(
+        xp: &reovim_base::expand::Expand,
+        text: &core::ffi::CStr,
+        column: usize,
+    );
+    /// The tags that `pattern` matches; the kind and the file of each too, unless only `names`.
+    pub safe fn reovim_upcall_feat_tag_expand_tags(
+        names: bool,
+        pattern: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    /// Finds the names of `func` that match.
+    pub safe fn reovim_upcall_feat_cmp_expand_generic(
+        pattern: &core::ffi::CStr,
+        xp: &reovim_base::expand::Expand,
+        matches: &mut reovim_base::found_names::NameMatches<'_>,
+        getter: &dyn Fn(&reovim_base::expand::Expand, i32) -> *mut u8,
+        escaped: bool,
+    ) -> reovim_base::found_names::FoundNames;
 }
 /// Takes the matches of one completion, which are lent for the call.
 pub type ReceiveMatches<'r> = dyn FnMut(&mut dyn ExactSizeIterator<Item = &core::ffi::CStr>) + 'r;
@@ -86,13 +114,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_feat_tag_get_tagfname(tnp: *mut c_void, first: i32, buf: *mut u8) -> i32;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void);
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_expand_tags(
-        tagnames: bool,
-        pat: *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-    ) -> i32;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_get_tags(
         list: *mut crate::value::List,
@@ -207,22 +228,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_pum_active() -> bool;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_set_cmd_context(
-        xp: &reovim_base::expand::Expand,
-        text: *mut u8,
-        length: i32,
-        column: i32,
-        use_line: i32,
-    );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_expand_cmdline(
-        xp: &reovim_base::expand::Expand,
-        text: *const u8,
-        column: i32,
-        count: *mut i32,
-        matches: *mut *mut *mut u8,
-    ) -> i32;
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_addstar(
         filename: *mut u8,
         length: usize,
@@ -273,19 +278,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_cmdline_one_key() -> bool;
     pub safe fn reovim_upcall_feat_cmp_cmdline_wants_mouse() -> bool;
     #[cfg(not(test))]
-    pub safe fn reovim_upcall_feat_cmp_cmdline_compl_pattern() -> *mut u8;
-    #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_expand_generic(
-        pat: *const u8,
-        xp: &reovim_base::expand::Expand,
-        regmatch: *mut c_void,
-        matches: *mut *mut *mut u8,
-        num_matches: *mut i32,
-        func: crate::options::OptionGetter,
-        insensitive: bool,
-    );
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_add_win_cmd_modifiers(
         buf: *mut u8,
@@ -461,6 +454,27 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_cmp_expand_generic(
+        _: &core::ffi::CStr,
+        _: &reovim_base::expand::Expand,
+        _: &mut reovim_base::found_names::NameMatches<'_>,
+        _: &dyn Fn(&reovim_base::expand::Expand, i32) -> *mut u8,
+        _: bool,
+    ) -> reovim_base::found_names::FoundNames {
+        Default::default()
+    }
+    pub fn reovim_upcall_feat_tag_expand_tags(
+        _: bool,
+        _: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
+    pub fn reovim_upcall_feat_cmp_set_text_context(
+        _xp: &reovim_base::expand::Expand,
+        _text: &core::ffi::CStr,
+        _column: usize,
+    ) {
+    }
     pub fn reovim_upcall_feat_cmp_enter_command_line(
         _first: i32,
     ) -> Option<reovim_base::command_text::EnteredText> {
@@ -488,8 +502,18 @@ mod test_stubs {
         _: &core::ffi::CStr,
         _: i32,
         _: i32,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+    ) -> Option<std::ffi::CString> {
+        None
+    }
+    pub fn reovim_upcall_feat_cmp_expand_command_line(
+        _: &reovim_base::expand::Expand,
+        _: usize,
+    ) -> Result<reovim_base::found_names::FoundNames, i32> {
+        Ok(Default::default())
+    }
+    pub fn reovim_upcall_feat_cmp_cmdline_compl_pattern() -> Option<std::rc::Rc<std::ffi::CString>>
+    {
+        None
     }
     pub fn reovim_upcall_feat_cmp_expand_matches(
         _: i32,
@@ -537,14 +561,6 @@ mod test_stubs {
         0
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_expand_tags(
-        _: bool,
-        _: *mut u8,
-        _: *mut i32,
-        _: *mut *mut *mut u8,
-    ) -> i32 {
-        0
-    }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
         _: *mut crate::value::List,
         _: *mut u8,
@@ -652,14 +668,11 @@ mod test_stubs {
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
         reovim_upcall_feat_cmp_tilde_replace(*const u8, i32, *mut *mut u8);
         reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
-        reovim_upcall_feat_cmp_set_cmd_context(&reovim_base::expand::Expand, *mut u8, i32, i32, i32);
-        reovim_upcall_feat_cmp_expand_cmdline(&reovim_base::expand::Expand, *const u8, i32, *mut i32, *mut *mut *mut u8) -> i32;
         reovim_upcall_feat_cmp_addstar(*mut u8, usize, i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_list_range(*mut *mut u8, *mut i32, *mut i32) -> i32;
         reovim_upcall_feat_cmp_script_get(*mut c_void, *mut usize) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
-        reovim_upcall_feat_cmp_expand_generic(*const u8, &reovim_base::expand::Expand, *mut c_void, *mut *mut *mut u8, *mut i32, crate::options::OptionGetter, bool);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_cmdcomplete_str_to_type(*const u8) -> i32;
         reovim_upcall_feat_cmp_cmdcomplete_type_to_str(i32, *const u8) -> *mut u8;
@@ -701,7 +714,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_cmdline_is_active() -> bool;
         reovim_upcall_feat_cmp_cmdline_one_key() -> bool;
         reovim_upcall_feat_cmp_cmdline_wants_mouse() -> bool;
-        reovim_upcall_feat_cmp_cmdline_compl_pattern() -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
         reovim_upcall_feat_cmp_expand_user_command_name(i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_command_name(i32, i32) -> *mut u8;

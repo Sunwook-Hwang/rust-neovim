@@ -45,8 +45,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_hg_changed();
     pub fn reovim_upcall_l4d_hg_init(both: B, reset: B);
     pub safe fn reovim_upcall_l4d_hg_free_all();
-    pub fn reovim_upcall_l4d_hg_set_context_cmd(xp: *mut u8, arg: *const u8);
-    pub fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
     pub safe fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
     pub safe fn reovim_upcall_l4d_hl_init();
     pub safe fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
@@ -122,12 +120,39 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4d_hg_check_group(name: &[u8]) -> N;
 }
 
+// The argument is lent here, so the Rust ABI is used.
+unsafe extern "Rust" {
+    /// Sets what the argument of `:highlight` completes to.
+    pub safe fn reovim_upcall_l4d_hg_set_context_cmd(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+    );
+}
+
+// The names that the generic completion asks for one at a time: the completion is lent, so the
+// Rust ABI is used.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
+    /// How well `text` matches `pattern`; `None` when it does not.
+    pub safe fn reovim_upcall_l4d_fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<N>;
+}
+
 #[cfg(test)]
 mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4d_hg_check_group(_: &[u8]) -> N {
         0
     }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4d_hg_get_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4d_fuzzy_score(_: &[u8], _: &[u8]) -> Option<N> {
+        None
+    }
+
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
@@ -164,8 +189,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_hg_changed();
         reovim_upcall_l4d_hg_init(B, B);
         reovim_upcall_l4d_hg_free_all();
-        reovim_upcall_l4d_hg_set_context_cmd(*mut u8, *const u8);
-        reovim_upcall_l4d_hg_get_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l2_hl_invalidate_blends();
         reovim_upcall_l2_ns_link_group(N, N, N);
         reovim_upcall_l2_dump_hl_inspect_stats();

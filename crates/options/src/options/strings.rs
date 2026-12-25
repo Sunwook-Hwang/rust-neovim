@@ -43,44 +43,66 @@ option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{su
 pub extern "C" fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"nvic")
 }
-option_cb!(reovim_expand_set_concealcursor,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"nvic".as_ptr().cast_mut().cast(),count,matches)});
+pub(crate) fn reovim_expand_set_concealcursor(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_listflag(args, b"nvic")
+}
 
 pub extern "C" fn reovim_did_set_cpoptions(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_")
 }
-option_cb!(reovim_expand_set_cpoptions,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_".as_ptr().cast_mut().cast(),count,matches)});
+pub(crate) fn reovim_expand_set_cpoptions(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_listflag(args, b"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_")
+}
 
 pub extern "C" fn reovim_did_set_formatoptions(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"tcro/q2vlb1mMBn,aw]jp")
 }
-option_cb!(reovim_expand_set_formatoptions,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"tcro/q2vlb1mMBn,aw]jp".as_ptr().cast_mut().cast(),count,matches)});
+pub(crate) fn reovim_expand_set_formatoptions(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_listflag(args, b"tcro/q2vlb1mMBn,aw]jp")
+}
 
 pub extern "C" fn reovim_did_set_mouse(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"anvichr")
 }
-option_cb!(reovim_expand_set_mouse,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"anvichr".as_ptr().cast_mut().cast(),count,matches)});
+pub(crate) fn reovim_expand_set_mouse(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_listflag(args, b"anvichr")
+}
 
 pub extern "C" fn reovim_did_set_shortmess(args: &mut OptionSet<'_>) -> *const u8 {
-    check_flags(args, &super::retired::SHM_ALL)
+    check_flags(args, super::retired::SHM_ALL)
 }
-option_cb!(reovim_expand_set_shortmess,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),super::retired::SHM_ALL.as_ptr().cast_mut(),count,matches)});
+pub(crate) fn reovim_expand_set_shortmess(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_listflag(args, super::retired::SHM_ALL)
+}
 
 pub extern "C" fn reovim_did_set_whichwrap(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"bshl<>[]~,")
 }
 // `whichwrap` has `P_COMMA`, so `,` is valid in values (`WW_ALL`) but omitted from flag completion.
-option_cb!(reovim_expand_set_whichwrap,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_listflag(args.cast(),c"bshl<>[]~".as_ptr().cast_mut().cast(),count,matches)});
+pub(crate) fn reovim_expand_set_whichwrap(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_listflag(args, b"bshl<>[]~")
+}
 
-option_cb!(reovim_expand_set_encoding,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::value::mbyte::retired::get_encoding_name,count,matches)});
-option_cb!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name,count,matches)});
-option_cb!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();*super::EXPAND_EIW=(*args).index!=ids::K_OPT_EVENTIGNORE;reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches)});
-option_cb!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();let values=super::lifecycle::reovim_get_option(super::values_option_index((*args).index)).values;reovim_expand_set_opt_string(args,values.as_ptr(),values.len(),count,matches)});
+pub(crate) fn reovim_expand_set_encoding(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_generic(args, crate::value::mbyte::retired::get_encoding_name)
+}
+pub(crate) fn reovim_expand_set_winhighlight(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    reovim_expand_set_opt_generic(
+        args,
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name,
+    )
+}
+pub(crate) fn reovim_expand_set_eventignore(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    super::retired::WINDOW_EVENTS.set(args.index != ids::K_OPT_EVENTIGNORE);
+    reovim_expand_set_opt_generic(args, super::retired::get_eventignore_name)
+}
+pub(crate) fn reovim_expand_set_str_generic(args: &mut OptionExpand<'_>) -> Option<FoundNames> {
+    let option = super::lifecycle::reovim_get_option(super::values_option_index(args.index));
+    reovim_expand_set_opt_string(args, option.values)
+}
 /// `get_fileformat_name`: the `index`th 'fileformat' value for command-line completion,
 /// NULL past the end.
-pub extern "C" fn reovim_get_fileformat_name(
-    context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_get_fileformat_name(context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     let _ = context;
     usize::try_from(index)
         .ok()
@@ -88,7 +110,7 @@ pub extern "C" fn reovim_get_fileformat_name(
         .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
 /// Name of the `index`th field of 'fillchars' for command-line completion.
-pub(crate) extern "C-unwind" fn reovim_get_fillchars_name(
+pub(crate) fn reovim_get_fillchars_name(
     _context: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
@@ -100,7 +122,7 @@ pub(crate) extern "C-unwind" fn reovim_get_fillchars_name(
         })
 }
 /// Name of the `index`th field of 'listchars' for command-line completion.
-pub(crate) extern "C-unwind" fn reovim_get_listchars_name(
+pub(crate) fn reovim_get_listchars_name(
     _context: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {

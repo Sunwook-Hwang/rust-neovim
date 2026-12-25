@@ -1010,24 +1010,24 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
     {
         return false;
     }
-    // SAFETY: `State` and completion leader C strings are live on the main thread.
-    let (leader, in_fuzzy) = unsafe {
-        let command = *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
-        let leader_ptr = if command {
-            crate::completion::boundary::reovim_cmdline_compl_pattern()
-        } else {
-            crate::input::complete::tail::reovim_ins_compl_leader()
-        };
-        if leader_ptr.is_null() || *leader_ptr == 0 {
-            return false;
-        }
-        let leader = CStr::from_ptr(leader_ptr.cast());
-        let in_fuzzy = if command {
-            crate::completion::boundary::reovim_cmdline_compl_is_fuzzy()
-        } else {
-            crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0
-        };
-        (leader, in_fuzzy)
+    let command = reovim_base::live_state::mode_state() & COMMAND_MODE != 0;
+    let replaced;
+    let (leader, in_fuzzy) = if command {
+        replaced = crate::completion::boundary::reovim_cmdline_compl_pattern();
+        (
+            replaced.as_deref().map(|text| text.as_c_str()),
+            crate::completion::boundary::reovim_cmdline_compl_is_fuzzy(),
+        )
+    } else {
+        let leader = crate::input::complete::tail::reovim_ins_compl_leader();
+        (
+            // SAFETY: the leader is null or a C string that stays while a line is drawn.
+            (!leader.is_null()).then(|| unsafe { CStr::from_ptr(leader.cast()) }),
+            crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0,
+        )
+    };
+    let Some(leader) = leader.filter(|leader| !leader.is_empty()) else {
+        return false;
     };
     let is_selected = kind == selected;
     let palette = PumMatchAttrs {

@@ -59,14 +59,32 @@ e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
-e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_get_user_func_name(
+    ctx: &reovim_base::expand::Expand,
+    idx: N,
+) -> *mut u8 {
+    eu::reovim_user_get_user_func_name(ctx, idx)
+}
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
-e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evv::variable_completion(expand, idx));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_get_user_var_name(
+    expand: &reovim_base::expand::Expand,
+    idx: N,
+) -> *mut u8 {
+    evv::variable_completion(expand, idx)
+}
 e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand),
     ee::debugger::ex_breakadd(reovim_features::ex_command::ExCommand::new(&mut *eap.cast())));
 e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, ee::debugger::reovim_debug_check_skipped(&mut *eap));
-e!(reovim_upcall_l4e_x_get_expr_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
-e!(reovim_upcall_l4e_x_get_function_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_get_expr_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
+    ee::funcs_retired::get_expr_name(xp, idx)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_get_function_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
+    ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx)
+}
 e!(reovim_upcall_l4e_x_modify_fname, (a: *mut u8, b: B, c: *mut usize, d: *mut *mut u8, e: *mut *mut u8, f: *mut usize) -> N, crate::value::fs::retired::entry_modify_fname(a, b, c, d, e, f));
 
 /// C-name exports for the builtin-function table entries defined here: the generated table in
@@ -258,7 +276,14 @@ mod c6b {
     e!(safe reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::message::get_echo_hl_id());
     e!(safe reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::message::last_set_msg(a));
     e!(reovim_upcall_l4e_e_set_argv_var, (a: V, b: N), ee::lifecycle::set_argv_var(if a.is_null() || b <= 0 { &[] } else { core::slice::from_raw_parts(a.cast::<*mut u8>(), b as usize) }));
-    e!(reovim_upcall_l4e_e_set_context_for_expr, (a: V, b: V, c: N), ee::completion::reovim_expression_context(a.cast(), b.cast(), c));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_set_context_for_expr(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+        command: N,
+    ) {
+        ee::completion::reovim_expression_context(xp, argument, command);
+    }
     e!(
         safe reovim_upcall_l4e_e_timer_teardown,
         (),

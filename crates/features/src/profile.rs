@@ -809,12 +809,8 @@ pub(crate) fn reovim_profile_completion_context(
     contexts: &[i32; 4],
 ) {
     *mode = 0;
-    let slice = arg.to_bytes();
-    let (ctx_index, pat_offset) = parse_profile_completion_context(slice);
-    expansion.context.set(contexts[ctx_index]);
-    expansion
-        .pattern
-        .set(arg.to_bytes_with_nul()[pat_offset..].as_ptr());
+    let (ctx_index, pat_offset) = parse_profile_completion_context(arg.to_bytes());
+    expansion.complete(contexts[ctx_index], arg, pat_offset);
 }
 
 pub(crate) mod report;

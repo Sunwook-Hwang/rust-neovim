@@ -393,27 +393,6 @@ macro_rules! export {
             $kernel(live_win, live_buf, $($arg),*)
         }
     };
-    (expand_bufnames $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `pattern` is null or NUL-terminated and `count_out`/`files` are null or writable.
-        #[allow(non_snake_case)]
-        pub unsafe extern "C" fn $symbol(
-            pattern: *mut u8,
-            count_out: *mut i32,
-            files: *mut *mut *mut u8,
-            options: i32,
-        ) -> i32 {
-            // SAFETY: Caller guarantees `pattern` is null or NUL-terminated and out-pointers are null or writable.
-            let (pat_cstr, count_ref, files_ref) = unsafe {
-                (
-                    (!pattern.is_null()).then(|| core::ffi::CStr::from_ptr(pattern.cast())),
-                    count_out.as_mut(),
-                    files.as_mut(),
-                )
-            };
-            $kernel(pat_cstr, count_ref, files_ref, options)
-        }
-    };
     (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C window entry point contract.
@@ -2690,7 +2669,7 @@ pub use frame::{reovim_append_arg_number, reovim_calc_percentage};
 
 pub use frame::{reovim_last_status, reovim_set_winbar_win};
 
-pub use frame::reovim_ExpandBufnames;
+pub use frame::expand_buffer_names;
 
 pub use frame::reovim_free_buf_options;
 

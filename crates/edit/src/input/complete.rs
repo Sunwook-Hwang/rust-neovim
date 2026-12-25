@@ -1741,6 +1741,10 @@ pub(crate) mod host {
             self.len() == 0
         }
 
+        pub(super) fn iter(&self) -> impl Iterator<Item = &[u8]> {
+            (0..self.len()).map(|index| self.bytes_at(index))
+        }
+
         #[inline]
         pub(super) fn bytes_at(&self, index: usize) -> &[u8] {
             if index >= self.len() {
@@ -2238,7 +2242,11 @@ pub(crate) mod host {
         // SAFETY: `pat_ptr` holds `pat.size` bytes, and the pattern the context finds is in them.
         compl_state(|state| unsafe {
             let xp = &state.expand;
-            crate::completion::reovim_set_cmd_context(xp, pat_ptr, pat.size as i32, column, 0);
+            crate::completion::set_text_context(
+                xp,
+                CStr::from_ptr(pat_ptr.cast()),
+                column as usize,
+            );
             if xp.context.get() == expansion_modes()[1] {
                 crate::upcalls::reovim_lua_expand_pat(xp);
             }
@@ -2246,33 +2254,15 @@ pub(crate) mod host {
             let col = if context == expansion_modes()[2] || context == expansion_modes()[3] {
                 column
             } else {
-                xp.pattern.get().offset_from(pat.data) as i32
+                xp.start().unwrap_or(0) as i32
             };
             (context, col)
         })
     }
 
-    #[inline]
-    pub(super) fn expand_cmdline(
-        pat: ApiString,
-        count: &mut i32,
-        matches: &mut *mut *mut u8,
-    ) -> i32 {
-        let ptr = if pat.data.is_null() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            pat.data
-        };
-        // SAFETY: `ptr` is valid for `pat.size` bytes, which the pattern of the state points into.
-        compl_state(|state| unsafe {
-            crate::completion::reovim_expand_cmdline(
-                &state.expand,
-                ptr,
-                pat.size as i32,
-                count,
-                matches,
-            )
-        })
+    /// What the pattern of the state, `length` bytes, completes to as a command line.
+    pub(super) fn expand_cmdline(length: usize) -> Option<reovim_base::found_names::FoundNames> {
+        compl_state(|state| crate::completion::expand_command_line(&state.expand, length)).ok()
     }
 
     #[inline]
@@ -4550,12 +4540,15 @@ pub unsafe fn reovim_ins_compl_add_infercase(
     )
 }
 
-fn add_wild_matches(wm: &host::WildMatches, slash_mode: CompleteSlashMode, ic: bool) {
+fn add_wild_matches<'m>(
+    names: impl Iterator<Item = &'m [u8]>,
+    slash_mode: CompleteSlashMode,
+    ic: bool,
+) {
     let mut direction = compl_state(|s| s.direction.get());
     let flags = 32 | if ic { 16 } else { 0 };
     let mut scratch = Vec::new();
-    for index in 0..wm.len() {
-        let raw = wm.bytes_at(index);
+    for raw in names {
         let bytes = if slash_mode == CompleteSlashMode::Default {
             raw
         } else {
@@ -7156,7 +7149,7 @@ fn get_next_tag_completion() {
         && count > 0
     {
         let wm = host::WildMatches::from_raw(matches, count);
-        add_wild_matches(&wm, CompleteSlashMode::Default, new_ic);
+        add_wild_matches(wm.iter(), CompleteSlashMode::Default, new_ic);
     }
     reovim_base::editor_globals::set_g_tag_at_cursor(0);
     reovim_base::option_values::IGNORECASE.set(old_ic);
@@ -8623,11 +8616,12 @@ fn get_next_default_completion(
 }
 
 fn get_next_cmdline_completion() {
-    let mut count = 0;
-    let mut matches = ptr::null_mut();
-    if host::expand_cmdline(compl_pattern(), &mut count, &mut matches) == -1 {
-        let wm = host::WildMatches::from_raw(matches, count);
-        add_wild_matches(&wm, CompleteSlashMode::Default, false);
+    if let Some(found) = host::expand_cmdline(compl_pattern().size) {
+        add_wild_matches(
+            found.names().map(CStr::to_bytes),
+            CompleteSlashMode::Default,
+            false,
+        );
     }
 }
 
@@ -8637,7 +8631,7 @@ fn get_next_spell_completion(line: i32) {
     if count > 0 {
         let ic = host::ComplGlobals::read().ignore_case;
         let wm = host::WildMatches::from_raw(matches, count);
-        add_wild_matches(&wm, CompleteSlashMode::Default, ic);
+        add_wild_matches(wm.iter(), CompleteSlashMode::Default, ic);
     } else {
         host::xfree(matches.cast());
     }
@@ -8970,7 +8964,7 @@ fn get_next_filename_completion() {
         return;
     }
     if !wm.is_empty() {
-        add_wild_matches(&wm, slash_mode, ic);
+        add_wild_matches(wm.iter(), slash_mode, ic);
     }
 }
 

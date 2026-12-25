@@ -18,6 +18,12 @@ use core::ffi::c_void;
 #[cfg(not(test))]
 unsafe extern "Rust" {
     pub safe fn reovim_lua_funcref_text(reference: i32) -> std::ffi::CString;
+    /// Calls the Lua completion function of a user command; `result` gets what it returns.
+    pub safe fn reovim_lua_user_expand(xp: &reovim_base::expand::Expand, result: &mut Value);
+    /// Lets `vim._expand_pat` find the matches of a Lua command and where they start.
+    pub safe fn reovim_lua_expand_pat(xp: &reovim_base::expand::Expand);
+    /// The names the last `reovim_lua_expand_pat` found.
+    pub safe fn reovim_lua_expand_get_matches() -> Option<reovim_base::found_names::FoundNames>;
 }
 
 #[cfg(not(test))]
@@ -60,9 +66,6 @@ unsafe extern "C-unwind" {
         arena: *mut Arena,
         error: *mut ApiError,
     ) -> ApiObject;
-    pub fn reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value);
-    pub fn reovim_lua_expand_pat(xp: &reovim_base::expand::Expand);
-    pub fn reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32;
     pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
     pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
     pub fn reovim_lua_func_exists(name: *const u8) -> bool;
@@ -119,6 +122,15 @@ mod test_stubs {
             )*
         };
     }
+    pub fn reovim_lua_user_expand(xp: &reovim_base::expand::Expand, result: &mut Value) {
+        unreachable!("reovim_lua_user_expand is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_expand_pat(xp: &reovim_base::expand::Expand) {
+        unreachable!("reovim_lua_expand_pat is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_expand_get_matches() -> Option<reovim_base::found_names::FoundNames> {
+        unreachable!("reovim_lua_expand_get_matches is not linked in reovim-state --lib unit tests")
+    }
     pub fn reovim_lua_funcref_text(reference: i32) -> std::ffi::CString {
         unreachable!("reovim_lua_funcref_text is not linked in reovim-state --lib unit tests")
     }
@@ -133,9 +145,6 @@ mod test_stubs {
         reovim_lua_typval_callable(ref_: i32, count: i32, args: *mut Value, result: *mut Value) -> i32;
         reovim_lua_call_ref_ctx(fast: bool, ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         reovim_lua_call_ref(ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
-        reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value);
-        reovim_lua_expand_pat(xp: &reovim_base::expand::Expand);
-        reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32;
         reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
         reovim_lua_set_sctx(current: *mut ScriptContext);
         reovim_lua_func_exists(name: *const u8) -> bool;

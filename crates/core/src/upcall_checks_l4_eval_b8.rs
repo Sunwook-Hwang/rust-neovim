@@ -22,8 +22,8 @@ macro_rules! r {
 }
 
 c!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (*mut u8, *mut *mut u8, *mut N) -> *mut u8);
-c!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
-c!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
+r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
 c!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (N) -> B);
 c!(reovim_upcall_l4e_cmd_exists, (U) -> N);
@@ -72,7 +72,7 @@ c!(reovim_upcall_l4e_free_findfunc_opt, ());
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
 c!(reovim_upcall_l4e_excmd_get_cmdidx, (U, usize) -> N);
 c!(reovim_upcall_l4e_execute_cmd, (V, V, B) -> N);
-c!(reovim_upcall_l4e_expand_argopt, (*mut u8, &reovim_base::expand::Expand, V, *mut *mut *mut u8, *mut N) -> N);
+r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
 c!(reovim_upcall_l4e_expand_findfunc, (*mut u8, *mut *mut *mut u8, *mut N) -> N);
 c!(reovim_upcall_l4e_skip_cmd_arg, (*mut u8, B) -> *mut u8);
 c!(reovim_upcall_l4e_undo_cmdmod, (V));

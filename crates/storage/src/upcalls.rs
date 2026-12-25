@@ -172,13 +172,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut c_void);
     // PR A4k (`paths` core 9 modules)
-    pub fn reovim_upcall_l4e_globpath(
-        a: *mut u8,
-        b: *mut u8,
-        c: *mut reovim_base::array_host::GArray,
-        d: i32,
-        e: bool,
-    );
     pub fn reovim_upcall_l4e_e_eval_to_string(a: *mut c_void, b: bool, c: bool) -> *mut c_void;
     pub fn reovim_upcall_l4e_eval_filename(
         a: *mut u8,
@@ -393,4 +386,16 @@ unsafe extern "C-unwind" {
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).
 pub fn arabic_shaping() -> bool {
     reovim_base::live_state::arabic_shaping()
+}
+
+// The lists are lent here, so the Rust ABI is used.
+unsafe extern "Rust" {
+    /// Adds the files that `file` matches in each directory of `path`.
+    pub safe fn reovim_upcall_l4e_globpath(
+        path: &[u8],
+        file: &[u8],
+        found: &mut reovim_base::found_names::FoundNames,
+        options: i32,
+        directories: bool,
+    );
 }

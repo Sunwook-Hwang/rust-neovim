@@ -226,12 +226,6 @@ pub(in crate::completion) const EA_LINE2: usize = 88;
 pub(in crate::completion) const EA_ADDR_TYPE: usize = 92;
 pub(in crate::completion) const EA_REGNAME: usize = 128;
 pub(in crate::completion) const EA_USERIDX: usize = 156;
-/// `expand_T` offsets: `xp_pattern`, `xp_context`, `xp_arg`, `xp_luaref`, `xp_script_ctx`.
-pub(in crate::completion) const XP_PATTERN: usize = 0;
-pub(in crate::completion) const XP_CONTEXT: usize = 8;
-pub(in crate::completion) const XP_ARG: usize = 32;
-pub(in crate::completion) const XP_LUAREF: usize = 40;
-pub(in crate::completion) const XP_SCRIPT_CTX: usize = 48;
 /// `cmdmod_T` offsets: `cmod_flags`, `cmod_split`, `cmod_tab`, `cmod_verbose`.
 pub(in crate::completion) const CMOD_FLAGS_AT: usize = 0;
 pub(in crate::completion) const CMOD_SPLIT_AT: usize = 4;
@@ -444,39 +438,27 @@ fn modifiers(cmod: *const c_void) -> CommandModifiers {
 }
 
 /// `char *get_user_commands(expand_T *xp, int idx)`
-pub extern "C-unwind" fn get_user_commands(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
+pub fn get_user_commands(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_user_commands(idx)
 }
 
 /// `char *get_user_cmd_addr_type(expand_T *xp, int idx)`
-pub extern "C-unwind" fn get_user_cmd_addr_type(
-    _xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn get_user_cmd_addr_type(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_addr_type(idx)
 }
 
 /// `char *get_user_cmd_flags(expand_T *xp, int idx)`
-pub extern "C-unwind" fn get_user_cmd_flags(
-    _xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn get_user_cmd_flags(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_flags(idx)
 }
 
 /// `char *get_user_cmd_nargs(expand_T *xp, int idx)`
-pub extern "C-unwind" fn get_user_cmd_nargs(
-    _xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn get_user_cmd_nargs(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_nargs(idx)
 }
 
 /// `char *get_user_cmd_complete(expand_T *xp, int idx)`
-pub extern "C-unwind" fn get_user_cmd_complete(
-    _xp: &reovim_base::expand::Expand,
-    idx: i32,
-) -> *mut u8 {
+pub fn get_user_cmd_complete(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_complete(idx)
 }
 

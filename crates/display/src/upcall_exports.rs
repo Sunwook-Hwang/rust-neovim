@@ -95,8 +95,22 @@ e!(
     (),
     crate::highlight_group::boundary::reovim_group_free_highlight()
 );
-e!(reovim_upcall_l4d_hg_set_context_cmd, (xp: *mut u8, arg: *const u8), crate::highlight_group::retired::set_context_in_highlight_cmd(xp, arg));
-e!(safe reovim_upcall_l4d_hg_get_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
+/// Sets what the argument of `:highlight` completes to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_hg_set_context_cmd(
+    xp: &reovim_base::expand::Expand,
+    argument: &core::ffi::CStr,
+) {
+    crate::highlight_group::retired::set_context_in_highlight_cmd(xp, argument);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<N> {
+    crate::fuzzy::fuzzy_score(text, pattern)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
+    crate::highlight_group::retired::get_highlight_name(xp, idx)
+}
 
 // Moved L2 highlight::core upcall exports.
 e!(

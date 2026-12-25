@@ -33,13 +33,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
-    pub fn reovim_upcall_l4e_globpath(
-        a: *mut u8,
-        b: *mut u8,
-        c: *mut crate::garray::GArray,
-        d: N,
-        e: B,
-    );
     pub fn reovim_upcall_l4e_ex_comclear(a: V);
     pub fn reovim_upcall_l4e_uc_clear(a: V);
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
@@ -55,16 +48,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_time_init(a: U, b: U);
     pub fn reovim_upcall_l4e_time_start(a: U);
     pub fn reovim_upcall_l4e_estack_push(a: N, b: *mut u8, c: N) -> V;
-    pub fn reovim_upcall_l4e_expand_runtime_cmd(a: *mut u8, b: *mut N, c: *mut *mut *mut u8) -> N;
-    pub fn reovim_upcall_l4e_expand_packadd_dir(a: *mut u8, b: *mut N, c: *mut *mut *mut u8) -> N;
-    pub fn reovim_upcall_l4e_expand_rt_dir(
-        a: *mut u8,
-        b: N,
-        c: *mut N,
-        d: *mut *mut *mut u8,
-        e: *mut *mut u8,
-    ) -> N;
-    pub fn reovim_upcall_l4e_set_ctx_runtime_cmd(a: V, b: U);
     pub fn reovim_upcall_l4e_runtimepath_default(a: B) -> *mut u8;
     pub fn reovim_upcall_l4e_do_in_runtimepath(a: *mut u8, b: N, c: RtpCb, d: V) -> N;
     pub safe fn reovim_upcall_l4e_runtime_init();
@@ -108,13 +91,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
     pub fn reovim_upcall_l4e_excmd_get_cmdidx(a: U, b: usize) -> N;
     pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
-    pub fn reovim_upcall_l4e_expand_argopt(
-        a: *mut u8,
-        b: &reovim_base::expand::Expand,
-        c: V,
-        d: *mut *mut *mut u8,
-        e: *mut N,
-    ) -> N;
     pub fn reovim_upcall_l4e_expand_findfunc(a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N;
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
@@ -266,7 +242,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
     pub safe fn reovim_upcall_l4e_e_last_set_msg(a: ScriptContext);
     pub fn reovim_upcall_l4e_e_set_argv_var(a: V, b: N);
-    pub fn reovim_upcall_l4e_e_set_context_for_expr(a: V, b: V, c: N);
     pub safe fn reovim_upcall_l4e_e_timer_teardown();
     pub safe fn reovim_upcall_l4e_e_gc_collect(a: B) -> B;
     pub fn reovim_upcall_l4e_e_gc_item(a: *mut Tv, b: N, c: V, d: V) -> B;
@@ -287,10 +262,6 @@ unsafe extern "C-unwind" {
         b: *mut *mut u8,
         c: *mut N,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4e_cmd_get_arglist_name(a: &reovim_base::expand::Expand, b: N)
-    -> *mut u8;
-    pub fn reovim_upcall_l4e_cmd_get_command_name(a: &reovim_base::expand::Expand, b: N)
-    -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
     pub safe fn reovim_upcall_l4e_cmd_set_ref_in_findfunc(a: N) -> B;
     pub fn reovim_upcall_l4e_cmd_exists(a: U) -> N;
@@ -350,22 +321,9 @@ unsafe extern "C-unwind" {
     ) -> N;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
-    pub fn reovim_upcall_l4e_x_get_user_func_name(
-        ctx: &reovim_base::expand::Expand,
-        idx: N,
-    ) -> *mut u8;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
-    pub fn reovim_upcall_l4e_x_get_user_var_name(
-        expand: &reovim_base::expand::Expand,
-        idx: N,
-    ) -> *mut u8;
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
     pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut ExCommand) -> B;
-    pub fn reovim_upcall_l4e_x_get_expr_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_get_function_name(
-        xp: &reovim_base::expand::Expand,
-        idx: N,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
@@ -380,7 +338,7 @@ unsafe extern "C-unwind" {
     ) -> N;
 }
 
-// References of callbacks and functions: both sides are Rust, so the reference types say what each one needs.
+// References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
     /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
@@ -405,11 +363,137 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_x_refuses_function(dict: &Dict, name: &core::ffi::CStr) -> B;
+    /// Sets what the expression argument of `command` completes to.
+    pub safe fn reovim_upcall_l4e_e_set_context_for_expr(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+        command: N,
+    );
+    /// Sets what the argument of `:runtime` completes to.
+    pub safe fn reovim_upcall_l4e_set_ctx_runtime_cmd(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+    );
+}
+
+// The names that the generic completion asks for one at a time: the completion is lent, so the
+// Rust ABI is used.
+unsafe extern "Rust" {
+    /// Adds the files that `file` matches in each directory of `path`.
+    pub safe fn reovim_upcall_l4e_globpath(
+        path: &[u8],
+        file: &[u8],
+        found: &mut reovim_base::found_names::FoundNames,
+        options: N,
+        directories: B,
+    );
+    /// The scripts in the runtime directories `names` that start with `pattern`.
+    pub safe fn reovim_upcall_l4e_expand_rt_dir(
+        pattern: &core::ffi::CStr,
+        flags: N,
+        names: &[&core::ffi::CStr],
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    /// The optional packages that start with `pattern`.
+    pub safe fn reovim_upcall_l4e_expand_packadd_dir(
+        pattern: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    /// What the argument `pattern` of `:runtime` completes to.
+    pub safe fn reovim_upcall_l4e_expand_runtime_cmd(
+        pattern: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    pub safe fn reovim_upcall_l4e_expand_argopt(
+        typed: &core::ffi::CStr,
+        xp: &reovim_base::expand::Expand,
+        matches: &mut reovim_base::found_names::NameMatches<'_>,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    pub safe fn reovim_upcall_l4e_cmd_get_arglist_name(
+        a: &reovim_base::expand::Expand,
+        b: N,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_cmd_get_command_name(
+        a: &reovim_base::expand::Expand,
+        b: N,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_x_get_user_func_name(
+        ctx: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_x_get_user_var_name(
+        expand: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_x_get_expr_name(
+        xp: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
+    pub safe fn reovim_upcall_l4e_x_get_function_name(
+        xp: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_globpath(
+        _: &[u8],
+        _: &[u8],
+        _: &mut reovim_base::found_names::FoundNames,
+        _: N,
+        _: B,
+    ) {
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_expand_argopt(
+        _: &core::ffi::CStr,
+        _: &reovim_base::expand::Expand,
+        _: &mut reovim_base::found_names::NameMatches<'_>,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_cmd_get_arglist_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_cmd_get_command_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_x_get_user_func_name(
+        _: &reovim_base::expand::Expand,
+        _: N,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_x_get_user_var_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_x_get_expr_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_x_get_function_name(_: &reovim_base::expand::Expand, _: N) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+
     #[allow(unused_imports)]
     use super::*;
     /// `chartab` is a 256-byte class table; message tests write into it.
@@ -528,13 +612,9 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
-        reovim_upcall_l4e_x_get_user_func_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_x_get_user_var_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
         reovim_upcall_l4e_x_dbg_check_skipped(*mut ExCommand) -> B;
-        reovim_upcall_l4e_x_get_expr_name(&reovim_base::expand::Expand, N) -> *mut u8;
-        reovim_upcall_l4e_x_get_function_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);
@@ -553,15 +633,12 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_exists(U) -> N;
         reovim_upcall_l4e_cmd_find_cmdline_var(U, *mut usize) -> isize;
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
-        reovim_upcall_l4e_cmd_get_arglist_name(&reovim_base::expand::Expand, N) -> *mut u8;
-        reovim_upcall_l4e_cmd_get_command_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_do_ecmd(N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
-        reovim_upcall_l4e_expand_argopt(*mut u8, &reovim_base::expand::Expand, V, *mut *mut *mut u8, *mut N) -> N;
         reovim_upcall_l4e_expand_filename(*mut Exarg, *mut *mut u8, *mut U) -> N;
         reovim_upcall_l4e_expand_findfunc(*mut u8, *mut *mut *mut u8, *mut N) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
@@ -602,7 +679,6 @@ mod link_test_stubs_split {
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
         reovim_upcall_l4e_estack_push(N, *mut u8, N) -> V;
-        reovim_upcall_l4e_globpath(*mut u8, *mut u8, *mut crate::garray::GArray, N, B);
         reovim_upcall_l4e_uc_clear(V);
     }
     crate::upcall_link_test_stubs! {

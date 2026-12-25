@@ -92,17 +92,17 @@ check_upcall!(
 check_upcall!(
     reovim_lua_user_expand,
     executor::reovim_lua_user_expand,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut Value)
+    fn(&reovim_base::expand::Expand, &mut Value)
 );
 check_upcall!(
     reovim_lua_expand_pat,
     executor::reovim_lua_expand_pat,
-    unsafe extern "C-unwind" fn(&reovim_base::expand::Expand)
+    fn(&reovim_base::expand::Expand)
 );
 check_upcall!(
     reovim_lua_expand_get_matches,
     executor::reovim_lua_expand_get_matches,
-    unsafe extern "C-unwind" fn(*mut i32, *mut *mut *mut u8) -> i32
+    fn() -> Option<reovim_base::found_names::FoundNames>
 );
 check_upcall!(
     reovim_lua_execute_on_key,

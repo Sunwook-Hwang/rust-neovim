@@ -512,10 +512,7 @@ pub(crate) fn reovim_cmd_get_bad_opt(bytes: &[u8], e: &mut Exarg) -> bool {
     true
 }
 /// Returns the completion candidate name for `++bad=` at `index`, or null when out of range.
-pub extern "C-unwind" fn reovim_cmd_get_bad_name(
-    _context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_cmd_get_bad_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     match index {
         0 => c"?".as_ptr(),
         1 => c"keep".as_ptr(),
@@ -526,10 +523,7 @@ pub extern "C-unwind" fn reovim_cmd_get_bad_name(
     .cast()
 }
 /// Returns the completion candidate name for `++` option arguments at `index`, or null when out of range.
-pub extern "C-unwind" fn reovim_cmd_get_argopt_name(
-    _context: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
+pub fn reovim_cmd_get_argopt_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     match index {
         0 => c"fileformat=".as_ptr(),
         1 => c"encoding=".as_ptr(),
