@@ -81,14 +81,18 @@ const fn new_garray(itemsize: i32, growsize: i32) -> GArray {
     }
 }
 
-/// Pure Safe Rust binary search in a sorted `Fold` slice.
+/// Pure Safe Rust binary search in a `Fold` slice.
 /// Returns `Ok(idx)` when `line` falls inside `folds[idx]`, or `Err(insert_idx)` otherwise.
+///
+/// The slice is not always sorted: a filter or `:move` shifts folds past those that the new lines
+/// already have, until the next update repairs the list. What is found then, and so what the update
+/// makes of the list, depends on which folds are looked at: look at the same ones as nvim.
 #[inline]
 fn find_fold_index(folds: &[Fold], line: i32) -> Result<usize, usize> {
     let mut low = 0usize;
     let mut high = folds.len();
     while low < high {
-        let mid = low + (high - low) / 2;
+        let mid = (low + high - 1) / 2;
         let f = &folds[mid];
         if f.top > line {
             high = mid;
