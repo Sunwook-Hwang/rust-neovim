@@ -219,6 +219,8 @@ impl Tui {
     }
     pub(crate) fn ui_send(&mut self, content: &[u8]) {
         self.tty.write(&[content], c"tui_ui_send");
+        // The truecolor probe sets a colour, for one.
+        self.forget_attrs();
     }
 
     pub(super) fn terminfo_out(&mut self, what: Cap) {

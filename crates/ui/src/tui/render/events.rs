@@ -156,7 +156,14 @@ impl Tui {
     }
 
     fn flush_row(&mut self, row: i32, left: i32, right: i32) {
-        let cells = &self.grid.row_slice(row as usize)[left as usize..right as usize];
+        let line = self.grid.row_slice(row as usize);
+        // The text may have changed since the region was marked: a double-width character that now
+        // crosses its edge is printed whole, its second cell alone moves the terminal's cursor by
+        // nothing.
+        let second_half = |col: i32| line.get(col as usize).is_some_and(|cell| cell.data == 0);
+        let left = left - i32::from(left > 0 && second_half(left));
+        let right = right + i32::from(second_half(right));
+        let cells = &line[left as usize..right as usize];
         let attr = cells[cells.len() - 1].attr;
         let blank = cells
             .iter()

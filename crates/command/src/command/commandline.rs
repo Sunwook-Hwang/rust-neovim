@@ -621,6 +621,8 @@ pub(crate) struct CompiledBody {
     /// The function is `abort`: an error ends it.
     aborts: bool,
     entered_nesting: bool,
+    /// What `emsg_silent` was at the outermost open `:try`; it is 0 at the ones inside.
+    silent: i32,
     /// The frame of the statement between `run_pre` and `run_post`.
     statement: Option<super::execution::CommandFrame>,
 }
@@ -650,6 +652,7 @@ impl CompiledBody {
                     stack: ConditionalStack::default(),
                     aborts,
                     entered_nesting: false,
+                    silent: 0,
                     statement: None,
                 },
             );
@@ -728,8 +731,14 @@ impl CompiledBody {
         }
     }
 
-    /// `:try`: errors inside now convert to exceptions.
+    /// `:try`: errors inside now convert to exceptions, also when ":silent!" runs the function.
     pub(crate) fn enter_try(&mut self) {
+        if self.stack.try_level == 0 {
+            self.silent = reovim_base::editor_globals::emsg_silent();
+            if self.silent != 0 {
+                reovim_base::editor_globals::set_emsg_silent(0);
+            }
+        }
         self.stack.try_level += 1;
         reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
     }
@@ -749,7 +758,8 @@ impl CompiledBody {
     /// Leaving a `:try` region (errors in its `:finally` were still inside it). At
     /// `:endtry` (`resume`) the pending state comes back unless the clause raised its
     /// own; leaving the clause by `:return`, an error or an exception discards it, as
-    /// `cleanup_conditionals` does. Returns `true` when the body must stop.
+    /// `cleanup_conditionals` does. ":silent!" counts again from here on. Returns `true` when the
+    /// body must stop.
     ///
     /// # Safety
     /// Main thread, between `begin` and `end`, once per `enter_try`.
@@ -758,6 +768,9 @@ impl CompiledBody {
         unsafe {
             self.stack.try_level -= 1;
             reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
+            if self.stack.try_level == 0 && self.silent != 0 {
+                reovim_base::editor_globals::set_emsg_silent(self.silent);
+            }
             if let Some(pending) = pending {
                 let own = reovim_base::editor_globals::did_emsg() != 0
                     || reovim_base::editor_globals::got_int()

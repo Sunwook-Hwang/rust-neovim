@@ -83,7 +83,7 @@ impl Tui {
 
     fn query_extended_underline(&mut self) {
         self.out(b"\x1b[0m\x1b[4:3m\x1bP$qm\x1b\\");
-        self.print_attr_id = -1;
+        self.forget_attrs();
     }
     pub(crate) fn enable_extended_underline(&mut self) {
         self.ti

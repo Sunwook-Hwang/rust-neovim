@@ -82,6 +82,12 @@ impl Tui {
             }
     }
 
+    /// Something else than `update_attrs` set attributes: the next cell printed resets them.
+    pub(super) fn forget_attrs(&mut self) {
+        self.print_attr_id = -1;
+        self.default_attr = false;
+    }
+
     pub(super) fn update_attrs(&mut self, id: i32) {
         let rgb = self.rgb;
         let prev = self.print_attr_id;
