@@ -1844,26 +1844,6 @@ fn transstr_len_bytes(
     len
 }
 
-fn transstr_len_host(bytes: &[u8], untab: bool) -> usize {
-    host::with_chartab_state(|chartab, _| {
-        transstr_len_bytes(
-            bytes,
-            untab,
-            chartab,
-            |c| crate::unicode::isprint_with_chartab(c, chartab),
-            translation_step,
-        )
-    })
-}
-
-/// # Safety
-/// `source` must be a valid NUL-terminated string.
-pub unsafe extern "C" fn reovim_transstr_len(source: *const u8, untab: bool) -> usize {
-    // SAFETY: `source` is a valid NUL-terminated string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    transstr_len_host(bytes, untab)
-}
-
 #[inline]
 fn translate_byte_pure(
     byte: u8,
@@ -2077,39 +2057,6 @@ pub fn str_foldcase(input: &[u8], max_len: Option<usize>) -> Vec<u8> {
         |c, buf| crate::unicode::char2bytes_slice(c, buf),
         |rest| step_slice(rest, true),
     )
-}
-
-/// # Safety
-/// `source` is valid for `original_len` bytes; when non-null, `buffer` has `capacity` writable bytes.
-pub unsafe extern "C" fn reovim_str_foldcase(
-    source: *const u8,
-    original_len: i32,
-    buffer: *mut u8,
-    capacity: i32,
-) -> *mut u8 {
-    let allocated = buffer.is_null();
-    let mut len = original_len.max(0) as usize;
-    let max_len = if allocated {
-        None
-    } else {
-        let cap = (capacity - 1).max(0) as usize;
-        if len > cap {
-            len = cap;
-        }
-        Some(cap)
-    };
-    // SAFETY: `source` is valid for `len` readable bytes.
-    let input = unsafe { core::slice::from_raw_parts(source, len) };
-    let folded = str_foldcase(input, max_len);
-    if allocated {
-        alloc_nul_terminated(&folded)
-    } else {
-        // SAFETY: `buffer` has `capacity` writable bytes, exceeding `folded.len() + 1`.
-        let out = unsafe { core::slice::from_raw_parts_mut(buffer, capacity.max(0) as usize) };
-        out[..folded.len()].copy_from_slice(&folded);
-        out[folded.len()] = 0;
-        buffer
-    }
 }
 
 /// # Safety
@@ -2663,26 +2610,6 @@ pub(super) fn check_printf_format(format: &core::ffi::CStr, given: usize) -> Opt
         ),
     };
     None
-}
-
-/// # Safety
-/// `cursor` must satisfy `reovim_getdigits` invariants.
-pub unsafe extern "C" fn reovim_getdigits_long(
-    cursor: *mut *mut u8,
-    strict: bool,
-    default: core::ffi::c_long,
-) -> core::ffi::c_long {
-    // SAFETY: `cursor` obeys `reovim_getdigits` invariants.
-    let number = unsafe { reovim_getdigits(cursor, strict, default) };
-    if core::mem::size_of::<core::ffi::c_long>() < core::mem::size_of::<i64>() {
-        let valid = core::ffi::c_long::try_from(number).is_ok();
-        if strict {
-            debug_assert!(valid);
-        } else if !valid {
-            return default;
-        }
-    }
-    number as core::ffi::c_long
 }
 
 pub fn reovim_f_str2list(args: &mut [Value], ret: &mut Value) {
