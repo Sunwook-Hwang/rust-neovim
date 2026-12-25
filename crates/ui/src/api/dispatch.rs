@@ -26,11 +26,10 @@ pub unsafe extern "C" fn lookup(name: *const u8, n: usize, err: *mut Error) -> H
                 }
             }
         }
-        let text = if n == 0 {
+        let text = if n == 0 || name.is_null() {
             &b"<empty>"[..]
         } else {
-            let span = helpers::reovim_api_cstrn_as_string(name.cast_mut(), n);
-            core::slice::from_raw_parts(span.data, span.size)
+            helpers::truncate_at_nul(core::slice::from_raw_parts(name, n))
         };
         let mut message = Vec::with_capacity(b"Invalid method: ".len() + text.len());
         message.extend_from_slice(b"Invalid method: ");

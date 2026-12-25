@@ -392,33 +392,6 @@ fn format_exception_error(name: &[u8], line: i32, value: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(crate) unsafe fn invalid(
-    err: &mut Error,
-    name: *const u8,
-    text: *const u8,
-    n: i64,
-    quote: bool,
-) {
-    // SAFETY: Caller passes NUL-terminated `name` and optional NUL-terminated `text`.
-    let (name_bytes, text_bytes) = unsafe { (bytes(name), (!text.is_null()).then(|| bytes(text))) };
-    set_invalid_bytes(err, name_bytes, text_bytes, n, quote);
-}
-pub(crate) unsafe fn expected(
-    err: &mut Error,
-    name: *const u8,
-    want: *const u8,
-    actual: *const u8,
-) {
-    // SAFETY: Caller passes NUL-terminated `name`/`want` and optional NUL-terminated `actual`.
-    let (name_bytes, want_bytes, actual_bytes) = unsafe {
-        (
-            bytes(name),
-            bytes(want),
-            (!actual.is_null()).then(|| bytes(actual)),
-        )
-    };
-    set_expected_bytes(err, name_bytes, want_bytes, actual_bytes);
-}
 /// Strongly-typed Neovim API `ObjectType` discriminant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ApiObjectKind {
@@ -501,12 +474,11 @@ fn decode_bool_value(decoded: Option<ApiValue<'_>>, nil_value: bool) -> Option<b
     }
 }
 
-pub(crate) fn typename(kind: i32) -> *const u8 {
+pub(crate) fn typename(kind: i32) -> &'static [u8] {
     ApiObjectKind::from_raw(kind)
         .unwrap_or_else(|| std::process::abort())
         .type_name()
-        .as_ptr()
-        .cast()
+        .to_bytes()
 }
 fn format_item_label(name: &[u8]) -> Vec<u8> {
     let mut label = Vec::with_capacity(name.len() + 7);
@@ -861,14 +833,6 @@ pub unsafe extern "C" fn cstr(p: *const u8) -> String {
 pub(crate) unsafe fn string_cstr(s: String) -> *mut u8 {
     // SAFETY: Caller supplies a valid `ApiString` (`s.data` readable for `s.size` bytes).
     unsafe { allocation::reovim_xstrndup(s.data, s.size) }
-}
-pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
-    if n == 0 || p.is_null() {
-        return empty_string();
-    }
-    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
-    let size = truncate_at_nul(unsafe { core::slice::from_raw_parts(p, n) }).len();
-    String { data: p, size }
 }
 fn split_line_spans(bytes: &[u8], crlf: bool, mut push_span: impl FnMut((usize, usize))) {
     let mut i = 0;
@@ -1749,9 +1713,6 @@ pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
 /// # Safety
 /// Host and arguments follow the original Native API's layout and ownership contract.
 pub use arena_dict as reovim_api_arena_dict;
-/// # Safety
-/// Follow the original Native bounded string contract.
-pub use borrowed_n as reovim_api_cstrn_as_string;
 /// # Safety
 /// Host and arguments follow the original Native API's layout and ownership contract.
 pub use copy_string as reovim_api_copy_string;

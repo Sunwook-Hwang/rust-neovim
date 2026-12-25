@@ -127,17 +127,17 @@ callback!(reovim_api_indirect_reovim_window_switch_error,(error:*mut Error,handl
 callback!(reovim_api_indirect_reovim_highlight_id_error,(error:*mut Error)->(),{helpers::set_error(&mut *error,1,b"Highlight id out of bounds")});
 callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{helpers::set_error(&mut *error,0,format!("Invalid attribute id: {id}").as_bytes())});
 callback!(reovim_api_indirect_reovim_hl_dictionary_error,(error:*mut Error,code:i32,key:*const u8,text:*const u8)->(),{match code{
-0=>helpers::invalid(&mut *error,c"highlight color".as_ptr().cast(),text,0,true),
-1=>helpers::expected(&mut *error,key,c"String or Integer".as_ptr().cast(),core::ptr::null()),
+0=>helpers::invalid_cstr(&mut *error,c"highlight color",(!text.is_null()).then(||helpers::bytes(text)),0,true),
+1=>helpers::set_expected_bytes(&mut *error,helpers::bytes(key),b"String or Integer",None),
 2=>helpers::set_out_of_range(&mut *error,c"blend"),
 3=>{let msg=format_single_percent_s(b"Invalid Key: '%s'",Some(helpers::bytes(key)));helpers::set_error(&mut *error,1,&msg)},_=>()}});
-callback!(reovim_api_indirect_reovim_lua_type_error,(error:*mut Error,kind:i32,table:bool)->(),{let kind_name=if table{helpers::bytes(helpers::typename(kind))}else{b""};let msg=format_lua_type_error(kind_name,kind,table);helpers::set_error(&mut *error,1,&msg)});
+callback!(reovim_api_indirect_reovim_lua_type_error,(error:*mut Error,kind:i32,table:bool)->(),{let kind_name=if table{helpers::typename(kind)}else{b""};let msg=format_lua_type_error(kind_name,kind,table);helpers::set_error(&mut *error,1,&msg)});
 callback!(reovim_api_indirect_reovim_lua_key_error,(error:*mut Error,key:*const u8,length:usize)->(),{let slice=if length==0||key.is_null(){&[][..]}else{core::slice::from_raw_parts(key,length)};let msg=format_bounded_c_prefix(b"invalid key: ",slice);helpers::set_error(&mut *error,1,&msg)});
 callback!(reovim_api_indirect_reovim_lua_runtime_error,(error:*mut Error,kind:i32,length:usize,text:*const u8)->(),{let slice=if length==0||text.is_null(){&[][..]}else{core::slice::from_raw_parts(text,length)};let msg=format_bounded_c_prefix(b"Lua: ",slice);helpers::set_error(&mut *error,kind,&msg)});
 callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(&mut *error,0,format!("error converting argument {argument}").as_bytes())});
 callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(&mut *error,1,format!("Invalid channel: {channel}").as_bytes())});
 callback!(reovim_api_indirect_reovim_mapping_api_error,(error:*mut Error,validation:bool,message:*const u8,argument:*const u8)->(),{let arg=if argument.is_null(){None}else{Some(helpers::bytes(argument))};let msg=format_single_percent_s(helpers::bytes(message),arg);helpers::set_error(&mut *error,i32::from(validation),&msg)});
-callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Error,name:*const u8)->(),{helpers::invalid(&mut *error,c"option (not found)".as_ptr().cast(),name,0,true)});
+callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Error,name:*const u8)->(),{helpers::invalid_cstr(&mut *error,c"option (not found)",(!name.is_null()).then(||helpers::bytes(name)),0,true)});
 callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i64)->(),{helpers::set_invalid_num(&mut *error,c"window handle",handle)});
 callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(&mut *error,1,b"'redraw' cannot be sent as a request")});
 

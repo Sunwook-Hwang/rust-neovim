@@ -98,12 +98,7 @@ fn validate(o: &Options, name: *const u8, e: &mut Error) -> Option<ValidatedOpti
     unsafe {
         if o.has_scope() {
             let Some(parsed) = parse_option_scope(bytes(o.scope.data)) else {
-                helpers::expected(
-                    e,
-                    c"scope".as_ptr().cast(),
-                    c"'local' or 'global'".as_ptr().cast(),
-                    ptr::null(),
-                );
+                helpers::expect_cstr_bytes(e, c"scope", b"'local' or 'global'", None);
                 return None;
             };
             flags = parsed;
@@ -287,7 +282,7 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
             wipe(b);
         }
         if e.kind == -1 && value.kind == -1 {
-            helpers::invalid(e, c"option".as_ptr().cast(), name.data, 0, true);
+            helpers::invalid_cstr(e, c"option", helpers::text_or_null(&name), 0, true);
         }
         if e.kind != -1 {
             options::reovim_optval_free(value);
@@ -310,11 +305,11 @@ fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
         let original_kind = value.kind;
         let value = options::reovim_object_as_optval(value, &mut invalid);
         if invalid {
-            helpers::expected(
+            helpers::expect_cstr_bytes(
                 e,
-                c"value".as_ptr().cast(),
-                c"valid option type".as_ptr().cast(),
-                helpers::typename(original_kind),
+                c"value",
+                b"valid option type",
+                Some(helpers::typename(original_kind)),
             );
             return;
         }
