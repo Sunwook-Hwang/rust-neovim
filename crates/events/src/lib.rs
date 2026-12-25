@@ -115,7 +115,10 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_aupat_get_buflocal_nr, ar::aupat_get_buflocal_nr, (pat: *const u8, patlen: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_aupat_normalize_buflocal_pat, ar::aupat_normalize_buflocal_pat, (dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32));
     ac_export!(reovim_upcall_ev_ac_autocmd_delete_event, ar::autocmd_delete_event, (group: i32, event: i32, pat: *const u8) -> i32);
-    ac_export!(reovim_upcall_ev_ac_autocmd_delete_id, ar::autocmd_delete_id, (id: i64) -> bool);
+    #[unsafe(export_name = "reovim_upcall_ev_ac_autocmd_delete_id")]
+    pub extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_delete_id(id: i64) -> bool {
+        crate::autocmd::registry::reovim_autocmd_delete_id(id, core::ptr::null())
+    }
     ac_export!(reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, ar::may_trigger_vim_suspend_resume, (suspend: bool));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_uienter, ar::do_autocmd_uienter, (chanid: u64, attached: bool));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_focusgained, ar::do_autocmd_focusgained, (gained: bool));

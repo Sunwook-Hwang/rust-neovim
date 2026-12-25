@@ -514,8 +514,7 @@ fn del(id: i64, e: &mut Error) {
         helpers::set_invalid_num(e, c"autocmd id", id);
         return;
     }
-    // SAFETY: Main-thread autocmd deletion by id.
-    if unsafe { !autocmd_delete_id(id) } {
+    if !autocmd_delete_id(id) {
         fail(e, b"Failed to delete autocmd");
     }
 }
