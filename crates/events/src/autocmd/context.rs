@@ -58,26 +58,16 @@ fn is_window(win: *mut c_void) -> bool {
 }
 /// First window in the current tab page that shows `buf`, or null (the `aucmd_prepbuf` search).
 fn window_showing(buf: *mut c_void) -> *mut c_void {
-    use reovim_base::typed_refs::{LiveWindow, WindowIter};
-    // SAFETY: Walks the main-thread `firstwin` window list.
-    unsafe {
-        for win_ref in WindowIter::from_raw(*engine::FIRST_WINDOW) {
-            if let Some(win) = LiveWindow::from_raw(win_ref.as_ptr())
-                && win.buffer().is_some_and(|b| b.as_ptr() == buf)
-            {
-                return win.as_ptr();
-            }
-        }
-        ptr::null_mut()
-    }
+    reovim_base::live_state::windows()
+        .find(|win| win.buffer().is_some_and(|b| b.as_ptr() == buf))
+        .map_or(ptr::null_mut(), |win| win.as_ptr())
 }
 /// Whether entering `buf` with `aucmd_prepbuf` would allocate a new autocmd window (which takes
 /// a window handle). Option reads that skip the context switch take the switching path in that
 /// case, so the window is created exactly when it would have been and handles handed out later
 /// stay the same.
 pub(crate) fn autocmd_window_needed(buf: *mut c_void) -> bool {
-    // SAFETY: Main thread; reads `curbuf` and `aucmd_win_vec`.
-    if buf == unsafe { *super::CURRENT_BUFFER.cast_mut() } || !window_showing(buf).is_null() {
+    if buf == reovim_base::live_state::current_buffer_ptr() || !window_showing(buf).is_null() {
         return false;
     }
     windows_slots()

@@ -132,9 +132,7 @@ mod upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_ev_ac_autocmd_window_needed")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_window_needed(
-        buf: *mut c_void,
-    ) -> bool {
+    pub extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_window_needed(buf: *mut c_void) -> bool {
         crate::autocmd::context::autocmd_window_needed(buf)
     }
 
