@@ -1,6 +1,8 @@
 //! Insert exit repeats redo and restores mode/cursor in Native callback order.
 use super::cursor;
+use reovim_base::live_state::{mode_state, replace_mode_state};
 use reovim_base::window_cursor::update_cursor;
+use reovim_state::typed_refs::win;
 /// Every former `EscapeHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&EscapeHost` pointers.
 /// `kOptVeFlagAll`.
@@ -17,102 +19,88 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as unshow;
 
 /// Handle `<Esc>` / insert exit, repeating redo when `*count > 1`.
 pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; insert globals and services are live.
-    unsafe {
-        super::arrow::reovim_check_spell_redraw();
-        let column = cursor().col;
-        if super::with_edit_state(|s| core::mem::replace(&mut s.escape_disabled, false)) {
-            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-        }
-        if !reovim_base::editor_globals::arrow_used() {
-            if !matches!(command, 114 | 118) {
-                super::super::buffer::append_to_redobuff(b"\x1b");
-            }
-            if *count > 0 {
-                super::super::os::reovim_line_breakcheck();
-                if reovim_base::editor_globals::got_int() {
-                    *count = 0;
-                }
-            }
-            *count -= 1;
-            if *count > 0 {
-                if reovim_base::option_values::CPOPTIONS.has_flag(b'X') {
-                    *crate::input::state::state_hf::mode().cast_mut() &= !0x100;
-                }
-                super::super::buffer::reovim_start_redo_ins();
-                if matches!(command, 114 | 118) {
-                    super::super::buffer::stuff_repeated_bytes(b"\x1b");
-                }
-                reovim_base::editor_globals::adjust_redrawing_disabled(1);
-                super::with_edit_state(|s| s.escape_disabled = true);
-                return false;
-            }
-            super::lifecycle::stop_insert(super::InsertEnd::Cursor, true, no_move);
-            super::ui::reovim_undisplay_dollar();
-        }
-        if !matches!(command, 114 | 118) {
-            super::controller::reovim_ins_apply_autocmds(LEAVE_PRE_EVENT);
-        }
-        if reovim_base::editor_globals::restart_edit() == 0 && column == cursor().col {
-            *(*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(crate::input::edit::movement::SET_WANT_OFFSET)
-                .cast::<bool>() = true;
-        }
-        if *crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            & KEEP_JUMPS
-            == 0
-        {
-            crate::input::edit::retired::reovim_insert_exit_mark();
-        }
-        if !no_move
-            && (cursor().col != 0 || cursor().extra > 0)
-            && (reovim_base::editor_globals::restart_edit() == 0
-                || (crate::input::edit::lifecycle::cursor_character() == 0
-                    && !reovim_base::editor_globals::visual_active()))
-            && !super::with_edit_state(|s| s.revins.on)
-        {
-            if cursor().extra > 0
-                || reovim_base::window_cursor::current().virtual_edit_flags() == VIRTUAL_ALL
-            {
-                super::motion::reovim_oneleft();
-                if reovim_base::editor_globals::restart_edit() != 0 {
-                    update_cursor(|pos| pos.extra += 1);
-                }
-            } else {
-                update_cursor(|pos| pos.col -= 1);
-                *(*crate::input::buffer::buffer_hf::current_window())
-                    .cast::<u8>()
-                    .add(WINDOW_VALID)
-                    .cast::<i32>() &= !6;
-                super::lifecycle::adjust_cursor();
-            }
-        }
-        *crate::input::state::state_hf::mode().cast_mut() = 1;
-        super::super::state::reovim_may_trigger_modechanged();
-        if crate::input::edit::lifecycle::cursor_character() == 9
-            || crate::input::edit::retired::reovim_insert_inline_text()
-        {
-            *(*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(WINDOW_VALID)
-                .cast::<i32>() &= !7;
-        }
-        mouse();
-        crate::input::edit::controller::cursor_shape();
-        if reovim_base::editor_globals::reg_recording() != 0
-            || reovim_base::editor_globals::restart_edit() != 0
-        {
-            crate::input::edit::controller::show_mode();
-        } else if reovim_base::option_values::SHOWMODE.get()
-            && (reovim_base::editor_globals::got_int() || !skip_mode())
-            && !(reovim_base::option_values::CMDHEIGHT.get() == 0 && !external_messages())
-        {
-            unshow(false);
-        }
-        true
+    super::arrow::reovim_check_spell_redraw();
+    let column = cursor().col;
+    if super::with_edit_state(|s| core::mem::replace(&mut s.escape_disabled, false)) {
+        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
     }
+    if !reovim_base::editor_globals::arrow_used() {
+        if !matches!(command, 114 | 118) {
+            super::super::buffer::append_to_redobuff(b"\x1b");
+        }
+        if *count > 0 {
+            super::super::os::reovim_line_breakcheck();
+            if reovim_base::editor_globals::got_int() {
+                *count = 0;
+            }
+        }
+        *count -= 1;
+        if *count > 0 {
+            if reovim_base::option_values::CPOPTIONS.has_flag(b'X') {
+                replace_mode_state(mode_state() & !0x100);
+            }
+            super::super::buffer::reovim_start_redo_ins();
+            if matches!(command, 114 | 118) {
+                super::super::buffer::stuff_repeated_bytes(b"\x1b");
+            }
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
+            super::with_edit_state(|s| s.escape_disabled = true);
+            return false;
+        }
+        super::lifecycle::stop_insert(super::InsertEnd::Cursor, true, no_move);
+        super::ui::reovim_undisplay_dollar();
+    }
+    if !matches!(command, 114 | 118) {
+        super::controller::reovim_ins_apply_autocmds(LEAVE_PRE_EVENT);
+    }
+    if reovim_base::editor_globals::restart_edit() == 0 && column == cursor().col {
+        reovim_base::window_cursor::current_mut().set_curswant_outdated(true);
+    }
+    if crate::value::window::host::command_flags_val() & KEEP_JUMPS == 0 {
+        crate::input::edit::retired::reovim_insert_exit_mark();
+    }
+    if !no_move
+        && (cursor().col != 0 || cursor().extra > 0)
+        && (reovim_base::editor_globals::restart_edit() == 0
+            || (crate::input::edit::lifecycle::cursor_character() == 0
+                && !reovim_base::editor_globals::visual_active()))
+        && !super::with_edit_state(|s| s.revins.on)
+    {
+        if cursor().extra > 0
+            || reovim_base::window_cursor::current().virtual_edit_flags() == VIRTUAL_ALL
+        {
+            super::motion::reovim_oneleft();
+            if reovim_base::editor_globals::restart_edit() != 0 {
+                update_cursor(|pos| pos.extra += 1);
+            }
+        } else {
+            update_cursor(|pos| pos.col -= 1);
+            let mut win = reovim_base::window_cursor::current_mut();
+            let valid = win.read(win::VALID);
+            win.write(win::VALID, valid & !6);
+            super::lifecycle::adjust_cursor();
+        }
+    }
+    replace_mode_state(1);
+    super::super::state::reovim_may_trigger_modechanged();
+    if crate::input::edit::lifecycle::cursor_character() == 9
+        || crate::input::edit::retired::reovim_insert_inline_text()
+    {
+        let mut win = reovim_base::window_cursor::current_mut();
+        let valid = win.read(win::VALID);
+        win.write(win::VALID, valid & !7);
+    }
+    mouse();
+    crate::input::edit::controller::cursor_shape();
+    if reovim_base::editor_globals::reg_recording() != 0
+        || reovim_base::editor_globals::restart_edit() != 0
+    {
+        crate::input::edit::controller::show_mode();
+    } else if reovim_base::option_values::SHOWMODE.get()
+        && (reovim_base::editor_globals::got_int() || !skip_mode())
+        && !(reovim_base::option_values::CMDHEIGHT.get() == 0 && !external_messages())
+    {
+        unshow(false);
+    }
+    true
 }
