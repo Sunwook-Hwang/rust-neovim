@@ -379,14 +379,9 @@ pub fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
 }
 
 #[inline]
-pub unsafe fn starts(p: *const u8, prefix: &[u8]) -> bool {
-    // SAFETY: prefix comparison stops on an earlier NUL/mismatch.
-    unsafe { prefix.iter().enumerate().all(|(i, b)| *p.add(i) == *b) }
-}
-#[inline]
 pub unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
-    // SAFETY: the NUL check is read only after matching the complete prefix.
-    unsafe { starts(p, text) && *p.add(text.len()) == 0 }
+    // SAFETY: `p` is a readable NUL-terminated C string.
+    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() == text }
 }
 /// # Safety
 /// pp and its terminated input are readable; pp is writable.
@@ -400,18 +395,25 @@ pub unsafe extern "C" fn reovim_text_char_adv(pp: *mut *const u8) -> i32 {
         c
     }
 }
+/// Returns the prefix byte count to skip for legacy `"2byte-"` / `"8bit-"` encoding names.
+#[inline]
+pub fn encoding_skip_len(bytes: &[u8]) -> usize {
+    if bytes.starts_with(b"2byte-") {
+        6
+    } else if bytes.starts_with(b"8bit-") {
+        5
+    } else {
+        0
+    }
+}
+
 /// # Safety
 /// p is a terminated string; returned pointer aliases it.
 pub unsafe fn reovim_text_encoding_skip(p: *mut u8) -> *mut u8 {
-    // SAFETY: prefix checks stop at a NUL/mismatch.
+    // SAFETY: `p` is a readable NUL-terminated C string and `skip <= bytes.len()`.
     unsafe {
-        if starts(p, b"2byte-") {
-            p.add(6)
-        } else if starts(p, b"8bit-") {
-            p.add(5)
-        } else {
-            p
-        }
+        let bytes = core::ffi::CStr::from_ptr(p.cast_const().cast()).to_bytes();
+        p.add(encoding_skip_len(bytes))
     }
 }
 
@@ -1145,5 +1147,10 @@ mod wrapper_tests {
         assert_eq!(compare_nul_bounded_bytes(b"\0", b""), 0);
         assert_eq!(compare_nul_bounded_bytes(b"ab", b"ac"), -1);
         assert_eq!(compare_nul_bounded_bytes(b"ac", b"ab"), 1);
+
+        assert_eq!(encoding_skip_len(b"2byte-cp932"), 6);
+        assert_eq!(encoding_skip_len(b"8bit-iso-8859-1"), 5);
+        assert_eq!(encoding_skip_len(b"utf-8"), 0);
+        assert_eq!(encoding_skip_len(b"2byte"), 0);
     }
 }
