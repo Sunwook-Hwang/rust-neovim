@@ -190,14 +190,7 @@ fn redraw_later(win: LiveWindow<'_>, kind: i32) {
 }
 
 fn redraw_range_later(win: LiveWindow<'_>, top: i32, bottom: i32) {
-    // SAFETY: `win` is a live window on the main editor thread.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(
-            win.as_ptr(),
-            top,
-            bottom,
-        )
-    }
+    crate::screen::reovim_redraw_win_range_later(win.raw(), top, bottom);
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {

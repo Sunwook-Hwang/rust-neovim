@@ -748,9 +748,14 @@ fn apply_autocmds_group_safe(
     event: i32,
     fname: *mut u8,
     group: i32,
-    buf: *mut core::ffi::c_void,
-    data: *mut Object,
+    buf: Option<reovim_state::typed_refs::LiveBuffer<'_>>,
+    data: Option<&mut Object>,
 ) -> bool {
+    let buf_ptr = buf.map_or(
+        ptr::null_mut(),
+        reovim_state::typed_refs::LiveBuffer::as_ptr,
+    );
+    let data_ptr = data.map_or(ptr::null_mut(), ptr::from_mut);
     // SAFETY: Caller passes a valid event id, optional NUL-terminated `fname`, live `buf`,
     // and optional `Object` `data` on the main editor thread.
     unsafe {
@@ -760,9 +765,9 @@ fn apply_autocmds_group_safe(
             ptr::null_mut(),
             true,
             group,
-            buf,
+            buf_ptr,
             ptr::null_mut(),
-            data,
+            data_ptr,
         )
     }
 }
@@ -788,22 +793,17 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
             let Some(live) = helpers::find_buffer_live(buf, e) else {
                 return;
             };
-            live.as_ptr()
+            Some(live)
         }
-        None => {
-            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |live| live.as_ptr())
-        }
+        None => crate::value::window::host::curbuf_live(),
     };
     let pats = patterns(&o.pattern, buf_opt, Some(c""), a, e);
     if has_error(e) {
         return;
     }
-    let data = if o.has(exec_autocmds::BIT_DATA) {
-        ptr::addr_of_mut!(o.data)
-    } else {
-        ptr::null_mut()
-    };
+    let has_data = o.has(exec_autocmds::BIT_DATA);
     let modeline = !o.has(exec_autocmds::BIT_MODELINE) || o.modeline;
+    let mut data = has_data.then_some(&mut o.data);
     let mut did = false;
     for ev_s in events {
         let ev_nr = event(ev_s, e);
@@ -816,7 +816,7 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
             } else {
                 pat.data
             };
-            did |= apply_autocmds_group_safe(ev_nr, fname, group, b, data);
+            did |= apply_autocmds_group_safe(ev_nr, fname, group, b, data.as_deref_mut());
         }
     }
     if did && modeline {
@@ -1131,13 +1131,7 @@ pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
         helpers::clear_error_ref(&mut err);
         return false;
     };
-    let _ = apply_autocmds_group_safe(
-        diag_ev,
-        ptr::null_mut(),
-        AUGROUP_ALL,
-        b.as_ptr(),
-        ptr::null_mut(),
-    );
+    let _ = apply_autocmds_group_safe(diag_ev, ptr::null_mut(), AUGROUP_ALL, Some(b), None);
     true
 }
 
