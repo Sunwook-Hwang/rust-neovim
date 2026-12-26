@@ -21,7 +21,7 @@ use core::{
 use super::REGISTRY;
 use super::thread_arg::ThreadArg;
 use crate::event::loop_state::TurnsAreSeen;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 /// Typed per-handle auxiliary state.
 pub(super) enum HandleExtra {
@@ -29,7 +29,7 @@ pub(super) enum HandleExtra {
     AsyncArgs(Mutex<Vec<ThreadArg>>),
     UdpMmsgs(usize),
     /// Of a check or prepare handle; empty after it is closed.
-    SeesTurns(Mutex<Option<TurnsAreSeen>>),
+    SeesTurns(RwLock<Option<TurnsAreSeen>>),
 }
 
 /// The state of a handle. The worker thread that sends to a `uv_async` handle reads it too, so
@@ -42,7 +42,8 @@ pub(super) struct HandleData {
     // Lua can invoke __gc while the registry still owns the userdata.
     rooted_userdata: LuaRef,
     /// The count of libuv, given back when the handle is freed.
-    held: Mutex<Option<Arc<HandleData>>>,
+    // Not a Mutex: that allocates on macOS, for every handle.
+    held: RwLock<Option<Arc<HandleData>>>,
     /// The start of `_storage`.
     raw: AtomicPtr<core::ffi::c_void>,
     _storage: OwnedUvStorage,
@@ -137,11 +138,11 @@ fn setup<K: Kind>(
         ctx: AtomicPtr::new(ctx.0),
         extra,
         rooted_userdata: reference,
-        held: Mutex::default(),
+        held: RwLock::default(),
         raw: AtomicPtr::new(storage.as_non_null().as_ptr()),
         _storage: storage,
     });
-    *data.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&data));
+    *data.held.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&data));
     let live = Live::<K>(data, PhantomData);
     uv::uv_handle_set_data(live.native().any(), live.address());
     s.get_registry_field(c"LUV_HANDLES");
@@ -227,7 +228,7 @@ impl HandleData {
         s.pop(1);
         let held = self
             .held
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         drop(held);
@@ -322,7 +323,7 @@ pub(super) extern "C-unwind" fn close_cb(handle: Native<'_>) {
         return;
     };
     if let HandleExtra::SeesTurns(turns) = &data.extra {
-        turns.lock().unwrap_or_else(PoisonError::into_inner).take();
+        turns.write().unwrap_or_else(PoisonError::into_inner).take();
     }
     if data.reference.load(Relaxed) > 0 {
         data.call_callback(CallbackSlot::Close, 0);
@@ -574,7 +575,7 @@ pub(super) fn new_turn<K: Kind>(
     s: LuvStack,
     init: extern "C-unwind" fn(Loop, Fresh<'_, K>) -> i32,
 ) -> i32 {
-    let extra = HandleExtra::SeesTurns(Mutex::new(Some(TurnsAreSeen::begin())));
+    let extra = HandleExtra::SeesTurns(RwLock::new(Some(TurnsAreSeen::begin())));
     created(s, create(s, extra, |loop_, handle| init(loop_, handle)))
 }
 
