@@ -6,6 +6,7 @@ use crate::value::*;
 use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use std::ffi::CString;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -187,15 +188,25 @@ pub struct DictWatcher {
     pub needs_free: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct LineProfile {
+    pub count: i32,
+    pub total: u64,
+    /// The time without that of the functions called from the line.
+    pub own: u64,
+}
+
 #[repr(C)]
 pub struct Function {
     pub varargs: i32,
     pub flags: i32,
     pub calls: i32,
     pub cleared: bool,
-    pub args: GArray,
-    pub defaults: GArray,
-    pub lines: GArray,
+    pub args: Vec<CString>,
+    /// The expressions of the last arguments, which a call can leave out.
+    pub defaults: Vec<CString>,
+    /// The body. A line that took in the ones that continue it has a `None` for each of them.
+    pub lines: Vec<Option<CString>>,
     pub profiling: i32,
     pub profile_initialized: i32,
     pub lua_ref: i32,
@@ -203,9 +214,8 @@ pub struct Function {
     pub time_total: u64,
     pub time_self: u64,
     pub time_children: u64,
-    pub line_count: *mut i32,
-    pub line_total: *mut u64,
-    pub line_self: *mut u64,
+    /// What the profiler counted for each line. Empty in a function that it does not follow.
+    pub line_profile: Vec<LineProfile>,
     pub line_start: u64,
     pub line_children: u64,
     pub line_wait: u64,
@@ -237,12 +247,21 @@ pub struct Call {
     pub varargs: List,
     pub result: *mut Value,
     pub state: reovim_base::line_source::BodyState,
-    pub defer: GArray,
+    pub defer: Vec<Deferred>,
     pub profile_child: u64,
     pub caller: *mut Call,
     pub refs: i32,
     pub copy_id: i32,
-    pub functions: GArray,
+    /// The closures whose `scoped` is this call. They count in `refs`.
+    pub functions: Vec<*mut Function>,
+}
+
+/// What `:defer` runs at the end of a call.
+pub struct Deferred {
+    pub name: CString,
+    /// The first `count` are set; a builtin function writes an end mark behind them.
+    pub args: [Value; 21],
+    pub count: i32,
 }
 
 pub const FC_NATIVE_REF: i32 = 0x2000;

@@ -120,20 +120,21 @@ pub fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
 
 use crate::profile_retired::{
     func_tbl_get, get_current_funccal, hash_removed, profile_wait_time, reovim_profile_source_line,
-    script_items, set_profile_fname, xcalloc,
+    script_items, set_profile_fname,
 };
-use crate::value::expr_types::{Call, Function};
+use crate::value::expr_types::{Call, Function, LineProfile};
 use core::{ffi::c_void, mem::size_of};
 use reovim_base::uv_native::os::uv_hrtime;
+use std::ffi::CString;
 /// Pure Safe Rust helper: maps a 1-based source line to a 0-based function line index,
 /// backing up across null continuation slots.
 #[inline]
-pub(crate) fn resolve_func_line_index(line_ptrs: &[*mut u8], line: i32) -> Option<i32> {
-    if line < 1 || (line as usize) > line_ptrs.len() {
+pub(crate) fn resolve_func_line_index(lines: &[Option<CString>], line: i32) -> Option<i32> {
+    if line < 1 || (line as usize) > lines.len() {
         return None;
     }
     let mut idx = (line - 1) as usize;
-    while idx > 0 && line_ptrs[idx].is_null() {
+    while idx > 0 && lines[idx].is_none() {
         idx -= 1;
     }
     Some(idx as i32)
@@ -155,12 +156,12 @@ impl<'a> FunctionProfile<'a> {
         self.0.profiling = 1;
     }
 
-    /// Starts profiling `line` (1-based) using the function's line pointer slice.
-    fn start_line(&mut self, line_ptrs: &[*mut u8], line: i32, now: u64, wait: u64) {
+    /// Starts profiling `line` (1-based).
+    fn start_line(&mut self, line: i32, now: u64, wait: u64) {
         if self.0.profiling == 0 {
             return;
         }
-        if let Some(idx) = resolve_func_line_index(line_ptrs, line) {
+        if let Some(idx) = resolve_func_line_index(&self.0.lines, line) {
             self.0.line_index = idx;
             self.0.line_executed = 0;
             self.0.line_start = now;
@@ -176,14 +177,7 @@ impl<'a> FunctionProfile<'a> {
         }
     }
 
-    fn end_line(
-        &mut self,
-        counts: &mut [i32],
-        totals: &mut [u64],
-        selves: &mut [u64],
-        now: u64,
-        wait: u64,
-    ) {
+    fn end_line(&mut self, now: u64, wait: u64) {
         if self.0.profiling == 0 || self.0.line_index < 0 {
             return;
         }
@@ -191,10 +185,10 @@ impl<'a> FunctionProfile<'a> {
         if self.0.line_executed != 0 {
             let elapsed = net_elapsed_ns(now, self.0.line_start, wait, self.0.line_wait);
             self.0.line_start = elapsed;
-            if index < counts.len() && index < totals.len() && index < selves.len() {
-                counts[index] = counts[index].wrapping_add(1);
-                totals[index] = totals[index].wrapping_add(elapsed);
-                selves[index] = reovim_profile_self(selves[index], elapsed, self.0.line_children);
+            if let Some(line) = self.0.line_profile.get_mut(index) {
+                line.count = line.count.wrapping_add(1);
+                line.total = line.total.wrapping_add(elapsed);
+                line.own = reovim_profile_self(line.own, elapsed, self.0.line_children);
             }
         }
         self.0.line_index = -1;
@@ -206,7 +200,7 @@ impl<'a> FunctionProfile<'a> {
         self.0.line_children = self.0.line_children.wrapping_add(elapsed);
     }
 
-    fn reset(&mut self, counts: &mut [i32], totals: &mut [u64], selves: &mut [u64]) {
+    fn reset(&mut self) {
         if self.0.profile_initialized == 0 {
             return;
         }
@@ -215,9 +209,7 @@ impl<'a> FunctionProfile<'a> {
         self.0.time_total = 0;
         self.0.time_self = 0;
         self.0.time_children = 0;
-        counts.fill(0);
-        totals.fill(0);
-        selves.fill(0);
+        self.0.line_profile.fill(LineProfile::default());
         self.0.line_start = 0;
         self.0.line_children = 0;
         self.0.line_wait = 0;
@@ -232,24 +224,11 @@ pub unsafe extern "C" fn reovim_profile_function_init(function: *mut Function) {
     if function.is_null() {
         return;
     }
-    // SAFETY: `function` is a non-null live `Function` on the editor main thread;
-    // `xcalloc` allocates zeroed line-metric buffers owned by `Function`.
-    let fp = unsafe {
-        let fp = &mut *function;
-        if fp.profile_initialized == 0 {
-            let length = fp.lines.len.max(1) as usize;
-            if fp.line_count.is_null() {
-                fp.line_count = xcalloc(length, size_of::<i32>()).cast();
-            }
-            if fp.line_total.is_null() {
-                fp.line_total = xcalloc(length, size_of::<u64>()).cast();
-            }
-            if fp.line_self.is_null() {
-                fp.line_self = xcalloc(length, size_of::<u64>()).cast();
-            }
-        }
-        fp
-    };
+    // SAFETY: `function` is a non-null live `Function` on the editor main thread.
+    let fp = unsafe { &mut *function };
+    if fp.profile_initialized == 0 && fp.line_profile.is_empty() {
+        fp.line_profile = vec![LineProfile::default(); fp.lines.len().max(1)];
+    }
     FunctionProfile(fp).activate();
 }
 /// # Safety
@@ -259,24 +238,17 @@ pub unsafe extern "C" fn reovim_profile_function_line_start(cookie: *mut c_void)
         return;
     }
     // SAFETY: `cookie` points to a live `Call` with a valid `Function` on the editor thread.
-    let (fp, ptrs) = unsafe {
+    let fp = unsafe {
         let call = &*cookie.cast::<Call>();
         if call.function.is_null() {
             return;
         }
-        let fp = &mut *call.function;
-        let len = fp.lines.len.max(0) as usize;
-        let ptrs = if len == 0 || fp.lines.data.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(fp.lines.data.cast::<*mut u8>(), len)
-        };
-        (fp, ptrs)
+        &mut *call.function
     };
     // Native reads SOURCING_LNUM only after its profiling guard.
     if fp.profiling != 0 {
         let line = reovim_profile_source_line();
-        FunctionProfile(fp).start_line(ptrs, line, uv_hrtime(), profile_wait_time());
+        FunctionProfile(fp).start_line(line, uv_hrtime(), profile_wait_time());
     }
 }
 /// # Safety
@@ -301,28 +273,16 @@ pub unsafe extern "C" fn reovim_profile_function_line_end(cookie: *mut c_void) {
     if cookie.is_null() {
         return;
     }
-    // SAFETY: `cookie` points to a live `Call` with a valid `Function` and line arrays.
-    let (fp, counts, totals, selves) = unsafe {
+    // SAFETY: `cookie` points to a live `Call` with a valid `Function`.
+    let fp = unsafe {
         let call = &*cookie.cast::<Call>();
         if call.function.is_null() {
             return;
         }
-        let fp = &mut *call.function;
-        let cap = fp.lines.len.max(1) as usize;
-        let (counts, totals, selves) =
-            if fp.line_count.is_null() || fp.line_total.is_null() || fp.line_self.is_null() {
-                (&mut [][..], &mut [][..], &mut [][..])
-            } else {
-                (
-                    core::slice::from_raw_parts_mut(fp.line_count, cap),
-                    core::slice::from_raw_parts_mut(fp.line_total, cap),
-                    core::slice::from_raw_parts_mut(fp.line_self, cap),
-                )
-            };
-        (fp, counts, totals, selves)
+        &mut *call.function
     };
     if fp.profiling != 0 && fp.line_index >= 0 {
-        FunctionProfile(fp).end_line(counts, totals, selves, uv_hrtime(), profile_wait_time());
+        FunctionProfile(fp).end_line(uv_hrtime(), profile_wait_time());
     }
 }
 /// # Safety
@@ -741,21 +701,7 @@ pub extern "C" fn reovim_profile_reset() {
                         .sub(core::mem::offset_of!(Function, name))
                         .cast_mut()
                         .cast::<Function>();
-                    let len = fp.lines.len.max(0) as usize;
-                    let (counts, totals, selves) = if len == 0
-                        || fp.line_count.is_null()
-                        || fp.line_total.is_null()
-                        || fp.line_self.is_null()
-                    {
-                        (&mut [][..], &mut [][..], &mut [][..])
-                    } else {
-                        (
-                            core::slice::from_raw_parts_mut(fp.line_count, len),
-                            core::slice::from_raw_parts_mut(fp.line_total, len),
-                            core::slice::from_raw_parts_mut(fp.line_self, len),
-                        )
-                    };
-                    FunctionProfile(fp).reset(counts, totals, selves);
+                    FunctionProfile(fp).reset();
                 }
             }
         }
@@ -953,16 +899,11 @@ mod tests {
             (0, 0, 0, 0, -1)
         );
 
-        let mut dummy_line = 0u8;
-        let ptrs = [
-            core::ptr::addr_of_mut!(dummy_line),
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-        ];
-        assert_eq!(resolve_func_line_index(&ptrs, 0), None);
-        assert_eq!(resolve_func_line_index(&ptrs, 4), None);
-        assert_eq!(resolve_func_line_index(&ptrs, 3), Some(0));
-        assert_eq!(resolve_func_line_index(&ptrs, 1), Some(0));
+        let lines = [Some(c"x".to_owned()), None, None];
+        assert_eq!(resolve_func_line_index(&lines, 0), None);
+        assert_eq!(resolve_func_line_index(&lines, 4), None);
+        assert_eq!(resolve_func_line_index(&lines, 3), Some(0));
+        assert_eq!(resolve_func_line_index(&lines, 1), Some(0));
 
         si.init_scalar_profiling();
         let mut lines = [ScriptLine::ZERO, ScriptLine::ZERO];

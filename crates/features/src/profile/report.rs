@@ -275,25 +275,15 @@ fn append_profile_report_functions(out: &mut Vec<u8>) {
             };
             let defined = (!script_ptr.is_null())
                 .then(|| (CStr::from_ptr(script_ptr.cast()).to_bytes(), fp.script.line));
-            let n_lines = fp.lines.len.max(0) as usize;
-            let mut line_rows = Vec::with_capacity(n_lines);
-            if n_lines > 0
-                && !fp.lines.data.is_null()
-                && !fp.line_count.is_null()
-                && !fp.line_total.is_null()
-                && !fp.line_self.is_null()
-            {
-                let ptrs = core::slice::from_raw_parts(fp.lines.data.cast::<*mut u8>(), n_lines);
-                let counts = core::slice::from_raw_parts(fp.line_count, n_lines);
-                let totals = core::slice::from_raw_parts(fp.line_total, n_lines);
-                let selves = core::slice::from_raw_parts(fp.line_self, n_lines);
-                for i in 0..n_lines {
-                    if !ptrs[i].is_null() {
-                        let text = CStr::from_ptr(ptrs[i].cast()).to_bytes();
-                        line_rows.push((counts[i], totals[i], selves[i], text));
-                    }
-                }
-            }
+            let line_rows: Vec<_> = fp
+                .lines
+                .iter()
+                .zip(&fp.line_profile)
+                .filter_map(|(line, profile)| {
+                    let text = line.as_ref()?.to_bytes();
+                    Some((profile.count, profile.total, profile.own, text))
+                })
+                .collect();
             format_function_section(
                 raw_name,
                 defined,

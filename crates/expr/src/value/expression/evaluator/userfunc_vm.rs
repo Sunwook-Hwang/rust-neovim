@@ -86,7 +86,7 @@ struct Compiled {
     max_depth: i32,
 }
 
-type CacheEntry = (usize, usize, i32, Option<Rc<Compiled>>);
+type CacheEntry = (usize, usize, usize, Option<Rc<Compiled>>);
 
 thread_local! {
     static COMPILED: RefCell<Vec<CacheEntry>> = const { RefCell::new(Vec::new()) };
@@ -500,7 +500,7 @@ fn compile_lines<'a>(
 #[inline(never)]
 fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
     let key = core::ptr::from_ref(fp) as usize;
-    let (data_ptr, len) = (fp.lines.data as usize, fp.lines.len);
+    let (data_ptr, len) = (fp.lines.as_ptr().addr(), fp.lines.len());
     let hit = COMPILED.with(|c| {
         let cache = c.borrow();
         cache
@@ -514,10 +514,16 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
     if let Some(cached) = hit {
         return cached;
     }
-    let slices: Vec<&[u8]> = super::func_str_array(fp, super::FuncArray::Lines);
-    let fixed = (fp.args.len - fp.defaults.len.max(0)).max(0) as usize;
-    let mut params: Vec<&[u8]> = super::func_str_array(fp, super::FuncArray::Args);
-    params.truncate(fixed);
+    let slices: Vec<&[u8]> = fp
+        .lines
+        .iter()
+        .map(|line| line.as_deref().map_or(&[][..], CStr::to_bytes))
+        .collect();
+    let fixed = fp.args.len().saturating_sub(fp.defaults.len());
+    let params = fp.args[..fixed]
+        .iter()
+        .map(|name| name.to_bytes())
+        .collect();
     let mut env = expr::CompileEnv::new(params);
     // FC_CLOSURE: its `l:` names may live in the outer call (find_var_in_scoped_ht).
     let closure = fp.flags & 8 != 0;

@@ -2154,7 +2154,7 @@ parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut 
                 return 0;
             }
             let f = &*function.cast::<userfunc::Function>();
-            compute_func_arity(f.args.len, f.defaults.len, f.varargs)
+            compute_func_arity(f.args.len() as i32, f.defaults.len() as i32, f.varargs)
         };
         *required = min;
         *optional = opt;

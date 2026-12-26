@@ -14,7 +14,6 @@ use core::{
 use reovim_base::SyncCell;
 
 // C functions and globals the profile owners and entry points call directly.
-pub(crate) use crate::allocation::xcalloc;
 pub(crate) use crate::allocation::xfree;
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
