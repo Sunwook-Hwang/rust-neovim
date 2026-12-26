@@ -240,7 +240,7 @@ pub fn pairs(dict: &[ApiPair]) -> impl Iterator<Item = (&[u8], Arg<'_>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decoration::ApiData;
+    use crate::script::api_object::ApiData;
 
     #[test]
     fn leading_checks_count_and_types_each_argument() {
