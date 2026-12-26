@@ -411,12 +411,7 @@ fn write_tags_files(directory: &CStr, add: bool, ignore_unwritable: bool) {
 
 /// Whether `directory` holds the help of the editor.
 fn is_own_help(directory: &CStr) -> bool {
-    let own = c"$VIMRUNTIME/doc".as_ptr().cast_mut().cast();
-    let directory = directory.as_ptr().cast_mut().cast();
-    // SAFETY: both paths are NUL-terminated, and the comparison does not change them.
-    let same =
-        unsafe { crate::paths::retired::entry_path_full_compare(own, directory, false, true) };
-    same == SAME_FILE
+    crate::paths::native::full_compare(c"$VIMRUNTIME/doc", directory, false, true) == SAME_FILE
 }
 
 fn write_tags_file(directory: &CStr, language: [u8; 2], add: bool, ignore_unwritable: bool) {

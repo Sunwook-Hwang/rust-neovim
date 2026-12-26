@@ -1,10 +1,7 @@
 //! Process, option and argument-list initialization.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{
-    globals_retired, main_retired as host,
-    params::{StartupParams, with_global_alist, with_global_alist_mut},
-};
+use super::{main_retired as host, params::StartupParams};
 use crate::{
     allocation::xfree,
     environment::{
@@ -16,10 +13,7 @@ use crate::{
     filesystem::operations::os_exepath,
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
-    paths::{
-        path_tail,
-        retired::{entry_path_guess_exepath, entry_vim_full_name},
-    },
+    paths::{path_tail, retired::entry_path_guess_exepath},
     text::xstrlcpy,
     upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
     upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
@@ -37,38 +31,30 @@ use core::ffi::{c_char, c_int};
 use crate::logging::file::log_init;
 use crate::options::option_retired::c_set_init_1 as set_init_1;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_init as eval_init;
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_alist_init as alist_init, reovim_upcall_l4e_alist_name as alist_name,
-};
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
+use reovim_base::arglist::Args;
+use std::ffi::CString;
 
 pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
-    // SAFETY: Runs once on the main thread during editor startup.
-    unsafe {
-        os_hint_priority();
-        estack_init();
-        eval_init();
-        set_vim_var_nr(host::VV_STARTTIME, os_realtime());
-        init_path(argv0.unwrap_or(c"nvim"));
-        init_normal_cmds();
-        runtime_init();
-        highlight_init();
-        host::startup_time_msg(c"early init");
-        init_locale();
-        set_init_tablocal();
-        win_alloc_first();
-        host::startup_time_msg(c"init first window");
-        with_global_alist_mut(|alist| {
-            alist_init(core::ptr::from_mut(alist).cast());
-            alist.id = 0;
-        });
-        init_homedir();
-        set_init_1(clean);
-        log_init();
-        host::startup_time_msg(c"inits 1");
-        set_lang_var();
-        qf_init_stack();
-    }
+    os_hint_priority();
+    estack_init();
+    eval_init();
+    set_vim_var_nr(host::VV_STARTTIME, os_realtime());
+    init_path(argv0.unwrap_or(c"nvim"));
+    init_normal_cmds();
+    runtime_init();
+    highlight_init();
+    host::startup_time_msg(c"early init");
+    init_locale();
+    set_init_tablocal();
+    win_alloc_first();
+    host::startup_time_msg(c"init first window");
+    init_homedir();
+    set_init_1(clean);
+    log_init();
+    host::startup_time_msg(c"inits 1");
+    set_lang_var();
+    qf_init_stack();
 }
 
 pub(super) fn resolve_exepath(
@@ -105,33 +91,19 @@ fn init_path(exename: &core::ffi::CStr) {
     }
 }
 
-pub(super) fn get_fname() -> *mut c_char {
-    // SAFETY: `global_alist` is initialized on the main thread; `entries()` returns valid `ArgEntry` records.
-    unsafe {
-        let first = with_global_alist(|alist| {
-            alist.entries().first().map_or(core::ptr::null_mut(), |e| {
-                core::ptr::from_ref(e).cast_mut().cast()
-            })
-        });
-        alist_name(first).cast()
-    }
+/// The first file of the command line.
+pub(super) fn get_fname() -> Option<CString> {
+    Args::global().shown_name(0)
 }
 
 pub(super) fn set_argf_var() {
-    // SAFETY: `global_alist` and `NameBuff` are valid main-thread globals during startup.
+    let list = crate::value::List::alloc_new(-3);
+    for argument in Args::global().arguments().iter() {
+        let name = crate::paths::native::full_name_text(argument.shown_name(), false);
+        list.append_text(Some(&name));
+    }
+    // SAFETY: the list is new and only this function has it.
     unsafe {
-        let namebuf = globals_retired::NameBuff.get().cast::<c_char>();
-        let list = crate::value::List::alloc_new(-3);
-        with_global_alist(|alist| {
-            for entry in alist.entries() {
-                let name =
-                    alist_name(core::ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>();
-                if !name.is_null() {
-                    entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
-                    list.append_text(Some(core::ffi::CStr::from_ptr(namebuf)));
-                }
-            }
-        });
         reovim_header_list_lock(core::ptr::from_mut(list).cast(), 2, false);
         set_vim_var(
             host::VV_ARGF,

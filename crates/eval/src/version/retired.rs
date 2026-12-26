@@ -173,7 +173,7 @@ pub fn ex_version(command: &crate::value::abi_types::Exarg) {
     display::reovim_ex_version(empty_args, K_UI_MESSAGES);
 }
 
-pub use display::reovim_list_in_columns as list_in_columns;
+pub use display::list_in_columns;
 
 pub extern "C-unwind" fn list_lua_version() {
     let version = lua_version();

@@ -34,7 +34,6 @@ pub(crate) mod retired {
     pub(super) const PATHSEP_BYTE: u8 = b'\\';
 
     pub(super) use crate::upcalls::reovim_upcall_l2_path_expand_env_save_opt as expand_env_save_opt;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_fix_case as entry_path_fix_case;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_get_cmd_output as get_cmd_output;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_exists as path_link_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_can_exe as os_can_exe;

@@ -4,7 +4,6 @@ use core::ffi::c_void;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
-type CV = *const c_void;
 type U = *const u8;
 
 macro_rules! c {
@@ -41,10 +40,7 @@ c!(reovim_upcall_l4e_cmd_body_end, (V));
 
 // Moved from `upcall_exports_l4.rs` (state) with `command`/`arglist`.
 r!(reovim_upcall_l4e_alist_exp, (&core::ffi::CStr, B) -> Option<reovim_base::found_names::FoundNames>);
-c!(reovim_upcall_l4e_alist_init, (V));
-c!(reovim_upcall_l4e_alist_name, (CV) -> *mut u8);
-c!(reovim_upcall_l4e_alist_add, (V, *mut u8, N));
-c!(reovim_upcall_l4e_alist_clear, (V));
+r!(reovim_upcall_l4e_alist_add, (&core::ffi::CStr, B));
 c!(reovim_upcall_l4e_alist_unlink, (V));
 c!(reovim_upcall_l4e_check_arg_idx, (V));
 c!(reovim_upcall_l4e_expand_sfile, (*mut u8) -> *mut u8);

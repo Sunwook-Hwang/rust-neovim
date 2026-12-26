@@ -415,10 +415,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_path_mb_strcmp_ic;
     let _: unsafe extern "C-unwind" fn(bool, *const u8, *const u8) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_path_mb_strcmp_ic;
-    let _: unsafe extern "C-unwind" fn(*mut u8) =
-        reovim_storage::upcalls::reovim_upcall_l2_path_fix_case;
-    let _: unsafe extern "C-unwind" fn(*mut u8) =
-        crate::upcall_exports_l2::reovim_upcall_l2_path_fix_case;
     let _: unsafe extern "C-unwind" fn(*mut *mut c_void, bool, *mut u8) -> bool =
         reovim_storage::upcalls::reovim_upcall_l2_path_regexec_ic;
     let _: unsafe extern "C-unwind" fn(*mut *mut c_void, bool, *mut u8) -> bool =

@@ -2,7 +2,8 @@
 use crate::garray::GArray;
 use crate::value::expression::evaluator::input_builtins::fnameescape_bytes;
 use core::{ffi::CStr, ptr};
-use reovim_base::typed_refs::{LiveAlist, LiveBuffer, alist, buf};
+use reovim_base::arglist::ArgList;
+use reovim_base::typed_refs::{LiveBuffer, buf};
 use std::ffi::CString;
 use std::io::Write;
 /// `sizeof(aentry_T)`
@@ -93,37 +94,19 @@ pub(super) fn ses_fname(
 pub(super) fn ses_arglist(
     out: &mut impl Write,
     command: &str,
-    alist: Option<LiveAlist<'_>>,
+    args: Option<&ArgList>,
     full: bool,
 ) -> bool {
     if writeln!(out, "{command}\n%argdel").is_err() {
         return false;
     }
-    let Some(alist) = alist else {
+    let Some(args) = args else {
         return true;
     };
-    let count = alist.read(alist::COUNT).max(0) as usize;
-    let mut full_buf = [0u8; MAXPATHL];
-    for index in 0..count {
-        // SAFETY: `LiveAlist` guarantees a live `alist_T` whose leading `GArray` holds
-        // `count` `aentry_T` records; `full_buf` is a live `MAXPATHL`-byte output buffer.
-        let name = unsafe {
-            let array = alist.as_ptr().cast_const().cast::<GArray>();
-            let entry = (*array).data.add(index * AENTRY_SIZE).cast();
-            let mut name = super::retired::alist_name(entry).cast_const();
-            if name.is_null() {
-                None
-            } else {
-                if full {
-                    super::retired::vim_FullName(name, full_buf.as_mut_ptr(), MAXPATHL, false);
-                    name = full_buf.as_ptr();
-                }
-                Some(CStr::from_ptr(name.cast()))
-            }
-        };
-        let Some(name) = name else {
-            continue;
-        };
+    for argument in args.arguments().iter() {
+        let name = argument.shown_name();
+        let full_name = full.then(|| crate::paths::native::full_name_text(name, false));
+        let name = full_name.as_deref().unwrap_or(name);
         let Some(escaped) = ses_escape_fname(Some(name)) else {
             return false;
         };

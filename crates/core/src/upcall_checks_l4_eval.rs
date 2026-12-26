@@ -87,6 +87,10 @@ cfr!(reovim_upcall_l4e_time_start, (U));
 
 /// Downcalls defined in `reovim-eval` (version, viml parser).
 macro_rules! cev {
+    ("Rust" $n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: fn($($t),*) $(-> $r)? = reovim_eval::upcall_exports::$n;
+    };
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_eval::upcall_exports::$n;
@@ -101,7 +105,4 @@ cev!(reovim_upcall_l4e_viml_init_simple, (V, V, V));
 cev!(reovim_upcall_l4e_highest_patch, () -> i32);
 cev!(reovim_upcall_l4e_has_nvim_version, (*const core::ffi::c_char) -> bool);
 cev!(reovim_upcall_l4e_has_vim_patch, (i32, i32) -> bool);
-cev!(
-    reovim_upcall_l4e_list_in_columns,
-    (*const *const u8, i32, i32)
-);
+cev!("Rust" reovim_upcall_l4e_list_in_columns, (&[&core::ffi::CStr], i32));

@@ -1,6 +1,4 @@
 //! Resolve the directory part on the filesystem and preserve the filename part.
-#[cfg(any(target_os = "macos", windows))]
-use super::retired::entry_path_fix_case;
 use super::retired::{MAXPATHL, os_dirname, os_realpath};
 use super::{BACKSLASH, UNIX, WINDOWS, append_bytes, is_absolute_bytes, with_url_bytes};
 use core::{ffi::CStr, ptr, slice};
@@ -172,26 +170,30 @@ fn needs_full_name_fix(bytes: &[u8], is_abs: bool, has_url: bool, flags: u32) ->
         })
 }
 
-pub unsafe extern "C" fn reovim_path_fix_name(name: *const u8, flags: u32) -> *mut u8 {
-    // SAFETY: Caller provides a valid NUL-terminated `name`.
-    unsafe {
-        if flags & UNIX != 0 {
-            return reovim_path_save_full_name(name, true, flags);
-        }
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        if needs_full_name_fix(
-            bytes,
-            is_absolute_bytes(bytes, flags),
-            with_url_bytes(bytes) != 0,
-            flags,
-        ) {
-            return reovim_path_save_full_name(name, false, flags);
-        }
-        let owned = reovim_xstrdup(name);
-        #[cfg(any(target_os = "macos", windows))]
-        entry_path_fix_case(owned);
-        owned
+/// nvim's `fix_fname()`: the full name of `name`, or on systems without links in paths its given name
+/// when that is good enough, with the case that the file has.
+pub fn fix_name(name: &CStr, flags: u32) -> CString {
+    let full = |force| {
+        CString::from_vec_with_nul(save_full_name_bytes(name, force, flags))
+            .expect("one NUL ends the name")
+    };
+    if flags & UNIX != 0 {
+        return full(true);
     }
+    let bytes = name.to_bytes();
+    if needs_full_name_fix(
+        bytes,
+        is_absolute_bytes(bytes, flags),
+        with_url_bytes(bytes) != 0,
+        flags,
+    ) {
+        return full(false);
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(fixed) = super::identity::fix_case(name) {
+        return fixed;
+    }
+    name.to_owned()
 }
 
 #[cfg(test)]

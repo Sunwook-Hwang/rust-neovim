@@ -6,6 +6,7 @@ use super::{
 };
 use core::ffi::c_void;
 use reovim_base::arena::{TabpageId, WindowId};
+use reovim_base::arglist::Args;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, alist, buf, win};
 use std::io::Write;
 
@@ -48,10 +49,6 @@ pub(super) fn put_view(
 ) -> bool {
     // SAFETY: Caller guarantees `window`, `tab`, `out`, and editor globals are live and valid.
     unsafe {
-        let global_arguments = crate::startup::globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<c_void>();
         let current_window = crate::startup::globals_retired::curwin
             .get()
             .cast::<*mut c_void>();
@@ -61,15 +58,15 @@ pub(super) fn put_view(
         let autochdir = reovim_base::option_values::AUTOCHDIR.get();
         let mut did_next = false;
         let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
-        let arguments = window.alist();
-        if arguments.map_or(core::ptr::null(), |a| a.as_ptr().cast_const()) == global_arguments {
+        let args = window.args();
+        if args.as_ref().is_some_and(Args::is_global) {
             if !out.put_line("argglobal") {
                 return false;
             }
         } else if !ses_arglist(
             out,
             "arglocal",
-            arguments,
+            args.as_deref(),
             options.is_view()
                 || options.bits() & 4096 == 0
                 || tab.has_local_dir()
@@ -79,7 +76,7 @@ pub(super) fn put_view(
         }
         let argument_index = window.read(win::ARG_INDEX);
         if argument_index != current_argument
-            && arguments.is_some_and(|a| argument_index < a.read(alist::COUNT))
+            && args.is_some_and(|args| argument_index < args.len())
             && options.is_session()
         {
             if writeln!(out, "{}argu", i64::from(argument_index) + 1).is_err() {

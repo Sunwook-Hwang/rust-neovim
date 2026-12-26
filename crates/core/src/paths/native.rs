@@ -113,7 +113,24 @@ pub unsafe fn append(name: *mut u8, tail: *const u8, max: usize) -> i32 {
 
 pub unsafe fn fix_name(name: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { super::resolve::reovim_path_fix_name(name, PLATFORM) }
+    let name = unsafe { CStr::from_ptr(name.cast()) };
+    crate::value::duplicate_bytes(fix_name_text(name).to_bytes())
+}
+
+/// The full name of `name`, or `name` when it cannot be made; `force` also resolves a full name again.
+pub fn full_name_text(name: &CStr, force: bool) -> CString {
+    CString::from_vec_with_nul(super::resolve::save_full_name_bytes(name, force, PLATFORM))
+        .expect("one NUL ends the name")
+}
+
+/// The name by which a buffer knows the file `name`.
+pub fn fix_name_text(name: &CStr) -> CString {
+    super::resolve::fix_name(name, PLATFORM)
+}
+
+/// nvim's `path_full_compare()`, see [`super::identity::full_compare`].
+pub fn full_compare(a: &CStr, b: &CStr, check_name: bool, expand: bool) -> i32 {
+    super::identity::full_compare(a, b, check_name, expand, PLATFORM)
 }
 
 /// The names that `patterns` expand to, with `'wildignore'` and `'suffixes'`.

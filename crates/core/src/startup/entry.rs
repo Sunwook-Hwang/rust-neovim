@@ -220,7 +220,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> bool {
         if reovim_base::editor_globals::embedded_mode() && !host::entry_stdio_channel() {
             std::process::abort();
         }
-        let has_fname = host::entry_has_files() && !early::get_fname().is_null();
+        let has_fname = host::entry_has_files() && early::get_fname().is_some();
         if reovim_base::editor_globals::recoverymode() && !has_fname {
             reovim_base::editor_globals::set_headless_mode(true);
         }

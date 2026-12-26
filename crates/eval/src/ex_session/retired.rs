@@ -8,7 +8,6 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(super) use crate::arglist::retired::alist_name;
 pub(super) use crate::autocmd::apply_autocmds;
 pub(super) use crate::command::ex_docmd_retired::{open_exfile, vim_mkdir_emsg};
 pub(super) use crate::environment::home::home_replace_save_c;

@@ -91,11 +91,12 @@ pub fn reovim_upcall_l4e_alist_exp(
 ) -> Option<reovim_base::found_names::FoundNames> {
     ar::get_arglist_exp(text, wildignore)
 }
-e!(reovim_upcall_l4e_alist_init, (a: V), ar::alist_init(a.cast()));
-e!(reovim_upcall_l4e_alist_name, (a: CV) -> *mut u8, ar::alist_name(a.cast()));
-e!(reovim_upcall_l4e_alist_add, (a: V, b: *mut u8, c: N), ar::alist_add(a.cast(), b, c));
-e!(reovim_upcall_l4e_alist_clear, (a: V), ar::alist_clear(a.cast()));
-e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a.cast()));
+/// Adds the file `name` of the command line to the global argument list.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B) {
+    ar::add_startup_file(name, use_curbuf);
+}
+e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a));
 e!(reovim_upcall_l4e_check_arg_idx, (a: V), ar::check_arg_idx(a));
 e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
 e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());

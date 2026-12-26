@@ -74,7 +74,6 @@ pub use reovim_ga_concat_len as ga_concat_len;
 pub use reovim_ga_concat_strings as ga_concat_strings;
 pub use reovim_ga_grow as ga_grow;
 pub use reovim_ga_init as ga_init;
-pub use reovim_ga_set_growsize as ga_set_growsize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GrowPlan {
@@ -229,17 +228,15 @@ pub unsafe fn reovim_ga_clear_strings(gap: *mut GArray) {
         clear(gap);
     }
 }
-/// # Safety
-/// host and gap are valid and exclusively accessible.
-#[inline]
-pub unsafe fn reovim_ga_set_growsize(gap: *mut GArray, growsize: i32) {
-    let (clamped, warn) = clamp_growsize(growsize);
-    // SAFETY: exclusive gap; warning is the original host logging facility.
-    unsafe {
+impl GArray {
+    /// Sets by how many items the array grows at least; a size below 1 is reported and counts as 1.
+    #[inline]
+    pub fn set_growsize(&mut self, growsize: i32) {
+        let (clamped, warn) = clamp_growsize(growsize);
         if warn {
             ops::ga_warn(0, growsize as usize, 0);
         }
-        (*gap).growsize = clamped;
+        self.growsize = clamped;
     }
 }
 /// # Safety
@@ -251,7 +248,7 @@ pub unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
         (*gap).maxlen = 0;
         (*gap).len = 0;
         (*gap).itemsize = itemsize;
-        reovim_ga_set_growsize(gap, growsize);
+        (*gap).set_growsize(growsize);
     }
 }
 /// # Safety

@@ -131,17 +131,11 @@ pub(super) fn lines() -> i32 {
 
 /// Returns the argument list length (`w_alist->al_ga.ga_len`) for `win`.
 pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
-    // SAFETY: Caller passes null or a valid `win_T*` whose `w_alist` points to a live `alist_T`.
-    let live_win = unsafe { LiveWindow::from_raw(win) };
-    live_win
-        .and_then(LiveWindow::alist)
-        .map_or(0, |a| a.read(alist::COUNT))
+    LiveWindow::find(win).map_or(0, LiveWindow::arg_count)
 }
 
 pub(super) fn curwin_arglist_len() -> i32 {
-    crate::value::window::host::curwin_live()
-        .and_then(LiveWindow::alist)
-        .map_or(0, |a| a.read(alist::COUNT))
+    crate::value::window::host::curwin_live().map_or(0, LiveWindow::arg_count)
 }
 
 pub(super) fn current_window_number() -> i32 {

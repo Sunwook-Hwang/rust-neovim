@@ -1,6 +1,6 @@
 //! Path comparisons and rewrites that depend on filesystem identity.
-use super::compare::reovim_path_fnamecmp;
-use super::resolve::reovim_path_full_name;
+use super::compare::fnamecmp_cstr;
+use super::resolve::full_name_into;
 use super::retired::{MAXPATHL, expand_env, os_fileid, os_scandir, path_link_id};
 use super::{BACKSLASH, UNIX, ends_with_separator, next_offset, separator};
 use core::{
@@ -8,7 +8,7 @@ use core::{
     slice,
 };
 use reovim_base::grapheme::cluster_len_slice;
-use reovim_base::text::{length, reovim_text_strlcpy};
+use reovim_base::text::{length, strlcpy_bytes};
 use reovim_base::utf8proc::grapheme_break_stateful;
 use std::ffi::CString;
 
@@ -75,32 +75,29 @@ fn remove_range(buf: &mut [u8], end: &mut usize, from: usize, to: usize) {
     *end -= to - from;
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_path_full_compare(
-    a: *mut u8,
-    b: *const u8,
-    check_name: bool,
-    expand: bool,
-    expanded: *mut u8,
-    full_a: *mut u8,
-    full_b: *mut u8,
-    flags: u32,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated paths `a`, `b` and writable `MAXPATHL` scratch buffers.
-    unsafe {
-        if expand {
-            expand_env(a, expanded, MAXPATHL as i32);
-        } else {
-            reovim_text_strlcpy(expanded, a, MAXPATHL);
-        }
-        let id_a = os_fileid(CStr::from_ptr(expanded.cast()));
-        let id_b = os_fileid(CStr::from_ptr(b.cast()));
-        classify_file_ids(id_a.as_ref(), id_b.as_ref(), check_name, || {
-            reovim_path_full_name(expanded, full_a, MAXPATHL, false, flags);
-            reovim_path_full_name(b, full_b, MAXPATHL, false, flags);
-            reovim_path_fnamecmp(full_a, full_b, flags) == 0
-        })
+/// nvim's `path_full_compare()`: whether `a`, with its variables replaced when `expand`, and `b` are
+/// the same file. `check_name` compares the full names when neither of them exists.
+pub fn full_compare(a: &CStr, b: &CStr, check_name: bool, expand: bool, flags: u32) -> i32 {
+    let mut expanded = [0u8; MAXPATHL];
+    if expand {
+        // SAFETY: `a` ends with a NUL and `expanded` has room for `MAXPATHL` bytes.
+        unsafe { expand_env(a.as_ptr().cast(), expanded.as_mut_ptr(), MAXPATHL as i32) };
+    } else {
+        strlcpy_bytes(&mut expanded, a.to_bytes());
     }
+    let expanded = CStr::from_bytes_until_nul(&expanded).unwrap_or_default();
+    classify_file_ids(
+        os_fileid(expanded).as_ref(),
+        os_fileid(b).as_ref(),
+        check_name,
+        || {
+            let (mut full_a, mut full_b) = ([0u8; MAXPATHL], [0u8; MAXPATHL]);
+            full_name_into(expanded, &mut full_a, false, flags);
+            full_name_into(b, &mut full_b, false, flags);
+            let full = |name| CStr::from_bytes_until_nul(name).unwrap_or_default();
+            fnamecmp_cstr(full(&full_a), full(&full_b), flags) == 0
+        },
+    )
 }
 
 /// `name` with its last component written as its directory has it; `None` when nothing there is the same

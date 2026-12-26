@@ -296,13 +296,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
     unsafe { crate::value::mbyte::reovim_mb_strcmp_ic(ic, a, b) }
 }
 
-/// Fixes filename case on case-insensitive filesystems for `reovim-storage::paths::resolve`.
-#[unsafe(export_name = "reovim_upcall_l2_path_fix_case")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_fix_case(name: *mut u8) {
-    // SAFETY: Caller passes valid writable NUL-terminated path buffer.
-    unsafe { crate::paths::retired::entry_path_fix_case(name) }
-}
-
 /// Executes a compiled regex with explicit `ic` flag for `reovim-storage`. `*prog` is replaced
 /// when execution falls back to the other engine, which releases the program it held.
 #[unsafe(export_name = "reovim_upcall_l2_path_regexec_ic")]

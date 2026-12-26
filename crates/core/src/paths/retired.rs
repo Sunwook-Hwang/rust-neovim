@@ -57,17 +57,11 @@ macro_rules! entry {
 
 entry!("path_full_compare", entry_path_full_compare,
 (s1: *mut u8, s2: *mut u8, checkname: bool, expandenv: bool) -> i32, {
-    let mut expanded = [0u8; MAXPATHL];
-    let mut full1 = [0u8; MAXPATHL];
-    let mut full2 = [0u8; MAXPATHL];
-    identity::reovim_path_full_compare(
-        s1,
-        s2,
+    identity::full_compare(
+        CStr::from_ptr(s1.cast()),
+        CStr::from_ptr(s2.cast()),
         checkname,
         expandenv,
-        expanded.as_mut_ptr(),
-        full1.as_mut_ptr(),
-        full2.as_mut_ptr(),
         PLATFORM,
     )
 });
@@ -143,7 +137,7 @@ entry!("vim_FullName", entry_vim_full_name,
     (fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32,
     resolve::reovim_path_full_name(fname, buf, len, force, PLATFORM));
 entry!("fix_fname", entry_fix_fname, (fname: *const u8) -> *mut u8,
-    resolve::reovim_path_fix_name(fname, PLATFORM));
+    super::native::fix_name(fname));
 entry!("path_fix_case", entry_path_fix_case, (name: *mut u8) -> (), {
     if let Some(fixed) = identity::fix_case(CStr::from_ptr(name.cast())) {
         core::ptr::copy_nonoverlapping(fixed.as_ptr().cast(), name, fixed.count_bytes());

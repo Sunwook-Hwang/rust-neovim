@@ -2,7 +2,7 @@
 use super::{engine::Cookie, retired};
 use crate::{
     allocation::xmemdupz,
-    garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
+    garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init},
     value::abi_types::Exarg,
 };
 use core::{
@@ -61,7 +61,7 @@ pub(super) fn reovim_concat_continued_line(arr: &mut GArray, initial: i32, raw: 
             // SAFETY: `arr` is a valid byte `GArray` and `rest` is a live byte slice.
             unsafe {
                 if let Some(growsize) = next_growsize(arr.len, initial) {
-                    ga_set_growsize(arr, growsize);
+                    arr.set_growsize(growsize);
                 }
                 ga_concat_len(arr, rest.as_ptr(), rest.len());
             }

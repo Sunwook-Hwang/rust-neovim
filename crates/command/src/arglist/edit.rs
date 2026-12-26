@@ -1,12 +1,13 @@
 //! Parse :args input in place, expand filenames, and apply list edits.
-use super::index::{delete_range, reovim_arglist_check_indices};
-use super::{Host, current_list};
-use crate::allocation::reovim_xfree;
+use super::{current_args, index::check_indices, may_change, retired};
+use crate::fileio::patterns::file_pattern;
 use crate::options::reovim_magic_isset;
-use crate::regex::{Match, reovim_vim_regcomp, reovim_vim_regexec_string};
-use crate::value::expression::text::reovim_rem_backslash;
-use core::{ffi::CStr, ptr};
+use crate::regex::CompiledRegex;
+use crate::value::expression::text::rem_backslash_slice;
+use crate::value::window::host;
+use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
+use reovim_state::typed_refs::{buf, win};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArglistAction {
@@ -68,10 +69,7 @@ fn parse_arglist_tokens(text: &CStr, escaped: bool) -> FoundNames {
     let mut buf = text.to_bytes_with_nul().to_vec();
     let mut offset = 0usize;
     while offset < text.count_bytes() && buf[offset] != 0 {
-        // SAFETY: what the call gets is the rest of `buf`, which ends with a NUL.
-        let advance = arglist_one_in_place(&mut buf[offset..], |s| unsafe {
-            reovim_rem_backslash(s.as_ptr())
-        });
+        let advance = arglist_one_in_place(&mut buf[offset..], rem_backslash_slice);
         let token = buf[offset..].split(|&b| b == 0).next().unwrap_or_default();
         tokens.push(token);
         if advance == 0 {
@@ -96,118 +94,89 @@ pub(super) fn reovim_arglist_expand(text: &CStr, wildignore: bool) -> Option<Fou
     }
 }
 
-fn delete_arglist_patterns(names: &FoundNames, h: &Host) {
-    // SAFETY: the patterns end with a NUL and `h` holds live arglist/window state.
-    unsafe {
-        let mut m = Match {
-            prog: ptr::null_mut(),
-            start: [ptr::null_mut(); 10],
-            end: [ptr::null_mut(); 10],
-            col: 0,
-            ic: reovim_base::option_values::FILEIGNORECASE.get(),
+/// `:argdelete {pattern}`: deletes the arguments that match one of `patterns`.
+fn delete_matching(patterns: &FoundNames) {
+    let ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
+    for name in patterns.names() {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let Some(mut regex) = file_pattern(name, None)
+            .and_then(|pattern| CompiledRegex::compile(&pattern, i32::from(reovim_magic_isset())))
+        else {
+            break;
         };
-        for name in names.names() {
-            if reovim_base::editor_globals::got_int() {
-                break;
+        regex.set_ignorecase(ignore_case);
+        let Some(args) = current_args() else {
+            return;
+        };
+        let mut found = false;
+        let mut index = 0;
+        while let Some(matches) = args.at(index, |argument| regex.is_match(argument.shown_name())) {
+            if !matches {
+                index += 1;
+                continue;
             }
-            let pat = crate::fileio::patterns::translate(
-                name.as_ptr().cast(),
-                ptr::null(),
-                ptr::null_mut(),
-                0,
-            );
-            if pat.is_null() {
-                break;
-            }
-            m.prog = reovim_vim_regcomp(pat, i32::from(reovim_magic_isset()));
-            if m.prog.is_null() {
-                reovim_xfree(pat.cast());
-                break;
-            }
-            let mut found = false;
-            let mut j = 0;
-            while j < (*current_list(h)).entries.len {
-                let item = super::entry_name(&(*current_list(h)).entries()[j as usize]);
-                if reovim_vim_regexec_string(&mut m, item, 0, false) {
-                    found = true;
-                    delete_range(j, j + 1, h);
-                    if let Some(mut win) = crate::value::window::host::curwin_live_mut() {
-                        let index = win.read(reovim_state::typed_refs::win::ARG_INDEX);
-                        if index > j {
-                            win.write(reovim_state::typed_refs::win::ARG_INDEX, index - 1);
-                        }
-                    }
-                } else {
-                    j += 1;
+            found = true;
+            args.remove(index as usize..index as usize + 1);
+            if let Some(mut window) = host::curwin_live_mut() {
+                let current = window.read(win::ARG_INDEX);
+                if current > index {
+                    window.write(win::ARG_INDEX, current - 1);
                 }
             }
-            crate::options::host::completion_free_regex(m.prog);
-            reovim_xfree(pat.cast());
-            if !found {
-                (h.no_match)(Some(name.to_bytes()));
-            }
+        }
+        if !found {
+            retired::no_match(Some(name.to_bytes()));
         }
     }
 }
 
+/// Changes the list of the current window by the arguments in `text`. `false` when it did not.
 pub(super) fn reovim_arglist_edit(
-    mut text: *mut u8,
+    text: &CStr,
     action: ArglistAction,
     after: i32,
     will_edit: bool,
-    h: &Host,
-) -> i32 {
-    // SAFETY: `text` is mutable NUL-terminated and `h` holds live arglist/buffer/window state.
-    unsafe {
-        if super::reovim_arglist_check_locked(h) == 0 {
-            return 0;
-        }
-        let mut escaped = true;
-        if action == ArglistAction::Add && *text == 0 {
-            let Some(curbuf) = crate::value::window::host::curbuf_live() else {
-                return 0;
-            };
-            if curbuf
-                .read(reovim_state::typed_refs::buf::FULL_NAME)
-                .is_null()
-            {
-                return 0;
-            }
-            text = curbuf.read(reovim_state::typed_refs::buf::FNAME);
-            escaped = false;
-        }
-        let names = parse_arglist_tokens(CStr::from_ptr(text.cast()), escaped);
-        if action == ArglistAction::Delete {
-            delete_arglist_patterns(&names, h);
-        } else {
-            let patterns: Vec<&CStr> = names.names().collect();
-            let Some(files) =
-                crate::paths::native::expand_wildcards(&patterns, 1 | FILE | NOTFOUND | 8)
-                    .filter(|files| !files.is_empty())
-            else {
-                (h.no_match)(None);
-                return 0;
-            };
-            if action == ArglistAction::Add {
-                super::reovim_arglist_add_list(&files, after, will_edit, h);
-            } else {
-                debug_assert_eq!(action, ArglistAction::Set);
-                super::retired::alist_set(
-                    current_list(h),
-                    &files,
-                    i32::from(will_edit),
-                    ptr::null(),
-                    0,
-                );
-            }
-        }
-        reovim_arglist_check_indices(h);
-        1
+) -> bool {
+    if !may_change() {
+        return false;
     }
+    let names = if action == ArglistAction::Add && text.is_empty() {
+        let Some(name) = host::curbuf_live()
+            .filter(|buffer| !buffer.read(buf::FULL_NAME).is_null())
+            .and_then(|buffer| buffer.read_cstr(buf::FNAME))
+        else {
+            return false;
+        };
+        parse_arglist_tokens(name, false)
+    } else {
+        parse_arglist_tokens(text, true)
+    };
+    if action == ArglistAction::Delete {
+        delete_matching(&names);
+    } else {
+        let patterns: Vec<&CStr> = names.names().collect();
+        let Some(files) =
+            crate::paths::native::expand_wildcards(&patterns, 1 | FILE | NOTFOUND | 8)
+                .filter(|files| !files.is_empty())
+        else {
+            retired::no_match(None);
+            return false;
+        };
+        if action == ArglistAction::Add {
+            super::add_files(&files, after, will_edit);
+        } else if let Some(args) = current_args() {
+            retired::set(&args, &files, will_edit, &[]);
+        }
+    }
+    check_indices();
+    true
 }
 
-pub(super) fn reovim_arglist_replace(text: *mut u8, h: &Host) {
-    reovim_arglist_edit(text, ArglistAction::Set, 0, true, h);
+/// Makes `text` the arguments of the current window.
+pub(crate) fn replace(text: &CStr) {
+    reovim_arglist_edit(text, ArglistAction::Set, 0, true);
 }
 
 #[cfg(test)]

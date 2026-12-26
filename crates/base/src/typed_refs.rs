@@ -221,18 +221,16 @@ pub mod file_info {
 /// Marker tag for Neovim `alist_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AlistTag;
-/// Borrowed live read-only view of an `alist_T`.
+/// Borrowed live read-only view of an [`crate::arglist::ArgList`].
 pub type LiveAlist<'a> = LiveRef<'a, AlistTag>;
-/// Borrowed live mutable view of an `alist_T`.
-pub type LiveAlistMut<'a> = LiveRefMut<'a, AlistTag>;
 
-/// Typed `alist_T` field offsets.
+/// The fields of an [`crate::arglist::ArgList`] that windows read and write in place.
 pub mod alist {
     use super::{AlistTag, FieldOffset};
-    use crate::window_consts as window;
+    use crate::arglist;
 
-    pub const COUNT: FieldOffset<AlistTag, i32> = FieldOffset::new(window::ARGUMENT_COUNT);
-    pub const REFS: FieldOffset<AlistTag, i32> = FieldOffset::new(window::ALIST_REFS);
+    pub const COUNT: FieldOffset<AlistTag, i32> = FieldOffset::new(arglist::COUNT_OFFSET);
+    pub const REFS: FieldOffset<AlistTag, i32> = FieldOffset::new(arglist::REFS_OFFSET);
 }
 
 /// Marker tag for Neovim `synblock_T` pointers.

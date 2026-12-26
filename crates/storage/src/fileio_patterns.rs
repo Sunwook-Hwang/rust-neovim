@@ -8,10 +8,11 @@ use core::{
     ptr, slice,
 };
 use reovim_base::{
-    allocation::{reovim_xmemdupz, reovim_xstrdup},
+    allocation::reovim_xstrdup,
     paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
-    text::{copy_option_part_bytes, length, reovim_text_chartab, skip_to_option_part_offset},
+    text::{copy_option_part_bytes, reovim_text_chartab, skip_to_option_part_offset},
 };
+use std::ffi::CString;
 
 /// Translates a filename wildcard pattern (`full[..limit_len]`) into a Vim regex byte string.
 ///
@@ -175,49 +176,56 @@ fn next_option_part(list: &[u8], offset: usize, scratch: &mut [u8]) -> Option<(u
     Some((part_len, next_offset))
 }
 
+/// The wildcard pattern in the first `limit` bytes of `full` as a regular expression, and whether it is
+/// for whole paths.
+fn regex_for(full: &[u8], limit: usize, no_backslash: bool) -> Option<(CString, bool)> {
+    let is_fname_char = |next| {
+        // SAFETY: the table of the current buffer is live and has an entry for every byte.
+        unsafe {
+            reovim_text_chartab(
+                i32::from(next),
+                reovim_upcall_l4e_t_chartab(),
+                0x40, /* CT_FNAME_CHAR */
+                true,
+            )
+        }
+    };
+    let report = reovim_base::upcalls::emsg_cstr;
+    let (regex, has_dirs) = translate_or_report(full, limit, no_backslash, is_fname_char, report)?;
+    Some((CString::new(regex).ok()?, has_dirs))
+}
+
+/// nvim's `file_pat_to_reg_pat()`: the wildcard pattern in the first `limit` bytes of `pattern`, or in all
+/// of it, as a regular expression. `None` when it has an error, which has been reported.
+pub fn file_pattern(pattern: &CStr, limit: Option<usize>) -> Option<CString> {
+    let full = pattern.to_bytes();
+    regex_for(full, limit.unwrap_or(full.len()), false).map(|(regex, _)| regex)
+}
+
 /// # Safety
-/// Caller passes a valid NUL-terminated `p`, optional `limit` within `p`, and optional writable `dirs`.
+/// `p` ends with a NUL, `limit` is null or in `p`, and `dirs` is null or writable. The caller frees the
+/// result.
 pub unsafe fn translate(
     p: *const u8,
     limit: *const u8,
     dirs: *mut u8,
     no_backslash: i32,
 ) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `p`, optional `limit` within `p`, and optional writable `dirs`.
+    // SAFETY: the caller promises it.
     unsafe {
-        if !dirs.is_null() {
-            *dirs = 0;
-        }
-        let full_len = length(p);
-        let limit_len = if limit.is_null() {
-            full_len
+        let full = CStr::from_ptr(p.cast()).to_bytes();
+        let limit = if limit.is_null() {
+            full.len()
         } else {
             limit.offset_from(p) as usize
         };
-        if limit_len == 0 {
-            return reovim_xstrdup(c"^$".as_ptr().cast());
+        let translated = regex_for(full, limit, no_backslash != 0);
+        if let Some(dirs) = dirs.as_mut() {
+            *dirs = u8::from(translated.as_ref().is_some_and(|(_, has_dirs)| *has_dirs));
         }
-        let full = slice::from_raw_parts(p, full_len);
-        let Some((out, has_dirs)) = translate_or_report(
-            full,
-            limit_len,
-            no_backslash != 0,
-            |next| {
-                reovim_text_chartab(
-                    i32::from(next),
-                    reovim_upcall_l4e_t_chartab(),
-                    0x40, /* CT_FNAME_CHAR */
-                    true,
-                )
-            },
-            reovim_base::upcalls::emsg_cstr,
-        ) else {
-            return ptr::null_mut();
-        };
-        if !dirs.is_null() && has_dirs {
-            *dirs = 1;
-        }
-        reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
+        translated.map_or(ptr::null_mut(), |(regex, _)| {
+            reovim_xstrdup(regex.as_ptr().cast())
+        })
     }
 }
 /// Returns the path tail (after the last path separator), or `c""` when `path` is `None`.

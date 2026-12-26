@@ -17,10 +17,6 @@ type Clock = extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l4e_alist_init(a: V);
-    pub fn reovim_upcall_l4e_alist_name(a: CV) -> *mut u8;
-    pub fn reovim_upcall_l4e_alist_add(a: V, b: *mut u8, c: N);
-    pub fn reovim_upcall_l4e_alist_clear(a: V);
     pub fn reovim_upcall_l4e_alist_unlink(a: V);
     pub fn reovim_upcall_l4e_check_arg_idx(a: V);
     pub safe fn reovim_upcall_l4e_compl_use_pum(a: B) -> B;
@@ -280,7 +276,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
-    pub fn reovim_upcall_l4e_list_in_columns(items: *const *const u8, size: i32, current: i32);
     pub fn reovim_upcall_l4e_x_modify_fname(
         src: *mut u8,
         tilde_file: B,
@@ -382,6 +377,10 @@ unsafe extern "Rust" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Adds the file `name` of the command line to the global argument list.
+    pub safe fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B);
+    /// Lists `items` in columns, with `[]` around the one at `current`.
+    pub safe fn reovim_upcall_l4e_list_in_columns(items: &[&core::ffi::CStr], current: i32);
     /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
     pub safe fn reovim_upcall_l4e_alist_exp(
         text: &core::ffi::CStr,
@@ -447,6 +446,12 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_alist_add(_: &core::ffi::CStr, _: B) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_list_in_columns(_: &[&core::ffi::CStr], _: i32) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_alist_exp(

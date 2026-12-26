@@ -1,147 +1,113 @@
 //! Track which argument each window displays, including alternate names of one file.
-use super::{Host, current_list, list_of};
-use crate::allocation::reovim_xfree;
+use super::current_args;
+use crate::paths::native::{full_compare, full_name_text, same_name};
+use crate::value::window::host;
 use core::ffi::c_void;
-use reovim_base::arena::TabpageId;
+use reovim_base::arena::WindowId;
+use reovim_base::arglist::{ArgList, Args};
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 
-fn matches_buffer_live(list: &super::ArgList, index: i32, buf: LiveBuffer<'_>, h: &Host) -> bool {
-    let Some(item) = list.get(index) else {
+/// Whether the argument at `index` is the file of `buffer`, which can have another name.
+pub(super) fn matches_buffer(list: &ArgList, index: i32, buffer: LiveBuffer<'_>) -> bool {
+    let Some(number) = list.at(index, |argument| argument.number()) else {
         return false;
     };
-    if buf.number() == item.buf_number() {
+    if buffer.number() == number {
         return true;
     }
-    let name = buf.read(buf::FULL_NAME);
-    // SAFETY: `entry_name(item)` and non-null `name` are NUL-terminated path pointers on the editor main thread.
-    !name.is_null()
-        && unsafe { (h.full_compare)(super::entry_name(item), name, true, true) & 1 != 0 }
+    let Some(name) = buffer.read_cstr(buf::FULL_NAME) else {
+        return false;
+    };
+    list.at(index, |argument| {
+        full_compare(argument.shown_name(), name, true, true) & 1 != 0
+    }) == Some(true)
 }
 
-pub(super) fn matches_buffer(
-    list: *mut super::ArgList,
-    index: i32,
-    buf: *mut c_void,
-    h: &Host,
-) -> bool {
-    // SAFETY: `list` and `buf` are valid main-thread arglist/buffer references.
-    unsafe { list.as_ref().zip(LiveBuffer::from_raw(buf)) }
-        .is_some_and(|(l, b)| matches_buffer_live(l, index, b, h))
+fn is_editing_argument(window: LiveWindow<'_>, args: &Args) -> bool {
+    window
+        .buffer()
+        .is_some_and(|buffer| matches_buffer(args, window.read(win::ARG_INDEX), buffer))
 }
 
-fn editing_index_live(win: LiveWindow<'_>, h: &Host) -> bool {
-    win.buffer()
-        .and_then(|b| {
-            super::with_window_list(win, |l| {
-                matches_buffer_live(l, win.read(win::ARG_INDEX), b, h)
-            })
-        })
-        .unwrap_or(false)
+pub(crate) fn reovim_arglist_editing_index_default(window: LiveWindow<'_>) -> bool {
+    window
+        .args()
+        .is_some_and(|args| is_editing_argument(window, &args))
 }
 
-pub(crate) fn reovim_arglist_editing_index_default(win: *mut c_void) -> bool {
-    LiveWindow::find(win).is_some_and(|w| editing_index_live(w, super::retired::state_host()))
+pub(crate) fn reovim_arglist_check_index_default(window: *mut c_void) {
+    if let Some(window) = LiveWindow::find(window) {
+        check_index(window);
+    }
 }
 
-pub(crate) fn reovim_arglist_check_index_default(win: *mut c_void) {
-    let h = super::retired::state_host();
-    let Some(live_win) = LiveWindow::find(win) else {
+fn check_index(window: LiveWindow<'_>) {
+    let Some(args) = window.args() else {
         return;
     };
-    // SAFETY: `LiveWindow::find` verified `win` is a live window in the window store on the editor main thread.
-    let Some((mut live_win_mut, count)) = unsafe { LiveWindowMut::from_raw(live_win.as_ptr()) }
-        .zip(super::with_window_list(live_win, super::ArgList::len))
-    else {
-        return;
-    };
-    let list = list_of(live_win);
-    let index = live_win.read(win::ARG_INDEX);
-    let invalid = count > 1 && !editing_index_live(live_win, h);
-    live_win_mut.write(win::ARG_IDX_INVALID, i32::from(invalid));
-    if list != h.global {
+    let count = args.len();
+    let index = window.read(win::ARG_INDEX);
+    let invalid = count > 1 && !is_editing_argument(window, &args);
+    if let Some(mut window) = window.id().and_then(WindowId::live_mut) {
+        window.write(win::ARG_IDX_INVALID, i32::from(invalid));
+    }
+    if !args.is_global() {
         return;
     }
-    if invalid {
-        if index != count - 1
+    let had_last = if invalid {
+        index != count - 1
             && !reovim_base::editor_globals::arg_had_last()
-            && count > 0
             && index < count
-            && let Some(buf) = live_win.buffer()
-            && super::with_window_list(live_win, |al| matches_buffer_live(al, count - 1, buf, h))
-                .unwrap_or(false)
-        {
-            reovim_base::editor_globals::set_arg_had_last(true);
-        }
-    } else if index == count - 1 {
+            && window
+                .buffer()
+                .is_some_and(|buffer| matches_buffer(&args, count - 1, buffer))
+    } else {
+        index == count - 1
+    };
+    if had_last {
         reovim_base::editor_globals::set_arg_had_last(true);
     }
 }
 
-pub(super) fn reovim_arglist_check_indices(h: &Host) {
-    let cur_list = current_list(h);
-    for win in reovim_base::live_state::all_windows() {
-        if list_of(win) == cur_list {
-            reovim_arglist_check_index_default(win.as_ptr());
+/// Checks the windows that use the list of the current one.
+pub(super) fn check_indices() {
+    let current = current_args();
+    for window in reovim_base::live_state::all_windows() {
+        if window.args() == current {
+            check_index(window);
         }
     }
 }
 
-pub(super) fn delete_range(first: i32, end: i32, h: &Host) {
-    // SAFETY: Caller guarantees `0 <= first <= end <= list.len()`.
-    unsafe {
-        let list = &mut *current_list(h);
-        let first_u = first as usize;
-        let end_u = end as usize;
-        let entries = list.entries_mut();
-        for item in &entries[first_u..end_u] {
-            reovim_xfree(item.name.cast());
-        }
-        let len_u = entries.len();
-        if end_u < len_u {
-            entries.copy_within(end_u..len_u, first_u);
-        }
-        list.entries.len -= end - first;
-    }
-}
-
-pub(super) fn reovim_arglist_dedupe(h: &Host) {
-    // SAFETY: Editor main thread owns the current argument list and window.
-    unsafe {
-        let mut i = 0;
-        while i < (*current_list(h)).entries.len {
-            let first = crate::paths::native::full_name(
-                (*current_list(h)).entries()[i as usize].name,
-                false,
-            );
-            let mut j = i + 1;
-            while j < (*current_list(h)).entries.len {
-                let second = crate::paths::native::full_name(
-                    (*current_list(h)).entries()[j as usize].name,
-                    false,
-                );
-                let duplicate = crate::paths::native::fnamecmp(first, second) == 0;
-                reovim_xfree(second.cast());
-                if duplicate {
-                    delete_range(j, j + 1, h);
-                    let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                        *crate::value::window::host::current_win(),
-                    )
-                    .field(reovim_state::typed_refs::win::ARG_INDEX);
-                    if *index == j {
-                        *index = i;
-                    } else if *index > j {
-                        *index -= 1;
-                    }
-                } else {
-                    j += 1;
+/// `:argdedupe`: keeps the first argument of each file.
+pub(crate) fn reovim_ex_argdedupe(_e: &mut ExCommand<'_>) {
+    let Some(args) = current_args() else {
+        return;
+    };
+    let full_name = |index| {
+        args.at(index, |argument| {
+            full_name_text(argument.given_name(), false)
+        })
+    };
+    let mut first = 0;
+    while let Some(name) = full_name(first) {
+        let mut other = first + 1;
+        while let Some(other_name) = full_name(other) {
+            if !same_name(&name, &other_name) {
+                other += 1;
+                continue;
+            }
+            args.remove(other as usize..other as usize + 1);
+            if let Some(mut window) = host::curwin_live_mut() {
+                let index = window.read(win::ARG_INDEX);
+                if index == other {
+                    window.write(win::ARG_INDEX, first);
+                } else if index > other {
+                    window.write(win::ARG_INDEX, index - 1);
                 }
             }
-            reovim_xfree(first.cast());
-            i += 1;
         }
+        first += 1;
     }
-}
-pub(crate) fn reovim_ex_argdedupe(_e: &mut ExCommand<'_>) {
-    reovim_arglist_dedupe(super::retired::state_host());
 }

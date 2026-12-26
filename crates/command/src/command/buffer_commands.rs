@@ -676,7 +676,7 @@ pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
     use crate::value::window::{WriteName, host};
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:drop`.
     unsafe {
-        super::ex_cmds_retired::set_arglist(e.arg);
+        super::ex_cmds_retired::set_arglist(e.arg_cstr());
         if argument_count() == 0 {
             return;
         }
@@ -884,7 +884,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                         break;
                     }
                     if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i)
-                        || !super::ex_cmds_retired::editing_arg_idx(window())
+                        || !host::curwin_live().is_some_and(super::ex_cmds_retired::editing_arg_idx)
                     {
                         super::ex_cmds_retired::do_argfile(e, i);
                     }

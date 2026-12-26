@@ -7,7 +7,6 @@ use super::retired::{MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck};
 use super::search::{cutoff_offset, expand_option, is_unique_suffix, previous_separator};
 use super::{is_absolute_bytes, separator, shorten_offset};
 use core::{ffi::CStr, ptr};
-use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
 
 fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
@@ -30,13 +29,16 @@ pub(super) fn reovim_path_uniquefy(
     // before returning.
     unsafe {
         let prefixed = build_prefixed_pattern(pattern_bytes);
-        let regex_pattern =
-            crate::fileio_patterns::translate(prefixed.as_ptr(), ptr::null(), ptr::null_mut(), 0);
-        if regex_pattern.is_null() {
+        let Some(regex_pattern) = CStr::from_bytes_until_nul(&prefixed)
+            .ok()
+            .and_then(|prefixed| crate::fileio_patterns::file_pattern(prefixed, None))
+        else {
             return;
-        }
-        let mut prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(regex_pattern, 3);
-        reovim_xfree(regex_pattern.cast());
+        };
+        let mut prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
+            regex_pattern.as_ptr().cast_mut().cast(),
+            3,
+        );
         if prog.is_null() {
             return;
         }

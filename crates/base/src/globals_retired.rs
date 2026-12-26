@@ -3,6 +3,7 @@
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 
 use crate::SyncCell;
+use crate::arglist::ArgList;
 use core::cell::Cell;
 
 #[repr(C, align(8))]
@@ -123,7 +124,7 @@ pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
-pub static global_alist: SyncCell<Align8<32>> = SyncCell::new(Align8([0; 32]));
+pub static global_alist: SyncCell<ArgList> = SyncCell::new(ArgList::new(0, 0));
 pub static highlight_attr: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static highlight_attr_last: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static hl_attr_active: SyncCell<MutPtr> = SyncCell::new(MutPtr(highlight_attr.get().cast()));

@@ -1,5 +1,6 @@
 //! Names the function behind every builtin function. The evaluator calls them, but does not depend on
 //! all the crates they live in.
+use reovim_command::arglist::retired as arglist;
 use reovim_display::diff::retired as diff_retired;
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
@@ -21,10 +22,6 @@ use reovim_value::value::fs;
 
 unsafe extern "C" {
     fn f_api_info(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_argc(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_argidx(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_arglistid(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_argv(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_assert_beeps(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_assert_equal(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_assert_equalfile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -452,10 +449,10 @@ const fn body(function: Function) -> Body {
         F::Tanh => Math(f64::tanh),
         F::Trunc => Math(f64::trunc),
         F::ApiInfo => Raw(f_api_info),
-        F::Argc => Raw(f_argc),
-        F::Argidx => Raw(f_argidx),
-        F::Arglistid => Raw(f_arglistid),
-        F::Argv => Raw(f_argv),
+        F::Argc => View(arglist::f_argc),
+        F::Argidx => Plain(arglist::f_argidx),
+        F::Arglistid => View(arglist::f_arglistid),
+        F::Argv => View(arglist::f_argv),
         F::AssertBeeps => Raw(f_assert_beeps),
         F::AssertEqual => Raw(f_assert_equal),
         F::AssertEqualfile => Raw(f_assert_equalfile),

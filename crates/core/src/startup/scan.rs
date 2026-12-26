@@ -107,15 +107,11 @@ fn file(params: &mut StartupParams, arg: &CStr) {
         fail(ScanError::TooManyFiles, Some(arg));
     }
     params.edit_type = EDIT_FILE;
-    host::scan_reserve_argument();
-    let flag = if edit_stdin_params(params) { 1 } else { 2 };
+    let use_curbuf = !edit_stdin_params(params);
     let joined = if params.diff_mode != 0 && os_isdir(arg) {
-        let first = host::scan_first_argument();
-        if !first.is_null() {
-            // SAFETY: `first` is the NUL-terminated first entry name in `global_alist`.
-            let first_cstr = unsafe { CStr::from_ptr(first) };
-            if !os_isdir(first_cstr) {
-                let tail = crate::paths::native::path_tail_slice(first_cstr.to_bytes());
+        if let Some(first) = super::early::get_fname() {
+            if !os_isdir(&first) {
+                let tail = crate::paths::native::path_tail_slice(first.to_bytes());
                 let base = arg.to_bytes();
                 let mut buf = Vec::with_capacity(base.len() + 1 + tail.len());
                 buf.extend_from_slice(base);
@@ -135,7 +131,8 @@ fn file(params: &mut StartupParams, arg: &CStr) {
     };
     let candidate = joined.as_deref().unwrap_or(arg);
     let fixed = crate::paths::identity::fix_case(candidate);
-    host::scan_add_argument(fixed.as_deref().unwrap_or(candidate), flag);
+    let name = fixed.as_deref().unwrap_or(candidate);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_alist_add(name, use_curbuf);
 }
 
 fn command(p: &mut StartupParams, value: Arg, is_owned: bool) {

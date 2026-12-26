@@ -1,14 +1,14 @@
 //! Ex commands that select, display and edit argument-list entries.
 use super::edit::{ArglistAction, reovim_arglist_edit};
-use super::{ArgList, Entry, Host, current_list, entry_name, retired, with_current_list};
-use crate::allocation::{reovim_xfree, reovim_xstrdup};
-use crate::command::{
-    buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
-};
+use super::{current_args, may_change, retired};
+use crate::command::{buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd};
 use crate::value::window::{
-    reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_otherfile_buf, reovim_win_split,
+    frame::buf_hide, host, reovim_check_can_set_curbuf_forceit, reovim_otherfile_buf,
+    reovim_win_split,
 };
+use core::ffi::CStr;
 use core::ptr;
+use reovim_base::arglist::{Args, Argument};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 
@@ -20,33 +20,26 @@ const CMD_SNEXT: i32 = 414;
 
 #[inline]
 fn cur_arg_idx() -> i32 {
-    crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::ARG_INDEX))
+    host::curwin_live().map_or(0, |w| w.read(win::ARG_INDEX))
 }
 
 #[inline]
 fn set_cur_arg_idx(idx: i32) {
-    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+    if let Some(mut w) = host::curwin_live_mut() {
         w.write(win::ARG_INDEX, idx);
     }
 }
 
 #[inline]
 fn current_list_len() -> i32 {
-    with_current_list(ArgList::len).unwrap_or(0)
+    host::curwin_live().map_or(0, LiveWindow::arg_count)
 }
 
 #[inline]
 fn reset_window_bind_flags() {
-    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+    if let Some(mut w) = host::curwin_live_mut() {
         w.write(win::SCROLLBIND, 0);
         w.write(win::CURSORBIND, 0);
-    }
-}
-
-#[inline]
-fn set_curwin_alist(list: *mut ArgList) {
-    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
-        w.write(win::ALIST, list.cast());
     }
 }
 
@@ -179,82 +172,94 @@ fn resolve_delete_plan(
 }
 
 fn display_current_args() {
-    if current_list_len() <= 0 {
+    let Some(args) = current_args().filter(|args| !args.is_empty()) else {
         return;
-    }
+    };
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_gotocmdline(true);
-    let items: Vec<*mut u8> =
-        with_current_list(|list| list.view().iter().map(entry_name).collect::<Vec<*mut u8>>())
-            .unwrap_or_default();
-    retired::list_in_columns(&items, cur_arg_idx());
+    let arguments = args.arguments();
+    let names: Vec<&CStr> = arguments.iter().map(Argument::shown_name).collect();
+    crate::upcalls_l4_eval::reovim_upcall_l4e_list_in_columns(&names, cur_arg_idx());
+}
+
+/// Whether `buffer` shows another file than the argument at `arg`.
+fn is_other_file(buffer: LiveBuffer<'_>, arg: i32) -> bool {
+    let name = current_args()
+        .and_then(|args| args.at(arg, |argument| argument.shown_name().to_owned()))
+        .unwrap_or_default();
+    let name = crate::paths::native::fix_name_text(&name);
+    // SAFETY: the buffer is live, and the name ends with a NUL and is only read.
+    unsafe {
+        reovim_otherfile_buf(
+            buffer.as_ptr(),
+            name.as_ptr().cast_mut().cast(),
+            ptr::null_mut(),
+            false,
+        )
+    }
 }
 
 pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
-    let h = retired::state_host();
     let saved = cur_arg_idx();
-    let total = current_list_len();
-    if let Some(err) = argfile_range_error(total, arg) {
+    if let Some(err) = argfile_range_error(current_list_len(), arg) {
         retired::command_error(err);
         return;
     }
-    let entry_buf_num = with_current_list(|l| l.get(arg).map(Entry::buf_number))
-        .flatten()
-        .unwrap_or(0);
-    let cur_buf = crate::value::window::host::curbuf_live();
-    let cur_buf_num = cur_buf.map_or(0, |b| b.read(buf::NUMBER));
-    let cur_buf_ptr = cur_buf.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-    let tab_mod = crate::value::window::host::tab_modifier_val();
-    // SAFETY: `e` is the live command record and window/arglist globals are live.
-    unsafe {
-        let split = e.cmd().first() == Some(&b's');
-        let forceit = e.forceit;
-        let is_argdo = e.cmdidx == CMD_ARGDO;
-        if !split && entry_buf_num != cur_buf_num && !reovim_check_can_set_curbuf_forceit(forceit) {
+    let Some(buffer) = host::curbuf_live() else {
+        return;
+    };
+    let split = e.cmd().first() == Some(&b's');
+    let forceit = e.forceit;
+    let number = current_args().and_then(|args| args.at(arg, Argument::number));
+    if !split && number != Some(buffer.number()) && !reovim_check_can_set_curbuf_forceit(forceit) {
+        return;
+    }
+    crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark();
+    if split || host::tab_modifier_val() != 0 {
+        if reovim_win_split(0, 0) == 0 {
             return;
         }
-        crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark();
-        if split || tab_mod != 0 {
-            if reovim_win_split(0, 0) == 0 {
-                return;
-            }
-            reset_window_bind_flags();
-        } else {
-            let mut other = true;
-            if reovim_buf_hide(cur_buf_ptr) {
-                let raw_name = with_current_list(|l| l.get(arg).map(entry_name))
-                    .flatten()
-                    .unwrap_or(ptr::null_mut());
-                let p = crate::paths::native::fix_name(raw_name);
-                other = reovim_otherfile_buf(cur_buf_ptr, p, ptr::null_mut(), false);
-                reovim_xfree(p.cast());
-            }
-            if (!reovim_buf_hide(cur_buf_ptr) || !other)
-                && reovim_cmd_check_changed(
-                    cur_buf_ptr,
+        reset_window_bind_flags();
+    } else {
+        let hide = buf_hide(Some(buffer));
+        let other = !hide || is_other_file(buffer, arg);
+        // SAFETY: the current buffer is live.
+        if (!hide || !other)
+            && unsafe {
+                reovim_cmd_check_changed(
+                    buffer.as_ptr(),
                     argfile_check_changed_flags(other, forceit),
                 )
-            {
-                return;
             }
+        {
+            return;
         }
-        set_cur_arg_idx(arg);
-        if should_set_arg_had_last(arg, current_list_len(), current_list(h) == h.global) {
-            reovim_base::editor_globals::set_arg_had_last(true);
-        }
-        let win = crate::value::window::host::curwin_live();
-        let win_ptr = win.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-        let win_buf = win
-            .and_then(LiveWindow::buffer)
-            .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-        let name = with_current_list(|l| l.get(cur_arg_idx()).map(entry_name))
-            .flatten()
-            .unwrap_or(ptr::null_mut());
-        let flags = argfile_ecmd_flags(reovim_buf_hide(win_buf), forceit);
-        if reovim_do_ecmd(0, name, ptr::null_mut(), e.as_mut_ptr(), -1, flags, win_ptr) == 0 {
-            set_cur_arg_idx(saved);
-        } else if !is_argdo {
-            crate::upcalls_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
-        }
+    }
+    set_cur_arg_idx(arg);
+    let args = current_args();
+    let is_global = args.as_ref().is_some_and(Args::is_global);
+    if should_set_arg_had_last(arg, current_list_len(), is_global) {
+        reovim_base::editor_globals::set_arg_had_last(true);
+    }
+    let window = host::curwin_live();
+    let flags = argfile_ecmd_flags(buf_hide(window.and_then(LiveWindow::buffer)), forceit);
+    let name = args.and_then(|args| args.shown_name(cur_arg_idx()));
+    // SAFETY: the name is this function's own, and the command record and the window are live.
+    let edited = unsafe {
+        reovim_do_ecmd(
+            0,
+            name.as_deref()
+                .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast()),
+            ptr::null_mut(),
+            e.as_mut_ptr(),
+            -1,
+            flags,
+            window.map_or(ptr::null_mut(), LiveWindow::as_ptr),
+        )
+    };
+    if edited == 0 {
+        set_cur_arg_idx(saved);
+    } else if e.cmdidx != CMD_ARGDO {
+        crate::upcalls_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
     }
 }
 
@@ -281,21 +286,19 @@ pub(crate) fn reovim_arglist_argument(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
-    let h = retired::state_host();
     let cur_idx = cur_arg_idx();
-    let cur_buf =
-        crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-    // SAFETY: `cur_buf` is null or the live current buffer.
-    let blocked = unsafe {
-        !reovim_buf_hide(cur_buf)
-            && e.cmdidx != CMD_SNEXT
-            && reovim_cmd_check_changed(cur_buf, next_check_flags(e.forceit))
-    };
+    let buffer = host::curbuf_live();
+    // SAFETY: the current buffer is live.
+    let blocked = !buf_hide(buffer)
+        && e.cmdidx != CMD_SNEXT
+        && buffer.is_some_and(|buffer| unsafe {
+            reovim_cmd_check_changed(buffer.as_ptr(), next_check_flags(e.forceit))
+        });
     if blocked {
         return;
     }
     let target = if !e.arg().is_empty() {
-        if reovim_arglist_edit(e.arg, ArglistAction::Set, 0, true, h) == 0 {
+        if !reovim_arglist_edit(e.arg_cstr(), ArglistAction::Set, 0, true) {
             return;
         }
         0
@@ -305,45 +308,42 @@ pub(crate) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
     reovim_arglist_argfile(e, target);
 }
 
+/// Gives the current window the global list or a new one of its own.
+fn switch_list(to_global: bool) {
+    let Some(mut window) = host::curwin_live_mut() else {
+        return;
+    };
+    if let Some(args) = window.as_ref().args() {
+        retired::unlink(&args);
+    }
+    let args = if to_global {
+        Args::global()
+    } else {
+        Args::new_local()
+    };
+    window.set_args(&args);
+}
+
 pub(crate) fn reovim_arglist_args(e: &mut ExCommand<'_>) {
-    let h = retired::state_host();
     let cmdidx = e.cmdidx;
     let has_arg = !e.arg().is_empty();
     if cmdidx != CMD_ARGS {
-        if super::reovim_arglist_check_locked(h) == 0 {
+        if !may_change() {
             return;
         }
-        retired::alist_unlink(current_list(h));
-        if cmdidx == CMD_ARGGLOBAL {
-            set_curwin_alist(h.global);
-        } else {
-            super::reovim_arglist_new(h);
-        }
+        switch_list(cmdidx == CMD_ARGGLOBAL);
     }
     if has_arg {
-        if super::reovim_arglist_check_locked(h) != 0 {
+        if may_change() {
             reovim_arglist_next(e);
         }
-        return;
-    }
-    if cmdidx == CMD_ARGS {
+    } else if cmdidx == CMD_ARGS {
         display_current_args();
-    } else if cmdidx == CMD_ARGLOCAL {
-        let dest = current_list(h);
-        if dest.is_null() || h.global.is_null() {
-            return;
-        }
-        // SAFETY: `dest` and `h.global` are live, distinct `ArgList` pointers on the main thread.
-        unsafe {
-            let src = &*h.global;
-            let dst = &mut *dest;
-            crate::garray::grow(&raw mut dst.entries, src.view().len());
-            for item in src.view() {
-                if !item.name_ptr().is_null() {
-                    let dup = reovim_xstrdup(item.name_ptr());
-                    dst.view_mut().push_slot(Entry::new(dup, item.buf_number()));
-                }
-            }
+    } else if cmdidx == CMD_ARGLOCAL
+        && let Some(args) = current_args()
+    {
+        for argument in Args::global().arguments().iter() {
+            args.push(argument.clone());
         }
     }
 }
@@ -357,15 +357,13 @@ fn after(ex: &ExCommand<'_>) -> i32 {
 }
 
 pub(crate) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
-    let h = retired::state_host();
     let cur_idx = cur_arg_idx();
-    let (no_lines, has_full_name) = crate::value::window::host::curbuf_live()
-        .map_or((false, false), |b| {
-            (b.has_no_lines(), !b.read(buf::FULL_NAME).is_null())
-        });
+    let (no_lines, has_full_name) = host::curbuf_live().map_or((false, false), |b| {
+        (b.has_no_lines(), !b.read(buf::FULL_NAME).is_null())
+    });
     let mut target = after(e);
     let reusable = crate::value::window::frame::curbuf_reusable();
-    if reovim_arglist_edit(e.arg, ArglistAction::Add, target, true, h) == 0 {
+    if !reovim_arglist_edit(e.arg_cstr(), ArglistAction::Add, target, true) {
         return;
     }
     update_title();
@@ -378,8 +376,7 @@ pub(crate) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_arglist_argadd(e: &mut ExCommand<'_>) {
-    let h = retired::state_host();
-    reovim_arglist_edit(e.arg, ArglistAction::Add, after(e), false, h);
+    reovim_arglist_edit(e.arg_cstr(), ArglistAction::Add, after(e), false);
     update_title();
 }
 
@@ -388,8 +385,7 @@ fn update_title() {
 }
 
 pub(crate) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {
-    let h = retired::state_host();
-    if super::reovim_arglist_check_locked(h) == 0 {
+    if !may_change() {
         return;
     }
     let (addr_count, line1, line2) = (e.addr_count, e.line1, e.line2);
@@ -414,7 +410,9 @@ pub(crate) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {
                 line1: new_line1,
                 line2: new_line2,
             } => {
-                super::index::delete_range(first, end, h);
+                if let Some(args) = current_args() {
+                    args.remove(first as usize..end as usize);
+                }
                 let next_idx = adjust_index_after_delete(
                     cur_arg_idx(),
                     new_line1,
@@ -425,7 +423,7 @@ pub(crate) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {
             }
         }
     } else {
-        reovim_arglist_edit(e.arg, ArglistAction::Delete, 0, false, h);
+        reovim_arglist_edit(e.arg_cstr(), ArglistAction::Delete, 0, false);
     }
     update_title();
 }

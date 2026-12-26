@@ -134,7 +134,6 @@ use crate::options::option_retired::{
     c_set_option_value_give_err as set_option_value_give_err, c_set_options_bin as set_options_bin,
 };
 use crate::runtime_rs::uv::error::UvError;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_add as alist_add;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
@@ -325,15 +324,7 @@ pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
 
 #[cfg(not(unix))]
 pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
-    // SAFETY: Both paths are valid NUL-terminated CStr references.
-    unsafe {
-        crate::paths::retired::entry_path_full_compare(
-            c".nvimrc".as_ptr().cast_mut().cast(),
-            path.as_ptr().cast_mut().cast(),
-            false,
-            true,
-        ) == 1
-    }
+    crate::paths::native::full_compare(c".nvimrc", path, false, true) == 1
 }
 
 pub(super) fn startup_unreadable(vimrc: &CStr) {
@@ -471,27 +462,6 @@ pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>
     diagnostics::mainerr(msg, opt, None)
 }
 
-pub(super) fn scan_reserve_argument() {
-    super::params::with_global_alist_mut(|alist| alist.reserve(1));
-}
-
-pub(super) fn scan_first_argument() -> *const c_char {
-    super::early::get_fname().cast_const()
-}
-
-pub(super) fn scan_add_argument(name: &CStr, flag: c_int) {
-    let bytes = name.to_bytes_with_nul();
-    super::params::with_global_alist_mut(|alist| {
-        // SAFETY: `alist` is `global_alist`; `xmalloc` returns a writable NUL-terminated copy
-        // whose ownership transfers to `alist_add`.
-        unsafe {
-            let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-            ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
-            alist_add(ptr::from_mut(alist).cast(), copy, flag);
-        }
-    });
-}
-
 pub(super) fn scan_swapcommand(command: &[u8]) {
     set_vim_var_string(VV_SWAPCOMMAND, Some(command));
 }
@@ -515,7 +485,7 @@ pub(super) fn entry_stdio_channel() -> bool {
 }
 
 pub(super) fn entry_has_files() -> bool {
-    !super::params::with_global_alist(|alist| alist.is_empty())
+    !reovim_base::arglist::Args::global().is_empty()
 }
 
 pub(super) fn entry_has_terminal() -> bool {

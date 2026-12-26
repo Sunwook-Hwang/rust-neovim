@@ -1,10 +1,7 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{
-    globals_retired, main_retired as host,
-    params::{StartupParams, with_global_alist},
-};
+use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover,
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as do_ecmd,
@@ -20,12 +17,11 @@ use crate::{
         },
     },
 };
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::ptr;
+use reovim_base::arglist::Args;
 use reovim_base::buffer_store::BufferNumber;
 use std::ffi::CString;
-
-use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_name as alist_name;
 
 /// The `'shortmess'` value with `F` in front, cut to the 100 byte buffer nvim uses for it.
 pub(super) fn shortmess_with_f(current: &CStr) -> CString {
@@ -62,7 +58,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
     unsafe {
         match p.window_count {
             -1 => p.window_count = 1,
-            0 => p.window_count = with_global_alist(|alist| alist.entries.len),
+            0 => p.window_count = Args::global().len(),
             _ => {}
         }
         if p.window_count > 1 {
@@ -226,17 +222,11 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                     ptr::null_mut()
                 };
                 reovim_base::editor_globals::set_swap_exists_did_quit(false);
-                let name = with_global_alist(|alist| {
-                    usize::try_from(arg)
-                        .ok()
-                        .and_then(|idx| alist.entries().get(idx))
-                        .map_or(ptr::null_mut(), |entry| {
-                            alist_name(ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>()
-                        })
-                });
+                let name = Args::global().shown_name(arg);
                 do_ecmd(
                     0,
-                    name.cast(),
+                    name.as_deref()
+                        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast()),
                     ptr::null_mut(),
                     ptr::null_mut(),
                     0,
@@ -250,7 +240,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                     }
                     advance = false;
                 }
-                if arg == with_global_alist(|alist| alist.entries.len) - 1 {
+                if arg == Args::global().len() - 1 {
                     reovim_base::editor_globals::set_arg_had_last(true);
                 }
                 arg += 1;

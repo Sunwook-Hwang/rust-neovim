@@ -383,8 +383,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
                 wanted |= 1 << 6
             }
             let empty_alist = crate::value::window::host::curwin_live()
-                .and_then(LiveWindow::alist)
-                .is_some_and(|a| a.read(alist::COUNT) == 0);
+                .is_some_and(|window| window.arg_count() == 0);
             if has_shada_parameter(b'%') && empty_alist {
                 wanted |= 1 << 9
             }

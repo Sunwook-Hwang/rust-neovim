@@ -10,7 +10,6 @@ use core::{
     ptr,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
-use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{halve_with, reovim_text_strlcat, reovim_text_strlcpy};
@@ -231,8 +230,9 @@ impl Expansion<'_> {
             let starstar = buf_vec[start..end].windows(2).any(|w| w == b"**");
             let starts_dot = buf_vec[start] == b'.';
             let ic = self.platform & UNIX == 0 || self.flags & ICASE != 0 || ic_global;
-            let mut simple_buf = [0u8; 256];
-            let simple_glob = if !starstar && size <= simple_buf.len() {
+            // With room for the NUL after the component.
+            let mut simple_buf = [0u8; 257];
+            let simple_glob = if !starstar && size < simple_buf.len() {
                 simple_buf[..size].copy_from_slice(&buf_vec[start..end]);
                 if has_unicode_ic_fold(&simple_buf[..size], ic) {
                     None
@@ -245,19 +245,18 @@ impl Expansion<'_> {
             let mut prog = if simple_glob.is_some() {
                 ptr::null_mut()
             } else {
-                let pat =
-                    crate::fileio_patterns::translate(component, buf.add(end), ptr::null_mut(), 0);
-                if pat.is_null() {
+                let limit = buf.add(end).offset_from(component) as usize;
+                let component = CStr::from_ptr(component.cast());
+                let Some(pat) = crate::fileio_patterns::file_pattern(component, Some(limit)) else {
                     return 0;
-                }
+                };
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
                 reovim_base::editor_globals::adjust_emsg_silent(silent);
                 let p = crate::upcalls::reovim_upcall_l3_vim_regcomp(
-                    pat,
+                    pat.as_ptr().cast_mut().cast(),
                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 );
                 reovim_base::editor_globals::adjust_emsg_silent(-(silent));
-                reovim_xfree(pat.cast());
                 if p.is_null() && self.flags & NOTWILD == 0 {
                     return 0;
                 }
@@ -293,21 +292,18 @@ impl Expansion<'_> {
                         m
                     } else {
                         if prog.is_null() && !lazy_prog_failed {
-                            let pat = crate::fileio_patterns::translate(
-                                simple_buf.as_ptr(),
-                                simple_buf.as_ptr().add(size),
-                                ptr::null_mut(),
-                                0,
-                            );
-                            if !pat.is_null() {
+                            let simple = CStr::from_bytes_until_nul(&simple_buf).ok();
+                            let pat = simple.and_then(|simple| {
+                                crate::fileio_patterns::file_pattern(simple, Some(size))
+                            });
+                            if let Some(pat) = pat {
                                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
                                 reovim_base::editor_globals::adjust_emsg_silent(silent);
                                 prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
-                                    pat,
+                                    pat.as_ptr().cast_mut().cast(),
                                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                                 );
                                 reovim_base::editor_globals::adjust_emsg_silent(-(silent));
-                                reovim_xfree(pat.cast());
                             }
                             if prog.is_null() {
                                 lazy_prog_failed = true;

@@ -70,11 +70,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_has_nvim_version(
 pub extern "C-unwind" fn reovim_upcall_l4e_has_vim_patch(n: N, major_minor_version: N) -> bool {
     crate::version::retired::has_vim_patch(n, major_minor_version)
 }
-#[unsafe(export_name = "reovim_upcall_l4e_list_in_columns")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_list_in_columns(
-    items: *const *const u8,
-    size: N,
-    current: N,
-) {
-    unsafe { crate::version::retired::list_in_columns(items, size, current) }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_list_in_columns(items: &[&core::ffi::CStr], current: N) {
+    crate::version::retired::list_in_columns(items, current);
 }

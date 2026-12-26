@@ -1,15 +1,11 @@
 //! Vimscript queries over global, local and shared argument lists.
-use super::{
-    ArgList, Entry, Host, current_list, entry_name, entry_name_bytes, list_of, retired,
-    with_current_list,
+use super::current_args;
+use crate::value::window::{
+    find_tabpage, find_win_by_nr_live_view, find_win_by_nr_or_id_live, host,
 };
-use crate::allocation::reovim_xstrdup;
-use crate::value::{
-    TypedPayload, Value, ValueRef, duplicate_bytes,
-    window::{find_win_by_nr_or_id_live, reovim_find_tabwin},
-};
-use core::ptr;
-use reovim_features::safe_facade::TypvalRef;
+use crate::value::{EvalArgs, NUMBER, Value, ValueMut, ValueRef, duplicate_bytes};
+use reovim_base::arglist::{ArgList, Args};
+use reovim_state::typed_refs::{LiveWindow, win};
 
 /// Pure Safe Rust formatter joining argument-list file names with spaces and escaping
 /// spaces, backticks, and (on Unix) backslashes.
@@ -29,96 +25,87 @@ pub(crate) fn format_arglist_escaped(names: &[&[u8]], escape_backslash: bool) ->
     out
 }
 
-fn selected_list(window: &Value, h: &Host) -> *mut ArgList {
-    let tv = TypvalRef::from_ref(window);
-    if tv.is_unknown() {
-        return current_list(h);
-    }
-    if tv.as_number() == Some(-1) {
-        return h.global;
-    }
-    find_win_by_nr_or_id_live(Some(ValueRef::from_value(window))).map_or(ptr::null_mut(), list_of)
-}
-
-pub(super) fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h: &Host) {
-    // SAFETY: Caller passes valid `args` and `result` typval pointers.
-    unsafe {
-        let list = selected_list(&*args, h);
-        (*result).set_number(if list.is_null() {
-            -1
-        } else {
-            i64::from((*list).len())
-        });
+/// The list that a window argument names: that of the current window without one, the global one for -1.
+fn selected_args(window: Option<ValueRef<'_>>) -> Option<Args> {
+    match window {
+        None => current_args(),
+        Some(window) if window.kind() == NUMBER && window.number_or_zero() == -1 => {
+            Some(Args::global())
+        }
+        window => find_win_by_nr_or_id_live(window)?.args(),
     }
 }
 
-pub(super) fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
-    let idx = crate::value::window::host::curwin_live()
-        .map_or(0, |w| w.read(reovim_state::typed_refs::win::ARG_INDEX));
-    // SAFETY: Caller passes a valid writable `result` typval pointer.
-    unsafe {
-        (*result).set_number(i64::from(idx));
-    }
+/// argc()
+pub fn f_argc(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let count = selected_args(args.get(0)).map_or(-1, |args| args.len());
+    ret.set_number(i64::from(count));
 }
 
-pub(super) fn reovim_arglist_id(args: *mut Value, result: *mut Value, _h: &Host) {
-    // SAFETY: Caller passes valid `args` (2 slots) and `result` typval pointers.
-    unsafe {
-        (*result).set_number(-1);
-        if let Some(live_win) =
-            reovim_state::typed_refs::LiveWindow::from_raw(reovim_find_tabwin(args, args.add(1)))
-        {
-            (*result).set_number(i64::from((*list_of(live_win)).id));
+/// argidx()
+pub fn f_argidx(ret: &mut Value) {
+    let index = host::curwin_live().map_or(0, |window| window.read(win::ARG_INDEX));
+    ret.set_number(i64::from(index));
+}
+
+/// The window for the arguments `{winnr}` and `{tabnr}`.
+fn window_of_tab<'a>(args: EvalArgs<'_>) -> Option<LiveWindow<'a>> {
+    let Some(window) = args.get(0) else {
+        return host::curwin_live();
+    };
+    let tab = match args.get(1) {
+        Some(tab) => Some(find_tabpage(tab.number_or_zero() as i32)?),
+        None => None,
+    };
+    find_win_by_nr_live_view(window.number_or_minus_one() as i32, tab)
+}
+
+/// arglistid()
+pub fn f_arglistid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let id = window_of_tab(args)
+        .and_then(LiveWindow::args)
+        .map_or(-1, |args| args.id());
+    ret.set_number(i64::from(id));
+}
+
+fn return_names(list: Option<&ArgList>, ret: &mut ValueMut<'_>) {
+    let Some(mut names) = ret.alloc_list(list.map_or(0, ArgList::len) as isize) else {
+        return;
+    };
+    if let Some(list) = list {
+        for argument in list.arguments().iter() {
+            names.append_bytes(argument.shown_name().to_bytes());
         }
     }
 }
 
-fn append_entries_to_list(entries: &[Entry], result: &mut Value) {
-    if let Some(mut list) = result.alloc_list(entries.len() as isize) {
-        for item in entries {
-            match entry_name_bytes(item) {
-                Some(bytes) => list.append_bytes(bytes),
-                None => list.append_value(Value::new(TypedPayload::Text(ptr::null_mut()))),
+/// argv()
+pub fn f_argv(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let Some(which) = args.get(0) else {
+        return return_names(current_args().as_deref(), ret);
+    };
+    let list = selected_args(args.get(1));
+    ret.set_empty_string();
+    match which.number_or_minus_one() as i32 {
+        -1 => return_names(list.as_deref(), ret),
+        index => {
+            if let Some(name) = list.and_then(|list| list.shown_name(index)) {
+                ret.set_bytes(name.to_bytes());
             }
         }
     }
 }
 
-pub(super) fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h: &Host) {
-    // SAFETY: Caller passes valid `args` and `result` typval pointers.
-    unsafe {
-        let arg0 = TypvalRef::from_ref(&*args);
-        if arg0.is_unknown() {
-            let list = &*current_list(h);
-            append_entries_to_list(list.entries(), &mut *result);
-            return;
-        }
-        let list_ptr = selected_list(&*args.add(1), h);
-        let entries: &[Entry] = if list_ptr.is_null() {
-            &[]
-        } else {
-            (*list_ptr).entries()
-        };
-        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-        let index = arg0.get_number_or_minus_one() as i32;
-        if index >= 0
-            && let Some(item) = entries.get(index as usize)
-        {
-            (*result).set_owned_string(reovim_xstrdup(entry_name(item)));
-        } else if index == -1 {
-            append_entries_to_list(entries, &mut *result);
-        }
-    }
-}
-
 pub fn reovim_arglist_all_default() -> *mut u8 {
-    let h = retired::state_host();
-    let formatted = with_current_list(|list| {
-        let names: Vec<&[u8]> = list.entries().iter().filter_map(entry_name_bytes).collect();
-        format_arglist_escaped(&names, h.adjust_slashes.is_none())
-    })
-    .unwrap_or_default();
-    duplicate_bytes(&formatted)
+    let formatted = current_args().map(|args| {
+        let arguments = args.arguments();
+        let names: Vec<&[u8]> = arguments
+            .iter()
+            .map(|argument| argument.shown_name().to_bytes())
+            .collect();
+        format_arglist_escaped(&names, cfg!(not(windows)))
+    });
+    duplicate_bytes(&formatted.unwrap_or_default())
 }
 
 #[cfg(test)]

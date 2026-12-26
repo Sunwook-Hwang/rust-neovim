@@ -74,78 +74,56 @@ fn compute_column_grid(widths: &[i32], current: i32, columns: i32) -> Option<(i3
     Some((width, cols, rows))
 }
 
-/// # Safety
-/// The array has `size` live strings or a null sentinel for negative sizes.
-pub unsafe extern "C-unwind" fn reovim_list_in_columns(
-    items: *const *const u8,
-    size: i32,
-    current: i32,
-) {
-    if items.is_null() || size == 0 {
+/// Lists `items` in columns, with `[]` around the one at `current`.
+pub fn list_in_columns(items: &[&CStr], current: i32) {
+    if items.is_empty() {
         return;
     }
     let columns = crate::value::window::host::columns_val();
-    // SAFETY: Caller guarantees `items` holds `size` strings or a null sentinel and globals are live.
-    unsafe {
-        let mut count = 0usize;
-        while if size >= 0 {
-            count < size as usize
-        } else {
-            !(*items.add(count)).is_null()
-        } {
-            count += 1;
+    let count = items.len();
+    let widths: Vec<_> = items
+        .iter()
+        .map(|item| crate::value::expression::text::strsize(item))
+        .collect();
+    let Some((width, cols, rows)) = compute_column_grid(&widths, current, columns) else {
+        for (i, &item) in items.iter().enumerate() {
+            version_msg_wrap(item, i as i32 == current);
+            if reovim_base::editor_globals::msg_col() > 0 && i + 1 < items.len() {
+                msg_putchar(10);
+            }
         }
-        if count == 0 {
-            return;
+        return;
+    };
+    let mut cur_row = 1;
+    for i in 0..rows * cols {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
-        let raw_items = core::slice::from_raw_parts(items, count);
-        let mut cstrs = Vec::with_capacity(count);
-        let mut widths = Vec::with_capacity(count);
-        for &ptr in raw_items {
-            let cstr = CStr::from_ptr(ptr.cast());
-            cstrs.push(cstr);
-            widths.push(crate::value::expression::text::strsize(cstr));
-        }
-        let Some((width, cols, rows)) = compute_column_grid(&widths, current, columns) else {
-            for (i, &s) in cstrs.iter().enumerate() {
-                version_msg_wrap(s, i as i32 == current);
-                if reovim_base::editor_globals::msg_col() > 0 && i + 1 < cstrs.len() {
-                    msg_putchar(10);
-                }
-            }
-            return;
-        };
-        let mut cur_row = 1;
-        for i in 0..rows * cols {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            let idx = i / cols + i % cols * rows;
-            if idx >= count as i32 {
-                if reovim_base::editor_globals::msg_col() > 0 {
-                    if cur_row < rows {
-                        msg_putchar(10);
-                    }
-                    cur_row += 1;
-                }
-                continue;
-            }
-            if idx == current {
-                msg_putchar(91);
-            }
-            crate::message::msg_puts_bytes(cstrs[idx as usize].to_bytes());
-            if idx == current {
-                msg_putchar(93);
-            }
-            if (i + 1) % cols == 0 {
-                if reovim_base::editor_globals::msg_col() > 0 && cur_row < rows {
+        let idx = i / cols + i % cols * rows;
+        if idx >= count as i32 {
+            if reovim_base::editor_globals::msg_col() > 0 {
+                if cur_row < rows {
                     msg_putchar(10);
                 }
                 cur_row += 1;
-            } else {
-                while reovim_base::editor_globals::msg_col() % width != 0 {
-                    msg_putchar(32);
-                }
+            }
+            continue;
+        }
+        if idx == current {
+            msg_putchar(91);
+        }
+        crate::message::msg_puts_bytes(items[idx as usize].to_bytes());
+        if idx == current {
+            msg_putchar(93);
+        }
+        if (i + 1) % cols == 0 {
+            if reovim_base::editor_globals::msg_col() > 0 && cur_row < rows {
+                msg_putchar(10);
+            }
+            cur_row += 1;
+        } else {
+            while reovim_base::editor_globals::msg_col() % width != 0 {
+                msg_putchar(32);
             }
         }
     }
