@@ -27,8 +27,8 @@ pub fn with_width_table<R>(f: impl FnOnce(&unicode::WidthTable<'_>) -> R) -> R {
 }
 
 /// The cells of the decoded character `c`. `has_vs16` tells whether U+FE0F follows it, which makes
-/// an emoji wide.
-#[inline]
+/// an emoji wide. On its own, so that the ASCII path of a caller needs no stack frame.
+#[inline(never)]
 pub fn decoded_cells(c: i32, has_vs16: impl FnOnce() -> bool) -> i32 {
     with_width_table(|table| unicode::decoded_cells_with(c, table, unicode_property_bits, has_vs16))
 }
@@ -82,6 +82,9 @@ pub fn screen_size_to(text: &[u8], limit: usize) -> i32 {
 
 /// `mb_string2cells_len()`: the cells of `text`, where every ASCII character counts as one.
 pub fn string_cells(text: &[u8]) -> usize {
+    if text.iter().all(|byte| (1..128).contains(byte)) {
+        return text.len();
+    }
     with_width_table(|table| {
         unicode::string_cells_slice::<true>(
             text,

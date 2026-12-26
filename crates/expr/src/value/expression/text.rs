@@ -1469,7 +1469,8 @@ fn init_buf_chartab(
             global_opts,
             buf_isk,
         };
-        let mut bytes = chartab.to_bytes();
+        // 'iskeyword' alone changes nothing in the table.
+        let mut bytes = if global { chartab.to_bytes() } else { [0; 256] };
         let ok = init_chartab_tables(&mut bytes, &mut keyword, &opts, letters);
         if global {
             // Also when an option is not valid: those before it count.
