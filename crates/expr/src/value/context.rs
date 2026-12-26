@@ -120,24 +120,15 @@ pub unsafe extern "C" fn free(ctx: *mut Context) {
 
 fn save_functions(ctx: &mut Context, script_only: bool) {
     ctx.funcs = empty_array();
-    let table = userfunc::reovim_user_func_tbl_get();
     let mut error = ApiError {
         kind: NO_ERROR,
         message: ptr::null_mut(),
     };
     let mut cmd = Vec::new();
-    // SAFETY: Runs on the editor main thread; `table` is the live userfunc hashtab with `mask + 1` slots.
+    // SAFETY: the command is terminated, and the array has room for the text that is added.
     unsafe {
-        if table.is_null() || (*table).array.is_null() {
-            return;
-        }
-        let removed = crate::value::host::removed();
-        let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
-        for slot in slots {
-            if !slot.is_live(removed) {
-                continue;
-            }
-            let key_bytes = core::ffi::CStr::from_ptr(slot.key.cast()).to_bytes();
+        for function in crate::value::function::all() {
+            let key_bytes = function.name.to_bytes();
             if !is_saveable_func_name(key_bytes, script_only) {
                 continue;
             }

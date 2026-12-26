@@ -555,9 +555,9 @@ pub(super) fn reovim_ex_profile_command(e: &mut ExCommand<'_>, source: Option<&d
     if should_profile_command(e.cmdidx, e.skip != 0, e.conditionals(), exc_aborting) {
         match source.map(LineSource::kind) {
             Some(SourceKind::Function) => {
-                let call = source.map_or(ptr::null_mut(), |s| s.cookie().of(SourceKind::Function));
-                // SAFETY: It is null or the call that runs.
-                unsafe { super::ex_docmd_retired::func_line_exec(call) };
+                if let Some(function) = super::commandline::running_function(source) {
+                    crate::profile::reovim_profile_function_line_exec(function);
+                }
             }
             Some(SourceKind::Script) => super::ex_docmd_retired::script_line_exec(),
             _ => {}

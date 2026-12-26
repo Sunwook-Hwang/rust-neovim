@@ -184,7 +184,6 @@ const RETIRED_TRAMPOLINES: &[&str] = &[
     "eval_has_provider",
     "free_fmark",
     "free_xfmark",
-    "func_tbl_get",
     "get_copyID",
     "get_globvar_dict",
     "get_globvar_ht",

@@ -67,18 +67,15 @@ const fn api_string(literal: &'static CStr) -> String {
 }
 /// A new reference to the Lua or script function that is called `name`; nil for any other.
 fn funcref_object(name: &CStr) -> Object {
-    // SAFETY: the name ends with a NUL, and a function that is found stays live while its reference is
-    // copied on the main thread.
-    let function = unsafe { userfunc::reovim_user_find_func(name.as_ptr().cast()).as_ref() };
-    let Some(function) = function else {
+    let Some(function) = crate::value::function::find(name.to_bytes()) else {
         return helpers::nil();
     };
-    if function.flags & 0x800 != 0 {
+    if function.flags.get() & 0x800 != 0 {
         let engine = crate::script::ScriptEngine::Lua;
         Object {
             kind: 7,
             data: ApiData {
-                lua_ref: crate::script::copy_ref(engine, function.lua_ref),
+                lua_ref: crate::script::copy_ref(engine, function.lua_ref.get()),
             },
         }
     } else if let Some((engine, id)) = function.script_ref() {

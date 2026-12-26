@@ -37,22 +37,6 @@ const UI_CMDLINE: i32 = 0;
 const VV_TESTING: i32 = 76;
 
 thread_local! {
-    static FUNC_HASHTAB: core::cell::UnsafeCell<HashTable> = const {
-        core::cell::UnsafeCell::new(HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: ptr::null_mut(),
-            smallarray: [const {
-                HashItem {
-                    hash: 0,
-                    key: ptr::null_mut(),
-                }
-            }; 16],
-        })
-    };
     static PREVIOUS_FUNCCAL: core::cell::Cell<*mut Call> =
         const { core::cell::Cell::new(ptr::null_mut()) };
     static LAMBDA_NAME: core::cell::UnsafeCell<[u8; 73]> =
@@ -69,7 +53,7 @@ thread_local! {
         core::cell::Cell::new(CompletionCursor {
             done: 0,
             changed: 0,
-            item: ptr::null_mut(),
+            next: 0,
         })
     };
     static FUNCARGS: core::cell::UnsafeCell<GArray> =
@@ -187,10 +171,6 @@ pub mod def_host_fns {
 pub mod user_host {
     use super::*;
 
-    #[inline(always)]
-    pub fn table() -> *mut HashTable {
-        FUNC_HASHTAB.with(core::cell::UnsafeCell::get)
-    }
     #[inline(always)]
     pub fn current() -> *mut *mut Call {
         CURRENT_FUNCCAL.with(core::cell::Cell::as_ptr)

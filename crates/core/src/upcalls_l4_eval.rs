@@ -3,7 +3,6 @@ use crate::value::abi_types::{CommandExprAst, Exarg, OptionValue, Replacement, S
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
-type HashTable = crate::hashtab::HashTable;
 use crate::value::expr_types::{Call, FuncExec, Function};
 use core::ffi::c_void;
 use reovim_base::line_source::LineSource;
@@ -200,7 +199,6 @@ unsafe extern "C-unwind" {
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub safe fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
-    pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
@@ -278,8 +276,8 @@ unsafe extern "Rust" {
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
     /// Puts `value` into the `v:` variable at `index`.
     pub safe fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv);
-    /// Frees a function that nothing refers to any more and that does not run.
-    pub fn reovim_upcall_l4e_x_free_function(function: *mut Function);
+    /// Gives back what a function has besides its record: the scope around it and script references.
+    pub safe fn reovim_upcall_l4e_x_clear_function(function: &Function);
     pub fn reovim_upcall_l4e_x_user_call_func(
         key: U,
         len: N,
@@ -602,6 +600,8 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_x_clear_function(_: &Function) {}
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_p_do_unlet(_: &core::ffi::CStr, _: B) -> B {
         false
     }
@@ -656,10 +656,8 @@ mod link_test_stubs {
         vim_isprintc(N) -> B;
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
-        reovim_upcall_l4e_x_free_function(*mut Function);
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;
-        reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_alist_unlink(V);

@@ -526,7 +526,7 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
         .collect();
     let mut env = expr::CompileEnv::new(params);
     // FC_CLOSURE: its `l:` names may live in the outer call (find_var_in_scoped_ht).
-    let closure = fp.flags & 8 != 0;
+    let closure = fp.flags.get() & 8 != 0;
     let compiled = match (!closure)
         .then(|| compile_lines(&slices, Some(&mut env)))
         .flatten()
@@ -613,7 +613,8 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
     if !super::parser::ParserRecurseGuard::fits(compiled.max_depth) {
         return false;
     }
-    let Some(mut body) = CompiledBody::begin(fc.state.level.get(), fp.flags & FC_ABORT != 0) else {
+    let Some(mut body) = CompiledBody::begin(fc.state.level.get(), fp.flags.get() & FC_ABORT != 0)
+    else {
         return true;
     };
     let counter = if compiled.slots {

@@ -1,6 +1,7 @@
 //! Vimscript script listings and script-local variable/function inspection.
 use super::{IOBUFF, NAMEBUFF, retired, script_items, scripts};
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
+use crate::value::function as functions;
 use crate::{
     allocation::xfree,
     message,
@@ -78,28 +79,11 @@ pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
 }
 
 fn reovim_get_script_local_funcs(id: i32) -> &'static mut List {
-    // SAFETY: Main-thread read of the global function hash table.
-    unsafe {
-        let table = crate::upcalls_l4_eval::reovim_upcall_l4e_x_func_tbl_get();
-        let mut left = (*table).used;
-        let mut item = (*table).array;
-        let list = List::alloc_new(left as isize);
-        while left > 0 {
-            let key = (*item).key;
-            if !key.is_null() && !ptr::eq(key, &raw const hash_removed) {
-                left -= 1;
-                let layout = super::retired::stack_fields();
-                let f = key.sub(layout.name).cast_mut().cast::<c_void>();
-                if load::<ScriptContext>(f, layout.function_context).id == id {
-                    let expanded = load::<*const u8>(f, layout.expanded);
-                    let name = if expanded.is_null() { key } else { expanded };
-                    list.append_text(Some(CStr::from_ptr(name.cast())));
-                }
-            }
-            item = item.add(1);
-        }
-        list
+    let list = List::alloc_new(functions::count() as isize);
+    for function in functions::all().filter(|function| function.script.id == id) {
+        list.append_text(Some(function.display_name()));
     }
+    list
 }
 
 pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {

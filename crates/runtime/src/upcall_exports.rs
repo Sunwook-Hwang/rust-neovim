@@ -87,7 +87,13 @@ e!(reovim_upcall_rt_do_source, (fname: *mut u8, check_other: bool, is_vimrc: i32
 e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));
 e!(reovim_upcall_rt_estack_push, (kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry, rt::reovim_estack_push(kind, name, lnum));
 e!(safe reovim_upcall_rt_estack_pop, (), rt::reovim_estack_pop());
-e!(reovim_upcall_rt_estack_push_ufunc, (ufunc: *mut c_void, lnum: i32), rt::reovim_estack_push_ufunc(ufunc, lnum));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_estack_push_ufunc(
+    function: &crate::value::expr_types::Function,
+    lnum: i32,
+) {
+    rt::reovim_estack_push_ufunc(function, lnum);
+}
 e!(reovim_upcall_rt_estack_sfile, (which: i32) -> *mut u8, rt::reovim_estack_sfile(which));
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
 e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));

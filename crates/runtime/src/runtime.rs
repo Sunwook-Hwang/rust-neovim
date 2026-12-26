@@ -22,6 +22,7 @@ pub use scripts::reovim_free_scriptnames;
 pub mod retired;
 pub(crate) mod search;
 pub mod source;
+use crate::value::expr_types::Function;
 use crate::{
     allocation::{xmemdupz, xstrdup},
     garray::ga_grow,
@@ -40,10 +41,6 @@ use retired::{exestack, script_items};
 pub(crate) use source::reovim_do_in_runtimepath;
 #[repr(C)]
 pub(super) struct Fields {
-    pub(super) name: usize,
-    pub(super) expanded: usize,
-    pub(super) name_length: usize,
-    pub(super) function_context: usize,
     pub(super) autocmd_context: usize,
     pub(super) script_name: usize,
 }
@@ -81,23 +78,11 @@ pub(crate) fn reovim_estack_init() {
 pub(crate) fn reovim_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
     push(kind, name, line, 1)
 }
-pub(crate) fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
-    // SAFETY: `function` points to a valid `ufunc_T` on the main thread.
-    unsafe {
-        let h = retired::stack_fields();
-        let expanded = load::<*mut u8>(function, h.expanded);
-        let entry = push(
-            2,
-            if expanded.is_null() {
-                field(function, h.name)
-            } else {
-                expanded
-            },
-            line,
-            1,
-        );
-        (*entry).info = function;
-    }
+pub(crate) fn reovim_estack_push_ufunc(function: &Function, line: i32) {
+    let name = function.display_name().as_ptr().cast_mut().cast();
+    let entry = push(2, name, line, 1);
+    // SAFETY: the new entry is there until the call that pushed it pops it.
+    unsafe { (*entry).info = ptr::from_ref(function).cast_mut().cast() };
 }
 pub(crate) fn reovim_estack_pop() {
     // SAFETY: Main-thread pop from global `exestack`.
@@ -109,17 +94,14 @@ pub(crate) fn reovim_estack_pop() {
 }
 
 fn context(entry: StackEntry) -> ScriptContext {
-    let h = retired::stack_fields();
-    // SAFETY: `entry.info` points to a valid `ufunc_T` or `ActiveCommand` for kinds 2 and 3.
+    // SAFETY: `entry.info` points to the `Function` of a call that runs or to an `ActiveCommand` for
+    // kinds 2 and 3.
     unsafe {
-        load(
-            entry.info,
-            if entry.kind == 2 {
-                h.function_context
-            } else {
-                h.autocmd_context
-            },
-        )
+        if entry.kind == 2 {
+            (*entry.info.cast::<Function>()).script
+        } else {
+            load(entry.info, retired::stack_fields().autocmd_context)
+        }
     }
 }
 
@@ -237,14 +219,8 @@ fn build_stacktrace() -> &'static mut List {
                         Some(c"")
                     };
                     let (function_name, event) = if entry.kind == 2 {
-                        let h = retired::stack_fields();
-                        (
-                            Some(core::slice::from_raw_parts(
-                                field(entry.info, h.name),
-                                load(entry.info, h.name_length),
-                            )),
-                            None,
-                        )
+                        let function = &*entry.info.cast::<Function>();
+                        (Some(function.name.to_bytes()), None)
                     } else {
                         (
                             None,

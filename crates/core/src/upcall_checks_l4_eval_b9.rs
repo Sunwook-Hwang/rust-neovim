@@ -1,5 +1,4 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
-use crate::hashtab::HashTable;
 use crate::value::abi_types::{OptionValue, ScriptContext};
 use crate::value::expr_types::{Call, FuncExec, Function};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
@@ -28,10 +27,9 @@ macro_rules! c {
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
 r!(reovim_upcall_l4e_x_tv_dict2list, (&[Tv], &mut Tv, N));
-c!("Rust" reovim_upcall_l4e_x_free_function, (*mut Function));
+r!(reovim_upcall_l4e_x_clear_function, (&Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!("Rust" reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
-c!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable);
 c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
 const _: () = {
     use reovim_features::{

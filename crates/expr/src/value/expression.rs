@@ -2694,7 +2694,7 @@ mod safe_helper_tests {
         registers::format_regtype_bytes,
         search_builtins::single_literal_nonalpha_ascii_bytes,
         syntax_builtins::{SynAttrQuery, classify_syn_attr_query},
-        userfunc::{check_func_argcount, is_refcounted_func_name_bytes},
+        userfunc::check_func_argcount,
     };
     use super::text::{stridx_bytes, strrep_bytes, strridx_bytes, utf8_char_byte_len};
     use super::{
@@ -2847,11 +2847,11 @@ mod safe_helper_tests {
         assert_eq!(parse_option_scope_prefix(b"number"), (0, 0));
         assert_eq!(parse_option_scope_prefix(b"g"), (0, 0));
 
-        assert!(is_refcounted_func_name_bytes(b"42"));
-        assert!(is_refcounted_func_name_bytes(b"<lambda>1"));
-        assert!(!is_refcounted_func_name_bytes(b"MyFunc"));
-        assert!(!is_refcounted_func_name_bytes(b"<SNR>1_foo"));
-        assert!(!is_refcounted_func_name_bytes(b""));
+        assert!(crate::value::function::is_counted_name(b"42"));
+        assert!(crate::value::function::is_counted_name(b"<lambda>1"));
+        assert!(!crate::value::function::is_counted_name(b"MyFunc"));
+        assert!(!crate::value::function::is_counted_name(b"<SNR>1_foo"));
+        assert!(!crate::value::function::is_counted_name(b""));
 
         assert_eq!(check_func_argcount(3, 1, false, 1), 2);
         assert_eq!(check_func_argcount(3, 1, false, 2), 0);

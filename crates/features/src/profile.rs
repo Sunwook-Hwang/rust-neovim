@@ -119,10 +119,11 @@ pub fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
 }
 
 use crate::profile_retired::{
-    func_tbl_get, get_current_funccal, hash_removed, profile_wait_time, reovim_profile_source_line,
-    script_items, set_profile_fname,
+    get_current_funccal, profile_wait_time, reovim_profile_source_line, script_items,
+    set_profile_fname,
 };
-use crate::value::expr_types::{Call, Function, LineProfile};
+use crate::value::expr_types::{Call, Function, FunctionProfile, LineProfile};
+use crate::value::function as functions;
 use core::{ffi::c_void, mem::size_of};
 use reovim_base::uv_native::os::uv_hrtime;
 use std::ffi::CString;
@@ -140,10 +141,10 @@ pub(crate) fn resolve_func_line_index(lines: &[Option<CString>], line: i32) -> O
     Some(idx as i32)
 }
 
-/// Safe Rust profiling facade over a live Neovim `Function` record (0 `unsafe` in all methods).
-struct FunctionProfile<'a>(&'a mut Function);
+/// The profiler at work on the counters of a function.
+struct Counters<'a>(&'a mut FunctionProfile);
 
-impl<'a> FunctionProfile<'a> {
+impl Counters<'_> {
     /// Initializes scalar profiling fields on first activation and enables profiling.
     fn activate(&mut self) {
         if self.0.profile_initialized == 0 {
@@ -157,11 +158,11 @@ impl<'a> FunctionProfile<'a> {
     }
 
     /// Starts profiling `line` (1-based).
-    fn start_line(&mut self, line: i32, now: u64, wait: u64) {
+    fn start_line(&mut self, lines: &[Option<CString>], line: i32, now: u64, wait: u64) {
         if self.0.profiling == 0 {
             return;
         }
-        if let Some(idx) = resolve_func_line_index(&self.0.lines, line) {
+        if let Some(idx) = resolve_func_line_index(lines, line) {
             self.0.line_index = idx;
             self.0.line_executed = 0;
             self.0.line_start = now;
@@ -218,71 +219,32 @@ impl<'a> FunctionProfile<'a> {
     }
 }
 
-/// # Safety
-/// Function and Native allocator share the audited user-function layout.
-pub unsafe extern "C" fn reovim_profile_function_init(function: *mut Function) {
-    if function.is_null() {
-        return;
+/// Starts to profile a function.
+pub fn reovim_profile_function_init(function: &Function) {
+    let mut profile = function.profile.borrow_mut();
+    if profile.profile_initialized == 0 && profile.line_profile.is_empty() {
+        profile.line_profile = vec![LineProfile::default(); function.lines.len().max(1)];
     }
-    // SAFETY: `function` is a non-null live `Function` on the editor main thread.
-    let fp = unsafe { &mut *function };
-    if fp.profile_initialized == 0 && fp.line_profile.is_empty() {
-        fp.line_profile = vec![LineProfile::default(); fp.lines.len().max(1)];
-    }
-    FunctionProfile(fp).activate();
+    Counters(&mut profile).activate();
 }
-/// # Safety
-/// Callback state borrows a valid Native function frame on the editor thread.
-pub unsafe extern "C" fn reovim_profile_function_line_start(cookie: *mut c_void) {
-    if cookie.is_null() {
-        return;
-    }
-    // SAFETY: `cookie` points to a live `Call` with a valid `Function` on the editor thread.
-    let fp = unsafe {
-        let call = &*cookie.cast::<Call>();
-        if call.function.is_null() {
-            return;
-        }
-        &mut *call.function
-    };
-    // Native reads SOURCING_LNUM only after its profiling guard.
-    if fp.profiling != 0 {
+/// A line of `function` starts, which is the one that the source line says.
+pub fn reovim_profile_function_line_start(function: &Function) {
+    let mut profile = function.profile.borrow_mut();
+    // The source line is read only for a function that is profiled.
+    if profile.profiling != 0 {
         let line = reovim_profile_source_line();
-        FunctionProfile(fp).start_line(line, uv_hrtime(), profile_wait_time());
+        Counters(&mut profile).start_line(&function.lines, line, uv_hrtime(), profile_wait_time());
     }
 }
-/// # Safety
-/// Cookie points to the Native function frame whose line is executing.
-pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) {
-    if cookie.is_null() {
-        return;
-    }
-    // SAFETY: `cookie` points to a live `Call` with a valid `Function`.
-    let fp = unsafe {
-        let call = &*cookie.cast::<Call>();
-        if call.function.is_null() {
-            return;
-        }
-        &mut *call.function
-    };
-    FunctionProfile(fp).mark_line_exec();
+/// The line of `function` that started has a command.
+pub fn reovim_profile_function_line_exec(function: &Function) {
+    Counters(&mut function.profile.borrow_mut()).mark_line_exec();
 }
-/// # Safety
-/// Profiling arrays cover the current nonnegative line index.
-pub unsafe extern "C" fn reovim_profile_function_line_end(cookie: *mut c_void) {
-    if cookie.is_null() {
-        return;
-    }
-    // SAFETY: `cookie` points to a live `Call` with a valid `Function`.
-    let fp = unsafe {
-        let call = &*cookie.cast::<Call>();
-        if call.function.is_null() {
-            return;
-        }
-        &mut *call.function
-    };
-    if fp.profiling != 0 && fp.line_index >= 0 {
-        FunctionProfile(fp).end_line(uv_hrtime(), profile_wait_time());
+/// The line of `function` that started, if any, ends.
+pub fn reovim_profile_function_line_end(function: &Function) {
+    let mut profile = function.profile.borrow_mut();
+    if profile.profiling != 0 && profile.line_index >= 0 {
+        Counters(&mut profile).end_line(uv_hrtime(), profile_wait_time());
     }
 }
 /// # Safety
@@ -633,8 +595,11 @@ pub(crate) fn reovim_profile_child_enter(time: *mut u64) {
     // SAFETY: `time` is writable and current function call / `function` pointer are live.
     unsafe {
         let call = get_current_funccal();
-        if !call.is_null() && !(*call).function.is_null() && (*(*call).function).profiling != 0 {
-            (*call).profile_child = now;
+        if let Some(call) = call.as_mut()
+            && let Some(function) = &call.function
+            && function.profile.borrow().profiling != 0
+        {
+            call.profile_child = now;
         }
         if !time.is_null() {
             *time = wait;
@@ -653,11 +618,14 @@ pub(crate) fn reovim_profile_child_exit(time: *mut u64) {
     let saved_wait = unsafe {
         let saved = *time;
         let call = get_current_funccal();
-        if !call.is_null() && !(*call).function.is_null() && (*(*call).function).profiling != 0 {
-            let fc = &mut *call;
+        if let Some(fc) = call.as_mut()
+            && let Some(function) = &fc.function
+            && let mut profile = function.profile.borrow_mut()
+            && profile.profiling != 0
+        {
             let elapsed = net_elapsed_ns(now, fc.profile_child, wait_now, saved);
             fc.profile_child = elapsed;
-            FunctionProfile(&mut *fc.function).record_child_elapsed(elapsed);
+            Counters(&mut profile).record_child_elapsed(elapsed);
         }
         saved
     };
@@ -690,21 +658,9 @@ pub extern "C" fn reovim_profile_reset() {
                 }
             }
         }
-        let table = func_tbl_get();
-        if !table.is_null() && (*table).used > 0 && !(*table).array.is_null() {
-            let removed = &raw const hash_removed;
-            let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
-            for slot in slots {
-                if slot.is_live(removed) {
-                    let fp = &mut *slot
-                        .key
-                        .sub(core::mem::offset_of!(Function, name))
-                        .cast_mut()
-                        .cast::<Function>();
-                    FunctionProfile(fp).reset();
-                }
-            }
-        }
+    }
+    for function in functions::all() {
+        Counters(&mut function.profile.borrow_mut()).reset();
     }
     set_profile_fname(None);
 }

@@ -2,12 +2,12 @@
 use super::*;
 use crate::ffi::libc_ext::fclose;
 use crate::profile_retired::{
-    IOSIZE, add_profile_wait_time, ex_breakadd, func_tbl_get, get_scriptname, hash_removed,
-    os_fopen, os_hrtime, profile_fname, reovim_profile_error, reovim_profile_not_open,
-    reovim_profile_set_flag, script_items, set_profile_fname, set_profile_wait_time, vim_fgets,
-    xfree,
+    IOSIZE, add_profile_wait_time, ex_breakadd, get_scriptname, os_fopen, os_hrtime, profile_fname,
+    reovim_profile_error, reovim_profile_not_open, reovim_profile_set_flag, script_items,
+    set_profile_fname, set_profile_wait_time, vim_fgets, xfree,
 };
 use crate::value::abi_types::Exarg;
+use crate::value::function as functions;
 use core::{ffi::CStr, mem::offset_of};
 use std::io::Write as _;
 
@@ -242,31 +242,22 @@ fn append_sorted_summaries(summaries: &mut [FuncSummary<'_>], out: &mut Vec<u8>)
 }
 
 fn append_profile_report_functions(out: &mut Vec<u8>) {
-    let mut summaries: Vec<FuncSummary<'_>> = Vec::new();
-    // SAFETY: The function hash table and its `Function` entries are live on the main thread.
-    unsafe {
-        let table = func_tbl_get();
-        if table.is_null() || (*table).used == 0 || (*table).array.is_null() {
-            return;
+    let functions: Vec<_> = functions::all().collect();
+    let mut summaries: Vec<FuncSummary<'_>> = Vec::with_capacity(functions.len());
+    for fp in &functions {
+        let counters = fp.profile.borrow();
+        if counters.profile_initialized == 0 {
+            continue;
         }
-        summaries.reserve((*table).used);
-        let removed = &raw const hash_removed;
-        let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
-        for slot in slots {
-            if !slot.is_live(removed) {
-                continue;
-            }
-            let fp = &*slot.key.sub(offset_of!(Function, name)).cast::<Function>();
-            if fp.profile_initialized == 0 {
-                continue;
-            }
-            let raw_name = CStr::from_ptr(slot.key.cast()).to_bytes();
-            summaries.push(FuncSummary {
-                name: raw_name,
-                time_count: fp.time_count,
-                time_total: fp.time_total,
-                time_self: fp.time_self,
-            });
+        let raw_name = fp.name().to_bytes();
+        summaries.push(FuncSummary {
+            name: raw_name,
+            time_count: counters.time_count,
+            time_total: counters.time_total,
+            time_self: counters.time_self,
+        });
+        // SAFETY: a script has a terminated name, which is ours to free when `owned_script` says so.
+        unsafe {
             let mut owned_script = false;
             let script_ptr = if fp.script.id != 0 {
                 get_scriptname(fp.script, &mut owned_script)
@@ -278,7 +269,7 @@ fn append_profile_report_functions(out: &mut Vec<u8>) {
             let line_rows: Vec<_> = fp
                 .lines
                 .iter()
-                .zip(&fp.line_profile)
+                .zip(&counters.line_profile)
                 .filter_map(|(line, profile)| {
                     let text = line.as_ref()?.to_bytes();
                     Some((profile.count, profile.total, profile.own, text))
@@ -287,9 +278,9 @@ fn append_profile_report_functions(out: &mut Vec<u8>) {
             format_function_section(
                 raw_name,
                 defined,
-                fp.time_count,
-                fp.time_total,
-                fp.time_self,
+                counters.time_count,
+                counters.time_total,
+                counters.time_self,
                 &line_rows,
                 out,
             );

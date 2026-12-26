@@ -3,7 +3,7 @@
 #![allow(non_upper_case_globals)]
 use crate::value::function::PartialFunction;
 use crate::value::*;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::ffi::CString;
@@ -146,37 +146,61 @@ pub struct LineProfile {
     pub own: u64,
 }
 
-#[repr(C)]
-pub struct Function {
-    pub varargs: i32,
-    pub flags: i32,
-    pub calls: i32,
-    pub cleared: bool,
-    pub args: Vec<CString>,
-    /// The expressions of the last arguments, which a call can leave out.
-    pub defaults: Vec<CString>,
-    /// The body. A line that took in the ones that continue it has a `None` for each of them.
-    pub lines: Vec<Option<CString>>,
+/// What the profiler counted for a function.
+pub struct FunctionProfile {
     pub profiling: i32,
     pub profile_initialized: i32,
-    pub lua_ref: i32,
     pub time_count: i32,
     pub time_total: u64,
     pub time_self: u64,
     pub time_children: u64,
-    /// What the profiler counted for each line. Empty in a function that it does not follow.
+    /// Empty in a function that the profiler does not follow.
     pub line_profile: Vec<LineProfile>,
     pub line_start: u64,
     pub line_children: u64,
     pub line_wait: u64,
     pub line_index: i32,
     pub line_executed: i32,
+}
+
+impl FunctionProfile {
+    pub const NONE: Self = Self {
+        profiling: 0,
+        profile_initialized: 0,
+        time_count: 0,
+        time_total: 0,
+        time_self: 0,
+        time_children: 0,
+        line_profile: Vec::new(),
+        line_start: 0,
+        line_children: 0,
+        line_wait: 0,
+        line_index: 0,
+        line_executed: 0,
+    };
+}
+
+/// A user function. What `:function` read stays as it is: a new definition is a new record.
+pub struct Function {
+    pub varargs: bool,
+    pub flags: Cell<i32>,
+    pub calls: Cell<i32>,
+    pub cleared: Cell<bool>,
+    pub args: Vec<CString>,
+    /// The expressions of the last arguments, which a call can leave out.
+    pub defaults: Vec<CString>,
+    /// The body. A line that took in the ones that continue it has a `None` for each of them.
+    pub lines: Vec<Option<CString>>,
+    pub lua_ref: Cell<i32>,
+    pub profile: RefCell<FunctionProfile>,
     pub script: crate::value::abi_types::ScriptContext,
     pub refs: Cell<i32>,
-    pub scoped: *mut Call,
-    pub expanded_name: *mut u8,
-    pub name_len: usize,
-    pub name: [u8; 0],
+    pub scoped: Cell<*mut Call>,
+    pub name: CString,
+    /// The name for the user, where `<SNR>` stands for the special byte of `name`.
+    pub expanded_name: Option<CString>,
+    /// Whether the table of functions has this one. Only [`super::function`] changes it.
+    pub(super) listed: Cell<bool>,
 }
 
 #[repr(C)]
@@ -188,7 +212,7 @@ pub struct FixedItem<const N: usize> {
 
 #[repr(C)]
 pub struct Call {
-    pub function: *mut Function,
+    pub function: Option<super::function::FunctionRef>,
     pub fixed: [FixedItem<21>; 12],
     pub locals: Dict,
     pub local_scope: FixedItem<1>,
@@ -219,7 +243,7 @@ pub const FC_NATIVE_REF: i32 = 0x2000;
 impl Function {
     pub fn script_ref(&self) -> Option<(crate::script::ScriptEngine, i32)> {
         use crate::script::ScriptEngine;
-        (self.flags & FC_NATIVE_REF != 0).then_some((ScriptEngine::Native, self.lua_ref))
+        (self.flags.get() & FC_NATIVE_REF != 0).then(|| (ScriptEngine::Native, self.lua_ref.get()))
     }
 }
 

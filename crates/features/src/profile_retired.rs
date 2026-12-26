@@ -24,10 +24,7 @@ pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, scr
 pub(crate) use crate::text::strings_retired::reovim_text_gettext;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_ex_breakadd as ex_breakadd;
-pub use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_x_func_tbl_get as func_tbl_get,
-    reovim_upcall_l4e_x_get_current_funccal as get_current_funccal,
-};
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_current_funccal as get_current_funccal;
 
 pub use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
@@ -301,18 +298,10 @@ entry_safe!("prof_input_end", prof_input_end, () -> (), {
     }
 });
 entry_safe!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force());
-entry!("func_do_profile", func_do_profile, (fp: *mut c_void) -> (),
-    owner::reovim_profile_function_init(fp.cast()));
 entry_safe!("prof_child_enter", prof_child_enter, (tm: *mut u64) -> (),
     owner::reovim_profile_child_enter(tm));
 entry_safe!("prof_child_exit", prof_child_exit, (tm: *mut u64) -> (),
     owner::reovim_profile_child_exit(tm));
-entry!("func_line_start", func_line_start, (cookie: *mut c_void) -> (),
-    owner::reovim_profile_function_line_start(cookie));
-entry!("func_line_exec", func_line_exec, (cookie: *mut c_void) -> (),
-    owner::reovim_profile_function_line_exec(cookie));
-entry!("func_line_end", func_line_end, (cookie: *mut c_void) -> (),
-    owner::reovim_profile_function_line_end(cookie));
 entry_safe!("profile_init", profile_init, (si: *mut c_void) -> (),
     owner::reovim_profile_script_init(si));
 entry!("script_prof_save", script_prof_save, (tm: *mut u64) -> (),

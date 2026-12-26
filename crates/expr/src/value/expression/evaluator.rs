@@ -3993,7 +3993,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                             } else {
                                 let shown = match partial.map(|partial| &partial.function) {
                                     Some(PartialFunction::Bound(function)) => {
-                                        userfunc::printable_name(function)
+                                        function.display_name()
                                     }
                                     _ => name,
                                 };
@@ -4166,9 +4166,9 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), detail);
         } else if !translated.is_null()
             && if funcref {
-                userfunc::reovim_user_find_func(translated.as_ptr())
-                    .cast::<c_void>()
-                    .is_null()
+                !crate::value::function::exists(
+                    CStr::from_ptr(translated.as_ptr().cast()).to_bytes(),
+                )
             } else {
                 !eval_host::translated_exists(translated.as_ptr())
             }
@@ -4212,8 +4212,8 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                     let function = if let Some(old @ PartialFunction::Bound(_)) = old_function {
                         old.clone()
                     } else if funcref
-                        && let Some(found) = FunctionRef::share_raw(
-                            userfunc::reovim_user_find_func(translated.as_ptr()),
+                        && let Some(found) = crate::value::function::find(
+                            CStr::from_ptr(translated.as_ptr().cast()).to_bytes(),
                         )
                     {
                         PartialFunction::Bound(found)

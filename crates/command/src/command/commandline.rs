@@ -10,6 +10,7 @@ use super::{
 };
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
+use crate::value::expr_types::{Call, Function};
 use crate::{
     allocation::reovim_xfree,
     ex_eval::{
@@ -75,6 +76,13 @@ impl WorkingLine {
     }
 }
 /// Whether no more lines of `body` run: `:finish`, `:return`, or an error in an `abort` function.
+/// The function whose lines `source` gives.
+pub(super) fn running_function(source: Option<&dyn LineSource>) -> Option<&Function> {
+    let call = source?.cookie().of(SourceKind::Function).cast::<Call>();
+    // SAFETY: the cookie of a function is the call that runs, which holds the function.
+    unsafe { call.as_ref() }?.function.as_deref()
+}
+
 fn has_ended(body: &RunningBody) -> bool {
     body.state.finished.get()
         || (body.aborts()
@@ -181,8 +189,6 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
         let kind = source.map_or(SourceKind::Other, LineSource::kind);
         let body = source.and_then(LineSource::body);
         let body = body.as_ref();
-        let function_cookie =
-            || source.map_or(ptr::null_mut(), |s| s.cookie().of(SourceKind::Function));
         let aborts = body.is_some_and(RunningBody::aborts);
         let is_script = kind == SourceKind::Script;
         let is_function = kind == SourceKind::Function;
@@ -225,7 +231,9 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             if repeating {
                 if reovim_base::editor_globals::do_profiling() == PROF_YES {
                     if is_function {
-                        super::ex_docmd_retired::func_line_end(function_cookie());
+                        if let Some(function) = running_function(source) {
+                            crate::profile::reovim_profile_function_line_end(function);
+                        }
                     } else if is_script {
                         super::ex_docmd_retired::script_line_end();
                     }
@@ -258,7 +266,9 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 }
                 if reovim_base::editor_globals::do_profiling() == PROF_YES {
                     if is_function {
-                        super::ex_docmd_retired::func_line_start(function_cookie());
+                        if let Some(function) = running_function(source) {
+                            crate::profile::reovim_profile_function_line_start(function);
+                        }
                     } else if is_script {
                         super::ex_docmd_retired::script_line_start();
                     }

@@ -28,10 +28,6 @@ pub(super) const EVENT_SOURCEPOST: i32 = 104;
 pub(super) const EVENT_SOURCEPRE: i32 = 105;
 const EXPAND_RUNTIME: i32 = 51;
 
-const UFUNC_UF_SCRIPT_CTX_OFF: usize = 184;
-const UFUNC_UF_NAME_EXP_OFF: usize = 224;
-const UFUNC_UF_NAMELEN_OFF: usize = 232;
-const UFUNC_UF_NAME_OFF: usize = 240;
 const AUTOPATCMD_SCRIPT_CTX_OFF: usize = 64;
 
 pub(super) const SCRIPTITEM_SIZE: usize = 128;
@@ -360,10 +356,6 @@ pub(super) fn source_time_message(name: Option<&CStr>, start: &mut u64) {
 }
 
 static STACK_FIELDS: StackFields = StackFields {
-    name: UFUNC_UF_NAME_OFF,
-    expanded: UFUNC_UF_NAME_EXP_OFF,
-    name_length: UFUNC_UF_NAMELEN_OFF,
-    function_context: UFUNC_UF_SCRIPT_CTX_OFF,
     autocmd_context: AUTOPATCMD_SCRIPT_CTX_OFF,
     script_name: SCRIPTITEM_SN_NAME_OFF,
 };

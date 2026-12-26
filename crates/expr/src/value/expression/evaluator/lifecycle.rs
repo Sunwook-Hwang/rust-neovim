@@ -6,7 +6,6 @@ const ARGV_INDEX: i32 = 89;
 
 pub(crate) fn eval_init() {
     vars::init();
-    userfunc::reovim_user_func_init();
 }
 
 /// Evaluates `source` and returns its value as an owned string, NULL on failure.

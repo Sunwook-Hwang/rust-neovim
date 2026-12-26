@@ -62,6 +62,12 @@ pub(crate) fn normalize_provider_feature(bytes: &[u8]) -> Option<&[u8]> {
     Some(&bytes[..end])
 }
 
+/// Whether the function in `buffer`, whose name ends with a NUL, is defined.
+fn is_function(buffer: &[u8]) -> bool {
+    let name = CStr::from_bytes_until_nul(buffer).unwrap_or_default();
+    crate::value::function::exists(name.to_bytes())
+}
+
 fn format_provider_name(buffer: &mut [u8], prefix: &[u8], middle: &[u8], suffix: &[u8]) -> i32 {
     let mut count = 0usize;
     for part in [prefix, middle, suffix] {
@@ -102,9 +108,7 @@ fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
             len = format_provider_name(&mut buffer, b"g:loaded_", norm_slice, b"_provider");
             if !parser::read_variable(&buffer[..len as usize], &mut tv, false) {
                 format_provider_name(&mut buffer, b"provider#", norm_slice, b"#Call");
-                if !userfunc::reovim_user_find_func(buffer.as_ptr()).is_null()
-                    && reovim_base::option_values::LOADPLUGINS.get()
-                {
+                if is_function(&buffer) && reovim_base::option_values::LOADPLUGINS.get() {
                     super::retired::hosts::reovim_provider_diagnostic(
                         1,
                         normalized.as_ptr(),
@@ -117,7 +121,7 @@ fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
         let mut ok = TypvalRef::from_ref(&tv).as_number() == Some(2);
         if ok {
             format_provider_name(&mut buffer, b"provider#", norm_slice, b"#Call");
-            if userfunc::reovim_user_find_func(buffer.as_ptr()).is_null() {
+            if !is_function(&buffer) {
                 super::retired::hosts::reovim_provider_diagnostic(
                     2,
                     normalized.as_ptr(),

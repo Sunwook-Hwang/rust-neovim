@@ -1920,22 +1920,10 @@ parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut 
             let min = i32::from(definition.min);
             (min, i32::from(definition.max) - min, false)
         } else {
-            let mut buffer = [0u8; 41];
-            let mut owned = OwnedXString::null();
-            let mut error = 5;
-            let translated =
-                fname_trans_sid(e, name, buffer.as_mut_ptr(), owned.slot_mut(), &mut error);
-            let function = if error == 5 {
-                userfunc::reovim_user_find_func(translated).cast::<c_void>()
-            } else {
-                ptr::null_mut()
-            };
-            drop(owned);
-            if function.is_null() {
+            let Some(f) = userfunc::find_translated(CStr::from_ptr(name.cast())) else {
                 return 0;
-            }
-            let f = &*function.cast::<userfunc::Function>();
-            compute_func_arity(f.args.len() as i32, f.defaults.len() as i32, f.varargs)
+            };
+            compute_func_arity(f.args.len() as i32, f.defaults.len() as i32, i32::from(f.varargs))
         };
         *required = min;
         *optional = opt;

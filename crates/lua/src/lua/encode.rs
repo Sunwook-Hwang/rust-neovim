@@ -84,12 +84,8 @@ impl Sink for Pusher {
     }
 
     fn function(&mut self, name: Option<&CStr>, _global: bool) -> Result<bool, Box<Fault>> {
-        // SAFETY: the name ends with a NUL; a function that is found is live.
-        let function = name.and_then(|name| unsafe {
-            userfunc::reovim_user_find_func(name.as_ptr().cast()).as_ref()
-        });
-        match function.filter(|function| function.flags & 0x800 != 0) {
-            Some(function) => self.lua.push_ref(function.lua_ref),
+        match name.and_then(userfunc::lua_function_named) {
+            Some(function) => self.lua.push_ref(function),
             None => self.nil(),
         }
         Ok(false)

@@ -53,9 +53,11 @@ e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_o
 pub fn reovim_upcall_l4e_x_tv_dict2list(args: &[Tv], result: &mut Tv, what: N) {
     ex::tv_dict2list(args, result, what);
 }
-e!("Rust" reovim_upcall_l4e_x_free_function, (function: *mut Function), eu::free_function(function));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_clear_function(function: &Function) {
+    eu::clear_function(function);
+}
 e!("Rust" reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
-e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8> {
