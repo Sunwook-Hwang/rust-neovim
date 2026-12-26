@@ -748,6 +748,11 @@ fn begin(lua: LuaStack, reference: bool, arena: Option<&mut Arena>, error: &mut 
     Node::Value(object)
 }
 
+fn pop_node(nodes: &mut Option<NodeStack>) -> Option<Node> {
+    let nodes = nodes.as_mut()?;
+    (nodes.depth() > 0).then(|| nodes.pop())
+}
+
 /// Fills the container `node`, whose table [`begin`] left on the stack, and pops the table. `None` after
 /// an error.
 fn fill(
@@ -759,9 +764,11 @@ fn fill(
 ) -> Option<ApiObject> {
     // The key of a dict is above its table.
     let below = lua.get_top() - 1 - i32::from(matches!(node, Node::Dict(_)));
-    let mut outer = NodeStack::default();
+    // Most tables have no table inside: they do not pay for the place of the others.
+    let mut outer: Option<NodeStack> = None;
+    let mut deeper = true;
     while error.kind == ERROR_NONE {
-        if !lua.check_stack(lua.get_top() + 3) {
+        if core::mem::take(&mut deeper) && !lua.check_stack(lua.get_top() + 3) {
             write_conv_error(error, ConvError::StackGrowthFailed);
             break;
         }
@@ -791,14 +798,18 @@ fn fill(
         if more {
             match begin(lua, reference, arena.as_deref_mut(), error) {
                 Node::Value(value) => node.add(value),
-                inner => outer.push(core::mem::replace(&mut node, inner)),
+                inner => {
+                    let around = core::mem::replace(&mut node, inner);
+                    outer.get_or_insert_default().push(around);
+                    deeper = true;
+                }
             }
-        } else if outer.depth() == 0 {
+        } else if let Some(around) = pop_node(&mut outer) {
+            let full = core::mem::replace(&mut node, around).finish();
+            node.add(full);
+        } else {
             debug_assert_eq!(lua.get_top(), below);
             return Some(node.finish());
-        } else {
-            let full = core::mem::replace(&mut node, outer.pop()).finish();
-            node.add(full);
         }
     }
     if arena.is_none() {
@@ -806,10 +817,10 @@ fn fill(
             // SAFETY: without an arena each container is a block of the heap, with strings of the heap,
             // and the containers around it do not have it yet.
             unsafe { free_value(node.finish()) };
-            if outer.depth() == 0 {
+            let Some(around) = pop_node(&mut outer) else {
                 break;
-            }
-            node = outer.pop();
+            };
+            node = around;
         }
     }
     lua.pop(lua.get_top() - below);
