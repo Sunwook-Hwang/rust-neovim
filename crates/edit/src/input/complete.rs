@@ -7059,15 +7059,30 @@ fn get_next_default_completion(
     state: LiveNextState,
     start: &mut crate::value::mbyte::Position,
 ) -> i32 {
-    let Some(buf_ref) = state.get().buffer.get().map(LiveBuffer::raw) else {
-        return 0;
-    };
     let cur = curbuf();
-    let current = buf_ref == cur.raw();
+    let number = state.get().buffer;
+    let current = number == BufferNumber::of(cur);
+    let buf_ref = if current {
+        cur.raw()
+    } else {
+        let Some(buffer) = number.get() else {
+            return 0;
+        };
+        buffer.raw()
+    };
     let fuzzy_collect =
         compl_state(|s| s.continuation.get() & 1 == 0 && fuzzy() && s.length.get() > 0);
-    let leader = leader_text();
-    let original = compl_original();
+    // This runs for each match, so it takes only the texts that this search looks at.
+    let leader = if fuzzy_collect {
+        leader_text()
+    } else {
+        StateText::NONE
+    };
+    let original = if fuzzy_collect || current {
+        StateText::NONE
+    } else {
+        compl_original()
+    };
     let pattern = compl_pattern();
     let _smart_guard = reovim_base::option_values::SMARTCASE.restore_on_drop();
     if host::live_ref(buf_ref).read(host::buf_infer_case()) != 0 {
@@ -7208,7 +7223,6 @@ fn get_next_default_completion(
             (!lb.read(buf::SFNAME).is_null()).then(|| lb.read_cstr_bytes(buf::SFNAME))
         };
         let ic_now = host::ComplGlobals::read().ignore_case;
-        let cur_leader = leader_text();
         let preinsert_now = reovim_ins_compl_has_preinsert();
         let add_candidate = |bytes: &[u8], score_val: i32, is_continued: bool| -> i32 {
             ins_compl_add_infercase_bytes(bytes, ic_now, filename_opt, 0, is_continued, score_val)
@@ -7223,7 +7237,7 @@ fn get_next_default_completion(
             let Some(res) = with_next_word_or_line(buf_ref, cur_pos, |next| {
                 // nvim compares the leader with the line from the match on, not with the word: the
                 // typed word is offered as a match unless it is the last one in its line.
-                if preinsert_now && cur_leader.text() == Some(next.to_line_end) {
+                if preinsert_now && leader_text().text() == Some(next.to_line_end) {
                     return 2;
                 }
                 add_candidate(next.text, score, next.continued)
@@ -7347,7 +7361,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
             ns.last_position = start;
             ns.first_position = start;
         });
-    } else if !state.get().buffer.is_live() {
+    } else if state.get().buffer != BufferNumber::of(curbuf()) && !state.get().buffer.is_live() {
         state.update(|ns| ns.buffer = BufferNumber::of(curbuf()));
     }
     compl_state(|s| s.old_match.set(curr_match()));
@@ -7405,7 +7419,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
                 TimeoutOverrideGuard::push(host::collection_timeouts()[idx])
             });
         found = get_next_completion_match(kind, state, &mut start);
-        if !compl_pattern().is_set() {
+        if !compl_state(|s| s.pattern.borrow().is_set()) {
             break;
         }
         if advance {
