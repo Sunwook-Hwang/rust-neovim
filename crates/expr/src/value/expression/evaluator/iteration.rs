@@ -5,6 +5,8 @@ use super::vars::{LetMode, TargetCount};
 use super::*;
 use crate::value::list_walk::ListWalk;
 use core::ffi::CStr;
+use reovim_features::ex_command::ExCommand;
+use reovim_features::ex_eval::conditionals::LoopItems;
 use reovim_features::safe_facade::TypvalKind;
 
 pub struct ForInfo {
@@ -43,38 +45,34 @@ fn has_in_keyword(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn reovim_iteration_eval(
-    arg: &CStr,
-    error: &mut bool,
-    command: Option<&mut crate::value::abi_types::Exarg>,
-    context: &mut EvalArg,
-) -> Box<ForInfo> {
+    command: &mut ExCommand<'_>,
+    skip: bool,
+) -> Option<Box<ForInfo>> {
     let mut fi = Box::new(ForInfo::new());
-    *error = true;
-    let skip = context.flags & 1 == 0;
-    let Some((targets, end)) = skip_targets(arg, false) else {
-        return fi;
-    };
+    let context = &mut EvalArg::for_command(skip);
+    let arg = command.arg_cstr();
+    let (targets, end) = skip_targets(arg, false)?;
     fi.targets = targets;
     let mut cursor = Cursor::new(arg);
     cursor.advance_white(end);
     if !has_in_keyword(cursor.bytes()) {
         super::retired::hosts::reovim_iteration_diagnostic(0);
-        return fi;
+        return None;
     }
     cursor.advance_white(2);
     let _skip_guard = EmsgSkipGuard::enter(skip);
     let mut tv_val = userfunc::empty_value();
     let frame = EvaluatorFrame::new();
     let (complete, next) = eval0_of_command(&frame, cursor.rest(), &mut tv_val, Some(context));
-    if let (Some(next), Some(command)) = (next, command) {
-        command.nextcmd = super::next_pointer(next);
+    if let Some(next) = next {
+        let next = offset_in_argument(command, next);
+        command.set_next_in_arg(next);
     }
     if !complete {
-        return fi;
+        return None;
     }
-    *error = false;
     if skip {
-        return fi;
+        return Some(fi);
     }
     let tv_ref = TypvalRef::from_ref(&tv_val);
     match tv_ref.kind() {
@@ -104,47 +102,48 @@ pub(crate) fn reovim_iteration_eval(
             safe_tv::clear_val(&mut tv_val);
         }
     }
-    fi
+    Some(fi)
 }
 
-/// Assigns the next item to the targets in `arg`; false when there is none or that failed.
-pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
-    let mut value = if let Some(walk) = &mut fi.walk {
-        let Some(value) = walk.step(OwnedValue::copy_of) else {
-            return false;
-        };
-        value
-    } else {
-        let mut value = OwnedValue::empty();
-        if let Some(text) = &fi.string {
-            let Some(character) = next_character(&text[fi.byte_index..]) else {
+impl LoopItems for ForInfo {
+    fn assign_next(&mut self, arg: &CStr) -> bool {
+        let mut value = if let Some(walk) = &mut self.walk {
+            let Some(value) = walk.step(OwnedValue::copy_of) else {
                 return false;
             };
-            fi.byte_index += character.len();
-            let string = OwnedXString::from_bytes(character).into_raw();
-            *value.as_mut() = Value::new(TypedPayload::Text(string));
+            value
         } else {
-            let index = fi.blob_index as usize;
-            let byte = safe_tv::with_blob_mut(fi.blob.as_ref(), |blob| {
-                safe_tv::blob_bytes_mut(blob).get(index).copied()
-            });
-            let Some(byte) = byte.flatten() else {
-                return false;
-            };
-            fi.blob_index += 1;
-            ValueMut::from_value(value.as_mut()).set_number(i64::from(byte));
-        }
-        value
-    };
-    let mode = &LetMode::PLAIN;
-    vars::let_vars(
-        arg,
-        value.as_mut(),
-        fi.walk.as_ref(),
-        false,
-        fi.targets,
-        mode,
-    )
+            let mut value = OwnedValue::empty();
+            if let Some(text) = &self.string {
+                let Some(character) = next_character(&text[self.byte_index..]) else {
+                    return false;
+                };
+                self.byte_index += character.len();
+                let string = OwnedXString::from_bytes(character).into_raw();
+                *value.as_mut() = Value::new(TypedPayload::Text(string));
+            } else {
+                let index = self.blob_index as usize;
+                let byte = safe_tv::with_blob_mut(self.blob.as_ref(), |blob| {
+                    safe_tv::blob_bytes_mut(blob).get(index).copied()
+                });
+                let Some(byte) = byte.flatten() else {
+                    return false;
+                };
+                self.blob_index += 1;
+                ValueMut::from_value(value.as_mut()).set_number(i64::from(byte));
+            }
+            value
+        };
+        let mode = &LetMode::PLAIN;
+        vars::let_vars(
+            arg,
+            value.as_mut(),
+            self.walk.as_ref(),
+            false,
+            self.targets,
+            mode,
+        )
+    }
 }
 
 /// The first character of `text`, with its composing characters; `text` ends with a NUL.
@@ -152,11 +151,6 @@ fn next_character(text: &[u8]) -> Option<&[u8]> {
     // SAFETY: `text` is NUL-terminated.
     let len = unsafe { crate::grapheme::reovim_utfc_ptr2len(text.as_ptr()) };
     text.get(..len as usize).filter(|text| !text.is_empty())
-}
-
-/// Ends the loop, which gives back what it walks.
-pub(crate) fn reovim_iteration_free(fi: Option<Box<ForInfo>>) {
-    drop(fi);
 }
 
 #[cfg(test)]

@@ -34,14 +34,29 @@ c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
 c!(reovim_upcall_l4e_x_eval0, (CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N);
 c!(reovim_upcall_l4e_x_eval_to_string_skip, (CV, *mut u8, V, B) -> *mut u8);
-c!(reovim_upcall_l4e_x_iteration_eval, (CV, U, *mut B, V, *mut EvalArg) -> V);
-c!("Rust" reovim_upcall_l4e_x_iteration_next, (V, &core::ffi::CStr) -> B);
-c!(reovim_upcall_l4e_x_iteration_free, (CV, V));
-c!(reovim_upcall_l4e_x_free_for_info, (V));
 c!(reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
 c!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable);
 c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
-c!(reovim_upcall_l4e_x_do_return, (V, B, B, V) -> B);
+const _: () = {
+    use reovim_features::{
+        ex_command::ExCommand,
+        ex_eval::{
+            conditionals::{ConditionalStack, LoopItems},
+            pending::Return,
+            upcalls,
+        },
+    };
+    type Items = fn(&mut ExCommand<'_>, B) -> Option<Box<dyn LoopItems>>;
+    const _: [Items; 2] = [
+        upcalls::reovim_upcall_l4e_x_loop_items,
+        reovim_expr::upcall_exports::reovim_upcall_l4e_x_loop_items,
+    ];
+    type DoReturn = fn(&mut ConditionalStack, Return) -> B;
+    const _: [DoReturn; 2] = [
+        upcalls::reovim_upcall_l4e_x_do_return,
+        reovim_expr::upcall_exports::reovim_upcall_l4e_x_do_return,
+    ];
+};
 r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
 r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));

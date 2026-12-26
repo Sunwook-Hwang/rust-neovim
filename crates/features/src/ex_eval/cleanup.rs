@@ -84,8 +84,8 @@ fn discard_pending(level: &mut Conditional) {
             reovim_report_discard_pending(Held::from_flags(i32::from(level.pending)));
         }
         pending::RETURN => {
-            reovim_report_discard_pending(Held::Return(level.returned()));
-            reovim_discard_pending_return(level.returned);
+            reovim_report_discard_pending(Held::Return(level.returned.as_ref()));
+            reovim_discard_pending_return(level.returned.take());
         }
         _ if !level.is(flag::FINALLY) => return,
         waiting if waiting & pending::THROW != 0 && !level.exception.is_null() => {

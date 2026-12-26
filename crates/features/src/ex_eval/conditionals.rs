@@ -1,12 +1,7 @@
 //! The open `:if`, `:while`, `:for` and `:try` commands of one command loop.
 use super::lifecycle::Exception;
-use crate::{
-    ex_command::ExCommand, upcalls_l4_eval as l4e, value::Value, value::expr_types::EvalArg,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr::{self, NonNull},
-};
+use crate::value::Value;
+use core::{ffi::CStr, ptr};
 
 /// What a [`Conditional`] is and how far it ran.
 pub mod flag {
@@ -53,42 +48,10 @@ pub mod pending {
     pub const FINISH: i8 = 32;
 }
 
-/// The items `:for` walks; the loop variables get the next one with each round.
-pub struct ForItems(NonNull<c_void>);
-
-impl ForItems {
-    /// Evaluates the header of the `:for` that `command` is. `Err` when that failed; the items it
-    /// has by then are given back.
-    pub(super) fn of(command: &mut ExCommand<'_>, skip: bool) -> Result<Self, ()> {
-        let mut failed = false;
-        let mut context = EvalArg::for_command(skip);
-        let header = command.arg;
-        // SAFETY: `header` is the NUL-terminated argument of the live command record, and the
-        // evaluator hands over the state it allocates.
-        let items = unsafe {
-            NonNull::new(l4e::reovim_upcall_l4e_x_iteration_eval(
-                ptr::null(),
-                header,
-                &mut failed,
-                command.as_mut_ptr().cast(),
-                &mut context,
-            ))
-        };
-        items.map(Self).filter(|_| !failed).ok_or(())
-    }
-
+/// The items `:for` walks.
+pub trait LoopItems {
     /// Gives the variables of `header` the next item; false when there is none or that failed.
-    pub(super) fn assign_next(&mut self, header: &CStr) -> bool {
-        // SAFETY: The state is live until `drop`.
-        unsafe { l4e::reovim_upcall_l4e_x_iteration_next(self.0.as_ptr(), header) }
-    }
-}
-
-impl Drop for ForItems {
-    fn drop(&mut self) {
-        // SAFETY: The state came from `iteration_eval` and has this one owner.
-        unsafe { l4e::reovim_upcall_l4e_x_iteration_free(ptr::null(), self.0.as_ptr()) };
-    }
+    fn assign_next(&mut self, header: &CStr) -> bool;
 }
 
 /// One open `:if`, `:while`, `:for` or `:try`.
@@ -99,27 +62,21 @@ pub struct Conditional {
     /// For `:try`: the exception it caught or that is pending.
     pub exception: *mut Exception,
     /// For `:try`: the value of a pending `:return`.
-    pub returned: *mut Value,
+    pub returned: Option<Value>,
     /// For a loop: the line it starts at, -1 before the first round.
     pub line: i32,
-    pub(super) items: Option<ForItems>,
+    pub(super) items: Option<Box<dyn LoopItems>>,
     /// The `:silent!` count that this `:try` set aside.
     pub(super) silent: Option<i32>,
 }
 
 impl Conditional {
-    /// The value of the pending `:return`, when it has one.
-    pub fn returned(&self) -> Option<&Value> {
-        // SAFETY: The conditional owns the value until the `:return` goes on or is dropped.
-        unsafe { self.returned.as_ref() }
-    }
-
     pub fn new(flags: i32) -> Self {
         Self {
             flags,
             pending: pending::NONE,
             exception: ptr::null_mut(),
-            returned: ptr::null_mut(),
+            returned: None,
             line: -1,
             items: None,
             silent: None,

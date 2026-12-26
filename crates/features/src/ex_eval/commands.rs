@@ -2,11 +2,12 @@
 use super::{
     RewindTarget,
     cleanup::{cleanup_conditionals, reovim_do_throw},
-    conditionals::{Conditional, ConditionalStack, ForItems, flag, loop_flag, pending},
+    conditionals::{Conditional, ConditionalStack, LoopItems, flag, loop_flag, pending},
     lifecycle::{reovim_do_intthrow, throw_text},
     missing_end,
     pending::{Held, reovim_report_make_pending},
     retired, rewind_conditionals,
+    upcalls::reovim_upcall_l4e_x_loop_items,
 };
 use crate::{
     ex_command::{ExCommand, InCommandLoop},
@@ -159,7 +160,7 @@ pub fn reovim_ex_else(command: &mut ExCommand<'_>) {
 fn next_items(
     command: &mut ExCommand<'_>,
     skip: bool,
-    items: &mut Option<ForItems>,
+    items: &mut Option<Box<dyn LoopItems>>,
 ) -> Option<bool> {
     if skip {
         return None;
@@ -200,7 +201,7 @@ pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
     } else if again {
         next_items(command, skip, &mut items)
     } else {
-        items = ForItems::of(command, skip).ok();
+        items = reovim_upcall_l4e_x_loop_items(command, skip);
         items
             .is_some()
             .then(|| next_items(command, skip, &mut items))

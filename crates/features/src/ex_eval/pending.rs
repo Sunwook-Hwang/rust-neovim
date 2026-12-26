@@ -121,6 +121,15 @@ impl Held<'_> {
         }
     }
 }
+/// Where a `:return` comes from.
+pub enum Return {
+    /// The command itself, with its value when it has one.
+    Command(Option<Value>),
+    /// The `:finally` clause that it waited for.
+    Resumed(Option<Value>),
+    /// The function had returned when an error or an exception undid that.
+    Again,
+}
 /// Says under 'verbose' or in the debugger what happens to `held`.
 #[inline]
 fn report(action: &'static CStr, held: Held<'_>) {

@@ -15,9 +15,11 @@ use core::mem::{offset_of, size_of};
 use reovim_base::line_source::{
     BodyKind, BodyState, LineSource, RunningBody, SourceCookie, SourceKind, SourceLine,
 };
+use reovim_features::ex_command::InCommandLoop;
 use reovim_features::ex_eval::{
     cleanup::cleanup_conditionals,
     conditionals::{ConditionalStack, pending},
+    pending::Return,
 };
 use reovim_features::safe_facade::TypvalMut;
 #[path = "userfunc_vm.rs"]
@@ -2427,58 +2429,44 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
     }
 });
 
-function!(do_return,reovim_user_do_return,(command:*mut Exarg,reanimate:bool,is_cmd:bool,value:*mut core::ffi::c_void)->bool,{
-    // SAFETY: `command` is a valid `Exarg`; `stack` may be NULL for synthetic commands.
-    unsafe {
-        let stack = (*command).cstack.cast::<ConditionalStack>();
-        let mut value = value.cast::<Value>();
-        let cur = fn_host::current_call();
-        if reanimate {
-            (*cur).state.finished.set(false);
-        }
-        // A ":finally" clause that must run first keeps the value.
-        let mut returns = true;
-        let waiting = stack.as_mut().and_then(|stack| {
-            let at = cleanup_conditionals(stack, 0, true)?;
-            stack.level_mut(at)
-        });
-        if let Some(level) = waiting {
-            returns = false;
-            level.pending = pending::RETURN;
-            if !is_cmd && !reanimate {
-                level.returned = value;
-            } else {
-                if reanimate {
-                    value = (*cur).result;
-                }
-                if let Some(src_val) = value.as_ref() {
-                    let saved = crate::allocation::xcalloc(1, size_of::<Value>()).cast::<Value>();
-                    *saved = *src_val;
-                    level.returned = saved;
-                } else {
-                    level.returned = ptr::null_mut();
-                }
-                if reanimate {
-                    *(*cur).result = number_value(0);
-                }
-            }
-            reovim_features::ex_eval::pending::reovim_report_make_pending(
-reovim_features::ex_eval::pending::Held::Return(value.as_ref()),
-);
-        } else {
-            (*cur).state.finished.set(true);
-            if !reanimate && let Some(src_val) = value.as_ref() {
-                let result = &mut *(*cur).result;
-                TypvalMut::from_mut(result).clear();
-                *result = *src_val;
-                if !is_cmd {
-                    crate::allocation::xfree(value.cast());
-                }
-            }
-        }
-        returns
+/// Returns from the running function; false when a `:finally` clause of `stack` must run first and
+/// keeps the value.
+pub fn reovim_user_do_return(stack: &mut ConditionalStack, from: Return) -> bool {
+    // SAFETY: `:return` runs in a function, whose call and result live until it ends; nothing else
+    // borrows them here.
+    let (call, result) = unsafe {
+        let call = fn_host::current_call();
+        (&(*call).state, &mut *(*call).result)
+    };
+    let again = matches!(from, Return::Again);
+    if again {
+        call.finished.set(false);
     }
-});
+    let waiting = cleanup_conditionals(stack, 0, true).and_then(|at| stack.level_mut(at));
+    let Some(level) = waiting else {
+        call.finished.set(true);
+        if let Return::Command(Some(value)) | Return::Resumed(Some(value)) = from {
+            TypvalMut::from_mut(result).clear();
+            *result = value;
+        }
+        return true;
+    };
+    level.pending = pending::RETURN;
+    level.returned = match from {
+        Return::Command(value) | Return::Resumed(value) => value,
+        // A ":return" without a value in the ":finally" clause returns 0.
+        Return::Again => Some(core::mem::replace(result, number_value(0))),
+    };
+    let shown = if again {
+        Some(&*result)
+    } else {
+        level.returned.as_ref()
+    };
+    reovim_features::ex_eval::pending::reovim_report_make_pending(
+        reovim_features::ex_eval::pending::Held::Return(shown),
+    );
+    false
+}
 /// The `:return` command that gives `value`, shortened as in a message.
 pub fn reovim_user_get_return_cmd(value: Option<&Value>) -> Vec<u8> {
     let command = |text: Option<&[u8]>| format_return_cmd_bytes(text, retired::IOSIZE);
@@ -2663,13 +2651,8 @@ pub fn ex_return(command: &mut ExCommand<'_>) {
             safe_tv::update_force_abort();
         }
         if has_value || !safe_tv::is_aborting() {
-            let value = if has_value {
-                &raw mut result
-            } else {
-                ptr::null_mut()
-            };
-            // SAFETY: the command is live; `do_return` takes over the value, if any.
-            returning = unsafe { do_return(command.as_mut_ptr(), false, true, value.cast()) };
+            let value = has_value.then_some(result);
+            returning = reovim_user_do_return(command.conditionals(), Return::Command(value));
         }
     }
     if returning {

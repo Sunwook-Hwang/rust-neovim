@@ -54,14 +54,23 @@ e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reo
 e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
-e!(reovim_upcall_l4e_x_iteration_eval, (_h: CV, arg: U, error: *mut B, cmd: V, ctx: *mut EvalArg) -> V, Box::into_raw(ei::reovim_iteration_eval(core::ffi::CStr::from_ptr(arg.cast()), &mut *error, cmd.cast::<crate::value::abi_types::Exarg>().as_mut(), &mut *ctx)).cast());
-e!("Rust" reovim_upcall_l4e_x_iteration_next, (state: V, header: &core::ffi::CStr) -> B, ei::reovim_iteration_next(&mut *state.cast(), header));
-e!(reovim_upcall_l4e_x_iteration_free, (_h: CV, state: V), ei::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
-e!(reovim_upcall_l4e_x_free_for_info, (state: V), ei::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
 e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
-e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd.cast(), reanimate, is_cmd, value));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_loop_items(
+    command: &mut reovim_features::ex_command::ExCommand<'_>,
+    skip: bool,
+) -> Option<Box<dyn reovim_features::ex_eval::conditionals::LoopItems>> {
+    ei::reovim_iteration_eval(command, skip).map(|items| items as Box<_>)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_do_return(
+    stack: &mut reovim_features::ex_eval::conditionals::ConditionalStack,
+    from: reovim_features::ex_eval::pending::Return,
+) -> bool {
+    eu::reovim_user_do_return(stack, from)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_get_user_func_name(
     ctx: &reovim_base::expand::Expand,

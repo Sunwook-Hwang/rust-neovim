@@ -34,10 +34,7 @@ type EvaluatorHost = c_void;
 type IterationHost = c_void;
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_x_do_return as do_return,
-    reovim_upcall_l4e_x_get_return_cmd as get_return_cmd,
-};
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
 
 #[inline]
 pub(super) extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
@@ -258,14 +255,6 @@ pub(super) fn invalid_argument(text: &core::ffi::CStr) {
         c"E475: Invalid argument: %s",
         &[crate::message::FormatArg::Str(text)],
     );
-}
-
-/// Goes on with the `:return` of `value` that waited for a `:finally` clause.
-pub(super) fn resume_return(command: &mut ExCommand<'_>, value: *mut Value) {
-    // SAFETY: The command record is live, and `value` is null or the value the return handed over.
-    unsafe {
-        do_return(command.as_mut_ptr().cast(), false, false, value.cast());
-    }
 }
 
 /// Goes on with the `:finish` that waited for a `:finally` clause.

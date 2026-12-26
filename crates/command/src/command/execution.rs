@@ -13,6 +13,7 @@ use crate::{
         cleanup::reovim_do_throw,
         conditionals::{ConditionalStack, flag},
         lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
+        pending::Return,
         reovim_aborting,
     },
     text::reovim_text_skipwhite,
@@ -417,12 +418,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 } else if body.is_some_and(|body| body.is_function())
                     && super::ex_docmd_retired::current_func_returned()
                 {
-                    super::ex_docmd_retired::do_return(
-                        (&mut e as *mut Exarg).cast(),
-                        true,
-                        false,
-                        ptr::null_mut(),
-                    );
+                    super::ex_docmd_retired::do_return(&mut *stack, Return::Again);
                 }
             }
             reovim_base::editor_globals::set_need_rethrow(false);

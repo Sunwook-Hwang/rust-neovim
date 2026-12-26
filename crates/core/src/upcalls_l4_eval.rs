@@ -294,15 +294,6 @@ unsafe extern "C-unwind" {
         cmd: V,
         skip: B,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_iteration_eval(
-        _h: CV,
-        arg: U,
-        error: *mut B,
-        cmd: V,
-        ctx: *mut EvalArg,
-    ) -> V;
-    pub fn reovim_upcall_l4e_x_iteration_free(_h: CV, state: V);
-    pub fn reovim_upcall_l4e_x_free_for_info(state: V);
     pub fn reovim_upcall_l4e_x_user_call_func(
         key: U,
         len: N,
@@ -312,7 +303,6 @@ unsafe extern "C-unwind" {
         exec: *mut FuncExec,
     ) -> N;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
-    pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
@@ -351,7 +341,6 @@ unsafe extern "Rust" {
     /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
     pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
-    pub fn reovim_upcall_l4e_x_iteration_next(state: V, header: &core::ffi::CStr) -> B;
     /// Reads the here-document whose marker is at byte `at` of the argument of `command`; null when
     /// it is wrong. The caller owns the list.
     pub safe fn reovim_upcall_l4e_v_heredoc(
@@ -548,10 +537,6 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_x_iteration_next(_: V, _: &core::ffi::CStr) -> B {
-        false
-    }
-    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_run_lines(
         _: Option<&core::ffi::CStr>,
         _: Option<&dyn LineSource>,
@@ -642,13 +627,9 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_eval_to_bool(CV, *mut u8, *mut B, V, B, B) -> B;
         reovim_upcall_l4e_x_eval0(CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N;
         reovim_upcall_l4e_x_eval_to_string_skip(CV, *mut u8, V, B) -> *mut u8;
-        reovim_upcall_l4e_x_iteration_eval(CV, U, *mut B, V, *mut EvalArg) -> V;
-        reovim_upcall_l4e_x_iteration_free(CV, V);
-        reovim_upcall_l4e_x_free_for_info(V);
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;
         reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
-        reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);

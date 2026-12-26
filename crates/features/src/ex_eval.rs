@@ -42,9 +42,10 @@ pub extern "C-unwind" fn reovim_aborted_in_try() -> bool {
     reovim_base::editor_globals::force_abort()
 }
 /// Frees the value of a `:return` that does not go on; null does nothing.
-pub(crate) fn reovim_discard_pending_return(value: *mut Value) {
-    // SAFETY: The value was handed over when the `:return` was made pending.
-    unsafe { reovim_tv_free(value) };
+pub(crate) fn reovim_discard_pending_return(value: Option<Value>) {
+    if let Some(mut value) = value {
+        crate::safe_facade::TypvalMut::from_mut(&mut value).clear();
+    }
 }
 /// Frees a list of messages; null is the empty one.
 pub(crate) fn reovim_free_msglist(mut messages: *mut Message) {
@@ -255,9 +256,9 @@ pub mod lifecycle;
 pub mod pending;
 
 pub mod cleanup;
-pub mod conditionals;
-
 pub mod commands;
+pub mod conditionals;
+pub mod upcalls;
 
 pub mod try_commands;
 

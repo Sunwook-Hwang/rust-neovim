@@ -7,10 +7,12 @@ use super::{
     current_exception,
     lifecycle::{reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow},
     missing_end,
-    pending::{Held, reovim_report_discard_pending, reovim_report_resume_pending},
+    pending::{Held, Return, reovim_report_discard_pending, reovim_report_resume_pending},
     reovim_discard_pending_return,
     retired::{self, CatchPattern},
-    rewind_conditionals, set_current_exception, with_current_exception,
+    rewind_conditionals, set_current_exception,
+    upcalls::reovim_upcall_l4e_x_do_return,
+    with_current_exception,
 };
 use crate::ex_command::{ExCommand, InCommandLoop};
 use core::ptr;
@@ -183,8 +185,8 @@ pub fn reovim_ex_finally(command: &mut ExCommand<'_>) {
         && let Some(level) = stack.top_mut()
     {
         if level.pending == pending::RETURN {
-            reovim_report_discard_pending(Held::Return(level.returned()));
-            reovim_discard_pending_return(level.returned);
+            reovim_report_discard_pending(Held::Return(level.returned.as_ref()));
+            reovim_discard_pending_return(level.returned.take());
         }
         let errors = reovim_base::editor_globals::did_emsg() != 0;
         let mut waiting = pending::NONE;
@@ -276,7 +278,7 @@ pub fn reovim_ex_endtry(command: &mut ExCommand<'_>) {
 
     if !skip {
         reovim_report_resume_pending(if resumed == pending::RETURN {
-            Held::Return(closed.as_ref().and_then(Conditional::returned))
+            Held::Return(closed.as_ref().and_then(|level| level.returned.as_ref()))
         } else {
             Held::from_flags(i32::from(resumed))
         });
@@ -285,8 +287,8 @@ pub fn reovim_ex_endtry(command: &mut ExCommand<'_>) {
             pending::CONTINUE => reovim_ex_continue(command),
             pending::BREAK => reovim_ex_break(command),
             pending::RETURN => {
-                let value = closed.map_or(ptr::null_mut(), |level| level.returned);
-                retired::resume_return(command, value);
+                let value = closed.and_then(|level| level.returned);
+                reovim_upcall_l4e_x_do_return(command.conditionals(), Return::Resumed(value));
             }
             pending::FINISH => retired::resume_finish(command),
             _ => {
