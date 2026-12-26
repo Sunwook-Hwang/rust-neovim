@@ -1,6 +1,6 @@
 //! List initialization, copying and navigation keep live Native state boundaries.
 use super::{
-    Entry, List, Stack,
+    Entry, EntryKey, List, ListHandle, Stack,
     adjacent::EntryNode,
     flow,
     flow::NextLine,
@@ -22,7 +22,7 @@ const WINDOW_HISTORY: usize = 1000;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reovim_qf_initialize(
     stack: *mut Stack,
-    mut index: i32,
+    index: i32,
     file: *const u8,
     buffer: *mut c_void,
     value: *mut Value,
@@ -37,7 +37,9 @@ pub(crate) fn reovim_qf_initialize(
     unsafe {
         let mut state = State::new();
         let mut fields = Fields::new();
-        let mut old = ptr::null_mut();
+        let mut old = None;
+        // Autocommands of a new buffer can change the stack: this stays the place of the list.
+        let mut list = (*stack).list_ptr_mut(index);
         let mut result = -1;
         retired::clear_last_buffer();
         if state.setup(
@@ -48,18 +50,15 @@ pub(crate) fn reovim_qf_initialize(
             first,
             last,
         ) {
-            let list;
             let adding;
             if new || index == (*stack).count {
                 super::reovim_qf_new_list(stack, title);
-                index = (*stack).current;
-                list = (*stack).list_ptr_mut(index);
+                list = (*stack).current_list_ptr();
                 adding = false;
             } else {
                 adding = true;
-                list = (*stack).list_ptr_mut(index);
                 if (*list).count > 0 {
-                    old = (*list).last;
+                    old = Some(EntryKey::new(&mut *list, (*list).last));
                 }
             }
             let format = if ptr::eq(
@@ -89,11 +88,11 @@ pub(crate) fn reovim_qf_initialize(
                 }
             }
             let mut failed = cached.is_none();
+            let place = ListHandle::new(&mut *list);
             if let Some((_, formats)) = cached.as_mut() {
                 reovim_base::editor_globals::set_got_int(false);
                 while !reovim_base::editor_globals::got_int() {
-                    match flow::reovim_qf_process_line(&mut *list, formats, &mut state, &mut fields)
-                    {
+                    match flow::reovim_qf_process_line(place, formats, &mut state, &mut fields) {
                         NextLine::Eof => break,
                         NextLine::Failed => {
                             failed = true;
@@ -125,13 +124,13 @@ pub(crate) fn reovim_qf_initialize(
             retired::set_format_cache(cached);
             if failed && !adding {
                 super::reovim_qf_free_list(list);
-                (*stack).count = (*stack).count.wrapping_sub(1);
+                (*stack).count = ((*stack).count - 1).max(0);
                 if (*stack).current > 0 {
                     (*stack).current -= 1;
                 }
             }
         }
-        if index == (*stack).current {
+        if list == (*stack).current_list_ptr() {
             super::buffer::reovim_qf_buffer_update_native(stack, old);
         }
         // `state` closes its file/conversion on drop.
@@ -442,17 +441,7 @@ mod tests {
             current,
             count,
             index,
-            none_valid: false,
-            has_user: false,
-            title: ptr::null_mut(),
-            context: ptr::null_mut(),
-            callback: Callback::None,
-            directories: Vec::new(),
-            files: Vec::new(),
-            multiline: false,
-            ignore: false,
-            scan: false,
-            changed: 0,
+            ..List::default()
         }
     }
 

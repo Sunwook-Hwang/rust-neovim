@@ -1,6 +1,6 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
-    Entry, List,
+    Entry, EntryKey, List, ListHandle,
     input::{LineStatus, State},
     parser::{self, Fields, Format},
     retired,
@@ -240,14 +240,21 @@ fn file_prefix(code: i32, f: &mut Fields, list: &mut List, has_tail: bool) -> Fi
     }
     FilePrefix::Done
 }
-fn filename(list: &List, f: &mut Fields) -> *mut u8 {
-    let cur_file = list.current_filename_ptr();
-    if f.has_filename() || !list.directories.is_empty() {
-        f.filename_ptr()
-    } else if !cur_file.is_null() && f.valid {
-        cur_file
+/// The file of a `%P` line, for an entry without a name of its own. The list can lose it while
+/// autocommands run.
+fn pushed_file(list: &List, f: &Fields) -> Option<CString> {
+    let own = f.has_filename() || !list.directories.is_empty() || !f.valid;
+    if own {
+        None
     } else {
-        ptr::null_mut()
+        list.files.last().cloned()
+    }
+}
+fn filename(pushed: &Option<CString>, f: &mut Fields) -> *mut u8 {
+    match pushed {
+        Some(file) => file.as_ptr().cast_mut().cast(),
+        None if f.has_filename() => f.filename_ptr(),
+        None => ptr::null_mut(),
     }
 }
 fn multiline(code: i32, list: *mut List, f: &mut Fields) -> ParsedLine {
@@ -272,7 +279,13 @@ fn multiline(code: i32, list: *mut List, f: &mut Fields) -> ParsedLine {
                 )
             });
             if (*e).buffer == 0 {
-                (*e).buffer = fnum(list, (*list).current_directory_ptr(), filename(&*list, f));
+                let e = EntryKey::new(&mut *list, e);
+                let file = pushed_file(&*list, f);
+                let number = fnum(list, (*list).current_directory_ptr(), filename(&file, f));
+                let e = e.get();
+                if !e.is_null() {
+                    (*e).buffer = number;
+                }
             }
         }
         if code == b'Z' as i32 {
@@ -483,7 +496,7 @@ pub(super) fn reovim_qf_add_entry(
     }
 }
 pub(super) fn reovim_qf_process_line(
-    list: &mut List,
+    list: ListHandle,
     formats: &mut [Format],
     s: &mut State,
     f: &mut Fields,
@@ -493,15 +506,15 @@ pub(super) fn reovim_qf_process_line(
         LineStatus::Eof => return NextLine::Eof,
         LineStatus::Error => return NextLine::Failed,
     }
-    match line(list, s.line_ptr(), s.line_len(), formats, f) {
+    match line(list.as_ptr(), s.line_ptr(), s.line_len(), formats, f) {
         ParsedLine::Entry => {}
         ParsedLine::Ignored => return NextLine::Ignored,
         ParsedLine::Failed => return NextLine::Failed,
     }
-    let dir = list.current_directory_ptr();
-    let fname = filename(list, f);
+    let (dir, file) = list.with(|list| (list.current_directory_ptr(), pushed_file(list, f)));
+    let fname = filename(&file, f);
     let added = reovim_qf_add_entry(
-        list,
+        list.as_ptr(),
         dir,
         fname,
         f.module_ptr(),

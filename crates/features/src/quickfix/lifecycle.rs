@@ -4,6 +4,7 @@ use crate::options::field;
 use crate::safe_facade::TypvalRef;
 use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::LiveWindow;
 
 const ACTION_FREE: i32 = b'f' as i32;
 
@@ -39,14 +40,24 @@ pub(crate) fn reovim_qf_set_location(w: *mut c_void, s: *mut Stack) {
 fn clear_stack(mut w: *mut c_void, s: *mut Stack) {
     // SAFETY: `s` is a valid quickfix/loclist `Stack` and `w` is null or a live `win_T*`.
     unsafe {
-        let qfwin = properties::reovim_qf_find_window(s);
+        let mut qfwin = properties::reovim_qf_find_window(s);
         if !qfwin.is_null() {
+            let handle = |w| LiveWindow::from_raw(w).map_or(0, LiveWindow::handle);
+            let (window, shown) = (handle(w), handle(qfwin));
             if let Some(cur) = (*s).current_list_mut() {
                 super::reovim_qf_free_list(cur);
             }
-            super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());
+            super::buffer::reovim_qf_buffer_update_native(s, None);
+            // Autocommands of the update can close both windows.
+            qfwin = crate::value::window::reovim_win_id2wp(shown);
+            if window != 0 {
+                w = crate::value::window::reovim_win_id2wp(window);
+                if w.is_null() {
+                    return;
+                }
+            }
         }
-        if reovim_state::typed_refs::LiveWindow::from_raw(w).is_some_and(properties::ll_window)
+        if LiveWindow::from_raw(w).is_some_and(properties::ll_window)
             && let Some(normal) = properties::find_file_window_live(s)
         {
             w = normal.as_ptr();
@@ -92,7 +103,9 @@ pub(crate) fn reovim_qf_set_errors(
         };
         assert!(!s.is_null());
         if action == ACTION_FREE {
+            super::reovim_qf_increment_busy();
             clear_stack(w, s);
+            super::reovim_qf_decrement_busy();
             return 1;
         }
         if !items.is_null() && !(*items).is_empty() && !what.is_null() {

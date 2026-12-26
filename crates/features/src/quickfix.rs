@@ -24,6 +24,7 @@ pub mod window_state;
 use crate::value::{self, Callback, Value};
 use core::{
     ffi::{CStr, c_void},
+    ops::{Deref, DerefMut},
     ptr,
     sync::atomic::Ordering,
 };
@@ -67,6 +68,8 @@ pub struct List {
     pub ignore: bool,
     pub scan: bool,
     pub changed: i32,
+    /// How often the entries of this list were freed.
+    freed: u32,
 }
 
 impl Default for List {
@@ -90,7 +93,100 @@ impl Default for List {
             ignore: false,
             scan: false,
             changed: 0,
+            freed: 0,
         }
+    }
+}
+
+/// A place for a list in a stack. Its address stays the same as long as the stack lives.
+///
+/// A command keeps the address of its list while autocommands and callbacks run. These can make a
+/// new list, which moves the lists of a full stack one place down: the command goes on with the
+/// list that is in its place now, as nvim does. They can also set `chistory`: the places move with
+/// their lists then, and the place of a list that is dropped stays as an unused one.
+#[derive(Default)]
+pub struct Slot(Box<List>);
+
+impl Deref for Slot {
+    type Target = List;
+    fn deref(&self) -> &List {
+        &self.0
+    }
+}
+
+impl DerefMut for Slot {
+    fn deref_mut(&mut self) -> &mut List {
+        &mut self.0
+    }
+}
+
+/// The place of the list that a command works on, kept while autocommands and callbacks run.
+///
+/// They can change the list or put another one in its place, so there is no reference to it: the
+/// handle only lends one to a closure that runs none of them. A command that runs autocommands
+/// counts as busy, which keeps its stack.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ListHandle(ptr::NonNull<List>);
+
+impl ListHandle {
+    fn new(list: &mut List) -> Self {
+        Self(ptr::NonNull::from(list))
+    }
+
+    const fn as_ptr(self) -> *mut List {
+        self.0.as_ptr()
+    }
+
+    /// Lends the list for `f`, which must not run autocommands or other editor callbacks.
+    fn with<R>(self, f: impl FnOnce(&mut List) -> R) -> R {
+        // SAFETY: `new` got a place in a stack that lives for the whole command, and the borrow
+        // ends with `f`, before a callback can reach the list through another pointer.
+        f(unsafe { &mut *self.0.as_ptr() })
+    }
+}
+
+/// An entry of a list, kept while autocommands and callbacks run: they can free it.
+#[derive(Clone, Copy)]
+struct EntryKey {
+    list: ListHandle,
+    id: u32,
+    freed: u32,
+    entry: *mut Entry,
+}
+
+impl EntryKey {
+    /// The key of `entry`, which is null or an entry of `list`.
+    fn new(list: &mut List, entry: *mut Entry) -> Self {
+        Self {
+            id: list.id,
+            freed: list.freed,
+            entry,
+            list: ListHandle::new(list),
+        }
+    }
+
+    /// Whether the entry is still there: its list was not freed, and no other is in its place.
+    fn is_in(self, list: &List) -> bool {
+        list.id == self.id && list.freed == self.freed
+    }
+
+    /// The entry, or null when it is gone.
+    fn get(self) -> *mut Entry {
+        if self.list.with(|list| self.is_in(list)) {
+            self.entry
+        } else {
+            ptr::null_mut()
+        }
+    }
+
+    /// Makes the entry, which has number `index`, the current one of its list.
+    fn make_current(self, index: i32) {
+        self.list.with(|list| {
+            if self.is_in(list) {
+                list.current = self.entry;
+                list.index = index;
+            }
+        });
     }
 }
 
@@ -99,7 +195,8 @@ pub struct Stack {
     pub count: i32,
     pub current: i32,
     pub capacity: i32,
-    pub lists: Vec<List>,
+    /// At least `capacity` places; those after them are unused.
+    lists: Vec<Slot>,
     pub kind: i32,
     pub buffer: i32,
 }
@@ -121,7 +218,7 @@ impl Stack {
     fn with_capacity(kind: i32, n: i32) -> Self {
         let len = n.max(0) as usize;
         let mut lists = Vec::with_capacity(len);
-        lists.resize_with(len, List::default);
+        lists.resize_with(len, Slot::default);
         Self {
             refs: i32::from(kind != 0),
             count: 0,
@@ -222,7 +319,14 @@ impl List {
                 self.count -= 1;
             }
         }
+        self.freed = self.freed.wrapping_add(1);
         self.reset_items_state();
+    }
+
+    /// The title.
+    pub(crate) fn title(&self) -> Option<&CStr> {
+        // SAFETY: the title is null or a NUL-terminated text that the list owns.
+        (!self.title.is_null()).then(|| unsafe { CStr::from_ptr(self.title.cast()) })
     }
 
     /// Replaces this list's owned title with a copy of `text` (or clears it when `None`).
@@ -269,14 +373,6 @@ impl List {
             .last()
             .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut().cast())
     }
-
-    /// Returns a NUL-terminated pointer to the current top file on the `%P`/`%Q` stack, or null.
-    #[inline]
-    pub fn current_filename_ptr(&self) -> *mut u8 {
-        self.files
-            .last()
-            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut().cast())
-    }
 }
 
 impl Stack {
@@ -291,19 +387,19 @@ impl Stack {
     /// Neovim allocates `capacity` default-initialized `List` slots, so slot `0`
     /// remains valid storage even when `self.count == 0` (matching C `&qi->qf_lists[i]`).
     #[inline]
-    pub fn slots(&self) -> &[List] {
-        &self.lists
+    pub fn slots(&self) -> &[Slot] {
+        &self.lists[..self.capacity.max(0) as usize]
     }
 
     /// Returns a mutable slice of all allocated list slots in the stack (`0..capacity`).
     #[inline]
-    pub fn slots_mut(&mut self) -> &mut [List] {
-        &mut self.lists
+    pub fn slots_mut(&mut self) -> &mut [Slot] {
+        &mut self.lists[..self.capacity.max(0) as usize]
     }
 
     /// Returns a slice of the active lists in the stack (`0..count`).
     #[inline]
-    pub fn lists(&self) -> &[List] {
+    pub fn lists(&self) -> &[Slot] {
         let slots = self.slots();
         let active = (self.count.max(0) as usize).min(slots.len());
         &slots[..active]
@@ -311,7 +407,7 @@ impl Stack {
 
     /// Returns a mutable slice of the active lists in the stack (`0..count`).
     #[inline]
-    pub fn lists_mut(&mut self) -> &mut [List] {
+    pub fn lists_mut(&mut self) -> &mut [Slot] {
         let active = self.count.max(0) as usize;
         let slots = self.slots_mut();
         let len = active.min(slots.len());
@@ -321,25 +417,25 @@ impl Stack {
     /// Returns the allocated list slot at `index` (`0..capacity`), if in bounds.
     #[inline]
     pub fn slot(&self, index: usize) -> Option<&List> {
-        self.slots().get(index)
+        self.slots().get(index).map(Deref::deref)
     }
 
     /// Returns the mutable allocated list slot at `index` (`0..capacity`), if in bounds.
     #[inline]
     pub fn slot_mut(&mut self, index: usize) -> Option<&mut List> {
-        self.slots_mut().get_mut(index)
+        self.slots_mut().get_mut(index).map(DerefMut::deref_mut)
     }
 
     /// Returns the active list at `index` (`0..count`), if in bounds.
     #[inline]
     pub fn get(&self, index: usize) -> Option<&List> {
-        self.lists().get(index)
+        self.lists().get(index).map(Deref::deref)
     }
 
     /// Returns the mutable active list at `index` (`0..count`), if in bounds.
     #[inline]
     pub fn get_mut(&mut self, index: usize) -> Option<&mut List> {
-        self.lists_mut().get_mut(index)
+        self.lists_mut().get_mut(index).map(DerefMut::deref_mut)
     }
 
     /// Returns a mutable raw pointer to the allocated list slot at `index` (`0..capacity`),
@@ -390,6 +486,13 @@ impl Stack {
         self.list_ptr_mut(self.current)
     }
 
+    /// The index of the place `list` now: a changed `chistory` can move it.
+    fn index_of(&self, list: ListHandle) -> Option<i32> {
+        let list = list.as_ptr().cast_const();
+        let at = self.lists.iter().position(|slot| ptr::eq(&**slot, list))?;
+        i32::try_from(at).ok()
+    }
+
     /// Finds the 0-based index of the list with `id` in this stack.
     #[inline]
     pub fn id_index(&self, id: u32) -> Option<usize> {
@@ -409,32 +512,32 @@ impl Stack {
         true
     }
 
-    /// Frees all active lists in this stack.
+    /// Frees all lists in this stack, also what a command left in a place that is unused now.
     pub(crate) fn clear_lists(&mut self) {
-        for list in self.lists_mut() {
+        for list in &mut self.lists {
             list.clear();
         }
     }
 
-    /// Rotates slot `0` to the end as a fresh default `List`, optionally adjusting `count` and `current`.
-    fn rotate_oldest_slot(&mut self, adjust: bool) {
-        if self.lists.is_empty() {
+    /// Drops the oldest list; the other lists move to the place before theirs.
+    fn move_lists_down(&mut self) {
+        let mut slots = self.slots_mut().iter_mut();
+        let Some(mut place) = slots.next() else {
             return;
-        }
-        self.lists[0] = List::default();
-        self.lists.rotate_left(1);
-        if adjust {
-            self.count -= 1;
-            self.current = adjusted_current_after_pop(self.current, self.count);
+        };
+        place.clear();
+        for next in slots {
+            core::mem::swap(&mut **place, &mut **next);
+            place = next;
         }
     }
 
-    /// Frees the oldest list slot and rotates it to the end of the stack.
-    fn pop(&mut self, adjust: bool) {
-        if let Some(oldest) = self.lists.first_mut() {
-            oldest.clear();
-        }
-        self.rotate_oldest_slot(adjust);
+    /// Drops the oldest list together with its place, so the other lists keep their addresses.
+    fn drop_oldest_slot(&mut self) {
+        self.lists[0].clear();
+        self.lists.rotate_left(1);
+        self.count -= 1;
+        self.current = adjusted_current_after_pop(self.current, self.count);
     }
 
     /// Truncates trailing lists after `current`, evicts the oldest slot if full,
@@ -451,7 +554,7 @@ impl Stack {
             }
         }
         if self.count == self.capacity {
-            self.pop(false);
+            self.move_lists_down();
             self.current = self.count - 1;
         } else {
             self.current = self.count;
@@ -459,6 +562,7 @@ impl Stack {
         }
         let kind = self.kind;
         let list = self.current_slot_mut()?;
+        list.clear();
         *list = List::default();
         list.kind = kind;
         list.id = next_list_id();
@@ -475,10 +579,11 @@ impl Stack {
         if n < self.capacity && n < self.count {
             let remove = self.count - n;
             for _ in 0..remove {
-                self.pop(true);
+                self.drop_oldest_slot();
             }
         }
-        self.lists.resize_with(n.max(0) as usize, List::default);
+        let places = self.lists.len().max(n.max(0) as usize);
+        self.lists.resize_with(places, Slot::default);
         self.capacity = n;
         true
     }
@@ -617,7 +722,7 @@ pub(crate) fn reovim_qf_resize(stack: *mut Stack, n: i32) {
         return;
     };
     if stack_ref.resize(n) {
-        buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
+        buffer::reovim_qf_buffer_update_native(stack, None);
     }
 }
 
@@ -703,7 +808,8 @@ pub extern "C" fn reovim_qf_resize_global(n: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{List, Stack, StackKind};
+    use super::{EntryKey, List, ListHandle, Slot, Stack, StackKind};
+    use core::ptr;
 
     fn make_list(id: u32, count: i32, none_valid: bool) -> List {
         List {
@@ -714,13 +820,16 @@ mod tests {
         }
     }
 
+    fn slot(list: List) -> Slot {
+        Slot(Box::new(list))
+    }
+
     #[test]
     fn list_state_and_changedtick_helpers() {
         let mut empty = make_list(1, 0, false);
         assert!(empty.is_empty());
         assert!(!empty.is_valid());
         assert!(empty.current_directory_ptr().is_null());
-        assert!(empty.current_filename_ptr().is_null());
 
         let invalid = make_list(2, 3, true);
         assert!(!invalid.is_empty());
@@ -752,9 +861,9 @@ mod tests {
             current: 1,
             capacity: 3,
             lists: vec![
-                make_list(10, 1, false),
-                make_list(20, 0, true),
-                make_list(30, 5, false),
+                slot(make_list(10, 1, false)),
+                slot(make_list(20, 0, true)),
+                slot(make_list(30, 5, false)),
             ],
             kind: 0,
             buffer: 0,
@@ -837,14 +946,14 @@ mod tests {
             current: 0,
             capacity: 3,
             lists: vec![
-                make_list(10, 1, false),
-                make_list(20, 1, false),
-                make_list(30, 1, false),
+                slot(make_list(10, 1, false)),
+                slot(make_list(20, 1, false)),
+                slot(make_list(30, 1, false)),
             ],
             kind: 0,
             buffer: 0,
         };
-        stack.rotate_oldest_slot(true);
+        stack.drop_oldest_slot();
         assert_eq!(stack.count, 2);
         assert_eq!(stack.current, 1);
         assert_eq!(
@@ -852,5 +961,53 @@ mod tests {
             [20, 30]
         );
         assert_eq!(stack.slots().get(2).map(|l| l.id), Some(0));
+    }
+    fn stack_of(ids: core::ops::Range<u32>, capacity: i32) -> Stack {
+        let mut stack = Stack::with_capacity(0, capacity);
+        for id in ids {
+            stack.prepare_new_list().expect("a list").id = id;
+        }
+        stack
+    }
+
+    #[test]
+    fn a_new_list_on_a_full_stack_takes_the_place_of_the_last_one() {
+        let mut stack = stack_of(1..4, 3);
+        let place = stack.current_list_ptr();
+        let key = EntryKey::new(
+            stack.current_slot_mut().expect("a list"),
+            ptr::dangling_mut(),
+        );
+        assert!(!key.get().is_null());
+        stack.prepare_new_list().expect("a list").id = 4;
+        assert_eq!(
+            stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(),
+            [2, 3, 4]
+        );
+        assert_eq!(stack.current_list_ptr(), place);
+        assert!(key.get().is_null());
+    }
+
+    #[test]
+    fn a_smaller_stack_keeps_the_addresses_of_its_lists() {
+        let mut stack = stack_of(1..5, 4);
+        let mut place = |at| ListHandle::new(stack.slot_mut(at).expect("a place"));
+        let (first, last) = (place(0), place(3));
+        let key = EntryKey::new(stack.slot_mut(3).expect("a list"), ptr::dangling_mut());
+        assert!(stack.resize(2));
+        assert_eq!(
+            stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(),
+            [3, 4]
+        );
+        assert_eq!(stack.slots().len(), 2);
+        assert_eq!(stack.current_list_ptr(), last.as_ptr());
+        assert_eq!(stack.index_of(last), Some(1));
+        assert!(!key.get().is_null());
+        assert!(stack.index_of(first).is_some_and(|at| at >= stack.count));
+        stack.slot_mut(1).expect("a list").free_items();
+        assert!(key.get().is_null());
+        assert!(stack.resize(9));
+        assert_eq!(stack.slots().len(), 9);
+        assert_eq!(stack.lists().len(), 2);
     }
 }

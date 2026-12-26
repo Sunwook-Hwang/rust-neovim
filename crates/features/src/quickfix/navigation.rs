@@ -146,9 +146,7 @@ fn history_message(s: StackHandle, index: i32, lead: &CStr) {
     let mut text = [0u8; 1025];
     let shown = s.with(|s| {
         let l = s.slot(usize::try_from(index).ok()?)?;
-        // SAFETY: `l.title` is null or a NUL-terminated text the list owns.
-        let title = (!l.title.is_null()).then(|| unsafe { CStr::from_ptr(l.title.cast()) });
-        let (at, title) = (index + 1, title.map(CStr::to_bytes));
+        let (at, title) = (index + 1, l.title().map(CStr::to_bytes));
         format_history_message(&mut text, lead.to_bytes(), at, s.count, l.count, title);
         Some(())
     });
@@ -166,7 +164,7 @@ fn history_message(s: StackHandle, index: i32, lead: &CStr) {
 /// Tells which list is current and shows it in the quickfix window.
 fn show_current(s: StackHandle) {
     history_message(s, s.with(|s| s.current), c"");
-    buffer::reovim_qf_buffer_update(s.as_ptr(), ptr::null_mut());
+    buffer::reovim_qf_buffer_update(s.as_ptr(), None);
 }
 
 /// `:chistory` and `:lhistory`.

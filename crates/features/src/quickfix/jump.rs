@@ -1,7 +1,7 @@
 //! Jump controllers preserve list invalidation, live window state and recovery order.
 use super::{
-    Entry, List, Stack, StackHandle, buffer, control, display, lifecycle, open, properties,
-    retired, window_state,
+    Entry, EntryKey, List, Stack, StackHandle, buffer, control, display, lifecycle, open,
+    properties, retired, window_state,
 };
 use crate::{
     fold, search::patterns, storage::buffer::reovim_buffer_current_no_write, value::window,
@@ -79,31 +79,12 @@ struct JumpOptions {
     print: bool,
 }
 
+/// What decides where the entry opens. The rest is read when its buffer is open.
 #[derive(Clone, Copy)]
 struct EntryTarget {
-    ptr: *mut Entry,
+    key: EntryKey,
     kind: i8,
     buffer: i32,
-    line: i32,
-    column: i32,
-    visual: i8,
-    pattern: *mut u8,
-}
-
-impl EntryTarget {
-    /// Copies scalar jump fields from a borrowed `Entry`.
-    #[inline]
-    fn from_entry(e: &Entry) -> Self {
-        Self {
-            ptr: ptr::from_ref(e).cast_mut(),
-            kind: e.kind,
-            buffer: e.buffer,
-            line: e.line,
-            column: e.column,
-            visual: e.visual,
-            pattern: e.pattern,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -479,7 +460,7 @@ fn edit_buffer(
         jump_error(JumpError::changed(0));
         return JumpStepStatus::ListChanged;
     }
-    if !snapshot.ensure_unchanged(stack, entry.ptr) {
+    if !snapshot.ensure_unchanged(stack, entry.key.get()) {
         return JumpStepStatus::ListChanged;
     }
     JumpStepStatus::from_raw(result)
@@ -503,12 +484,17 @@ fn to_buffer(
     let same_buf =
         window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr) == old_buf;
     // SAFETY: Main-thread mark, fold options, and display state are initialized; `stack`,
-    // `entry.ptr`, and `old_buf` remain live across optional mark/fold/display updates.
+    // the entry, and `old_buf` remain live across optional mark/fold/display updates.
     unsafe {
         if same_buf {
             crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         }
-        goto_line(entry.line, entry.column, entry.visual, entry.pattern);
+        // Autocommands of the new buffer can move the entry: it is read after them.
+        let (line, column, visual, pattern) = {
+            let e = &*entry.key.get();
+            (e.line, e.column, e.visual, e.pattern)
+        };
+        goto_line(line, column, visual, pattern);
         if reovim_base::editor_globals::FDO_FLAGS.intersects(FOLD_QUICKFIX) && opts.open_fold {
             fold::reovim_fold_open_cursor();
         }
@@ -516,7 +502,7 @@ fn to_buffer(
             display::reovim_qf_display_jump(
                 stack,
                 index,
-                &*entry.ptr,
+                entry.key,
                 old_buf.cast_const(),
                 old_line,
             );
@@ -544,7 +530,7 @@ fn open_window(
     {
         return OpenWindowStatus::Failed;
     }
-    if !snapshot.ensure_unchanged(stack, entry.ptr) {
+    if !snapshot.ensure_unchanged(stack, entry.key.get()) {
         return OpenWindowStatus::ListChanged;
     }
     if window::host::curbuf_live().is_some_and(|b| open::is_type(b, BufType::Quickfix)) && !*opened
@@ -556,7 +542,7 @@ fn open_window(
             return OpenWindowStatus::Failed;
         }
     }
-    if !snapshot.ensure_unchanged(stack, entry.ptr) {
+    if !snapshot.ensure_unchanged(stack, entry.key.get()) {
         return OpenWindowStatus::ListChanged;
     }
     OpenWindowStatus::Ready
@@ -575,6 +561,7 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
         };
         let old_e = list.current;
         let old_index = list.index;
+        let old_key = EntryKey::new(list, old_e);
         let mut index = old_index;
         let node = match control::resolve_entry(list, number, direction, &mut index) {
             Ok(Some(node)) => node,
@@ -589,12 +576,15 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
                 return Err(());
             }
         };
-        let target = EntryTarget::from_entry(node.as_ref());
+        let e = node.as_ref();
+        let (current, kind, buffer) = (ptr::from_ref(e).cast_mut(), e.kind, e.buffer);
         list.index = index;
-        list.current = target.ptr;
-        Ok(Some((old_e, old_index, index, target)))
+        list.current = current;
+        let key = EntryKey::new(list, current);
+        let target = EntryTarget { key, kind, buffer };
+        Ok(Some((old_key, old_index, index, target)))
     });
-    let (old_e, old_index, index, target) = match picked {
+    let (old_key, old_index, index, target) = match picked {
         Ok(Some(picked)) => picked,
         Ok(None) => {
             super::reovim_qf_decrement_busy();
@@ -643,17 +633,12 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
         unsafe { window::reovim_win_close(curwin.as_ptr(), true, false) };
     }
     if resolution.update_list {
-        stack.with(|s| {
-            if let Some(list) = s.current_slot_mut() {
-                if resolution.restore_old_entry {
-                    list.current = old_e;
-                    list.index = old_index;
-                } else {
-                    list.current = target.ptr;
-                    list.index = index;
-                }
-            }
-        });
+        let (key, index) = if resolution.restore_old_entry {
+            (old_key, old_index)
+        } else {
+            (target.key, index)
+        };
+        key.make_current(index);
     }
     // SAFETY: `p_swb` is an initialized main-thread global.
     if switchbuf.is_some_and(|blanked: OverriddenOption| blanked.restore_unless_set().is_none()) {

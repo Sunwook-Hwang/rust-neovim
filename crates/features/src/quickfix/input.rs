@@ -10,6 +10,8 @@ use core::{
     ffi::c_void,
     ptr::{self, NonNull},
 };
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::LiveBuffer;
 
 const _: () = assert!(
     core::mem::size_of::<Conversion>() == core::mem::size_of::<crate::value::mbyte::Conversion>()
@@ -138,8 +140,9 @@ enum InputSource {
     },
     /// Autocommands may change the list between two lines.
     List(Option<ListWalk>),
+    /// Autocommands may wipe out the buffer between two lines: its text ends there.
     Buffer {
-        buf: Option<NonNull<c_void>>,
+        buf: BufferNumber,
         current: i32,
         last: i32,
     },
@@ -239,7 +242,7 @@ impl State {
         LineStatus::Eof
     }
 
-    fn read_buffer(&mut self, buf: Option<NonNull<c_void>>, current: i32, last: i32) -> LineStatus {
+    fn read_buffer(&mut self, buf: BufferNumber, current: i32, last: i32) -> LineStatus {
         if current > last {
             return LineStatus::Eof;
         }
@@ -248,13 +251,12 @@ impl State {
             current: current.wrapping_add(1),
             last,
         };
-        let Some(buf_ptr) = buf else {
-            self.copy_source_bytes(&[]);
-            return LineStatus::Line;
+        let Some(live) = buf.get() else {
+            return LineStatus::Eof;
         };
-        // SAFETY: `buf_ptr` is a valid `buf_T*` and `current..=last` are valid line numbers.
+        // SAFETY: `live` is a buffer of the editor; a line it does not have gives an error text.
         let src = unsafe {
-            let (p, len) = memline::ml_get_with_length(buf_ptr.as_ptr(), current);
+            let (p, len) = memline::ml_get_with_length(live.as_ptr(), current);
             if len <= 0 || p.is_null() {
                 &[]
             } else {
@@ -405,7 +407,7 @@ impl State {
                 };
             } else {
                 self.source = InputSource::Buffer {
-                    buf: NonNull::new(b),
+                    buf: BufferNumber::of_opt(LiveBuffer::from_raw(b)),
                     current: first,
                     last,
                 };

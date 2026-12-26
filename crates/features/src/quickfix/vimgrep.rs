@@ -268,7 +268,7 @@ fn valid(win: Option<LiveWindow<'_>>, s: &mut Stack, id: u32, title: Option<&CSt
 }
 
 fn record_match_entry(
-    list: &mut List,
+    list: *mut List,
     name: *mut u8,
     buf_nr: i32,
     text: *mut u8,
@@ -304,7 +304,7 @@ fn record_match_entry(
 
 #[allow(clippy::too_many_arguments)]
 fn match_line_regex(
-    list: &mut List,
+    list: *mut List,
     name: *mut u8,
     b: LiveBuffer<'_>,
     m: &mut MultiMatch,
@@ -366,7 +366,7 @@ fn match_line_regex(
 
 #[allow(clippy::too_many_arguments)]
 fn matches(
-    list: &mut List,
+    list: *mut List,
     name: *mut u8,
     b: &mut LiveBufferMut<'_>,
     pattern: &CStr,
@@ -597,9 +597,7 @@ fn files(
                 }
                 continue;
             };
-            let Some(list) = stack.current_slot_mut() else {
-                continue;
-            };
+            let list = stack.current_list_ptr();
             let pat_cstr = CStr::from_ptr(a.pattern.cast());
             let found = matches(
                 list,
@@ -727,7 +725,7 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                     list.index = 1;
                     list.bump_changed();
                 }
-                buffer::reovim_qf_buffer_update(s, ptr::null_mut());
+                buffer::reovim_qf_buffer_update(s, None);
                 let id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
                 if !au_name.is_null() {
                     event(true);

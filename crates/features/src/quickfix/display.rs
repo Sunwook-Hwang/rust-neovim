@@ -1,5 +1,5 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
-use super::{Entry, StackHandle, command, render, retired};
+use super::{Entry, EntryKey, List, StackHandle, command, render, retired};
 use crate::{ex_command::ExCommand, message, text, value::window};
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
@@ -247,7 +247,7 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         let Some(s) = command::selected_stack(e.cmdidx, true).map(StackHandle::as_ptr) else {
             return;
         };
-        if (*s).count <= 0 || (&*s).lists[(*s).current as usize].count <= 0 {
+        if (&*s).current_list().is_none_or(List::is_empty) {
             crate::message::emsg_cstr(c"E42: No Errors");
             return;
         }
@@ -289,11 +289,13 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         let mut item = (*l).first;
         let mut i = 1;
         while !reovim_base::editor_globals::got_int() && i <= (*l).count && !item.is_null() {
+            let key = EntryKey::new(&mut *l, item);
             if ((*item).valid != 0 || all) && first <= i && i <= last {
                 list_entry(&*item, i, i == (*l).index);
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-            item = (*item).next;
+            // A user interface in Lua sees the message and can free the list.
+            item = key.get().as_ref().map_or(ptr::null_mut(), |e| e.next);
             i += 1;
         }
         render::scratch_clear();
@@ -303,7 +305,7 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
 pub(super) fn reovim_qf_display_jump(
     s: StackHandle,
     index: i32,
-    e: &Entry,
+    e: EntryKey,
     old: *const c_void,
     line: i32,
 ) {
@@ -318,11 +320,15 @@ pub(super) fn reovim_qf_display_jump(
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }
         }
+        // The redraw evaluates expressions of the user, which can free the entry.
+        let Some(e) = e.get().as_ref() else {
+            return;
+        };
         let io = retired::iobuff_ptr();
         let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
         let mut type_buf = [0u8; 32];
         let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
-        let count = s.with(|stack| stack.lists[stack.current as usize].count);
+        let count = s.with(|stack| stack.current_slot().map_or(0, |l| l.count));
         let length =
             format_qf_jump_header(io_buf, index, count, e.cleared != 0, &type_buf[..type_len]);
         buf.extend_from_slice(&io_buf[..length]);

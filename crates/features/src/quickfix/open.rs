@@ -382,7 +382,7 @@ pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
         let line = (*l).index;
         let buf_ptr = host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
         let win_handle = host::curwin_live().map_or(0, LiveWindow::handle);
-        buffer::reovim_qf_buffer_fill(l, buf_ptr, ptr::null_mut(), win_handle);
+        buffer::reovim_qf_buffer_fill(l, buf_ptr, None, win_handle);
         super::reovim_qf_decrement_busy();
         if let Some(mut curwin) = host::curwin_live_mut() {
             let mut pos = curwin.as_ref().read(win::CURSOR);

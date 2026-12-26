@@ -200,7 +200,7 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
         }
         options::restore_cpoptions(blank_cpo);
         if updated {
-            buffer::reovim_qf_buffer_update(s, ptr::null_mut());
+            buffer::reovim_qf_buffer_update(s, None);
         }
         if !name.is_null() {
             event(true);
