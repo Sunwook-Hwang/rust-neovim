@@ -175,7 +175,42 @@ impl<'a> Items<'a> {
         }
         ControlFlow::Continue(())
     }
+
+    /// The parts of the buffer that the values lie in.
+    #[inline]
+    fn parts(&self) -> [&'a [Value]; 4] {
+        let [second, third, last] = self.later;
+        [self.now.as_slice(), second, third, last]
+    }
+
+    /// The first `count` of the values.
+    #[inline]
+    pub fn first(self, count: usize) -> Self {
+        let mut left = count;
+        let [now, later @ ..] = self.parts().map(|part| {
+            let part = &part[..left.min(part.len())];
+            left -= part.len();
+            part
+        });
+        Self {
+            now: now.iter(),
+            later,
+        }
+    }
+
+    /// Copies of the values. Copied part by part, a value costs a third of what it does when each one
+    /// goes through [`Iterator::next`] and has its room looked for.
+    #[inline]
+    pub fn copies(self) -> Vec<Value> {
+        let mut copies = Vec::with_capacity(self.len());
+        for part in self.parts() {
+            copies.extend(part.iter().map(Value::duplicate));
+        }
+        copies
+    }
 }
+
+impl ExactSizeIterator for Items<'_> {}
 
 impl ListItems {
     /// No values, with room for `len`. The hints of nvim for an unknown length are negative.
@@ -264,6 +299,17 @@ impl ListItems {
         self.values.extend(values);
     }
 
+    /// Adds copies of `values` behind the last one, part by part as [`Items::copies`].
+    #[inline]
+    pub fn extend_copies(&mut self, values: Items<'_>) {
+        self.join();
+        for part in values.parts() {
+            if !part.is_empty() {
+                self.values.extend(part.iter().map(Value::duplicate));
+            }
+        }
+    }
+
     /// Takes the last value, for a list that is given up. A walk that stood on it is over.
     #[inline]
     pub fn pop(&mut self) -> Option<Value> {
@@ -281,6 +327,19 @@ impl ListItems {
             self.leaves(0, 1);
         }
         self.values.pop_front()
+    }
+
+    /// Releases all values. The list is empty before the first of them goes, so a release that looks at
+    /// it finds only live values.
+    pub fn release(&mut self) {
+        while !self.is_empty() {
+            self.join();
+            self.leaves(0, self.values.len());
+            let mut gone = std::mem::take(&mut self.values);
+            let (front, back) = gone.as_mut_slices();
+            front.iter_mut().for_each(Value::clear);
+            back.iter_mut().for_each(Value::clear);
+        }
     }
 
     /// Takes the values at `places`, which ascend. Each of the others moves once at most.
@@ -323,6 +382,10 @@ impl ListItems {
     /// Puts `values` before the one at `at`, in their order. Costs the length of `values` and of the
     /// shorter side of the list, which moves as a block.
     pub fn insert_all(&mut self, at: usize, values: impl IntoIterator<Item = Value>) {
+        if at == self.len() {
+            self.extend(values);
+            return;
+        }
         self.join();
         let old = self.values.len();
         // What lies before the place goes behind the rest, then the new values follow it, and the
@@ -331,7 +394,7 @@ impl ListItems {
         self.values.extend(values);
         let count = self.values.len() - old;
         self.values.rotate_right(at + count);
-        if at < old && count > 0 {
+        if count > 0 {
             self.moves_up(at, count);
         }
     }
@@ -642,9 +705,11 @@ impl ListItems {
         self.watchers().next().is_some() || self.walks.as_ref().is_some_and(|w| !w.held.is_empty())
     }
 
+    /// Whether a change has a place to correct.
     #[inline]
     fn is_walked(&self) -> bool {
-        !self.watcher.is_free() || self.walks.is_some()
+        let is_more = |walks: &Walks| !walks.watchers.is_empty() || !walks.held.is_empty();
+        !self.watcher.is_free() || self.walks.as_deref().is_some_and(is_more)
     }
 
     fn watchers(&self) -> impl Iterator<Item = &Watcher> {
@@ -655,6 +720,7 @@ impl ListItems {
 
     /// The value at index `n` goes to `to(n)`, and a walk that would go on with it goes on at
     /// `next(n)`. `copy` gives an owned copy of the value at an index, for one that goes nowhere.
+    #[cold]
     fn moved_by(
         &self,
         to: impl Fn(usize) -> usize,
@@ -699,9 +765,14 @@ impl ListItems {
     /// The `count` values from `at` on go. A walk goes on with the value behind them.
     #[inline]
     fn leaves(&self, at: usize, count: usize) {
-        if !self.is_walked() {
-            return;
+        if self.is_walked() {
+            self.leaves_walks(at, count);
         }
+    }
+
+    /// Apart from [`Self::leaves`], which nearly always has nothing to do and is part of its callers.
+    #[cold]
+    fn leaves_walks(&self, at: usize, count: usize) {
         let end = at + count;
         let to = |n: usize| match n {
             _ if n < at => n,
@@ -754,6 +825,39 @@ mod tests {
 
     fn step(items: &ListItems, id: &Watch) -> Option<i64> {
         items.step(id).map(plain)
+    }
+
+    #[test]
+    fn copies_of_a_part_come_from_all_parts_of_the_buffer() {
+        // A ring that wraps, and the rest that a walk keeps apart.
+        let mut items = list(0..8);
+        for _ in 0..3 {
+            let first = items.pop_front().expect("a value");
+            items.push(first);
+        }
+        items.remove_in_walk(2);
+        let all: Vec<i64> = items.iter().map(plain).collect();
+        assert_eq!(all, [3, 4, 6, 7, 0, 1, 2]);
+        for from in 0..=all.len() {
+            for count in 0..=all.len() + 1 {
+                let to = (from + count).min(all.len());
+                let part = items.iter_from(from).first(count);
+                assert_eq!(part.len(), to - from);
+                let copies = part.clone().copies();
+                assert_eq!(copies.iter().map(plain).collect::<Vec<_>>(), all[from..to]);
+                let mut more = list([9]);
+                more.extend_copies(part);
+                assert_eq!(more.len(), 1 + to - from);
+                assert!(
+                    more.iter()
+                        .skip(1)
+                        .map(plain)
+                        .eq(all[from..to].iter().copied())
+                );
+            }
+        }
+        items.release();
+        assert!(items.is_empty());
     }
 
     #[test]

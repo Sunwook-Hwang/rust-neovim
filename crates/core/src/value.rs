@@ -1585,12 +1585,8 @@ impl Chained for List {
         Self::alloc_new(0)
     }
 
-    /// Each value leaves the list before it is released, so a release that looks at the list finds
-    /// only live values.
     fn release_items(&mut self) {
-        while let Some(mut value) = self.items.pop_front() {
-            value.clear();
-        }
+        self.items.release();
         assert!(!self.items.is_watched());
     }
 

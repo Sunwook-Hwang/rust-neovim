@@ -83,8 +83,8 @@ impl Value {
                 let count = usize::try_from(last - first + 1).unwrap_or(0);
                 let mut part = OwnedList::with_capacity(count as isize);
                 if let Some(list) = list {
-                    let values = list.items.iter_from(first as usize).take(count);
-                    part.items.extend(values.map(Self::duplicate));
+                    let values = list.items.iter_from(first as usize);
+                    part.items.extend_copies(values.first(count));
                 }
                 part.into()
             }
@@ -149,7 +149,7 @@ impl List {
             if at == self.items.len() {
                 self.append_number(0);
             }
-            if op.is_none() {
+            if op.is_none() && source.is_none() {
                 // The value to copy may be the one that goes, and is empty then.
                 let mut old = self
                     .items

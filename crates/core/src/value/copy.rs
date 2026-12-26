@@ -13,8 +13,8 @@ pub struct Copying<'a> {
     conversion: Option<&'a Conversion>,
     /// The containers inside are copied too, not shared.
     deep: bool,
-    /// Marks the containers that have a copy, which is used wherever they come up again. 0 when each
-    /// place gets a copy of its own.
+    /// Marks the containers that have a copy, which is used wherever they come up again. One with a
+    /// single reference does not. 0 when each place gets a copy of its own.
     id: i32,
     depth: usize,
     /// The copies so far. A container that is marked knows the place of its copy.
@@ -92,40 +92,46 @@ impl<'a> Copying<'a> {
         )
     }
 
-    /// The copy that a marked container has.
-    fn made<T: Clone>(&self, copies: &[T], id: i32, at: usize) -> Option<T> {
-        (self.id != 0 && id == self.id)
-            .then(|| copies.get(at).cloned())
-            .flatten()
-    }
-
     /// A copy of `source`, or the one that was made already. After CTRL-C it is not complete.
     pub fn list(&mut self, source: &List) -> Option<OwnedList> {
-        if let Some(copy) = self.made(&self.lists, source.copy_id.get(), source.copy_at.get()) {
-            return Some(copy);
+        let comes_again = self.id != 0 && source.refs != 1;
+        if comes_again
+            && source.copy_id.get() == self.id
+            && let Some(copy) = self.lists.get(source.copy_at.get())
+        {
+            return Some(copy.clone());
         }
         let mut copy = OwnedList::with_capacity(source.items.len() as isize);
-        if self.id != 0 {
+        if comes_again {
             source.copy_id.set(self.id);
             source.copy_at.set(self.lists.len());
             self.lists.push(copy.clone());
         }
-        for value in source {
-            if got_int() {
-                break;
+        if self.deep {
+            for value in source {
+                if got_int() {
+                    break;
+                }
+                copy.append_owned(self.value(value)?);
             }
-            copy.append_owned(self.item(value)?);
+        } else if !got_int() {
+            // Nothing runs in between that could notice a CTRL-C.
+            copy.items.extend_copies(source.iter());
         }
         Some(copy)
     }
 
     /// As [`Self::list`]. `None` after CTRL-C.
     pub fn dict(&mut self, source: &Dict) -> Option<OwnedDict> {
-        if let Some(copy) = self.made(&self.dicts, source.copy_id.get(), source.copy_at.get()) {
-            return Some(copy);
+        let comes_again = self.id != 0 && source.refs != 1;
+        if comes_again
+            && source.copy_id.get() == self.id
+            && let Some(copy) = self.dicts.get(source.copy_at.get())
+        {
+            return Some(copy.clone());
         }
         let mut copy = OwnedDict::new();
-        if self.id != 0 {
+        if comes_again {
             source.copy_id.set(self.id);
             source.copy_at.set(self.dicts.len());
             self.dicts.push(copy.clone());
@@ -165,7 +171,7 @@ impl List {
         let (first, second) = (a.or(b)?, a.and(b));
         let mut sum = first.copy(0)?;
         if let Some(second) = second {
-            sum.items.extend(second.iter().map(Value::duplicate));
+            sum.items.extend_copies(second.iter());
         }
         Some(sum)
     }

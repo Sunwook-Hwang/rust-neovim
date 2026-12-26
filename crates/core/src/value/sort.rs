@@ -132,6 +132,10 @@ impl<'a> SortBy<'a> {
                 };
                 order(rank(first), rank(second))
             }
+            _ if first.kind == STRING && second.kind == STRING => {
+                let (first, second) = (first.as_text(), second.as_text());
+                self.compare_texts(first.unwrap_or_default(), second.unwrap_or_default())
+            }
             _ => {
                 let (mut one, mut two) = ([0; 65], [0; 65]);
                 let one = sort_text(first, second, &mut one);
@@ -146,6 +150,18 @@ impl<'a> SortBy<'a> {
         matches!(self, Self::Text | Self::Fold)
     }
 
+    /// [`Self::compare`] for two values with the text that each has alone.
+    #[inline]
+    fn compare_alone(&self, one: &TextAlone, two: &TextAlone) -> Ordering {
+        if one.is_string == two.is_string {
+            self.compare_texts(&one.text, &two.text)
+        } else if one.is_string {
+            self.compare_texts(NEXT_TO_OTHER, &two.text)
+        } else {
+            self.compare_texts(&one.text, NEXT_TO_OTHER)
+        }
+    }
+
     #[inline]
     fn compare_texts(&self, one: &CStr, two: &CStr) -> Ordering {
         let (first, second) = (one.to_bytes(), two.to_bytes());
@@ -158,12 +174,14 @@ impl<'a> SortBy<'a> {
     }
 }
 
-/// The text that `value` is compared by with `other`. A String next to a value of another kind is less than
-/// all of those but a quoted one.
+/// What a String is compared by with a value of another kind: it is less than all of those but a quoted one.
+const NEXT_TO_OTHER: &CStr = c"'";
+
+/// The text that `value` is compared by with `other`.
 #[inline]
 fn sort_text<'a>(value: &'a Value, other: &Value, buffer: &'a mut NumberBuffer) -> Cow<'a, CStr> {
     match value.kind {
-        STRING if other.kind != STRING => Cow::Borrowed(c"'"),
+        STRING if other.kind != STRING => Cow::Borrowed(NEXT_TO_OTHER),
         STRING | NUMBER => Cow::Borrowed(value.text(buffer).unwrap_or_default()),
         _ => {
             let mut text = string_of(value);
@@ -202,21 +220,30 @@ fn numeric_ranks(list: &List) -> Option<Vec<f64>> {
         .collect()
 }
 
-/// The text of every value, when it is the same whatever the value is compared with. `None` when a
-/// container is among them, as in [`numeric_ranks`].
-fn texts_alone(list: &List) -> Option<Vec<Cow<'_, CStr>>> {
-    let strings = list.iter().filter(|value| value.kind == STRING).count();
-    if strings == list.items.len() {
-        let texts = list.iter().map(Value::as_text);
-        return Some(texts.map(|text| text.unwrap_or_default().into()).collect());
+/// The text of a value next to one of its own kind.
+struct TextAlone<'a> {
+    text: Cow<'a, CStr>,
+    is_string: bool,
+}
+
+/// The text of every value. `None` when a container is among them, as in [`numeric_ranks`].
+fn texts_alone(list: &List) -> Option<Vec<TextAlone<'_>>> {
+    let alone = |value| match value {
+        value if !Value::is_leaf(value) => None,
+        value if value.kind == STRING => Some(TextAlone {
+            text: value.as_text().unwrap_or_default().into(),
+            is_string: true,
+        }),
+        value => Some(TextAlone {
+            text: Cow::Owned(sort_text(value, value, &mut [0; 65]).into_owned()),
+            is_string: false,
+        }),
+    };
+    let mut texts = Vec::with_capacity(list.items.len());
+    for value in list {
+        texts.push(alone(value)?);
     }
-    if strings != 0 {
-        return None;
-    }
-    let text = |value: &Value| Cow::Owned(sort_text(value, value, &mut [0; 65]).into_owned());
-    list.iter()
-        .map(|value| value.is_leaf().then(|| text(value)))
-        .collect()
+    Some(texts)
 }
 
 impl Callee<'_> {
@@ -273,7 +300,7 @@ impl List {
             // No rank is NaN, and the two zeros are equal.
             order.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(Ordering::Equal));
         } else if let Some(texts) = by.is_by_bytes().then(|| texts_alone(self)).flatten() {
-            order.sort_by(|&a, &b| by.compare_texts(&texts[a], &texts[b]));
+            order.sort_by(|&a, &b| by.compare_alone(&texts[a], &texts[b]));
         } else if let SortBy::Function(callee) = by {
             // The function may change the list. The values it had before are sorted, those that
             // left it meanwhile too, and what came to it does not stay.
@@ -297,10 +324,7 @@ impl List {
                 emsg_cstr(c"E702: Sort compare function failed");
                 return;
             }
-            let mut added = self.items.settle(&held, &order);
-            while let Some(mut value) = added.pop() {
-                value.clear();
-            }
+            self.items.settle(&held, &order).release();
             return;
         } else {
             let values = self.items.as_slice();
@@ -342,10 +366,7 @@ fn uniq_plain(items: &mut ListItems, by: &SortBy) {
         }
     });
     if !same.is_empty() {
-        let mut gone = items.remove_all(&same);
-        while let Some(mut value) = gone.pop() {
-            value.clear();
-        }
+        items.remove_all(&same).release();
     }
 }
 

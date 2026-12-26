@@ -681,9 +681,7 @@ unsafe fn free_funccal_contents(fc: *mut Call) {
     unsafe {
         reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).locals.table), true);
         reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).args.table), true);
-        while let Some(mut value) = (*fc).varargs.items.pop_front() {
-            value.clear();
-        }
+        (*fc).varargs.items.release();
         free_funccal(fc);
     }
 }

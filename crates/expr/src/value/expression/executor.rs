@@ -36,7 +36,7 @@ fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
         return done;
     }
     // All copies are made before the list changes: `b` may be the same list, or refer to it.
-    let copies: Vec<Value> = safe_tv::list_values(b).map(Value::duplicate).collect();
+    let copies = safe_tv::list_values(b).copies();
     if let Some(list) = a.as_list_mut() {
         list.items.extend(copies);
     }

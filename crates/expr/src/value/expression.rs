@@ -1507,15 +1507,13 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         }
     }
     // Copied before the list changes: both may be the same one.
-    let added: Vec<Value> = list_values(&args[1]).map(Value::duplicate).collect();
+    let added = list_values(&args[1]).copies();
     if is_new {
         let len = one.items.len() + added.len();
         if let Some(mut list) = ValueMut::from_value(ret).alloc_list(len as isize) {
-            let (before, behind) = (one.iter().take(at), one.items.iter_from(at));
-            let copies = before.map(Value::duplicate).chain(added);
-            for value in copies.chain(behind.map(Value::duplicate)) {
-                list.append_value(value);
-            }
+            list.items.extend_copies(one.iter().first(at));
+            list.items.extend(added);
+            list.items.extend_copies(one.items.iter_from(at));
         }
     } else {
         safe_tv::with_list_items(&args[0], |items| items.insert_all(at, added));

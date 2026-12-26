@@ -2219,10 +2219,9 @@ evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e, table: *mut HashTable, fr
 /// Removes the values from `first` to `last`, or to the end.
 fn tv_list_unlet_range(items: &mut ListItems, first: usize, last: Option<usize>) {
     let end = last.map_or(items.len(), |last| items.len().min(last + 1));
-    let mut gone = items.remove_range(first, end.saturating_sub(first));
-    while let Some(mut value) = gone.pop_front() {
-        value.clear();
-    }
+    items
+        .remove_range(first, end.saturating_sub(first))
+        .release();
 }
 /// Puts `value` into the `v:` variable at `index`. The script cannot change the keys of a dictionary.
 pub fn set_vim_var(index: i32, value: Value) {
