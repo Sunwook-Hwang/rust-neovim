@@ -100,6 +100,7 @@ mod place_index;
 pub mod registers;
 pub mod render;
 pub mod sha256;
+pub mod table;
 pub mod tabpage_store;
 pub mod tag_stack;
 pub mod text;
