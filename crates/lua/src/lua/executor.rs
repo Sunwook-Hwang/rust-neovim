@@ -1147,8 +1147,9 @@ runtime!(reovim_lua_print,(h,state:*mut State)->i32,{
     }
     if index <= count {
         crate::garray::reovim_ga_clear(message);
-        let err_bytes = if error.is_null() || error_length == 0 {
-            &[]
+        let err_bytes = if error.is_null() {
+            // What the "%.*s" of nvim makes of no text.
+            b"[NULL]"
         } else {
             core::slice::from_raw_parts(error, error_length)
         };
