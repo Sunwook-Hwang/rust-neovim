@@ -22,43 +22,6 @@ const _: () = assert!(
     buf::TICK_VALUE.offset() + core::mem::offset_of!(Value, data) == buf::CHANGEDTICK.offset()
 );
 
-/// Typed classification for `'buftype'` / help-buffer queries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BufferTypeKind {
-    Help,
-    Normal,
-    Quickfix,
-    Terminal,
-    Prompt,
-    Nofile,
-}
-
-impl BufferTypeKind {
-    pub const fn from_code(kind: i32) -> Option<Self> {
-        match kind {
-            0 => Some(Self::Help),
-            1 => Some(Self::Normal),
-            2 => Some(Self::Quickfix),
-            3 => Some(Self::Terminal),
-            4 => Some(Self::Prompt),
-            5 => Some(Self::Nofile),
-            _ => None,
-        }
-    }
-}
-
-/// Pure Safe Rust predicate matching `'buftype'` bytes against `BufferTypeKind`.
-pub fn matches_buftype_bytes(kind: BufferTypeKind, is_help: bool, buftype: &[u8]) -> bool {
-    match kind {
-        BufferTypeKind::Help => is_help,
-        BufferTypeKind::Normal => buftype.is_empty(),
-        BufferTypeKind::Quickfix => buftype.first() == Some(&b'q'),
-        BufferTypeKind::Terminal => buftype.first() == Some(&b't'),
-        BufferTypeKind::Prompt => buftype.first() == Some(&b'p'),
-        BufferTypeKind::Nofile => buftype.first() == Some(&b'n') && buftype.get(2) == Some(&b'f'),
-    }
-}
-
 fn no_write_error_code(running_terminal: bool, bang: bool) -> i32 {
     i32::from(!running_terminal) + if bang { 0 } else { 2 }
 }
@@ -73,25 +36,6 @@ fn changedtick_entry(tick: i64) -> Changedtick {
 
 /// `DOBUF_FORCEIT`.
 pub(crate) const FORCE: i32 = 1;
-
-/// Classifies `buf` against `kind` in Safe Rust via [`LiveBuffer`].
-#[inline]
-pub fn buffer_type_live(buf: LiveBuffer<'_>, kind: BufferTypeKind) -> bool {
-    if kind == BufferTypeKind::Help {
-        return buf.is_help();
-    }
-    matches_buftype_bytes(kind, false, buf.read_cstr_bytes(buf::BUFTYPE))
-}
-
-/// # Safety
-/// Buffer may be NULL; live Native option fields obey buftype's valid-value contract.
-pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32) -> bool {
-    let Some(kind) = BufferTypeKind::from_code(kind) else {
-        return false;
-    };
-    // SAFETY: When non-null, caller guarantees `b` points to a live `buf_T`.
-    unsafe { LiveBuffer::from_raw(b) }.is_some_and(|buf| buffer_type_live(buf, kind))
-}
 
 /// Reads `buf->changedtick` in pure Safe Rust via [`LiveBuffer`].
 #[inline]
@@ -237,62 +181,9 @@ pub extern "C-unwind" fn reovim_buffer_current_no_write() {
     buffer_no_write_live(crate::value::window::host::curbuf_live(), true);
 }
 
-pub unsafe fn bt_quickfix(b: *mut c_void) -> bool {
-    // SAFETY: Caller passes null or a live `buf_T`.
-    unsafe { reovim_buffer_type(b, 2) }
-}
-
-pub unsafe fn bt_terminal(b: *mut c_void) -> bool {
-    // SAFETY: Caller passes null or a live `buf_T`.
-    unsafe { reovim_buffer_type(b, 3) }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{BufferTypeKind, changedtick_entry, matches_buftype_bytes, no_write_error_code};
-
-    #[test]
-    fn buffer_type_classification_handles_all_kinds_and_short_slices() {
-        assert_eq!(BufferTypeKind::from_code(0), Some(BufferTypeKind::Help));
-        assert_eq!(BufferTypeKind::from_code(5), Some(BufferTypeKind::Nofile));
-        assert_eq!(BufferTypeKind::from_code(6), None);
-
-        assert!(matches_buftype_bytes(BufferTypeKind::Help, true, b""));
-        assert!(!matches_buftype_bytes(BufferTypeKind::Help, false, b"help"));
-        assert!(matches_buftype_bytes(BufferTypeKind::Normal, false, b""));
-        assert!(!matches_buftype_bytes(
-            BufferTypeKind::Normal,
-            false,
-            b"nofile"
-        ));
-        assert!(matches_buftype_bytes(
-            BufferTypeKind::Quickfix,
-            false,
-            b"quickfix"
-        ));
-        assert!(matches_buftype_bytes(
-            BufferTypeKind::Terminal,
-            false,
-            b"terminal"
-        ));
-        assert!(matches_buftype_bytes(
-            BufferTypeKind::Prompt,
-            false,
-            b"prompt"
-        ));
-        assert!(matches_buftype_bytes(
-            BufferTypeKind::Nofile,
-            false,
-            b"nofile"
-        ));
-        // Short 1-byte `"n"` must not OOB read byte index 2
-        assert!(!matches_buftype_bytes(BufferTypeKind::Nofile, false, b"n"));
-        assert!(!matches_buftype_bytes(
-            BufferTypeKind::Nofile,
-            false,
-            b"nowrite"
-        ));
-    }
+    use super::{changedtick_entry, no_write_error_code};
 
     #[test]
     fn no_write_error_code_and_changedtick_entry_match_contract() {

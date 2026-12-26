@@ -469,9 +469,7 @@ fn curwin_ve_flags() -> u32 {
 }
 
 fn curbuf_is_prompt() -> bool {
-    with_curbuf(|b| {
-        crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
-    })
+    with_curbuf(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
 }
 
 fn scroll_pages(dir: i32, count: i32, half: bool) {
@@ -561,12 +559,7 @@ pub(in crate::value::normal_mode) fn key_typed() -> bool {
     reovim_base::editor_globals::key_typed()
 }
 pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
-    with_curbuf(|b| {
-        crate::storage::buffer::buffer_type_live(
-            b,
-            crate::storage::buffer::BufferTypeKind::Quickfix,
-        )
-    })
+    with_curbuf(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix))
 }
 pub(in crate::value::normal_mode) fn view_result() {
     reovim_features::quickfix::navigation::reovim_qf_view(false);

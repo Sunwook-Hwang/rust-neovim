@@ -585,10 +585,8 @@ pub unsafe fn reovim_do_mouse(
             register::put::do_put(regname, reg, dir, count, i32::from(fixindent) | 2);
         } else if (reovim_base::editor_globals::mod_mask() & 4 != 0
             || reovim_base::editor_globals::mod_mask() & 0x60 == 0x20)
-            && crate::storage::buffer::reovim_buffer_type(
-                *crate::value::window::host::current_buf(),
-                2,
-            )
+            && crate::value::window::host::curbuf_live()
+                .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix))
         {
             crate::command::ex_docmd_retired::do_cmdline_cmd(
                 if crate::cursor::curwin()
@@ -768,10 +766,9 @@ pub fn reovim_ins_mouse(c: i32) {
                         .as_live()
                         .read(reovim_state::typed_refs::win::BUFFER)
                         .cast();
-                if crate::storage::buffer::reovim_buffer_type(
-                    *crate::value::window::host::current_buf(),
-                    4,
-                ) {
+                if crate::value::window::host::curbuf_live()
+                    .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
+                {
                     *crate::cursor::curbuf()
                         .field_ptr(reovim_state::typed_refs::buf::PROMPT_INSERT) = 65;
                 }

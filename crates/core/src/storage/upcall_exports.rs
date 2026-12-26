@@ -37,7 +37,6 @@ macro_rules! upcall_export {
 }
 
 // --- buffer & buffer_retired ---
-upcall_export!(reovim_upcall_l2s_buffer_type, (b: *mut c_void, kind: i32) -> bool, super::buffer::reovim_buffer_type(b, kind));
 upcall_export!(reovim_upcall_l2s_buffer_init_tick, (b: *mut c_void), super::buffer::reovim_storage_buffer_init_tick(b));
 upcall_export!(
     safe reovim_upcall_l2s_buffer_reset_title,
@@ -54,8 +53,6 @@ upcall_export!(
 upcall_export!(safe reovim_upcall_l2s_buffer_last_title_value, (icon: bool) -> *mut *mut u8, super::buffer_retired::reovim_buffer_last_title_value(icon));
 upcall_export!(safe reovim_upcall_l2s_buflist_findnr, (number: i32) -> *mut c_void, super::buffer_retired::buflist_findnr(number));
 upcall_export!(safe reovim_upcall_l2s_do_modelines, (flags: i32), super::buffer_retired::do_modelines(flags));
-upcall_export!(reovim_upcall_l2s_bt_prompt, (buffer: *mut c_void) -> bool, super::buffer_retired::bt_prompt(buffer));
-upcall_export!(reovim_upcall_l2s_bt_help, (buffer: *mut c_void) -> bool, super::buffer_retired::bt_help(buffer));
 upcall_export!(reovim_upcall_l2s_bt_nofilename, (buffer: *mut c_void) -> bool, super::buffer_retired::bt_nofilename(buffer));
 upcall_export!(reovim_upcall_l2s_buf_ensure_loaded, (buffer: *mut c_void) -> bool, super::buffer_retired::buf_ensure_loaded(buffer));
 upcall_export!(reovim_upcall_l2s_buflist_add, (filename: *mut u8, flags: i32) -> i32, super::buffer_retired::buflist_add(filename, flags));

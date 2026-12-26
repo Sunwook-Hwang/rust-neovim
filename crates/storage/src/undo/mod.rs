@@ -663,7 +663,7 @@ pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void) {
 fn undo_buffer_changed(buf: LiveBuffer<'_>) -> bool {
     // SAFETY: `buf` is a live loaded `buf_T*`.
     unsafe {
-        if retired::buffer_type(buf.as_ptr(), 4) {
+        if buf.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt) {
             buf.read(buf::MODIFIED_WAS_SET)
         } else {
             !retired::bt_dontwrite(buf.as_ptr())

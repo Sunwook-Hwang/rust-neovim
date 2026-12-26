@@ -221,7 +221,9 @@ pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
     // SAFETY: Main-thread Normal-mode `do`/`dp` handler on `curbuf`/`curwin`.
     unsafe {
         let h = diff_command_host();
-        if buffer::reovim_buffer_type(*crate::value::window::host::current_buf(), 4) {
+        if crate::value::window::host::curbuf_live()
+            .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
+        {
             crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(h.operator_beep);
             return;
         }

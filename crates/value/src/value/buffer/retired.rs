@@ -180,7 +180,7 @@ pub(super) fn native_add(name: Option<&core::ffi::CStr>, flags: i32) -> i32 {
     unsafe { buflist_add(ptr, flags) }
 }
 pub(super) fn native_prompt(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    crate::storage::buffer::buffer_type_live(buffer, crate::storage::buffer::BufferTypeKind::Prompt)
+    buffer.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
 }
 pub(super) fn native_replace_buf(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,

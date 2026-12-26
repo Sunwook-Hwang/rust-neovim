@@ -868,6 +868,31 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     }
 }
 
+/// The types of a buffer that commands ask for: 'buftype', and the help flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferTypeKind {
+    Help,
+    Normal,
+    Quickfix,
+    Terminal,
+    Prompt,
+    Nofile,
+}
+
+impl BufferTypeKind {
+    /// Whether the value `buftype` of 'buftype' names this type; help is not a value of it.
+    fn matches(self, buftype: &[u8]) -> bool {
+        match self {
+            Self::Help => false,
+            Self::Normal => buftype.is_empty(),
+            Self::Quickfix => buftype.starts_with(b"q"),
+            Self::Terminal => buftype.starts_with(b"t"),
+            Self::Prompt => buftype.starts_with(b"p"),
+            Self::Nofile => buftype.starts_with(b"nof"),
+        }
+    }
+}
+
 impl<'a> LiveBuffer<'a> {
     #[inline(always)]
     pub fn number(self) -> i32 {
@@ -919,6 +944,14 @@ impl<'a> LiveBuffer<'a> {
     #[inline(always)]
     pub fn is_help(self) -> bool {
         self.read(buf::HELP)
+    }
+
+    /// Whether the buffer is of the type `kind`.
+    pub fn has_type(self, kind: BufferTypeKind) -> bool {
+        match kind {
+            BufferTypeKind::Help => self.is_help(),
+            _ => kind.matches(self.read_cstr_bytes(buf::BUFTYPE)),
+        }
     }
 
     #[inline(always)]
@@ -2188,6 +2221,31 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_of_buftype_names_one_type() {
+        use super::BufferTypeKind::{Help, Nofile, Normal, Prompt, Quickfix, Terminal};
+        let values: [(&[u8], Option<super::BufferTypeKind>); 9] = [
+            (b"", Some(Normal)),
+            (b"quickfix", Some(Quickfix)),
+            (b"terminal", Some(Terminal)),
+            (b"prompt", Some(Prompt)),
+            (b"nofile", Some(Nofile)),
+            (b"help", None),
+            (b"nowrite", None),
+            (b"acwrite", None),
+            (b"n", None),
+        ];
+        for (value, name) in values {
+            for kind in [Help, Normal, Quickfix, Terminal, Prompt, Nofile] {
+                assert_eq!(
+                    kind.matches(value),
+                    name == Some(kind),
+                    "{value:?} {kind:?}"
+                );
+            }
+        }
+    }
 
     fn assert_aligned<Tag, F: ReadableField<Tag> + Copy>(field: F) {
         let align = core::mem::align_of::<F::Value>();

@@ -1,10 +1,13 @@
 //! Backspace owns line/word/indent decisions and composes replace, undo and memline kernels.
 use super::{
-    buffer, cursor,
+    buffer, current_buffer_has_type, cursor,
     spacing::{self},
 };
 use core::ptr;
-use reovim_base::window_cursor::{set_cursor_col, update_cursor};
+use reovim_base::{
+    typed_refs::BufferTypeKind,
+    window_cursor::{set_cursor_col, update_cursor},
+};
 /// `offsetof(win_T,w_p_lcs_chars.tab1)`.
 pub(crate) const TAB_CHARACTER: usize = 220;
 /// `offsetof(buf_T,b_p_ai)`.
@@ -56,7 +59,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 && ((cursor().line == 1 && cursor().col == 0)
                     || (!crate::input::edit::controller::backspace_allowed(115)
                         && ((reovim_base::editor_globals::arrow_used()
-                            && !crate::storage::buffer::reovim_buffer_type(buffer().cast(), 4))
+                            && !current_buffer_has_type(BufferTypeKind::Prompt))
                             || (cursor().line
                                 == reovim_base::editor_globals::INSSTART_ORIG.get().line
                                 && cursor().col

@@ -1,9 +1,5 @@
 //! Help search keeps regex, option restoration and location-list ownership connected.
-use super::{
-    List, Stack, buffer, command, flow, intake, jump,
-    open::{self, BufType},
-    properties, retired,
-};
+use super::{List, Stack, buffer, command, flow, intake, jump, open, properties, retired};
 use crate::{
     autocmd::dispatch,
     ex_command::ExCommand,
@@ -17,7 +13,7 @@ use core::{
     ptr,
 };
 use reovim_base::{help_subject::split_language, text::option_parts};
-use reovim_state::typed_refs::{BufferRef, LiveBuffer, WindowRef, buf, win};
+use reovim_state::typed_refs::{BufferRef, BufferTypeKind, LiveBuffer, WindowRef, buf, win};
 use std::ffi::CString;
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
@@ -220,7 +216,7 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
             let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
             let slot = field::<*mut Stack>(curwin.as_ptr(), crate::quickfix::OFF_WIN_LL);
             if !LiveBuffer::from_raw(curwin.read(win::BUFFER).cast())
-                .is_some_and(|b| open::is_type(b, BufType::Help))
+                .is_some_and(|b| b.has_type(BufferTypeKind::Help))
                 || *slot == s
             {
                 if new {

@@ -1,11 +1,10 @@
 //! Prompt submission prepares buffer state before entering reentrant callbacks.
 use super::*;
-use crate::storage::buffer::{BufferTypeKind, buffer_type_live};
 use crate::storage::memline::with_buf_line;
 use crate::value::ValueMut;
 use crate::value::expression::{buffer_callback, callback_duplicate, callback_release, safe_tv};
 use reovim_base::buffer_marks::BufferMark;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf, win};
+use reovim_state::typed_refs::{BufferTag, BufferTypeKind, FieldOffset, LiveBuffer, buf, win};
 
 pub type PromptHost = u8;
 
@@ -22,7 +21,7 @@ fn prompt_line_tail(line: &[u8], start_col: i32) -> &[u8] {
 }
 
 fn prompt_input_bytes(live_buf: LiveBuffer<'_>) -> Option<Vec<u8>> {
-    if !buffer_type_live(live_buf, BufferTypeKind::Prompt) {
+    if !live_buf.has_type(BufferTypeKind::Prompt) {
         return None;
     }
     let start = live_buf.mark_position(BufferMark::PROMPT);
@@ -46,7 +45,9 @@ fn prompt_input_bytes(live_buf: LiveBuffer<'_>) -> Option<Vec<u8>> {
 fn prompt_buffer_from_arg<'a>(args: &mut [Value]) -> Option<LiveBuffer<'a>> {
     let arg = args.first_mut()?;
     let live_buf = buffer_builtins::reovim_tv_get_buf_from_arg(arg)?;
-    buffer_type_live(live_buf, BufferTypeKind::Prompt).then_some(live_buf)
+    live_buf
+        .has_type(BufferTypeKind::Prompt)
+        .then_some(live_buf)
 }
 
 pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {

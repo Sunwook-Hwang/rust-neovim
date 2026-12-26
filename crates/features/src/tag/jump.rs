@@ -164,12 +164,9 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             }
             if keep_help {
                 reovim_base::editor_globals::set_keep_help_flag(if preview != 0 {
-                    crate::value::window::eval_retired::reovim_window_help_buffer(*slot::<
-                        *mut c_void,
-                    >(
-                        saved_window,
-                        crate::value::window::WIN_BUFFER,
-                    ))
+                    reovim_base::typed_refs::LiveWindow::from_raw(saved_window)
+                        .and_then(|window| window.buffer())
+                        .is_some_and(|buffer| buffer.is_help())
                 } else {
                     *slot::<bool>(
                         *crate::value::window::host::current_buf(),

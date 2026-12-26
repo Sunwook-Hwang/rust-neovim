@@ -366,7 +366,7 @@ pub unsafe fn reovim_do_ecmd(
             let buffer = super::ranges::cur_buffer();
             if flags & 2 != 0 || reovim_base::editor_globals::keep_help_flag() {
                 super::help::prepare_help_buffer();
-            } else if !super::ex_cmds_retired::bt_help(super::ranges::cur_buffer()) {
+            } else if !super::ranges::live_buffer().is_help() {
                 crate::value::window::frame::direct::set_buflisted(1);
             }
             if buffer != super::ranges::cur_buffer() || reovim_aborting() {

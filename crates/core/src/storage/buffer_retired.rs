@@ -7,13 +7,14 @@
 //! `storage::buffer` ones. The C helpers `reovim_buffer_init_tick`, `_sort_list`,
 //! `_sort_completions` and `_in_use_error` are not ported: nothing names them any more.
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::buffer::{reovim_buffer_highest_number, reovim_buffer_type};
+use super::buffer::reovim_buffer_highest_number;
 use crate::value::window::frame;
 use core::{
     ffi::c_void,
     ptr,
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
+use reovim_base::typed_refs::{BufferTypeKind, LiveBuffer};
 
 use crate::decoration::ApiString;
 use crate::upcalls_l6_ui::{
@@ -117,23 +118,24 @@ pub use super::buffer::{
 };
 
 macro_rules! buffer_type {
-    ($($name:ident = $kind:literal,)*) => {$(
+    ($($name:ident = $kind:ident,)*) => {$(
         /// # Safety
         /// `buffer` is NULL or a live `buf_T`.
         #[unsafe(export_name = stringify!($name))]
         pub unsafe extern "C" fn $name(buffer: *mut c_void) -> bool {
-            // SAFETY: Caller passes NULL or a live `buf_T*`; `$kind` is a valid buffer type discriminant.
-            unsafe { reovim_buffer_type(buffer, $kind) }
+            // SAFETY: Caller passes NULL or a live `buf_T*`.
+            unsafe { LiveBuffer::from_raw(buffer) }
+                .is_some_and(|buffer| buffer.has_type(BufferTypeKind::$kind))
         }
     )*};
 }
 buffer_type! {
-    bt_help = 0,
-    bt_normal = 1,
-    bt_quickfix = 2,
-    bt_terminal = 3,
-    bt_prompt = 4,
-    bt_nofile = 5,
+    bt_help = Help,
+    bt_normal = Normal,
+    bt_quickfix = Quickfix,
+    bt_terminal = Terminal,
+    bt_prompt = Prompt,
+    bt_nofile = Nofile,
 }
 #[cfg(windows)]
 pub use frame::reovim_buflist_slash_adjust as buflist_slash_adjust;

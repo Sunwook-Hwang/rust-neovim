@@ -14,7 +14,7 @@ use reovim_state::typed_refs::{
 
 #[inline]
 fn is_prompt_buf(b: LiveBuffer<'_>) -> bool {
-    crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
+    b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
 }
 pub use crate::decoration::{ApiData, ApiDict, ApiObject, ApiPair, ApiString};
 use crate::paths::native::is_pathsep_nocolon;

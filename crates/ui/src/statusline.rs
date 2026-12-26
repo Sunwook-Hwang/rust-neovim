@@ -2482,10 +2482,7 @@ fn stl_basic_value(
                 }
             }
             b'q' => {
-                if crate::storage::buffer::buffer_type_live(
-                    buf_live,
-                    crate::storage::buffer::BufferTypeKind::Quickfix,
-                ) {
+                if buf_live.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix) {
                     v.text =
                         retired::reovim_status_quickfix_name(!win.read(win::LLIST_REF).is_null());
                 }

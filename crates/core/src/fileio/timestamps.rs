@@ -5,10 +5,7 @@ use crate::{
     environment::reovim_home_replace_save,
     filesystem::{fileinfo, os_isdir, os_path_exists},
     message,
-    storage::{
-        buffer,
-        undo::{self, file::reovim_undo_write_file, metadata::reovim_undo_hash},
-    },
+    storage::undo::{self, file::reovim_undo_write_file, metadata::reovim_undo_hash},
     value::window,
 };
 use core::{
@@ -210,7 +207,9 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         if !live_b.read(buf::TERMINAL).is_null()
             || full.is_null()
             || live_b.read(buf::MEMFILE).is_null()
-            || !buffer::reovim_buffer_type(b, 1)
+            || !live_b
+                .as_ref()
+                .has_type(reovim_base::typed_refs::BufferTypeKind::Normal)
             || live_b.read(buf::SAVING)
             || BUSY.load(Ordering::Relaxed)
         {

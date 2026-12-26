@@ -125,7 +125,7 @@ pub fn curbuf_reusable() -> bool {
     if !empty_or_unloaded {
         return false;
     }
-    let is_special_bt = super::host::buffer_type_live(buf, false);
+    let is_special_bt = buf.has_type(BufferTypeKind::Quickfix);
     let is_changed = super::host::is_buffer_changed(buf);
     should_reuse_buffer(
         has_full_name,
@@ -4363,7 +4363,7 @@ pub(super) fn do_buffer_ext(
                         if let Some(cand) = LiveBuffer::from_raw(buffer) {
                             if Some(cand) == super::host::curbuf_live()
                                 || cand.read(buf::LISTED) == 0
-                                || super::host::buffer_type_live(cand, false)
+                                || cand.has_type(BufferTypeKind::Quickfix)
                                 || cand.read(buf::SPLIT_LOCK) != 0
                             {
                                 buffer = ptr::null_mut();
@@ -4406,7 +4406,7 @@ pub(super) fn do_buffer_ext(
                     };
                     if live_cand.read(buf::HELP) == cur_help
                         && live_cand.read(buf::LISTED) != 0
-                        && !super::host::buffer_type_live(live_cand, false)
+                        && !live_cand.has_type(BufferTypeKind::Quickfix)
                         && live_cand.read(buf::SPLIT_LOCK) == 0
                     {
                         if !live_cand.read(buf::MEMFILE).is_null() {
@@ -4432,7 +4432,7 @@ pub(super) fn do_buffer_ext(
                     .find(|&cand| {
                         cand.read(buf::LISTED) != 0
                             && Some(cand) != super::host::curbuf_live()
-                            && !super::host::buffer_type_live(cand, false)
+                            && !cand.has_type(BufferTypeKind::Quickfix)
                             && cand.read(buf::SPLIT_LOCK) == 0
                     })
                     .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
@@ -4442,7 +4442,7 @@ pub(super) fn do_buffer_ext(
                 let next_or_prev = cur_buf.and_then(|b| b.next().or_else(|| b.prev()));
                 buffer = next_or_prev.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
                 if next_or_prev.is_some_and(|b| {
-                    super::host::buffer_type_live(b, false)
+                    b.has_type(BufferTypeKind::Quickfix)
                         || (Some(b) != super::host::curbuf_live() && b.read(buf::SPLIT_LOCK) != 0)
                 }) {
                     buffer = ptr::null_mut();

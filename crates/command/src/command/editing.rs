@@ -490,10 +490,8 @@ fn matches_command(command: i32, indices: &[usize]) -> bool {
 pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
     let old = cur_window();
     let tab = matches_command(e.cmdidx, &[15, 30, 14]);
-    if crate::storage::buffer::buffer_type_live(
-        live_buffer(),
-        crate::storage::buffer::BufferTypeKind::Quickfix,
-    ) && super::buffer_commands::modifier_tab() == 0
+    if live_buffer().has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix)
+        && super::buffer_commands::modifier_tab() == 0
     {
         if e.cmdidx == id(20) {
             e.set_cmdidx(id(13));

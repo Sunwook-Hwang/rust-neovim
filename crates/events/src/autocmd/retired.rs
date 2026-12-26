@@ -93,7 +93,6 @@ pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 pub(super) use crate::paths::retired::entry_path_tail as path_tail;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_enter as prof_child_enter;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_exit as prof_child_exit;
-pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_prompt as bt_prompt;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;

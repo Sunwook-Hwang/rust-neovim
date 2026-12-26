@@ -464,7 +464,6 @@ pub(super) use crate::profile_retired::script_line_exec;
 use crate::runtime::retired::c_estack_sfile as estack_sfile;
 pub(super) use crate::search::patterns::retired::entry_restore_last_search_pattern as restore_last_search_pattern;
 pub(super) use crate::search::patterns::retired::entry_save_last_search_pattern as save_last_search_pattern;
-pub(super) use crate::storage::buffer_retired::bt_prompt;
 pub(crate) use crate::storage::memline::native::goto_byte;
 pub(super) use crate::storage::memline::native::ml_delete;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;

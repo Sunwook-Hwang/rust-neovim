@@ -15,7 +15,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_wait_return as wait_return,
     reovim_upcall_l2_chg_window_redraw_line as window_redraw_line,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite, reovim_upcall_l2_undo_msg_end as msg_end,
-    reovim_upcall_l2_undo_msg_start as msg_start, reovim_upcall_l2s_buffer_type as buffer_type,
+    reovim_upcall_l2_undo_msg_start as msg_start,
     reovim_upcall_l2s_storage_open_file as storage_open_file,
     reovim_upcall_l2s_storage_set_flags as storage_set_flags,
     reovim_upcall_l3_check_linecomment as check_linecomment,

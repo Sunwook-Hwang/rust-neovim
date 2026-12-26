@@ -1,14 +1,12 @@
 //! Window/history lookup and entry line adjustment reuse canonical Quickfix owners.
-use super::{
-    Entry, Stack, lifecycle,
-    open::{self, BufType},
-    properties, retired,
-};
+use super::{Entry, Stack, lifecycle, open, properties, retired};
 use crate::options::field;
 use crate::value::TypedPayload;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef, buf, win};
+use reovim_state::typed_refs::{
+    BufferRef, BufferTypeKind, LiveBuffer, LiveWindow, WindowRef, buf, win,
+};
 
 /// Pure Safe Rust line-number adjustment for a single quickfix entry when lines
 /// `first..=last` change by `amount` (or are deleted when `amount == i32::MAX`)
@@ -44,7 +42,7 @@ fn sync_reference(p: LiveWindow<'_>) {
         for win_ref in reovim_base::live_state::windows() {
             if win_ref.read(win::LLIST_REF).cast::<Stack>() == s
                 && LiveBuffer::from_raw(win_ref.read(win::BUFFER).cast())
-                    .is_some_and(|b| open::is_type(b, BufType::Quickfix))
+                    .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
             {
                 win_ref.raw().write(win::LHISTORY, p.read(win::LHISTORY));
                 return;

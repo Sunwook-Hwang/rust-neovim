@@ -20,7 +20,7 @@ use reovim_base::live_state;
 use reovim_base::{
     arena::TabpageId,
     editor_globals,
-    typed_refs::{BufferRef, LiveBuffer, LiveWindow, LiveWindowMut},
+    typed_refs::{BufferRef, BufferTypeKind, LiveBuffer, LiveWindow, LiveWindowMut, buf},
 };
 use std::{cell::RefCell, ffi::CString};
 #[repr(C)]
@@ -154,8 +154,10 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
         }
         save.window_handle = *field::<i32>(*current, WINDOW[0]);
         save.previous_window = live_state::previous_window().map_or(0, LiveWindow::handle);
-        if super::retired::bt_prompt(*current_buffer) {
-            save.prompt = *field::<i32>(*current_buffer, BUFFER[0]);
+        if let Some(buffer) = live_state::current_buffer()
+            && buffer.has_type(BufferTypeKind::Prompt)
+        {
+            save.prompt = buffer.read(buf::PROMPT_INSERT);
         }
         if !win.is_null() {
             save.window_index = -1;
@@ -255,8 +257,10 @@ fn restore(save: &mut AutoCommandSave) {
             };
             *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
             super::retired::entering_window(*current);
-            if super::retired::bt_prompt(*buffer) {
-                *field::<i32>(*buffer, BUFFER[0]) = save.prompt;
+            if let Some(mut buffer) = live_state::current_buffer_mut()
+                && buffer.as_ref().has_type(BufferTypeKind::Prompt)
+            {
+                buffer.write(buf::PROMPT_INSERT, save.prompt);
             }
             live_state::set_previous_window(
                 LiveWindow::from_raw(super::retired::win_find_by_handle(save.previous_window))

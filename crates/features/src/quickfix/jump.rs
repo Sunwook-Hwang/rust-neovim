@@ -7,9 +7,8 @@ use crate::{
     fold, search::patterns, storage::buffer::reovim_buffer_current_no_write, value::window,
 };
 use core::{ffi::CStr, ptr};
-use open::BufType;
 use reovim_base::option_text::OverriddenOption;
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveWindow, buf, win};
 
 pub(super) const BUFFER_WINDOWS: usize = 136;
 const FOLD_QUICKFIX: u32 = 32;
@@ -262,7 +261,7 @@ fn usable_window(
     }
     let single_qf_win = window::host::firstwin_live().map(LiveWindow::raw)
         == window::host::lastwin_live().map(LiveWindow::raw)
-        && window::host::curbuf_live().is_some_and(|b| open::is_type(b, BufType::Quickfix));
+        && window::host::curbuf_live().is_some_and(|b| b.has_type(BufferTypeKind::Quickfix));
     if single_qf_win || !usable || new {
         let Some(blanked) = open::reovim_qf_open_file(reference) else {
             return false;
@@ -387,7 +386,7 @@ fn edit_buffer(
                     && pw.read(win::FIXBUF) == 0
                     && pw
                         .buffer()
-                        .is_none_or(|b| !open::is_type(b, BufType::Quickfix))
+                        .is_none_or(|b| !b.has_type(BufferTypeKind::Quickfix))
             })
             .map(LiveWindow::as_ptr);
         (
@@ -523,7 +522,7 @@ fn open_window(
     };
     let in_help_win = window::host::curwin_live()
         .and_then(LiveWindow::buffer)
-        .is_some_and(|b| open::is_type(b, BufType::Help));
+        .is_some_and(|b| b.has_type(BufferTypeKind::Help));
     if entry.kind == ENTRY_KIND_HELP
         && (!in_help_win || window::host::tab_modifier_val() != 0)
         && !help_window(stack, new, opened)
@@ -533,7 +532,7 @@ fn open_window(
     if !snapshot.ensure_unchanged(stack, entry.key.get()) {
         return OpenWindowStatus::ListChanged;
     }
-    if window::host::curbuf_live().is_some_and(|b| open::is_type(b, BufType::Quickfix)) && !*opened
+    if window::host::curbuf_live().is_some_and(|b| b.has_type(BufferTypeKind::Quickfix)) && !*opened
     {
         if entry.buffer == 0 {
             return OpenWindowStatus::SkipBuffer;

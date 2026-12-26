@@ -72,7 +72,6 @@ pub(crate) use crate::value::mbyte::retired::mb_strnicmp;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
-pub(crate) use crate::storage::buffer_retired::bt_prompt;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;

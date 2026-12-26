@@ -2193,11 +2193,10 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                         let mut result = 1;
                         let live_buf =
                             crate::value::window::host::curbuf_live().expect("live curbuf");
-                        let buffer = live_buf.as_ptr();
                         if !resized
                             && live_buf.read(buf::WINDOWS) == 1
                             && live_buf.read(buf::FNAME).is_null()
-                            && crate::storage::buffer::reovim_buffer_type(buffer, 5)
+                            && live_buf.has_type(reovim_base::typed_refs::BufferTypeKind::Nofile)
                             && live_buf.read_cstr_bytes(buf::HIDDEN).first().copied() == Some(b'w')
                         {
                             crate::value::window::reovim_buf_clear();

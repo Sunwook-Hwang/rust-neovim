@@ -6,7 +6,6 @@ use crate::{
         self, OptionData, OptionString, OptionValue,
         ids::{K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_FOLDMETHOD, K_OPT_SWAPFILE},
     },
-    storage::buffer::{BufferTypeKind, buffer_type_live},
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as reovim_do_ecmd,
     value::window::{self, host},
 };
@@ -15,29 +14,9 @@ use core::{
     ptr,
 };
 use reovim_base::arena::TabpageId;
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveWindow, win};
 
 const USE_LAST: u32 = 32;
-
-/// Typed Neovim buffer-type discriminator matching `BufferTypeKind` (`Help`, `Normal`, `Quickfix`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BufType {
-    Help = 0,
-    Normal = 1,
-    Quickfix = 2,
-}
-
-impl BufType {
-    /// Converts this quickfix-facing discriminator to the core [`BufferTypeKind`].
-    #[inline]
-    pub(super) const fn into_kind(self) -> BufferTypeKind {
-        match self {
-            Self::Help => BufferTypeKind::Help,
-            Self::Normal => BufferTypeKind::Normal,
-            Self::Quickfix => BufferTypeKind::Quickfix,
-        }
-    }
-}
 
 /// Pure Safe Rust split-flag builder for opening a new quickfix/location window.
 #[inline]
@@ -75,10 +54,6 @@ pub(crate) const fn qf_should_resize_height(
     target != height && height + hsep + status_height + tabline_height < cmdline_row
 }
 
-pub(super) fn is_type(b: LiveBuffer<'_>, t: BufType) -> bool {
-    buffer_type_live(b, t.into_kind())
-}
-
 fn reset() {
     if let Some(mut curwin) = host::curwin_live_mut() {
         curwin.write(win::SCROLLBIND, 0);
@@ -96,13 +71,18 @@ pub(super) fn find_help_window<'a>() -> Option<LiveWindow<'a>> {
 }
 
 pub(super) fn shows_help(window: &LiveWindow<'_>) -> bool {
-    window.buffer().is_some_and(|b| is_type(b, BufType::Help))
+    window
+        .buffer()
+        .is_some_and(|b| b.has_type(BufferTypeKind::Help))
 }
 
 /// Finds the first normal-buffer window in the current tabpage.
 pub fn reovim_qf_open_find_normal() -> *mut c_void {
     host::windows_live_iter()
-        .find(|w| w.buffer().is_some_and(|b| is_type(b, BufType::Normal)))
+        .find(|w| {
+            w.buffer()
+                .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
+        })
         .map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
@@ -166,7 +146,10 @@ fn find_location_target_win<'a>(number: i32) -> Option<LiveWindow<'a>> {
     let start = host::curwin_live()?;
     let mut cur = start;
     loop {
-        if cur.buffer().is_some_and(|b| is_type(b, BufType::Normal)) {
+        if cur
+            .buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
+        {
             return Some(cur);
         }
         cur = cur.prev().or_else(host::lastwin_live)?;
@@ -199,7 +182,8 @@ fn find_quick_file_target<'a>(number: i32) -> Option<LiveWindow<'a>> {
             return Some(w);
         }
         w = w.prev().or_else(host::lastwin_live)?;
-        if w.buffer().is_some_and(|b| is_type(b, BufType::Quickfix))
+        if w.buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
             && w.read(win::LLIST_REF).is_null()
         {
             if host::switchbuf_flags_val() & USE_LAST != 0
@@ -217,7 +201,8 @@ fn find_quick_file_target<'a>(number: i32) -> Option<LiveWindow<'a>> {
         if alternate.is_none()
             && w.read(win::PREVIEW) == 0
             && w.read(win::FIXBUF) == 0
-            && w.buffer().is_some_and(|b| is_type(b, BufType::Normal))
+            && w.buffer()
+                .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
         {
             alternate = Some(w);
         }
@@ -327,7 +312,7 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
         {
             (*s).buffer = curbuf.number();
         }
-        if !host::curbuf_live().is_some_and(|cur| is_type(cur, BufType::Quickfix)) {
+        if !host::curbuf_live().is_some_and(|cur| cur.has_type(BufferTypeKind::Quickfix)) {
             set_options();
         }
         if let Some(curwin) = host::curwin_live()
@@ -387,10 +372,7 @@ pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BufType, build_local_option_value, qf_ecmd_flags, qf_should_resize_height, qf_split_flags,
-    };
-    use crate::storage::buffer::BufferTypeKind;
+    use super::{build_local_option_value, qf_ecmd_flags, qf_should_resize_height, qf_split_flags};
 
     #[test]
     fn qf_open_flag_and_resize_helpers_match_vim_rules() {
@@ -406,10 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn buftype_and_local_option_helpers_map_safely() {
-        assert_eq!(BufType::Help.into_kind(), BufferTypeKind::Help);
-        assert_eq!(BufType::Normal.into_kind(), BufferTypeKind::Normal);
-        assert_eq!(BufType::Quickfix.into_kind(), BufferTypeKind::Quickfix);
+    fn local_option_helpers_map_safely() {
         assert_eq!(build_local_option_value(None).kind, 0);
         assert_eq!(build_local_option_value(Some(c"quickfix")).kind, 2);
     }

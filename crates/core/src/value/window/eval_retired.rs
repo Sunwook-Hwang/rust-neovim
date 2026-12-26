@@ -275,7 +275,6 @@ pub(crate) extern "C" fn reovim_window_send_viewport(
         delta,
     )
 }
-pub use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as reovim_window_help_buffer;
 pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
     ui_call_win_pos(
         i64::from(live_win.read(win::GRID_HANDLE)),

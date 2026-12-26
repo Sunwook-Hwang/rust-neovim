@@ -8,7 +8,7 @@ use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 use reovim_base::diff_store::DiffLine;
-use reovim_state::typed_refs::{LiveWindow, WindowRef, win as win_fields};
+use reovim_state::typed_refs::{BufferTypeKind, LiveWindow, WindowRef, win as win_fields};
 
 // Verified offsets and constants from the retired `drawline.c` winline host table.
 const WINDOW_OLD_FIRST: usize = 172;
@@ -944,7 +944,9 @@ pub(super) fn reovim_winline_highlights(
         if sign_attr > 0 {
             line.line_attribute = group(sign_attr);
         }
-        if crate::storage::buffer::reovim_buffer_type(buffer, 2)
+        if live_win
+            .buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
             && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(w) == n
         {
             line.line_attribute = attribute(win, QUICKFIX_ATTR);

@@ -9,8 +9,8 @@ use reovim_base::click_table::ClickArea;
 use reovim_base::float_config::{FloatConfig, RelativeTo, WinStyle, border_differs};
 use reovim_base::live_state;
 use reovim_base::typed_refs::{
-    BufferRef, FrameLayout, GridViewTag, LiveBuffer, LiveWindow, LiveWindowMut, ScreenGridTag,
-    WindowRef,
+    BufferRef, BufferTypeKind, FrameLayout, GridViewTag, LiveBuffer, LiveWindow, LiveWindowMut,
+    ScreenGridTag, WindowRef,
 };
 use reovim_base::window_store::replace_config;
 use std::ffi::CString;
@@ -2331,7 +2331,7 @@ fn leaving_window(live_win: Option<LiveWindowMut<'_>>) {
     let Some(buffer) = live_win.as_ref().buffer() else {
         return;
     };
-    if !super::host::prompt(buffer) || super::host::is_window_aucmd(live_win.as_ref()) {
+    if !buffer.has_type(BufferTypeKind::Prompt) || super::host::is_window_aucmd(live_win.as_ref()) {
         return;
     }
     let Some(mut live_buf) = live_win.linked_mut::<BufferTag>(win::BUFFER) else {
@@ -2365,7 +2365,7 @@ fn entering_window(live_win: Option<LiveWindow<'_>>) {
         return;
     };
     let is_aucmd = super::host::is_window_aucmd(live_win);
-    if !super::host::prompt(buffer) || is_aucmd {
+    if !buffer.has_type(BufferTypeKind::Prompt) || is_aucmd {
         return;
     }
     let insert = buffer.read(buf::PROMPT_INSERT);
@@ -3668,7 +3668,7 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
             super::host::reset_syntax(w.as_ptr());
         }
         if let Some(mut b) = w.linked_mut::<BufferTag>(win::BUFFER)
-            && super::host::buffer_type_live(b.as_ref(), false)
+            && b.as_ref().has_type(BufferTypeKind::Quickfix)
             && b.read(buf::WINDOWS) == 1
         {
             b.write(buf::LISTED, 0);
@@ -5239,7 +5239,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
     }
     let quickfix = live_win
         .buffer()
-        .is_some_and(|b| super::host::buffer_type_live(b, false));
+        .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix));
     if !quickfix && let Some(cur_tab) = reovim_base::live_state::current_tab() {
         clear_snapshot_live(cur_tab, super::SNAPSHOT_QUICKFIX);
     }
@@ -5401,7 +5401,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
                 aw.read(win::PREVIEW) != 0
                     || aw
                         .buffer()
-                        .is_some_and(|b| super::host::buffer_type_live(b, false))
+                        .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
             }) {
                 loop {
                     alternate = LiveWindow::from_raw(alternate)
@@ -5415,7 +5415,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
                         && aw.read(win::PREVIEW) == 0
                         && !aw
                             .buffer()
-                            .is_some_and(|b| super::host::buffer_type_live(b, false))
+                            .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
                         && !(aw.is_floating() && (aw.is_hidden() || !aw.is_focusable()))
                     {
                         super::host::set_current_win(alternate);
@@ -6640,7 +6640,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
             return;
         }
         13 => {
-            if super::host::curbuf_live().is_some_and(|b| super::host::buffer_type_live(b, false)) {
+            if super::host::curbuf_live().is_some_and(|b| b.has_type(BufferTypeKind::Quickfix)) {
                 eval_retired::reovim_window_view_quickfix();
             }
             return;
@@ -6655,7 +6655,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 super::host::reset_visual_and_resel();
                 if command == 110
                     || super::host::curbuf_live()
-                        .is_some_and(|b| super::host::buffer_type_live(b, false))
+                        .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
                 {
                     let decimal = WindowDecimal::new(i64::from(count));
                     let prefix = if count != 0 { decimal.digits() } else { &[] };

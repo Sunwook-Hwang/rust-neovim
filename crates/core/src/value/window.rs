@@ -291,7 +291,9 @@ use reovim_base::arena::{BufferId, FrameId, WindowId};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
 use reovim_base::tabpage_store::TabLayout;
-use reovim_base::typed_refs::{FrameLayout, LiveWindow, LiveWindowMut, WindowRef, buf, win};
+use reovim_base::typed_refs::{
+    BufferTypeKind, FrameLayout, LiveWindow, LiveWindowMut, WindowRef, buf, win,
+};
 
 fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
     is_current || (!hidden && focusable)
@@ -736,8 +738,8 @@ fn get_win_info_live(
     let (bufnr, terminal, quick) = if let Some(buf) = wp.buffer() {
         (
             buf.number(),
-            host::buffer_type_live(buf, true),
-            host::buffer_type_live(buf, false),
+            buf.has_type(BufferTypeKind::Terminal),
+            buf.has_type(BufferTypeKind::Quickfix),
         )
     } else {
         (0, false, false)
@@ -970,7 +972,7 @@ pub fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let flags = if let Some(win) = wp {
         let is_quickfix_buf = win
             .buffer()
-            .is_some_and(|b| host::buffer_type_live(b, false));
+            .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix));
         let is_command = win.as_ptr() == host::command_win_ptr();
         let is_autocmd = host::is_window_aucmd(win);
         WindowTypeFlags {
@@ -3031,7 +3033,7 @@ pub mod host {
 
     #[inline]
     pub fn is_buffer_help(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-        crate::upcalls_l2_storage::buffer_type_live(b, 0)
+        b.is_help()
     }
 
     #[inline]

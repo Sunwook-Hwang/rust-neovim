@@ -946,12 +946,7 @@ pub(crate) fn reovim_apply_cursorline_highlight(live_win: LiveWindow<'_>, line: 
     line.cursorline_attribute = window_attribute(live_win, CURSORLINE_HIGHLIGHT);
     let is_quickfix = live_win
         .read_linked::<reovim_state::typed_refs::BufferTag>(win::BUFFER)
-        .is_some_and(|b| {
-            crate::storage::buffer::buffer_type_live(
-                b,
-                crate::storage::buffer::BufferTypeKind::Quickfix,
-            )
-        });
+        .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix));
     // SAFETY: Highlight table, screen state, and quickfix queries run on the main editor thread.
     unsafe {
         let attrs = attribute_entry(line.cursorline_attribute);

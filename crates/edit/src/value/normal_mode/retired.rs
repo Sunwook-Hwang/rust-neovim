@@ -159,7 +159,7 @@ use super::reovim_nv_put as nv_put;
 use super::reovim_nv_record as nv_record;
 
 pub(super) use crate::storage::buffer_retired::buf_hide;
-use crate::storage::buffer_retired::{bt_prompt, bt_quickfix, buflist_getfile, fileinfo};
+use crate::storage::buffer_retired::{buflist_getfile, fileinfo};
 pub(super) use crate::value::expression::evaluator::prompt::prompt_invoke_callback;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).

@@ -18,10 +18,6 @@ macro_rules! check_upcall_l2s {
 }
 
 check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_type,
-    unsafe extern "C-unwind" fn(*mut c_void, i32) -> bool
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_buffer_init_tick,
     unsafe extern "C-unwind" fn(*mut c_void)
 );
@@ -52,14 +48,6 @@ check_upcall_l2s!(
 check_upcall_l2s!(
     reovim_upcall_l2s_do_modelines,
     unsafe extern "C-unwind" fn(i32)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_bt_prompt,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_bt_help,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_bt_nofilename,

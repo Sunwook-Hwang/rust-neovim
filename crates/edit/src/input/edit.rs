@@ -1,7 +1,7 @@
 //! Replace-stack ownership, replay text and literal input use the Rust input kernels.
 use crate::{decoration::ApiString, value::mbyte::Position};
 use core::{cell::RefCell, ffi::c_void, ptr};
-use reovim_base::yank_register::RegisterLine;
+use reovim_base::{typed_refs::BufferTypeKind, yank_register::RegisterLine};
 pub(crate) const PROMPT_TEXT_OFFSET: usize = 11176;
 pub(crate) const BYTE_LIMIT: usize = 21;
 pub(crate) const ZERO_KEY: i32 = -22783;
@@ -293,6 +293,11 @@ use reovim_base::window_cursor::{
 #[allow(unused_imports)]
 pub(crate) use crate::value::mbyte::retired::pack_unicode_property;
 pub use crate::value::mbyte::retired::reovim_input_unicode_property;
+
+/// Whether the current buffer is of the type `kind`.
+fn current_buffer_has_type(kind: BufferTypeKind) -> bool {
+    crate::value::window::host::curbuf_live().is_some_and(|buffer| buffer.has_type(kind))
+}
 
 fn buffer() -> *mut u8 {
     // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.

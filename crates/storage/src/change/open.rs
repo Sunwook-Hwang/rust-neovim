@@ -770,15 +770,13 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
         let mut prompt_moved: Vec<u8> = Vec::new();
         let result = 'edit: {
             if dir != retired::FORWARD {
-                let b = current();
-                if retired::buffer_type(b, 4)
-                    && LiveBuffer::from_raw(b).is_some_and(|buffer| {
-                        buffer
+                if reovim_base::live_state::current_buffer().is_some_and(|buffer| {
+                    buffer.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
+                        && buffer
                             .mark_position(reovim_base::buffer_marks::BufferMark::PROMPT)
                             .line
                             == cursor().line
-                    })
-                {
+                }) {
                     let text = memline::reovim_ml_get(cursor().line);
                     let prompt = retired::prompt_text();
                     let len = string_len(prompt);

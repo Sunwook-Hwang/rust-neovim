@@ -105,7 +105,6 @@ pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv
 #[cfg(any(target_os = "macos", windows))]
 use crate::paths::retired::entry_path_fix_case as path_fix_case;
 pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;
-pub(super) use crate::storage::buffer_retired::bt_help;
 pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;

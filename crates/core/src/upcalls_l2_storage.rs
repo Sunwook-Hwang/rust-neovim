@@ -13,7 +13,6 @@ use reovim_base::typed_refs::LiveBufferMut;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- buffer & buffer_retired ---
-    pub fn reovim_upcall_l2s_buffer_type(b: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2s_buffer_init_tick(b: *mut c_void);
     pub safe fn reovim_upcall_l2s_buffer_reset_title();
     pub fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
@@ -22,8 +21,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_buffer_last_title_value(icon: bool) -> *mut *mut u8;
     pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
     pub safe fn reovim_upcall_l2s_do_modelines(flags: i32);
-    pub fn reovim_upcall_l2s_bt_prompt(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_bt_help(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_bt_nofilename(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buf_ensure_loaded(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buflist_add(filename: *mut u8, flags: i32) -> i32;
@@ -141,12 +138,4 @@ unsafe extern "Rust" {
         nr: i32,
         fname_out: *mut *mut u8,
     ) -> i32;
-}
-
-/// Safe L1 -> L2 wrapper for checking a live buffer's `buftype` kind.
-#[inline]
-pub(crate) fn buffer_type_live(b: reovim_base::typed_refs::LiveBuffer<'_>, kind: i32) -> bool {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread; `reovim_upcall_l2s_buffer_type`
-    // reads `b_p_bt` without mutating or retaining the pointer.
-    unsafe { reovim_upcall_l2s_buffer_type(b.as_ptr(), kind) }
 }

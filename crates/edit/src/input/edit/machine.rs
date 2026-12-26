@@ -1,7 +1,7 @@
 //! Insert state machine composes completion, literal and movement kernels.
-use super::{controller::InsertState, cursor};
+use super::{controller::InsertState, current_buffer_has_type, cursor};
 use crate::input::{buffer, complete, state::VimState};
-use reovim_base::own_work::Script;
+use reovim_base::{own_work::Script, typed_refs::BufferTypeKind};
 /// Every former `EntryHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&EntryHost` pointers.
 /// `kOptFdoFlagInsert`.
@@ -258,7 +258,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
         if !buffer::reovim_char_avail() {
             close_folds();
         }
-        if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4) {
+        if current_buffer_has_type(BufferTypeKind::Prompt) {
             super::text::reovim_init_prompt((*s).pending_command);
             (*s).pending_command = 0;
         }

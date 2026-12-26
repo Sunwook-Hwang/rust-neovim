@@ -1,16 +1,13 @@
 //! Ex address domains and count parsing borrow live Native state.
+use crate::allocation::{reovim_xcalloc, reovim_xfree};
 pub use crate::value::abi_types::Exarg;
-use crate::{
-    allocation::{reovim_xcalloc, reovim_xfree},
-    storage::buffer::{BufferTypeKind, buffer_type_live},
-};
 use core::{
     ffi::{CStr, c_void},
     iter, mem, ptr, slice,
 };
 use reovim_base::{arena::TabpageId, text::getdigits_i32_bytes};
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, win};
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveBufferMut, LiveWindow, alist, win};
 
 #[inline(always)]
 pub(crate) fn first_buffer() -> *mut *mut c_void {
@@ -149,8 +146,7 @@ pub(super) fn last_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
 }
 
 fn curbuf_is_quickfix() -> bool {
-    crate::value::window::host::curbuf_live()
-        .is_some_and(|b| buffer_type_live(b, BufferTypeKind::Quickfix))
+    crate::value::window::host::curbuf_live().is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
 }
 
 pub(crate) extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {

@@ -223,7 +223,6 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
     pub fn reovim_upcall_l2s_update_unload(buf: *mut c_void, reload: bool);

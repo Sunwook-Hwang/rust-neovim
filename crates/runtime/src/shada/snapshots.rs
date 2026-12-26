@@ -2,7 +2,6 @@
 use super::{history::*, parse::dupz_bytes, *};
 use crate::{
     search::patterns::state::remembered_pattern,
-    storage::buffer::{BufferTypeKind, buffer_type_live},
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
@@ -10,7 +9,9 @@ use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::jump_list::Jump;
 use reovim_base::registers::{self, Slot};
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf};
+use reovim_base::typed_refs::{
+    BufferTag, BufferTypeKind, FieldOffset, LiveBuffer, LiveBufferMut, buf,
+};
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
 };
@@ -126,8 +127,8 @@ pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet
     };
     buf.read(buf::FULL_NAME).is_null()
         || (buf.read(buf::LISTED) == 0 && buf.read(buf::OPTIONS_INITIALIZED))
-        || buffer_type_live(buf, BufferTypeKind::Quickfix)
-        || buffer_type_live(buf, BufferTypeKind::Terminal)
+        || buf.has_type(BufferTypeKind::Quickfix)
+        || buf.has_type(BufferTypeKind::Terminal)
         || set.contains(&(buf.as_ptr() as usize))
 }
 pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {

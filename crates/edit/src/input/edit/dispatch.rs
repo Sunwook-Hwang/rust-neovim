@@ -1,7 +1,7 @@
 //! Insert key dispatch composes Rust controllers; viewport and command services keep their owners.
-use super::controller::InsertState;
+use super::{controller::InsertState, current_buffer_has_type};
 use crate::input::{buffer, complete};
-use reovim_base::window_cursor::cursor;
+use reovim_base::{typed_refs::BufferTypeKind, window_cursor::cursor};
 /// Every former `DispatchHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&DispatchHost` pointers.
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
@@ -230,16 +230,11 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                         (*s).no_move = true;
                         return 0;
                     }
-                    if raw == 3
-                        && crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
-                    {
+                    if raw == 3 && current_buffer_has_type(BufferTypeKind::Prompt) {
                         if crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(
                             (&raw const crate::value::expression::evaluator::retired::hosts::reovim_prompt_host).cast(),
                         ) {
-                            if !crate::storage::buffer::reovim_buffer_type(
-                                super::buffer().cast(),
-                                4
-                            ) {
+                            if !current_buffer_has_type(BufferTypeKind::Prompt) {
                                 return 0;
                             }
                         } else {
@@ -328,7 +323,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                 }
             }
             23 => {
-                if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
+                if current_buffer_has_type(BufferTypeKind::Prompt)
                     && reovim_base::editor_globals::mod_mask() & 2 == 0
                 {
                     buffer::reovim_stuff_char(23);
@@ -452,9 +447,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                 if key == K_KENTER {
                     (*s).character = 13;
                 }
-                if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 2)
-                    && (*s).character == 13
-                {
+                if current_buffer_has_type(BufferTypeKind::Quickfix) && (*s).character == 13 {
                     let command = if (*(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(LOCATION_LIST)
@@ -470,12 +463,12 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                     reovim_base::editor_globals::set_cmdwin_result(13);
                     return 0;
                 } else if reovim_base::editor_globals::mod_mask() & 2 == 0
-                    && crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
+                    && current_buffer_has_type(BufferTypeKind::Prompt)
                 {
                     crate::value::expression::evaluator::prompt::reovim_prompt_submit(
                         (&raw const crate::value::expression::evaluator::retired::hosts::reovim_prompt_host).cast(),
                     );
-                    if !crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4) {
+                    if !current_buffer_has_type(BufferTypeKind::Prompt) {
                         return 0;
                     }
                 } else {

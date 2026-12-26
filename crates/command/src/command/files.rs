@@ -141,10 +141,7 @@ pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
     }
     if e.cmdidx == id(5)
         && e.arg().is_empty()
-        && crate::storage::buffer::buffer_type_live(
-            live_buffer(),
-            crate::storage::buffer::BufferTypeKind::Prompt,
-        )
+        && live_buffer().has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
     {
         crate::message::emsg_cstr(c"cannot :edit a prompt buffer");
         return;

@@ -38,7 +38,9 @@ use core::{
 };
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::{self, BufferNumber};
-use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowTag, win};
+use reovim_state::typed_refs::{
+    BufferTypeKind, FieldOffset, LiveBuffer, LiveWindow, WindowTag, win,
+};
 
 #[inline]
 pub(super) fn get_region_bytecount(
@@ -117,7 +119,7 @@ pub(super) fn all_tab_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
 #[inline]
 pub(super) fn shows_qf_buf(w: LiveWindow<'_>) -> bool {
     w.buffer()
-        .is_some_and(|b| super::open::is_type(b, super::open::BufType::Quickfix))
+        .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
 }
 
 pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
