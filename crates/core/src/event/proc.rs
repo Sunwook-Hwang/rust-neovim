@@ -1,16 +1,17 @@
 //! Process lifetime, wait/kill policy and exit event sequencing.
 use super::{
     libuv_proc_host,
-    loop_state::{self, LiveEventLoop},
+    loop_state::{self, LiveEventLoop, main_loop},
     multiqueue as q, proc_host, rstream, rstream_host, stream,
 };
+use crate::os_shell::reovim_shell_free_argv;
 use crate::runtime_rs::uv::legacy;
-use crate::{allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv};
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::c_void,
     mem::{self, MaybeUninit, offset_of},
-    ptr, slice,
+    ptr,
+    sync::atomic::{AtomicI32, Ordering},
 };
 use reovim_base::typed_refs::TypedRef;
 
@@ -175,12 +176,6 @@ impl<'a> LiveProc<'a> {
     pub(crate) fn err_stream(self) -> rstream::LiveRStream<'a> {
         rstream::LiveRStream::from_ref(&self.raw().err)
     }
-
-    #[inline(always)]
-    fn loop_handle(self) -> Option<LiveEventLoop<'a>> {
-        // SAFETY: `LiveProc<'a>` guarantees its `loop` pointer is a live `Loop`.
-        unsafe { LiveEventLoop::from_raw(self.raw().loop_.get()) }
-    }
 }
 
 fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option<i64> {
@@ -195,15 +190,26 @@ fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option
     (next > 0).then_some(next)
 }
 
-/// Removes the first occurrence of `target` from `items`, shifting tail left.
-/// Returns the new slice length when found, or `None` if absent.
-fn remove_child_slot<T: Copy + PartialEq>(items: &mut [T], target: T) -> Option<usize> {
-    let idx = items.iter().position(|item| *item == target)?;
-    let last = items.len() - 1;
-    if idx < last {
-        items.copy_within(idx + 1.., idx);
-    }
-    Some(last)
+thread_local! {
+    /// The running child processes, in the order of their start. `proc_spawn` puts a process in, whose caller keeps
+    /// it until the close callback; `proc_decref` takes it out before that callback.
+    static CHILDREN: RefCell<Vec<LiveProc<'static>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The child process at `index` of the running ones.
+pub fn child_at(index: usize) -> Option<*mut c_void> {
+    CHILDREN.with_borrow(|children| children.get(index).map(|child| child.as_ptr()))
+}
+
+fn remove_child(lp: LiveProc<'_>) {
+    CHILDREN.with_borrow_mut(|children| {
+        if !children.is_empty() {
+            let at = children
+                .iter()
+                .position(|child| ptr::eq(child.raw(), lp.raw()));
+            children.remove(at.expect("proc missing from loop children"));
+        }
+    });
 }
 
 fn should_ignore_closed_during_teardown(
@@ -297,26 +303,15 @@ unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
 /// # Safety
 /// Caller passes a live `Proc` registered in its `Loop::children` on the event loop thread.
 pub unsafe extern "C" fn reovim_event_proc_decref(p: *mut c_void) {
-    // SAFETY: Caller guarantees `p` is a live `Proc` registered in its `Loop::children`.
+    // SAFETY: Caller guarantees `p` is a live `Proc` that `proc_spawn` started.
     unsafe {
         let Some(lp) = LiveProc::from_raw(p) else {
             return;
         };
-        let count = lp.dec_ref();
-        if count != 0 {
+        if lp.dec_ref() != 0 {
             return;
         }
-        let Some(ev_loop) = lp.loop_handle() else {
-            return;
-        };
-        let size = ev_loop.raw().children_size.get();
-        let items = ev_loop.raw().children_items.get();
-        if !items.is_null() && size > 0 {
-            let children = slice::from_raw_parts_mut(items, size);
-            let new_size =
-                remove_child_slot(children, lp.as_ptr()).expect("proc missing from loop children");
-            ev_loop.raw().children_size.set(new_size);
-        }
+        remove_child(lp);
         dispatch(lp.raw().events.get(), close_event_native, lp.as_ptr());
     }
 }
@@ -326,7 +321,7 @@ fn close_live(lp: LiveProc<'_>) {
     let closed = raw.closed.get();
     let detach = raw.detach.get();
     if should_ignore_closed_during_teardown(
-        proc_host::proc_hf::tearing_down().load(core::sync::atomic::Ordering::Relaxed),
+        proc_host::proc_hf::tearing_down().load(Ordering::Relaxed),
         closed,
         detach,
         kind == Some(ProcKind::Pty),
@@ -370,37 +365,14 @@ fn stop_live(lp: LiveProc<'_>) {
         }
         None => {}
     }
-    if let Some(ev_loop) = lp.loop_handle() {
-        // SAFETY: `ev_loop` owns an initialized `CHILDREN_KILL_TIMER` on the event loop thread.
-        unsafe {
-            legacy::start_timer(
-                ev_loop.children_kill_timer_ptr(),
-                legacy::process_kill_timer,
-                2000,
-                0,
-            );
-        }
+    if let Some(ev_loop) = main_loop() {
+        ev_loop.start_children_kill_timer();
     }
 }
-/// # Safety
-/// Invoked by libuv kill timer on the event loop thread with a live `Loop` owner.
-pub unsafe extern "C" fn reovim_event_proc_children_kill_cb(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv kill timer on the event loop thread with live `Loop` owner.
-    unsafe {
-        let Some(ev_loop) = LiveEventLoop::from_raw(legacy::handle_loop_owner(handle)) else {
-            return;
-        };
-        let size = ev_loop.raw().children_size.get();
-        let items = ev_loop.raw().children_items.get();
-        let children = if items.is_null() || size == 0 {
-            &[]
-        } else {
-            slice::from_raw_parts(items, size)
-        };
-        for &p_raw in children {
-            let Some(lp) = LiveProc::from_raw(p_raw) else {
-                continue;
-            };
+pub(crate) fn handle_process_kill_timer() {
+    // The callbacks of the children run later, from their events.
+    CHILDREN.with_borrow(|children| {
+        for lp in children {
             let raw = lp.raw();
             let time = raw.stopped_time.get();
             if raw.status.get() >= 0 || time == 0 {
@@ -413,21 +385,17 @@ pub unsafe extern "C" fn reovim_event_proc_children_kill_cb(handle: *mut c_void)
                 raw.exit_signal.set(proc_host::TERM_SIGNAL as u8);
                 let _ = crate::os_proc::os_proc_tree_kill(raw.pid.get(), proc_host::TERM_SIGNAL);
                 raw.stopped_time.set(u64::MAX);
-                legacy::start_timer(
-                    ev_loop.children_kill_timer_ptr(),
-                    legacy::process_kill_timer,
-                    2000,
-                    0,
-                );
+                if let Some(ev_loop) = main_loop() {
+                    ev_loop.start_children_kill_timer();
+                }
             }
         }
-    }
+    });
 }
-pub(crate) use self::reovim_event_proc_children_kill_cb as handle_process_kill_timer;
-fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
+fn spawn_live(lp: LiveProc<'static>, input: bool, out: bool, err: bool) -> i32 {
     let raw = lp.raw();
     assert!(!(err && raw.fwd_err.get()));
-    let Some(ev_loop) = lp.loop_handle() else {
+    let Some(ev_loop) = main_loop() else {
         return -1;
     };
     let kind = lp.kind().expect("unknown proc kind");
@@ -480,61 +448,30 @@ fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
     raw.internal_exit_cb.set(Some(on_exit_native));
     raw.internal_close_cb.set(Some(reovim_event_proc_decref));
     lp.inc_ref();
-    let size = ev_loop.raw().children_size.get();
-    let mut capacity = ev_loop.raw().children_capacity.get();
-    let mut items = ev_loop.raw().children_items.get();
-    // SAFETY: `ev_loop` owns `CHILDREN_ITEMS`; growing it ensures `capacity > size` valid slots.
-    unsafe {
-        if size == capacity {
-            capacity = if capacity == 0 {
-                2
-            } else {
-                capacity.wrapping_mul(2)
-            };
-            items = reovim_xrealloc(
-                items.cast(),
-                capacity.wrapping_mul(mem::size_of::<*mut c_void>()),
-            )
-            .cast();
-            ev_loop.raw().children_items.set(items);
-            ev_loop.raw().children_capacity.set(capacity);
-        }
-        let children = slice::from_raw_parts_mut(items, capacity);
-        children[size] = lp.as_ptr();
-    }
-    ev_loop.raw().children_size.set(size + 1);
+    CHILDREN.with_borrow_mut(|children| children.push(lp));
     0
 }
 fn teardown_live(ev_loop: LiveEventLoop<'_>) {
-    proc_host::proc_hf::tearing_down().store(true, core::sync::atomic::Ordering::Relaxed);
-    // SAFETY: Called once during main-thread shutdown with live `ev_loop`.
-    unsafe {
-        let size = ev_loop.raw().children_size.get();
-        let items = ev_loop.raw().children_items.get();
-        let children = if items.is_null() || size == 0 {
-            &[]
+    proc_host::proc_hf::tearing_down().store(true, Ordering::Relaxed);
+    // Without events of its own a child may close, and leave the list, right here.
+    for lp in CHILDREN.with_borrow(Vec::clone) {
+        if lp.raw().detach.get() || lp.kind() == Some(ProcKind::Pty) {
+            // SAFETY: The queue of the loop is live, and `lp` until its close callback.
+            unsafe { dispatch(ev_loop.events(), close_handles_native, lp.as_ptr()) };
         } else {
-            slice::from_raw_parts(items, size)
-        };
-        for &p_raw in children {
-            let Some(lp) = LiveProc::from_raw(p_raw) else {
-                continue;
-            };
-            if lp.raw().detach.get() || lp.kind() == Some(ProcKind::Pty) {
-                dispatch(ev_loop.events(), close_handles_native, lp.as_ptr());
-            } else {
-                stop_live(lp);
-            }
+            stop_live(lp);
         }
-        let events = ev_loop.events();
-        until(ev_loop, events, -1, || {
-            ev_loop.raw().children_size.get() == 0 && q::reovim_multiqueue_empty(events)
-        });
-        super::libuv_proc::retired::pty_proc_teardown(ev_loop.as_ptr());
     }
+    while !CHILDREN.with_borrow(Vec::is_empty) || !ev_loop.has_no_events() {
+        if !ev_loop.run_events() {
+            loop_state::poll_live(ev_loop, -1);
+        }
+    }
+    // SAFETY: Called once during main-thread shutdown with live `ev_loop`.
+    unsafe { super::libuv_proc::retired::pty_proc_teardown(ev_loop.as_ptr()) };
 }
 fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
-    let Some(ev_loop) = lp.loop_handle() else {
+    let Some(ev_loop) = main_loop() else {
         return -1;
     };
     let raw = lp.raw();
@@ -587,7 +524,7 @@ fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
     unsafe {
         if proc_host::WINDOWS
             || !is_pty
-            || proc_host::proc_hf::tearing_down().load(core::sync::atomic::Ordering::Relaxed)
+            || proc_host::proc_hf::tearing_down().load(Ordering::Relaxed)
         {
             let mut size = 0i32;
             if legacy::receive_buffer_size(st.uv_ptr(), &mut size) != 0 {
@@ -600,7 +537,7 @@ fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
             if is_pty && !rs_raw.did_eof.get() {
                 super::libuv_proc::retired::pty_proc_flush_master(lp.as_ptr());
             }
-            if let Some(ev_loop) = lp.loop_handle() {
+            if let Some(ev_loop) = main_loop() {
                 loop_state::poll_live(ev_loop, 0);
             }
             let events = st_raw.events.get();
@@ -632,67 +569,41 @@ unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
     let Some(lp) = (unsafe { LiveProc::from_raw(*argv) }) else {
         return;
     };
-    proc_host::proc_hf::exit_delay().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    proc_host::proc_hf::exit_delay().fetch_add(1, Ordering::Relaxed);
     flush_live(lp, lp.out_stream());
     flush_live(lp, lp.err_stream());
     close_streams_live(lp);
     close_live(lp);
-    proc_host::proc_hf::exit_delay().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    proc_host::proc_hf::exit_delay().fetch_sub(1, Ordering::Relaxed);
 }
-unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
+/// The status that an exit during the last output of a process waits with.
+static DELAYED_EXIT_STATUS: AtomicI32 = AtomicI32::new(0);
+
+fn exit_now_or_delayed(status: i32) {
+    if proc_host::proc_hf::exit_delay().load(Ordering::Relaxed) != 0 {
+        DELAYED_EXIT_STATUS.store(status, Ordering::Relaxed);
+        if let Some(main_loop) = main_loop() {
+            main_loop.start_exit_delay_timer();
+        }
         return;
     }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` encoding the exit status.
-    unsafe {
-        let status = *argv as isize as i32;
-        let Some(main_loop) = LiveEventLoop::from_raw(proc_host::proc_hf::main_loop()) else {
-            return;
-        };
-        let timer = main_loop.exit_delay_timer_ptr();
-        if proc_host::proc_hf::exit_delay().load(core::sync::atomic::Ordering::Relaxed) != 0 {
-            legacy::set_handle_data(timer, *argv);
-            legacy::start_timer(timer, legacy::process_exit_delay, 0, 0);
-            return;
-        }
-        if !reovim_base::editor_globals::exiting() {
-            if reovim_base::editor_globals::ui_client_channel_id() != 0 {
-                reovim_base::editor_globals::set_ui_client_exit_status(status);
-                crate::startup::main_retired::os_exit(status);
-            } else {
-                assert!(status == 0);
-                crate::startup::main_retired::preserve_exit(ptr::null());
-            }
+    if !reovim_base::editor_globals::exiting() {
+        if reovim_base::editor_globals::ui_client_channel_id() != 0 {
+            reovim_base::editor_globals::set_ui_client_exit_status(status);
+            crate::startup::main_retired::os_exit(status);
+        } else {
+            assert!(status == 0);
+            // SAFETY: Without a message there is no text to keep.
+            unsafe { crate::startup::main_retired::preserve_exit(ptr::null()) };
         }
     }
 }
-pub(crate) unsafe fn handle_process_exit_delay(_handle: *mut c_void) {
-    // SAFETY: Invoked by libuv exit-delay timer on the main event loop.
-    unsafe {
-        let Some(main_loop) = LiveEventLoop::from_raw(proc_host::proc_hf::main_loop()) else {
-            return;
-        };
-        let timer = main_loop.exit_delay_timer_ptr();
-        legacy::stop_timer(timer);
-        dispatch(
-            main_loop.fast_events(),
-            exit_native,
-            legacy::handle_data(timer),
-        );
-    }
+/// The exit delay timer runs once and needs no stop.
+pub(crate) fn handle_process_exit_delay() {
+    exit_on_closed_live(DELAYED_EXIT_STATUS.load(Ordering::Relaxed));
 }
 fn exit_on_closed_live(status: i32) {
-    // SAFETY: Called on the main event loop when a channel closes and requests editor exit.
-    unsafe {
-        let Some(main_loop) = LiveEventLoop::from_raw(proc_host::proc_hf::main_loop()) else {
-            return;
-        };
-        dispatch(
-            main_loop.fast_events(),
-            exit_native,
-            status as isize as *mut c_void,
-        );
-    }
+    loop_state::queue_fast(move || exit_now_or_delayed(status));
 }
 pub fn exit_on_closed_native(status: i32) {
     exit_on_closed_live(status);
@@ -705,8 +616,7 @@ unsafe extern "C" fn on_exit_native(p: *mut c_void) {
         };
         let queue = lp.raw().events.get();
         let target_queue = if queue.is_null() {
-            lp.loop_handle()
-                .map_or(ptr::null_mut(), LiveEventLoop::events)
+            main_loop().map_or(ptr::null_mut(), LiveEventLoop::events)
         } else {
             queue
         };
@@ -773,8 +683,8 @@ export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed_l
 #[cfg(test)]
 mod tests {
     use super::{
-        ProcKind, advance_wait_remaining, proc_host, remove_child_slot,
-        should_ignore_closed_during_teardown, should_skip_stop,
+        ProcKind, advance_wait_remaining, proc_host, should_ignore_closed_during_teardown,
+        should_skip_stop,
     };
 
     #[test]
@@ -811,18 +721,5 @@ mod tests {
         assert!(should_skip_stop(0, 0));
         assert!(should_skip_stop(-1, 123));
         assert!(!should_skip_stop(-1, 0));
-    }
-
-    #[test]
-    fn remove_child_slot_compacts_tail_and_handles_missing_target() {
-        let mut items = [10usize, 20, 30, 40];
-        assert_eq!(remove_child_slot(&mut items, 20), Some(3));
-        assert_eq!(&items[..3], &[10, 30, 40]);
-
-        let mut single = [7usize];
-        assert_eq!(remove_child_slot(&mut single, 7), Some(0));
-
-        let mut miss = [1usize, 2];
-        assert_eq!(remove_child_slot(&mut miss, 9), None);
     }
 }

@@ -1,5 +1,5 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
-use crate::event::loop_state::reovim_event_loop_loop_poll_events;
+use crate::event::loop_state::poll_main_loop;
 use crate::runtime_rs::uv::os;
 #[cfg(unix)]
 use core::cell::RefCell;
@@ -80,9 +80,6 @@ pub use os::now_ms as reovim_os_now;
 pub extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     // SAFETY: Called on the main thread with initialized `main_loop` and input globals.
     unsafe {
-        let event_loop = crate::startup::globals_retired::main_loop
-            .get()
-            .cast::<c_void>();
         let mut remaining = clamp_delay_ms(ms);
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         loop {
@@ -94,7 +91,7 @@ pub extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
             if interrupted {
                 break;
             }
-            reovim_event_loop_loop_poll_events(event_loop, remaining);
+            poll_main_loop(remaining);
             if remaining == 0 {
                 break;
             }

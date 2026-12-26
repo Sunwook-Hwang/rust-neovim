@@ -1,13 +1,12 @@
 //! Loop scheduling and shutdown own their queue transitions in Rust.
 use super::{multiqueue as q, runtime};
-use crate::allocation::reovim_xfree;
 pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
 use core::{
     cell::{Cell, UnsafeCell},
     ffi::c_void,
     mem::{MaybeUninit, offset_of},
-    ptr, slice,
+    ptr,
 };
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     // SAFETY: Caller guarantees `base` is valid and `offset` holds a writable `T`.
@@ -20,9 +19,8 @@ pub(crate) struct EventLoop {
     pub(crate) events: Cell<*mut q::Queue>,
     pub(crate) thread_events: Cell<*mut q::Queue>,
     pub(crate) fast_events: Cell<*mut q::Queue>,
-    pub(crate) children_size: Cell<usize>,
-    pub(crate) children_capacity: Cell<usize>,
-    pub(crate) children_items: Cell<*mut *mut c_void>,
+    // Neovim keeps the list of the child processes here, see `proc::CHILDREN`.
+    _children: [usize; 3],
     children_watcher:
         UnsafeCell<[MaybeUninit<u8>; runtime::CHILDREN_KILL_TIMER - runtime::CHILDREN_WATCHER]>,
     children_kill_timer:
@@ -40,9 +38,6 @@ const _: () = {
     assert!(offset_of!(EventLoop, events) == runtime::LOOP_EVENTS);
     assert!(offset_of!(EventLoop, thread_events) == runtime::LOOP_THREAD_EVENTS);
     assert!(offset_of!(EventLoop, fast_events) == runtime::LOOP_FAST_EVENTS);
-    assert!(offset_of!(EventLoop, children_size) == runtime::CHILDREN_SIZE);
-    assert!(offset_of!(EventLoop, children_capacity) == runtime::CHILDREN_CAPACITY);
-    assert!(offset_of!(EventLoop, children_items) == runtime::CHILDREN_ITEMS);
     assert!(offset_of!(EventLoop, children_watcher) == runtime::CHILDREN_WATCHER);
     assert!(offset_of!(EventLoop, children_kill_timer) == runtime::CHILDREN_KILL_TIMER);
     assert!(offset_of!(EventLoop, poll_timer) == runtime::POLL_TIMER);
@@ -112,12 +107,12 @@ impl<'a> LiveEventLoop<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn children_kill_timer_ptr(self) -> *mut c_void {
+    fn children_kill_timer_ptr(self) -> *mut c_void {
         self.raw().children_kill_timer.get().cast()
     }
 
     #[inline(always)]
-    pub(crate) fn exit_delay_timer_ptr(self) -> *mut c_void {
+    fn exit_delay_timer_ptr(self) -> *mut c_void {
         self.raw().exit_delay_timer.get().cast()
     }
 
@@ -134,6 +129,49 @@ impl<'a> LiveEventLoop<'a> {
     #[inline(always)]
     pub(crate) fn fast_events(self) -> *mut q::Queue {
         self.raw().fast_events.get()
+    }
+
+    pub(crate) fn has_no_events(self) -> bool {
+        // SAFETY: The queue lives as long as the loop.
+        unsafe { q::reovim_multiqueue_empty(self.events()) }
+    }
+
+    /// Runs the waiting events of the loop and tells whether there were any.
+    pub(crate) fn run_events(self) -> bool {
+        if self.has_no_events() {
+            return false;
+        }
+        // SAFETY: The queue lives as long as the loop.
+        unsafe {
+            q::reovim_multiqueue_process_events(self.events());
+        }
+        true
+    }
+
+    /// Looks after the stopped children in two seconds.
+    pub(crate) fn start_children_kill_timer(self) {
+        // SAFETY: `loop_init` initialized the timer and `loop_close` closes it.
+        unsafe {
+            legacy::start_timer(
+                self.children_kill_timer_ptr(),
+                legacy::process_kill_timer,
+                2000,
+                0,
+            );
+        }
+    }
+
+    /// Calls `proc::handle_process_exit_delay` in the next turn of the loop.
+    pub(crate) fn start_exit_delay_timer(self) {
+        // SAFETY: As for the timer of the children.
+        unsafe {
+            legacy::start_timer(
+                self.exit_delay_timer_ptr(),
+                legacy::process_exit_delay,
+                0,
+                0,
+            );
+        }
     }
 
     #[inline(always)]
@@ -173,13 +211,13 @@ const fn close_timed_out(now_ns: u64, start_ns: u64) -> bool {
     now_ns.wrapping_sub(start_ns) / 1_000_000_000 >= 2
 }
 
-pub(crate) unsafe fn handle_loop_wakeup(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv async wakeup on the event loop thread with a live `Loop` owner.
+pub(crate) fn handle_loop_wakeup() {
+    let Some(lp) = main_loop() else {
+        return;
+    };
+    let mutex = lp.mutex_ptr();
+    // SAFETY: The loop is live, and its mutex guards `thread_events`.
     unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(legacy::handle_loop_owner(handle)) else {
-            return;
-        };
-        let mutex = lp.mutex_ptr();
         os::mutex_lock(mutex);
         q::reovim_multiqueue_move_events(lp.fast_events(), lp.thread_events());
         os::mutex_unlock(mutex);
@@ -220,27 +258,10 @@ pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_v
         }
     }
 }
-unsafe extern "C" fn deferred_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0] = Loop*` and `argv[1] = Box<q::Event>`.
-    unsafe {
-        let args = slice::from_raw_parts(argv, 2);
-        let event = *Box::from_raw(args[1].cast::<q::Event>());
-        let Some(lp) = LiveEventLoop::from_raw(args[0]) else {
-            return;
-        };
-        q::reovim_multiqueue_put_event(lp.events(), event);
-    }
-}
 fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
     let raw = lp.raw();
     raw.recursive.set(0);
     raw.closing.set(false);
-    raw.children_size.set(0);
-    raw.children_capacity.set(0);
-    raw.children_items.set(ptr::null_mut());
     // SAFETY: `lp` is live writable `Loop` storage being initialized on the main thread.
     unsafe {
         let uv = legacy::raw_loop(lp.as_ptr());
@@ -385,11 +406,33 @@ pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     )
 }
 
-/// The editor's main loop; a loop that `loop_init` has not set up yet has no events and is `None`.
-fn main_loop() -> Option<LiveEventLoop<'static>> {
+/// The editor's main loop, the only one there is; `None` before `loop_init` and after `loop_close`.
+pub(crate) fn main_loop() -> Option<LiveEventLoop<'static>> {
     // SAFETY: The main loop is a static, so its storage is live and zeroed before `loop_init`.
     unsafe { LiveEventLoop::from_raw(crate::startup::globals_retired::main_loop.get().cast()) }
         .filter(|lp| !lp.fast_events().is_null())
+}
+
+/// Runs what waits in the events of the main loop. Without events it polls the loop for up to `ms` milliseconds
+/// (`-1`: until an event).
+pub fn run_or_poll(ms: i64) {
+    if let Some(lp) = main_loop()
+        && !lp.run_events()
+    {
+        poll_live(lp, ms);
+    }
+}
+
+/// How many events other threads scheduled that the main loop did not take over yet.
+pub fn scheduled_events() -> usize {
+    main_loop().map_or(0, size_live)
+}
+
+/// Drops the scheduled and the fast events of the main loop.
+pub fn purge_scheduled() {
+    if let Some(lp) = main_loop() {
+        purge_live(lp);
+    }
 }
 
 /// Polls the editor's main loop for up to `ms` milliseconds (`-1`: until an event) and tells whether
@@ -440,17 +483,58 @@ fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
     }
 }
 
-fn schedule_deferred_live(lp: LiveEventLoop<'_>, event: q::Event) {
-    let eventp = Box::into_raw(Box::new(event));
+/// Runs the call of an [`event_once`].
+///
+/// # Safety
+/// `argv[0]` is the call that `event_once::<F>` boxed, and it did not run yet.
+unsafe extern "C" fn run_once<F: FnOnce()>(argv: *mut *mut c_void) {
+    // SAFETY: As above.
+    let call = unsafe { Box::from_raw((*argv).cast::<F>()) };
+    call();
+}
+
+/// An event that runs `call` and owns it: of all its copies only one may go into a queue.
+fn event_once<F: FnOnce() + 'static>(call: F) -> q::Event {
     let mut argv = [ptr::null_mut(); 10];
-    argv[0] = lp.as_ptr();
-    argv[1] = eventp.cast();
+    argv[0] = Box::into_raw(Box::new(call)).cast();
+    q::Event {
+        handler: Some(run_once::<F>),
+        argv,
+    }
+}
+
+/// Runs `call` from the events of the main loop.
+pub fn queue(call: impl FnOnce() + 'static) {
+    if let Some(lp) = main_loop() {
+        // SAFETY: The queue of the loop is live, and the event is put once.
+        unsafe { q::reovim_multiqueue_put_event(lp.events(), event_once(call)) };
+    }
+}
+
+/// Runs `call` from the fast events of the main loop.
+pub fn queue_fast(call: impl FnOnce() + 'static) {
+    if let Some(lp) = main_loop() {
+        // SAFETY: The queue of the loop is live, and the event is put once.
+        unsafe { q::reovim_multiqueue_put_event(lp.fast_events(), event_once(call)) };
+    }
+}
+
+/// Wakes the main loop, which then puts `call` behind its events. Any thread may do this.
+pub fn defer(call: impl FnOnce() + Send + 'static) {
+    if let Some(lp) = main_loop() {
+        schedule_fast_live(lp, event_once(move || queue(call)));
+    }
+}
+
+fn schedule_deferred_live(lp: LiveEventLoop<'_>, event: q::Event) {
     schedule_fast_live(
         lp,
-        q::Event {
-            handler: Some(deferred_native),
-            argv,
-        },
+        event_once(move || {
+            if let Some(lp) = main_loop() {
+                // SAFETY: The queue of the loop is live; the caller vouches for the event, which is put once.
+                unsafe { q::reovim_multiqueue_put_event(lp.events(), event) };
+            }
+        }),
     );
 }
 
@@ -497,7 +581,11 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
         for queue in [lp.fast_events(), lp.thread_events(), lp.events()] {
             q::reovim_multiqueue_free(queue);
         }
-        reovim_xfree(lp.raw().children_items.get().cast());
+    }
+    // From here on there is no main loop, see `main_loop`.
+    let raw = lp.raw();
+    for queue in [&raw.fast_events, &raw.thread_events, &raw.events] {
+        queue.set(ptr::null_mut());
     }
     result
 }
@@ -596,10 +684,6 @@ mod tests {
         assert_eq!(
             offset_of!(EventLoop, fast_events),
             runtime::LOOP_FAST_EVENTS
-        );
-        assert_eq!(
-            offset_of!(EventLoop, children_items),
-            runtime::CHILDREN_ITEMS
         );
         assert_eq!(offset_of!(EventLoop, poll_timer), runtime::POLL_TIMER);
         assert_eq!(offset_of!(EventLoop, mutex), runtime::MUTEX);

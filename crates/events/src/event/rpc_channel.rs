@@ -474,7 +474,7 @@ pub(crate) fn send_call(
             if !events.is_null() && !q::reovim_multiqueue_empty(events) {
                 q::reovim_multiqueue_process_events(events);
             } else {
-                super::loop_state::reovim_event_loop_loop_poll_events(retired::main_loop_ptr(), -1);
+                super::loop_state::poll_main_loop(-1);
             }
         }
         live.with(|ch_ref| ch_ref.rpc.with_frames(|f| f.pop()));

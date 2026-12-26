@@ -68,13 +68,8 @@ use crate::startup::globals_retired::main_loop;
 use crate::api::dispatch_retired::KeyDict_highlight;
 use crate::api::helpers::dict_to_key;
 use crate::event::channel::{ID as CHANNEL_ID_OFFSET, retired::channel_job_start};
-use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
-use crate::event::multiqueue::{
-    Event, entry_multiqueue_empty as multiqueue_empty,
-    entry_multiqueue_process_events as multiqueue_process_events,
-    entry_multiqueue_put_event as multiqueue_put_event,
-};
-use crate::event::runtime::{LOOP_EVENTS, LOOP_FAST_EVENTS};
+use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
+use crate::event::runtime::LOOP_FAST_EVENTS;
 #[cfg(windows)]
 use crate::os_win_console::reovim_os_open_conin_fd as os_open_conin_fd;
 pub(super) use crate::startup::main_retired::os_exit;
@@ -339,20 +334,7 @@ pub(super) fn reovim_ui_client_parse_highlight(
 /// Processes pending events on `main_loop`'s primary event queue, or polls `main_loop` for up to
 /// `timeout_ms` milliseconds (`-1` to wait indefinitely) when the queue is empty.
 pub(crate) fn process_or_poll_main_loop(timeout_ms: i64) {
-    // SAFETY: `main_loop` is initialized on the main thread during UI/TUI execution
-    // and `LOOP_EVENTS` holds its primary event `Queue*`.
-    unsafe {
-        let events = main_loop
-            .get()
-            .byte_add(LOOP_EVENTS)
-            .cast::<*mut c_void>()
-            .read();
-        if !events.is_null() && !multiqueue_empty(events.cast()) {
-            multiqueue_process_events(events.cast());
-        } else {
-            loop_poll_events(main_loop.get().cast(), timeout_ms);
-        }
-    }
+    crate::event::loop_state::run_or_poll(timeout_ms);
 }
 
 pub(super) fn reovim_ui_client_process_events() {

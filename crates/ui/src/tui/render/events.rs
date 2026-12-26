@@ -315,16 +315,14 @@ impl Tui {
     }
 
     pub(crate) fn flush(&mut self) {
-        // SAFETY: `loop_` is the main loop, which outlives the TUI.
-        let n = unsafe { loop_state::reovim_event_loop_loop_size(self.loop_) };
+        let n = loop_state::scheduled_events();
         if n > 1_000_000 {
             log(
                 3,
                 c"tui_flush",
                 format_args!("TUI event-queue flooded (thread_events={n}); purging"),
             );
-            // SAFETY: as above.
-            unsafe { loop_state::reovim_event_loop_loop_purge(self.loop_) };
+            loop_state::purge_scheduled();
             self.busy = false;
         }
         self.flush_invalid_regions();

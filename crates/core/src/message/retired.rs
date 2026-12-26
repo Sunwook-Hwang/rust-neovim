@@ -115,14 +115,12 @@ thread_local! {
 const MULTILINE_CAPACITY: usize = 8192;
 
 use crate::autocmd::dispatch::direct::has_event;
-use crate::event::loop_state::entry_loop_schedule_deferred;
-use crate::event::multiqueue::Event;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, main_loop, msg_grid_adj,
-    on_print, redir_fd, resize_events,
+    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, msg_grid_adj, on_print,
+    redir_fd, resize_events,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
@@ -157,38 +155,20 @@ pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as mult
 
 pub(super) use crate::environment::home::home_replace_save_c as home_replace_save;
 
-unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
-    // SAFETY: `reovim_message_schedule` stores an owned NUL-terminated allocation in `argv[0]`
-    // and the `multiline` flag encoded as a null/non-null provenance-free pointer in `argv[1]`.
-    let (text, multiline) = unsafe {
-        let raw = (*argv).cast::<u8>();
-        let copy = core::ffi::CStr::from_ptr(raw.cast()).to_owned();
-        reovim_base::allocation::ops::free(raw.cast());
-        let multiline = !(*argv.add(1)).is_null();
-        (copy, multiline)
-    };
-    super::reovim_emsg_multiline(
-        &text,
-        Some(MessageKind::Emsg.into()),
-        host::error_highlight(),
-        multiline,
-    );
-}
-
 pub(super) fn reovim_message_schedule(text: &[u8], multiline: bool) {
-    // SAFETY: `text` is a valid byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy
-    // owned by the deferred event handler; `main_loop` is initialized on the main thread.
-    unsafe {
-        let owned = crate::allocation::reovim_xmemdupz(text.as_ptr().cast(), text.len());
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = owned;
-        argv[1] = ptr::without_provenance_mut(usize::from(multiline));
-        let event = Event {
-            handler: Some(msg_semsg_event_handler),
-            argv,
-        };
-        entry_loop_schedule_deferred(main_loop.get().cast(), event);
-    }
+    let end = text
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(text.len());
+    let text = std::ffi::CString::new(&text[..end]).unwrap_or_default();
+    crate::event::loop_state::defer(move || {
+        super::reovim_emsg_multiline(
+            &text,
+            Some(MessageKind::Emsg.into()),
+            host::error_highlight(),
+            multiline,
+        );
+    });
 }
 
 pub(super) fn reovim_message_has_progress() -> bool {

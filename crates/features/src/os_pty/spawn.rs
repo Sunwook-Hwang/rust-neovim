@@ -769,17 +769,13 @@ mod macos_fast_spawn {
 #[cfg(target_os = "macos")]
 use macos_fast_spawn::try_posix_spawn_pty;
 
-pub(crate) fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
+pub(crate) fn handle_pty_child_signal(_handle: *mut c_void, _signal: i32) {
     let h = &reovim_unix_pty_spawn;
-    // SAFETY: `handle` is a live `uv_signal_t` owned by an editor `Loop` whose `children` list
-    // holds live `PtyProc` pointers; `waitpid` and process callbacks obey the event-loop contract.
+    // SAFETY: The list of the children holds live `PtyProc` pointers; `waitpid` and process callbacks obey the event-loop contract.
     unsafe {
-        let loop_ = legacy::handle_loop_owner(handle);
         let mut i = 0;
         let mut status = 0;
-        while i < read::<usize>(loop_, runtime::CHILDREN_SIZE) {
-            let children = read::<*mut *mut c_void>(loop_, runtime::CHILDREN_ITEMS);
-            let raw_proc = *children.add(i);
+        while let Some(raw_proc) = crate::event::proc::child_at(i) {
             i += 1;
             let Some(proc) = LivePtyProc::from_raw(raw_proc) else {
                 continue;

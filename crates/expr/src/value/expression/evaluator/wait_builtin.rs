@@ -3,11 +3,6 @@
 use self::wait_builtin_funcs_retired::*;
 use super::*;
 const LOOP_POINTER: *mut c_void = main_loop.get().cast();
-const EVENTS: *const *mut c_void = main_loop
-    .get()
-    .cast_const()
-    .wrapping_byte_add(LOOP_EVENTS)
-    .cast();
 pub(super) const CLOSING: *const bool = main_loop
     .get()
     .cast_const()
@@ -87,12 +82,7 @@ pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
             {
                 break;
             }
-            let queue = *EVENTS;
-            if !queue.is_null() && !funcs_retired::native::multiqueue_empty(queue.cast()) {
-                funcs_retired::native::multiqueue_process_events((*EVENTS).cast());
-            } else {
-                funcs_retired::native::loop_poll_events(LOOP_POINTER, remaining);
-            }
+            crate::event::loop_state::run_or_poll(remaining);
             if remaining == 0 {
                 break;
             } else if remaining > 0 {

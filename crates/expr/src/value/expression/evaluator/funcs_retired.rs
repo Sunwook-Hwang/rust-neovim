@@ -291,7 +291,6 @@ pub mod native {
     pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
     pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
     pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
-    pub(crate) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
     pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
     pub(crate) use crate::event::proc::entry_proc_wait as proc_wait;
     pub(crate) use crate::event::server::entry_server_address_list as server_address_list;

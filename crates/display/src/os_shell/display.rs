@@ -1,14 +1,5 @@
 //! Dispatch of external-command output to messages, including throttle pulses and its saved tail.
-use crate::{
-    decoration::ApiString,
-    event::{
-        multiqueue::{self, Event, Queue},
-        proc_host, runtime, stream_host,
-    },
-    message,
-    value::mbyte::retired::utf8len_tab_zero,
-};
-use core::{ffi::c_void, ptr};
+use crate::{decoration::ApiString, message, value::mbyte::retired::utf8len_tab_zero};
 use std::sync::Mutex;
 
 const STDOUT_FILENO: i32 = 1;
@@ -226,11 +217,6 @@ fn emit_out_data_to_screen(bytes: &[u8], fd: i32) {
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
-unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
-    // SAFETY: Caller passes `argv` populated by `reovim_out_data_append_to_screen` with an owned `Box<QueuedOutData>`.
-    let payload = unsafe { Box::from_raw((*argv).cast::<QueuedOutData>()) };
-    emit_out_data_to_screen(&payload.bytes, payload.fd);
-}
 fn complete_utf8_prefix_len(
     data: &[u8],
     eof: bool,
@@ -256,25 +242,8 @@ fn complete_utf8_prefix_len(
 fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
     let count = complete_utf8_prefix_len(data, eof, utfc_ptr2len_len);
     if crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
-        let mut args = [ptr::null_mut(); 10];
-        args[0] = Box::into_raw(Box::new(QueuedOutData {
-            bytes: data[..count].into(),
-            fd,
-        }))
-        .cast();
-        // SAFETY: `main_loop` fast events queue is valid on the main thread and `reovim_out_data_event` reclaims `args[0]`.
-        unsafe {
-            let fast_events = *proc_host::proc_hf::main_loop()
-                .byte_add(runtime::LOOP_FAST_EVENTS)
-                .cast::<*mut Queue>();
-            multiqueue::reovim_multiqueue_put_event(
-                fast_events,
-                Event {
-                    handler: Some(reovim_out_data_event),
-                    argv: args,
-                },
-            );
-        }
+        let bytes: Box<[u8]> = data[..count].into();
+        crate::event::loop_state::queue_fast(move || emit_out_data_to_screen(&bytes, fd));
     } else {
         emit_out_data_to_screen(&data[..count], fd);
     }

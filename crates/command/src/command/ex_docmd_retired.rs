@@ -586,7 +586,6 @@ extern "C-unwind" fn find_pattern_in_path(
     }
 }
 pub(super) use crate::event::channel::reovim_channel_close_native;
-pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
 pub(super) use crate::event::server::entry_server_start as server_start;
 pub(crate) use crate::event::server::entry_server_stop as server_stop;
 pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
@@ -1538,7 +1537,6 @@ use crate::command::ranges::{
     reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range, reovim_cmd_set_count,
 };
 use crate::completion::user::reovim_ends_excmd;
-pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as multiqueue_process_events;
 pub(super) use crate::event::rpc_channel::retired::rpc_send_call;
 pub(super) use crate::fold::retired::entry_foldCreate as foldCreate;
 pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;

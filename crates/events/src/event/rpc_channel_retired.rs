@@ -4,7 +4,6 @@
 
 use crate::event::multiqueue as q;
 use crate::startup::globals_retired::{main_loop, resize_events};
-use core::ffi::c_void;
 
 /// Verified `Loop` and `RemoteUI` field offsets and libuv error code.
 const LOOP_EVENTS: usize = 1072;
@@ -12,10 +11,6 @@ const LOOP_FAST_EVENTS: usize = 1088;
 pub(crate) const REMOTE_UI_INCOMPLETE: usize = 177;
 pub(crate) const UV_EPIPE: i32 = -32;
 
-#[inline(always)]
-pub fn main_loop_ptr() -> *mut c_void {
-    main_loop.get().cast()
-}
 #[inline(always)]
 pub(crate) fn events() -> *mut *mut q::Queue {
     main_loop.get().wrapping_byte_add(LOOP_EVENTS).cast()

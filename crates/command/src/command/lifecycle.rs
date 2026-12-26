@@ -16,27 +16,6 @@ use reovim_features::ex_command::ExCommand;
 pub(crate) fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_lifecycle_ids.as_ptr()
 }
-#[inline(always)]
-pub(crate) fn loop_() -> *mut c_void {
-    (crate::startup::globals_retired::main_loop
-        .get()
-        .cast::<u8>())
-    .cast()
-}
-#[inline(always)]
-pub(crate) fn events() -> *const *mut c_void {
-    (crate::startup::globals_retired::main_loop
-        .get()
-        .cast_const()
-        .cast::<u8>())
-    .wrapping_add(1072)
-    .cast()
-}
-#[inline(always)]
-pub(crate) fn empty(q: *mut c_void) -> bool {
-    // SAFETY: `q` is a live `MultiQueue*` on the editor main thread.
-    unsafe { crate::event::multiqueue::entry_multiqueue_empty(q.cast()) }
-}
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_lifecycle_ids[i]
 }
@@ -156,48 +135,40 @@ pub(crate) fn reovim_ex_stop(e: &mut ExCommand<'_>) {
     ui_call_suspend();
     ui_flush();
 }
-/// # Safety
-/// Timeout and event queue services preserve LOOP_PROCESS_EVENTS_UNTIL ordering.
+/// Sleeps for `msec` milliseconds and runs the events of the main loop meanwhile.
 pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
-    unsafe {
-        if hide {
-            ui_busy_start();
-        }
-        ui_flush();
-        let mut remaining = msec;
-        let mut before = if remaining > 0 {
-            super::ex_docmd_retired::os_hrtime()
-        } else {
-            0
-        };
-        loop {
-            // Native polling/command callbacks can mutate the shared interrupt flag.
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            let queue = *self::events();
-            if !queue.is_null() && !self::empty(queue) {
-                super::ex_docmd_retired::multiqueue_process_events(queue.cast());
-            } else {
-                super::ex_docmd_retired::loop_poll_events(self::loop_(), remaining);
-            }
-            if remaining == 0 {
-                break;
-            } else if remaining > 0 {
-                let now = super::ex_docmd_retired::os_hrtime();
-                remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
-                before = now;
-                if remaining <= 0 {
-                    break;
-                }
-            }
-        }
+    if hide {
+        ui_busy_start();
+    }
+    ui_flush();
+    let mut remaining = msec;
+    let mut before = if remaining > 0 {
+        super::ex_docmd_retired::os_hrtime()
+    } else {
+        0
+    };
+    loop {
+        // Native polling/command callbacks can mutate the shared interrupt flag.
         if reovim_base::editor_globals::got_int() {
-            super::ex_docmd_retired::vpeekc();
+            break;
         }
-        if hide {
-            ui_busy_stop();
+        crate::event::loop_state::run_or_poll(remaining);
+        if remaining == 0 {
+            break;
+        } else if remaining > 0 {
+            let now = super::ex_docmd_retired::os_hrtime();
+            remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
+            before = now;
+            if remaining <= 0 {
+                break;
+            }
         }
+    }
+    if reovim_base::editor_globals::got_int() {
+        super::ex_docmd_retired::vpeekc();
+    }
+    if hide {
+        ui_busy_stop();
     }
 }
 pub(crate) fn reovim_ex_sleep(e: &mut ExCommand<'_>) {

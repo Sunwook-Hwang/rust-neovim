@@ -362,34 +362,12 @@ fn queue_main(text: String) {
 
 #[cfg(not(test))]
 fn queue_main(text: String) {
-    let text = Box::new(text);
-    let mut argv = [core::ptr::null_mut::<core::ffi::c_void>(); 10];
-    argv[0] = Box::into_raw(text).cast();
-    let event = crate::event::multiqueue::Event {
-        handler: Some(queued_error_event),
-        argv,
-    };
-    // SAFETY: `main_loop.events` is the main queue, initialised before any callback can
-    // run; the event owns the boxed text and `queued_error_event` frees it.
-    unsafe {
-        let events = *crate::startup::globals_retired::main_loop
-            .get()
-            .cast_const()
-            .cast::<u8>()
-            .add(crate::event::runtime::LOOP_EVENTS)
-            .cast::<*mut crate::event::multiqueue::Queue>();
-        crate::event::multiqueue::entry_multiqueue_put_event(events, event);
-    }
-}
-
-#[cfg(not(test))]
-unsafe extern "C" fn queued_error_event(argv: *mut *mut core::ffi::c_void) {
-    // SAFETY: argv[0] is the `Box<String>` leaked by `queue_error`; it is taken once.
-    let text = unsafe { Box::from_raw((*argv).cast::<String>()) };
-    crate::message::semsg_multiline_bytes(
-        reovim_base::message_kind::MessageKind::LuaError,
-        text.as_bytes(),
-    );
+    crate::event::loop_state::queue(move || {
+        crate::message::semsg_multiline_bytes(
+            reovim_base::message_kind::MessageKind::LuaError,
+            text.as_bytes(),
+        );
+    });
 }
 
 /// Serializes unit tests that read or mutate the process-global `in_fast_callback` counter.

@@ -176,7 +176,7 @@ fn run(r: &Request<'_>, proc: &mut LibuvProcStorage) -> (i32, Vec<u8>) {
             .write(r.argv);
         let status = child::reovim_event_proc_proc_spawn(proc_ptr, has_input, true, true);
         let code = if status != 0 {
-            loop_state::reovim_event_loop_loop_poll_events(proc_host::proc_hf::main_loop(), 0);
+            loop_state::poll_main_loop(0);
             if !r.silent {
                 crate::message::msg_puts_bytes(b"\nshell failed to start: ");
                 crate::message::msg_outtrans_bytes(
