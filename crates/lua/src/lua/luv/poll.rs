@@ -94,11 +94,12 @@ fn luv_poll_start(s: LuvStack) -> i32 {
     let poll = handle::check(s, 1);
     let events = events(s);
     handle::set_callback(s, &poll, CallbackSlot::Event, 3);
-    s.push_result(uv::uv_poll_start(poll.native(), events, poll_cb))
+    let start = |poll| uv::uv_poll_start(poll, events, poll_cb);
+    s.push_result(poll.native().if_open(start))
 }
 
 fn luv_poll_stop(s: LuvStack) -> i32 {
-    handle::run(s, uv::uv_poll_stop)
+    handle::run_open(s, uv::uv_poll_stop)
 }
 
 #[cfg(test)]

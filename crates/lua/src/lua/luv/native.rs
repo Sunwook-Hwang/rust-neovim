@@ -56,7 +56,29 @@ impl<'h, K> Native<'h, K> {
     pub(super) fn as_ptr(self) -> *mut c_void {
         self.0.as_ptr()
     }
+
+    /// This handle, unless close() was called on it.
+    pub(super) fn open(self) -> Option<Open<'h, K>> {
+        (uv_is_closing(self.any()) == 0).then_some(Open(self))
+    }
+
+    /// The status of `op`, which would give a descriptor to the handle or put it in a list of the
+    /// loop. libuv answers 0 for that on a closing handle too, and then frees a handle that the
+    /// loop still uses: so the answer is 0 and nothing happens.
+    pub(super) fn if_open(self, op: impl FnOnce(Open<'h, K>) -> i32) -> i32 {
+        self.open().map_or(0, op)
+    }
+
+    /// The status of `op`, which submits a request. A closing handle cancels its requests.
+    pub(super) fn submit(self, op: impl FnOnce(Open<'h, K>) -> i32) -> i32 {
+        self.open().map_or(-libc::ECANCELED, op)
+    }
 }
+
+/// A handle that is not closing. Pass it to libuv at once: only [`Native::open`] makes one, and
+/// no Lua code runs between that and the call.
+#[repr(transparent)]
+pub(super) struct Open<'h, K = Handle>(Native<'h, K>);
 
 /// Zeroed storage of the size of a `K` handle, that no libuv call has seen.
 #[repr(transparent)]
@@ -173,7 +195,7 @@ unsafe extern "C-unwind" {
     #[cfg(windows)]
     pub(super) safe fn uv_fileno(handle: Native<'_>, fd: &mut isize) -> i32;
     /// The handle must not be closing.
-    pub(super) fn uv_close(handle: Native<'_>, on_close: OnClose);
+    pub(super) fn uv_close(handle: Open<'_>, on_close: OnClose);
 
     pub(super) safe fn uv_timer_init(l: Loop, timer: Fresh<'_, Timer>) -> i32;
     pub(super) safe fn uv_timer_start(
@@ -189,14 +211,14 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_timer_get_due_in(timer: Native<'_, Timer>) -> u64;
 
     pub(super) safe fn uv_idle_init(l: Loop, idle: Fresh<'_, Idle>) -> i32;
-    pub(super) safe fn uv_idle_start(idle: Native<'_, Idle>, callback: OnEvent<Idle>) -> i32;
+    pub(super) safe fn uv_idle_start(idle: Open<'_, Idle>, callback: OnEvent<Idle>) -> i32;
     pub(super) safe fn uv_idle_stop(idle: Native<'_, Idle>) -> i32;
     pub(super) safe fn uv_check_init(l: Loop, check: Fresh<'_, Check>) -> i32;
-    pub(super) safe fn uv_check_start(check: Native<'_, Check>, callback: OnEvent<Check>) -> i32;
+    pub(super) safe fn uv_check_start(check: Open<'_, Check>, callback: OnEvent<Check>) -> i32;
     pub(super) safe fn uv_check_stop(check: Native<'_, Check>) -> i32;
     pub(super) safe fn uv_prepare_init(l: Loop, prepare: Fresh<'_, Prepare>) -> i32;
     pub(super) safe fn uv_prepare_start(
-        prepare: Native<'_, Prepare>,
+        prepare: Open<'_, Prepare>,
         callback: OnEvent<Prepare>,
     ) -> i32;
     pub(super) safe fn uv_prepare_stop(prepare: Native<'_, Prepare>) -> i32;
@@ -210,25 +232,25 @@ unsafe extern "C-unwind" {
 
     pub(super) safe fn uv_signal_init(l: Loop, signal: Fresh<'_, Signal>) -> i32;
     pub(super) safe fn uv_signal_start(
-        signal: Native<'_, Signal>,
+        signal: Open<'_, Signal>,
         callback: OnStatus<Signal>,
         signum: i32,
     ) -> i32;
     pub(super) safe fn uv_signal_start_oneshot(
-        signal: Native<'_, Signal>,
+        signal: Open<'_, Signal>,
         callback: OnStatus<Signal>,
         signum: i32,
     ) -> i32;
-    pub(super) safe fn uv_signal_stop(signal: Native<'_, Signal>) -> i32;
+    pub(super) safe fn uv_signal_stop(signal: Open<'_, Signal>) -> i32;
 
     pub(super) safe fn uv_poll_init(l: Loop, poll: Fresh<'_, Poll>, fd: i32) -> i32;
     pub(super) safe fn uv_poll_init_socket(l: Loop, poll: Fresh<'_, Poll>, socket: i32) -> i32;
-    pub(super) safe fn uv_poll_start(poll: Native<'_, Poll>, events: i32, callback: OnPoll) -> i32;
-    pub(super) safe fn uv_poll_stop(poll: Native<'_, Poll>) -> i32;
+    pub(super) safe fn uv_poll_start(poll: Open<'_, Poll>, events: i32, callback: OnPoll) -> i32;
+    pub(super) safe fn uv_poll_stop(poll: Open<'_, Poll>) -> i32;
 
     pub(super) safe fn uv_fs_event_init(l: Loop, watcher: Fresh<'_, FsEvent>) -> i32;
     pub(super) safe fn uv_fs_event_start(
-        watcher: Native<'_, FsEvent>,
+        watcher: Open<'_, FsEvent>,
         callback: OnFsEvent,
         path: Text<'_>,
         flags: u32,
@@ -238,7 +260,7 @@ unsafe extern "C-unwind" {
     -> i32;
     pub(super) safe fn uv_fs_poll_init(l: Loop, watcher: Fresh<'_, FsPoll>) -> i32;
     pub(super) safe fn uv_fs_poll_start(
-        watcher: Native<'_, FsPoll>,
+        watcher: Open<'_, FsPoll>,
         callback: OnFsPoll,
         path: Text<'_>,
         interval: u32,
@@ -257,7 +279,7 @@ unsafe extern "C-unwind" {
         callback: OnRead,
     ) -> i32;
     pub(super) safe fn uv_read_stop(stream: Native<'_, Stream>) -> i32;
-    pub(super) safe fn uv_accept(server: Native<'_, Stream>, client: Native<'_, Stream>) -> i32;
+    pub(super) safe fn uv_accept(server: Native<'_, Stream>, client: Open<'_, Stream>) -> i32;
     pub(super) safe fn uv_is_readable(stream: Native<'_, Stream>) -> i32;
     pub(super) safe fn uv_is_writable(stream: Native<'_, Stream>) -> i32;
     pub(super) safe fn uv_stream_set_blocking(stream: Native<'_, Stream>, blocking: i32) -> i32;
@@ -292,7 +314,7 @@ unsafe extern "C-unwind" {
     ) -> i32;
 
     pub(super) safe fn uv_pipe_init(l: Loop, pipe: Fresh<'_, Pipe>, ipc: i32) -> i32;
-    pub(super) safe fn uv_pipe_open(pipe: Native<'_, Pipe>, fd: i32) -> i32;
+    pub(super) safe fn uv_pipe_open(pipe: Open<'_, Pipe>, fd: i32) -> i32;
     pub(super) safe fn uv_pipe_bind(pipe: Native<'_, Pipe>, name: Text<'_>) -> i32;
     pub(super) fn uv_pipe_bind2(
         pipe: Native<'_, Pipe>,
@@ -302,13 +324,13 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub(super) fn uv_pipe_connect(
         r: Req<'_>,
-        pipe: Native<'_, Pipe>,
+        pipe: Open<'_, Pipe>,
         name: Text<'_>,
         callback: OnDone,
     );
     pub(super) fn uv_pipe_connect2(
         r: Req<'_>,
-        pipe: Native<'_, Pipe>,
+        pipe: Open<'_, Pipe>,
         name: *const u8,
         len: usize,
         flags: u32,
@@ -331,7 +353,7 @@ unsafe extern "C-unwind" {
 
     pub(super) safe fn uv_tcp_init(l: Loop, tcp: Fresh<'_, Tcp>) -> i32;
     pub(super) safe fn uv_tcp_init_ex(l: Loop, tcp: Fresh<'_, Tcp>, flags: u32) -> i32;
-    pub(super) safe fn uv_tcp_open(tcp: Native<'_, Tcp>, socket: i32) -> i32;
+    pub(super) safe fn uv_tcp_open(tcp: Open<'_, Tcp>, socket: i32) -> i32;
     pub(super) safe fn uv_tcp_nodelay(tcp: Native<'_, Tcp>, enable: i32) -> i32;
     pub(super) safe fn uv_tcp_keepalive(tcp: Native<'_, Tcp>, enable: i32, delay: u32) -> i32;
     pub(super) safe fn uv_tcp_simultaneous_accepts(tcp: Native<'_, Tcp>, enable: i32) -> i32;
@@ -342,12 +364,12 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub(super) fn uv_tcp_connect(
         r: Req<'_>,
-        tcp: Native<'_, Tcp>,
+        tcp: Open<'_, Tcp>,
         address: &libc::sockaddr_storage,
         callback: OnDone,
     ) -> i32;
     /// The handle must not be closing.
-    pub(super) fn uv_tcp_close_reset(tcp: Native<'_, Tcp>, on_close: OnClose) -> i32;
+    pub(super) fn uv_tcp_close_reset(tcp: Open<'_, Tcp>, on_close: OnClose) -> i32;
     pub(super) fn uv_tcp_getsockname(
         h: Native<'_, Tcp>,
         out: &mut libc::sockaddr_storage,
@@ -360,15 +382,15 @@ unsafe extern "C-unwind" {
     ) -> i32;
 
     pub(super) safe fn uv_udp_init_ex(l: Loop, udp: Fresh<'_, Udp>, flags: u32) -> i32;
-    pub(super) safe fn uv_udp_open_ex(udp: Native<'_, Udp>, socket: i32, flags: u32) -> i32;
+    pub(super) safe fn uv_udp_open_ex(udp: Open<'_, Udp>, socket: i32, flags: u32) -> i32;
     pub(super) safe fn uv_udp_using_recvmmsg(udp: Native<'_, Udp>) -> i32;
     pub(super) safe fn uv_udp_bind(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         address: &libc::sockaddr_storage,
         flags: u32,
     ) -> i32;
     pub(super) safe fn uv_udp_connect(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         address: Option<&libc::sockaddr_storage>,
     ) -> i32;
     pub(super) fn uv_udp_getsockname(
@@ -382,13 +404,13 @@ unsafe extern "C-unwind" {
         len: &mut i32,
     ) -> i32;
     pub(super) safe fn uv_udp_set_membership(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         multicast: Text<'_>,
         interface: Option<Text<'_>>,
         membership: i32,
     ) -> i32;
     pub(super) safe fn uv_udp_set_source_membership(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         multicast: Text<'_>,
         interface: Option<Text<'_>>,
         source: Text<'_>,
@@ -403,7 +425,7 @@ unsafe extern "C-unwind" {
     pub(super) safe fn uv_udp_set_broadcast(udp: Native<'_, Udp>, on: i32) -> i32;
     pub(super) safe fn uv_udp_set_ttl(udp: Native<'_, Udp>, ttl: i32) -> i32;
     pub(super) safe fn uv_udp_recv_start(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         allocate: OnAlloc<Udp>,
         callback: OnDatagram,
     ) -> i32;
@@ -414,20 +436,20 @@ unsafe extern "C-unwind" {
     /// The request is not in use, and rooted until `callback` ran.
     pub(super) fn uv_udp_send(
         r: Req<'_>,
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         buffers: *const Buffer,
         count: u32,
         address: Option<&libc::sockaddr_storage>,
         callback: OnDone,
     ) -> i32;
     pub(super) fn uv_udp_try_send(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         buffers: *const Buffer,
         count: u32,
         address: Option<&libc::sockaddr_storage>,
     ) -> i32;
     pub(super) fn uv_udp_try_send2(
-        udp: Native<'_, Udp>,
+        udp: Open<'_, Udp>,
         count: u32,
         buffers: *mut *const Buffer,
         buffer_counts: *mut u32,

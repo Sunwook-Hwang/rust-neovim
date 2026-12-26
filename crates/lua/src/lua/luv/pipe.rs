@@ -18,7 +18,8 @@ fn new(s: LuvStack) -> i32 {
 }
 
 fn open(s: LuvStack) -> i32 {
-    handle::run_arg(s, |s| s.check_integer(2) as i32, native::uv_pipe_open)
+    let fd = |s: LuvStack| s.check_integer(2) as i32;
+    handle::run_open_with(s, fd, |pipe, fd| native::uv_pipe_open(pipe, fd))
 }
 
 fn bind(s: LuvStack) -> i32 {
@@ -31,9 +32,12 @@ fn connect(s: LuvStack) -> i32 {
     let name = s.check_cstr(2).into();
     let continuation = req::continuation(s, 3);
     let r = req::alloc(s, ReqKind::Connect, continuation);
-    // SAFETY: the request is new, and rooted until `complete`.
-    unsafe { native::uv_pipe_connect(r.native(), pipe.native(), name, stream::complete) };
-    1
+    let status = pipe.native().submit(|pipe| {
+        // SAFETY: the request is new, and rooted until `complete`.
+        unsafe { native::uv_pipe_connect(r.native(), pipe, name, stream::complete) };
+        0
+    });
+    req::finish_submit(s, &r, status)
 }
 
 fn opt_flags(s: LuvStack, index: i32) -> u32 {
@@ -67,16 +71,16 @@ fn connect2(s: LuvStack) -> i32 {
     let r = req::alloc(s, ReqKind::Connect, continuation);
     // SAFETY: the request is new, and rooted until `complete`. `name` is a string of this length,
     // on the stack.
-    let status = unsafe {
+    let status = pipe.native().submit(|pipe| unsafe {
         native::uv_pipe_connect2(
             r.native(),
-            pipe.native(),
+            pipe,
             name.as_ptr(),
             name.len(),
             flags,
             stream::complete,
         )
-    };
+    });
     req::finish_submit(s, &r, status)
 }
 

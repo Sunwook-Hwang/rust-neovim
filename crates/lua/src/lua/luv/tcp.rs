@@ -145,7 +145,7 @@ fn luv_new_tcp(s: LuvStack) -> i32 {
 
 fn luv_tcp_open(s: LuvStack) -> i32 {
     let sock = |s: LuvStack| s.check_integer(2) as i32;
-    handle::run_arg(s, sock, uv::uv_tcp_open)
+    handle::run_open_with(s, sock, |tcp, sock| uv::uv_tcp_open(tcp, sock))
 }
 
 fn luv_tcp_nodelay(s: LuvStack) -> i32 {
@@ -183,7 +183,7 @@ fn parse_tcp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 pub(super) fn bind_sockaddr<K: handle::Checked>(
     s: LuvStack,
     flags: fn(LuvStack, i32) -> u32,
-    op: for<'h, 'a> extern "C-unwind" fn(Native<'h, K>, &'a libc::sockaddr_storage, u32) -> i32,
+    op: impl FnOnce(Native<'_, K>, &libc::sockaddr_storage, u32) -> i32,
 ) -> i32 {
     let handle = handle::check::<K>(s, 1);
     let address = check_host_and_port(s);
@@ -191,7 +191,9 @@ pub(super) fn bind_sockaddr<K: handle::Checked>(
 }
 
 fn luv_tcp_bind(s: LuvStack) -> i32 {
-    bind_sockaddr(s, parse_tcp_bind_flags, uv::uv_tcp_bind)
+    bind_sockaddr(s, parse_tcp_bind_flags, |tcp, address, flags| {
+        uv::uv_tcp_bind(tcp, address, flags)
+    })
 }
 
 fn luv_tcp_getsockname(s: LuvStack) -> i32 {
@@ -208,8 +210,8 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     let cb_ref = req::continuation(s, 4);
     let r = req::alloc(s, ReqKind::Connect, cb_ref);
     // SAFETY: the request is new, and rooted until `complete`. libuv copies the address.
-    let status =
-        unsafe { uv::uv_tcp_connect(r.native(), tcp.native(), &address, stream::complete) };
+    let connect = |tcp| unsafe { uv::uv_tcp_connect(r.native(), tcp, &address, stream::complete) };
+    let status = tcp.native().submit(connect);
     req::finish_submit(s, &r, status)
 }
 
@@ -219,11 +221,11 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
     if has_cb {
         s.check_callable(2);
     }
-    if uv::uv_is_closing(tcp.native().any()) != 0 {
+    let Some(open) = tcp.native().open() else {
         return s.push_error(-libc::EBADF);
-    }
+    };
     // SAFETY: the handle is not closing, and is freed by nothing but the close callback.
-    let status = unsafe { uv::uv_tcp_close_reset(tcp.native(), handle::close_cb) };
+    let status = unsafe { uv::uv_tcp_close_reset(open, handle::close_cb) };
     if status >= 0 && has_cb {
         handle::set_callback(s, &tcp, CallbackSlot::Close, 2);
     }

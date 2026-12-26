@@ -219,7 +219,9 @@ fn parse_udp_open_flags(s: LuvStack, idx: i32) -> u32 {
 
 fn luv_udp_open(s: LuvStack) -> i32 {
     let args = |s: LuvStack| (s.check_integer(2) as i32, parse_udp_open_flags(s, 3));
-    handle::run_arg2(s, args, uv::uv_udp_open_ex)
+    handle::run_open_with(s, args, |udp, (socket, flags)| {
+        uv::uv_udp_open_ex(udp, socket, flags)
+    })
 }
 
 fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
@@ -242,14 +244,17 @@ fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 fn luv_udp_bind(s: LuvStack) -> i32 {
-    bind_sockaddr(s, parse_udp_bind_flags, uv::uv_udp_bind)
+    bind_sockaddr::<uv::Udp>(s, parse_udp_bind_flags, |udp, address, flags| {
+        udp.if_open(|udp| uv::uv_udp_bind(udp, address, flags))
+    })
 }
 
 fn luv_udp_connect(s: LuvStack) -> i32 {
     let top = s.get_top();
     let udp = handle::check(s, 1);
     let address = destination(s, 2, 3, top);
-    s.push_result(uv::uv_udp_connect(udp.native(), address.as_ref()))
+    let connect = |udp| uv::uv_udp_connect(udp, address.as_ref());
+    s.push_result(udp.native().if_open(connect))
 }
 
 fn luv_udp_getsockname(s: LuvStack) -> i32 {
@@ -279,12 +284,8 @@ fn luv_udp_set_membership(s: LuvStack) -> i32 {
     let multicast = s.check_cstr(2).into();
     let interface = interface_address(&s);
     let membership = membership(s, 4);
-    s.push_result(uv::uv_udp_set_membership(
-        udp.native(),
-        multicast,
-        interface,
-        membership,
-    ))
+    let set = |udp| uv::uv_udp_set_membership(udp, multicast, interface, membership);
+    s.push_result(udp.native().if_open(set))
 }
 
 fn luv_udp_set_source_membership(s: LuvStack) -> i32 {
@@ -293,13 +294,9 @@ fn luv_udp_set_source_membership(s: LuvStack) -> i32 {
     let interface = interface_address(&s);
     let source = s.check_cstr(4).into();
     let membership = membership(s, 5);
-    s.push_result(uv::uv_udp_set_source_membership(
-        udp.native(),
-        multicast,
-        interface,
-        source,
-        membership,
-    ))
+    s.push_result(udp.native().if_open(|udp| {
+        uv::uv_udp_set_source_membership(udp, multicast, interface, source, membership)
+    }))
 }
 
 fn luv_udp_set_multicast_loop(s: LuvStack) -> i32 {
@@ -384,16 +381,16 @@ fn luv_udp_send(s: LuvStack) -> i32 {
     buffers.retain(s, &r);
     // SAFETY: the request is new and roots itself and the strings until `complete`. libuv copies
     // the descriptors and the address.
-    let status = unsafe {
+    let status = udp.native().submit(|udp| unsafe {
         uv::uv_udp_send(
             r.native(),
-            udp.native(),
+            udp,
             buffers.as_ptr(),
             buffers.count(),
             address.as_ref(),
             stream::complete,
         )
-    };
+    });
     if status < 0 {
         return req::finish_submit(s, &r, status);
     }
@@ -407,14 +404,9 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
     let buffers = stream::buffers(s, 2, false);
     let address = destination(s, 3, 4, top);
     // SAFETY: the strings that `buffers` describes are on the stack for this call.
-    let status = unsafe {
-        uv::uv_udp_try_send(
-            udp.native(),
-            buffers.as_ptr(),
-            buffers.count(),
-            address.as_ref(),
-        )
-    };
+    let status = udp.native().submit(|udp| unsafe {
+        uv::uv_udp_try_send(udp, buffers.as_ptr(), buffers.count(), address.as_ref())
+    });
     s.push_result(status)
 }
 
@@ -479,27 +471,24 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
         .collect();
     // SAFETY: each array has `count` items; `messages` and the table at `roots` keep what they
     // point to for this call.
-    let status = unsafe {
+    let status = udp.native().submit(|udp| unsafe {
         uv::uv_udp_try_send2(
-            udp.native(),
+            udp,
             count as u32,
             buffers.as_mut_ptr(),
             counts.as_mut_ptr(),
             addresses.as_mut_ptr(),
             flags,
         )
-    };
+    });
     s.push_result(status)
 }
 
 fn luv_udp_recv_start(s: LuvStack) -> i32 {
     let udp = handle::check(s, 1);
     handle::set_callback(s, &udp, CallbackSlot::Event, 2);
-    s.push_result(uv::uv_udp_recv_start(
-        udp.native(),
-        udp_alloc_cb,
-        udp_recv_cb,
-    ))
+    let start = |udp| uv::uv_udp_recv_start(udp, udp_alloc_cb, udp_recv_cb);
+    s.push_result(udp.native().if_open(start))
 }
 
 fn luv_udp_recv_stop(s: LuvStack) -> i32 {

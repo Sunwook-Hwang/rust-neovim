@@ -179,7 +179,8 @@ fn start_signal(s: LuvStack, oneshot: bool) -> i32 {
     } else {
         uv::uv_signal_start
     };
-    s.push_result(start(signal.native(), callback, signum))
+    let start = |signal| start(signal, callback, signum);
+    s.push_result(signal.native().if_open(start))
 }
 
 fn start(s: LuvStack) -> i32 {
@@ -191,7 +192,7 @@ fn start_oneshot(s: LuvStack) -> i32 {
 }
 
 fn stop(s: LuvStack) -> i32 {
-    handle::run(s, uv::uv_signal_stop)
+    handle::run_open(s, uv::uv_signal_stop)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

@@ -4,7 +4,7 @@
 //! libuv is done with it (`held`), and each method call or callback takes one more. So the data
 //! outlives a callback that closes the handle and runs the loop again.
 
-use super::native::{self as uv, Fresh, Handle, Kind, Loop, Native, OnEvent, Stream, Text};
+use super::native::{self as uv, Fresh, Handle, Kind, Loop, Native, OnEvent, Open, Stream, Text};
 use super::{
     CallbackSlot, Ctx, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, OwnedUvStorage, REFNIL,
     RawHandle, SafeMethod,
@@ -340,9 +340,9 @@ extern "C-unwind" fn free_cb(handle: Native<'_>) {
 
 /// Close `handle`; false when it is already closing.
 pub(super) fn close_native(handle: Native<'_>, on_close: uv::OnClose) -> bool {
-    if uv::uv_is_closing(handle) != 0 {
+    let Some(handle) = handle.open() else {
         return false;
-    }
+    };
     // SAFETY: the handle is not closing, and is freed by nothing but the close callback.
     unsafe { uv::uv_close(handle, on_close) };
     true
@@ -581,11 +581,15 @@ pub(super) fn new_turn<K: Kind>(
 /// Start a simple 0-argument event handle (`idle`, `check`, `prepare`).
 pub(super) fn start_simple<K: Checked>(
     s: LuvStack,
-    start: extern "C-unwind" fn(Native<'_, K>, OnEvent<K>) -> i32,
+    start: extern "C-unwind" fn(Open<'_, K>, OnEvent<K>) -> i32,
 ) -> i32 {
     let handle = check::<K>(s, 1);
     set_callback(s, &handle, CallbackSlot::Event, 2);
-    s.push_result(start(handle.native(), simple_event_cb))
+    s.push_result(
+        handle
+            .native()
+            .if_open(|handle| start(handle, simple_event_cb)),
+    )
 }
 
 /// The value of `op` for the handle that is argument 1.
@@ -596,6 +600,25 @@ pub(super) fn call<K: Checked, R>(s: LuvStack, op: extern "C-unwind" fn(Native<'
 /// Push the status of `op` for the handle that is argument 1.
 pub(super) fn run<K: Checked>(s: LuvStack, op: extern "C-unwind" fn(Native<'_, K>) -> i32) -> i32 {
     s.push_result(call(s, op))
+}
+
+/// `run` for an `op` that a closing handle does not get.
+pub(super) fn run_open<K: Checked>(
+    s: LuvStack,
+    op: extern "C-unwind" fn(Open<'_, K>) -> i32,
+) -> i32 {
+    s.push_result(check::<K>(s, 1).native().if_open(|handle| op(handle)))
+}
+
+/// `run_open` with more values.
+pub(super) fn run_open_with<K: Checked, A>(
+    s: LuvStack,
+    args: impl FnOnce(LuvStack) -> A,
+    op: impl FnOnce(Open<'_, K>, A) -> i32,
+) -> i32 {
+    let handle = check::<K>(s, 1);
+    let args = args(s);
+    s.push_result(handle.native().if_open(|handle| op(handle, args)))
 }
 
 /// `call` with one more value. The handle is checked before the value is read, as in luv.
@@ -643,13 +666,14 @@ pub(super) fn start_path_watcher<K: Checked, C>(
     s: LuvStack,
     callback: C,
     arg: impl FnOnce(LuvStack) -> u32,
-    start: for<'h, 't> extern "C-unwind" fn(Native<'h, K>, C, Text<'t>, u32) -> i32,
+    start: for<'h, 't> extern "C-unwind" fn(Open<'h, K>, C, Text<'t>, u32) -> i32,
 ) -> i32 {
     let handle = check::<K>(s, 1);
     let path = s.check_cstr(2);
     let arg = arg(s);
     set_callback(s, &handle, CallbackSlot::Event, 4);
-    s.push_result(start(handle.native(), callback, path.into(), arg))
+    let start = |handle| start(handle, callback, path.into(), arg);
+    s.push_result(handle.native().if_open(start))
 }
 
 /// Push the path that `op` gives for the handle that is argument 1.

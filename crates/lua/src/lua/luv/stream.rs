@@ -69,7 +69,8 @@ fn listen(s: LuvStack) -> i32 {
 fn accept(s: LuvStack) -> i32 {
     let server = handle::check::<Stream>(s, 1);
     let client = handle::check::<Stream>(s, 2);
-    s.push_result(uv::uv_accept(server.native(), client.native()))
+    let accept = |client| uv::uv_accept(server.native(), client);
+    s.push_result(client.native().if_open(accept))
 }
 
 /// The bytes that `allocate_bytes` gave to a read, freed with this value.
