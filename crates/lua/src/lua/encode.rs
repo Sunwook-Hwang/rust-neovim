@@ -54,6 +54,11 @@ impl Sink for Pusher {
         self.lua.push_number(value as f64);
     }
 
+    /// nvim gives the negated number as an unsigned one: -5 is 1.8446744073709552e+19 in Lua.
+    fn negative(&mut self, magnitude: u64) {
+        self.lua.push_number(magnitude.wrapping_neg() as f64);
+    }
+
     fn float(&mut self, value: f64) -> Written {
         self.lua.push_number(value);
         Ok(())
