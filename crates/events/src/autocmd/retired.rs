@@ -741,7 +741,6 @@ entry_fn!(
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
     autocmd_free_all_mem() -> () = commands::reovim_autocmd_queue_free[NO_HOST];
-    aubuflocal_remove(buf: *mut c_void) -> () = registration::reovim_autocmd_remove_buffer[NO_HOST];
     do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];

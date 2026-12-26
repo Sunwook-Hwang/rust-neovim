@@ -15,6 +15,7 @@ mod upcall_exports {
         abi_types::{AutoCommandSave, Commands},
     };
     use core::ffi::c_void;
+    use reovim_base::buffer_store::BufferNumber;
 
     macro_rules! ac_export {
         (safe $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
@@ -42,7 +43,7 @@ mod upcall_exports {
     );
     ac_export!(safe reovim_upcall_ev_ac_aucmd_del_for_event_and_group, ar::aucmd_del_for_event_and_group, (event: i32, group: i32));
     ac_export!(safe reovim_upcall_ev_ac_au_get_autocmds_for_event, ar::au_get_autocmds_for_event, (event: i32) -> *mut Commands);
-    ac_export!(reovim_upcall_ev_ac_aubuflocal_remove, ar::aubuflocal_remove, (buf: *mut c_void));
+    ac_export!(safe reovim_upcall_ev_ac_aubuflocal_remove, crate::autocmd::registration::reovim_autocmd_remove_buffer, (buffer: BufferNumber));
     ac_export!(reovim_upcall_ev_ac_augroup_add, ar::augroup_add, (name: *const u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_augroup_del, ar::augroup_del, (name: *const u8, stupid_legacy_mode: bool));
     ac_export!(reovim_upcall_ev_ac_augroup_find, ar::augroup_find, (name: *const u8) -> i32);

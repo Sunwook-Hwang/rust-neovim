@@ -16,6 +16,7 @@ use crate::{
     value::window::{reovim_do_modelines, reovim_setfname},
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 
 #[inline(always)]
@@ -69,7 +70,7 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
     let short = short.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
     // SAFETY: Runs on the editor main thread; `name` and `short` are null or valid NUL-terminated C strings.
     unsafe {
-        let orig = *crate::value::window::host::current_buf();
+        let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
         let apply = |event| {
             reovim_autocmd_apply(
                 event,
@@ -79,14 +80,14 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
                 *crate::value::window::host::current_buf(),
             );
         };
-        if LiveBuffer::from_raw(orig).is_some_and(|b| b.read(buf::LISTED) != 0) {
+        if renamed.get().is_some_and(|b| b.read(buf::LISTED) != 0) {
             apply(events()[0]);
         }
         apply(events()[1]);
         if reovim_upcall_feat_ex_aborting() {
             return false;
         }
-        if *crate::value::window::host::current_buf() != orig {
+        if !renamed.names(crate::value::window::host::curbuf_live()) {
             super::retired::read_changed_error();
             return false;
         }

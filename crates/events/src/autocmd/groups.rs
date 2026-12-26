@@ -456,7 +456,7 @@ pub(super) fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool 
         (group == ALL || pat.group == group)
             && match (&nul_pattern, target_buf) {
                 (None, None) => true,
-                (_, Some(buf_num)) => pat.buffer == buf_num,
+                (_, Some(buf_num)) => pat.scope.is_of_buffer(buf_num),
                 (Some(pat_nul), None) => {
                     // SAFETY: `pat.pattern` and `pat_nul` are valid NUL-terminated path strings.
                     unsafe { super::retired::path_fnamecmp(pat.pattern, pat_nul.as_ptr()) == 0 }

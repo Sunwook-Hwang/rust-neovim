@@ -286,8 +286,6 @@ pub(crate) const CURRENT_BUFFER: *const *mut c_void = crate::startup::globals_re
     .get()
     .cast_const()
     .cast();
-/// `offsetof(buf_T, b_fnum)`
-pub(crate) const BUFFER_NUMBER: usize = 0;
 
 #[cfg(test)]
 mod tests {

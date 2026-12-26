@@ -2,6 +2,7 @@
 //! against `reovim_events` exports.
 
 use core::ffi::c_void;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_state::allocation::{Arena, Block};
 use reovim_state::script::api_object::{
     ApiArray as Array, ApiDict, ApiError as Error, ApiObject, ApiString,
@@ -25,7 +26,7 @@ check_upcall_ev!(
     (i32, i32)
 );
 check_upcall_ev!(reovim_upcall_ev_ac_au_get_autocmds_for_event, (i32) -> *mut Commands);
-check_upcall_ev!(reovim_upcall_ev_ac_aubuflocal_remove, (*mut c_void));
+check_upcall_ev!(reovim_upcall_ev_ac_aubuflocal_remove, (BufferNumber));
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_add, (*const u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_del, (*const u8, bool));
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_find, (*const u8) -> i32);

@@ -10,7 +10,9 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::editor_globals::SharedCStr;
+use reovim_base::typed_refs::LiveBuffer;
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
 /// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
@@ -43,6 +45,7 @@ pub(super) fn apply(
     // SAFETY: Runs on the main editor thread with valid Neovim autocmd globals and inputs.
     unsafe {
         let mut result = false;
+        let target = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
         let key = reovim_base::editor_globals::key_typed();
         let flags = if event == super::COUNT {
             0
@@ -82,15 +85,14 @@ pub(super) fn apply(
                         .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false));
                 } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
                     // Ignored when every window that shows the buffer ignores the event.
-                    win_ignore =
-                        !reovim_base::typed_refs::LiveBuffer::from_raw(buf).is_some_and(|buffer| {
-                            buffer.windows().any(|win| {
-                                let eiw = *field::<*mut u8>(win.as_ptr(), WINDOW[1]);
-                                !super::groups::opt_cstr(eiw).is_some_and(|s| {
-                                    super::is_event_ignored(event, s.to_bytes(), false)
-                                })
+                    win_ignore = !LiveBuffer::from_raw(buf).is_some_and(|buffer| {
+                        buffer.windows().any(|win| {
+                            let eiw = *field::<*mut u8>(win.as_ptr(), WINDOW[1]);
+                            !super::groups::opt_cstr(eiw).is_some_and(|s| {
+                                super::is_event_ignored(event, s.to_bytes(), false)
                             })
-                        });
+                        })
+                    });
                 }
             }
             if win_ignore {
@@ -105,13 +107,10 @@ pub(super) fn apply(
             {
                 break 'run;
             }
-            let target_buf = if buf.is_null() {
-                0
-            } else {
-                *field::<i32>(buf, super::BUFFER_NUMBER)
-            };
+            let target_buf = i32::from(target);
             let has_candidate = registry::any_live_pattern(event, |pat, _| {
-                (group == -3 || group == pat.group) && (pat.buffer == 0 || pat.buffer == target_buf)
+                (group == -3 || group == pat.group)
+                    && pat.scope.buffer().is_none_or(|number| number == target_buf)
             });
             if !has_candidate {
                 // Keep every observable side effect upstream `apply_autocmds_group` performs
@@ -152,11 +151,7 @@ pub(super) fn apply(
             let mut short_src = ptr::null_mut();
             let mut full = ptr::null_mut();
             reovim_base::editor_globals::set_autocmd_fname_full(0);
-            reovim_base::editor_globals::set_autocmd_bufnr(if buf.is_null() {
-                0
-            } else {
-                *field::<i32>(buf, super::BUFFER_NUMBER)
-            });
+            reovim_base::editor_globals::set_autocmd_bufnr(i32::from(target));
             if fname.is_null() || *fname == 0 {
                 fname = if buf.is_null() {
                     ptr::null_mut()
@@ -335,8 +330,9 @@ pub(super) fn apply(
             }
             registry::cleanup();
         }
-        if flags & WIPE != 0 && !buf.is_null() {
-            registration::reovim_autocmd_remove_buffer(buf, ptr::null());
+        // An autocommand can have wiped the buffer out itself, so its memory may be gone.
+        if flags & WIPE != 0 && target != BufferNumber::NONE {
+            registration::reovim_autocmd_remove_buffer(target);
         }
         if result && flags & FILETYPE != 0 {
             *field::<bool>(*super::CURRENT_BUFFER, BUFFER[3]) = true;

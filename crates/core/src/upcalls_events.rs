@@ -10,6 +10,7 @@ use crate::value::{
     abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
 };
 use core::ffi::c_void;
+use reovim_base::buffer_store::BufferNumber;
 
 #[cfg(not(test))]
 unsafe extern "C-unwind" {
@@ -17,7 +18,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_autocmd_free_all_mem();
     pub safe fn reovim_upcall_ev_ac_aucmd_del_for_event_and_group(event: i32, group: i32);
     pub fn reovim_upcall_ev_ac_au_get_autocmds_for_event(event: i32) -> *mut Commands;
-    pub fn reovim_upcall_ev_ac_aubuflocal_remove(buf: *mut c_void);
+    pub safe fn reovim_upcall_ev_ac_aubuflocal_remove(buffer: BufferNumber);
     pub fn reovim_upcall_ev_ac_augroup_add(name: *const u8) -> i32;
     pub fn reovim_upcall_ev_ac_augroup_del(name: *const u8, stupid_legacy_mode: bool);
     pub fn reovim_upcall_ev_ac_augroup_find(name: *const u8) -> i32;
@@ -306,7 +307,7 @@ mod test_stubs {
         reovim_upcall_ev_ac_autocmd_free_all_mem();
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group(i32, i32);
         reovim_upcall_ev_ac_au_get_autocmds_for_event(i32) -> *mut Commands;
-        reovim_upcall_ev_ac_aubuflocal_remove(*mut c_void);
+        reovim_upcall_ev_ac_aubuflocal_remove(BufferNumber);
         reovim_upcall_ev_ac_augroup_add(*const u8) -> i32;
         reovim_upcall_ev_ac_augroup_del(*const u8, bool);
         reovim_upcall_ev_ac_augroup_find(*const u8) -> i32;

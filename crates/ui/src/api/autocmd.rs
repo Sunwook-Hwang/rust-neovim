@@ -1047,10 +1047,10 @@ fn collect_autocmds(
                 put(&mut info, c"pattern", obj_string(borrowed(ap.pattern)));
                 put(&mut info, c"event", obj_string(borrowed(event_nr2name(ev))));
                 put(&mut info, c"once", boolean(ac.once));
-                put(&mut info, c"buflocal", boolean(ap.buffer != 0));
-                if ap.buffer != 0 {
-                    put(&mut info, c"buf", integer(ap.buffer as i64));
-                    put(&mut info, c"buffer", integer(ap.buffer as i64));
+                put(&mut info, c"buflocal", boolean(ap.scope.buffer().is_some()));
+                if let Some(number) = ap.scope.buffer() {
+                    put(&mut info, c"buf", integer(i64::from(number)));
+                    put(&mut info, c"buffer", integer(i64::from(number)));
                 }
                 info
             };

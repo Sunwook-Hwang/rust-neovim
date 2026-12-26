@@ -4,7 +4,7 @@ use crate::regex::SharedRegex;
 use crate::{
     garray::GArray,
     script::api_object::ApiObject,
-    value::abi_types::{Command, Pattern, PatternRegex},
+    value::abi_types::{Command, Pattern, PatternRegex, PatternScope},
     value::{Callback, abi_types::ScriptContext, mbyte::Position},
 };
 use core::{
@@ -16,6 +16,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use reovim_base::arena::TabpageId;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::globals_retired::{
     RegexCompileKey, regex_compile_options_key, regex_program_embeds_state,
 };
@@ -349,7 +350,11 @@ fn register_bytes(
                     regex,
                     group: 0,
                     len: length,
-                    buffer: if local { number } else { 0 },
+                    scope: if local {
+                        PatternScope::buffer_local(number)
+                    } else {
+                        PatternScope::FILE_NAMES
+                    },
                     allow_dirs,
                     name: ptr::null_mut(),
                 }));
@@ -578,13 +583,12 @@ pub(super) fn reovim_autocmd_delete_event(group: i32, event_number: i32, text: *
         group,
     )
 }
-/// # Safety
-/// `buffer` must point to a valid live `buf_T`, and this must be called on the main thread.
-pub unsafe fn reovim_autocmd_remove_buffer(buffer: *mut c_void, _h: *const c_void) {
-    // SAFETY: Caller guarantees `buffer` is a valid live `buf_T` on the main thread;
-    // `ACTIVE` is the live main-thread `active_apc_list` head.
-    let buf_num = unsafe {
-        let buf_num = *field::<i32>(buffer, super::BUFFER_NUMBER);
+/// Removes the autocommands of `buffer`, which may be gone by now: only its number is used.
+pub fn reovim_autocmd_remove_buffer(buffer: BufferNumber) {
+    let buf_num = i32::from(buffer);
+    // SAFETY: `ACTIVE` is the head of the list of running autocommands, which live on the stacks of
+    // their `apply` calls, on the editor main thread.
+    unsafe {
         let mut active = *ACTIVE;
         while !active.is_null() {
             if (*active).buffer == buf_num {
@@ -592,12 +596,11 @@ pub unsafe fn reovim_autocmd_remove_buffer(buffer: *mut c_void, _h: *const c_voi
             }
             active = (*active).next;
         }
-        buf_num
-    };
+    }
     for e in 0..crate::autocmd::registry::COUNT {
         registry::visit_matching_commands_mut(
             e,
-            |pat, _| pat.buffer == buf_num,
+            |pat, _| pat.scope.is_of_buffer(buf_num),
             |ac| {
                 registry::release(ac);
                 if reovim_base::option_values::VERBOSE.get() >= 6 {
@@ -644,7 +647,7 @@ crate::foundations::layout!(
         regex,
         group,
         len,
-        buffer,
+        scope,
         allow_dirs,
         name
     }

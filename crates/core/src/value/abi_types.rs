@@ -461,6 +461,34 @@ pub struct VirtChunk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatternRegex(pub core::num::NonZeroU32);
 
+/// What an autocommand pattern is compared with: file names, or one buffer (`<buffer=N>`). It is
+/// nvim's `buflocal_nr`, whose 0 is no buffer number, so it cannot be mistaken for a buffer here.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatternScope(Option<core::num::NonZeroI32>);
+
+impl PatternScope {
+    pub const FILE_NAMES: Self = Self(None);
+
+    /// The scope of `<buffer=number>`.
+    pub const fn buffer_local(number: i32) -> Self {
+        Self(core::num::NonZeroI32::new(number))
+    }
+
+    /// The buffer of a buffer-local pattern.
+    pub const fn buffer(self) -> Option<i32> {
+        match self.0 {
+            Some(number) => Some(number.get()),
+            None => None,
+        }
+    }
+
+    /// Whether this is the pattern of buffer `number`. A pattern for file names is of no buffer.
+    pub fn is_of_buffer(self, number: i32) -> bool {
+        self.buffer() == Some(number)
+    }
+}
+
 #[repr(C)]
 pub struct Pattern {
     pub refs: usize,
@@ -469,7 +497,7 @@ pub struct Pattern {
     pub regex: Option<PatternRegex>,
     pub group: i32,
     pub len: i32,
-    pub buffer: i32,
+    pub scope: PatternScope,
     pub allow_dirs: i8,
     /// `<event> Autocommands for "<pattern>"`, built when the pattern first
     /// fires; the execution stack borrows it while holding a reference.

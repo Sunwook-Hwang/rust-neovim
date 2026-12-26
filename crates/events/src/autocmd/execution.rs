@@ -331,10 +331,9 @@ pub(super) fn next(apc: &mut ActiveCommand) {
             if apc.group != -3 && apc.group != pat.group {
                 return ControlFlow::Continue(false);
             }
-            let matches = if pat.buffer == 0 {
-                match_pattern(pat, pat_bytes, fname, short, tail)
-            } else {
-                pat.buffer == apc.buffer
+            let matches = match pat.scope.buffer() {
+                None => match_pattern(pat, pat_bytes, fname, short, tail),
+                Some(number) => number == apc.buffer,
             };
             if !matches {
                 return ControlFlow::Continue(false);
@@ -633,10 +632,9 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
             0,
             None,
             |_, _, pat, pat_bytes| {
-                let matched = if pat.buffer == 0 {
-                    match_pattern(pat, pat_bytes, fname_cstr, short_cstr, tail_cstr)
-                } else {
-                    target_buf.is_some_and(|n| pat.buffer == n)
+                let matched = match pat.scope.buffer() {
+                    None => match_pattern(pat, pat_bytes, fname_cstr, short_cstr, tail_cstr),
+                    number => number == target_buf,
                 };
                 if matched {
                     ControlFlow::Break(())

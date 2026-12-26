@@ -465,6 +465,12 @@ impl From<i32> for BufferNumber {
     }
 }
 
+impl From<BufferNumber> for i32 {
+    fn from(number: BufferNumber) -> Self {
+        number.0
+    }
+}
+
 impl BufferNumber {
     pub const NONE: Self = Self(0);
 
