@@ -489,13 +489,24 @@ impl Value {
 
     /// The text of this value, a number or a name like `v:true` written into `buffer`. `None` after the
     /// error message for a value that has no text.
-    #[inline]
+    ///
+    /// Part of its callers, so that one that needs no length does not look for the end of a String.
+    #[inline(always)]
     pub fn text<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
+        if let TypedPayload::Text(_) = self.payload() {
+            return Some(self.as_text().unwrap_or_default());
+        }
+        self.text_in(buffer)
+    }
+
+    /// [`Self::text`] of a value that is no String.
+    #[inline(never)]
+    fn text_in<'a>(&self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
+        if let TypedPayload::Number(number) = self.payload() {
+            let length = format_i64_into(buffer, number);
+            return core::ffi::CStr::from_bytes_with_nul(&buffer[..=length]).ok();
+        }
         match self.payload() {
-            TypedPayload::Text(_) => return Some(self.as_text().unwrap_or_default()),
-            TypedPayload::Number(number) => {
-                format_i64_into(buffer, number);
-            }
             TypedPayload::Float(float) => {
                 let float = crate::message::FormatArg::Float(float);
                 crate::message::format_to_buf(buffer, c"%g", &[float]);

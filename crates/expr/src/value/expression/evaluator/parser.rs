@@ -1725,13 +1725,13 @@ fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(&mut Value) -> R) -> R {
 }
 
 pub(super) fn set_reg_var(register: i32) {
+    let name = normalize_reg_var_byte(register);
     with_vim_var(VimVarSlot::Register, |value| {
-        let matches = TypvalRef::from_ref(value)
-            .as_nonnull_str_bytes()
-            .is_some_and(|b| i32::from(b.first().copied().unwrap_or(0) as i8) == register);
-        if !matches {
+        // Every Normal mode command comes here, and few change the register.
+        let text = TypvalRef::from_ref(value).as_nonnull_str_bytes();
+        if text.is_none_or(|text| text.first().copied().unwrap_or(0) != name) {
             safe_tv::clear_val(value);
-            safe_tv::set_string_bytes(value, &[normalize_reg_var_byte(register)]);
+            safe_tv::set_string_bytes(value, &[name]);
         }
     });
 }
