@@ -40,36 +40,6 @@ macro_rules! entry_safe {
         }
     };
 }
-macro_rules! entry_conv {
-    ($name:literal, $port:ident, ($($extra:ident: $ety:ty),*); error: *mut ApiError -> $ret:ty, $target:path, $fallback:expr) => {
-        /// # Safety
-        /// Retains the original `lua/converter.c` entry point contract.
-        #[unsafe(export_name = $name)]
-        pub unsafe extern "C-unwind" fn $port(state: *mut State, $($extra: $ety,)* error: *mut ApiError) -> $ret {
-            $(let _ = $extra;)*
-            // SAFETY: Caller provides a live `lua_State*` and valid `ApiError*`.
-            unsafe { run_conv(LuaStack::from_raw(state), error, $fallback, $target) }
-        }
-    };
-}
 entry_lua!("nlua_pop_typval", entry_nlua_pop_typval, (output: &mut Value) -> bool, pop_value);
 entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: &Value, flags: i32) -> bool, push_value);
-entry_lua!("nlua_push_String", entry_nlua_push_string, (text: ApiString, flags: i32) -> (), push_string);
-entry_safe!("nlua_push_Integer", entry_nlua_push_integer, (number: i64, flags: i32) -> (), push_integer);
-entry_safe!("nlua_push_Float", entry_nlua_push_float, (number: f64, flags: i32) -> (), push_float);
-entry_safe!("nlua_push_Boolean", entry_nlua_push_boolean, (value: bool, flags: i32) -> (), push_boolean);
-entry_lua!("nlua_push_Dict", entry_nlua_push_dict, (dict: ApiDict, flags: i32) -> (), push_dict);
-entry_lua!("nlua_push_Array", entry_nlua_push_array, (array: ApiArray, flags: i32) -> (), push_array);
-entry_safe!("nlua_push_handle", entry_nlua_push_handle, (item: i32, flags: i32) -> (), push_handle);
-entry_lua!("nlua_push_Object", entry_nlua_push_object, (object: *mut ApiObject, flags: i32) -> (), push_object);
-entry_lua!("nlua_pop_String", entry_nlua_pop_string, (arena: *mut Arena, error: *mut ApiError) -> ApiString, pop_string);
-entry_conv!("nlua_pop_Integer", entry_nlua_pop_integer, (arena: *mut Arena); error: *mut ApiError -> i64, pop_integer_val, 0);
-entry_safe!("nlua_pop_Boolean", entry_nlua_pop_boolean, (arena: *mut Arena, error: *mut ApiError) -> bool, pop_boolean);
-entry_conv!("nlua_pop_Boolean_strict", entry_nlua_pop_boolean_strict, (); error: *mut ApiError -> bool, pop_boolean_strict_val, false);
-entry_conv!("nlua_pop_Float", entry_nlua_pop_float, (arena: *mut Arena); error: *mut ApiError -> f64, pop_float_val, 0.0);
-entry_lua!("nlua_pop_Array", entry_nlua_pop_array, (arena: *mut Arena, error: *mut ApiError) -> ApiArray, pop_array);
-entry_lua!("nlua_pop_Dict", entry_nlua_pop_dict, (reference: bool, arena: *mut Arena, error: *mut ApiError) -> ApiDict, pop_dict);
-entry_lua!("nlua_pop_Object", entry_nlua_pop_object, (reference: bool, arena: *mut Arena, error: *mut ApiError) -> ApiObject, pop_object);
-entry_lua!("nlua_pop_LuaRef", entry_nlua_pop_luaref, (arena: *mut Arena, error: *mut ApiError) -> i32, pop_ref);
-entry_conv!("nlua_pop_handle", entry_nlua_pop_handle, (arena: *mut Arena); error: *mut ApiError -> i32, pop_handle_val, -1);
 entry_safe!("nlua_init_types", entry_nlua_init_types, () -> (), init_types);

@@ -372,7 +372,7 @@ unsafe fn pop_result(
         };
         let error = if error.is_null() { &mut dummy } else { error };
         match mode {
-            0 => pop_object(lua, false, arena, error),
+            0 => pop_object(lua, false, arena.as_mut(), &mut *error),
             1 => {
                 let truth = lua.to_bool(-1);
                 lua.pop(1);
@@ -404,7 +404,8 @@ unsafe fn pop_result(
                 )
                 .cast::<ApiObject>();
                 for index in (0..count).rev() {
-                    ptr::write(items.add(index), pop_object(lua, false, arena, error));
+                    let value = pop_object(lua, false, arena.as_mut(), &mut *error);
+                    ptr::write(items.add(index), value);
                     if (*error).kind != super::ERROR_NONE {
                         return nil_object();
                     }
@@ -1584,7 +1585,7 @@ runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
     };
     for index in 0..count {
         lua.push_value(index + 3);
-        let value = reovim_lua_pop_object(lua, false, &mut arena, &mut error);
+        let value = reovim_lua_pop_object(lua, false, Some(&mut arena), &mut error);
         ptr::write(args.items.add(args.size), value);
         args.size += 1;
         if error.kind != super::ERROR_NONE {
@@ -2032,7 +2033,7 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
         lua.pop(1);
     }
     lua.create_table(0, 0);
-    retired::nlua_add_api_functions(state);
+    retired::nlua_add_api_functions(lua);
     retired::nlua_init_types(state);
     let functions: [(&core::ffi::CStr, unsafe extern "C-unwind" fn(*mut State) -> i32); 8] = [
         (c"schedule", retired::nlua_schedule),
@@ -2287,7 +2288,7 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let pattern = reovim_lua_pop_array(lua, ptr::null_mut(), &mut error);
+    let pattern = reovim_lua_pop_array(lua, None, &mut error);
     if error.kind != super::ERROR_NONE {
         lua.push_where(1);
         lua.push_cstr(core::ffi::CStr::from_ptr(error.message.cast()));

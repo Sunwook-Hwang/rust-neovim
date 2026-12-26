@@ -1370,9 +1370,10 @@ pub fn render_lua_api_bindings_rs_with_resolver(
 
     writeln!(
         code,
-        "#[unsafe(no_mangle)]\n\
-         pub unsafe extern \"C-unwind\" fn nlua_add_api_functions(lstate: *mut State) {{\n\
-         \x20   const DEFS: &[(&core::ffi::CStr, unsafe extern \"C-unwind\" fn(*mut State) -> i32)] = &["
+        "/// Adds the `api` table to the `vim` table on the top of the stack.\n\
+         #[unsafe(no_mangle)]\n\
+         pub extern \"C-unwind\" fn nlua_add_api_functions(lua: LuaStack) {{\n\
+         \x20   const DEFS: &[(&core::ffi::CStr, SafeLuaFn)] = &["
     )
     .unwrap();
     for (binding, api) in &registered {
@@ -1381,15 +1382,12 @@ pub fn render_lua_api_bindings_rs_with_resolver(
     writeln!(
         code,
         "    ];\n\
-         \x20   // SAFETY: Caller passes a valid Lua state with the `vim` table on top of the stack.\n\
-         \x20   unsafe {{\n\
-         \x20       lua_createtable(lstate, 0, {});\n\
-         \x20       for &(name, func) in DEFS {{\n\
-         \x20           lua_pushcclosure(lstate, func, 0);\n\
-         \x20           lua_setfield(lstate, -2, name.as_ptr().cast());\n\
-         \x20       }}\n\
-         \x20       lua_setfield(lstate, -2, c\"api\".as_ptr().cast());\n\
+         \x20   lua.create_table(0, {});\n\
+         \x20   for &(name, func) in DEFS {{\n\
+         \x20       lua.push_cclosure(func, 0);\n\
+         \x20       lua.set_field(-2, name);\n\
          \x20   }}\n\
+         \x20   lua.set_field(-2, c\"api\");\n\
          }}\n",
         registered.len()
     )
@@ -1397,6 +1395,45 @@ pub fn render_lua_api_bindings_rs_with_resolver(
 
     let header = render_extern_header_with_resolver(&extern_fns, resolver);
     format!("{header}{code}")
+}
+
+/// The value of an argument that is released after the call, before it is read.
+fn empty_value(rust_ty: &str) -> &'static str {
+    match rust_ty {
+        "ApiObject" => "nil_object()",
+        "ApiDict" => "empty_api_dict()",
+        "i32" => "-1",
+        other => panic!("no empty value for {other}"),
+    }
+}
+
+/// Reads argument `idx` where it is on the Lua stack.
+fn read_expression(read_fn: &str, idx: usize) -> String {
+    let (empty, reader) = match read_fn {
+        "nlua_read_handle" => ("-1", "read_handle_at"),
+        "nlua_read_Integer" => ("0", "read_integer_at"),
+        "nlua_read_Float" => ("0.0", "read_float_at"),
+        "nlua_read_String" => ("EMPTY_API_STRING", "read_string_at"),
+        other => panic!("no reader {other}"),
+    };
+    format!("run_conv(lua, &mut err, {empty}, |lua| {reader}(lua, {idx}))")
+}
+
+/// Takes the argument on the top of the Lua stack.
+fn pop_expression(pop_fn: &str, reference: Option<bool>) -> String {
+    let reference = reference.unwrap_or(false);
+    match pop_fn {
+        "nlua_pop_handle" => "run_conv(lua, &mut err, -1, pop_handle_val)".to_owned(),
+        "nlua_pop_Integer" => "run_conv(lua, &mut err, 0, pop_integer_val)".to_owned(),
+        "nlua_pop_Float" => "run_conv(lua, &mut err, 0.0, pop_float_val)".to_owned(),
+        "nlua_pop_Boolean" => "pop_boolean(lua)".to_owned(),
+        "nlua_pop_LuaRef" => "pop_ref(lua)".to_owned(),
+        "nlua_pop_String" => "pop_string(lua, Some(&mut arena), &mut err)".to_owned(),
+        "nlua_pop_Array" => "pop_array(lua, Some(&mut arena), &mut err)".to_owned(),
+        "nlua_pop_Dict" => format!("pop_dict(lua, {reference}, Some(&mut arena), &mut err)"),
+        "nlua_pop_Object" => format!("pop_object(lua, {reference}, Some(&mut arena), &mut err)"),
+        other => panic!("no converter {other}"),
+    }
 }
 
 fn emit_lua_api_fn(
@@ -1516,7 +1553,7 @@ fn emit_lua_api_fn(
     }
     if f.has_lua_imp {
         extern_params.push("*mut State".to_owned());
-        rust_call_args.push("lstate".to_owned());
+        rust_call_args.push("lua.as_ptr()".to_owned());
     }
     if f.can_fail {
         extern_params.push("*mut ApiError".to_owned());
@@ -1533,13 +1570,12 @@ fn emit_lua_api_fn(
     writeln!(
         code,
         "#[allow(unused_variables, unused_mut, unused_assignments, unused_labels)]\n\
-         unsafe extern \"C-unwind\" fn {fn_name}(lstate: *mut State) -> i32 {{\n\
-         \x20   unsafe {{\n\
-         \x20       let mut err = ApiError {{ kind: -1, message: core::ptr::null_mut() }};\n\
-         \x20       let mut arena = Arena {{ block: core::ptr::null_mut(), position: 0, size: 0 }};\n\
-         \x20       let mut err_param: *const u8 = core::ptr::null();\n\
+         extern \"C-unwind\" fn {fn_name}(lua: LuaStack) -> i32 {{\n\
+         \x20       let mut err = NO_ERROR;\n\
+         \x20       let mut arena = NO_ARENA;\n\
+         \x20       let mut err_param = None;\n\
          \x20       'exit_0: {{\n\
-         \x20           if !nlua_api_prologue(lstate, {nargs}, c\"{api_name}\".as_ptr().cast(), {prologue_flags}, &mut err) {{\n\
+         \x20           if !nlua_api_prologue(lua, {nargs}, c\"{api_name}\", {prologue_flags}, &mut err) {{\n\
          \x20               break 'exit_0;\n\
          \x20           }}"
     )
@@ -1564,7 +1600,8 @@ fn emit_lua_api_fn(
                         format!("popped_{idx}")
                     } else {
                         format!(
-                            "popped_{idx} && (*(&raw const arg{idx}).cast::<u64>() & 0x{mask:x}u64) != 0"
+                            "popped_{idx} && (arg{idx}.is_set__{}_ & 0x{mask:x}u64) != 0",
+                            kty.trim_start_matches("KeyDict_")
                         )
                     };
                     cleanups.push((
@@ -1585,19 +1622,14 @@ fn emit_lua_api_fn(
             } => {
                 writeln!(
                     code,
-                    "            let mut arg{idx}: {rust_ty} = core::mem::zeroed();\n\
-                     \x20           let mut popped_{idx} = false;"
+                    "            let mut arg{idx}: {rust_ty} = {};\n\
+                     \x20           let mut popped_{idx} = false;",
+                    empty_value(rust_ty)
                 )
                 .unwrap();
                 cleanups.push((*idx, format!("if popped_{idx} {{ {ffn}(arg{idx}); }}")));
             }
-            PopKind::Scalar { idx, rust_ty, .. } => {
-                writeln!(
-                    code,
-                    "            let mut arg{idx}: {rust_ty} = core::mem::zeroed();"
-                )
-                .unwrap();
-            }
+            PopKind::Scalar { .. } => {}
         }
     }
 
@@ -1612,7 +1644,7 @@ fn emit_lua_api_fn(
                 }
                 writeln!(
                     code,
-                    "                nlua_pop_keydict(lstate, &mut arg{idx}, (&raw mut err_param).cast(), &mut arena, &mut err);\n\
+                    "                pop_keydict(lua, &mut arg{idx}, &mut err_param, &mut arena, &mut err);\n\
                      \x20               if err.kind != -1 {{ break 'call; }}"
                 )
                 .unwrap();
@@ -1630,31 +1662,29 @@ fn emit_lua_api_fn(
                     && let Some(read_fn) = direct_read_fn
                 {
                     if *read_fn == "nlua_read_Boolean" {
-                        writeln!(code, "                arg{idx} = {read_fn}(lstate, {idx});")
+                        writeln!(code, "                let arg{idx} = lua.to_bool({idx});")
                             .unwrap();
                     } else {
                         writeln!(
                             code,
-                            "                arg{idx} = {read_fn}(lstate, {idx}, &mut err);\n\
+                            "                let arg{idx} = {};\n\
                              \x20               if err.kind != -1 {{\n\
-                             \x20                   err_param = c\"{}\".as_ptr().cast();\n\
+                             \x20                   err_param = Some(c\"{}\");\n\
                              \x20                   break 'call;\n\
                              \x20               }}",
+                            read_expression(read_fn, *idx),
                             escape_rust_cstr(err_param)
                         )
                         .unwrap();
                     }
                 } else {
-                    let extra_s = match extra_bool {
-                        Some(true) => "true, ",
-                        Some(false) => "false, ",
-                        None => "",
-                    };
+                    let bind = if free_fn.is_some() { "" } else { "let " };
+                    let pop = pop_expression(pop_fn, *extra_bool);
                     writeln!(
                         code,
-                        "                arg{idx} = {pop_fn}(lstate, {extra_s}&mut arena, &mut err);\n\
+                        "                {bind}arg{idx} = {pop};\n\
                          \x20               if err.kind != -1 {{\n\
-                         \x20                   err_param = c\"{}\".as_ptr().cast();\n\
+                         \x20                   err_param = Some(c\"{}\");\n\
                          \x20                   break 'call;\n\
                          \x20               }}",
                         escape_rust_cstr(err_param)
@@ -1668,15 +1698,17 @@ fn emit_lua_api_fn(
         }
     }
     if f.has_lua_imp && direct_prefix > 0 {
-        code.push_str("                lua_settop(lstate, 0);\n");
+        code.push_str("                lua.set_top(0);\n");
     }
 
-    code.push_str("                let save_active_lstate = *active_lstate.get();\n");
-    code.push_str("                *active_lstate.get() = lstate;\n");
-    let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
+    code.push_str(
+        "                let previous = set_active(PreviousState(lua.as_ptr()));\n\
+         \x20               // SAFETY: the arguments were read from the stack and the arena of this call.\n",
+    );
+    let call_expr = format!("unsafe {{ {api_name}({}) }}", rust_call_args.join(", "));
     if ret_rust_ty == "()" {
         writeln!(code, "                {call_expr};").unwrap();
-        code.push_str("                *active_lstate.get() = save_active_lstate;\n");
+        code.push_str("                set_active(previous);\n");
     } else {
         writeln!(code, "                let mut ret = {call_expr};").unwrap();
         let ret_rt = real_type(&f.return_type, false);
@@ -1686,31 +1718,42 @@ fn emit_lua_api_fn(
             "ret"
         };
         let push_fn = match ret_rt.as_str() {
-            "Buffer" | "Window" | "Tabpage" => "nlua_push_handle".to_owned(),
-            other => format!("nlua_push_{other}"),
+            "Buffer" | "Window" | "Tabpage" => "push_handle".to_owned(),
+            other => format!("push_{}", other.to_ascii_lowercase()),
+        };
+        // The converters of values with pointers are unsafe: `ret` comes from the call above.
+        let push = |flags: i32| {
+            let push = format!("{push_fn}(lua, {val_expr}, {flags});");
+            match ret_rt.as_str() {
+                "String" | "Array" | "Dict" | "Object" => format!(
+                    "// SAFETY: the value and what it points to are live.\n                unsafe {{ {push} }}"
+                ),
+                _ => push,
+            }
         };
         if f.has_lua_imp {
             writeln!(
                 code,
-                "                if lua_gettop(lstate) == 0 {{ {push_fn}(lstate, {val_expr}, 3); }}"
+                "                if lua.get_top() == 0 {{ {} }}",
+                push(3)
             )
             .unwrap();
         } else if ret_rt.starts_with("KeyDict_") {
-            writeln!(code, "                nlua_push_keydict(lstate, &ret);").unwrap();
+            writeln!(
+                code,
+                "                unsafe {{ push_keydict(lua, &ret) }};"
+            )
+            .unwrap();
         } else {
             let special = f.since.is_some_and(|s| s < 11);
             let flags = if special { 3 } else { 2 };
-            writeln!(
-                code,
-                "                {push_fn}(lstate, {val_expr}, {flags});"
-            )
-            .unwrap();
+            writeln!(code, "                {}", push(flags)).unwrap();
         }
-        code.push_str("                *active_lstate.get() = save_active_lstate;\n");
+        code.push_str("                set_active(previous);\n");
         if f.ret_alloc {
             writeln!(
                 code,
-                "                api_free_{}(ret);",
+                "                unsafe {{ api_free_{}(ret) }};",
                 ret_rt.to_ascii_lowercase()
             )
             .unwrap();
@@ -1726,8 +1769,7 @@ fn emit_lua_api_fn(
     writeln!(
         code,
         "        }}\n\
-         \x20       nlua_api_finish(lstate, &mut arena, &mut err, err_param, {ret_count})\n\
-         \x20   }}\n\
+         \x20       nlua_api_finish(lua, &mut arena, &mut err, err_param, {ret_count})\n\
          }}\n"
     )
     .unwrap();

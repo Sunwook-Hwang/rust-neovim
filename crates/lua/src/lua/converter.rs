@@ -137,23 +137,17 @@ impl ConvError {
 
 /// FFI boundary helper running a Safe Rust `LuaStack` conversion and writing any `ConvError`
 /// into a caller-supplied `*mut ApiError` while returning `fallback`.
-///
-/// # Safety
-/// `error` must be null or point to a valid `ApiError`.
 #[inline(always)]
-pub(super) unsafe fn run_conv<T>(
+pub(super) fn run_conv<T>(
     lua: LuaStack,
-    error: *mut ApiError,
+    error: &mut ApiError,
     fallback: T,
     f: impl FnOnce(LuaStack) -> Result<T, ConvError>,
 ) -> T {
     match f(lua) {
         Ok(val) => val,
         Err(err) => {
-            // SAFETY: Caller guarantees `error` is null or points to a valid `ApiError`.
-            if let Some(error) = unsafe { error.as_mut() } {
-                write_conv_error(error, err);
-            }
+            write_conv_error(error, err);
             fallback
         }
     }
@@ -386,34 +380,37 @@ pub(super) fn check_table_type(lua: LuaStack, kind: i32) -> Result<TableProps, C
     Ok(props)
 }
 
-/// # Safety
-/// `arena` (when non-null) and `error` must be valid pointers.
-pub(crate) unsafe fn pop_string(
+/// A copy of `bytes` in `arena`, or on the heap without one.
+#[inline(always)]
+fn copy_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> ApiString {
+    let arena = arena.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `arena` is null or borrowed for this call, and `bytes` is a live slice.
+    let data = unsafe { allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len()) };
+    ApiString {
+        data,
+        size: bytes.len(),
+    }
+}
+
+pub(crate) fn pop_string(
     lua: LuaStack,
-    arena: *mut Arena,
-    error: *mut ApiError,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
 ) -> ApiString {
-    // SAFETY: Caller provides an optional valid `Arena*` and valid `ApiError*`.
-    unsafe {
-        run_conv(
-            lua,
-            error,
-            ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            },
-            |lua| {
-                if lua.type_at(-1) != STRING {
-                    lua.pop(1);
-                    return Err(ConvError::ExpectedString);
-                }
-                let bytes = lua.bytes_at(-1);
-                let data = allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len());
-                let size = bytes.len();
+    {
+        let empty = ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        };
+        run_conv(lua, error, empty, |lua| {
+            if lua.type_at(-1) != STRING {
                 lua.pop(1);
-                Ok(ApiString { data, size })
-            },
-        )
+                return Err(ConvError::ExpectedString);
+            }
+            let text = copy_bytes(arena, lua.bytes_at(-1));
+            lua.pop(1);
+            Ok(text)
+        })
     }
 }
 
@@ -431,7 +428,7 @@ pub(super) fn pop_integer_val(lua: LuaStack) -> Result<i64, ConvError> {
     pop_integer_with_type_val(lua, lua.type_at(-1))
 }
 
-pub(super) fn pop_boolean(lua: LuaStack, _arena: *mut Arena, _error: *mut ApiError) -> bool {
+pub(super) fn pop_boolean(lua: LuaStack) -> bool {
     let value = lua.to_bool(-1);
     lua.pop(1);
     value
@@ -464,9 +461,8 @@ pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
     res
 }
 
-/// # Safety
-/// `lua` must be a live main-thread Lua state with initialized global refs.
-pub(crate) unsafe fn pop_ref(lua: LuaStack, _arena: *mut Arena, _error: *mut ApiError) -> i32 {
+/// Pops the value on the top of the stack into a reference.
+pub(crate) fn pop_ref(lua: LuaStack) -> i32 {
     // SAFETY: `lua.as_ptr()` is a live `lua_State*` with initialized global refs.
     let reference = unsafe { executor::retired::nlua_ref_global(lua.as_ptr(), -1) };
     lua.pop(1);
@@ -765,15 +761,15 @@ struct ObjectItem {
     container: bool,
 }
 
-/// # Safety
-/// `arena` (when non-null) and `error` must be valid pointers.
-pub(crate) unsafe fn pop_object(
+pub(crate) fn pop_object(
     lua: LuaStack,
     reference: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
 ) -> ApiObject {
-    // SAFETY: Caller provides an optional `Arena*` and valid `ApiError*`.
+    let arena = arena.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `arena` is null or borrowed for this call. Every item of `stack` is `result` or a
+    // slot that `reovim_arena_alloc` returned here, below the capacity of its container.
     unsafe {
         let mut result = nil_object();
         let initial = lua.get_top();
@@ -782,11 +778,11 @@ pub(crate) unsafe fn pop_object(
             object: &mut result,
             container: false,
         });
-        while (*error).kind == ERROR_NONE && stack.len() != 0 {
+        while error.kind == ERROR_NONE && stack.len() != 0 {
             let mut current = stack.pop();
             if current.container {
                 if !lua.check_stack(lua.get_top() + 3) {
-                    write_conv_error(&mut *error, ConvError::StackGrowthFailed);
+                    write_conv_error(error, ConvError::StackGrowthFailed);
                     break;
                 }
                 if (*current.object).kind == DICT_OBJECT {
@@ -911,7 +907,7 @@ pub(crate) unsafe fn pop_object(
                                     },
                                 };
                             }
-                            NIL => write_conv_error(&mut *error, ConvError::InvalidTable),
+                            NIL => write_conv_error(error, ConvError::InvalidTable),
                             _ => std::process::abort(),
                         }
                     }
@@ -921,15 +917,15 @@ pub(crate) unsafe fn pop_object(
                             (*current.object).data.lua_ref =
                                 executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                         } else {
-                            write_conv_error(&mut *error, ConvError::UnsupportedType);
+                            write_conv_error(error, ConvError::UnsupportedType);
                         }
                     }
                     USERDATA => {
                         if !is_lua_nil_userdata(lua) {
-                            write_conv_error(&mut *error, ConvError::UnsupportedUserdata);
+                            write_conv_error(error, ConvError::UnsupportedUserdata);
                         }
                     }
-                    _ => write_conv_error(&mut *error, ConvError::UnsupportedType),
+                    _ => write_conv_error(error, ConvError::UnsupportedType),
                 }
             }
             if !current.container {
@@ -937,7 +933,7 @@ pub(crate) unsafe fn pop_object(
             }
         }
         drop(stack);
-        if (*error).kind != ERROR_NONE {
+        if error.kind != ERROR_NONE {
             if arena.is_null() {
                 crate::api::incoming::reovim_api_direct_api_free_object(result);
             }
@@ -949,17 +945,18 @@ pub(crate) unsafe fn pop_object(
     }
 }
 pub(crate) use pop_object as reovim_lua_pop_object;
-/// # Safety
-/// `arena` (when non-null) and `error` must be valid pointers.
-pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut ApiError) -> ApiArray {
-    // SAFETY: Caller provides an optional `Arena*` and valid `ApiError*`.
+pub(crate) fn pop_array(
+    lua: LuaStack,
+    mut arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiArray {
+    let slots = arena.as_deref_mut().map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `slots` is null or the arena of this call, and the container has `max_index` slots.
     unsafe {
         let props = match check_table_type(lua, ARRAY_OBJECT) {
             Ok(props) => props,
             Err(err) => {
-                if let Some(error) = error.as_mut() {
-                    write_conv_error(error, err);
-                }
+                write_conv_error(error, err);
                 return empty_api_array();
             }
         };
@@ -967,7 +964,7 @@ pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut Api
             size: 0,
             capacity: props.max_index,
             items: allocation::reovim_arena_alloc(
-                arena,
+                slots,
                 checked_alloc_bytes::<ApiObject>(props.max_index),
                 true,
             )
@@ -983,10 +980,10 @@ pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut Api
         );
         for index in 1..=props.max_index {
             lua.raw_geti(-1, index as i32);
-            let value = pop_object(lua, false, arena, error);
-            if (*error).kind != ERROR_NONE {
+            let value = pop_object(lua, false, arena.as_deref_mut(), error);
+            if error.kind != ERROR_NONE {
                 lua.pop(1);
-                if arena.is_null() {
+                if slots.is_null() {
                     crate::api::incoming::reovim_api_direct_api_free_array(result);
                 }
                 return empty_api_array();
@@ -1000,22 +997,19 @@ pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut Api
 }
 pub(crate) use pop_array as reovim_lua_pop_array;
 
-/// # Safety
-/// `arena` (when non-null) and `error` must be valid pointers.
-pub(crate) unsafe fn pop_dict(
+pub(crate) fn pop_dict(
     lua: LuaStack,
     reference: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
+    mut arena: Option<&mut Arena>,
+    error: &mut ApiError,
 ) -> ApiDict {
-    // SAFETY: Caller provides an optional `Arena*` and valid `ApiError*`.
+    let slots = arena.as_deref_mut().map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `slots` is null or the arena of this call, and the container has `string_keys` slots.
     unsafe {
         let props = match check_table_type(lua, DICT_OBJECT) {
             Ok(props) => props,
             Err(err) => {
-                if let Some(error) = error.as_mut() {
-                    write_conv_error(error, err);
-                }
+                write_conv_error(error, err);
                 lua.pop(1);
                 return empty_api_dict();
             }
@@ -1024,7 +1018,7 @@ pub(crate) unsafe fn pop_dict(
             size: 0,
             capacity: props.string_keys,
             items: allocation::reovim_arena_alloc(
-                arena,
+                slots,
                 checked_alloc_bytes::<ApiPair>(props.string_keys),
                 true,
             )
@@ -1043,16 +1037,16 @@ pub(crate) unsafe fn pop_dict(
         while lua.next(-2) && index < props.string_keys {
             if lua.type_at(-2) == STRING {
                 lua.push_value(-2);
-                let key = pop_string(lua, arena, error);
-                if (*error).kind == ERROR_NONE {
-                    let value = pop_object(lua, reference, arena, error);
+                let key = pop_string(lua, arena.as_deref_mut(), error);
+                if error.kind == ERROR_NONE {
+                    let value = pop_object(lua, reference, arena.as_deref_mut(), error);
                     items[result.size].write(ApiPair { key, value });
                     result.size += 1;
                 } else {
                     lua.pop(1);
                 }
-                if (*error).kind != ERROR_NONE {
-                    if arena.is_null() {
+                if error.kind != ERROR_NONE {
+                    if slots.is_null() {
                         crate::api::incoming::reovim_api_direct_api_free_dict(result);
                     }
                     lua.pop(2);
@@ -1358,21 +1352,18 @@ fn pop_keydict_scalar(lua: LuaStack, slot: &mut KeySlot<'_>) -> Result<bool, Con
     Ok(true)
 }
 
-/// Fills `options` from the table on the top of the stack and pops the table.
-///
-/// # Safety
-/// `error_option`, optional `arena`, and `error` must be valid pointers.
-pub(crate) unsafe fn pop_keydict(
+/// Fills `options` from the table on the top of the stack and pops the table. On an error in a
+/// value, `error_option` is the name of its key.
+pub(crate) fn pop_keydict(
     lua: LuaStack,
     options: &mut dyn KeyDict,
-    error_option: *mut *mut u8,
-    arena: *mut Arena,
-    error: *mut ApiError,
+    error_option: &mut Option<&'static core::ffi::CStr>,
+    arena: &mut Arena,
+    error: &mut ApiError,
 ) {
-    // SAFETY: Caller provides a valid `error_option`, optional `Arena*`, and `ApiError*`.
-    unsafe {
+    {
         if lua.type_at(-1) != TABLE {
-            write_conv_error(&mut *error, ConvError::ExpectedTable);
+            write_conv_error(error, ConvError::ExpectedTable);
             lua.pop(-1);
             return;
         }
@@ -1380,33 +1371,32 @@ pub(crate) unsafe fn pop_keydict(
         while lua.next(-2) {
             let key = lua.bytes_at(-2);
             let Some((name, mut slot)) = options.open(key) else {
-                let text = if key.is_empty() {
-                    c"".as_ptr().cast()
-                } else {
-                    key.as_ptr()
-                };
-                crate::api::incoming::reovim_api_indirect_reovim_lua_key_error(
-                    error,
-                    text,
-                    key.len(),
-                );
+                let text = if key.is_empty() { c"".to_bytes() } else { key };
+                // SAFETY: `text` is a string on the Lua stack, or empty.
+                unsafe {
+                    crate::api::incoming::reovim_api_indirect_reovim_lua_key_error(
+                        error,
+                        text.as_ptr(),
+                        text.len(),
+                    );
+                }
                 lua.pop(3);
                 return;
             };
             match pop_keydict_scalar(lua, &mut slot) {
                 Ok(true) => {}
-                Err(wrong) => write_conv_error(&mut *error, wrong),
+                Err(wrong) => write_conv_error(error, wrong),
                 Ok(false) => match slot {
-                    KeySlot::Object(field) => *field = pop_object(lua, true, arena, error),
-                    KeySlot::String(field) => *field = pop_string(lua, arena, error),
-                    KeySlot::Array(field) => *field = pop_array(lua, arena, error),
-                    KeySlot::Dict(field) => *field = pop_dict(lua, false, arena, error),
-                    KeySlot::LuaRef(field) => *field = pop_ref(lua, arena, error),
+                    KeySlot::Object(field) => *field = pop_object(lua, true, Some(arena), error),
+                    KeySlot::String(field) => *field = pop_string(lua, Some(arena), error),
+                    KeySlot::Array(field) => *field = pop_array(lua, Some(arena), error),
+                    KeySlot::Dict(field) => *field = pop_dict(lua, false, Some(arena), error),
+                    KeySlot::LuaRef(field) => *field = pop_ref(lua),
                     _ => {}
                 },
             }
-            if (*error).kind != ERROR_NONE {
-                *error_option = name.as_ptr().cast_mut().cast();
+            if error.kind != ERROR_NONE {
+                *error_option = Some(name);
                 break;
             }
         }
