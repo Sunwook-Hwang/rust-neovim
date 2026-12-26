@@ -974,7 +974,7 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
             Value::new(TypedPayload::Bool(i32::from(complete))),
             Value::unknown(),
         ];
-        native::set_textlock(native::textlock() + 1);
+        let lock = reovim_base::live_state::TextLock::enter();
         let option = super::ex_docmd_retired::get_option(id(35));
         native::context()
             .cast::<crate::options::OptionContext>()
@@ -984,7 +984,7 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
         let status =
             crate::value::expression::evaluator::callback_call(&cb, &mut args, &mut result);
         *native::context() = saved;
-        native::set_textlock(native::textlock() - 1);
+        drop(lock);
         let mut list = None;
         if status {
             if result.kind == LIST {

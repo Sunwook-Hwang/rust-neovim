@@ -148,7 +148,9 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
     unsafe {
         // When 'ai' is off we don't want a space under the cursor to be
         // deleted.  Replace it with an 'x' temporarily.
-        if curbuf_live().read(buf::AUTOINDENT) == 0 && (*retired::State()) & VREPLACE_FLAG == 0 {
+        if curbuf_live().read(buf::AUTOINDENT) == 0
+            && (reovim_base::live_state::mode_state()) & VREPLACE_FLAG == 0
+        {
             cc = crate::cursor::reovim_gchar_cursor();
             if white(cc) {
                 save_char = cc;
@@ -411,7 +413,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             // Offset between cursor position and line break is used by replace
             // stack functions.  MODE_VREPLACE does not use this, and backspaces
             // over the text instead.
-            let is_vreplace = (*retired::State()) & VREPLACE_FLAG != 0;
+            let is_vreplace = (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0;
             if is_vreplace {
                 orig_col = startcol; // Will start backspacing from here
             } else {
@@ -500,7 +502,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                             crate::value::indent::reovim_get_number_indent(cursor().line - 1);
                     }
                     if second_indent >= 0 {
-                        if (*retired::State()) & VREPLACE_FLAG != 0 {
+                        if (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0 {
                             retired::change_indent(retired::INDENT_SET, second_indent, 0, true);
                         } else if leader_len > 0 && second_indent - leader_len > 0 {
                             let padding = second_indent - leader_len;
@@ -525,7 +527,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                 first_line = false;
             }
 
-            if (*retired::State()) & VREPLACE_FLAG != 0 {
+            if (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0 {
                 // In MODE_VREPLACE state we have backspaced over the text to be
                 // moved, now we re-insert it into the new line.
                 crate::storage::change::insert_bytes(&saved_text);
@@ -825,7 +827,7 @@ fn auto_format(trailblank: bool, prev_line: bool) {
             && !trailblank
             && !wasatend
             && pos.col > 0
-            && (*retired::State()) & MODE_INSERT != 0
+            && (reovim_base::live_state::mode_state()) & MODE_INSERT != 0
         {
             let prev_byte = crate::cursor::with_buf_line(curbuf, pos.line, |line| {
                 line.get(pos.col as usize - 1).copied().unwrap_or(0)
@@ -1190,7 +1192,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
 
     // SAFETY: Single-threaded editor runtime; `State`, `got_int`, `p_smd`, undo, and buffer state are live.
     unsafe {
-        let old_state = *retired::State();
+        let old_state = reovim_base::live_state::mode_state();
         while count != 0 && !(reovim_base::editor_globals::got_int()) {
             let lines = || curbuf_live().line_count();
             // Advance to next paragraph.
@@ -1306,14 +1308,14 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                     }
 
                     // put cursor on last non-space
-                    (*retired::State()) = MODE_NORMAL; // don't go past end-of-line
+                    reovim_base::live_state::replace_mode_state(MODE_NORMAL); // don't go past end-of-line
                     let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), MAXCOL);
                     while cursor().col != 0 && space(crate::cursor::reovim_gchar_cursor()) {
                         crate::cursor::reovim_dec_cursor();
                     }
 
                     // do the formatting, without 'showmode'
-                    (*retired::State()) = MODE_INSERT; // for open_line()
+                    reovim_base::live_state::replace_mode_state(MODE_INSERT); // for open_line()
                     let smd_save = reovim_base::option_values::SHOWMODE.get();
                     reovim_base::option_values::SHOWMODE.set(false);
 
@@ -1330,7 +1332,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                         second_indent,
                     );
 
-                    (*retired::State()) = old_state;
+                    reovim_base::live_state::replace_mode_state(old_state);
                     reovim_base::option_values::SHOWMODE.set(smd_save);
                     // Cursor shape may have been updated (e.g. by :normal) in insertchar(),
                     // so it needs to be updated here.

@@ -780,60 +780,49 @@ pub(crate) mod host {
     impl ComplGlobals {
         #[inline]
         pub(super) fn read() -> Self {
-            // SAFETY: Single-threaded editor runtime; all host option/state globals are initialized
-            // and this snapshot is not held across option mutations.
-            unsafe {
-                let pum_want = reovim_base::editor_globals::PUM_WANT.get();
-                Self {
-                    ignore_case: reovim_base::option_values::IGNORECASE.get(),
-                    smart_case: reovim_base::option_values::SMARTCASE.get(),
-                    wrap_scan: reovim_base::option_values::WRAPSCAN.get(),
-                    infer_case: reovim_base::option_values::INFERCASE.get(),
-                    interrupted: reovim_base::editor_globals::got_int(),
-                    autocomplete_delay: reovim_base::option_values::AUTOCOMPLETEDELAY.get(),
-                    global_autocomplete: reovim_base::option_values::AUTOCOMPLETE.get(),
-                    timeout_option: reovim_base::option_values::COMPLETETIMEOUT.get(),
-                    autocomplete_timeout: reovim_base::option_values::AUTOCOMPLETETIMEOUT.get(),
-                    global_flags: reovim_base::editor_globals::COT_FLAGS.get(),
-                    file_ignore_case: reovim_base::option_values::FILEIGNORECASE.get(),
-                    wild_ignore_case: reovim_base::option_values::WILDIGNORECASE.get(),
-                    show_mode_option: reovim_base::option_values::SHOWMODE.get(),
-                    paste_mode: reovim_base::option_values::PASTE.get(),
-                    join_spaces: reovim_base::option_values::JOINSPACES.get(),
-                    error_silent: reovim_base::editor_globals::emsg_silent() != 0,
-                    assert_failure: reovim_base::editor_globals::in_assert_fails(),
-                    did_error: reovim_base::editor_globals::did_emsg() != 0,
-                    requested: pum_want.item,
-                    popup_wants_active: pum_want.active,
-                    popup_wants_insert: pum_want.insert,
-                    redraw_disabled: reovim_base::editor_globals::redrawing_disabled(),
-                    text_lock: *text_lock(),
-                    input_mode: *crate::input::state::state_hf::mode(),
-                    first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
-                }
+            let pum_want = reovim_base::editor_globals::PUM_WANT.get();
+            Self {
+                ignore_case: reovim_base::option_values::IGNORECASE.get(),
+                smart_case: reovim_base::option_values::SMARTCASE.get(),
+                wrap_scan: reovim_base::option_values::WRAPSCAN.get(),
+                infer_case: reovim_base::option_values::INFERCASE.get(),
+                interrupted: reovim_base::editor_globals::got_int(),
+                autocomplete_delay: reovim_base::option_values::AUTOCOMPLETEDELAY.get(),
+                global_autocomplete: reovim_base::option_values::AUTOCOMPLETE.get(),
+                timeout_option: reovim_base::option_values::COMPLETETIMEOUT.get(),
+                autocomplete_timeout: reovim_base::option_values::AUTOCOMPLETETIMEOUT.get(),
+                global_flags: reovim_base::editor_globals::COT_FLAGS.get(),
+                file_ignore_case: reovim_base::option_values::FILEIGNORECASE.get(),
+                wild_ignore_case: reovim_base::option_values::WILDIGNORECASE.get(),
+                show_mode_option: reovim_base::option_values::SHOWMODE.get(),
+                paste_mode: reovim_base::option_values::PASTE.get(),
+                join_spaces: reovim_base::option_values::JOINSPACES.get(),
+                error_silent: reovim_base::editor_globals::emsg_silent() != 0,
+                assert_failure: reovim_base::editor_globals::in_assert_fails(),
+                did_error: reovim_base::editor_globals::did_emsg() != 0,
+                requested: pum_want.item,
+                popup_wants_active: pum_want.active,
+                popup_wants_insert: pum_want.insert,
+                redraw_disabled: reovim_base::editor_globals::redrawing_disabled(),
+                text_lock: reovim_base::live_state::textlock(),
+                input_mode: reovim_base::live_state::mode_state(),
+                first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
             }
         }
     }
 
     #[derive(Clone, Copy)]
     pub(super) enum GlobalI32 {
-        TextLock,
         RedrawDisabled,
         InputMode,
     }
 
     #[inline]
     pub(super) fn set_global_i32(slot: GlobalI32, value: i32) {
-        // SAFETY: Single-threaded editor runtime; target slot points to a live global `i32`.
-        unsafe {
-            match slot {
-                GlobalI32::TextLock => *text_lock() = value,
-                GlobalI32::RedrawDisabled => {
-                    reovim_base::editor_globals::set_redrawing_disabled(value)
-                }
-                GlobalI32::InputMode => {
-                    *crate::input::state::state_hf::mode().cast_mut() = value;
-                }
+        match slot {
+            GlobalI32::RedrawDisabled => reovim_base::editor_globals::set_redrawing_disabled(value),
+            GlobalI32::InputMode => {
+                reovim_base::live_state::replace_mode_state(value);
             }
         }
     }
@@ -3571,9 +3560,7 @@ fn trigger_complete_changed_event(current: i32) {
     event.add_dict(b"completed_item", item);
     host::popup_event_info(Some(&mut event));
     event.set_keys_readonly();
-    let saved_lock = host::ComplGlobals::read().text_lock;
-    let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
-    host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
+    let _lock = reovim_base::live_state::TextLock::enter();
     host::completion_event(true);
 }
 
@@ -5323,14 +5310,12 @@ fn expand_by_function(kind: i32, base: StateText, callback: Option<CompleteWith>
         Value::unknown(),
     ];
     let position = cursor_pos(curwin());
-    let saved_lock = host::ComplGlobals::read().text_lock;
-    let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
-    host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
+    let lock = reovim_base::live_state::TextLock::enter();
     let mut result = Value::unknown();
     let held = callback.callback();
     let call_ok = host::callback_call(&held, &mut arguments, &mut result);
     drop(held);
-    drop(_lock_guard);
+    drop(lock);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());
     host::validate_cursor(curwin().raw());
@@ -5991,13 +5976,11 @@ fn get_userdefined_compl_info(
         Value::unknown(),
     ];
     let position = cursor_pos(curwin());
-    let saved_lock = host::ComplGlobals::read().text_lock;
-    let lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
-    host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
+    let lock = reovim_base::live_state::TextLock::enter();
     let held = callback.callback();
     let start = host::callback_number(&held, &mut arguments) as i32;
     drop(held);
-    drop(lock_guard);
+    drop(lock);
     host::set_global_i32(host::GlobalI32::InputMode, mode);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());

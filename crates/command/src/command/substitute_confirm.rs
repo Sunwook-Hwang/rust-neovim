@@ -15,7 +15,6 @@ use super::{
 use crate::{
     allocation::reovim_xfree,
     regex::Pos,
-    startup::globals_retired::{search_match_endcol, search_match_lines},
     storage::memline::{replace_current_line, with_buf_line},
 };
 use core::{ffi::CStr, ptr};
@@ -185,9 +184,13 @@ impl Question<'_> {
         });
         let rows = self.end.line - self.start.line;
         let end = self.end.col + longer;
-        search_match_lines.set_int(0, rows);
+        reovim_base::live_state::set_search_match_lines(rows);
         // An empty match at the start of the line shows as one column.
-        search_match_endcol.set_int(0, if rows == 0 && end == 0 { 1 } else { end });
+        reovim_base::live_state::set_search_match_endcol(if rows == 0 && end == 0 {
+            1
+        } else {
+            end
+        });
         editor_globals::set_highlight_match(1);
         update_topline(super::ranges::live_window());
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(super::ranges::live_window());

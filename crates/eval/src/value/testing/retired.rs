@@ -17,11 +17,6 @@ pub(super) use crate::value::expression::evaluator::vars::reovim_vars_get_number
 pub(super) use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(super) use crate::value::expression::evaluator::vars::retired::set_vim_var_string;
 
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn Rows() -> *mut i32 {
-    crate::startup::globals_retired::Rows.get().cast()
-}
 pub(super) use crate::message::reovim_msg_reset_scroll as msg_reset_scroll;
 
 /// `VV_ERRMSG`, `VV_EXCEPTION` and `VV_TESTING` of `VimVarIndex`.

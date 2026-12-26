@@ -26,7 +26,7 @@ pub mod host {
 
     #[inline(always)]
     pub(crate) fn in_insert_mode() -> bool {
-        crate::startup::globals_retired::State.int(0) & MODE_INSERT != 0
+        reovim_base::live_state::mode_state() & MODE_INSERT != 0
     }
     #[inline(always)]
     pub fn invalid() -> usize {

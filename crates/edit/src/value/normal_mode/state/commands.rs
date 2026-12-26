@@ -75,7 +75,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
         let lang = replace || command_flags(s.idx) & 8 != 0;
         if !key.is_null() {
             if replace {
-                *crate::value::normal_mode::host::state() = 0x110;
+                reovim_base::live_state::replace_mode_state(0x110);
                 crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape_no_check_conceal();
             }
             let mapped = lang
@@ -88,14 +88,14 @@ fn normal_get_additional_char(s: &mut NormalState) {
             let mapped_keys = mapped.then(reovim_base::live_state::MappingBack::enter);
             if mapped {
                 reovim_base::editor_globals::adjust_allow_keys(-1);
-                *crate::value::normal_mode::host::state() = if replace { 0x120 } else { 0x20 };
+                reovim_base::live_state::replace_mode_state(if replace { 0x120 } else { 0x20 });
             }
             *key = buffer::reovim_plain_vgetc();
             drop(mapped_keys);
             if mapped {
                 reovim_base::editor_globals::adjust_allow_keys(1);
             }
-            *crate::value::normal_mode::host::state() = 0x1001;
+            reovim_base::live_state::replace_mode_state(0x1001);
             s.need_flushbuf |= showcmd::add_to_showcmd(*key);
             if !literal {
                 if *key == 11

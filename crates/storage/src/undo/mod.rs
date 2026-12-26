@@ -81,13 +81,6 @@ pub const B_DID_WARN: usize = 11169;
 pub const fn no_local() -> i64 {
     -123456
 }
-#[inline(always)]
-pub fn textlock() -> *const i32 {
-    crate::startup::globals_retired::textlock
-        .get()
-        .cast_const()
-        .cast()
-}
 
 /// Resolves effective `'undolevels'` from buffer-local and global values.
 #[inline]
@@ -232,12 +225,10 @@ pub(crate) fn undo_level(b: LiveBuffer<'_>) -> i64 {
 
 /// Whether the text of `buffer` may change; tells the user why not.
 pub fn undo_allowed(buffer: LiveBuffer<'_>) -> bool {
-    // SAFETY: the counter is an `i32` that only the main thread uses.
-    let textlock = unsafe { *textlock() };
     let failure = check_undo_allowed_reason(
         buffer.modifiable(),
         reovim_base::editor_globals::sandbox(),
-        textlock,
+        reovim_base::live_state::textlock(),
         crate::upcalls::reovim_upcall_l4e_expr_map_locked(),
     );
     if let Some(reason) = failure

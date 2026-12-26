@@ -1008,17 +1008,11 @@ fn first_text(args: &ApiArray) -> Option<&[u8]> {
 /// # Safety
 /// Arguments must follow the native event schema and remain live during dispatch.
 pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArray) {
-    // SAFETY: `args` matches the UI event schema and remains live during dispatch.
-    unsafe {
+    {
         let fast = is_fast_ui_event(name.to_bytes(), first_text(&args));
         let expression_lock = reovim_base::editor_globals::expr_map_lock();
-        let text_lock = *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>();
         reovim_base::editor_globals::set_expr_map_lock(0);
-        *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>() = 0;
+        let unlocked = reovim_base::live_state::TextUnlocked::enter();
         let call = Call {
             name: Some(name),
             args: array_items(&args),
@@ -1040,9 +1034,7 @@ pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArra
             i += 1;
         }
         reovim_base::editor_globals::set_expr_map_lock(expression_lock);
-        *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>() = text_lock;
+        drop(unlocked);
         if !handled && for_each_attached_ui_mut(|ui| crate::api::ui::event(ui, name, args)) {
             reovim_ui_log_cstr(c"event");
         }
@@ -1112,23 +1104,14 @@ pub fn reovim_ui_flush() {
         debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
         let win_busy = crate::value::window::host::curwin_live()
             .is_some_and(|w| w.is_floating() && w.is_hidden());
-        let should_be_busy = (*crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            & 8)
-            == 0
-            && win_busy;
+        let should_be_busy = (reovim_base::live_state::mode_state() & 8) == 0 && win_busy;
         match with_ui_state(|s| s.sync_flush_busy(should_be_busy)) {
             Some(true) => retired::ui_call_busy_start(),
             Some(false) => retired::ui_call_busy_stop(),
             None => {}
         }
         crate::value::window::reovim_win_ui_flush(false);
-        if *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>()
-            == 0
+        if reovim_base::live_state::textlock() == 0
             && reovim_base::editor_globals::expr_map_lock() == 0
         {
             crate::completion::reovim_cmdline_ui_flush();

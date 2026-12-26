@@ -227,12 +227,7 @@ pub(super) unsafe fn kernel_check(
                     crate::value::window::host::win_cursor(),
                 );
                 if kind != SPELL_COUNT
-                    && *crate::startup::globals_retired::State
-                        .get()
-                        .cast_const()
-                        .cast::<i32>()
-                        & 0x10
-                        != 0
+                    && reovim_base::live_state::mode_state() & 0x10 != 0
                     && (*position).line == line.line
                     && (*position).col >= state.previous.offset_from(state.text) as i32
                     && (*position).col < state.word_end

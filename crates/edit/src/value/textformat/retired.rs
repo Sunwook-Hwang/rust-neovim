@@ -79,10 +79,6 @@ pub(super) fn cmdwin_buf() -> *mut *mut c_void {
 }
 #[allow(non_snake_case)]
 #[inline]
-pub(super) fn State() -> *mut i32 {
-    crate::startup::globals_retired::State.get().cast()
-}
-#[inline]
 pub(super) fn cmdmod() -> *mut i32 {
     crate::startup::globals_retired::cmdmod.get().cast()
 }

@@ -4,18 +4,11 @@ use crate::marktree::{
     Iter, KindFilter, Tree,
     iterator::{itr_current, itr_get_filter, itr_next_filter, itr_pos},
 };
+use crate::value::mbyte::decoded_cells;
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
 use core::{cmp::Ordering, ffi::c_void, num::Wrapping, ptr};
 use reovim_display::decoration::{InlineDecoration, InlineMarks};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf, win};
-#[inline]
-fn state_ptr() -> *const i32 {
-    crate::startup::globals_retired::State
-        .get()
-        .cast_const()
-        .cast()
-}
-use crate::value::mbyte::decoded_cells;
 const FILTER: KindFilter = KindFilter::new([u32::MAX, 0, 0, 0, 0]);
 
 #[inline]
@@ -439,8 +432,7 @@ unsafe fn fast_impl(
     compute_fast_char_size(width, ch, wrap, at_border)
 }
 fn cursor_off(ctx: &Context<'_>, nul: bool) -> i32 {
-    // SAFETY: Single-threaded editor runtime; global `State` is initialized.
-    let normal = unsafe { *state_ptr() & 1 != 0 };
+    let normal = reovim_base::live_state::mode_state() & 1 != 0;
     compute_cursor_off(ctx.left_width, ctx.right_width, nul, normal)
 }
 /// Cells in front of every wrapped row of the line, measured once per context.
@@ -1003,7 +995,7 @@ pub fn vcol(
             *e = col.wrapping_add(char_size.width).wrapping_sub(1);
         }
         if let Some(c) = cursor {
-            let normal_mode = *state_ptr() & 1 != 0;
+            let normal_mode = reovim_base::live_state::mode_state() & 1 != 0;
             let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
             let cursor_offset =
                 compute_cursor_off(ctx.left_width, ctx.right_width, on_nul, normal_mode);
@@ -1362,7 +1354,7 @@ pub fn plines_col(win: LiveWindow<'_>, n: i32, column: isize) -> i32 {
             col = col.wrapping_add(size_decoded(ctx, fast_type, ci, col).width);
             ci = next(ci);
         }
-        if ci.chr.value == 9 && *state_ptr() & 1 != 0 && ctx.tabstop {
+        if ci.chr.value == 9 && reovim_base::live_state::mode_state() & 1 != 0 && ctx.tabstop {
             let width = size_decoded(ctx, fast_type, ci, col).width;
             col = col.wrapping_add(width).wrapping_sub(1);
         }

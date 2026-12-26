@@ -430,10 +430,6 @@ pub mod eval_host_fns {
         c"E461: Illegal variable name: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn textlock() -> *mut i32 {
-        globals_retired::textlock.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn invexpr() -> *const u8 {
         c"E15: Invalid expression: \"%s\"".as_ptr().cast()
     }

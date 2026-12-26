@@ -77,8 +77,7 @@ const EXPAND_NOTHING: i32 = 0;
 pub fn reovim_ask_yesno(question: &core::ffi::CStr) -> i32 {
     // SAFETY: the mode and the I/O buffer are the editor's own, `prompt` is freed below.
     unsafe {
-        let mode = crate::input::state::state_hf::mode().cast_mut();
-        let saved = *mode;
+        let saved = reovim_base::live_state::mode_state();
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let format = prompt_hf::translate(c"%s (y/n)?".as_ptr().cast());
         let io_buf = core::slice::from_raw_parts_mut(
@@ -108,7 +107,7 @@ pub fn reovim_ask_yesno(question: &core::ffi::CStr) -> i32 {
             reovim_base::editor_globals::msg_scrolled() != 0,
         );
         reovim_base::editor_globals::adjust_no_wait_return(-1);
-        *mode = saved;
+        reovim_base::live_state::replace_mode_state(saved);
         set_mouse();
         allocation::reovim_xfree(prompt.cast());
         answer

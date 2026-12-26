@@ -2355,7 +2355,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn state_val() -> i32 {
-        read_global(super::STATE)
+        reovim_base::live_state::mode_state()
     }
 
     #[inline]
@@ -2499,12 +2499,12 @@ pub mod host {
 
     #[inline]
     pub fn rows_val() -> i32 {
-        read_global(rows())
+        reovim_base::live_state::screen_rows()
     }
 
     #[inline]
     pub fn columns_val() -> i32 {
-        read_global(columns())
+        reovim_base::live_state::screen_columns()
     }
 
     #[inline]

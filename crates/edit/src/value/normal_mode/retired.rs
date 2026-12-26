@@ -1701,10 +1701,6 @@ pub(crate) mod host_retired {
         (&raw const FDO_IDS).cast()
     }
     #[inline(always)]
-    pub(crate) fn state() -> *mut i32 {
-        globals::State.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn current_win() -> *mut *mut c_void {
         globals::curwin.get().cast()
     }

@@ -123,6 +123,7 @@ struct EvalLockGuard {
     sandbox: bool,
     emsg_off: bool,
     saved_sctx: Option<ScriptContext>,
+    _lock: reovim_base::live_state::TextLock,
 }
 
 impl EvalLockGuard {
@@ -144,13 +145,13 @@ impl EvalLockGuard {
             if sandbox {
                 reovim_base::editor_globals::adjust_sandbox(1);
             }
-            *eval_host::textlock() += 1;
             saved
         };
         Self {
             sandbox,
             emsg_off,
             saved_sctx,
+            _lock: reovim_base::live_state::TextLock::enter(),
         }
     }
 }
@@ -166,7 +167,6 @@ impl Drop for EvalLockGuard {
             if self.sandbox {
                 reovim_base::editor_globals::adjust_sandbox(-1);
             }
-            *eval_host::textlock() -= 1;
             if let Some(prev) = self.saved_sctx {
                 ptr::write(
                     super::retired::hosts::current_sctx

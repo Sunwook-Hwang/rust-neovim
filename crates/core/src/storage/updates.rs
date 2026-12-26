@@ -65,7 +65,7 @@ fn should_fire_callback(
 
 #[inline(always)]
 fn is_preview() -> bool {
-    crate::startup::globals_retired::cmdpreview.flag(0)
+    reovim_base::live_state::command_preview()
 }
 
 fn mutate_updates<R>(
@@ -202,23 +202,6 @@ impl Drop for CursorGuard {
     }
 }
 
-struct TextlockGuard;
-
-impl TextlockGuard {
-    fn enter() -> Self {
-        let lock = &crate::startup::globals_retired::textlock;
-        lock.set_int(0, lock.int(0) + 1);
-        Self
-    }
-}
-
-impl Drop for TextlockGuard {
-    fn drop(&mut self) {
-        let lock = &crate::startup::globals_retired::textlock;
-        lock.set_int(0, lock.int(0) - 1);
-    }
-}
-
 /// Call one listener ref under textlock, restoring the cursor afterwards. `native_event`
 /// builds the typed event for native listeners. Returns whether the listener asked to
 /// detach (a truthy result, or a native panic).
@@ -231,7 +214,7 @@ fn listener_call(
     native_event: impl FnOnce() -> BufUpdateEvent,
 ) -> bool {
     let _cursor_guard = CursorGuard::save();
-    let _textlock_guard = TextlockGuard::enter();
+    let _textlock = reovim_base::live_state::TextLock::enter();
     match cb.engine {
         ScriptEngine::Lua => Call::named(name, array_items(&array), keep).is_true(reference, None),
         ScriptEngine::Native => {

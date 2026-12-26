@@ -55,8 +55,8 @@ option_safe!(reovim_set_init_2,(headless:bool) -> (),{
     if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2);}
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     let index=super::option_retired::STARTUP_INDICES[8];
-    if !lifecycle::reovim_option_was_set(index) {reovim_base::option_values::WINDOW.set(*crate::value::window::host::rows() as i64-1);}
-    lifecycle::change_option_default(index,DefaultValue::Number(*crate::value::window::host::rows() as i64-1));
+    if !lifecycle::reovim_option_was_set(index) {reovim_base::option_values::WINDOW.set(reovim_base::live_state::screen_rows() as i64-1);}
+    lifecycle::change_option_default(index,DefaultValue::Number(reovim_base::live_state::screen_rows() as i64-1));
 });
 option_safe!(reovim_set_init_3, () -> (), {
     crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);

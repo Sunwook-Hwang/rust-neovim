@@ -269,10 +269,6 @@ pub mod user_host {
         globals_retired::IObuff.get().cast()
     }
     #[inline(always)]
-    pub fn rows() -> *const i32 {
-        globals_retired::Rows.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn script_count() -> *const i32 {
         script_items.get().cast_const().cast()
     }

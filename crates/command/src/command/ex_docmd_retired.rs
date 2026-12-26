@@ -1223,13 +1223,6 @@ pub mod filename_native {
             .get()
             .cast::<ScriptContext>()
     }
-    pub(crate) fn textlock() -> i32 {
-        crate::startup::globals_retired::textlock.int(0)
-    }
-    #[inline(always)]
-    pub(crate) fn set_textlock(value: i32) {
-        crate::startup::globals_retired::textlock.set_int(0, value);
-    }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         super::grep_internal(cmdidx)
     }
@@ -1267,11 +1260,11 @@ pub mod normal_native {
     }
     #[inline]
     pub(crate) fn state() -> i32 {
-        crate::startup::globals_retired::State.int(0)
+        reovim_base::live_state::mode_state()
     }
     #[inline(always)]
     pub(crate) fn set_state(value: i32) {
-        crate::startup::globals_retired::State.set_int(0, value);
+        reovim_base::live_state::replace_mode_state(value);
     }
     #[inline]
     pub(crate) fn modifier_split() -> i32 {

@@ -144,21 +144,8 @@ pub mod vim_hf {
         ([512, 1])
     }
     #[inline(always)]
-    pub(crate) fn textlock() -> *mut i32 {
-        (crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>())
-    }
-    #[inline(always)]
     pub(crate) fn redraw_bits() -> [u64; 5] {
         ([4, 2, 32, 16, 8])
-    }
-    #[inline(always)]
-    pub(crate) fn command_preview() -> *const bool {
-        (crate::startup::globals_retired::cmdpreview
-            .get()
-            .cast_const()
-            .cast::<bool>())
     }
     #[inline(always)]
     pub(crate) fn complete_info_bit() -> u64 {
@@ -1350,9 +1337,9 @@ unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) 
                 size,
             }),
         ];
-        *vim_hf::textlock() += 1;
+        let lock = reovim_base::live_state::TextLock::enter();
         Call::named(c"input", &items, Keep::Truth).function(callback, None);
-        *vim_hf::textlock() -= 1;
+        drop(lock);
     }
 }
 /// # Safety
@@ -1695,7 +1682,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             opts.flush = true;
         }
         if opts.flush
-            && !*vim_hf::command_preview()
+            && !reovim_base::live_state::command_preview()
             && let Some(cw) = crate::value::window::host::curwin_live()
         {
             crate::cursor::viewport::validate_cursor_win(cw);

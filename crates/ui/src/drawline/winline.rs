@@ -313,7 +313,7 @@ pub(super) fn reovim_winline_visual(
             && win == current_win.raw()
             && !foldtext
         {
-            let match_lines = *globals::search_match_lines.get().cast_const().cast::<i32>();
+            let match_lines = reovim_base::live_state::search_match_lines();
             if n >= current_cursor.line && n <= current_cursor.line + match_lines {
                 let p = current_win.field_ptr(win_fields::CURSOR);
                 if n == (*p).line {
@@ -331,10 +331,7 @@ pub(super) fn reovim_winline_visual(
                 let updated_win =
                     crate::value::window::host::curwin_live().expect("there is a current window");
                 let updated_line = updated_win.read(win_fields::CURSOR).line;
-                let match_endcol = *globals::search_match_endcol
-                    .get()
-                    .cast_const()
-                    .cast::<i32>();
+                let match_endcol = reovim_base::live_state::search_match_endcol();
                 if n == updated_line + match_lines {
                     let mut p = Position {
                         line: n,

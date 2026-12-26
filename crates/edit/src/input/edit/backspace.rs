@@ -91,13 +91,13 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     .update(|p| p.col = crate::storage::memline::reovim_ml_length(p.line));
             }
             let mut saved = -1;
-            if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+            if reovim_base::live_state::mode_state() & 0x100 != 0 {
                 saved = super::reovim_replace_pop_if_nul();
             }
-            if *crate::input::state::state_hf::mode() & 0x100 != 0 && cursor().line <= start_line {
+            if reovim_base::live_state::mode_state() & 0x100 != 0 && cursor().line <= start_line {
                 crate::input::edit::edit_hf::decrement();
             } else {
-                if *crate::input::state::state_hf::mode() & 0x200 == 0
+                if reovim_base::live_state::mode_state() & 0x200 == 0
                     || cursor().line > reovim_base::editor_globals::orig_line_count()
                 {
                     temp = crate::input::edit::lifecycle::cursor_character();
@@ -126,9 +126,9 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 } else {
                     crate::input::edit::edit_hf::decrement();
                 }
-                if *crate::input::state::state_hf::mode() & 0x100 != 0 {
-                    let old = *crate::input::state::state_hf::mode();
-                    *crate::input::state::state_hf::mode().cast_mut() = 1;
+                if reovim_base::live_state::mode_state() & 0x100 != 0 {
+                    let old = reovim_base::live_state::mode_state();
+                    reovim_base::live_state::replace_mode_state(1);
                     while saved > 0 {
                         let column = cursor().col;
                         super::reovim_mb_replace_pop_ins();
@@ -136,7 +136,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         saved = super::reovim_replace_pop_if_nul();
                     }
                     super::reovim_replace_pop_ins();
-                    *crate::input::state::state_hf::mode().cast_mut() = old;
+                    reovim_base::live_state::replace_mode_state(old);
                 }
             }
             reovim_base::editor_globals::set_did_ai(false);
@@ -224,7 +224,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 let stop = blank.ptr.offset_from(line) as i32;
                 while cursor().col > stop {
                     crate::input::edit::edit_hf::decrement();
-                    if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+                    if reovim_base::live_state::mode_state() & 0x100 != 0 {
                         if cursor().line != reovim_base::editor_globals::INSSTART.get().line
                             || cursor().col >= reovim_base::editor_globals::INSSTART.get().col
                         {
@@ -240,11 +240,11 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     {
                         reovim_base::editor_globals::INSSTART_ORIG.update(|p| p.col = cursor().col);
                     }
-                    if *crate::input::state::state_hf::mode() & 0x200 != 0 {
+                    if reovim_base::live_state::mode_state() & 0x200 != 0 {
                         crate::storage::change::insert_char(32);
                     } else {
                         crate::storage::change::insert_text(b" ");
-                        if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+                        if reovim_base::live_state::mode_state() & 0x100 != 0 {
                             super::reovim_replace_push_nul();
                         }
                     }
@@ -271,12 +271,12 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     {
                         if !super::with_edit_state(|s| s.revins.on) {
                             crate::input::edit::lifecycle::increment();
-                        } else if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+                        } else if reovim_base::live_state::mode_state() & 0x100 != 0 {
                             crate::input::edit::edit_hf::decrement();
                         }
                         break;
                     }
-                    if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+                    if reovim_base::live_state::mode_state() & 0x100 != 0 {
                         super::lifecycle::reovim_replace_do_bs(-1);
                     } else {
                         let mut composing = false;

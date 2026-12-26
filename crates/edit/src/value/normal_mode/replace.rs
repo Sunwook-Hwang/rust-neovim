@@ -96,7 +96,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 Position,
             > = reovim_state::typed_refs::FieldOffset::new(7704);
             *crate::cursor::curbuf().field_ptr(BUF_OP_START) = cursor();
-            let state = *crate::value::normal_mode::host::state();
+            let state = reovim_base::live_state::mode_state();
             if cap.composing_length > 0 {
                 let composing = cap.composing.split(|&byte| byte == 0).next();
                 crate::input::buffer::append_to_redobuff(composing.unwrap_or_default());
@@ -104,7 +104,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 crate::value::normal_mode::retired::AppendCharToRedobuff(c);
             }
             for _ in 0..count {
-                *crate::value::normal_mode::host::state() = 0x110; // MODE_REPLACE
+                reovim_base::live_state::replace_mode_state(0x110); // MODE_REPLACE
                 if matches!(c, 5 | 25) {
                     let other = cursor().line + if c == 25 { -1 } else { 1 };
                     let copied = edit::text::reovim_ins_copychar(other);
@@ -118,7 +118,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 } else {
                     change::insert_char(c);
                 }
-                *crate::value::normal_mode::host::state() = state;
+                reovim_base::live_state::replace_mode_state(state);
             }
             update_cursor(|pos| pos.col -= 1);
             crate::value::normal_mode::retired::mb_adjust_cursor();

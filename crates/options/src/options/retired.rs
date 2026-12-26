@@ -23,18 +23,10 @@ pub(crate) use super::option_retired::table::{
 };
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::NameBuff;
-pub(crate) use crate::startup::globals_retired::Rows;
-use crate::startup::globals_retired::State;
 pub(crate) use crate::startup::globals_retired::cmdmod;
-use crate::startup::globals_retired::cmdpreview;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::no_mapping;
 
-use crate::startup::globals_retired::search_match_endcol;
-use crate::startup::globals_retired::search_match_lines;
-use crate::startup::globals_retired::textlock;
-use crate::startup::globals_retired::wim_flags;
 use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
 macro_rules! retired_shim {
@@ -811,10 +803,6 @@ pub(super) mod host_fns {
     }
     /// The characters that may follow `%` in the format of a status line.
     pub(crate) const STATUS_KEYS: &[u8] = b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@";
-    #[inline(always)]
-    pub fn preview_active() -> *const bool {
-        cmdpreview.get().cast_const().cast()
-    }
     /// The one value that 'highlight' takes.
     pub(crate) const HIGHLIGHT_INITIAL: &[u8] = b"8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert";
     #[inline(always)]
@@ -826,10 +814,6 @@ pub(super) mod host_fns {
         c"E1577: Invalid format string, only one \"%s\" is allowed"
             .as_ptr()
             .cast()
-    }
-    #[inline(always)]
-    pub fn state() -> *const i32 {
-        State.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn modifiable_error() -> *const u8 {
@@ -894,10 +878,6 @@ pub(super) mod host_fns {
         FUZZY_BLOCKED_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub fn text_lock() -> *const i32 {
-        textlock.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn locked_buffer_error() -> *const u8 {
         c"E788: Not allowed to edit another buffer now"
             .as_ptr()
@@ -926,10 +906,6 @@ pub(super) mod host_fns {
         COMPLETION_SPECIAL_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub fn cmdline_wildmode_flags() -> *mut u8 {
-        wim_flags.get().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_wildmode_values() -> *const u8 {
         CMDLINE_WILDMODE_VALUES.as_ptr()
     }
@@ -938,24 +914,12 @@ pub(super) mod host_fns {
         COMPLETION_COMMAND_IDS.as_ptr()
     }
     #[inline(always)]
-    pub fn search_match_lines() -> *const i32 {
-        (super::search_match_lines.get().cast_const()).cast()
-    }
-    #[inline(always)]
-    pub fn search_match_end() -> *const i32 {
-        (search_match_endcol.get().cast_const()).cast()
-    }
-    #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {
         COMMAND_MOUSE_RELEASE_KEYS.as_ptr()
     }
     #[inline(always)]
     pub fn cmdline_history_keys() -> *const i32 {
         CMDLINE_HISTORY_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_no_mapping() -> *mut i32 {
-        no_mapping.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_delete_keys() -> *const i32 {

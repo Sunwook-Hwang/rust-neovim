@@ -276,10 +276,6 @@ pub mod host_retired {
     pub fn command_flags() -> *const i32 {
         globals::cmdmod.get().cast_const().cast()
     }
-    #[inline(always)]
-    pub fn columns() -> *const i32 {
-        globals::Columns.get().cast_const().cast()
-    }
 }
 
 #[cfg(test)]

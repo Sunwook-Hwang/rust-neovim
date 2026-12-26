@@ -3425,10 +3425,6 @@ pub(super) mod host_fns {
         HLF_D
     }
     #[inline(always)]
-    pub(crate) fn columns() -> *const i32 {
-        globals_retired::Columns.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn active_namespace() -> usize {
         WIN_NS_HL_ACTIVE
     }

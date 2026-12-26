@@ -43,7 +43,7 @@ fn selection_first_byte() -> u8 {
 }
 
 fn swap_editor_state(new_state: i32) -> i32 {
-    retired::callbacks::swap_global(&crate::startup::globals_retired::State, new_state)
+    reovim_base::live_state::replace_mode_state(new_state)
 }
 
 /// Unwind-safe RAII guard that temporarily sets editor `State` to `MODE_INSERT`.

@@ -29,7 +29,6 @@ macro_rules! global_ptr {
 }
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
-global_ptr!(cell state_ptr, State, i32);
 
 // File-scope statics previously owned by `tag.c`.
 

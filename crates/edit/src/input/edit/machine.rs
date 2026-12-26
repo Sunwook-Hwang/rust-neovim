@@ -448,10 +448,7 @@ pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
             error(0);
             return false;
         }
-        if *crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>()
-            != 0
+        if reovim_base::live_state::textlock() != 0
             || complete::tail::reovim_ins_compl_active()
             || super::with_edit_state(|st| st.compl_busy)
             || crate::input::complete::host::popup_visible()

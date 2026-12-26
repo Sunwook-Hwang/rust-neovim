@@ -394,7 +394,7 @@ fn resolve_mode_idx(
 /// `cursor_get_mode_idx()`: the table row for the current mode.
 pub fn reovim_cursor_get_mode_idx() -> i32 {
     resolve_mode_idx(
-        crate::startup::globals_retired::State.int(0),
+        reovim_base::live_state::mode_state(),
         || crate::completion::boundary::reovim_cmdline_at_end(),
         || crate::completion::boundary::reovim_cmdline_overstrike(),
         reovim_base::editor_globals::finish_op,

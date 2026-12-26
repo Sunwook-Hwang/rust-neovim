@@ -4,11 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `&State`
-pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
-    .get()
-    .cast_const()
-    .cast();
 /// `(void **)&aucmd_win_vec.items`
 pub(crate) const AUCMD_ITEMS: *mut *mut c_void = crate::value::window::eval_retired::aucmd_win_vec
     .get()
@@ -39,8 +34,6 @@ pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired:
         cmod_flags
     ))
     .cast();
-/// `&no_mapping`
-pub(crate) const NO_MAPPING: *mut i32 = crate::value::window::eval_retired::no_mapping.get().cast();
 /// `(void **)&lastbuf`
 pub(crate) const LAST_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::lastbuf.get().cast();

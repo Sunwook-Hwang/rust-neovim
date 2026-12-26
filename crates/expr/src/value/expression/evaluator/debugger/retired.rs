@@ -31,16 +31,6 @@ pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
     crate::startup::globals_retired::NameBuff.get().cast()
 }
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn State() -> *mut i32 {
-    crate::startup::globals_retired::State.get().cast()
-}
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn Rows() -> *mut i32 {
-    crate::startup::globals_retired::Rows.get().cast()
-}
 use crate::environment::expand::expand_env_save_c as expand_env_save;
 use crate::environment::home::home_replace_c as home_replace;
 use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;

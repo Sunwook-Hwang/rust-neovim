@@ -848,11 +848,7 @@ fn can_move(wref: LiveWindow<'_>, tab: Option<TabpageId>, e: &mut Error) -> bool
         ) {
             return false;
         }
-        if *crate::startup::globals_retired::textlock
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
+        if reovim_base::live_state::textlock() != 0
             || crate::command::lifecycle::reovim_cmd_expression_locked()
         {
             fail(e, 0, reovim_base::errors::E_TEXTLOCK.to_bytes());

@@ -24,7 +24,6 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
     unsafe {
         let s: *mut InsertState = core::ptr::from_mut(state);
 
-        let mode = crate::input::state::state_hf::mode().cast_mut();
         (*s).did_backspace = true;
         (*s).old_top_fill = -1;
         (*s).replace_state = 0x110;
@@ -58,11 +57,11 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                         .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
                         .cast::<i32>()
             {
-                let saved_mode = *mode;
+                let saved_mode = reovim_base::live_state::mode_state();
                 set_cursor(saved);
-                *mode = 16;
+                reovim_base::live_state::replace_mode_state(16);
                 crate::input::edit::lifecycle::check_column(crate::cursor::curwin());
-                *mode = saved_mode;
+                reovim_base::live_state::replace_mode_state(saved_mode);
             }
         }
         if reovim_base::editor_globals::WHERE_PASTE_STARTED.get().line != 0 {
@@ -103,9 +102,9 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             }
         }
         if (*s).command_character == 82 {
-            *mode = 0x110;
+            reovim_base::live_state::replace_mode_state(0x110);
         } else if matches!((*s).command_character, 86 | 118) {
-            *mode = 0x310;
+            reovim_base::live_state::replace_mode_state(0x310);
             (*s).replace_state = 0x310;
             reovim_base::editor_globals::set_orig_line_count(
                 *super::buffer()
@@ -114,7 +113,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             );
             reovim_base::editor_globals::set_vr_lines_changed(1);
         } else {
-            *mode = 16;
+            reovim_base::live_state::replace_mode_state(16);
         }
         super::super::state::reovim_may_trigger_modechanged();
         reovim_base::editor_globals::set_stop_insert_mode(false);
@@ -131,11 +130,12 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             .cast::<i64>()
             == 1
         {
-            *mode |= 32;
+            reovim_base::live_state::replace_mode_state(reovim_base::live_state::mode_state() | 32);
         }
         crate::input::edit::escape::mouse();
         crate::input::edit::text::clear_show();
-        let revins_on = *mode == 16 && reovim_base::option_values::REVINS.get();
+        let revins_on =
+            reovim_base::live_state::mode_state() == 16 && reovim_base::option_values::REVINS.get();
         super::with_edit_state(|st| st.revins.reset_for_insert(revins_on));
         if revins_on {
             super::ui::reovim_undisplay_dollar();

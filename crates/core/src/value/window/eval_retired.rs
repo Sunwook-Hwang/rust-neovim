@@ -543,11 +543,8 @@ entry! {
 }
 
 use crate::message::reovim_msg_grid_validate as msg_grid_validate;
-use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
 pub(crate) use crate::startup::globals_retired::NameBuff;
-use crate::startup::globals_retired::Rows;
-pub(crate) use crate::startup::globals_retired::State;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;
@@ -561,7 +558,6 @@ use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::firstbuf;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::lastbuf;
-pub(crate) use crate::startup::globals_retired::no_mapping;
 use crate::startup::main_retired::getout;
 fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
     let bytes = text.to_bytes();
@@ -669,14 +665,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn command_win() -> *mut *mut c_void {
         super::cmdwin_win.get().cast()
-    }
-    #[inline(always)]
-    pub fn rows() -> *const i32 {
-        super::Rows.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn columns() -> *const i32 {
-        super::Columns.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_win() -> *mut *mut c_void {

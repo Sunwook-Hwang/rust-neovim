@@ -2346,7 +2346,7 @@ pub fn set_curbuf(
                 let previous_window =
                     super::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
                 if super::host::curbuf_live().is_some_and(|b| b.as_ptr() == previous)
-                    && (*super::STATE & super::INSERT_MODE == 0
+                    && (reovim_base::live_state::mode_state() & super::INSERT_MODE == 0
                         || super::host::curbuf_live().is_some_and(|b| b.read(buf::WINDOWS) <= 1))
                 {
                     super::host::sync_undo();

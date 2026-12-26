@@ -64,10 +64,6 @@ pub(super) fn reovim_builtin_find_buffer<'a>(
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
     buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff))
 }
-#[inline(always)]
-pub(crate) fn state() -> *const i32 {
-    State.get().cast_const().cast()
-}
 
 /// Seeds the `rand()` state.
 pub(crate) use super::reovim_builtin_init_srand as reovim_expression_seed;

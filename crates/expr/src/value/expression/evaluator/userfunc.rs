@@ -2885,7 +2885,9 @@ unsafe fn get_function_body(
                 *to_free = line;
             }
             if reovim_base::editor_globals::key_typed() {
-                reovim_base::editor_globals::set_lines_left(*fn_host::rows() - 1);
+                reovim_base::editor_globals::set_lines_left(
+                    reovim_base::live_state::screen_rows() - 1,
+                );
             }
             if line.is_null() {
                 if let Some(ref m) = marker {

@@ -48,13 +48,6 @@ pub mod host {
             .cast()
     }
     #[inline(always)]
-    pub fn state() -> *const i32 {
-        crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub unsafe fn cmdline_arena_free(memory: *mut c_void) {
         // SAFETY: Caller passes an arena allocation returned by `cmdline_arena_finish`.
         unsafe { crate::allocation::reovim_arena_mem_free(memory.cast()) }

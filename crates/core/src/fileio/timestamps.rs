@@ -153,8 +153,8 @@ fn warning(
                 3 => Reload::Detect,
                 _ => Reload::None,
             };
-        } else if *crate::message::host::state() > retired::MODE_NORMAL_BUSY
-            || (*crate::message::host::state() & crate::message::host::command_mode()) != 0
+        } else if reovim_base::live_state::mode_state() > retired::MODE_NORMAL_BUSY
+            || (reovim_base::live_state::mode_state() & crate::message::host::command_mode()) != 0
             || ALREADY_WARNED.load(Ordering::Relaxed)
         {
             append_warning_details(&mut out, b"; ", details_bytes);

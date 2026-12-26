@@ -181,11 +181,7 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     bytes((*cmd).replacement),
                     false,
                     if name_length == 0 {
-                        *crate::startup::globals_retired::Columns
-                            .get()
-                            .cast_const()
-                            .cast::<i32>()
-                            - 47
+                        reovim_base::live_state::screen_columns() - 47
                     } else {
                         0
                     },

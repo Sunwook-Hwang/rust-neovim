@@ -95,16 +95,6 @@ pub(crate) mod syn_hf {
         DID_SYNTAX_ONOFF.with(|c| c.set(value));
     }
     #[inline(always)]
-    pub(crate) fn display_tick() -> u64 {
-        // SAFETY: `display_tick` is a main-thread `SyncCell<Align8<8>>` holding a `u64`.
-        unsafe {
-            *globals_retired::display_tick
-                .get()
-                .cast_const()
-                .cast::<u64>()
-        }
-    }
-    #[inline(always)]
     pub(crate) fn rows() -> i32 {
         crate::value::window::host::rows_val()
     }
@@ -1454,7 +1444,7 @@ fn store_current_state() -> Option<i32> {
         if let Some(idx) = state_idx {
             let mut prev_state = with_store_mut(key, |s| mem::take(&mut s.states.entries[idx]));
             clear_syn_state(&mut prev_state);
-            let tick = syn_hf::display_tick();
+            let tick = reovim_base::live_state::display_tick();
             with_rt(|rt| {
                 prev_state.storage.replace_from(&rt.current_state);
                 prev_state.next_flags = rt.current_next_flags;
@@ -2399,7 +2389,7 @@ fn syntax_start(window: &mut LiveWindowMut<'_>, line: i32) {
     if !with_store(key, |s| s.states.allocated).unwrap_or(false) {
         return;
     }
-    let tick = syn_hf::display_tick();
+    let tick = reovim_base::live_state::display_tick();
     with_active_block(|block| block.last_tick = tick);
     with_store_mut(key, |s| s.states.last_tick = tick);
     let (valid, cur_lnum) = with_rt(|rt| (rt.current_state_valid, rt.current_lnum));

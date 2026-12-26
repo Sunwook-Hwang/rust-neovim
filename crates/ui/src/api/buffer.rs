@@ -607,37 +607,27 @@ fn fix_columns(
     let is_curwin =
         crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.as_ref().raw());
     let mut cursor_pos = win.read(win_fields::CURSOR);
-    // SAFETY: `win` is a live window on the main thread; `State` is live on the main thread.
-    unsafe {
-        let mode = if is_curwin
-            && *crate::startup::globals_retired::State
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                & 16i32
-                != 0
-        {
-            0
-        } else {
-            1
-        };
-        fix_position(
-            buf,
-            &mut cursor_pos,
-            sr,
-            sc,
-            er,
-            ec,
-            new_rows,
-            new_cols,
-            mode,
-        );
-        // The column check reads the window's cursor: it must already hold the new position.
-        win.write(win_fields::CURSOR, cursor_pos);
-        cursor::check_cursor_col(win.as_ref());
-        cursor::viewport::changed_cline_bef_curs(win.as_ref());
-        cursor::viewport::invalidate_botline_win(win.as_ref());
-    }
+    let mode = if is_curwin && reovim_base::live_state::mode_state() & 16i32 != 0 {
+        0
+    } else {
+        1
+    };
+    fix_position(
+        buf,
+        &mut cursor_pos,
+        sr,
+        sc,
+        er,
+        ec,
+        new_rows,
+        new_cols,
+        mode,
+    );
+    // The column check reads the window's cursor: it must already hold the new position.
+    win.write(win_fields::CURSOR, cursor_pos);
+    cursor::check_cursor_col(win.as_ref());
+    cursor::viewport::changed_cline_bef_curs(win.as_ref());
+    cursor::viewport::invalidate_botline_win(win.as_ref());
 }
 fn mutate_after_undo(
     b: BufferRef,

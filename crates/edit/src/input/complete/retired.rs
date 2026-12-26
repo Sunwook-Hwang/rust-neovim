@@ -159,12 +159,6 @@ pub mod host_retired {
         i32::MAX
     }
     #[inline(always)]
-    pub fn text_lock() -> *mut i32 {
-        crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn buffer_scan_offsets() -> [usize; 5] {
         [120, 7832, 10172, 16, 168]
     }

@@ -309,10 +309,8 @@ pub fn reovim_builtin_pumvisible(ret: &mut Value) {
 
 pub fn reovim_builtin_wildmenumode(ret: &mut Value) {
     let active = reovim_base::editor_globals::wild_menu_showing() != 0
-        // SAFETY: `state` and `reovim_cmdline_pum_active` query main-thread editor globals.
-        || unsafe {
-            *bfr::state() & COMMAND_MODE != 0 && crate::completion::reovim_cmdline_pum_active()
-        };
+        || reovim_base::live_state::mode_state() & COMMAND_MODE != 0
+            && crate::completion::reovim_cmdline_pum_active();
     if active {
         safe_tv::set_number(ret, 1);
     }

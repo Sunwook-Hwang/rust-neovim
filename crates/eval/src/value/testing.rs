@@ -834,7 +834,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         reovim_base::editor_globals::set_need_wait_return(false);
         reovim_base::editor_globals::set_emsg_on_display(false);
         retired::msg_reset_scroll();
-        reovim_base::editor_globals::set_lines_left(*retired::Rows());
+        reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
         reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.take();
         crate::allocation::xfree(allocated.cast());
         retired::set_vim_var_string(retired::VV_ERRMSG, ptr::null(), 0);

@@ -268,7 +268,7 @@ pub fn reovim_ins_eol(character: i32) -> bool {
 pub fn reovim_replace_do_bs(limit: i32) {
     // SAFETY: Single-threaded editor runtime; replace-stack and current buffer services are live.
     unsafe {
-        let mode = *crate::input::state::state_hf::mode();
+        let mode = reovim_base::live_state::mode_state();
         let character = super::reovim_replace_pop_if_nul();
         if character > 0 {
             let mut original_length = 0;

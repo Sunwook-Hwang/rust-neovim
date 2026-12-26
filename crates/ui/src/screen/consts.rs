@@ -58,9 +58,6 @@ pub(crate) const SEARCH_TIMEOUT: *mut u64 = crate::startup::globals_retired::scr
     .cast();
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
-/// `&display_tick`
-pub(crate) const DISPLAY_TICK: *mut u64 =
-    crate::startup::globals_retired::display_tick.get().cast();
 /// `offsetof(win_T, w_ns_hl_attr)`
 pub(crate) const WIN_NAMESPACE_ATTRS: usize = 40;
 /// `offsetof(win_T, w_stl_cursor)`

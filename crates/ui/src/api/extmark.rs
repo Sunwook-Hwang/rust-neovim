@@ -15,7 +15,7 @@ use crate::{
     marktree::{self, Pair},
     screen::field,
     script::api_object::{boolean, dictionary, integer, string as string_object},
-    startup::globals_retired::{namespace_localscope, next_namespace_id},
+    startup::globals_retired::namespace_localscope,
     text_unicode::{utf_index_slice, utflen_slice},
 };
 use core::{
@@ -40,10 +40,7 @@ pub use reovim_state::script::keyset::KeyDict_set_decoration_provider as Provide
 pub use reovim_state::script::keyset::KeyDict_set_extmark as SetOptions;
 
 fn sync_next_namespace_id(next_id: i32) {
-    // SAFETY: `next_namespace_id` is the exported 4-byte ABI global read by LuaJIT FFI plugins.
-    unsafe {
-        ptr::write(next_namespace_id.get().cast::<u32>(), next_id as u32);
-    }
+    reovim_base::live_state::publish_next_namespace_id(next_id);
 }
 
 /// Owned Safe Rust namespace registry replacing the C `namespace_ids` `Map`

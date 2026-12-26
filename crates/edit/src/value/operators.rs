@@ -933,8 +933,7 @@ pub(crate) fn shift_line(left: bool, round: bool, amount: i32, call_changed_byte
     let b = curbuf_live();
     let sw_val = b.read(buf::SHIFTWIDTH);
     let ts_val = b.read(buf::TABSTOP_VALUE);
-    let vreplace =
-        (read_global::<i32, _>(&crate::startup::globals_retired::State) & VREPLACE_FLAG) != 0;
+    let vreplace = (reovim_base::live_state::mode_state() & VREPLACE_FLAG) != 0;
 
     // 'shiftwidth' zero: 'vartabstop' gives the new indent, or 'tabstop' when that is empty.
     let count = if sw_val != 0 {
@@ -1094,7 +1093,7 @@ fn shift_block(oap: &OperatorArguments, amount: i32) {
     let left = oap.operation == OP_LSHIFT;
     let sw_val = crate::value::indent_options::get_sw_value_indent(crate::cursor::curbuf(), left);
     let old_p_ri = reovim_base::option_values::REVINS.replace(false); // don't want revins in indent
-    let oldstate = swap_global(&crate::startup::globals_retired::State, MODE_INSERT); // don't want MODE_REPLACE for State
+    let oldstate = reovim_base::live_state::replace_mode_state(MODE_INSERT); // don't want MODE_REPLACE for State
 
     let span = block_prep(oap, line, true);
     if span.is_short {
@@ -1118,7 +1117,7 @@ fn shift_block(oap: &OperatorArguments, amount: i32) {
     ml_replace_line(line, shifted.line);
     crate::storage::change::views::changed_bytes(line, change_col);
     ops_hf::splice_cols(line - 1, shifted.startcol, shifted.oldlen, shifted.newlen);
-    write_global(&crate::startup::globals_retired::State, oldstate);
+    reovim_base::live_state::replace_mode_state(oldstate);
     set_cursor_col(col);
     reovim_base::option_values::REVINS.set(old_p_ri);
 }
@@ -1128,7 +1127,7 @@ fn shift_block(oap: &OperatorArguments, amount: i32) {
 fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, is_max: bool) {
     let start = oap.start;
     let end = oap.end;
-    let oldstate = swap_global(&crate::startup::globals_retired::State, MODE_INSERT); // don't want MODE_REPLACE for State
+    let oldstate = reovim_base::live_state::replace_mode_state(MODE_INSERT); // don't want MODE_REPLACE for State
 
     for lnum in (start.line + 1)..=end.line {
         let span = block_prep(oap, lnum, true);
@@ -1203,7 +1202,7 @@ fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, is_
         }
     }
 
-    write_global(&crate::startup::globals_retired::State, oldstate);
+    reovim_base::live_state::replace_mode_state(oldstate);
 
     // Only call changed_lines if we actually modified additional lines beyond the first
     // This matches the condition for the for loop above: start + 1 <= end
@@ -1258,9 +1257,9 @@ fn splice_replaced_bytes(line: i32, col: i32, count: i32) {
 /// Replace the character under the cursor with "c".
 /// This takes care of multi-byte characters.
 fn replace_character(c: i32) {
-    let n = swap_global(&crate::startup::globals_retired::State, MODE_REPLACE);
+    let n = reovim_base::live_state::replace_mode_state(MODE_REPLACE);
     crate::storage::change::insert_char(c);
-    write_global(&crate::startup::globals_retired::State, n);
+    reovim_base::live_state::replace_mode_state(n);
     // Backup to the replaced character.
     let _ = crate::cursor::reovim_dec_cursor();
 }
@@ -1551,7 +1550,7 @@ pub(crate) fn adjust_cursor_eol() {
     // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
     let ve = retired::encode_ve_state(reovim_base::window_cursor::current().virtual_edit_flags());
     let cur = cursor();
-    let state: i32 = read_global(&crate::startup::globals_retired::State);
+    let state: i32 = reovim_base::live_state::mode_state();
 
     let adj_cursor = cur.col > 0
         && crate::cursor::reovim_gchar_cursor() == 0

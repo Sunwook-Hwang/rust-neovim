@@ -98,11 +98,11 @@ pub fn reovim_ins_tab() -> bool {
             if padding <= 0 {
                 break;
             }
-            if *crate::input::state::state_hf::mode() & 0x200 != 0 {
+            if reovim_base::live_state::mode_state() & 0x200 != 0 {
                 crate::storage::change::insert_char(32);
             } else {
                 crate::storage::change::insert_text(b" ");
-                if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+                if reovim_base::live_state::mode_state() & 0x100 != 0 {
                     super::reovim_replace_push_nul();
                 }
             }
@@ -121,7 +121,7 @@ pub fn reovim_ins_tab() -> bool {
                 reovim_state::typed_refs::win::LIST,
             );
             let mut p;
-            if *crate::input::state::state_hf::mode() & 0x200 != 0 {
+            if reovim_base::live_state::mode_state() & 0x200 != 0 {
                 let line = super::arrow::current_line();
                 let length = crate::storage::memline::reovim_ml_length(cursor().line);
                 saved_line = crate::allocation::reovim_xstrnsave(line, length as usize);
@@ -141,7 +141,7 @@ pub fn reovim_ins_tab() -> bool {
                 first.col -= 1;
                 p = p.sub(1);
             }
-            if *crate::input::state::state_hf::mode() & 0x100 != 0
+            if reovim_base::live_state::mode_state() & 0x100 != 0
                 && first.line == reovim_base::editor_globals::INSSTART.get().line
                 && first.col < reovim_base::editor_globals::INSSTART.get().col
             {
@@ -210,7 +210,7 @@ pub fn reovim_ins_tab() -> bool {
                 first.col += replace_offset;
                 let removed = target.col - first.col;
                 if removed > 0 {
-                    if *crate::input::state::state_hf::mode() & 0x200 == 0 {
+                    if reovim_base::live_state::mode_state() & 0x200 == 0 {
                         // `p` is at column `first.col` of the line, and points into it no longer.
                         crate::storage::memline::replace_in_line(
                             &mut crate::value::indent::current_buffer_mut(),
@@ -231,8 +231,8 @@ pub fn reovim_ins_tab() -> bool {
                             + 1;
                         ptr::copy(p.add(removed as usize), p, length);
                     }
-                    if *crate::input::state::state_hf::mode() & 0x100 != 0
-                        && *crate::input::state::state_hf::mode() & 0x200 == 0
+                    if reovim_base::live_state::mode_state() & 0x100 != 0
+                        && reovim_base::live_state::mode_state() & 0x200 == 0
                     {
                         for _ in 0..removed {
                             super::reovim_replace_join(replace_offset);
@@ -240,7 +240,7 @@ pub fn reovim_ins_tab() -> bool {
                     }
                 }
                 target.col -= removed;
-                if *crate::input::state::state_hf::mode() & 0x200 == 0 {
+                if reovim_base::live_state::mode_state() & 0x200 == 0 {
                     set_cursor_col(target.col);
                 } else {
                     super::lifecycle::reovim_backspace_until_column(change_column);
@@ -250,7 +250,7 @@ pub fn reovim_ins_tab() -> bool {
                     ));
                 }
             }
-            if *crate::input::state::state_hf::mode() & 0x200 != 0 {
+            if reovim_base::live_state::mode_state() & 0x200 != 0 {
                 crate::allocation::reovim_xfree(saved_line.cast());
             }
             crate::cursor::win_write(

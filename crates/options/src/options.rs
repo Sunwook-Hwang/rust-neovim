@@ -489,7 +489,7 @@ pub extern "C" fn reovim_did_set_highlight(args: &mut OptionSet<'_>) -> *const u
     }
 }
 pub extern "C" fn reovim_did_set_inccommand(args: &mut OptionSet<'_>) -> *const u8 {
-    if crate::startup::globals_retired::cmdpreview.flag(0) {
+    if reovim_base::live_state::command_preview() {
         crate::options::host::invalid_argument()
     } else {
         reovim_did_set_str_generic(args)
@@ -2876,7 +2876,7 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
     } else if index == PUMBLEND_INDEX {
         *value = (*value).clamp(0,100);
     } else if index == SCROLLJUMP_INDEX {
-        if (*value < -100 || *value >= *SCREEN_ROWS as i64) && reovim_base::editor_globals::full_screen() { result = crate::options::host::scroll_error(); *value = 1; }
+        if (*value < -100 || *value >= reovim_base::live_state::screen_rows() as i64) && reovim_base::editor_globals::full_screen() { result = crate::options::host::scroll_error(); *value = 1; }
     } else if index == SCROLL_INDEX {
         let height = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::VIEW_HEIGHT) as i64;
         if (*value <= 0 || (*value > height && height > 0)) && reovim_base::editor_globals::full_screen() {
@@ -3546,34 +3546,74 @@ option_cb!(reovim_did_set_laststatus, (args:&mut OptionSet<'_>) -> *const u8, {
     crate::value::window::reovim_win_float_update_statusline();
     ptr::null()
 });
-option_cb!(reovim_did_set_cmdheight, (args:&mut OptionSet<'_>) -> *const u8, {
-    let maximum = *crate::value::window::host::rows() as i64 - crate::value::window::control::current_min_rows() as i64 + 1;
-    if reovim_base::option_values::CMDHEIGHT.get() > maximum { reovim_base::option_values::CMDHEIGHT.set(*crate::value::window::host::rows() as i64 - crate::value::window::control::current_min_rows() as i64 + 1); }
+pub extern "C" fn reovim_did_set_cmdheight(args: &mut OptionSet<'_>) -> *const u8 {
+    let maximum = reovim_base::live_state::screen_rows() as i64
+        - crate::value::window::control::current_min_rows() as i64
+        + 1;
+    if reovim_base::option_values::CMDHEIGHT.get() > maximum {
+        reovim_base::option_values::CMDHEIGHT.set(
+            reovim_base::live_state::screen_rows() as i64
+                - crate::value::window::control::current_min_rows() as i64
+                + 1,
+        );
+    }
     if (reovim_base::option_values::CMDHEIGHT.get() != args.old.number()
-        || (crate::value::window::reovim_tabline_height()+crate::value::window::reovim_global_stl_height()+reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height)) as i64 != *crate::value::window::host::rows() as i64 - reovim_base::option_values::CMDHEIGHT.get())
-        && reovim_base::editor_globals::full_screen() { crate::value::window::reovim_command_height(); }
+        || (crate::value::window::reovim_tabline_height()
+            + crate::value::window::reovim_global_stl_height()
+            + reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height))
+            as i64
+            != reovim_base::live_state::screen_rows() as i64
+                - reovim_base::option_values::CMDHEIGHT.get())
+        && reovim_base::editor_globals::full_screen()
+    {
+        crate::value::window::reovim_command_height();
+    }
     ptr::null()
-});
-option_cb!(reovim_did_set_lines_or_columns, (args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::option_values::LINES.get() != *crate::value::window::host::rows() as i64 || reovim_base::option_values::COLUMNS.get() != *crate::value::window::host::columns() as i64 {
+}
+pub extern "C" fn reovim_did_set_lines_or_columns(args: &mut OptionSet<'_>) -> *const u8 {
+    if reovim_base::option_values::LINES.get() != reovim_base::live_state::screen_rows() as i64
+        || reovim_base::option_values::COLUMNS.get()
+            != reovim_base::live_state::screen_columns() as i64
+    {
         if reovim_base::editor_globals::updating_screen() {
             args.number().set(args.old.number());
-        } else if reovim_base::editor_globals::full_screen() { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(reovim_base::option_values::COLUMNS.get() as i32,reovim_base::option_values::LINES.get() as i32); }
-        else {
-            *crate::value::window::host::rows().cast_mut() = reovim_base::option_values::LINES.get() as i32;
-            *crate::value::window::host::columns().cast_mut() = reovim_base::option_values::COLUMNS.get() as i32;
+        } else if reovim_base::editor_globals::full_screen() {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(
+                reovim_base::option_values::COLUMNS.get() as i32,
+                reovim_base::option_values::LINES.get() as i32,
+            );
+        } else {
+            reovim_base::live_state::set_screen_rows(reovim_base::option_values::LINES.get() as i32);
+            reovim_base::live_state::set_screen_columns(
+                reovim_base::option_values::COLUMNS.get() as i32
+            );
             crate::upcalls_l6_screen::reovim_upcall_l6s_check_screensize();
-            let new_row = (*crate::value::window::host::rows() as i64 - reovim_base::option_values::CMDHEIGHT.get().max(1)) as i32;
-            if reovim_base::editor_globals::cmdline_row() > new_row && *crate::value::window::host::rows() as i64 > reovim_base::option_values::CMDHEIGHT.get() {
+            let new_row = (reovim_base::live_state::screen_rows() as i64
+                - reovim_base::option_values::CMDHEIGHT.get().max(1))
+                as i32;
+            if reovim_base::editor_globals::cmdline_row() > new_row
+                && reovim_base::live_state::screen_rows() as i64
+                    > reovim_base::option_values::CMDHEIGHT.get()
+            {
                 debug_assert!(reovim_base::option_values::CMDHEIGHT.get() >= 0);
                 reovim_base::editor_globals::set_cmdline_row(new_row);
             }
         }
-        if reovim_base::option_values::WINDOW.get() >= *crate::value::window::host::rows() as i64 || lifecycle::reovim_get_option(WINDOW_INDEX).flags() & (1<<3) == 0 { reovim_base::option_values::WINDOW.set(*crate::value::window::host::rows() as i64 - 1); }
+        if reovim_base::option_values::WINDOW.get() >= reovim_base::live_state::screen_rows() as i64
+            || lifecycle::reovim_get_option(WINDOW_INDEX).flags() & (1 << 3) == 0
+        {
+            reovim_base::option_values::WINDOW
+                .set(reovim_base::live_state::screen_rows() as i64 - 1);
+        }
     }
-    if reovim_base::option_values::SCROLLJUMP.get() >= *crate::value::window::host::rows() as i64 && reovim_base::editor_globals::full_screen() { reovim_base::option_values::SCROLLJUMP.set((*crate::value::window::host::rows() / 2) as i64); }
+    if reovim_base::option_values::SCROLLJUMP.get() >= reovim_base::live_state::screen_rows() as i64
+        && reovim_base::editor_globals::full_screen()
+    {
+        reovim_base::option_values::SCROLLJUMP
+            .set((reovim_base::live_state::screen_rows() / 2) as i64);
+    }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_undofile, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer = args.buffer.as_ptr();
     if BufferRef::from_raw_unchecked(buffer).read(buf::UNDO_FILE) == 0 && !reovim_base::option_values::UNDOFILE.get() { return ptr::null(); }
@@ -4249,7 +4289,7 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
             if crate::value::window::host::list_message_filtered(core::ffi::CStr::from_ptr(name.cast())) { continue; }
             if flags & 3 != 0 && option_single_scope(index,0) { continue; }
             if !all && reovim_optval_default(index,current_slot(index,flags)) != 0 { continue; }
-            let length = if flags & 0x20 != 0 { *crate::value::window::host::columns() }
+            let length = if flags & 0x20 != 0 { reovim_base::live_state::screen_columns() }
                 else if option.kind() == OptionKind::Boolean { 1 }
                 else {
                     let width = with_option_value(option,flags,|value| display_width_with(value, |slice| {
@@ -4263,7 +4303,7 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
             if (length <= 17 && run == 1) || (length > 17 && run == 2) { items.push(option); }
         }
         let rows = if run == 1 {
-            let columns = (*crate::value::window::host::columns()/20).max(1);
+            let columns = (reovim_base::live_state::screen_columns()/20).max(1);
             (items.len() as i32+columns-1)/columns
         } else { items.len() as i32 };
         for row in 0..rows {

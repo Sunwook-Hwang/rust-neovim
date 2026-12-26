@@ -15,11 +15,7 @@ use super::{
     substitute_matches::{Matches, Preview, cluster_len},
     substitution::{Flags, SubIgnoreCase, last_replacement, parse_sub_flags, remember_replacement},
 };
-use crate::{
-    command::ex_docmd_retired::filename_native::{set_textlock, textlock},
-    ex_eval::reovim_aborting,
-    regex::expand_tildes,
-};
+use crate::{ex_eval::reovim_aborting, regex::expand_tildes};
 use core::cell::Cell;
 use reovim_base::{
     deleted_text::DeletedText, editor_globals, literal_replace::LiteralReplace, option_values,
@@ -106,9 +102,9 @@ pub(super) fn evaluated_replacement<R>(only_counts: bool, make: impl FnOnce() ->
     if only_counts {
         editor_globals::adjust_sandbox(1);
     }
-    set_textlock(textlock() + 1);
+    let lock = reovim_base::live_state::TextLock::enter();
     let made = make();
-    set_textlock(textlock() - 1);
+    drop(lock);
     LAST_FLAGS.set(flags);
     if only_counts {
         modifiable(before);

@@ -69,7 +69,7 @@ impl MouseWindowGuard {
 /// Perform a mouse scroll command for `cap`.
 pub fn scroll(cap: &mut Command) {
     let modifiers = reovim_base::editor_globals::mod_mask();
-    let state = crate::startup::globals_retired::State.int(0);
+    let state = reovim_base::live_state::mode_state();
     let (vertical, horizontal) = reovim_base::editor_globals::mouse_scroll_steps();
     let shifted = modifiers & 6 != 0;
     if cap.argument == 1 || cap.argument == 0 {

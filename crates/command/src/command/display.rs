@@ -12,7 +12,7 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn state() -> i32 {
-    crate::startup::globals_retired::State.int(0)
+    reovim_base::live_state::mode_state()
 }
 #[inline(always)]
 pub(crate) fn insert_mode() -> i32 {
@@ -24,7 +24,7 @@ pub(crate) fn command_mode() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn preview() -> bool {
-    crate::startup::globals_retired::cmdpreview.flag(0)
+    reovim_base::live_state::command_preview()
 }
 use super::ranges::cur_window as window;
 fn id(i: usize) -> i32 {

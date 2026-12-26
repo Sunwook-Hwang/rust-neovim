@@ -5,6 +5,8 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
+use core::sync::atomic::AtomicI32;
+use core::sync::atomic::Ordering::Relaxed;
 
 use crate::SyncCell;
 use crate::arena::{TabpageId, WindowId};
@@ -244,18 +246,88 @@ pub fn verbose() -> i64 {
 /// The editor mode bits (`State`).
 #[inline]
 pub fn mode_state() -> i32 {
-    read_scalar(&globals::State)
+    globals::State.load(Relaxed)
 }
 
 /// Sets the editor mode bits and returns the previous ones.
+#[inline]
 pub fn replace_mode_state(value: i32) -> i32 {
-    replace_int(&globals::State, value)
+    let before = mode_state();
+    globals::State.store(value, Relaxed);
+    before
 }
 
 /// Screen height in lines (`Rows`).
 #[inline]
 pub fn screen_rows() -> i32 {
-    read_scalar(&globals::Rows)
+    globals::Rows.load(Relaxed)
+}
+
+#[inline]
+pub fn set_screen_rows(value: i32) {
+    globals::Rows.store(value, Relaxed);
+}
+
+/// Screen width in cells (`Columns`).
+#[inline]
+pub fn screen_columns() -> i32 {
+    globals::Columns.load(Relaxed)
+}
+
+#[inline]
+pub fn set_screen_columns(value: i32) {
+    globals::Columns.store(value, Relaxed);
+}
+
+/// Whether the 'inccommand' preview of a command runs (`cmdpreview`).
+#[inline]
+pub fn command_preview() -> bool {
+    globals::cmdpreview.load(Relaxed)
+}
+
+#[inline]
+pub fn set_command_preview(value: bool) {
+    globals::cmdpreview.store(value, Relaxed);
+}
+
+/// How many lines below its start the match ends that a search shows (`search_match_lines`).
+#[inline]
+pub fn search_match_lines() -> i32 {
+    globals::search_match_lines.load(Relaxed)
+}
+
+#[inline]
+pub fn set_search_match_lines(value: i32) {
+    globals::search_match_lines.store(value, Relaxed);
+}
+
+/// The column after the end of the match that a search shows (`search_match_endcol`).
+#[inline]
+pub fn search_match_endcol() -> i32 {
+    globals::search_match_endcol.load(Relaxed)
+}
+
+#[inline]
+pub fn set_search_match_endcol(value: i32) {
+    globals::search_match_endcol.store(value, Relaxed);
+}
+
+/// Goes up by one with every redraw (`display_tick`).
+#[inline]
+pub fn display_tick() -> u64 {
+    globals::display_tick.load(Relaxed)
+}
+
+/// Begins the next redraw.
+#[inline]
+pub fn next_display_tick() {
+    globals::display_tick.store(display_tick().wrapping_add(1), Relaxed);
+}
+
+/// Shows plugins that read `next_namespace_id` through LuaJIT's FFI the id of the next namespace.
+#[inline]
+pub fn publish_next_namespace_id(id: i32) {
+    globals::next_namespace_id.store(id, Relaxed);
 }
 
 /// `cmdmod.cmod_flags`: the modifier bits of the running Ex command.
@@ -345,19 +417,19 @@ pub struct MappingOff(());
 
 impl MappingOff {
     pub fn enter() -> Self {
-        add_int(&globals::no_mapping, 1);
+        add(&globals::no_mapping, 1);
         Self(())
     }
 
     /// Whether any part of the editor reads keys without mappings now.
     pub fn is_active() -> bool {
-        globals::no_mapping.int(0) != 0
+        globals::no_mapping.load(Relaxed) != 0
     }
 }
 
 impl Drop for MappingOff {
     fn drop(&mut self) {
-        add_int(&globals::no_mapping, -1);
+        add(&globals::no_mapping, -1);
     }
 }
 
@@ -366,14 +438,14 @@ pub struct MappingBack(());
 
 impl MappingBack {
     pub fn enter() -> Self {
-        add_int(&globals::no_mapping, -1);
+        add(&globals::no_mapping, -1);
         Self(())
     }
 }
 
 impl Drop for MappingBack {
     fn drop(&mut self) {
-        add_int(&globals::no_mapping, 1);
+        add(&globals::no_mapping, 1);
     }
 }
 
@@ -383,7 +455,7 @@ pub struct UnmappedKeys(());
 
 impl UnmappedKeys {
     pub fn enter() -> Self {
-        add_int(&globals::no_mapping, 1);
+        add(&globals::no_mapping, 1);
         editor_globals::adjust_allow_keys(1);
         Self(())
     }
@@ -391,24 +463,50 @@ impl UnmappedKeys {
 
 impl Drop for UnmappedKeys {
     fn drop(&mut self) {
-        add_int(&globals::no_mapping, -1);
+        add(&globals::no_mapping, -1);
         editor_globals::adjust_allow_keys(-1);
     }
+}
+
+/// How many callers forbid now to change the text of the buffers (`textlock`).
+#[inline]
+pub fn textlock() -> i32 {
+    globals::textlock.load(Relaxed)
 }
 
 /// While it lives the text of the buffers must not be changed (`textlock`).
 pub struct TextLock(());
 
 impl TextLock {
+    #[inline]
     pub fn enter() -> Self {
-        add_int(&globals::textlock, 1);
+        add(&globals::textlock, 1);
         Self(())
     }
 }
 
 impl Drop for TextLock {
     fn drop(&mut self) {
-        add_int(&globals::textlock, -1);
+        add(&globals::textlock, -1);
+    }
+}
+
+/// While it lives the text of the buffers may be changed again, however many `TextLock`s are held.
+pub struct TextUnlocked {
+    held: i32,
+}
+
+impl TextUnlocked {
+    pub fn enter() -> Self {
+        let held = textlock();
+        globals::textlock.store(0, Relaxed);
+        Self { held }
+    }
+}
+
+impl Drop for TextUnlocked {
+    fn drop(&mut self) {
+        globals::textlock.store(self.held, Relaxed);
     }
 }
 
@@ -422,11 +520,11 @@ impl SavedLocks {
     /// `lift`: what runs next is not held by the locks of what it interrupts.
     pub fn enter(lift: bool) -> Self {
         let saved = Self {
-            text: read_scalar::<i32, 4>(&globals::textlock),
+            text: globals::textlock.load(Relaxed),
             expression: editor_globals::expr_map_lock(),
         };
         if lift {
-            globals::textlock.set_int(0, 0);
+            globals::textlock.store(0, Relaxed);
             editor_globals::set_expr_map_lock(0);
         }
         saved
@@ -435,7 +533,7 @@ impl SavedLocks {
 
 impl Drop for SavedLocks {
     fn drop(&mut self) {
-        globals::textlock.set_int(0, self.text);
+        globals::textlock.store(self.text, Relaxed);
         editor_globals::set_expr_map_lock(self.expression);
     }
 }
@@ -479,8 +577,10 @@ impl Drop for DrawnExpression {
     }
 }
 
-fn add_int<const N: usize>(cell: &'static SyncCell<Align8<N>>, by: i32) {
-    replace_int(cell, read_scalar::<i32, N>(cell) + by);
+/// Only the main thread changes the counters, so a load and a store do.
+#[inline]
+fn add(counter: &AtomicI32, by: i32) {
+    counter.store(counter.load(Relaxed) + by, Relaxed);
 }
 
 #[cfg(test)]
@@ -491,9 +591,9 @@ mod tests {
     fn key_and_text_locks_nest_and_end_with_their_scope() {
         let counts = || {
             (
-                read_scalar::<i32, 4>(&globals::no_mapping),
+                globals::no_mapping.load(Relaxed),
                 editor_globals::allow_keys(),
-                read_scalar::<i32, 4>(&globals::textlock),
+                textlock(),
             )
         };
         let before = counts();

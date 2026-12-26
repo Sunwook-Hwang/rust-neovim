@@ -334,8 +334,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
             != 0;
         reovim_base::editor_globals::set_cmdmsg_rl(rl);
         crate::message::reovim_msg_start();
-        reovim_base::editor_globals::set_msg_row(*crate::message::host::rows() - 1);
-        reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());
+        reovim_base::editor_globals::set_msg_row(reovim_base::live_state::screen_rows() - 1);
+        reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
         let slice = if badptr.is_null() || badlen <= 0 {
             &[][..]
         } else {
@@ -397,7 +397,7 @@ pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
                 - (reovim_base::editor_globals::cmdline_row()
                     - reovim_base::editor_globals::mouse_row());
         }
-        reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());
+        reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
         reovim_base::editor_globals::set_msg_scroll(msg_scroll_save);
         selected
     }
@@ -414,7 +414,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_state(
     // SAFETY: caller provides writable non-null out pointers.
     unsafe {
         *scroll_out = reovim_base::editor_globals::msg_scroll();
-        *rows_out = *crate::message::host::rows();
+        *rows_out = reovim_base::live_state::screen_rows();
         *verbose_out = reovim_base::option_values::VERBOSE.get() as i32;
     }
 }

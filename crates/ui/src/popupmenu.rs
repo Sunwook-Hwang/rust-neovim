@@ -460,9 +460,8 @@ fn vertical(
             let p_ph = reovim_base::option_values::PUMHEIGHT.get();
             let place_above = should_place_above(size, cursor, above, below, border, p_ph);
             s.above.set(place_above);
-            let is_cmd = *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE
-                != 0
-                && target.is_none();
+            let is_cmd =
+                reovim_base::live_state::mode_state() & COMMAND_MODE != 0 && target.is_none();
             let (row, height) = if place_above {
                 let context = if is_cmd {
                     0
@@ -1400,14 +1399,12 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
             if !state.visible.get() {
                 state.external.set(
                     crate::ui::reovim_ui_has(1)
-                        || (*globals_retired::State.get().cast_const().cast::<i32>()
-                            & COMMAND_MODE
-                            != 0
+                        || (reovim_base::live_state::mode_state() & COMMAND_MODE != 0
                             && crate::ui::reovim_ui_has(3)),
                 );
             }
             state.rightleft.set(
-                *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE == 0
+                reovim_base::live_state::mode_state() & COMMAND_MODE == 0
                     && crate::value::window::host::curwin_live()
                         .expect("live curwin")
                         .read(win::RIGHTLEFT)
@@ -1421,8 +1418,7 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 let current = crate::value::window::host::curwin_live().expect("live curwin");
                 validate_column(current);
                 let current = crate::value::window::host::curwin_live().expect("live curwin");
-                let command =
-                    *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
+                let command = reovim_base::live_state::mode_state() & COMMAND_MODE != 0;
                 let cmdline_row = reovim_base::editor_globals::cmdline_row();
                 let mut below = if command {
                     cmdline_row
@@ -1533,9 +1529,8 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 }
             }
             popup_grid().zindex.set(
-                POPUP_ZINDEX[usize::from(
-                    *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0,
-                )],
+                POPUP_ZINDEX
+                    [usize::from(reovim_base::live_state::mode_state() & COMMAND_MODE != 0)],
             );
             redraw();
         })
@@ -1660,8 +1655,7 @@ fn preview_text(
     };
     // SAFETY: `textlock` and arena cleanup run on the main editor thread.
     unsafe {
-        let saved_lock = *globals_retired::textlock.get().cast::<i32>();
-        *globals_retired::textlock.get().cast::<i32>() = 0;
+        let unlocked = reovim_base::live_state::TextUnlocked::enter();
         crate::api::buffer::set_lines(
             0,
             buf_number,
@@ -1672,7 +1666,7 @@ fn preview_text(
             Some(&mut arena),
             &mut error,
         );
-        *globals_retired::textlock.get().cast::<i32>() = saved_lock;
+        drop(unlocked);
         if error.kind != -1 {
             crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.message.cast()));
             crate::api::helpers::clear_error(&mut error);
@@ -1744,7 +1738,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
         pum_state(|state| {
             state.size.set(0);
             let mode = crate::menu::execution::reovim_get_menu_mode_flag(
-                *globals_retired::State.get().cast_const().cast::<i32>(),
+                reovim_base::live_state::mode_state(),
                 reovim_base::editor_globals::visual_active(),
                 reovim_base::editor_globals::visual_select(),
                 reovim_base::editor_globals::finish_op(),

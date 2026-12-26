@@ -97,12 +97,7 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
 }
 
 fn replace_mode_state(new_state: i32) -> i32 {
-    swap_global(&globals::State, new_state)
-}
-
-fn add_global_i32<const N: usize>(slot: &reovim_base::SyncCell<globals::Align8<N>>, delta: i32) {
-    let prev = read_global::<i32, _>(slot);
-    write_global(slot, prev + delta);
+    reovim_base::live_state::replace_mode_state(new_state)
 }
 
 fn ui_cursor_shape() {
@@ -373,34 +368,8 @@ fn normal_check_folds() {
     }
 }
 
-struct CtrlWSuppressionGuard {
-    active: bool,
-}
-
-fn adjust_mapping_suppression(delta: i32) {
-    add_global_i32(&globals::no_mapping, delta);
-    reovim_base::editor_globals::adjust_allow_keys(delta);
-}
-
-impl CtrlWSuppressionGuard {
-    fn new(active: bool) -> Self {
-        if active {
-            adjust_mapping_suppression(1);
-        }
-        Self { active }
-    }
-}
-
-impl Drop for CtrlWSuppressionGuard {
-    fn drop(&mut self) {
-        if self.active {
-            adjust_mapping_suppression(-1);
-        }
-    }
-}
-
 fn count_key(s: &mut NormalState, between_digits: bool) {
-    let _ctrl_w_guard = CtrlWSuppressionGuard::new(s.ctrl_w);
+    let _ctrl_w_guard = s.ctrl_w.then(reovim_base::live_state::UnmappedKeys::enter);
     if between_digits {
         reovim_base::editor_globals::add_no_zero_mapping(1);
     }

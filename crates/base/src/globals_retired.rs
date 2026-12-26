@@ -5,6 +5,7 @@
 use crate::SyncCell;
 use crate::arglist::ArgList;
 use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
 
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
@@ -78,23 +79,23 @@ pub struct MutPtr(pub *mut u8);
 unsafe impl Sync for MutPtr {}
 
 #[unsafe(no_mangle)]
-pub static Columns: SyncCell<Align8<4>> = SyncCell::new(Align8([80, 0, 0, 0]));
+pub static Columns: AtomicI32 = AtomicI32::new(80);
 pub static EVALARG_EVALUATE: SyncCell<Align8<32>> = SyncCell::new(Align8([
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]));
 pub static IObuff: SyncCell<Align8<1025>> = SyncCell::new(Align8([0; 1025]));
 pub static NameBuff: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 #[unsafe(no_mangle)]
-pub static Rows: SyncCell<Align8<4>> = SyncCell::new(Align8([24, 0, 0, 0]));
+pub static Rows: AtomicI32 = AtomicI32::new(24);
 #[unsafe(no_mangle)]
-pub static State: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
+pub static State: AtomicI32 = AtomicI32::new(1);
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static capture_ga: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdmod: SyncCell<Align8<248>> = SyncCell::new(Align8([0; 248]));
 #[unsafe(no_mangle)]
-pub static cmdpreview: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
+pub static cmdpreview: AtomicBool = AtomicBool::new(false);
 pub static cmdwin_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -105,7 +106,7 @@ pub static current_sctx: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
-pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
+pub static display_tick: AtomicU64 = AtomicU64::new(0);
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
@@ -122,10 +123,10 @@ pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
-pub static next_namespace_id: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
+pub static next_namespace_id: AtomicI32 = AtomicI32::new(1);
 pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
-pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
+pub static no_mapping: AtomicI32 = AtomicI32::new(0);
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -133,22 +134,20 @@ pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static screen_search_hl: SyncCell<Align8<232>> = SyncCell::new(Align8([0; 232]));
 pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
-pub static search_match_endcol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
+pub static search_match_endcol: AtomicI32 = AtomicI32::new(0);
 #[unsafe(no_mangle)]
-pub static search_match_lines: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
+pub static search_match_lines: AtomicI32 = AtomicI32::new(0);
 /// Startup phase, a C `int` that test scripts read and set through LuaJIT's FFI; the editor uses
 /// `editor_globals::starting()`.
 #[unsafe(no_mangle)]
-pub static starting: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(2);
+pub static starting: AtomicI32 = AtomicI32::new(2);
 pub static sys_menu: Align8<8> = Align8([0; 8]);
 /// A C `bool` that test scripts set through LuaJIT's FFI: typed-ahead input counts as absent.
 #[unsafe(no_mangle)]
-pub static test_disable_char_avail: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
+pub static test_disable_char_avail: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]
-pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
+pub static textlock: AtomicI32 = AtomicI32::new(0);
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static windowsVersion: Align8<22> = Align8([0; 22]);
 
 #[cfg(windows)]
@@ -187,8 +186,7 @@ pub struct RegexCompileKey {
     pub arabic: bool,
 }
 
-static REGEX_PROGRAM_EMBEDS_STATE: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
+static REGEX_PROGRAM_EMBEDS_STATE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the program the last `vim_regcomp` returned contains editor state outside
 /// [`RegexCompileKey`]: the cursor (`\%.l`), the last substitute string (`~`), or members of an

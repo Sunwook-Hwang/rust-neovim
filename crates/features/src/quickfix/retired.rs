@@ -62,7 +62,6 @@ macro_rules! global_ptr {
     };
 }
 global_ptr!(cell iobuff_ptr, IObuff, u8);
-global_ptr!(cell textlock_ptr, textlock, i32);
 
 /// Safe read of the global `firstwin` pointer.
 #[inline]

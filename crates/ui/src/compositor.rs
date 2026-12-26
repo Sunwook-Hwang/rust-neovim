@@ -970,8 +970,8 @@ internal!(safe reovim_ui_comp_msg_set_pos, (row: i64, scrolled: bool, separator:
         draw,
         message_grid().blending.get(),
         default_grid().cols(),
-        crate::value::window::host::rows_val(),
-        crate::value::window::host::columns_val(),
+        reovim_base::live_state::screen_rows(),
+        reovim_base::live_state::screen_columns(),
     ) {
         MsgPosAction::None => {}
         MsgPosAction::ComposeArea {

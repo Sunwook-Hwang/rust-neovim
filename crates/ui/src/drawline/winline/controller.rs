@@ -81,7 +81,7 @@ impl Drop for WinlineByteScratch {
 fn completion(w: WindowRef, n: i32, current: bool) -> bool {
     // SAFETY: `w` is a live `WindowRef` and editor completion state is on the main thread.
     unsafe {
-        *(*screen_host()).state() & 0x10 != 0
+        reovim_base::live_state::mode_state() & 0x10 != 0
             && crate::input::complete::tail::reovim_ins_compl_win_active(w.as_live())
             && (current || crate::input::complete::reovim_ins_compl_lnum_in_range(n))
     }

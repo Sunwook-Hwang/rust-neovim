@@ -303,11 +303,11 @@ pub(crate) fn split() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn columns() -> i32 {
-    crate::startup::globals_retired::Columns.int(0)
+    reovim_base::live_state::screen_columns()
 }
 #[inline(always)]
 pub(crate) fn rows() -> i32 {
-    crate::startup::globals_retired::Rows.int(0)
+    reovim_base::live_state::screen_rows()
 }
 fn nav_errmsg(kind: NavErrMsg, arg: &CStr) -> *mut u8 {
     let fmt = match kind {

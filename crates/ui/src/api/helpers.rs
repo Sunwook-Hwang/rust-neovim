@@ -771,7 +771,7 @@ fn static_name(name: &'static CStr) -> String {
 /// Why a call may not change text now, or `None` when it may. `allow_cmdwin` is for the calls that
 /// work while the command-line window is open.
 pub fn change_refusal(allow_cmdwin: bool) -> Option<&'static CStr> {
-    use crate::{command::ex_docmd_retired::expr_map_locked, startup::globals_retired::textlock};
+    use crate::command::ex_docmd_retired::expr_map_locked;
     use reovim_base::errors::{E_CMDWIN, E_TEXTLOCK};
     if !allow_cmdwin {
         let in_cmdwin = reovim_base::editor_globals::cmdwin_type() != 0;
@@ -781,8 +781,7 @@ pub fn change_refusal(allow_cmdwin: bool) -> Option<&'static CStr> {
             E_TEXTLOCK
         });
     }
-    // SAFETY: `textlock` is a counter that only the main thread reads and writes.
-    let locked = unsafe { *textlock.get().cast_const().cast::<i32>() } != 0;
+    let locked = reovim_base::live_state::textlock() != 0;
     (locked || expr_map_locked()).then_some(E_TEXTLOCK)
 }
 

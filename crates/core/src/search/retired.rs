@@ -439,10 +439,6 @@ pub fn last_until() -> &'static AtomicBool {
     &last_t_cmd
 }
 #[inline(always)]
-pub fn state() -> *mut i32 {
-    globals::State.get().cast()
-}
-#[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
     reovim_search_stat_cache.with(|cell| cell.as_ptr().cast())
 }
@@ -450,47 +446,29 @@ pub(super) fn with_stat_cache<R>(f: impl FnOnce(&mut StatCacheEntry) -> R) -> R 
     reovim_search_stat_cache.with_borrow_mut(f)
 }
 #[inline(always)]
-pub fn match_lines() -> *mut i32 {
-    globals::search_match_lines.get().cast()
-}
-#[inline(always)]
-pub fn match_endcol() -> *mut i32 {
-    globals::search_match_endcol.get().cast()
-}
-#[inline(always)]
 pub(super) fn set_match_span(lines: i32, endcol: i32) {
-    globals::search_match_lines.set_int(0, lines);
-    globals::search_match_endcol.set_int(0, endcol);
+    reovim_base::live_state::set_search_match_lines(lines);
+    reovim_base::live_state::set_search_match_endcol(endcol);
 }
 #[inline(always)]
 pub(super) fn save_incremental_match() {
     saved_search_match_endcol.store(
-        globals::search_match_endcol.int(0),
+        reovim_base::live_state::search_match_endcol(),
         core::sync::atomic::Ordering::Relaxed,
     );
     saved_search_match_lines.store(
-        globals::search_match_lines.int(0),
+        reovim_base::live_state::search_match_lines(),
         core::sync::atomic::Ordering::Relaxed,
     );
 }
 #[inline(always)]
 pub(super) fn restore_incremental_match() {
-    globals::search_match_endcol.set_int(
-        0,
+    reovim_base::live_state::set_search_match_endcol(
         saved_search_match_endcol.load(core::sync::atomic::Ordering::Relaxed),
     );
-    globals::search_match_lines.set_int(
-        0,
+    reovim_base::live_state::set_search_match_lines(
         saved_search_match_lines.load(core::sync::atomic::Ordering::Relaxed),
     );
-}
-#[inline(always)]
-pub fn rows() -> *const i32 {
-    globals::Rows.get().cast_const().cast()
-}
-#[inline(always)]
-pub fn columns() -> *const i32 {
-    globals::Columns.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {
@@ -537,11 +515,11 @@ pub(super) fn matchtime_val() -> i64 {
 }
 #[inline(always)]
 pub(super) fn editor_state() -> i32 {
-    globals::State.int(0)
+    reovim_base::live_state::mode_state()
 }
 #[inline(always)]
 pub(super) fn set_editor_state(val: i32) {
-    globals::State.set_int(0, val);
+    reovim_base::live_state::replace_mode_state(val);
 }
 #[inline(always)]
 pub(super) fn fold_flags_val() -> u32 {
@@ -561,11 +539,11 @@ pub(super) fn cmd_flags_val() -> i32 {
 }
 #[inline(always)]
 pub(super) fn rows_val() -> i32 {
-    globals::Rows.int(0)
+    reovim_base::live_state::screen_rows()
 }
 #[inline(always)]
 pub(super) fn columns_val() -> i32 {
-    globals::Columns.int(0)
+    reovim_base::live_state::screen_columns()
 }
 macro_rules! search_entry {
     (safe $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

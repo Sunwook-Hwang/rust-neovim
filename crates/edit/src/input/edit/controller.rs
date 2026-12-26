@@ -117,13 +117,16 @@ pub fn reovim_ins_ctrl_hat() {
     // SAFETY: Single-threaded editor runtime; language mapping and option globals are live.
     unsafe {
         if crate::input::mapping::map_to_exists_mode(b"", 32, false) {
-            let mode = crate::input::state::state_hf::mode().cast_mut();
-            if *mode & 32 != 0 {
+            if reovim_base::live_state::mode_state() & 32 != 0 {
                 *super::buffer().add(INPUT_MODE_OFFSET).cast::<i64>() = 0;
-                *mode &= !32;
+                reovim_base::live_state::replace_mode_state(
+                    reovim_base::live_state::mode_state() & !32,
+                );
             } else {
                 *super::buffer().add(INPUT_MODE_OFFSET).cast::<i64>() = 1;
-                *mode |= 32;
+                reovim_base::live_state::replace_mode_state(
+                    reovim_base::live_state::mode_state() | 32,
+                );
             }
         }
         crate::options::lifecycle::reovim_set_iminsert_global(super::buffer().cast());

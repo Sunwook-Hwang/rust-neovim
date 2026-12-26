@@ -10,7 +10,7 @@ use crate::input::state::{
 };
 use core::ffi::c_void;
 
-use crate::startup::globals_retired::{State, curbuf, main_loop};
+use crate::startup::globals_retired::{curbuf, main_loop};
 
 // offsetof(typebuf_T, tb_len) / offsetof(typebuf_T, tb_change_cnt)
 
@@ -24,10 +24,6 @@ pub extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
 #[allow(unused_unsafe, dead_code)]
 pub(crate) mod state_hf {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn mode() -> *const i32 {
-        State.get().cast_const().cast()
-    }
     #[inline(always)]
     pub(crate) fn buffer() -> *const *mut c_void {
         curbuf.get().cast_const().cast()

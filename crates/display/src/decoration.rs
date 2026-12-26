@@ -141,15 +141,12 @@ pub use crate::decoration_table::{
     ExtDecor, decor_free, decor_put, for_each_decor_item, with_decor_table, with_ext_decor,
 };
 use reovim_base::arena::WindowId;
+use reovim_base::live_state::display_tick;
 pub use reovim_state::decoration::{
     CharacterSizeContext, DecorId, InlineDecoration, InlineHighlight, InlineMarks, MarkPos, NO_REF,
     SignHighlight, VirtLine, VirtText, clear_api_error,
 };
 use std::rc::Rc;
-/// How many times the screen was drawn (`display_tick`).
-fn display_tick() -> u64 {
-    crate::startup::globals_retired::display_tick.long(0) as u64
-}
 const ACTIVE: i32 = 1;
 const WIN_DISABLED: i32 = 2;
 const REDRAW_DISABLED: i32 = 3;
@@ -190,10 +187,9 @@ fn invoke(
     keep: Keep,
 ) -> Option<OwnedObject> {
     let mut error = OwnedError::default();
-    let textlock = &crate::startup::globals_retired::textlock;
-    textlock.set_int(0, textlock.int(0) + 1);
+    let lock = reovim_base::live_state::TextLock::enter();
     let value = Call::named(name, args, keep).function(reference, Some(error.slot()));
-    textlock.set_int(0, textlock.int(0) - 1);
+    drop(lock);
     // Lua can grow the provider registry; re-index safely after the callback.
     let Some(message) = error.message() else {
         crate::decoration_provider::with_provider_mut(index, Provider::clear_errors);

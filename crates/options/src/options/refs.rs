@@ -43,8 +43,6 @@ pub(crate) const VIRTUAL_VALUES: &[&CStr] = crate::options::retired::OPT_VE_VALU
 pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VALUES;
 /// `opt_spo_values`
 pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
-/// `&Rows`
-pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
 /// `e_conflicts_with_value_of_listchars`
 pub(crate) const LISTCHARS_CONFLICT: *const u8 =
     crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_LISTCHARS

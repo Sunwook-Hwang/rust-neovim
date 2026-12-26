@@ -102,7 +102,6 @@ pub mod native {
     pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
     pub(crate) use crate::startup::globals_retired::IObuff;
     pub(crate) use crate::startup::globals_retired::NameBuff;
-    pub(crate) use crate::startup::globals_retired::Rows;
     pub(crate) use crate::startup::globals_retired::capture_ga;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::lastbuf;
@@ -244,7 +243,6 @@ pub mod native {
     pub(crate) use crate::os_pty::pty_proc_resize;
     #[cfg(windows)]
     pub(crate) use crate::os_win_pty::pty_proc_resize;
-    pub(crate) use crate::startup::globals_retired::State;
     pub(crate) use crate::startup::globals_retired::curbuf;
     pub(crate) use crate::startup::globals_retired::curwin;
     #[cfg(windows)]

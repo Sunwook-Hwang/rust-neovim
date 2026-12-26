@@ -118,9 +118,7 @@ use crate::autocmd::dispatch::direct::has_event;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdmod, on_print, redir_fd,
-};
+use crate::startup::globals_retired::{IObuff, capture_ga, cmdmod, on_print, redir_fd};
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
@@ -264,10 +262,6 @@ pub mod host_fns {
         super::PRE_VERBOSE_KIND.set(kind);
     }
     #[inline(always)]
-    pub fn columns() -> *const i32 {
-        super::Columns.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn ui_ext() -> *mut bool {
         // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
@@ -350,14 +344,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn position_flushed() -> &'static AtomicI32 {
         &super::MSG_GRID_POS_AT_FLUSH
-    }
-    #[inline(always)]
-    pub fn rows() -> *const i32 {
-        super::Rows.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn state() -> *mut i32 {
-        super::State.get().cast()
     }
     #[inline(always)]
     pub(crate) fn shell_bell() -> u32 {

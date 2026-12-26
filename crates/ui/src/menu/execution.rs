@@ -76,10 +76,7 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
 pub unsafe fn reovim_execute_menu(command: Option<&Exarg>, menu: *mut Menu, mut index: i32) {
     unsafe {
         if index < 0 {
-            let state = *crate::startup::globals_retired::State
-                .get()
-                .cast_const()
-                .cast::<i32>();
+            let state = reovim_base::live_state::mode_state();
             if state & 128 != 0 {
                 index = 6;
             } else if state & 8 != 0 {

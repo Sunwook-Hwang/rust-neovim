@@ -289,7 +289,7 @@ pub(super) fn reovim_qf_render_callback(
         d.add_number(b"end_idx", i64::from(last));
         let mut result = None;
         let mut ret = retired::empty_value();
-        *retired::textlock_ptr() += 1;
+        let lock = reovim_base::live_state::TextLock::enter();
         if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
             &held,
             &mut [d.as_value(), retired::empty_value()],
@@ -301,7 +301,7 @@ pub(super) fn reovim_qf_render_callback(
             }
             ret.clear();
         }
-        *retired::textlock_ptr() -= 1;
+        drop(lock);
         result
     }
 }

@@ -12,16 +12,8 @@ mod host {
         crate::startup::globals_retired::curwin.get().cast()
     }
     #[inline(always)]
-    pub(super) fn state() -> *mut i32 {
-        crate::startup::globals_retired::State.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn script_context() -> *mut super::expression::evaluator::parser::ScriptContext {
         crate::startup::globals_retired::current_sctx.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn textlock() -> *mut i32 {
-        crate::startup::globals_retired::textlock.get().cast()
     }
     #[inline(always)]
     pub(super) fn cmd_flags() -> *const i32 {
@@ -340,11 +332,12 @@ fn get_number_indent(line: i32) -> i32 {
             col: 0,
             extra: 0,
         };
-        let lead = if *host::state() & 0x10 != 0 || retired::native_edit_format() {
-            retired::native_edit_leader(retired::native_edit_line(*host::current_buf(), line))
-        } else {
-            0
-        };
+        let lead =
+            if reovim_base::live_state::mode_state() & 0x10 != 0 || retired::native_edit_format() {
+                retired::native_edit_leader(retired::native_edit_line(*host::current_buf(), line))
+            } else {
+                0
+            };
         let pat = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::FORMATLIST);
         let prog = retired::vim_regcomp(pat, 1);
         if !prog.is_null() {
@@ -784,7 +777,7 @@ fn get_expr_indent() -> i32 {
         if sandbox {
             reovim_base::editor_globals::adjust_sandbox(1);
         }
-        *host::textlock() += 1;
+        let lock = reovim_base::live_state::TextLock::enter();
         *host::script_context() = load(*host::current_buf(), retired::B_P_SCRIPT_CTX_INDENTEXPR);
         let expr = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::INDENTEXPR);
         let expr_bytes = if expr.is_null() {
@@ -800,17 +793,17 @@ fn get_expr_indent() -> i32 {
         if sandbox {
             reovim_base::editor_globals::adjust_sandbox(-1);
         }
-        *host::textlock() -= 1;
+        drop(lock);
         *host::script_context() = saved;
-        let state = *host::state();
-        *host::state() = 0x10;
+        let state = reovim_base::live_state::mode_state();
+        reovim_base::live_state::replace_mode_state(0x10);
         set_cursor(pos);
         *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::CURSWANT) = want;
         *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::SET_CURSWANT) =
             i32::from(setwant);
         crate::cursor::check_cursor_lnum(crate::cursor::curwin());
         crate::cursor::check_cursor_col(crate::cursor::curwin());
-        *host::state() = state;
+        reovim_base::live_state::replace_mode_state(state);
         if reovim_base::editor_globals::did_throw() {
             let has_t = reovim_base::option_values::DEBUG.has_flag(b't');
             if !has_t || reovim_base::editor_globals::trylevel() == 0 {

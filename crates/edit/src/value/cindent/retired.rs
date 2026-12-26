@@ -38,11 +38,6 @@ pub(super) fn curbuf() -> *mut *mut c_void {
 pub(super) fn curwin() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn State() -> *mut i32 {
-    crate::startup::globals_retired::State.get().cast()
-}
 
 /// `FM_BACKWARD` (search.h).
 pub(super) const FM_BACKWARD: i32 = 0x01;

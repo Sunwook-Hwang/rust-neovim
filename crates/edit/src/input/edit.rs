@@ -461,7 +461,14 @@ export!(safe reovim_mb_replace_pop_ins,()->(),h,{
     });
     crate::storage::change::insert_bytes(&popped);
 });
-export!(safe reovim_replace_pop_ins,()->(),h,{let mode=crate::input::state::state_hf::mode().cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul()>0{reovim_mb_replace_pop_ins();edit_hf::decrement();}*mode=old;});
+pub fn reovim_replace_pop_ins() {
+    let old = reovim_base::live_state::replace_mode_state(1);
+    while reovim_replace_pop_if_nul() > 0 {
+        reovim_mb_replace_pop_ins();
+        edit_hf::decrement();
+    }
+    reovim_base::live_state::replace_mode_state(old);
+}
 pub fn reovim_free_last_insert() {
     with_edit_state(|s| s.last_insert.clear());
 }
@@ -521,7 +528,7 @@ pub fn reovim_prompt_curpos_editable() -> bool {
     let cursor = cursor();
     (cursor.line, cursor.col) >= (start.line, start.col)
 }
-export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
+export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if reovim_base::live_state::mode_state()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
 /// Adds a character typed with CTRL-V to the redo buffer; a digit is written as its number.
 pub fn reovim_redo_literal(character: i32) {
     if (48..=57).contains(&character) {
@@ -530,8 +537,10 @@ pub fn reovim_redo_literal(character: i32) {
         super::buffer::reovim_append_char_to_redobuff(character);
     }
 }
-export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
-    if reovim_base::editor_globals::got_int(){return 3;}
+pub fn reovim_get_literal(no_simplify: bool) -> i32 {
+    if reovim_base::editor_globals::got_int() {
+        return 3;
+    }
     let keys_as_typed = reovim_base::live_state::MappingOff::enter();
     let mut decoder = LiteralDecoder::new();
     let mut nc;
@@ -545,7 +554,7 @@ export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
         if reovim_base::editor_globals::mod_mask() & !2 != 0 {
             break;
         }
-        if *crate::input::state::state_hf::mode() & 8 == 0
+        if reovim_base::live_state::mode_state() & 8 == 0
             && (!(0..=255).contains(&nc) || crate::utf8::lead_length(nc as u8) == 1)
         {
             edit_hf::show_command(nc);
@@ -577,7 +586,7 @@ export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
     }
     reovim_base::editor_globals::set_got_int(false);
     cc
-});
+}
 
 pub mod arrow;
 

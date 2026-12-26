@@ -948,7 +948,7 @@ pub(crate) fn reovim_apply_cursorline_highlight(live_win: LiveWindow<'_>, line: 
         let attrs = attribute_entry(line.cursorline_attribute);
         if attrs.rgb_fg_color == -1 && attrs.cterm_fg_color == 0 {
             line.low_priority_attribute = line.cursorline_attribute;
-        } else if (*(*screen_host()).state() & 0x10) == 0
+        } else if (reovim_base::live_state::mode_state() & 0x10) == 0
             && is_quickfix
             && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win.as_ptr())
                 == line.line

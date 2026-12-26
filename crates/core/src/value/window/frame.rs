@@ -4003,7 +4003,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
             win_append(after_id, id, tab);
         }
         w.write(win::COL, 0);
-        w.write(win::WIDTH, *super::host::columns());
+        w.write(win::WIDTH, reovim_base::live_state::screen_columns());
         w.write(win::TOPLINE, 1);
         w.write(win::TOPFILL, 0);
         w.write(win::BOTLINE, 2);
@@ -6715,14 +6715,12 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 }
             }
             103 => {
-                *super::NO_MAPPING += 1;
-                reovim_base::editor_globals::adjust_allow_keys(1);
+                let keys = reovim_base::live_state::UnmappedKeys::enter();
                 if extra == 0 {
                     extra = super::host::read_key();
                 }
                 extra = eval_retired::reovim_window_langmap_key(extra);
-                *super::NO_MAPPING -= 1;
-                reovim_base::editor_globals::adjust_allow_keys(-1);
+                drop(keys);
                 super::host::show_command_key(extra);
                 match extra {
                     125 | 93 | 29 => {

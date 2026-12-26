@@ -3359,19 +3359,20 @@ fn is_wait_return_cmdline_key(code: i32) -> bool {
 }
 
 struct WaitReturnInputScope {
+    _keys: reovim_base::live_state::UnmappedKeys,
     saved_recording: i32,
     saved_scriptout: *mut c_void,
 }
 
 impl WaitReturnInputScope {
     fn enter() -> Self {
-        host::no_mapping_add(1);
-        reovim_base::editor_globals::adjust_allow_keys(1);
+        let keys = reovim_base::live_state::UnmappedKeys::enter();
         let saved_recording = reovim_base::editor_globals::reg_recording();
         let saved_scriptout = host::scriptout_ptr();
         reovim_base::editor_globals::set_reg_recording(0);
         host::set_scriptout_ptr(ptr::null_mut());
         Self {
+            _keys: keys,
             saved_recording,
             saved_scriptout,
         }
@@ -3380,8 +3381,6 @@ impl WaitReturnInputScope {
 
 impl Drop for WaitReturnInputScope {
     fn drop(&mut self) {
-        host::no_mapping_add(-1);
-        reovim_base::editor_globals::adjust_allow_keys(-1);
         reovim_base::editor_globals::set_reg_recording(self.saved_recording);
         host::set_scriptout_ptr(self.saved_scriptout);
     }
@@ -5336,12 +5335,12 @@ pub mod host {
 
     #[inline]
     pub(super) fn rows_val() -> i32 {
-        read_global(rows())
+        reovim_base::live_state::screen_rows()
     }
 
     #[inline]
     pub(super) fn columns_val() -> i32 {
-        read_global(columns())
+        reovim_base::live_state::screen_columns()
     }
 
     #[inline]
@@ -5351,25 +5350,17 @@ pub mod host {
 
     #[inline]
     pub(super) fn state_val() -> i32 {
-        read_global(state())
+        reovim_base::live_state::mode_state()
     }
 
     #[inline]
     pub(super) fn set_state(value: i32) {
-        write_global(state(), value);
+        reovim_base::live_state::replace_mode_state(value);
     }
 
     #[inline]
     pub(super) fn set_wait_return(value: bool) {
         reovim_base::editor_globals::set_need_wait_return(value);
-    }
-
-    #[inline]
-    pub(super) fn no_mapping_add(delta: i32) {
-        let slot = crate::startup::globals_retired::no_mapping
-            .get()
-            .cast::<i32>();
-        write_global(slot, read_global(slot) + delta);
     }
 
     #[inline]

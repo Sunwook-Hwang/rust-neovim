@@ -405,20 +405,6 @@ pub(crate) mod os_hf {
         ]
     }
     #[inline(always)]
-    pub(crate) fn columns() -> *const i32 {
-        crate::startup::globals_retired::Columns
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn rows() -> *const i32 {
-        crate::startup::globals_retired::Rows
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn event_key() -> [u8; 3] {
         [retired::K_SPECIAL, retired::KS_EXTRA, retired::KE_EVENT]
     }
@@ -486,7 +472,7 @@ export!(safe reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os
 
 pub(crate) use reovim_input_stop as stop;
 fn cursorhold_event() {
-    let in_insert = crate::startup::globals_retired::State.int(0) & 16 != 0;
+    let in_insert = reovim_base::live_state::mode_state() & 16 != 0;
     let event = os_hf::hold_events()[usize::from(in_insert)];
     os_hf::apply_event(event);
     reovim_base::editor_globals::set_did_cursorhold(true);
@@ -599,8 +585,8 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
     }
     if let Some((mut column, mut row, advance)) = parse_mouse_coordinates(CStr::from_ptr((*text).cast()).to_bytes()) {
         if column >= 0 && row >= 0 {
-            column = column.min(*os_hf::columns() - 1);
-            row = row.min(*os_hf::rows() - 1);
+            column = column.min(reovim_base::live_state::screen_columns() - 1);
+            row = row.min(reovim_base::live_state::screen_rows() - 1);
             reovim_base::editor_globals::set_mouse_grid(0);
             reovim_base::editor_globals::set_mouse_row(row);
             reovim_base::editor_globals::set_mouse_col(column);
