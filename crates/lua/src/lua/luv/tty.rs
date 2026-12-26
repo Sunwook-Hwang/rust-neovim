@@ -1,10 +1,9 @@
 //! Lua terminal handles and virtual-terminal state.
 
-use super::{HandleKind, LuvStack, SafeMethod, handle};
+use super::native;
+use super::{LuvStack, SafeMethod, handle};
 use crate::runtime_rs::uv::luv_pipe_tty as uv;
 use core::ffi::CStr;
-
-const KIND: HandleKind = HandleKind::Tty;
 
 /// Pure Safe Rust domain enum for `uv_tty_mode_t`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +59,9 @@ fn new(s: LuvStack) -> i32 {
     let fd = s.check_integer(1) as i32;
     s.check_type(2, 1); // LUA_TBOOLEAN
     let readable = i32::from(s.to_bool(2));
-    handle::init_handle_arg2(s, KIND, fd, readable, uv::tty_init)
+    handle::new_with(s, |loop_, tty| {
+        native::uv_tty_init(loop_, tty, fd, readable)
+    })
 }
 
 fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {
@@ -76,7 +77,7 @@ fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {
 
 fn set_mode(s: LuvStack) -> i32 {
     let mode = |s| parse_tty_mode(s, 2);
-    handle::run_handle_op_i32(s, KIND, mode, uv::tty_set_mode)
+    handle::run_arg(s, mode, native::uv_tty_set_mode)
 }
 
 fn reset_mode(s: LuvStack) -> i32 {
@@ -84,14 +85,15 @@ fn reset_mode(s: LuvStack) -> i32 {
 }
 
 fn get_winsize(s: LuvStack) -> i32 {
-    match handle::query_rust_mut(s, handle::HandleTarget::Kind(KIND), uv::tty_winsize) {
-        Ok((width, height)) => {
-            s.push_integer(width as isize);
-            s.push_integer(height as isize);
-            2
-        }
-        Err(status) => s.push_error(status),
+    let (mut width, mut height) = (0, 0);
+    let tty = handle::check(s, 1);
+    let status = native::uv_tty_get_winsize(tty.native(), &mut width, &mut height);
+    if status < 0 {
+        return s.push_error(status);
     }
+    s.push_integer(width as isize);
+    s.push_integer(height as isize);
+    2
 }
 
 pub(super) fn set_vterm_state(s: LuvStack) -> i32 {

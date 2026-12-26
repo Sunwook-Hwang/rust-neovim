@@ -1,8 +1,7 @@
 //! Rust `luv` timer handle (`uv_timer`).
 
-use crate::ffi::libuv;
-
-use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
+use super::native as uv;
+use super::{CallbackSlot, LuvStack, SafeMethod, handle};
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_timer", luv_new_timer),
@@ -24,42 +23,41 @@ pub(super) const METHODS: &[SafeMethod] = &[
 ];
 
 fn luv_new_timer(s: LuvStack) -> i32 {
-    handle::init_simple_handle(s, HandleKind::Timer, libuv::uv_timer_init)
+    handle::new(s, uv::uv_timer_init)
 }
 
 fn luv_timer_start(s: LuvStack) -> i32 {
-    // SAFETY: `handle::check_kind` validates `uv_timer` before setting its callback and starting it.
-    let ret = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Timer);
-        let timeout = s.check_integer(2) as u64;
-        let repeat = s.check_integer(3) as u64;
-        handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 4);
-        libuv::uv_timer_start(raw, handle::simple_event_cb, timeout, repeat)
-    };
-    s.push_result(ret)
+    let timer = handle::check(s, 1);
+    let timeout = s.check_integer(2) as u64;
+    let repeat = s.check_integer(3) as u64;
+    handle::set_callback(s, &timer, CallbackSlot::Event, 4);
+    let callback = handle::simple_event_cb;
+    s.push_result(uv::uv_timer_start(
+        timer.native(),
+        callback,
+        timeout,
+        repeat,
+    ))
 }
 
 fn luv_timer_stop(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, HandleKind::Timer, libuv::uv_timer_stop)
+    handle::run(s, uv::uv_timer_stop)
 }
 
 fn luv_timer_again(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, HandleKind::Timer, libuv::uv_timer_again)
+    handle::run(s, uv::uv_timer_again)
 }
 
 fn luv_timer_set_repeat(s: LuvStack) -> i32 {
     let repeat = |s: LuvStack| s.check_integer(2) as u64;
-    handle::run_handle_void_op_arg(s, HandleKind::Timer, repeat, libuv::uv_timer_set_repeat)
+    handle::call_arg(s, repeat, uv::uv_timer_set_repeat);
+    0
 }
 
 fn luv_timer_get_repeat(s: LuvStack) -> i32 {
-    handle::run_handle_int_query(s, HandleKind::Timer, libuv::uv_timer_get_repeat, |v| {
-        v as isize
-    })
+    handle::integer(s, uv::uv_timer_get_repeat, |v| v as isize)
 }
 
 fn luv_timer_get_due_in(s: LuvStack) -> i32 {
-    handle::run_handle_mut_int_query(s, HandleKind::Timer, libuv::uv_timer_get_due_in, |v| {
-        v as isize
-    })
+    handle::integer(s, uv::uv_timer_get_due_in, |v| v as isize)
 }

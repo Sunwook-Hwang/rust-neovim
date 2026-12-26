@@ -1,13 +1,11 @@
 //! Rust `luv` async handle (`uv_async`).
 
-use core::ffi::c_void;
 use std::sync::Mutex;
 
-use crate::ffi::libuv;
-
-use super::handle::HandleExtra;
+use super::handle::{HandleData, HandleExtra};
+use super::native::{self as uv, Async, Fresh, Native};
 use super::thread_arg::{capture_args, clear_pushed_userdata, push_args};
-use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
+use super::{CallbackSlot, LuvStack, SafeMethod, handle};
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_async", luv_new_async),
@@ -16,59 +14,47 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 
 pub(super) const METHODS: &[SafeMethod] = &[(c"send", luv_async_send)];
 
-unsafe extern "C" fn async_cb(raw: *mut c_void) {
-    // SAFETY: `raw` is an initialized `uv_async_t` whose data was set by `handle::setup`.
-    unsafe {
-        let data = handle::data(raw);
-        if data.is_null() {
-            return;
-        }
-        let args = match &(*data).extra {
-            HandleExtra::AsyncArgs(payload) => core::mem::take(
-                &mut *payload
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            ),
-            _ => Vec::new(),
-        };
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        let (nargs, ud_refs) = push_args(s, &args);
-        handle::call_callback(data, CallbackSlot::Event, nargs);
-        clear_pushed_userdata(s, &ud_refs);
-    }
+extern "C-unwind" fn async_cb(handle: Native<'_, Async>) {
+    let Some(data) = HandleData::of(handle) else {
+        return;
+    };
+    let args = match &data.extra {
+        HandleExtra::AsyncArgs(payload) => core::mem::take(
+            &mut *payload
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ),
+        _ => Vec::new(),
+    };
+    let s = data.stack();
+    let (nargs, ud_refs) = push_args(s, &args);
+    data.call_callback(CallbackSlot::Event, nargs);
+    clear_pushed_userdata(s, &ud_refs);
 }
 
 fn luv_new_async(s: LuvStack) -> i32 {
     s.check_type(1, 6); // LUA_TFUNCTION
-    handle::init_handle_arg_with(
-        s,
-        HandleKind::Async,
-        async_cb as unsafe extern "C" fn(*mut c_void),
-        libuv::uv_async_init,
-        |data| {
-            data.extra = HandleExtra::AsyncArgs(Mutex::default());
-            handle::set_callback(s, data, CallbackSlot::Event, 1);
-        },
-    )
+    let extra = HandleExtra::AsyncArgs(Mutex::default());
+    let init = |loop_, handle: Fresh<'_, Async>| uv::uv_async_init(loop_, handle, async_cb);
+    let handle = handle::create(s, extra, init);
+    if let Ok(handle) = &handle {
+        handle::set_callback(s, handle, CallbackSlot::Event, 1);
+    }
+    handle::created(s, handle)
 }
 
 fn luv_async_send(s: LuvStack) -> i32 {
     let top = s.get_top();
-    let raw = handle::check_kind(s, 1, HandleKind::Async);
+    let handle = handle::check(s, 1);
     let args = match capture_args(s, 2, top, false) {
         Ok(captured) => captured.args,
         Err((_, position)) => capture_args(s, 2, position, false)
             .map_or_else(|_| Vec::new(), |captured| captured.args),
     };
-    // SAFETY: `handle::check_kind` validated `raw` as a live `uv_async_t` handle.
-    let status = unsafe {
-        let data = handle::data(raw);
-        if let HandleExtra::AsyncArgs(payload) = &(*data).extra {
-            *payload
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = args;
-        }
-        libuv::uv_async_send(raw)
-    };
-    s.push_result(status)
+    if let HandleExtra::AsyncArgs(payload) = &handle.extra {
+        *payload
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = args;
+    }
+    s.push_result(uv::uv_async_send(handle.native()))
 }

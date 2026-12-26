@@ -5,6 +5,7 @@
 //! and `(nil, "<NAME>: <desc>[: <src>]", "<NAME>")` error tuples.
 
 use super::LuvStack;
+use super::native;
 use super::posix as libc;
 use core::ffi::{CStr, c_int};
 use std::ffi::{CString, OsStr};
@@ -726,37 +727,32 @@ pub(super) fn luv_clock_gettime(s: LuvStack) -> i32 {
     1
 }
 
-unsafe extern "C" fn random_cb(
-    raw_req: *mut core::ffi::c_void,
+extern "C-unwind" fn random_cb(
+    r: native::Req<'_>,
     status: i32,
-    buf: *mut core::ffi::c_void,
-    buflen: usize,
+    _: *mut core::ffi::c_void,
+    len: usize,
 ) {
-    // SAFETY: `raw_req` was created by `req::alloc` in `luv_random`.
-    unsafe {
-        let data = super::req::data(raw_req);
-        if data.is_null() {
-            return;
-        }
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        let nargs = if status < 0 {
-            s.push_status(status);
-            1
-        } else {
-            s.push_nil();
-            let slice = if buflen == 0 || buf.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(buf.cast::<u8>(), buflen)
-            };
-            s.push_bytes(slice);
-            2
-        };
-        super::req::fulfill(s, &*data, nargs);
-        if let Some(owned) = super::req::detach(raw_req) {
-            super::req::cleanup(s, *owned);
-        }
-    }
+    let Some(data) = super::req::ReqData::of(r) else {
+        return;
+    };
+    let s = data.stack();
+    let nargs = if status < 0 {
+        s.push_status(status);
+        1
+    } else {
+        s.push_nil();
+        // The buffer is the userdata that the request roots.
+        s.raw_geti(super::REGISTRY, data.single_ref());
+        let lua = s.inner();
+        let bytes = lua.userdata_bytes(-1).unwrap_or_default();
+        s.push_bytes(&bytes[..len.min(bytes.len())]);
+        s.inner().remove(-2);
+        2
+    };
+    data.fulfill(nargs);
+    data.detach();
+    data.cleanup(s);
 }
 
 /// `uv.random(buflen [, flags [, callback]]) -> string | integer | (nil, err, name)`
@@ -784,26 +780,16 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
         };
     }
     let buf = s.inner().new_userdata(buflen.max(1));
-    // SAFETY: `buf` is a freshly allocated Lua userdata of at least `buflen` bytes rooted on stack;
-    // async requests root `buf` and `raw_req` via `req::root_data`.
-    unsafe {
-        let ctx = super::context(s);
-        let buf_idx = s.get_top();
-        let raw_req = super::req::alloc(s, super::ReqKind::Random, cb_ref);
-        super::req::root_data(s, &mut *super::req::data(raw_req), buf_idx);
-        let ret = crate::ffi::libuv::uv_random(
-            (*ctx).loop_,
-            raw_req,
-            buf,
-            buflen,
-            flags,
-            random_cb as *mut core::ffi::c_void,
-        );
-        if ret < 0 {
-            return super::req::finish_submit(s, raw_req, ret);
-        }
-        s.push_result(ret)
+    let buf_idx = s.get_top();
+    let loop_ = super::context(s).get().open_loop(s);
+    let r = super::req::alloc(s, super::ReqKind::Random, cb_ref);
+    super::req::root_data(s, &r, buf_idx);
+    // SAFETY: the request is new, and roots itself and the buffer of this length until the callback.
+    let status = unsafe { native::uv_random(loop_, r.native(), buf, buflen, flags, random_cb) };
+    if status < 0 {
+        return super::req::finish_submit(s, &r, status);
     }
+    s.push_result(status)
 }
 
 /// `uv.setuid(uid)`

@@ -3,21 +3,7 @@
 use crate::ffi::libuv as ffi;
 use core::{ffi::c_void, ptr};
 
-pub use ffi::{
-    LuaFsCallback as Callback, fs_access_unwind as access, fs_chmod_unwind as chmod,
-    fs_chown_unwind as chown, fs_close_unwind as close, fs_closedir_unwind as closedir,
-    fs_copyfile_unwind as copyfile, fs_fchmod_unwind as fchmod, fs_fchown_unwind as fchown,
-    fs_fdatasync_unwind as fdatasync, fs_fstat_unwind as fstat, fs_fsync_unwind as fsync,
-    fs_ftruncate_unwind as ftruncate, fs_futime_unwind as futime, fs_lchown_unwind as lchown,
-    fs_link_unwind as link, fs_lstat_unwind as lstat, fs_lutime_unwind as lutime,
-    fs_mkdir_unwind as mkdir, fs_mkdtemp_unwind as mkdtemp, fs_mkstemp_unwind as mkstemp,
-    fs_open_unwind as open, fs_opendir_unwind as opendir, fs_read_unwind as read,
-    fs_readlink_unwind as readlink, fs_realpath_unwind as realpath, fs_rename_unwind as rename,
-    fs_rmdir_unwind as rmdir, fs_scandir_unwind as scandir, fs_sendfile_unwind as sendfile,
-    fs_stat_unwind as stat, fs_statfs_unwind as statfs, fs_symlink_unwind as symlink,
-    fs_unlink_unwind as unlink, fs_utime_unwind as utime, fs_write_unwind as write,
-};
-pub use ffi::{fs_readdir_unwind as readdir, uv_fs_get_type as kind};
+pub use ffi::uv_fs_get_type as kind;
 pub use ffi::{
     uv_fs_get_path as path, uv_fs_get_ptr as output, uv_fs_get_result as result,
     uv_fs_get_statbuf as statbuf, uv_fs_req_cleanup as cleanup, uv_req_get_type as req_kind,
@@ -111,7 +97,7 @@ pub unsafe fn close_directory(loop_: *mut c_void, dir: *mut c_void) {
     // SAFETY: with_request supplies properly aligned storage and cleans it after the synchronous
     // operation. The caller owns the open directory and transfers ownership back to libuv.
     unsafe {
-        super::with_request(|req| closedir(loop_, req, dir, None));
+        super::with_request(|req| ffi::uv_fs_closedir(loop_, req, dir, None));
     }
 }
 

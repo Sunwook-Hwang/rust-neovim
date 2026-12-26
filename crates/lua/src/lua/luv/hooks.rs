@@ -1,7 +1,8 @@
 //! Protected Lua calls and worker VM hooks for the native binding.
 
-use super::{CfCpcall, CfPcall, FUNCTION, LuaFn, LuvStack, NIL, STRING, State, lua, with_ctx_mut};
+use super::{CfCpcall, CfPcall, FUNCTION, LuvStack, NIL, STRING, State, lua, with_ctx_mut};
 use crate::lua::stack::LuaStack;
+use crate::lua::stack::SafeLuaFn;
 use core::ffi::c_void;
 use std::sync::Mutex;
 
@@ -178,14 +179,12 @@ fn push_error_string(lua: LuaStack) {
 ///
 /// # Safety
 /// The function and its `nargs` arguments are on a live Lua stack.
-pub(super) unsafe extern "C-unwind" fn protected_call(
-    l: *mut State,
+pub(super) extern "C-unwind" fn protected_call(
+    lua: LuaStack,
     nargs: i32,
     results: i32,
     flags: i32,
 ) -> i32 {
-    // SAFETY: Caller supplies a live `lua_State*` with function and `nargs` arguments on stack.
-    let lua = unsafe { LuaStack::from_raw(l) };
     let top = lua.get_top();
     let error_handler = if flags & (NO_TRACEBACK | NO_MESSAGE) == 0 {
         lua.push_cclosure(traceback, 0);
@@ -224,17 +223,13 @@ pub(super) unsafe extern "C-unwind" fn protected_call(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn protected_c_call(
-    l: *mut State,
-    function: LuaFn,
+pub(super) extern "C-unwind" fn protected_c_call(
+    lua: LuaStack,
+    function: SafeLuaFn,
     value: *mut c_void,
     flags: i32,
 ) -> i32 {
-    // SAFETY: The caller supplies a live Lua state and C function; the lightuserdata is borrowed.
-    unsafe {
-        let lua = LuaStack::from_raw(l);
-        lua.push_raw_cclosure(function, 0);
-        lua.push_lightuserdata(value);
-        protected_call(l, 1, 0, flags)
-    }
+    lua.push_cclosure(function, 0);
+    lua.push_lightuserdata(value);
+    protected_call(lua, 1, 0, flags)
 }

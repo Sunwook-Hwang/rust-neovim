@@ -1,10 +1,9 @@
 //! Lua pipe handles, named connections, and descriptor pairs.
 
+use super::native;
 use super::{HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
-use crate::ffi::libuv;
 use crate::runtime_rs::uv::luv_pipe_tty as uv;
 
-const KIND: HandleKind = HandleKind::Pipe;
 const LUA_TBOOLEAN: i32 = 1;
 const LUA_TNUMBER: i32 = 3;
 const LUA_TTABLE: i32 = 5;
@@ -15,26 +14,25 @@ fn new(s: LuvStack) -> i32 {
         s.arg_error(1, c"Expected boolean or nil");
     }
     let ipc = i32::from(s.to_bool(1));
-    handle::init_handle_arg(s, KIND, ipc, uv::pipe_init)
+    handle::new_with(s, |loop_, pipe| native::uv_pipe_init(loop_, pipe, ipc))
 }
 
 fn open(s: LuvStack) -> i32 {
-    handle::run_handle_op_i32(s, KIND, |s| s.check_integer(2) as i32, uv::pipe_open)
+    handle::run_arg(s, |s| s.check_integer(2) as i32, native::uv_pipe_open)
 }
 
 fn bind(s: LuvStack) -> i32 {
-    handle::run_handle_cstr_op(s, KIND, 2, crate::ffi::libuv::uv_pipe_bind)
+    let pipe = handle::check(s, 1);
+    s.push_result(native::uv_pipe_bind(pipe.native(), s.check_cstr(2).into()))
 }
 
 fn connect(s: LuvStack) -> i32 {
-    let h = handle::check_kind(s, 1, KIND);
-    let name = s.check_cstr_ptr(2);
+    let pipe = handle::check(s, 1);
+    let name = s.check_cstr(2).into();
     let continuation = req::continuation(s, 3);
-    // SAFETY: Lua validates `h` and `name`. The registration roots the request until completion.
-    unsafe {
-        let r = req::alloc(s, ReqKind::Connect, continuation);
-        uv::pipe_connect(r, h, name, stream::complete);
-    }
+    let r = req::alloc(s, ReqKind::Connect, continuation);
+    // SAFETY: the request is new, and rooted until `complete`.
+    unsafe { native::uv_pipe_connect(r.native(), pipe.native(), name, stream::complete) };
     1
 }
 
@@ -53,39 +51,42 @@ fn opt_flags(s: LuvStack, index: i32) -> u32 {
 }
 
 fn bind2(s: LuvStack) -> i32 {
-    let h = handle::check_kind(s, 1, KIND);
+    let pipe = handle::check(s, 1);
     let name = s.check_lstring(2);
     let flags = opt_flags(s, 3);
-    // SAFETY: Lua owns `name` on the stack; libuv reads it before returning.
-    let status = unsafe { uv::pipe_bind2(h, name.as_ptr(), name.len(), flags) };
+    // SAFETY: `name` is a string of this length, on the stack.
+    let status = unsafe { native::uv_pipe_bind2(pipe.native(), name.as_ptr(), name.len(), flags) };
     s.push_result(status)
 }
 
 fn connect2(s: LuvStack) -> i32 {
-    let h = handle::check_kind(s, 1, KIND);
+    let pipe = handle::check(s, 1);
     let name = s.check_lstring(2);
     let flags = opt_flags(s, 3);
-    let (name_ptr, name_len) = (name.as_ptr(), name.len());
     let continuation = req::continuation(s, 4);
-    // SAFETY: The request is anchored until asynchronous completion. A synchronous
-    // rejection schedules no callback and leaves the request on top for disposal.
-    unsafe {
-        let r = req::alloc(s, ReqKind::Connect, continuation);
-        let status = uv::pipe_connect2(r, h, name_ptr, name_len, flags, stream::complete);
-        req::finish_submit(s, r, status)
-    }
+    let r = req::alloc(s, ReqKind::Connect, continuation);
+    // SAFETY: the request is new, and rooted until `complete`. `name` is a string of this length,
+    // on the stack.
+    let status = unsafe {
+        native::uv_pipe_connect2(
+            r.native(),
+            pipe.native(),
+            name.as_ptr(),
+            name.len(),
+            flags,
+            stream::complete,
+        )
+    };
+    req::finish_submit(s, &r, status)
 }
 
 fn socket_name(s: LuvStack, peer: bool) -> i32 {
-    let mut buf = [0; uv::PATH_CAPACITY];
-    // SAFETY: The concrete handle is checked and libuv returns the number of valid bytes.
-    match unsafe { uv::pipe_name(handle::check_kind(s, 1, KIND), &mut buf, peer) } {
-        Ok(len) => {
-            s.push_bytes(&buf[..len]);
-            1
-        }
-        Err(status) => s.push_error(status),
-    }
+    let name: native::PathOf<_> = if peer {
+        native::uv_pipe_getpeername
+    } else {
+        native::uv_pipe_getsockname
+    };
+    handle::push_path(s, name)
 }
 
 fn getsockname(s: LuvStack) -> i32 {
@@ -98,15 +99,16 @@ fn getpeername(s: LuvStack) -> i32 {
 
 fn pending_instances(s: LuvStack) -> i32 {
     let count = |s: LuvStack| s.check_integer(2) as i32;
-    handle::run_handle_void_op_arg(s, KIND, count, libuv::uv_pipe_pending_instances)
+    handle::call_arg(s, count, native::uv_pipe_pending_instances);
+    0
 }
 
 fn pending_count(s: LuvStack) -> i32 {
-    handle::run_handle_mut_int_query(s, KIND, libuv::uv_pipe_pending_count, |n| n as isize)
+    handle::integer(s, native::uv_pipe_pending_count, |n| n as isize)
 }
 
 fn pending_type(s: LuvStack) -> i32 {
-    let kind = handle::query_mut(s, KIND, libuv::uv_pipe_pending_type);
+    let kind = handle::call(s, native::uv_pipe_pending_type);
     let Some(name) = HandleKind::name_from_raw(kind) else {
         return 0;
     };
@@ -125,7 +127,7 @@ pub const fn pipe_chmod_flags(option_index: i32) -> i32 {
 
 fn chmod(s: LuvStack) -> i32 {
     let flags = |s: LuvStack| pipe_chmod_flags(s.check_option(2, &[c"r", c"w", c"rw", c"wr"]));
-    handle::run_handle_op_i32(s, KIND, flags, uv::pipe_chmod)
+    handle::run_arg(s, flags, native::uv_pipe_chmod)
 }
 
 fn fd_flags(s: LuvStack, index: i32) -> i32 {

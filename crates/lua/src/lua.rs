@@ -31,14 +31,6 @@ pub(crate) struct OwnedCAlloc<T> {
 }
 
 impl<T> OwnedCAlloc<T> {
-    /// Returns an empty null guard whose `Drop` is a no-op.
-    pub(crate) const fn null() -> Self {
-        Self {
-            ptr: core::ptr::null_mut(),
-            dealloc: CDeallocator::XFree,
-        }
-    }
-
     /// Wrap a nullable `xmalloc`/`xfree`-owned pointer.
     ///
     /// # Safety
@@ -87,18 +79,5 @@ impl<T> Drop for OwnedCAlloc<T> {
             }
             self.ptr = core::ptr::null_mut();
         }
-    }
-}
-
-#[cfg(test)]
-mod owned_c_alloc_safe_tests {
-    use super::OwnedCAlloc;
-
-    #[test]
-    fn owned_c_alloc_null_is_safe_noop() {
-        let empty = OwnedCAlloc::<u8>::null();
-        assert!(empty.is_null());
-        assert!(empty.as_ptr().is_null());
-        drop(empty);
     }
 }

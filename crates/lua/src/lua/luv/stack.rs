@@ -105,6 +105,12 @@ impl LuvStack {
         self.0.check_lstring(idx).as_ptr()
     }
 
+    /// The string or number argument at `idx`, up to its first NUL.
+    pub(super) fn check_cstr(&self, idx: i32) -> &CStr {
+        // SAFETY: Lua ends every string with a NUL, and the string stays on the stack.
+        unsafe { CStr::from_ptr(self.check_cstr_ptr(idx).cast()) }
+    }
+
     #[inline]
     pub(super) fn push_nil(self) {
         self.0.push_nil();

@@ -24,6 +24,7 @@ mod idle;
 mod loop_api;
 mod misc;
 mod module;
+mod native;
 mod pipe;
 mod poll;
 mod posix;
@@ -50,11 +51,16 @@ pub(super) use exports::{
     luaopen_luv, luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread, luv_set_thread_cb,
 };
 
-pub(super) type LuaFn = unsafe extern "C-unwind" fn(*mut State) -> i32;
 type SafeLuaFn = fn(LuvStack) -> i32;
-type CfPcall = unsafe extern "C-unwind" fn(*mut State, i32, i32, i32) -> i32;
-type CfCpcall = unsafe extern "C-unwind" fn(*mut State, LuaFn, *mut c_void, i32) -> i32;
+type CfPcall = extern "C-unwind" fn(crate::lua::stack::LuaStack, i32, i32, i32) -> i32;
+type CfCpcall = extern "C-unwind" fn(
+    crate::lua::stack::LuaStack,
+    crate::lua::stack::SafeLuaFn,
+    *mut c_void,
+    i32,
+) -> i32;
 type SafeMethod = (&'static CStr, SafeLuaFn);
+pub(in crate::lua) use native::Loop;
 use stack::LuvStack;
 pub(super) type RawHandle = *mut c_void;
 
@@ -83,7 +89,12 @@ impl OwnedUvStorage {
         self.0.as_mut_ptr().cast()
     }
 
-    #[cfg(test)]
+    /// The address of the storage. It does not change when this value moves.
+    #[inline]
+    fn as_non_null(&mut self) -> ptr::NonNull<c_void> {
+        ptr::NonNull::from(self.0.as_mut_slice()).cast()
+    }
+
     pub(super) fn byte_len(&self) -> usize {
         self.0.len() * 16
     }
@@ -94,9 +105,10 @@ pub(in crate::lua) fn raw_async_handle(
     lua: crate::lua::stack::LuaStack,
     index: i32,
 ) -> *mut c_void {
-    handle::check_kind(LuvStack::from_lua(lua), index, HandleKind::Async)
+    handle::check::<native::Async>(LuvStack::from_lua(lua), index)
+        .native()
+        .as_ptr()
 }
-pub(super) type RawReq = *mut c_void;
 pub(super) type LuaRef = i32;
 
 pub(super) const REGISTRY: i32 = -10000;
@@ -198,26 +210,53 @@ impl ReqKind {
 /// Public C layout of `luv_ctx_t`. Coroutines look it up in their shared registry.
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub(super) struct LuvCtx {
-    pub(super) loop_: *mut c_void,
-    pub(super) state: *mut State,
-    pub(super) event_pcall: Option<CfPcall>,
-    pub(super) thread_pcall: Option<CfPcall>,
-    pub(super) thread_cpcall: Option<CfCpcall>,
-    pub(super) mode: i32,
-    pub(super) extra: *mut c_void,
+struct LuvCtx {
+    /// None after the loop was closed.
+    loop_: Option<Loop>,
+    /// The state that runs the callbacks.
+    state: LuvStack,
+    event_pcall: Option<CfPcall>,
+    thread_pcall: Option<CfPcall>,
+    thread_cpcall: Option<CfCpcall>,
+    mode: i32,
+    extra: *mut c_void,
+}
+
+/// The address of the context of a VM, which owns it for as long as it runs.
+#[derive(Clone, Copy)]
+struct Ctx(*mut LuvCtx);
+
+impl Ctx {
+    fn get(self) -> LuvCtx {
+        // SAFETY: only `context` makes the address: it is the VM's registry-owned `LuvCtx`.
+        unsafe { self.0.read() }
+    }
+}
+
+impl LuvCtx {
+    /// The loop for a call that needs one.
+    fn open_loop(&self, s: LuvStack) -> Loop {
+        self.loop_
+            .unwrap_or_else(|| s.raise_error("the loop is closed"))
+    }
+
+    /// Run the function below the `nargs` values on the top of the stack as an event callback.
+    fn call_event(&self, nargs: i32) {
+        let pcall = self.event_pcall.expect("initialized luv callback hook");
+        pcall(self.state.inner(), nargs, 0, 0);
+    }
 }
 
 /// Find or initialize the context without changing the caller's stack height.
 #[inline(never)]
-fn context(s: LuvStack) -> *mut LuvCtx {
+fn context(s: LuvStack) -> Ctx {
     s.push_cstr(c"luv_context");
     s.raw_get(REGISTRY);
     let ctx = if s.type_at(-1) == NIL {
         s.push_cstr(c"luv_context");
         let ctx = s.inner().push_copy_userdata(LuvCtx {
-            loop_: ptr::null_mut(),
-            state: ptr::null_mut(),
+            loop_: None,
+            state: s,
             event_pcall: None,
             thread_pcall: None,
             thread_cpcall: None,
@@ -232,14 +271,14 @@ fn context(s: LuvStack) -> *mut LuvCtx {
         s.inner().to_userdata(-1).cast::<LuvCtx>()
     };
     s.pop(1);
-    ctx
+    Ctx(ctx)
 }
 
 /// Borrow the VM's registry-owned `LuvCtx` mutably without exposing raw `*mut LuvCtx` dereferences.
 fn with_ctx_mut<R>(s: LuvStack, f: impl FnOnce(&mut LuvCtx) -> R) -> R {
     let ctx = context(s);
     // SAFETY: `context(s)` returns the live registry-owned `LuvCtx` for this single-threaded Lua VM.
-    let ctx_ref = unsafe { &mut *ctx };
+    let ctx_ref = unsafe { &mut *ctx.0 };
     f(ctx_ref)
 }
 
@@ -249,13 +288,13 @@ fn with_ctx<R>(s: LuvStack, f: impl FnOnce(&LuvCtx) -> R) -> R {
 }
 
 /// Set the editor's borrowed loop on a live `LuaStack` before opening the module.
-pub(in crate::lua) fn set_loop(lua: crate::lua::stack::LuaStack, loop_: *mut c_void) {
-    set_loop_stack(LuvStack::from_lua(lua), loop_);
+pub(in crate::lua) fn set_loop(lua: crate::lua::stack::LuaStack, loop_: Loop) {
+    set_loop_stack(LuvStack::from_lua(lua), Some(loop_));
 }
 
 /// Set the editor's borrowed loop on a live `LuvStack`.
-fn set_loop_stack(s: LuvStack, loop_: *mut c_void) {
-    let state = s.raw();
+fn set_loop_stack(s: LuvStack, loop_: Option<Loop>) {
+    let state = s;
     with_ctx_mut(s, |ctx| {
         ctx.loop_ = loop_;
         ctx.state = state;

@@ -1,14 +1,10 @@
 //! Rust `luv` event loop and metrics functions (`loop.c`, `metrics.c`).
 
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 
 use crate::ffi::{libc_ext, libuv};
-use crate::lua::converter::State;
-use crate::runtime_rs::uv::luv_loop;
 
+use super::native::{self as uv, Loop, Native};
 use super::{FUNCTION, LuvStack, NIL, RawHandle, SafeMethod, handle};
 
 const UV_RUN_DEFAULT: i32 = 0;
@@ -36,9 +32,11 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 /// Register loop and metrics module functions.
 ///
 fn luv_loop_close(s: LuvStack) -> i32 {
-    let status = loop_mut_op(s, libuv::uv_loop_close);
+    let loop_ = super::context(s).get().open_loop(s);
+    // SAFETY: on success the context forgets the loop.
+    let status = unsafe { uv::uv_loop_close(loop_) };
     if status >= 0 {
-        super::set_loop_stack(s, ptr::null_mut());
+        super::set_loop_stack(s, None);
     }
     s.push_result(status)
 }
@@ -58,7 +56,7 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
     } else {
         None
     };
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    let loop_ = super::context(s).get().open_loop(s).as_ptr();
     // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
     let ret = unsafe {
         match signal {
@@ -70,7 +68,7 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
 }
 
 fn loop_print_handles(s: LuvStack, op: unsafe extern "C" fn(*mut c_void, *mut c_void)) -> i32 {
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    let loop_ = super::context(s).get().open_loop(s).as_ptr();
     // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`; `op` writes to stderr.
     unsafe {
         op(loop_, libc_ext::stderr);
@@ -97,15 +95,14 @@ fn luv_run(s: LuvStack) -> i32 {
             None
         } else {
             ctx.mode = mode;
-            Some(ctx.loop_)
+            Some(ctx.open_loop(s))
         }
     }) else {
         s.push_nil();
         s.push_cstr(c"loop already running");
         return 2;
     };
-    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
-    let ret = unsafe { luv_loop::run(loop_, mode) };
+    let ret = uv::uv_run(loop_, mode);
     super::with_ctx_mut(s, |ctx| ctx.mode = -1);
     if ret < 0 {
         return s.push_error(ret);
@@ -133,20 +130,12 @@ fn luv_loop_mode(s: LuvStack) -> i32 {
     1
 }
 
-fn loop_const_query<R>(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> R) -> R {
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
-    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
-    unsafe { op(loop_) }
-}
-
-fn loop_mut_op<R>(s: LuvStack, op: unsafe extern "C" fn(*mut c_void) -> R) -> R {
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
-    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
-    unsafe { op(loop_) }
+fn with_loop<R>(s: LuvStack, op: extern "C-unwind" fn(Loop) -> R) -> R {
+    op(super::context(s).get().open_loop(s))
 }
 
 fn luv_loop_alive(s: LuvStack) -> i32 {
-    let ret = loop_const_query(s, libuv::uv_loop_alive);
+    let ret = with_loop(s, uv::uv_loop_alive);
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -155,12 +144,12 @@ fn luv_loop_alive(s: LuvStack) -> i32 {
 }
 
 fn luv_stop(s: LuvStack) -> i32 {
-    loop_mut_op(s, libuv::uv_stop);
+    with_loop(s, uv::uv_stop);
     0
 }
 
 fn luv_backend_fd(s: LuvStack) -> i32 {
-    let fd = loop_const_query(s, libuv::uv_backend_fd);
+    let fd = with_loop(s, uv::uv_backend_fd);
     if fd < 0 {
         s.push_nil();
     } else {
@@ -170,61 +159,50 @@ fn luv_backend_fd(s: LuvStack) -> i32 {
 }
 
 fn luv_backend_timeout(s: LuvStack) -> i32 {
-    let timeout = loop_const_query(s, libuv::uv_backend_timeout);
+    let timeout = with_loop(s, uv::uv_backend_timeout);
     s.push_integer(timeout as isize);
     1
 }
 
 fn luv_now(s: LuvStack) -> i32 {
-    s.push_number(loop_const_query(s, libuv::uv_now) as f64);
+    s.push_number(with_loop(s, uv::uv_now) as f64);
     1
 }
 
 fn luv_update_time(s: LuvStack) -> i32 {
-    loop_mut_op(s, libuv::uv_update_time);
+    with_loop(s, uv::uv_update_time);
     0
 }
 
-unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
-    // SAFETY: The synchronous walk keeps the caller's Lua stack alive.
-    // Only sidecars registered in that stack's VM belong to luv.
-    unsafe {
-        let s = LuvStack::from_raw(arg.cast::<State>());
-        let data = handle::data(raw);
-        s.inner().push_lightuserdata(data.cast());
-        s.raw_get(2);
-        let registered = s.type_at(-1) != NIL;
+extern "C-unwind" fn walk_cb(handle: Native<'_>, s: LuvStack) {
+    s.inner().push_lightuserdata(uv::uv_handle_get_data(handle));
+    s.raw_get(2);
+    let registered = s.type_at(-1) != NIL;
+    s.set_top(2);
+    // The loop also has handles of the editor, whose data is not ours.
+    let Some(data) = registered.then(|| handle::HandleData::of(handle)).flatten() else {
+        return;
+    };
+    s.push_value(1);
+    data.push_handle(s);
+    if s.inner().read_copy_userdata::<RawHandle>(-1) != Some(handle.as_ptr()) {
         s.set_top(2);
-        if !registered {
-            return;
-        }
-
-        s.push_value(1);
-        handle::push_handle(s, &*data);
-        if s.inner().read_copy_userdata::<RawHandle>(-1) != Some(raw) {
-            s.set_top(2);
-            return;
-        }
-        ((*(*data).ctx)
-            .event_pcall
-            .expect("initialized luv event hook"))(s.raw(), 1, 0, 0);
+        return;
     }
+    let pcall = super::context(s).get().event_pcall;
+    pcall.expect("initialized luv event hook")(s.inner(), 1, 0, 0);
 }
 
 fn luv_walk(s: LuvStack) -> i32 {
     s.check_type(1, FUNCTION);
     s.set_top(1);
     s.get_registry_field(c"LUV_HANDLES");
-    let l = s.raw();
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
-    // SAFETY: libuv calls walk_cb synchronously. The caller stack roots both
-    // the function at index 1 and the handle registry table at index 2.
-    unsafe { luv_loop::walk(loop_, walk_cb, l.cast()) };
+    uv::uv_walk(super::context(s).get().open_loop(s), walk_cb, s);
     0
 }
 
 fn luv_metrics_idle_time(s: LuvStack) -> i32 {
-    s.push_number(loop_mut_op(s, libuv::uv_metrics_idle_time) as f64);
+    s.push_number(with_loop(s, uv::uv_metrics_idle_time) as f64);
     1
 }
 
@@ -244,7 +222,7 @@ fn luv_metrics_info(s: LuvStack) -> i32 {
         events_waiting: 0,
         reserved: [core::ptr::null_mut(); 13],
     };
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    let loop_ = super::context(s).get().open_loop(s).as_ptr();
     // SAFETY: `UvMetrics` matches libuv's `uv_metrics_t` layout (3 u64 + 13 ptrs).
     let ret = unsafe { libuv::uv_metrics_info(loop_, (&raw mut m).cast()) };
     if ret < 0 {

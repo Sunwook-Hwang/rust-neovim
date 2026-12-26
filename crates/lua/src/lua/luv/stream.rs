@@ -1,10 +1,10 @@
 //! Methods shared by Lua pipe, TCP, and TTY userdata.
 
-use super::{
-    CallbackSlot, HandleKind, LuvStack, NOREF, RawHandle, RawReq, ReqKind, SafeMethod, handle, req,
-};
-use crate::runtime_rs::uv::luv_stream as uv;
-use core::{ffi::c_void, ptr};
+use super::handle::HandleData;
+use super::native::{self as uv, Native, Req, Stream};
+use super::posix as libc;
+use super::{CallbackSlot, HandleKind, LuvStack, NOREF, ReqKind, SafeMethod, handle, req};
+use crate::runtime_rs::uv::luv_stream::{Buffer, EOF};
 
 /// Classification of a `uv_read_cb` `nread` status code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub(super) enum ReadAction {
 pub(super) fn classify_read_result(nread: isize) -> ReadAction {
     match nread {
         0 => ReadAction::Ignore,
-        uv::EOF => ReadAction::Eof,
+        EOF => ReadAction::Eof,
         n if n < 0 => ReadAction::Error(n as i32),
         n => ReadAction::Data(n as usize),
     }
@@ -27,138 +27,135 @@ pub(super) fn classify_read_result(nread: isize) -> ReadAction {
 
 /// Pure Safe Rust bounds check for `uv_buf_t` descriptor array allocation.
 pub(super) fn is_valid_buffer_count(count: usize) -> bool {
-    count <= i32::MAX as usize && count <= usize::MAX / size_of::<uv::Buffer>()
-}
-
-pub(super) fn check(s: LuvStack, index: i32) -> RawHandle {
-    handle::check_member(s, index, c"uv_stream", c"Expected uv_stream userdata")
+    count <= i32::MAX as usize && count <= usize::MAX / size_of::<Buffer>()
 }
 
 /// Complete a write, shutdown, or connect request on the owning loop.
 /// The one-argument callback sees a live request until it returns.
-pub(super) unsafe extern "C-unwind" fn complete(r: RawReq, status: i32) {
-    // SAFETY: request userdata and continuation remain rooted during the callback; Lua may inspect r.
-    unsafe {
-        let data = req::data(r);
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        s.push_status(status);
-        req::fulfill(s, &*data, 1);
-        if let Some(owned) = req::detach(r) {
-            req::cleanup(s, *owned);
-        }
-    }
-}
-
-/// Shared `extern "C"` request completion callback for libuv `uv_connect_cb` / `uv_udp_send_cb`.
-pub(super) unsafe extern "C" fn complete_cb(raw_req: *mut c_void, status: i32) {
-    // SAFETY: The submission owns its request through this completion callback.
-    unsafe { complete(raw_req, status) };
+pub(super) extern "C-unwind" fn complete(r: Req<'_>, status: i32) {
+    let Some(data) = req::ReqData::of(r) else {
+        return;
+    };
+    let s = data.stack();
+    s.push_status(status);
+    data.fulfill(1);
+    data.detach();
+    data.cleanup(s);
 }
 
 fn shutdown(s: LuvStack) -> i32 {
-    // SAFETY: Lua owns the checked stream and the new request roots its continuation.
-    unsafe {
-        let h = check(s, 1);
-        let cb = req::continuation(s, 2);
-        let r = req::alloc(s, ReqKind::Shutdown, cb);
-        let status = uv::shutdown(r, h, complete);
-        req::finish_submit(s, r, status)
-    }
+    let stream = handle::check::<Stream>(s, 1);
+    let cb = req::continuation(s, 2);
+    let r = req::alloc(s, ReqKind::Shutdown, cb);
+    // SAFETY: the request is new, and rooted until `complete`.
+    let status = unsafe { uv::uv_shutdown(r.native(), stream.native(), complete) };
+    req::finish_submit(s, &r, status)
 }
 
-unsafe extern "C-unwind" fn connection(h: RawHandle, status: i32) {
-    // SAFETY: libuv supplies the registered live stream on this context's loop.
-    unsafe {
-        let data = handle::data(h);
-        LuvStack::from_raw((*(*data).ctx).state).push_status(status);
-        handle::call_callback(data, CallbackSlot::Event, 1);
+extern "C-unwind" fn connection(server: Native<'_, Stream>, status: i32) {
+    if let Some(data) = HandleData::of(server) {
+        data.stack().push_status(status);
+        data.call_callback(CallbackSlot::Event, 1);
     }
 }
 
 fn listen(s: LuvStack) -> i32 {
-    // SAFETY: callback registration roots the function for the lifetime of this stream.
-    let status = unsafe {
-        let h = check(s, 1);
-        let backlog = s.check_integer(2) as i32;
-        handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 3);
-        uv::listen(h, backlog, connection)
-    };
-    s.push_result(status)
-}
-
-fn run_stream_op_arg<A>(
-    s: LuvStack,
-    arg: impl FnOnce(LuvStack) -> A,
-    op: unsafe extern "C" fn(RawHandle, A) -> i32,
-) -> i32 {
-    s.push_result(handle::call_target_arg(
-        s,
-        handle::HandleTarget::Stream,
-        arg,
-        op,
-    ))
+    let stream = handle::check(s, 1);
+    let backlog = s.check_integer(2) as i32;
+    handle::set_callback(s, &stream, CallbackSlot::Event, 3);
+    s.push_result(uv::uv_listen(stream.native(), backlog, connection))
 }
 
 fn accept(s: LuvStack) -> i32 {
-    let client = |s| check(s, 2);
-    run_stream_op_arg(s, client, uv::accept_stream)
+    let server = handle::check::<Stream>(s, 1);
+    let client = handle::check::<Stream>(s, 2);
+    s.push_result(uv::uv_accept(server.native(), client.native()))
 }
 
-unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_void) {
-    // SAFETY: libuv passes one descriptor from allocate_read; any positive nread fits that buffer.
-    unsafe {
-        let data = handle::data(h);
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        let bytes = crate::lua::OwnedCAlloc::from_libc((*buf.cast::<uv::Buffer>()).base);
-        let action = classify_read_result(nread);
-        if let ReadAction::Data(len) = action {
-            s.push_nil();
-            let slice = if len == 0 || bytes.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(bytes.as_ptr(), len)
-            };
-            s.push_bytes(slice);
+/// The bytes that `allocate_bytes` gave to a read, freed with this value.
+pub(super) struct ReadBytes(crate::lua::OwnedCAlloc<u8>, usize);
+
+impl ReadBytes {
+    /// # Safety
+    /// `allocate_bytes` gave the memory of `buffer`, and libuv wrote `len` bytes to it. Nothing
+    /// else frees it.
+    pub(super) unsafe fn new(buffer: &Buffer, len: usize) -> Self {
+        // SAFETY: as the caller says.
+        Self(
+            unsafe { crate::lua::OwnedCAlloc::from_libc(buffer.base) },
+            len,
+        )
+    }
+
+    pub(super) fn as_slice(&self) -> &[u8] {
+        if self.1 == 0 || self.0.is_null() {
+            return &[];
         }
-        drop(bytes);
-        let nargs = match action {
-            ReadAction::Ignore => return,
-            ReadAction::Eof => 0,
-            ReadAction::Error(code) => {
-                s.push_status(code);
-                1
-            }
-            ReadAction::Data(_) => 2,
-        };
-        handle::call_callback(data, CallbackSlot::Event, nargs);
+        // SAFETY: `new` was told that the allocation has this many bytes.
+        unsafe { core::slice::from_raw_parts(self.0.as_ptr(), self.1) }
     }
 }
 
-fn read_start(s: LuvStack) -> i32 {
-    // SAFETY: set_callback anchors the callable and the live stream owns its registration.
-    let status = unsafe {
-        let h = check(s, 1);
-        handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 2);
-        uv::start_read(h, on_read)
+/// Give a read `size` bytes that `ReadBytes` frees, or none when there is no memory.
+pub(super) fn allocate_bytes(size: usize, buffer: &mut Buffer) {
+    // SAFETY: malloc takes any size.
+    let bytes: *mut u8 = unsafe { libc::malloc(size) }.cast();
+    *buffer = Buffer::new(bytes, if bytes.is_null() { 0 } else { size });
+}
+
+extern "C-unwind" fn allocate_read(_: Native<'_, Stream>, size: usize, buffer: &mut Buffer) {
+    allocate_bytes(size, buffer);
+}
+
+extern "C-unwind" fn on_read(stream: Native<'_, Stream>, nread: isize, buffer: &Buffer) {
+    let action = classify_read_result(nread);
+    let len = match action {
+        ReadAction::Data(len) => len,
+        _ => 0,
     };
-    s.push_result(status)
+    // SAFETY: a read ends with the buffer of `allocate_read` and the number of bytes in it.
+    let bytes = unsafe { ReadBytes::new(buffer, len) };
+    let Some(data) = HandleData::of(stream) else {
+        return;
+    };
+    let s = data.stack();
+    if let ReadAction::Data(_) = action {
+        s.push_nil();
+        s.push_bytes(bytes.as_slice());
+    }
+    drop(bytes);
+    let nargs = match action {
+        ReadAction::Ignore => return,
+        ReadAction::Eof => 0,
+        ReadAction::Error(code) => {
+            s.push_status(code);
+            1
+        }
+        ReadAction::Data(_) => 2,
+    };
+    data.call_callback(CallbackSlot::Event, nargs);
+}
+
+fn read_start(s: LuvStack) -> i32 {
+    let stream = handle::check(s, 1);
+    handle::set_callback(s, &stream, CallbackSlot::Event, 2);
+    s.push_result(uv::uv_read_start(stream.native(), allocate_read, on_read))
 }
 
 fn read_stop(s: LuvStack) -> i32 {
-    let status = handle::query_target_mut(s, handle::HandleTarget::Stream, uv::stop_read);
-    s.push_result(status)
+    handle::run(s, uv::uv_read_stop)
 }
 
 /// Buffer descriptors and converted Lua strings are anchored on the caller's stack.
 /// Use their addresses while these stack values are live; use retain for deferred I/O.
 pub(super) struct Buffers {
-    descriptors: Vec<uv::Buffer>,
+    descriptors: Vec<Buffer>,
     values: i32,
     table: bool,
 }
 
 impl Buffers {
-    pub(super) fn as_ptr(&self) -> *const uv::Buffer {
+    pub(super) fn as_ptr(&self) -> *const Buffer {
         self.descriptors.as_ptr()
     }
 
@@ -199,7 +196,7 @@ pub(super) fn buffers(s: LuvStack, index: i32, for_request: bool) -> Buffers {
     } else {
         i
     };
-    let collected: Result<Vec<uv::Buffer>, std::ffi::CString> = (|| {
+    let collected: Result<Vec<Buffer>, std::ffi::CString> = (|| {
         let mut descriptors = Vec::with_capacity(count);
         for row in 0..count {
             let source = if table {
@@ -219,7 +216,7 @@ pub(super) fn buffers(s: LuvStack, index: i32, for_request: bool) -> Buffers {
                 i
             };
             let bytes = s.bytes_at(source);
-            descriptors.push(uv::Buffer::new(bytes.as_ptr().cast_mut(), bytes.len()));
+            descriptors.push(Buffer::new(bytes.as_ptr().cast_mut(), bytes.len()));
             if table {
                 s.raw_seti(values, (row + 1) as i32);
             }
@@ -239,7 +236,7 @@ pub(super) fn buffers(s: LuvStack, index: i32, for_request: bool) -> Buffers {
 
 impl Buffers {
     #[inline(never)]
-    pub(super) fn retain(&self, s: LuvStack, data: &mut req::ReqData) {
+    pub(super) fn retain(&self, s: LuvStack, data: &req::ReqData) {
         if !self.table {
             req::root_data(s, data, self.values);
             return;
@@ -256,33 +253,40 @@ impl Buffers {
 fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
     let cb_index = if transfer { 4 } else { 3 };
     let cb_supplied = !immediate && s.type_at(cb_index) > 0;
-    // SAFETY: both streams are checked in argument order. Buffer strings stay on the stack
-    // through submission and are registry-rooted before any asynchronous operation starts.
-    unsafe {
-        let h = check(s, 1);
-        let send = if transfer {
-            check(s, 3)
-        } else {
-            ptr::null_mut()
-        };
-        if cb_supplied {
-            s.check_callable(cb_index);
-        }
-        let bufs = buffers(s, 2, !immediate);
-        if immediate {
-            return s.push_result(uv::try_write(h, bufs.as_ptr(), bufs.count(), send));
-        }
-        let reference = if cb_supplied {
-            s.push_value(cb_index);
-            s.ref_registry()
-        } else {
-            NOREF
-        };
-        let r = req::alloc(s, ReqKind::Write, reference);
-        bufs.retain(s, &mut *req::data(r));
-        let status = uv::write(r, h, bufs.as_ptr(), bufs.count(), send, complete);
-        req::finish_submit(s, r, status)
+    let stream = handle::check::<Stream>(s, 1);
+    let send = transfer.then(|| handle::check::<Stream>(s, 3));
+    if cb_supplied {
+        s.check_callable(cb_index);
     }
+    let bufs = buffers(s, 2, !immediate);
+    let (h, first, count) = (stream.native(), bufs.as_ptr(), bufs.count());
+    if immediate {
+        let status = match &send {
+            // SAFETY: the strings that `bufs` describes are on the stack for this call.
+            None => unsafe { uv::uv_try_write(h, first, count) },
+            // SAFETY: as above.
+            Some(send) => unsafe { uv::uv_try_write2(h, first, count, send.native()) },
+        };
+        return s.push_result(status);
+    }
+    let reference = if cb_supplied {
+        s.push_value(cb_index);
+        s.ref_registry()
+    } else {
+        NOREF
+    };
+    let r = req::alloc(s, ReqKind::Write, reference);
+    bufs.retain(s, &r);
+    let status = match &send {
+        // SAFETY: the request is new and roots itself and the strings until `complete`. libuv
+        // copies the descriptors.
+        None => unsafe { uv::uv_write(r.native(), h, first, count, complete) },
+        // SAFETY: as above.
+        Some(send) => unsafe {
+            uv::uv_write2(r.native(), h, first, count, send.native(), complete)
+        },
+    };
+    req::finish_submit(s, &r, status)
 }
 
 fn write(s: LuvStack) -> i32 {
@@ -301,32 +305,26 @@ fn try_write2(s: LuvStack) -> i32 {
     write_impl(s, true, true)
 }
 
-fn query_stream_const<R>(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> R) -> R {
-    handle::query_target_const(s, handle::HandleTarget::Stream, op)
-}
-
-fn stream_bool_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
-    s.push_bool(query_stream_const(s, op) != 0);
+fn stream_bool_query(s: LuvStack, op: extern "C-unwind" fn(Native<'_, Stream>) -> i32) -> i32 {
+    s.push_bool(handle::call(s, op) != 0);
     1
 }
 
 fn readable(s: LuvStack) -> i32 {
-    stream_bool_query(s, uv::readable)
+    stream_bool_query(s, uv::uv_is_readable)
 }
 
 fn writable(s: LuvStack) -> i32 {
-    stream_bool_query(s, uv::writable)
+    stream_bool_query(s, uv::uv_is_writable)
 }
 
 fn set_blocking(s: LuvStack) -> i32 {
     let blocking = |s: LuvStack| i32::from(s.check_bool(2));
-    run_stream_op_arg(s, blocking, uv::set_blocking)
+    handle::run_arg(s, blocking, uv::uv_stream_set_blocking)
 }
 
 pub(super) fn queue_size(s: LuvStack) -> i32 {
-    let pending = query_stream_const(s, uv::pending_write_bytes);
-    s.push_integer(pending as isize);
-    1
+    handle::integer(s, uv::uv_stream_get_write_queue_size, |n| n as isize)
 }
 
 pub(super) const METHODS: &[SafeMethod] = &[
@@ -366,12 +364,12 @@ pub(super) fn register_metatable(s: LuvStack, kind: HandleKind, methods: &[SafeM
 
 #[cfg(test)]
 mod stream_safe_tests {
-    use super::{ReadAction, classify_read_result, is_valid_buffer_count, uv};
+    use super::{EOF, ReadAction, classify_read_result, is_valid_buffer_count};
 
     #[test]
     fn classify_read_result_maps_zero_eof_error_and_data() {
         assert_eq!(classify_read_result(0), ReadAction::Ignore);
-        assert_eq!(classify_read_result(uv::EOF), ReadAction::Eof);
+        assert_eq!(classify_read_result(EOF), ReadAction::Eof);
         assert_eq!(classify_read_result(-13), ReadAction::Error(-13));
         assert_eq!(classify_read_result(128), ReadAction::Data(128));
     }

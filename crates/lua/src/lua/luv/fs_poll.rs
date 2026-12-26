@@ -1,49 +1,45 @@
 //! Lua filesystem poll watchers following luv 1.52.1-0.
 
-use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle, stat::push_stat};
-use crate::{filesystem::Stat, runtime_rs::uv::luv_watch as uv};
-
-const KIND: HandleKind = HandleKind::FsPoll;
+use super::handle::HandleData;
+use super::native::{self as uv, FsPoll, Native, OnFsPoll};
+use super::{CallbackSlot, LuvStack, SafeMethod, handle, stat::push_stat};
+use crate::filesystem::Stat;
 
 fn new(s: LuvStack) -> i32 {
-    handle::init_simple_handle(s, KIND, uv::fs_poll_init)
+    handle::new(s, uv::uv_fs_poll_init)
 }
 
-unsafe extern "C-unwind" fn callback(
-    h: RawHandle,
+extern "C-unwind" fn callback(
+    h: Native<'_, FsPoll>,
     status: i32,
-    previous: *const Stat,
-    current: *const Stat,
+    previous: Option<&Stat>,
+    current: Option<&Stat>,
 ) {
-    // SAFETY: Libuv passes live watcher data and nullable snapshots valid
-    // through this callback. Lua receives copies of their fields.
-    unsafe {
-        let data = handle::data(h);
-        let l = (*(*data).ctx).state;
-        let s = LuvStack::from_raw(l);
-        s.push_status(status);
-        for stat in [previous, current] {
-            if let Some(stat) = stat.as_ref() {
-                push_stat(s, stat);
-            } else {
-                s.push_nil();
-            }
+    let Some(data) = HandleData::of(h) else {
+        return;
+    };
+    let s = data.stack();
+    s.push_status(status);
+    for stat in [previous, current] {
+        match stat {
+            Some(stat) => push_stat(s, stat),
+            None => s.push_nil(),
         }
-        handle::call_callback(data, CallbackSlot::Event, 3);
     }
+    data.call_callback(CallbackSlot::Event, 3);
 }
 
 fn start(s: LuvStack) -> i32 {
     let interval = |s: LuvStack| s.check_integer(3) as u32;
-    handle::start_path_watcher(s, KIND, callback as _, interval, uv::fs_poll_start)
+    handle::start_path_watcher(s, callback as OnFsPoll, interval, uv::uv_fs_poll_start)
 }
 
 fn stop(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, KIND, uv::fs_poll_stop)
+    handle::run(s, uv::uv_fs_poll_stop)
 }
 
 fn getpath(s: LuvStack) -> i32 {
-    handle::run_handle_path_query::<{ uv::PATH_CAPACITY }>(s, KIND, uv::fs_poll_path)
+    handle::push_path(s, uv::uv_fs_poll_getpath)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

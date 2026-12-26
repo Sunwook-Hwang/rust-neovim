@@ -665,6 +665,16 @@ impl LuaStack {
 
     /// Reads a `Copy` value from a full Lua userdata at `idx` when non-null and exact `size_of::<T>()`.
     #[inline]
+    pub(crate) fn write_copy_userdata<T: Copy>(self, idx: i32, val: T) -> bool {
+        let slot = self.to_userdata(idx).cast::<T>();
+        if slot.is_null() || self.obj_len(idx) != core::mem::size_of::<T>() {
+            return false;
+        }
+        // SAFETY: `slot` is a full userdata of exactly `size_of::<T>()` bytes, on the stack.
+        unsafe { slot.write_unaligned(val) };
+        true
+    }
+
     pub(crate) fn read_copy_userdata<T: Copy>(self, idx: i32) -> Option<T> {
         let slot = self.to_userdata(idx).cast::<T>();
         if slot.is_null() || self.obj_len(idx) != core::mem::size_of::<T>() {

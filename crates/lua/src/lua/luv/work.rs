@@ -14,6 +14,7 @@ use super::{
     FUNCTION, LuaRef, LuvStack, NOREF, OwnedUvStorage, REGISTRY, ReqKind, SafeMethod, context,
     hooks::{NO_EXIT, WorkerVm},
 };
+use crate::lua::stack::LuaStack;
 
 static WORK_POOL_KEY: u8 = 0;
 
@@ -112,7 +113,7 @@ struct WorkPayload {
     args: Vec<ThreadArg>,
     arg_refs: Vec<LuaRef>,
     rets: Vec<ThreadArg>,
-    owner_ctx: *mut super::LuvCtx,
+    owner_ctx: super::Ctx,
     work_ctx_ref: LuaRef,
     _req_storage: OwnedUvStorage,
 }
@@ -165,11 +166,11 @@ fn luv_new_work(s: LuvStack) -> i32 {
     1
 }
 
-unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
+extern "C-unwind" fn work_call(lua: LuaStack) -> i32 {
     // SAFETY: The protected wrapper supplies the still-owned request, and Lua
     // executes in the VM assigned exclusively to this libuv worker thread.
     unsafe {
-        let s = LuvStack::from_raw(l);
+        let s = LuvStack::from_lua(lua);
         let request = s.inner().to_userdata(1);
         let payload = &mut *libuv::uv_req_get_data(request).cast::<WorkPayload>();
         s.set_top(0);
@@ -191,7 +192,7 @@ unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
 
         let (nargs, cloned) = push_args(s, &payload.args);
         let completed = super::with_ctx(s, |ctx| ctx.thread_pcall)
-            .is_some_and(|pcall| pcall(l, nargs, -1, NO_EXIT) >= 0);
+            .is_some_and(|pcall| pcall(lua, nargs, -1, NO_EXIT) >= 0);
         let captured = completed.then(|| capture_args(s, 1, s.get_top(), false));
         clear_pushed_userdata(s, &cloned);
         drop(cloned);
@@ -213,9 +214,10 @@ unsafe extern "C" fn work_worker_cb(raw_req: *mut c_void) {
             return;
         }
         if let Some(l) = (*payload).pool.state()
-            && let Some(pcall) = super::with_ctx(LuvStack::from_raw(l), |ctx| ctx.thread_cpcall)
+            && let lua = LuaStack::from_raw(l)
+            && let Some(pcall) = context(LuvStack::from_lua(lua)).get().thread_cpcall
         {
-            pcall(l, work_call, raw_req, NO_EXIT);
+            pcall(lua, work_call, raw_req, NO_EXIT);
         }
     }
 }
@@ -228,14 +230,12 @@ unsafe extern "C" fn after_work_cb(raw_req: *mut c_void, _status: i32) {
             return;
         }
         let payload = Box::from_raw(payload_ptr);
-        let l = (*payload.owner_ctx).state;
-        let s = LuvStack::from_raw(l);
+        let ctx = payload.owner_ctx.get();
+        let s = ctx.state;
         if payload.after_cb != NOREF {
             s.raw_geti(REGISTRY, payload.after_cb);
             let (nrets, cloned) = push_args(s, &payload.rets);
-            if let Some(pcall) = (*payload.owner_ctx).event_pcall {
-                pcall(l, nrets, 0, 0);
-            }
+            ctx.call_event(nrets);
             clear_pushed_userdata(s, &cloned);
         }
         release_parent_refs(s, &payload.arg_refs);
@@ -262,6 +262,7 @@ fn luv_queue_work(s: LuvStack) -> i32 {
         return s.push_error(-libc::EINVAL);
     };
     let ctx = context(s);
+    let loop_ = ctx.get().open_loop(s).as_ptr();
     s.push_value(1);
     let work_ctx_ref = s.ref_registry();
     // SAFETY: `ctx` is the live context of this VM; `uv_queue_work` owns `payload` (and its `_req_storage`) until `after_work_cb`.
@@ -280,7 +281,7 @@ fn luv_queue_work(s: LuvStack) -> i32 {
             _req_storage: req_storage,
         }));
         libuv::uv_req_set_data(raw_req, payload.cast());
-        let ret = libuv::uv_queue_work((*ctx).loop_, raw_req, work_worker_cb, after_work_cb);
+        let ret = libuv::uv_queue_work(loop_, raw_req, work_worker_cb, after_work_cb);
         if ret < 0 {
             let reclaimed = Box::from_raw(payload);
             release_parent_refs(s, &reclaimed.arg_refs);

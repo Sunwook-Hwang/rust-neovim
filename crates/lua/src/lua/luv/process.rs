@@ -1,30 +1,28 @@
 //! Lua process arguments, stream inheritance, and child exit notifications.
 
-use super::{
-    CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, context, handle, signal, stream,
-};
-use crate::runtime_rs::uv::{luv_handle, luv_process as uv};
+use super::handle::HandleData;
+use super::native::{self, Native, Process, Stream};
+use super::{CallbackSlot, LuvStack, SafeMethod, context, handle, signal};
+use crate::runtime_rs::uv::luv_process as uv;
 use core::{
     ffi::{CStr, c_char},
     ptr,
 };
 
-const KIND: HandleKind = HandleKind::Process;
 const NIL: i32 = 0;
 const NUMBER: i32 = 3;
 const STRING: i32 = 4;
 const TABLE: i32 = 5;
 const USERDATA: i32 = 7;
 
-unsafe extern "C-unwind" fn exit_cb(h: RawHandle, status: i64, signal: i32) {
-    // SAFETY: libuv calls this on the process loop with its still-rooted Lua userdata.
-    unsafe {
-        let data = handle::data(h);
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        s.push_integer(status as isize);
-        s.push_integer(signal as isize);
-        handle::call_callback(data, CallbackSlot::Event, 2);
-    }
+extern "C-unwind" fn exit_cb(process: Native<'_, Process>, status: i64, signal: i32) {
+    let Some(data) = HandleData::of(process) else {
+        return;
+    };
+    let s = data.stack();
+    s.push_integer(status as isize);
+    s.push_integer(signal as isize);
+    data.call_callback(CallbackSlot::Event, 2);
 }
 
 struct SpawnArgErr {
@@ -33,7 +31,7 @@ struct SpawnArgErr {
 }
 
 struct ParsedSpawnOptions {
-    opts: uv::SpawnOptions,
+    opts: uv::Options<Exit>,
     _args: Vec<*const c_char>,
     _env: Option<Vec<*const c_char>>,
     _stdio: Vec<uv::Stdio>,
@@ -103,9 +101,9 @@ fn collect_stdio(s: LuvStack, source: i32) -> Result<Vec<uv::Stdio>, SpawnArgErr
             NIL => uv::Stdio::ignored(),
             NUMBER => uv::Stdio::inherited_fd(s.to_integer(-1) as i32),
             USERDATA => {
-                let st = stream::check(s, -1);
+                let st = handle::check::<Stream>(s, -1);
                 // SAFETY: `stream::check` validated the live `uv_stream_t` handle on the stack.
-                unsafe { uv::Stdio::from_stream(i, st) }
+                unsafe { uv::Stdio::from_stream(i, st.native().as_ptr()) }
             }
             _ => {
                 return Err(SpawnArgErr {
@@ -120,8 +118,10 @@ fn collect_stdio(s: LuvStack, source: i32) -> Result<Vec<uv::Stdio>, SpawnArgErr
     Ok(entries)
 }
 
+type Exit = extern "C-unwind" fn(Native<'_, Process>, i64, i32);
+
 fn parse_options(s: LuvStack, file: *const c_char) -> Result<ParsedSpawnOptions, SpawnArgErr> {
-    let mut opts = uv::SpawnOptions::for_lua(file, exit_cb);
+    let mut opts = uv::Options::for_lua(file, exit_cb as Exit);
     s.get_field(2, c"args");
     if !matches!(s.type_at(-1), NIL | TABLE) {
         return Err(SpawnArgErr {
@@ -247,24 +247,18 @@ fn spawn(s: LuvStack) -> i32 {
             unreachable!();
         }
     }
-    // SAFETY: `parsed` keeps all option arrays alive across synchronous `uv::spawn`.
-    // The handle has its metatable, callback and registry root before `uv::spawn`.
-    let pid_or_err: Result<isize, i32> = unsafe {
-        let ctx = context(s);
-        let mut storage = handle::alloc(s, KIND);
-        let process = storage.as_mut_ptr();
-        uv::prepare(process);
-        let data = handle::setup(s, ctx, storage, KIND);
-        if has_cb {
-            handle::set_callback(s, &mut *data, CallbackSlot::Event, 3);
-        }
-        let status = uv::spawn((*ctx).loop_, process, &parsed.opts);
-        if status < 0 {
-            luv_handle::close(process, handle::close_cb);
-            Err(status)
-        } else {
-            Ok(uv::pid(process) as isize)
-        }
+    let loop_ = context(s).get().open_loop(s);
+    let process = handle::new_process(s);
+    if has_cb {
+        handle::set_callback(s, &process, CallbackSlot::Event, 3);
+    }
+    // SAFETY: `parsed` owns what the options point to, and the storage is that of a process.
+    let status = unsafe { uv::spawn(loop_.as_ptr(), process.native().as_ptr(), &parsed.opts) };
+    let pid_or_err = if status < 0 {
+        handle::close_native(process.native().any(), handle::close_cb);
+        Err(status)
+    } else {
+        Ok(native::uv_process_get_pid(process.native()) as isize)
     };
     drop(parsed);
     match pid_or_err {
@@ -288,7 +282,7 @@ pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
 
 fn kill_process(s: LuvStack) -> i32 {
     let sig = |s| parse_signal(s, 2);
-    handle::run_handle_op_i32(s, KIND, sig, uv::kill_process)
+    handle::run_arg(s, sig, native::uv_process_kill)
 }
 
 fn kill(s: LuvStack) -> i32 {
@@ -298,9 +292,7 @@ fn kill(s: LuvStack) -> i32 {
 }
 
 fn get_pid(s: LuvStack) -> i32 {
-    handle::run_handle_int_query(s, KIND, crate::ffi::libuv::uv_process_get_pid, |p| {
-        p as isize
-    })
+    handle::integer(s, native::uv_process_get_pid, |p| p as isize)
 }
 
 fn disable_inheritance(_: LuvStack) -> i32 {

@@ -1,31 +1,25 @@
 //! Module registration and Lua-owned event loop cleanup.
 
+use super::native::{self as uv, Loop, Native};
 use super::{
     HandleKind, LuvStack, REGISTRY, fs, fs_event, fs_poll, handle, hooks, pipe, process, req,
     signal, stream, tty,
 };
-use crate::runtime_rs::uv::{luv_handle, luv_loop};
-use core::{ffi::c_void, ptr};
+use crate::runtime_rs::uv::luv_loop;
+use core::ptr;
 
-unsafe extern "C-unwind" fn close_walk(handle: *mut c_void, _: *mut c_void) {
-    // SAFETY: libuv calls this on initialized handles from the owned loop.
-    unsafe {
-        // The worker signals its notification before the loop can release it.
-        if !super::thread::is_notification(handle) && luv_handle::handle_is_closing(handle) == 0 {
-            luv_handle::close(handle, handle::close_cb);
-        }
+extern "C-unwind" fn close_walk(handle: Native<'_>, _: LuvStack) {
+    if !super::thread::is_notification(handle.as_ptr()) {
+        handle::close_native(handle, handle::close_cb);
     }
 }
 
 fn loop_gc(s: LuvStack) -> i32 {
-    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
-    if !loop_.is_null() {
-        // SAFETY: The active userdata owns the loop recorded in this Lua registry.
-        unsafe {
-            luv_loop::walk(loop_, close_walk, ptr::null_mut());
-            while luv_loop::close(loop_) != 0 {
-                luv_loop::run(loop_, 0);
-            }
+    if let Some(loop_) = super::context(s).get().loop_ {
+        uv::uv_walk(loop_, close_walk, s);
+        // SAFETY: this finalizer is the last use of the loop's userdata.
+        while unsafe { uv::uv_loop_close(loop_) } != 0 {
+            uv::uv_run(loop_, 0);
         }
     }
     0
@@ -34,23 +28,22 @@ fn loop_gc(s: LuvStack) -> i32 {
 /// Open the native luv module on a live `LuvStack`.
 pub(super) fn open_common_stack(s: LuvStack) -> i32 {
     s.create_table(0, 48);
-    if super::with_ctx(s, |ctx| ctx.loop_.is_null()) {
-        // SAFETY: `s` wraps a live Lua state with its own registry; the native loop is initialized
-        // before it can be used or collected.
-        let loop_ = unsafe {
-            let loop_ = s.inner().new_userdata(luv_loop::size());
-            let status = luv_loop::init(loop_);
-            if status < 0 {
-                let (name, msg) = super::constants::uv_error_name_and_desc(status);
-                s.raise_error(format!("{name}: {msg}\n"));
-            }
-            loop_
-        };
+    if super::context(s).get().loop_.is_none() {
+        let storage = s.inner().new_userdata(luv_loop::size());
+        // SAFETY: the userdata has the size of a loop.
+        let status = unsafe { luv_loop::init(storage) };
+        if status < 0 {
+            let (name, msg) = super::constants::uv_error_name_and_desc(status);
+            s.raise_error(format!("{name}: {msg}\n"));
+        }
+        let storage = ptr::NonNull::new(storage).expect("Lua raises an error without memory");
+        // SAFETY: initialized above. The module table keeps the userdata, and `loop_gc` closes it.
+        let loop_ = unsafe { Loop::from_raw(storage) };
         s.new_metatable(c"uv_loop.meta");
         s.register_safe_functions(&[(c"__gc", loop_gc)]);
         s.set_metatable(-2);
         s.set_field(-2, c"_loop");
-        super::set_loop_stack(s, loop_);
+        super::set_loop_stack(s, Some(loop_));
     }
     hooks::install_defaults(s);
 

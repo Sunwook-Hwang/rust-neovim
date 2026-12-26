@@ -1,10 +1,10 @@
 //! Rust `luv` poll handle (`uv_poll`).
 
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 
-use crate::ffi::libuv;
-
-use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
+use super::handle::HandleData;
+use super::native::{self as uv, Native, Poll};
+use super::{CallbackSlot, LuvStack, SafeMethod, handle};
 
 const UV_READABLE: i32 = 1;
 const UV_WRITABLE: i32 = 2;
@@ -62,26 +62,24 @@ pub fn format_poll_events(events: i32) -> &'static CStr {
     }
 }
 
-unsafe extern "C" fn poll_cb(raw: *mut c_void, status: i32, events: i32) {
-    // SAFETY: `raw` is an initialized `uv_poll_t` whose data was set by `handle::setup`.
-    unsafe {
-        let data = handle::data(raw);
-        if data.is_null() {
-            return;
-        }
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        s.push_status(status);
-        s.push_cstr(format_poll_events(events));
-        handle::call_callback(data, CallbackSlot::Event, 2);
-    }
+extern "C-unwind" fn poll_cb(poll: Native<'_, Poll>, status: i32, events: i32) {
+    let Some(data) = HandleData::of(poll) else {
+        return;
+    };
+    let s = data.stack();
+    s.push_status(status);
+    s.push_cstr(format_poll_events(events));
+    data.call_callback(CallbackSlot::Event, 2);
 }
 
 fn luv_new_poll(s: LuvStack) -> i32 {
-    handle::init_fd_handle(s, HandleKind::Poll, libuv::uv_poll_init)
+    let fd = s.check_integer(1) as i32;
+    handle::new_with(s, |loop_, poll| uv::uv_poll_init(loop_, poll, fd))
 }
 
 fn luv_new_socket_poll(s: LuvStack) -> i32 {
-    handle::init_fd_handle(s, HandleKind::Poll, libuv::uv_poll_init_socket)
+    let fd = s.check_integer(1) as i32;
+    handle::new_with(s, |loop_, poll| uv::uv_poll_init_socket(loop_, poll, fd))
 }
 
 fn luv_poll_start(s: LuvStack) -> i32 {
@@ -93,18 +91,14 @@ fn luv_poll_start(s: LuvStack) -> i32 {
         parse_poll_events(spec)
             .unwrap_or_else(|| s.arg_error_bytes(2, &[b"invalid option '", spec, b"'"]))
     };
-    handle::start_handle_arg2(
-        s,
-        HandleKind::Poll,
-        3,
-        events,
-        poll_cb as unsafe extern "C" fn(*mut c_void, i32, i32),
-        libuv::uv_poll_start,
-    )
+    let poll = handle::check(s, 1);
+    let events = events(s);
+    handle::set_callback(s, &poll, CallbackSlot::Event, 3);
+    s.push_result(uv::uv_poll_start(poll.native(), events, poll_cb))
 }
 
 fn luv_poll_stop(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, HandleKind::Poll, libuv::uv_poll_stop)
+    handle::run(s, uv::uv_poll_stop)
 }
 
 #[cfg(test)]

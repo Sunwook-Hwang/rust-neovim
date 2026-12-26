@@ -1,6 +1,5 @@
 //! Native request operations for Lua-owned libuv userdata.
 
-use crate::ffi::libuv as ffi;
 use core::ffi::{c_char, c_void};
 
 #[repr(C)]
@@ -27,17 +26,4 @@ pub struct UvGetAddrInfo {
     service: *mut c_char,
     pub addrinfo: *mut c_void,
     retcode: i32,
-}
-
-pub fn size(kind: i32) -> usize {
-    ffi::uv_req_size(kind)
-}
-
-pub use ffi::{
-    uv_cancel as cancel, uv_req_get_data as data, uv_req_get_type as kind,
-    uv_req_set_data as set_data,
-};
-
-pub fn kind_name(kind: i32) -> *const u8 {
-    crate::runtime_rs::uv::native::helpers::uv_req_type_name(kind)
 }

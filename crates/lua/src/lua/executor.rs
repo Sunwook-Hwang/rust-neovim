@@ -269,16 +269,9 @@ fn fast_call(lua: LuaStack, nargs: i32, mut nresults: i32, flags: i32) -> i32 {
         .fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     result
 }
-unsafe fn thread_call(
-    state: *mut State,
-    nargs: i32,
-    mut nresults: i32,
-    flags: i32,
-    callback: bool,
-) -> i32 {
+fn thread_call(lua: LuaStack, nargs: i32, mut nresults: i32, flags: i32, callback: bool) -> i32 {
     // SAFETY: `state` is a live worker-thread `lua_State*`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         let before = lua.get_top();
         let status = lua.pcall(nargs, nresults, 0);
         if status != 0 {
@@ -461,25 +454,45 @@ runtime!(reovim_lua_pcall,(h,state:*mut State,nargs:i32,nresults:i32)->i32,{
     let _ = h;
     pcall_lua(LuaStack::from_raw(state), nargs, nresults)
 });
-runtime!(reovim_lua_fast_call,(_h,state:*mut State,nargs:i32,nresults:i32,flags:i32)->i32,{
+/// The luv hook of the main VM for its event callbacks.
+pub(crate) extern "C-unwind" fn reovim_lua_fast_call(
+    lua: LuaStack,
+    nargs: i32,
+    nresults: i32,
+    flags: i32,
+) -> i32 {
     entry_trace::record("nlua_fast_call", None);
-    fast_call(LuaStack::from_raw(state), nargs, nresults, flags)
-});
-runtime!(reovim_lua_thread_common_call,(_h,state:*mut State,nargs:i32,nresults:i32,flags:i32,callback:bool)->i32,{
-    thread_call(state, nargs, nresults, flags, callback)
-});
-runtime!(reovim_lua_thread_call,(_h,state:*mut State,nargs:i32,nresults:i32,flags:i32)->i32,{
-    thread_call(state, nargs, nresults, flags, false)
-});
-runtime!(reovim_lua_thread_callback_call,(_h,state:*mut State,nargs:i32,nresults:i32,flags:i32)->i32,{
-    thread_call(state, nargs, nresults, flags, true)
-});
-runtime!(reovim_lua_thread_c_call,(_h,state:*mut State,function:unsafe extern "C-unwind" fn(*mut State)->i32,data:*mut c_void,flags:i32)->i32,{
-    let lua = LuaStack::from_raw(state);
-    lua.push_raw_cclosure(function, 0);
+    fast_call(lua, nargs, nresults, flags)
+}
+/// The luv hook of a worker VM for its main function.
+pub(crate) extern "C-unwind" fn reovim_lua_thread_call(
+    lua: LuaStack,
+    nargs: i32,
+    nresults: i32,
+    flags: i32,
+) -> i32 {
+    thread_call(lua, nargs, nresults, flags, false)
+}
+/// The luv hook of a worker VM for its event callbacks.
+pub(crate) extern "C-unwind" fn reovim_lua_thread_callback_call(
+    lua: LuaStack,
+    nargs: i32,
+    nresults: i32,
+    flags: i32,
+) -> i32 {
+    thread_call(lua, nargs, nresults, flags, true)
+}
+/// The luv hook of a worker VM for a native function.
+pub(crate) extern "C-unwind" fn reovim_lua_thread_c_call(
+    lua: LuaStack,
+    function: crate::lua::stack::SafeLuaFn,
+    data: *mut c_void,
+    flags: i32,
+) -> i32 {
+    lua.push_cclosure(function, 0);
     lua.push_lightuserdata(data);
-    thread_call(state, 1, 0, flags, false)
-});
+    thread_call(lua, 1, 0, flags, false)
+}
 runtime!(reovim_lua_ref,(_h,state:*mut State,refs:*mut RefState,index:i32)->i32,{
     reference(LuaStack::from_raw(state), &mut *refs, index)
 });
@@ -1988,7 +2001,11 @@ runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:b
             retired::luv_set_thread(lua, Some(retired::nlua_luv_thread_cfpcall));
             retired::luv_set_cthread(lua, Some(retired::nlua_luv_thread_cfcpcall));
         } else {
-            retired::luv_set_loop(lua, retired::main_loop_at(retired::LOOP_UV));
+            let main_loop = core::ptr::NonNull::new(retired::main_loop_at(retired::LOOP_UV))
+                .expect("the main loop is a static");
+            // SAFETY: startup initialized the editor's loop, and the VM does not outlive it.
+            let main_loop = crate::lua::luv::Loop::from_raw(main_loop);
+            retired::luv_set_loop(lua, main_loop);
             retired::luv_set_callback(lua, Some(retired::nlua_fast_cfpcall));
         }
     }

@@ -229,12 +229,11 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
         let start = Box::from_raw(start.cast::<ThreadStart>());
         let vm = super::hooks::WorkerVm::acquire();
         if let Some(vm) = vm.as_ref() {
-            let l = vm.state();
             let s = LuvStack::from_lua(vm.stack());
             if s.inner().load_buffer(&start.code, c"=thread") == 0 {
                 let (nargs, cloned) = push_args(s, &start.args);
                 if let Some(pcall) = super::with_ctx(s, |ctx| ctx.thread_pcall) {
-                    pcall(l, nargs, 0, 0);
+                    pcall(s.inner(), nargs, 0, 0);
                 }
                 clear_pushed_userdata(s, &cloned);
             } else {
@@ -279,7 +278,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
             raise_arg_error(s, ty, pos);
         }
     };
-    let (loop_, owner_l) = super::with_ctx(s, |ctx| (ctx.loop_, ctx.state));
+    let (loop_, owner_l) = super::with_ctx(s, |ctx| (ctx.open_loop(s).as_ptr(), ctx.state.raw()));
     let thread = new_thread_userdata(s, 0);
     let mut notify_storage =
         OwnedUvStorage::new_zeroed(libuv::uv_handle_size(HandleKind::Async as i32));

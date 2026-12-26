@@ -1,40 +1,36 @@
 //! Lua filesystem event watchers following luv 1.52.1-0.
 
-use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle};
+use super::handle::HandleData;
+use super::native::{self, FsEvent, Native, OnFsEvent, Text};
+use super::{CallbackSlot, LuvStack, SafeMethod, handle};
 use crate::runtime_rs::uv::luv_watch as uv;
-use core::ffi::{CStr, c_char};
-
-const KIND: HandleKind = HandleKind::FsEvent;
 
 fn new(s: LuvStack) -> i32 {
-    handle::init_simple_handle(s, KIND, uv::fs_event_init)
+    handle::new(s, native::uv_fs_event_init)
 }
 
-unsafe extern "C-unwind" fn callback(
-    h: RawHandle,
-    filename: *const c_char,
+extern "C-unwind" fn callback(
+    h: Native<'_, FsEvent>,
+    filename: Option<Text<'_>>,
     events: i32,
     status: i32,
 ) {
-    // SAFETY: The initialized watcher roots its sidecar and context. Libuv's filename
-    // is nullable and otherwise a C string valid for this callback.
-    unsafe {
-        let data = handle::data(h);
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        s.push_status(status);
-        if filename.is_null() {
-            s.push_nil();
-        } else {
-            s.push_bytes(CStr::from_ptr(filename).to_bytes());
-        }
-        s.create_table(0, 2);
-        for (mask, name) in [(uv::FS_RENAME, c"rename"), (uv::FS_CHANGE, c"change")] {
-            if events & mask != 0 {
-                s.set_bool_field(name, true);
-            }
-        }
-        handle::call_callback(data, CallbackSlot::Event, 3);
+    let Some(data) = HandleData::of(h) else {
+        return;
+    };
+    let s = data.stack();
+    s.push_status(status);
+    match filename {
+        Some(filename) => s.push_bytes(filename.to_bytes()),
+        None => s.push_nil(),
     }
+    s.create_table(0, 2);
+    for (mask, name) in [(uv::FS_RENAME, c"rename"), (uv::FS_CHANGE, c"change")] {
+        if events & mask != 0 {
+            s.set_bool_field(name, true);
+        }
+    }
+    data.call_callback(CallbackSlot::Event, 3);
 }
 
 /// Pure Safe Rust bitmask builder for `uv_fs_event_start` option flags.
@@ -65,15 +61,15 @@ fn parse_fs_event_flags(s: LuvStack, idx: i32) -> u32 {
 
 fn start(s: LuvStack) -> i32 {
     let flags = |s| parse_fs_event_flags(s, 3);
-    handle::start_path_watcher(s, KIND, callback as _, flags, uv::fs_event_start)
+    handle::start_path_watcher(s, callback as OnFsEvent, flags, native::uv_fs_event_start)
 }
 
 fn stop(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, KIND, uv::fs_event_stop)
+    handle::run(s, native::uv_fs_event_stop)
 }
 
 fn getpath(s: LuvStack) -> i32 {
-    handle::run_handle_path_query::<{ uv::PATH_CAPACITY }>(s, KIND, uv::fs_event_path)
+    handle::push_path(s, native::uv_fs_event_getpath)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

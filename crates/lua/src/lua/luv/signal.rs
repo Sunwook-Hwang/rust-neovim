@@ -1,10 +1,9 @@
 //! Lua signal watchers following luv 1.52.1-0.
 
-use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle};
-use crate::runtime_rs::uv::luv_watch as uv;
+use super::handle::HandleData;
+use super::native::{self as uv, Native, Signal};
+use super::{CallbackSlot, LuvStack, SafeMethod, handle};
 use core::ffi::CStr;
-
-const KIND: HandleKind = HandleKind::Signal;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const NAMES: &[&CStr] = &[
@@ -140,20 +139,19 @@ fn signal_name(number: i32) -> Option<&'static CStr> {
 }
 
 fn new(s: LuvStack) -> i32 {
-    handle::init_simple_handle(s, KIND, uv::signal_init)
+    handle::new(s, uv::uv_signal_init)
 }
 
-unsafe extern "C-unwind" fn callback(h: RawHandle, signum: i32) {
-    // SAFETY: The watcher roots its sidecar; the signum maps to a static C string or nil.
-    unsafe {
-        let data = handle::data(h);
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        match signal_name(signum) {
-            Some(name) => s.push_cstr(name),
-            None => s.push_nil(),
-        }
-        handle::call_callback(data, CallbackSlot::Event, 1);
+extern "C-unwind" fn callback(h: Native<'_, Signal>, signum: i32) {
+    let Some(data) = HandleData::of(h) else {
+        return;
+    };
+    let s = data.stack();
+    match signal_name(signum) {
+        Some(name) => s.push_cstr(name),
+        None => s.push_nil(),
     }
+    data.call_callback(CallbackSlot::Event, 1);
 }
 
 fn parse_signal_arg(s: LuvStack) -> i32 {
@@ -171,16 +169,17 @@ fn parse_signal_arg(s: LuvStack) -> i32 {
 
 fn start_signal(s: LuvStack, oneshot: bool) -> i32 {
     let has_cb = s.type_at(3) > 0;
-    // SAFETY: `check_kind` yields initialized watcher storage; `set_callback` roots the Lua callback.
-    let status = unsafe {
-        let h = handle::check_kind(s, 1, KIND);
-        let signum = parse_signal_arg(s);
-        if has_cb {
-            handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 3);
-        }
-        uv::signal_start(h, callback, signum, oneshot)
+    let signal = handle::check(s, 1);
+    let signum = parse_signal_arg(s);
+    if has_cb {
+        handle::set_callback(s, &signal, CallbackSlot::Event, 3);
+    }
+    let start = if oneshot {
+        uv::uv_signal_start_oneshot
+    } else {
+        uv::uv_signal_start
     };
-    s.push_result(status)
+    s.push_result(start(signal.native(), callback, signum))
 }
 
 fn start(s: LuvStack) -> i32 {
@@ -192,7 +191,7 @@ fn start_oneshot(s: LuvStack) -> i32 {
 }
 
 fn stop(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, KIND, uv::signal_stop)
+    handle::run(s, uv::uv_signal_stop)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

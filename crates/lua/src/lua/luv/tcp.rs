@@ -1,13 +1,11 @@
 //! Rust `luv` TCP handle (`uv_tcp`), inheriting `uv_stream` and `uv_handle`.
 
 use super::posix as libc;
-use core::ffi::{CStr, c_void};
-use core::mem::size_of;
+use core::ffi::CStr;
 use std::io::Write;
 
-use crate::ffi::libuv;
-
-use super::{CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
+use super::native::{self as uv, Native};
+use super::{CallbackSlot, LuvStack, ReqKind, SafeMethod, handle, req, stream};
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_tcp", luv_new_tcp),
@@ -112,25 +110,12 @@ pub(super) fn push_sockaddr(s: LuvStack, storage: &libc::sockaddr_storage) -> i3
 }
 
 /// Query a socket address (`getsockname` / `getpeername`) on a validated TCP or UDP handle.
-pub(super) fn query_sockname(s: LuvStack, kind: HandleKind, peer: bool) -> i32 {
-    let mut storage = libc::sockaddr_storage::default();
-    let mut len = size_of::<libc::sockaddr_storage>() as i32;
-    let raw = handle::check_kind(s, 1, kind);
-    // SAFETY: `check_kind` validated `raw` and `storage` is writable for `len` bytes.
-    let ret = unsafe {
-        let out = (&raw mut storage).cast();
-        match (kind, peer) {
-            (HandleKind::Tcp, false) => libuv::uv_tcp_getsockname(raw, out, &mut len),
-            (HandleKind::Tcp, true) => libuv::uv_tcp_getpeername(raw, out, &mut len),
-            (HandleKind::Udp, false) => libuv::uv_udp_getsockname(raw, out, &mut len),
-            (HandleKind::Udp, true) => libuv::uv_udp_getpeername(raw, out, &mut len),
-            _ => -libc::EINVAL,
-        }
-    };
-    if ret < 0 {
-        return s.push_error(ret);
+pub(super) fn query_sockname<K: handle::Checked>(s: LuvStack, op: uv::AddressOf<K>) -> i32 {
+    let handle = handle::check::<K>(s, 1);
+    match uv::address_of(handle.native(), op) {
+        Ok(address) => push_sockaddr(s, &address),
+        Err(status) => s.push_error(status),
     }
-    push_sockaddr(s, &storage)
 }
 
 fn parse_af_flags(s: LuvStack, idx: i32) -> Option<u32> {
@@ -153,19 +138,19 @@ fn parse_af_flags(s: LuvStack, idx: i32) -> Option<u32> {
 
 fn luv_new_tcp(s: LuvStack) -> i32 {
     match parse_af_flags(s, 1) {
-        Some(f) => handle::init_handle_arg(s, HandleKind::Tcp, f, libuv::uv_tcp_init_ex),
-        None => handle::init_simple_handle(s, HandleKind::Tcp, libuv::uv_tcp_init),
+        Some(f) => handle::new_with(s, |loop_, tcp| uv::uv_tcp_init_ex(loop_, tcp, f)),
+        None => handle::new(s, uv::uv_tcp_init),
     }
 }
 
 fn luv_tcp_open(s: LuvStack) -> i32 {
     let sock = |s: LuvStack| s.check_integer(2) as i32;
-    handle::run_handle_op_i32(s, HandleKind::Tcp, sock, libuv::uv_tcp_open)
+    handle::run_arg(s, sock, uv::uv_tcp_open)
 }
 
 fn luv_tcp_nodelay(s: LuvStack) -> i32 {
     let enable = |s: LuvStack| i32::from(s.check_bool(2));
-    handle::run_handle_op_i32(s, HandleKind::Tcp, enable, libuv::uv_tcp_nodelay)
+    handle::run_arg(s, enable, uv::uv_tcp_nodelay)
 }
 
 fn luv_tcp_keepalive(s: LuvStack) -> i32 {
@@ -174,17 +159,12 @@ fn luv_tcp_keepalive(s: LuvStack) -> i32 {
         let delay = if enable { s.check_integer(3) as u32 } else { 0 };
         (i32::from(enable), delay)
     };
-    handle::run_handle_op_arg2(s, HandleKind::Tcp, args, libuv::uv_tcp_keepalive)
+    handle::run_arg2(s, args, uv::uv_tcp_keepalive)
 }
 
 fn luv_tcp_simultaneous_accepts(s: LuvStack) -> i32 {
     let enable = |s: LuvStack| i32::from(s.check_bool(2));
-    handle::run_handle_op_i32(
-        s,
-        HandleKind::Tcp,
-        enable,
-        libuv::uv_tcp_simultaneous_accepts,
-    )
+    handle::run_arg(s, enable, uv::uv_tcp_simultaneous_accepts)
 }
 
 fn parse_tcp_bind_flags(s: LuvStack, idx: i32) -> u32 {
@@ -200,63 +180,53 @@ fn parse_tcp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 /// Shared socket bind implementation for `uv_tcp_bind` and `uv_udp_bind`.
-pub(super) fn bind_sockaddr(
+pub(super) fn bind_sockaddr<K: handle::Checked>(
     s: LuvStack,
-    kind: HandleKind,
     flags: fn(LuvStack, i32) -> u32,
-    op: unsafe extern "C" fn(*mut c_void, *const c_void, u32) -> i32,
+    op: for<'h, 'a> extern "C-unwind" fn(Native<'h, K>, &'a libc::sockaddr_storage, u32) -> i32,
 ) -> i32 {
-    let mut addr = libc::sockaddr_storage::default();
-    let args = |s: LuvStack| {
-        addr = check_host_and_port(s);
-        ((&raw const addr).cast(), flags(s, 4))
-    };
-    handle::run_handle_op_arg2(s, kind, args, op)
+    let handle = handle::check::<K>(s, 1);
+    let address = check_host_and_port(s);
+    s.push_result(op(handle.native(), &address, flags(s, 4)))
 }
 
 fn luv_tcp_bind(s: LuvStack) -> i32 {
-    bind_sockaddr(s, HandleKind::Tcp, parse_tcp_bind_flags, libuv::uv_tcp_bind)
+    bind_sockaddr(s, parse_tcp_bind_flags, uv::uv_tcp_bind)
 }
 
 fn luv_tcp_getsockname(s: LuvStack) -> i32 {
-    query_sockname(s, HandleKind::Tcp, false)
+    query_sockname(s, uv::uv_tcp_getsockname)
 }
 
 fn luv_tcp_getpeername(s: LuvStack) -> i32 {
-    query_sockname(s, HandleKind::Tcp, true)
+    query_sockname(s, uv::uv_tcp_getpeername)
 }
 
 fn luv_tcp_connect(s: LuvStack) -> i32 {
-    let raw = handle::check_kind(s, 1, HandleKind::Tcp);
-    let addr = check_host_and_port(s);
-    // SAFETY: `check_kind` validated `raw`; `req::alloc` roots the request.
-    unsafe {
-        let cb_ref = req::continuation(s, 4);
-        let raw_req = req::alloc(s, ReqKind::Connect, cb_ref);
-        let ret =
-            libuv::uv_tcp_connect(raw_req, raw, (&raw const addr).cast(), stream::complete_cb);
-        req::finish_submit(s, raw_req, ret)
-    }
+    let tcp = handle::check(s, 1);
+    let address = check_host_and_port(s);
+    let cb_ref = req::continuation(s, 4);
+    let r = req::alloc(s, ReqKind::Connect, cb_ref);
+    // SAFETY: the request is new, and rooted until `complete`. libuv copies the address.
+    let status =
+        unsafe { uv::uv_tcp_connect(r.native(), tcp.native(), &address, stream::complete) };
+    req::finish_submit(s, &r, status)
 }
 
 fn luv_tcp_close_reset(s: LuvStack) -> i32 {
-    let raw = handle::check_kind(s, 1, HandleKind::Tcp);
+    let tcp = handle::check::<uv::Tcp>(s, 1);
     let has_cb = s.get_top() >= 2 && s.type_at(2) > 0;
     if has_cb {
         s.check_callable(2);
     }
-    // SAFETY: `handle::check_kind` validated `raw`; only install `CallbackSlot::Close`
-    // if the handle is not already closing and `uv_tcp_close_reset` accepted the close.
-    let status = unsafe {
-        if crate::runtime_rs::uv::luv_handle::handle_is_closing(raw) != 0 {
-            return s.push_error(-libc::EBADF);
-        }
-        let status = libuv::uv_tcp_close_reset_unwind(raw, Some(handle::close_cb));
-        if status >= 0 && has_cb {
-            handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Close, 2);
-        }
-        status
-    };
+    if uv::uv_is_closing(tcp.native().any()) != 0 {
+        return s.push_error(-libc::EBADF);
+    }
+    // SAFETY: the handle is not closing, and is freed by nothing but the close callback.
+    let status = unsafe { uv::uv_tcp_close_reset(tcp.native(), handle::close_cb) };
+    if status >= 0 && has_cb {
+        handle::set_callback(s, &tcp, CallbackSlot::Close, 2);
+    }
     s.push_result(status)
 }
 

@@ -26,7 +26,7 @@ fn context_has_the_pinned_c_layout() {
 
 fn push_context(s: LuvStack) -> i32 {
     let ctx = context(s);
-    s.inner().push_lightuserdata(ctx.cast());
+    s.inner().push_lightuserdata(ctx.0.cast());
     1
 }
 
@@ -39,17 +39,17 @@ fn context_is_stack_neutral_and_shared_by_coroutines() {
     let initial_height = s.get_top();
     let l = s.raw();
     let ctx = context(s);
-    assert!(!ctx.is_null());
-    assert!(ptr::eq(context(s), ctx));
+    assert!(!ctx.0.is_null());
+    assert!(ptr::eq(context(s).0, ctx.0));
     assert_eq!(s.get_top(), initial_height);
     with_ctx(s, |c| {
-        assert!(c.loop_.is_null());
+        assert!(c.loop_.is_none());
         assert!(c.event_pcall.is_none());
     });
 
-    set_loop_stack(s, ptr::null_mut());
+    set_loop_stack(s, None);
     with_ctx(s, |c| {
-        assert!(ptr::eq(c.state, l));
+        assert!(ptr::eq(c.state.raw(), l));
         assert_eq!(c.mode, -1);
     });
 
@@ -84,7 +84,7 @@ fn isolated_module_drains_its_loop_and_does_not_own_a_borrowed_loop() {
         borrower.open_libs();
         let borrower_s = LuvStack::from_lua(borrower.stack());
         let loop_ = with_ctx(owner_s, |c| c.loop_);
-        assert!(!loop_.is_null());
+        assert!(loop_.is_some());
         set_loop_stack(borrower_s, loop_);
         assert_eq!(module::open_common_stack(borrower_s), 1);
         borrower_s.set_field(LUA_GLOBALSINDEX, c"native_uv");

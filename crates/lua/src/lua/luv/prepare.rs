@@ -1,8 +1,7 @@
 //! Rust `luv` prepare handle (`uv_prepare`).
 
-use crate::ffi::libuv;
-
-use super::{HandleKind, LuvStack, SafeMethod, handle};
+use super::native as uv;
+use super::{LuvStack, SafeMethod, handle};
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_prepare", luv_new_prepare),
@@ -14,13 +13,13 @@ pub(super) const METHODS: &[SafeMethod] =
     &[(c"start", luv_prepare_start), (c"stop", luv_prepare_stop)];
 
 fn luv_new_prepare(s: LuvStack) -> i32 {
-    handle::init_turn_handle(s, HandleKind::Prepare, libuv::uv_prepare_init)
+    handle::new_turn(s, uv::uv_prepare_init)
 }
 
 fn luv_prepare_start(s: LuvStack) -> i32 {
-    handle::start_simple_handle(s, HandleKind::Prepare, libuv::uv_prepare_start)
+    handle::start_simple(s, uv::uv_prepare_start)
 }
 
 fn luv_prepare_stop(s: LuvStack) -> i32 {
-    handle::run_handle_op(s, HandleKind::Prepare, libuv::uv_prepare_stop)
+    handle::run(s, uv::uv_prepare_stop)
 }

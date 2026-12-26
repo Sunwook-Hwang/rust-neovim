@@ -6,6 +6,7 @@ use core::ptr;
 use crate::ffi::libuv;
 use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 
+use super::native::{self, OnName, Req, Text};
 use super::posix as libc;
 use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, req};
 
@@ -111,18 +112,16 @@ unsafe fn push_addrinfo_list(s: LuvStack, mut res: *mut libc::addrinfo) {
     }
 }
 
-unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut c_void) {
+unsafe extern "C" fn getaddrinfo_cb(raw_req: Req<'_>, status: i32, res: *mut c_void) {
     // SAFETY: `raw_req` was created by `req::alloc`; `res` is freed via `uv_freeaddrinfo`.
     unsafe {
-        let data = req::data(raw_req);
-        if data.is_null() {
+        let Some(data) = req::ReqData::of(raw_req) else {
             if !res.is_null() {
                 libuv::uv_freeaddrinfo(res);
             }
             return;
-        }
-        let l = (*(*data).ctx).state;
-        let s = LuvStack::from_raw(l);
+        };
+        let s = data.stack();
         let nargs = if status < 0 {
             s.push_status(status);
             1
@@ -131,10 +130,9 @@ unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut
             push_addrinfo_list(s, res.cast::<libc::addrinfo>());
             2
         };
-        req::fulfill(s, &*data, nargs);
-        if let Some(owned) = req::detach(raw_req) {
-            req::cleanup(s, *owned);
-        }
+        data.fulfill(nargs);
+        data.detach();
+        data.cleanup(s);
         if !res.is_null() {
             libuv::uv_freeaddrinfo(res);
         }
@@ -227,7 +225,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
     };
     // SAFETY: `s.raw()` is a live Lua state; `node`/`service` are rooted on the stack.
     unsafe {
-        let ctx = context(s);
+        let loop_ = context(s).get().open_loop(s).as_ptr();
         if numericserv && service.is_null() {
             service = c"00".as_ptr().cast();
         }
@@ -237,67 +235,56 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
             ptr::null()
         };
         let cb_ref = req::continuation(s, 4);
-        let raw_req = req::alloc(s, ReqKind::GetAddrInfo, cb_ref);
+        let r = req::alloc(s, ReqKind::GetAddrInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             ptr::null()
         } else {
             getaddrinfo_cb as *const c_void
         };
-        let ret = libuv::uv_getaddrinfo((*ctx).loop_, raw_req, cb, node, service, hints_ptr);
+        let ret = libuv::uv_getaddrinfo(loop_, r.native().as_ptr(), cb, node, service, hints_ptr);
         if ret < 0 {
-            return req::finish_submit(s, raw_req, ret);
+            return req::finish_submit(s, &r, ret);
         }
         if cb_ref == NOREF {
-            let ai = (*raw_req.cast::<UvGetAddrInfo>()).addrinfo;
-            let data = req::detach(raw_req);
+            let ai = (*r.native().as_ptr().cast::<UvGetAddrInfo>()).addrinfo;
+            r.detach();
             s.set_top(-2);
             push_addrinfo_list(s, ai.cast());
             if !ai.is_null() {
                 libuv::uv_freeaddrinfo(ai.cast());
             }
-            if let Some(owned) = data {
-                req::cleanup(s, *owned);
-            }
+            r.cleanup(s);
         }
     }
     1
 }
 
-unsafe extern "C" fn getnameinfo_cb(
-    raw_req: *mut c_void,
+extern "C-unwind" fn getnameinfo_cb(
+    raw_req: Req<'_>,
     status: i32,
-    hostname: *const c_char,
-    service: *const c_char,
+    hostname: Option<Text<'_>>,
+    service: Option<Text<'_>>,
 ) {
-    // SAFETY: `raw_req` was created by `req::alloc` in `luv_getnameinfo`.
-    unsafe {
-        let data = req::data(raw_req);
-        if data.is_null() {
-            return;
-        }
-        let s = LuvStack::from_raw((*(*data).ctx).state);
-        let nargs = if status < 0 {
-            s.push_status(status);
-            1
-        } else {
-            s.push_nil();
-            if hostname.is_null() {
-                s.push_nil();
-            } else {
-                s.push_cstr(CStr::from_ptr(hostname));
+    let Some(data) = req::ReqData::of(raw_req) else {
+        return;
+    };
+    let s = data.stack();
+    let nargs = if status < 0 {
+        s.push_status(status);
+        1
+    } else {
+        s.push_nil();
+        for text in [hostname, service] {
+            match text {
+                Some(text) => s.push_bytes(text.to_bytes()),
+                None => s.push_nil(),
             }
-            if service.is_null() {
-                s.push_nil();
-            } else {
-                s.push_cstr(CStr::from_ptr(service));
-            }
-            3
-        };
-        req::fulfill(s, &*data, nargs);
-        if let Some(owned) = req::detach(raw_req) {
-            req::cleanup(s, *owned);
         }
-    }
+        3
+    };
+    data.fulfill(nargs);
+    data.detach();
+    data.cleanup(s);
 }
 
 fn luv_getnameinfo(s: LuvStack) -> i32 {
@@ -339,33 +326,26 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
     }
 
     // SAFETY: `s.raw()` is a live Lua state; `storage` is initialized and rooted on stack.
-    unsafe {
-        let ctx = context(s);
-        let cb_ref = req::continuation(s, 2);
-        let raw_req = req::alloc(s, ReqKind::GetNameInfo, cb_ref);
-        let cb = if cb_ref == NOREF {
-            None
-        } else {
-            Some(
-                getnameinfo_cb
-                    as unsafe extern "C" fn(*mut c_void, i32, *const c_char, *const c_char),
-            )
-        };
-        let ret = libuv::uv_getnameinfo((*ctx).loop_, raw_req, cb, (&raw const storage).cast(), 0);
-        if ret < 0 {
-            return req::finish_submit(s, raw_req, ret);
+    let loop_ = context(s).get().open_loop(s);
+    let cb_ref = req::continuation(s, 2);
+    let r = req::alloc(s, ReqKind::GetNameInfo, cb_ref);
+    let cb = (cb_ref != NOREF).then_some(getnameinfo_cb as OnName);
+    // SAFETY: the request is new, and rooted until the callback ran. libuv copies the address.
+    let status = unsafe { native::uv_getnameinfo(loop_, r.native(), cb, &storage, 0) };
+    if status < 0 {
+        return req::finish_submit(s, &r, status);
+    }
+    if cb_ref == NOREF {
+        r.detach();
+        s.set_top(-2);
+        // SAFETY: a completed `uv_getnameinfo` request, which the registry roots until `cleanup`.
+        let info = unsafe { &*r.native().as_ptr().cast::<UvGetNameInfo>() };
+        for text in [&info.host[..], &info.service[..]] {
+            let bytes = text.iter().map(|&c| c as u8).take_while(|&c| c != 0);
+            s.push_bytes(&bytes.collect::<Vec<_>>());
         }
-        if cb_ref == NOREF {
-            let gni = &*raw_req.cast::<UvGetNameInfo>();
-            let data = req::detach(raw_req);
-            s.set_top(-2);
-            s.push_cstr(CStr::from_ptr(gni.host.as_ptr()));
-            s.push_cstr(CStr::from_ptr(gni.service.as_ptr()));
-            if let Some(owned) = data {
-                req::cleanup(s, *owned);
-            }
-            return 2;
-        }
+        r.cleanup(s);
+        return 2;
     }
     1
 }

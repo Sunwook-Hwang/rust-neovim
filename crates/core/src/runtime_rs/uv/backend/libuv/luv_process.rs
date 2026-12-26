@@ -1,10 +1,7 @@
 //! Native process options for Lua-owned streams and process handles.
 
-use super::{
-    legacy, luv_handle,
-    process::{Options, StdioData},
-};
-use crate::ffi::libuv as uv;
+pub use super::process::Options;
+use super::{legacy, luv_handle, process::StdioData};
 use crate::runtime_rs::uv::error::UvError;
 use core::{
     ffi::{c_char, c_void},
@@ -15,8 +12,8 @@ pub use super::{legacy::disable_stdio_inheritance, process::Stdio};
 pub type Exit = unsafe extern "C-unwind" fn(*mut c_void, i64, i32);
 pub type SpawnOptions = Options<Exit>;
 
-impl Options<Exit> {
-    pub fn for_lua(file: *const c_char, exit: Exit) -> Self {
+impl<E> Options<E> {
+    pub fn for_lua(file: *const c_char, exit: E) -> Self {
         Self {
             exit,
             file,
@@ -83,14 +80,10 @@ pub unsafe fn prepare(h: *mut c_void) {
     unsafe { (&raw mut (*h.cast::<HandlePrefix>()).kind).write(10) };
 }
 
-pub unsafe fn spawn(loop_: *mut c_void, h: *mut c_void, options: &SpawnOptions) -> i32 {
+pub unsafe fn spawn<E>(loop_: *mut c_void, h: *mut c_void, options: &Options<E>) -> i32 {
     // SAFETY: the native options, argument pointers and streams remain live throughout the call.
     unsafe { legacy::spawn_process(loop_, h, (&raw const *options).cast()) }
 }
-
-pub use uv::uv_process_get_pid as pid;
-
-pub use uv::uv_process_kill as kill_process;
 
 pub fn kill(pid: i32, sig: i32) -> i32 {
     crate::runtime_rs::uv::native::helpers::uv_kill(pid, sig)
