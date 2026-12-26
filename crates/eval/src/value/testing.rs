@@ -2,6 +2,8 @@
 use super::*;
 use crate::value::TypedPayload;
 use crate::value::arg_check::ArgType;
+use crate::value::expression::evaluator::pattern_match;
+use core::ffi::CStr;
 mod retired;
 
 const EQUALFILE_ERROR_MAX_BYTES: usize = 1024;
@@ -57,8 +59,11 @@ pub(super) unsafe fn reovim_testing_match(args: *mut Value, kind: i32) -> i32 {
         let text = reovim_tv_get_string_buf_chk(args.add(1), second.as_mut_ptr());
         if !pattern.is_null()
             && !text.is_null()
-            && expression::evaluator::reovim_pattern_match(pattern, text, false)
-                != i32::from(kind == 2)
+            && pattern_match(
+                CStr::from_ptr(pattern.cast()),
+                CStr::from_ptr(text.cast()),
+                false,
+            ) != (kind == 2)
         {
             fail(args.add(2), ptr::null(), args, args.add(1), kind)
         } else {
@@ -727,7 +732,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 let mut index = 1usize;
                 let assert_msg = reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.get();
                 let assert_context = reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT.get();
-                let context = assert_context
+                let context: *mut u8 = assert_context
                     .as_deref()
                     .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
                 let mut actual: *const u8 = assert_msg
@@ -756,7 +761,11 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     if expected.is_null() {
                         break 'check;
                     }
-                    if expression::evaluator::reovim_pattern_match(expected, actual, false) == 0 {
+                    if !pattern_match(
+                        CStr::from_ptr(expected.cast()),
+                        CStr::from_ptr(actual.cast()),
+                        false,
+                    ) {
                         found = true;
                         expected_string = expected;
                     } else if let Some(second) = (*list).find(1) {
@@ -767,7 +776,11 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         if last.is_null() {
                             break 'check;
                         }
-                        if expression::evaluator::reovim_pattern_match(last, actual, false) == 0 {
+                        if !pattern_match(
+                            CStr::from_ptr(last.cast()),
+                            CStr::from_ptr(actual.cast()),
+                            false,
+                        ) {
                             found = true;
                             expected_string = last;
                         }
@@ -795,8 +808,11 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         }
                         let pattern = (*args.add(4)).text_ptr();
                         if !pattern.is_null()
-                            && expression::evaluator::reovim_pattern_match(pattern, context, false)
-                                == 0
+                            && !pattern_match(
+                                CStr::from_ptr(pattern.cast()),
+                                CStr::from_ptr(context.cast()),
+                                false,
+                            )
                         {
                             found = true;
                             index = 4;

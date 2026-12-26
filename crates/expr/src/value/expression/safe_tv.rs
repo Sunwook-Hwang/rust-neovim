@@ -130,6 +130,24 @@ pub(crate) fn get_float_checked(v: &Value) -> Option<f64> {
     }
 }
 
+/// `tv_get_float()`: a value that is no number reports its error and counts as `0.0`.
+pub(crate) fn get_float(v: &Value) -> f64 {
+    match v.payload() {
+        TypedPayload::Number(number) => number as f64,
+        TypedPayload::Float(float) => float,
+        TypedPayload::Unknown => {
+            emit_internal_error(c"tv_get_float(UNKNOWN)");
+            0.0
+        }
+        _ => {
+            if let Some(error) = crate::value::float_conversion_error(v.kind) {
+                emit_error(error);
+            }
+            0.0
+        }
+    }
+}
+
 /// Converts `v` to `i64` using `tv_get_number_chk(tv, NULL)`: `-1` on error.
 #[inline]
 pub(crate) fn number_or_minus_one(v: &Value) -> i64 {

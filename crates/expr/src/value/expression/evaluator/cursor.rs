@@ -58,11 +58,12 @@ fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {
 
 use crate::value::expression::tv_get_lnum;
 
-fn list2fpos(
+/// `list2fpos()`: reads the position in the list `arg`; false when it is none.
+pub fn list2fpos(
     arg: &Value,
     pos: &mut Position,
     number: Option<&mut i32>,
-    wanted: &mut i32,
+    wanted: Option<&mut i32>,
     charcol: bool,
 ) -> bool {
     let curbuf_nr = crate::value::window::host::curbuf_live().map_or(0, |b| b.number());
@@ -82,7 +83,7 @@ fn list2fpos(
         arg,
         pos,
         number,
-        Some(wanted),
+        wanted,
         curbuf_nr,
         charcol.then_some(&resolve as &dyn Fn(i32, i32, i32) -> Option<i32>),
     )
@@ -284,7 +285,13 @@ fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
     let mut pos = Position::default();
     let mut number = 0;
     let mut wanted = -1;
-    if !list2fpos(arg1, &mut pos, Some(&mut number), &mut wanted, charpos) {
+    if !list2fpos(
+        arg1,
+        &mut pos,
+        Some(&mut number),
+        Some(&mut wanted),
+        charpos,
+    ) {
         return;
     }
     pos.column = clamp_one_based_col(pos.column);
@@ -349,7 +356,7 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
     if args[0].kind == LIST {
         let mut pos = Position::default();
         let mut wanted = -1;
-        if !list2fpos(&args[0], &mut pos, None, &mut wanted, charcol) {
+        if !list2fpos(&args[0], &mut pos, None, Some(&mut wanted), charcol) {
             safe_tv::emit_error(c"E474: Invalid argument");
             return;
         }

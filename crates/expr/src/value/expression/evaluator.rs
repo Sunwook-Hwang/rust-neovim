@@ -1041,9 +1041,7 @@ fn eval4(
     if !is_evaluating(context.as_deref()) {
         return true;
     }
-    // SAFETY: both are live values.
-    let compared =
-        unsafe { typval_compare(e, ret, &mut second, parsed.op as i32, ignore_case) != 0 };
+    let compared = compare_values(ret, &second, Some(parsed.op), ignore_case);
     safe_tv::clear_val(&mut second);
     compared
 }
@@ -1998,7 +1996,7 @@ fn compare_number_values(a: &Value, b: &Value, op: Option<CompareOp>) -> bool {
 
 #[inline]
 fn compare_regex_cstr(sa: &CStr, sb: &CStr, op: Option<CompareOp>, ic: bool) -> bool {
-    let matches = pattern_match_cstr(sb, sa, ic);
+    let matches = pattern_match(sb, sa, ic);
     if op == Some(CompareOp::NoMatch) {
         !matches
     } else {
@@ -2006,139 +2004,140 @@ fn compare_regex_cstr(sa: &CStr, sb: &CStr, op: Option<CompareOp>, ic: bool) -> 
     }
 }
 
-evaluation!(typval_compare, reovim_typval_compare, (e, a: *mut Value, b: *mut Value, kind: i32, ic: bool) -> i32, {
-    // SAFETY: container identity and value comparisons use active union members; operand a is released once.
-    unsafe {
-        let a_ref = &*a;
-        let b_ref = &*b;
-        let op = CompareOp::from_raw(kind);
-        let identity = op.is_some_and(CompareOp::is_identity);
-        let mut n;
-        if identity && a_ref.kind != b_ref.kind {
-            n = op == Some(CompareOp::IsNot);
-        } else if let Some(container) = ContainerKind::from_pair(a_ref.kind, b_ref.kind) {
-            if identity {
-                n = a_ref.kind == b_ref.kind && a_ref.identity() == b_ref.identity();
-                if op == Some(CompareOp::IsNot) {
-                    n = !n;
-                }
-            } else if a_ref.kind != b_ref.kind || !matches!(op, Some(CompareOp::Eq | CompareOp::Ne)) {
-                safe_tv::emit_error(container.mismatch_or_op_error(a_ref.kind != b_ref.kind));
-                TypvalMut::from_mut(&mut *a).clear();
-                return 0;
-            } else {
-                n = match container {
+/// `typval_compare()`: puts the result of `a op b` in `a`, whose value is released; false after an
+/// error.
+fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool) -> bool {
+    let a_ref = &*a;
+    let identity = op.is_some_and(CompareOp::is_identity);
+    let mut n;
+    if identity && a_ref.kind != b_ref.kind {
+        n = op == Some(CompareOp::IsNot);
+    } else if let Some(container) = ContainerKind::from_pair(a_ref.kind, b_ref.kind) {
+        if identity {
+            n = a_ref.kind == b_ref.kind && a_ref.identity() == b_ref.identity();
+            if op == Some(CompareOp::IsNot) {
+                n = !n;
+            }
+        } else if a_ref.kind != b_ref.kind || !matches!(op, Some(CompareOp::Eq | CompareOp::Ne)) {
+            safe_tv::emit_error(container.mismatch_or_op_error(a_ref.kind != b_ref.kind));
+            safe_tv::clear_val(a);
+            return false;
+        } else {
+            // SAFETY: both are live values that hold containers of this kind.
+            n = unsafe {
+                match container {
                     ContainerKind::Blob => blob_equal(a_ref.blob_ptr(), b_ref.blob_ptr()),
                     ContainerKind::List => list_equal(a_ref.list_ptr(), b_ref.list_ptr(), ic),
                     ContainerKind::Dict => dict_equal(a_ref.dict_ptr(), b_ref.dict_ptr(), ic),
-                };
-                if op == Some(CompareOp::Ne) {
-                    n = !n;
                 }
-            }
-        } else if matches!(a_ref.kind, FUNC | PARTIAL) || matches!(b_ref.kind, FUNC | PARTIAL) {
-            if !matches!(
-                op,
-                Some(CompareOp::Eq | CompareOp::Ne | CompareOp::Is | CompareOp::IsNot)
-            ) {
-                safe_tv::emit_error(c"E694: Invalid operation for Funcrefs");
-                TypvalMut::from_mut(&mut *a).clear();
-                return 0;
-            }
-            let a_partial = TypvalRef::from_ref(a_ref).as_partial_ptr();
-            let b_partial = TypvalRef::from_ref(b_ref).as_partial_ptr();
-            if (a_ref.kind == PARTIAL && a_partial.is_none())
-                || (b_ref.kind == PARTIAL && b_partial.is_none())
-            {
-                n = a_ref.identity() == b_ref.identity();
-            } else if identity {
-                n = if a_ref.kind == FUNC && b_ref.kind == FUNC {
-                    safe_tv::values_equal(a_ref, b_ref, ic)
-                } else {
-                    a_ref.kind == PARTIAL && b_ref.kind == PARTIAL && a_partial == b_partial
-                };
-            } else {
-                n = safe_tv::values_equal(a_ref, b_ref, ic);
-            }
-            if matches!(op, Some(CompareOp::Ne | CompareOp::IsNot)) {
+            };
+            if op == Some(CompareOp::Ne) {
                 n = !n;
             }
-        } else if (a_ref.kind == FLOAT || b_ref.kind == FLOAT) && !op.is_some_and(CompareOp::is_regex) {
-            n = op.is_some_and(|o| o.apply_ord(value_float(a), value_float(b)));
-        } else if (a_ref.kind == NUMBER || b_ref.kind == NUMBER) && !op.is_some_and(CompareOp::is_regex) {
-            n = compare_number_values(a_ref, b_ref, op);
-        } else {
-            let mut ba = [0u8; 65];
-            let mut bb = [0u8; 65];
-            let sa = safe_tv::get_string_buf(a_ref, &mut ba).unwrap_or(c"");
-            let sb = safe_tv::get_string_buf(b_ref, &mut bb).unwrap_or(c"");
-            n = if op.is_some_and(CompareOp::is_regex) {
-                compare_regex_cstr(sa, sb, op, ic)
+        }
+    } else if matches!(a_ref.kind, FUNC | PARTIAL) || matches!(b_ref.kind, FUNC | PARTIAL) {
+        if !matches!(
+            op,
+            Some(CompareOp::Eq | CompareOp::Ne | CompareOp::Is | CompareOp::IsNot)
+        ) {
+            safe_tv::emit_error(c"E694: Invalid operation for Funcrefs");
+            safe_tv::clear_val(a);
+            return false;
+        }
+        let a_partial = TypvalRef::from_ref(a_ref).as_partial_ptr();
+        let b_partial = TypvalRef::from_ref(b_ref).as_partial_ptr();
+        if (a_ref.kind == PARTIAL && a_partial.is_none())
+            || (b_ref.kind == PARTIAL && b_partial.is_none())
+        {
+            n = a_ref.identity() == b_ref.identity();
+        } else if identity {
+            n = if a_ref.kind == FUNC && b_ref.kind == FUNC {
+                safe_tv::values_equal(a_ref, b_ref, ic)
             } else {
-                let cmp = crate::value::mbyte::retired::mb_strcmp_ic(
-                    ic,
-                    sa.as_ptr().cast(),
-                    sb.as_ptr().cast(),
-                );
-                op.is_some_and(|o| o.apply_ord(cmp, 0))
+                a_ref.kind == PARTIAL && b_ref.kind == PARTIAL && a_partial == b_partial
             };
+        } else {
+            n = safe_tv::values_equal(a_ref, b_ref, ic);
         }
-        TypvalMut::from_mut(&mut *a).clear();
-        ValueMut::from_value(&mut *a).set_number(i64::from(n));
-        1
+        if matches!(op, Some(CompareOp::Ne | CompareOp::IsNot)) {
+            n = !n;
+        }
+    } else if (a_ref.kind == FLOAT || b_ref.kind == FLOAT) && !op.is_some_and(CompareOp::is_regex) {
+        n = op.is_some_and(|o| o.apply_ord(safe_tv::get_float(a_ref), safe_tv::get_float(b_ref)));
+    } else if (a_ref.kind == NUMBER || b_ref.kind == NUMBER) && !op.is_some_and(CompareOp::is_regex)
+    {
+        n = compare_number_values(a_ref, b_ref, op);
+    } else {
+        let mut ba = [0u8; 65];
+        let mut bb = [0u8; 65];
+        let sa = safe_tv::get_string_buf(a_ref, &mut ba).unwrap_or(c"");
+        let sb = safe_tv::get_string_buf(b_ref, &mut bb).unwrap_or(c"");
+        n = if op.is_some_and(CompareOp::is_regex) {
+            compare_regex_cstr(sa, sb, op, ic)
+        } else {
+            let cmp = if ic {
+                reovim_base::text_unicode::utf_casecmp(sa.to_bytes(), sb.to_bytes())
+            } else {
+                sa.cmp(sb) as i32
+            };
+            op.is_some_and(|o| o.apply_ord(cmp, 0))
+        };
     }
-});
-evaluation!(func_equal, reovim_func_equal, (e, a: *mut Value, b: *mut Value, ic: bool) -> bool, {
-    // SAFETY: existing contract excludes NULL partials; compare captured names, dicts and argument arrays.
-    unsafe {
-        let a_ref = &*a;
-        let b_ref = &*b;
-        let a_partial = a_ref.as_partial();
-        let b_partial = b_ref.as_partial();
-        // C `func_equal`: a NULL or empty name compares as "no name".
-        fn partial_bytes(partial: Option<&Partial>) -> Option<&[u8]> {
-            partial.map(|partial| partial.name().to_bytes())
-        }
-        let name_a = if a_ref.kind == FUNC {
-            TypvalRef::from_ref(a_ref).as_func_name().map(CStr::to_bytes)
-        } else {
-            partial_bytes(a_partial)
-        };
-        let name_b = if b_ref.kind == FUNC {
-            TypvalRef::from_ref(b_ref).as_func_name().map(CStr::to_bytes)
-        } else {
-            partial_bytes(b_partial)
-        };
-        if name_a.filter(|n| !n.is_empty()) != name_b.filter(|n| !n.is_empty()) {
+    safe_tv::clear_val(a);
+    ValueMut::from_value(a).set_number(i64::from(n));
+    true
+}
+/// `func_equal()`: whether two Funcrefs, of which none is a null Partial, are equal.
+pub fn functions_equal(a_ref: &Value, b_ref: &Value, ic: bool) -> bool {
+    let a_partial = a_ref.as_partial();
+    let b_partial = b_ref.as_partial();
+    // C `func_equal`: a NULL or empty name compares as "no name".
+    fn partial_bytes(partial: Option<&Partial>) -> Option<&[u8]> {
+        partial.map(|partial| partial.name().to_bytes())
+    }
+    let name_a = if a_ref.kind == FUNC {
+        TypvalRef::from_ref(a_ref)
+            .as_func_name()
+            .map(CStr::to_bytes)
+    } else {
+        partial_bytes(a_partial)
+    };
+    let name_b = if b_ref.kind == FUNC {
+        TypvalRef::from_ref(b_ref)
+            .as_func_name()
+            .map(CStr::to_bytes)
+    } else {
+        partial_bytes(b_partial)
+    };
+    if name_a.filter(|n| !n.is_empty()) != name_b.filter(|n| !n.is_empty()) {
+        return false;
+    }
+    let dict_of = |partial: Option<&Partial>| {
+        partial
+            .and_then(|p| p.dict.as_ref())
+            .map_or(ptr::null_mut(), OwnedDict::as_ptr)
+    };
+    let (da, db) = (dict_of(a_partial), dict_of(b_partial));
+    if da.is_null() || db.is_null() {
+        if da != db {
             return false;
         }
-        let dict_of = |partial: Option<&Partial>| {
-            partial.and_then(|p| p.dict.as_ref()).map_or(ptr::null_mut(), OwnedDict::as_ptr)
-        };
-        let (da, db) = (dict_of(a_partial), dict_of(b_partial));
-        if da.is_null() || db.is_null() {
-            if da != db {
-                return false;
-            }
-        } else if !dict_equal(da, db, ic) {
-            return false;
-        }
-        let args_a = a_partial.map_or(&[][..], |p| &p.args);
-        let args_b = b_partial.map_or(&[][..], |p| &p.args);
-        args_a.len() == args_b.len()
-            && args_a.iter().zip(args_b).all(|(va, vb)| safe_tv::values_equal(va, vb, ic))
+    // SAFETY: the partials hold both dictionaries.
+    } else if unsafe { !dict_equal(da, db, ic) } {
+        return false;
     }
-});
-#[inline]
-fn pattern_match_cstr(pattern: &CStr, text: &CStr, ic: bool) -> bool {
+    let args_a = a_partial.map_or(&[][..], |p| &p.args);
+    let args_b = b_partial.map_or(&[][..], |p| &p.args);
+    args_a.len() == args_b.len()
+        && args_a
+            .iter()
+            .zip(args_b)
+            .all(|(va, vb)| safe_tv::values_equal(va, vb, ic))
+}
+/// `pattern_match()`: whether `pattern` matches somewhere in `text`.
+pub fn pattern_match(pattern: &CStr, text: &CStr, ic: bool) -> bool {
     CompiledRegex::compile(pattern, ic).is_some_and(|mut reg| reg.exec_at(text, 0, 0).is_some())
 }
-
-evaluation!(pattern_match, reovim_pattern_match, (_e, pattern: *const u8, text: *const u8, ic: bool) -> i32, {
-    // SAFETY: `pattern` and `text` are valid NUL-terminated C strings per the caller contract.
-    let (pat, txt) = unsafe { (CStr::from_ptr(pattern.cast()), CStr::from_ptr(text.cast())) };
-    i32::from(pattern_match_cstr(pat, txt, ic))
-});
 
 #[inline]
 fn lookup(table: &HashTable, key: &[u8]) -> *mut HashItem {
@@ -3454,33 +3453,6 @@ fn list2fpos_val(
     true
 }
 
-evaluation!(list2fpos, reovim_list2fpos, (_e, arg: *mut Value, position: *mut Position, number: *mut i32, wanted: *mut i32, charcol: bool) -> i32, {
-    // SAFETY: `arg`, `position`, and optional `number`/`wanted` pointers satisfy the C contract.
-    unsafe {
-        let curbuf_nr = crate::value::window::host::curbuf_live().map_or(0, |b| b.number());
-        let resolve = |buf_nr: i32, line: i32, column: i32| -> Option<i32> {
-            let buffer = eval_host::find_buffer(buf_nr);
-            let buf_ref = reovim_state::typed_refs::BufferRef::from_raw(buffer)?;
-            if buf_ref.read(reovim_state::typed_refs::buf::MEMFILE).is_null() {
-                return None;
-            }
-            let target_line = if line == 0 {
-                eval_host::cursor_line()
-            } else {
-                line
-            };
-            Some(parser::reovim_buf_charidx_to_byteidx(buffer, target_line, column).wrapping_add(1))
-        };
-        i32::from(list2fpos_val(
-            &*arg,
-            &mut *position,
-            number.as_mut(),
-            wanted.as_mut(),
-            curbuf_nr,
-            charcol.then_some(&resolve as &dyn Fn(i32, i32, i32) -> Option<i32>),
-        ))
-    }
-});
 thread_local! {
     static VARIABLE_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
 }

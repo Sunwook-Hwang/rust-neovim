@@ -286,8 +286,7 @@ pub(super) fn tv_copy(src: &Value, dst: &mut Value) {
 
 #[inline]
 pub(super) fn tv_compare(lhs: &mut Value, rhs: &mut Value, kind: i32, ic: bool) -> bool {
-    // SAFETY: `lhs` and `rhs` are valid `Value` references on the editor main thread.
-    unsafe { reovim_typval_compare(lhs, rhs, kind, ic) != 0 }
+    super::compare_values(lhs, rhs, CompareOp::from_raw(kind), ic)
 }
 
 pub(super) fn emit_funcname_error(message: &CStr, key: &CStr) {

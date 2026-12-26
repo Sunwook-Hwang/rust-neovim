@@ -455,16 +455,9 @@ fn find_in_table(
                             EvalOutcome::Changed
                         }
                         (Some(mut curr), Some(prev)) => {
-                            // SAFETY: both are live values, and the comparison only reads `prev`.
-                            let compared = unsafe {
-                                reovim_typval_compare(
-                                    &mut curr.0,
-                                    &mut prev.0,
-                                    CompareOp::Is as i32,
-                                    false,
-                                )
-                            };
-                            let differs = compared == 1 && curr.0.as_number() == Some(0);
+                            let op = Some(CompareOp::Is);
+                            let compared = super::compare_values(&mut curr.0, &prev.0, op, false);
+                            let differs = compared && curr.0.as_number() == Some(0);
                             if differs {
                                 retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
                                 EvalOutcome::NeedsReeval

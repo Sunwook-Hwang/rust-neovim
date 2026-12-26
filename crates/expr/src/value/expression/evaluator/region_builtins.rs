@@ -195,8 +195,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
     {
         return None;
     }
-    let mut first = zero();
-    let mut last = zero();
+    let (mut first, mut last);
     let mut inclusive = true;
     let mut operator = empty_operator_args();
 
@@ -205,24 +204,19 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
     unsafe {
         let mut number1 = -1;
         let mut number2 = -1;
-        if reovim_list2fpos(
-            &mut args[0],
-            ptr::from_mut(&mut first).cast(),
-            &mut number1,
-            ptr::null_mut(),
-            false,
-        ) != 1
-            || reovim_list2fpos(
-                &mut args[1],
-                ptr::from_mut(&mut last).cast(),
-                &mut number2,
-                ptr::null_mut(),
-                false,
-            ) != 1
+        let (mut from, mut to) = (Position::default(), Position::default());
+        if !cursor::list2fpos(&args[0], &mut from, Some(&mut number1), None, false)
+            || !cursor::list2fpos(&args[1], &mut to, Some(&mut number2), None, false)
             || number1 != number2
         {
             return None;
         }
+        let of = |at: Position| Pos {
+            line: at.line,
+            col: at.column,
+            extra: at.added,
+        };
+        (first, last) = (of(from), of(to));
         let default_excl = reovim_base::option_values::SELECTION.first_byte() == b'e';
         let mut type_buf = [0u8; 65];
         let (exclusive, sel_type_cstr) = if let Some(arg2) = args.get(2)
