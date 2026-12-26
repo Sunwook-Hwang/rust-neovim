@@ -263,10 +263,6 @@ pub mod vim_hf {
         ([2, 4])
     }
     #[inline(always)]
-    pub(crate) fn terminal_callbacks() -> *const channel::TerminalOptions {
-        (&raw const TERMINAL_CALLBACKS.0)
-    }
-    #[inline(always)]
     pub(crate) fn statusline_bits() -> [u64; 3] {
         ([4, 128, 8])
     }
@@ -2078,14 +2074,22 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
         ch.byte_add(channel::INTERNAL_CLOSED)
             .cast::<bool>()
             .write(false);
-        let mut options = ptr::read(vim_hf::terminal_callbacks());
-        options.data = ch;
+        let mut options = channel::TerminalOptions {
+            data: ch,
+            width: 0,
+            height: 0,
+            pause: term_pause,
+            write: term_write,
+            resize: term_resize,
+            resume: term_resume,
+            close: term_close,
+            force_crlf: opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf,
+        };
         if let Some(cwin) = crate::value::window::host::curwin_live() {
             options.width =
                 (cwin.view_width() - crate::cursor::viewport::col_off(cwin)).max(0) as u16;
             options.height = cwin.view_height() as u16;
         }
-        options.force_crlf = opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf;
         let mut contents = crate::decoration::NativeVec::<u8> {
             size: 0,
             capacity: 0,
@@ -2504,19 +2508,6 @@ fn process_info(pid: i32, arena: *mut Arena) -> Dict {
 }
 // C `DLOG` compiles to nothing outside Debug builds (no NVIM_LOG_DEBUG).
 fn process_fallback_log() {}
-pub struct SyncTerminalOptions(pub channel::TerminalOptions);
-unsafe impl Sync for SyncTerminalOptions {}
-static TERMINAL_CALLBACKS: SyncTerminalOptions = SyncTerminalOptions(channel::TerminalOptions {
-    data: ptr::null_mut(),
-    width: 0,
-    height: 0,
-    pause: term_pause,
-    write: term_write,
-    resize: term_resize,
-    resume: term_resume,
-    close: term_close,
-    force_crlf: false,
-});
 // Integer fields mirror the C initializer expressions (offsetof/enums/keyset bits);
 // tests/api_retired_vim_verify.py checks every one against the C headers.
 /// C `MAXPATHL` stack scratch for `nvim_set_current_dir` (asserted by the retirement test).

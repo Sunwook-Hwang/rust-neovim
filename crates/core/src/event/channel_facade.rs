@@ -7,7 +7,6 @@
 )]
 
 use crate::upcalls_events as ue;
-use core::ffi::c_void;
 
 pub const ID: usize = 0;
 pub const INTERNAL_CB: usize = 32;
@@ -17,19 +16,7 @@ pub const RPC_OFFSET: usize = 1760;
 pub const TERM: usize = 1848;
 pub const NO_REF: i32 = -2;
 
-#[repr(C)]
-pub struct TerminalOptions {
-    pub data: *mut c_void,
-    pub width: u16,
-    pub height: u16,
-    pub pause: unsafe extern "C" fn(bool, *mut c_void),
-    pub write: unsafe extern "C" fn(*const u8, usize, *mut c_void),
-    pub resize: unsafe extern "C" fn(u16, u16, *mut c_void),
-    pub resume: unsafe extern "C" fn(*mut c_void),
-    pub close: unsafe extern "C" fn(*mut c_void),
-    pub force_crlf: bool,
-}
-
+pub use crate::value::abi_types::TerminalOptions;
 pub use ue::{
     reovim_upcall_ev_ch_all_info_native as reovim_channel_all_info_native,
     reovim_upcall_ev_ch_all_info_native as reovim_channel_channel_all_info,
@@ -78,25 +65,10 @@ pub mod retired {
     };
 
     pub use crate::upcalls_l6_grid::{
+        reovim_upcall_l6g_terminal_alloc as terminal_alloc,
         reovim_upcall_l6g_terminal_buf as terminal_buf,
         reovim_upcall_l6g_terminal_destroy as terminal_destroy,
     };
-
-    pub unsafe fn terminal_alloc(
-        buf: *mut core::ffi::c_void,
-        opts: super::TerminalOptions,
-    ) -> *mut core::ffi::c_void {
-        // SAFETY: `TerminalOptions` has identical `#[repr(C)]` layout to `abi_types::TerminalOptions`.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(
-                buf,
-                core::mem::transmute::<
-                    super::TerminalOptions,
-                    crate::value::abi_types::TerminalOptions,
-                >(opts),
-            )
-        }
-    }
 
     pub unsafe extern "C" fn reovim_channel_autocmd(
         event: i32,

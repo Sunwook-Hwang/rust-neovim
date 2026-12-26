@@ -419,17 +419,18 @@ pub struct GridView {
     pub col: i32,
 }
 
+/// The job of a terminal: its size, and what the terminal calls with `data`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct TerminalOptions {
     pub data: *mut c_void,
     pub width: u16,
     pub height: u16,
-    pub read_pause_cb: *mut c_void,
-    pub write_cb: *mut c_void,
-    pub resize_cb: *mut c_void,
-    pub resume_cb: *mut c_void,
-    pub close_cb: *mut c_void,
+    pub pause: unsafe extern "C" fn(bool, *mut c_void),
+    pub write: unsafe extern "C" fn(*const u8, usize, *mut c_void),
+    pub resize: unsafe extern "C" fn(u16, u16, *mut c_void),
+    pub resume: unsafe extern "C" fn(*mut c_void),
+    pub close: unsafe extern "C" fn(*mut c_void),
     pub force_crlf: bool,
 }
 

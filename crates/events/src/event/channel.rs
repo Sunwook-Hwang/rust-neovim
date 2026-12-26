@@ -1276,11 +1276,11 @@ pub(crate) fn terminal_alloc(buf: *mut c_void, ch: Channel) {
             data: ch,
             width,
             height,
-            read_pause_cb: term_pause as *const () as *mut c_void,
-            write_cb: term_write as *const () as *mut c_void,
-            resize_cb: term_resize as *const () as *mut c_void,
-            resume_cb: term_resume as *const () as *mut c_void,
-            close_cb: term_close as *const () as *mut c_void,
+            pause: term_pause,
+            write: term_write,
+            resize: term_resize,
+            resume: term_resume,
+            close: term_close,
             force_crlf: false,
         };
         if let Some(mut live_buf) = LiveBufferMut::from_raw(buf) {

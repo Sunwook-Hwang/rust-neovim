@@ -64,13 +64,9 @@ pub use crate::value::abi_types::TerminalOptions;
 /// # Safety
 /// `buf` is a live buffer, and `opts` holds the callbacks of a job with their `data`.
 pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) -> Terminal {
-    // SAFETY: both types are the C `TerminalOptions`; one names its callbacks as untyped pointers.
-    let job = unsafe {
-        core::mem::transmute::<TerminalOptions, crate::event::channel::TerminalOptions>(opts)
-    };
     // SAFETY: the caller's contract.
     let buffer = unsafe { LiveBufferMut::from_raw(buf) }.expect("a live buffer");
-    owner::alloc(buffer, job)
+    owner::alloc(buffer, opts)
 }
 
 /// # Safety
