@@ -311,7 +311,9 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     _ => viewport::scroll::scroll_cursor_top(curwin(), 0, true),
                 }
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin(), 10);
-                crate::value::window::reovim_set_fraction(win());
+                crate::value::window::set_fraction_opt(
+                    crate::value::window::host::curwin_live_mut(),
+                );
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
                 if matches!(key, Some(b'H' | b'L')) {

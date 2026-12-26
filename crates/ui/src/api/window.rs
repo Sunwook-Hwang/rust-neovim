@@ -266,8 +266,7 @@ fn emit_cmdwin_error(e: &mut Error) {
 }
 
 fn win_set_buf_live(win: LiveWindow<'_>, buf: LiveBuffer<'_>, e: &mut Error) {
-    // SAFETY: `win` and `buf` are live window and buffer handles on the main thread.
-    unsafe { window::reovim_win_set_buf(win.as_ptr(), buf.as_ptr(), ptr::from_mut(e).cast()) };
+    window::win_set_buf(Some(win), Some(buf), Some(e));
 }
 
 fn redraw_window_later(win: &mut LiveWindowMut<'_>, kind: i32) {
@@ -819,8 +818,7 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
     }
     if reovim_base::live_state::current_tab() == Some(t) {
         with_try(e, || {
-            // SAFETY: `w` is a live window in the current tabpage inside a try block.
-            unsafe { window::reovim_win_goto(w.as_ptr()) };
+            window::win_goto(Some(w));
         });
     } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw()) {
         t.set_prev_win(t.current_win().and_then(LiveWindow::id));

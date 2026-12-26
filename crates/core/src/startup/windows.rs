@@ -132,11 +132,10 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                 }
                 reovim_base::editor_globals::set_swap_exists_action(1);
                 set_buflisted(1);
-                open_buffer(false, ptr::null_mut(), 0);
+                open_buffer(false, None, 0);
                 if reovim_base::editor_globals::swap_exists_action() == 2 {
                     quit_if_last();
-                    let curbuf = win_host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-                    setfname(curbuf, ptr::null_mut(), ptr::null_mut(), false);
+                    setfname(win_host::curbuf_live_mut(), None, None, false);
                     if let Some(mut live_w) = win_host::curwin_live_mut() {
                         live_w.write(wf::ARG_INDEX, -1);
                     }
@@ -173,7 +172,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
         if let Some(w) = win_host::curwin_live()
             && w.read(wf::ARG_INDEX) == -1
         {
-            win_close(w.as_ptr(), true, false);
+            win_close(Some(w), true, false);
             advance = false;
         }
         let mut arg = 1;
@@ -182,7 +181,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                 && w.read(wf::ARG_INDEX) == -1
             {
                 arg += 1;
-                win_close(w.as_ptr(), true, false);
+                win_close(Some(w), true, false);
                 advance = false;
                 continue;
             }
@@ -236,7 +235,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                 if reovim_base::editor_globals::swap_exists_did_quit() {
                     quit_if_last();
                     if let Some(w) = win_host::curwin_live() {
-                        win_close(w.as_ptr(), true, false);
+                        win_close(Some(w), true, false);
                     }
                     advance = false;
                 }

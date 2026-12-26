@@ -4,7 +4,7 @@ use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBufferMut;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 macro_rules! upcall_export {
     // No argument can break the body, which is safe code.
@@ -53,12 +53,6 @@ upcall_export!(
 upcall_export!(safe reovim_upcall_l2s_buffer_last_title_value, (icon: bool) -> *mut *mut u8, super::buffer_retired::reovim_buffer_last_title_value(icon));
 upcall_export!(safe reovim_upcall_l2s_buflist_findnr, (number: i32) -> *mut c_void, super::buffer_retired::buflist_findnr(number));
 upcall_export!(safe reovim_upcall_l2s_do_modelines, (flags: i32), super::buffer_retired::do_modelines(flags));
-upcall_export!(reovim_upcall_l2s_bt_nofilename, (buffer: *mut c_void) -> bool, super::buffer_retired::bt_nofilename(buffer));
-upcall_export!(reovim_upcall_l2s_buf_ensure_loaded, (buffer: *mut c_void) -> bool, super::buffer_retired::buf_ensure_loaded(buffer));
-upcall_export!(reovim_upcall_l2s_buflist_add, (filename: *mut u8, flags: i32) -> i32, super::buffer_retired::buflist_add(filename, flags));
-upcall_export!(reovim_upcall_l2s_buflist_findlnum, (buffer: *mut c_void) -> i32, super::buffer_retired::buflist_findlnum(buffer));
-upcall_export!(reovim_upcall_l2s_buflist_findname_exp, (filename: *mut u8) -> *mut c_void, super::buffer_retired::buflist_findname_exp(filename));
-upcall_export!(reovim_upcall_l2s_buflist_new, (full: *mut u8, short: *mut u8, line: i32, flags: i32) -> *mut c_void, super::buffer_retired::buflist_new(full, short, line, flags));
 #[unsafe(no_mangle)]
 pub(crate) extern "C-unwind" fn reovim_upcall_l2s_maketitle() {
     super::buffer_retired::maketitle();
@@ -111,6 +105,14 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_loads_again(buf: &mut LiveB
 }
 
 upcall_export!(reovim_upcall_l2s_ml_open, (buf: *mut c_void) -> i32, super::memline::native::ml_open(buf));
+#[unsafe(no_mangle)]
+pub(crate) fn reovim_upcall_l2s_append_line_bytes(
+    buffer: LiveBuffer<'_>,
+    line: i32,
+    text: &mut Vec<u8>,
+) {
+    super::memline::with_buf_line(buffer, line, |bytes| text.extend_from_slice(bytes));
+}
 upcall_export!("Rust" reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
 #[unsafe(no_mangle)]
 pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(

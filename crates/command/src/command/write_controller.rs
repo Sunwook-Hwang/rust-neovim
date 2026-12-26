@@ -122,7 +122,7 @@ fn check_overwrite_live(
     // SAFETY: `buffer` is live, `name`/`full` are null or NUL-terminated paths, and any swap name is freed once.
     unsafe {
         if (other
-            || (!crate::value::window::bt_nofilename(buffer.as_ptr())
+            || (!crate::value::window::bt_nofilename(Some(buffer))
                 && (flags & id(2) != 0
                     || (flags & id(3) != 0
                         && !reovim_base::option_values::CPOPTIONS
@@ -253,24 +253,28 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                     CStr::from_ptr(expanded.cast()).to_owned()
                 };
                 reovim_xfree(expanded.cast());
-                let other =
-                    crate::storage::buffer_retired::otherfile(full.as_ptr().cast_mut().cast());
+                let other = crate::value::window::otherfile_buf(
+                    crate::value::window::host::curbuf_live(),
+                    Some(full.as_c_str()),
+                    None,
+                    false,
+                );
                 argument = Some((full, name));
                 other
             };
             if other && let Some((full, name)) = &argument {
-                let full = full.as_ptr().cast_mut().cast();
                 let other_buffer = if reovim_base::option_values::CPOPTIONS
                     .read()
                     .to_bytes()
                     .contains(&(id(7) as u8))
                     || e.cmdidx == id(6)
                 {
-                    super::ex_cmds_retired::setaltfname(full, name.as_ptr().cast_mut().cast(), 1)
+                    super::ex_cmds_retired::setaltfname(Some(full), Some(name), 1)
+                        .map(|b| b.into_ref())
                 } else {
-                    super::ex_cmds_retired::buflist_findname(full)
+                    super::ex_cmds_retired::buflist_findname(Some(full))
                 };
-                alternate = BufferNumber::of_opt(LiveBuffer::from_raw(other_buffer));
+                alternate = BufferNumber::of_opt(other_buffer);
                 if alternate
                     .get()
                     .is_some_and(|buffer| !buffer.read(buf::MEMFILE).is_null())
@@ -280,8 +284,9 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 }
             }
             if !other
-                && (super::ex_cmds_retired::bt_dontwrite_msg(super::ranges::cur_buffer())
-                    || reovim_cmd_check_filename() == 0
+                && (super::ex_cmds_retired::bt_dontwrite_msg(
+                    crate::value::window::host::curbuf_live(),
+                ) || reovim_cmd_check_filename() == 0
                     || (cfg!(unix)
                         && crate::command::ranges::live_buffer()
                             .read_cstr(buf::FULL_NAME)
@@ -357,13 +362,15 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                             alt_ref.write(field, cur_ref.read(field));
                             cur_ref.write(field, theirs);
                         }
-                        super::ex_cmds_retired::buf_name_changed(super::ranges::cur_buffer());
+                        super::ex_cmds_retired::buf_name_changed(
+                            crate::value::window::host::curbuf_live(),
+                        );
                     } else if crate::value::window::frame::direct::setfname(
                         // The buffer that held the new name is gone: there is none to exchange with.
                         // As in nvim only the full name is left.
-                        super::ranges::cur_buffer(),
-                        full.as_ptr().cast_mut().cast(),
-                        ptr::null_mut(),
+                        crate::value::window::host::curbuf_live_mut(),
+                        Some(full.as_c_str()),
+                        None,
                         true,
                     ) == 0
                     {
@@ -477,12 +484,16 @@ pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
                     buf_ref.read(reovim_state::typed_refs::buf::CHANNEL) as u64,
                 )
             {
-                super::ex_cmds_retired::no_write_message_buf(buffer);
+                super::ex_cmds_retired::no_write_message_buf(
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                );
                 errors += 1;
                 buffer = buf_ref.read(reovim_state::typed_refs::buf::NEXT);
                 continue;
             } else if !super::ex_cmds_retired::bufIsChanged(buffer)
-                || super::ex_cmds_retired::bt_dontwrite(buffer)
+                || super::ex_cmds_retired::bt_dontwrite(
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                )
             {
                 buffer = buf_ref.read(reovim_state::typed_refs::buf::NEXT);
                 continue;

@@ -509,9 +509,9 @@ export!(reovim_stl_connected, (win: *mut c_void) -> bool, {
     is_window_connected(WindowRef::from_raw_unchecked(win).as_live())
 });
 export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), {
-    let spname = crate::value::window::reovim_buf_spname(buffer);
-    if !spname.is_null() {
-        crate::text::reovim_text_strlcpy(status_hf::name_buffer(), spname, NAME_CAPACITY);
+    let spname = crate::value::window::buf_spname(reovim_base::typed_refs::LiveBuffer::from_raw(buffer));
+    if let Some(spname) = spname {
+        crate::text::reovim_text_strlcpy(status_hf::name_buffer(), spname.as_ptr().cast_mut().cast(), NAME_CAPACITY);
     } else {
         let buf_live = BufferRef::from_raw_unchecked(buffer).as_live();
         crate::environment::home::home_replace_c(buffer.cast_const(), buf_live.read(buf::FNAME).cast_const(), status_hf::name_buffer(), NAME_CAPACITY, true);
@@ -2303,11 +2303,11 @@ fn stl_basic_value(
         match v.option {
             b'f' | b'F' | b't' => {
                 v.fillable = false;
-                let special = crate::value::window::reovim_buf_spname(buffer);
-                if !special.is_null() {
+                let special = crate::value::window::buf_spname(Some(buf_live));
+                if let Some(special) = special {
                     crate::text::reovim_text_strlcpy(
                         status_hf::name_buffer(),
-                        special,
+                        special.as_ptr().cast_mut().cast(),
                         NAME_CAPACITY,
                     );
                 } else {
@@ -2362,11 +2362,7 @@ fn stl_basic_value(
                 )
             }
             b'P' => {
-                crate::value::window::reovim_get_rel_pos(
-                    win.as_ptr(),
-                    temporary.as_mut_ptr(),
-                    temporary.len() as i32,
-                );
+                crate::value::window::get_rel_pos(Some(win), temporary);
                 v.text = temporary.as_mut_ptr();
             }
             b'S' => {
@@ -2384,12 +2380,7 @@ fn stl_basic_value(
             b'a' => {
                 v.fillable = false;
                 temporary[0] = 0;
-                if crate::value::window::reovim_append_arg_number(
-                    win.as_ptr(),
-                    temporary.as_mut_ptr(),
-                    temporary.len(),
-                ) > 0
-                {
+                if crate::value::window::append_arg_number(Some(win), temporary) > 0 {
                     v.text = temporary.as_mut_ptr();
                 }
             }

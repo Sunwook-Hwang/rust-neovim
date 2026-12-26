@@ -16,7 +16,7 @@ use crate::{
     storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::abi_types::Exarg,
-    value::window::reovim_bt_dontwrite,
+    value::window::bt_dontwrite,
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
@@ -303,7 +303,7 @@ impl Reader {
                 }
                 let flags = live_b.read(buf::FLAGS);
                 live_b.write(buf::FLAGS, flags | crate::value::window::BUFFER_NEW_FLAG);
-                if !reovim_bt_dontwrite(b) {
+                if !bt_dontwrite(LiveBuffer::from_raw(b)) {
                     reovim_storage_check_swap(true);
                     if names.changed() {
                         super::retired::read_changed_error();
@@ -350,7 +350,7 @@ impl Reader {
                 live_b.write(buf::BOM, 0);
                 live_b.write(buf::START_BOM, 0);
             }
-            if !reovim_bt_dontwrite(b) {
+            if !bt_dontwrite(LiveBuffer::from_raw(b)) {
                 reovim_storage_check_swap(self.i.newfile());
                 if !self.i.stdin() && names.changed() {
                     super::retired::read_changed_error();

@@ -1,13 +1,12 @@
 //! Complete the remaining buffer predicates, changedtick initialization and thin entry points.
 use crate::value::{
     Dict, DictItem, TypedPayload, Value, reovim_tv_dict_add,
-    window::{
-        reovim_buf_set_changedtick, reovim_buflist_setfpos, reovim_do_buffer_ext,
-        reovim_otherfile_buf,
-    },
+    window::{buf_set_changedtick, buflist_setfpos, otherfile_buf, reovim_do_buffer_ext},
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, fmark, win};
+use core::ffi::c_void;
+use reovim_base::typed_refs::{
+    LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, fmark, win,
+};
 
 #[repr(C)]
 pub struct Changedtick {
@@ -48,8 +47,9 @@ pub fn buf_changedtick_live(buf: LiveBuffer<'_>) -> i64 {
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {
     // SAFETY: Caller guarantees `b` is a live non-null `buf_T` with initialized `changedtick`.
     unsafe {
-        if let Some(buf) = LiveBuffer::from_raw(b) {
-            reovim_buf_set_changedtick(buf.as_ptr(), buf.changedtick().wrapping_add(1));
+        if let Some(buf) = LiveBufferMut::from_raw(b) {
+            let tick = buf.as_ref().changedtick().wrapping_add(1);
+            buf_set_changedtick(Some(buf), tick);
         }
     }
 }
@@ -89,16 +89,13 @@ pub(crate) use reovim_buffer_empty as buf_is_empty;
 pub unsafe extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
     // SAFETY: Caller guarantees `w` is a live non-null `win_T` on the main thread.
     unsafe {
-        let (Some(live_win), Some(cur_buf)) = (
-            LiveWindow::from_raw(w),
-            crate::value::window::host::curbuf_live(),
-        ) else {
+        let Some(live_win) = LiveWindow::from_raw(w) else {
             return;
         };
         let cursor = live_win.read(win::CURSOR);
-        reovim_buflist_setfpos(
-            cur_buf.as_ptr(),
-            live_win.as_ptr(),
+        buflist_setfpos(
+            crate::value::window::host::curbuf_live_mut(),
+            LiveWindowMut::from_raw(w),
             cursor.line,
             cursor.col,
             true,
@@ -157,9 +154,9 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(b: *mut c_void, bang: boo
 /// # Safety
 /// Current live buffer and filename obey otherfile_buf's original contract.
 pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8) -> bool {
-    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: Caller passes a valid NUL-terminated filename on the main thread.
-    unsafe { reovim_otherfile_buf(curbuf, name, ptr::null_mut(), false) }
+    let name = unsafe { (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast())) };
+    otherfile_buf(crate::value::window::host::curbuf_live(), name, None, false)
 }
 
 /// Re-emits the retained icon and title strings (icon before title).

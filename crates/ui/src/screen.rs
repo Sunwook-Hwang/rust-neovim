@@ -618,7 +618,6 @@ pub fn reovim_win_redraw_signcols(live_win: &mut LiveWindowMut<'_>) -> bool {
 }
 /// Computes the fold-column width for `window` given extra column width `col`.
 pub fn reovim_compute_foldcolumn(window: WindowRef, col: i32) -> i32 {
-    let win_ptr = window.as_ptr();
     let is_cur = is_current_win(window);
     let min_width = host::min_width_val();
     let min = if is_cur && min_width == 0 {
@@ -627,11 +626,8 @@ pub fn reovim_compute_foldcolumn(window: WindowRef, col: i32) -> i32 {
         min_width as i32
     };
     // SAFETY: `window` is a live `WindowRef` on the main editor thread.
-    let (live_win, fold) = unsafe {
-        let live_win = window.as_live();
-        let fold = crate::value::window::reovim_win_fdccol_count(win_ptr);
-        (live_win, fold)
-    };
+    let live_win = unsafe { window.as_live() };
+    let fold = crate::value::window::win_fdccol_count(Some(live_win));
     fold.min(live_win.view_width() - (col + min))
 }
 /// Schedules custom title/icon redraw when `'title'` or `'icon'` syntax is enabled.

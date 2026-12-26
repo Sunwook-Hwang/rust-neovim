@@ -168,16 +168,13 @@ pub(crate) fn make_parent_dir(e: &ExCommand<'_>, name: &CStr) -> bool {
 pub(crate) fn reovim_ex_update(e: &mut ExCommand<'_>) {
     let cur = curbuf_live();
     let changed = crate::value::window::host::is_buffer_changed(cur);
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer and `cur` is live for `:update`.
-    unsafe {
-        if changed
-            || (!crate::value::window::bt_nofilename(cur.as_ptr())
-                && cur
-                    .read_cstr(buf::FULL_NAME)
-                    .is_some_and(|name| !crate::filesystem::os_path_exists(name)))
-        {
-            super::write_controller::reovim_do_write(e);
-        }
+    if changed
+        || (!crate::value::window::bt_nofilename(Some(cur))
+            && cur
+                .read_cstr(buf::FULL_NAME)
+                .is_some_and(|name| !crate::filesystem::os_path_exists(name)))
+    {
+        super::write_controller::reovim_do_write(e);
     }
 }
 
@@ -226,9 +223,9 @@ pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
             (full, short, display, has_display)
         };
         if crate::value::window::frame::direct::setfname(
-            curbuf_live().as_ptr(),
-            name.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
+            crate::value::window::host::curbuf_live_mut(),
+            Some(name),
+            None,
             true,
         ) == 0
         {
@@ -249,12 +246,12 @@ pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
         }
         if has_display {
             let old = crate::value::window::frame::direct::buflist_new(
-                full,
-                display,
+                (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
+                (!display.is_null()).then(|| core::ffi::CStr::from_ptr(display.cast())),
                 curwin_live().read(win::CURSOR).line,
                 0,
             );
-            if let Some(old_buf) = LiveBuffer::from_raw(old)
+            if let Some(old_buf) = old.map(|b| b.into_ref())
                 && super::buffer_commands::modifier_flags() & id(5) == 0
             {
                 let alt_num = old_buf.number();
@@ -307,7 +304,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
     unsafe {
         let mut owned = ptr::null_mut();
         let other = if number == 0 {
-            super::ex_cmds_retired::fname_expand(curbuf_live().as_ptr(), &mut full, &mut short);
+            super::ex_cmds_retired::fname_expand(
+                Some(curbuf_live()),
+                Some(&mut full),
+                Some(&mut short),
+            );
             owned = full;
             crate::storage::buffer_retired::otherfile(full)
         } else {
@@ -319,7 +320,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
         if other
             && !force
             && curbuf_live().read(buf::WINDOWS) == 1
-            && !super::ex_cmds_retired::buf_hide(curbuf_live().as_ptr())
+            && !super::ex_cmds_retired::buf_hide(Some(curbuf_live()))
             && crate::value::window::host::is_buffer_changed(curbuf_live())
             && reovim_cmd_autowrite(curbuf_live().as_ptr(), force) == 0
         {
@@ -348,10 +349,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             crate::command::ex_docmd_retired::beginline(id(11));
             id(9)
         } else {
-            let flags = getfile_ecmd_flags(
-                super::ex_cmds_retired::buf_hide(curbuf_live().as_ptr()),
-                force,
-            );
+            let flags =
+                getfile_ecmd_flags(super::ex_cmds_retired::buf_hide(Some(curbuf_live())), force);
             if super::file_edit::do_ecmd(
                 number,
                 full,

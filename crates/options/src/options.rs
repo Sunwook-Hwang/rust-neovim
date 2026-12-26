@@ -3417,7 +3417,7 @@ export!(reovim_set_option_default, (index:i32, flags:i32) -> (), {
     let value=reovim_get_option_default(index,flags);
     reovim_set_option_direct(index,value,flags,(*crate::options::host::current_context()).id);
     if index==SCROLL_INDEX {
-        crate::value::window::reovim_win_comp_scroll(*crate::value::window::host::current_win());
+        crate::value::window::win_comp_scroll(crate::value::window::host::curwin_live_mut());
     }
     let option=lifecycle::reovim_get_option(index);
     insecure_word(current_window(),option,flags).fetch_and(!(1<<18),Relaxed);
@@ -3430,7 +3430,7 @@ export!(reovim_set_options_default, (flags:i32) -> (), {
         }
     }
     for window in reovim_base::live_state::all_windows() {
-        crate::value::window::reovim_win_comp_scroll(window.as_ptr());
+        crate::value::window::win_comp_scroll(Some(window.raw().as_live_mut()));
     }
     if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
         crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(&mut buffer);
@@ -4613,7 +4613,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
                 let slot = BufferRef::from_raw_unchecked(buffer).field(buf::ISKEYWORD);
                 let value = *slot; *slot = ptr::null_mut(); value
             } else { ptr::null_mut() };
-            crate::value::window::reovim_free_buf_options(buffer,!initialized);
+            crate::value::window::free_buf_options(reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),!initialized);
             if !initialized {
                 *BufferRef::from_raw_unchecked(buffer).field(buf::READONLY) = 0;
                 *BufferRef::from_raw_unchecked(buffer).field(buf::FILEENCODING) = duplicate_option_text(reovim_base::option_values::FILEENCODING.read().to_bytes());

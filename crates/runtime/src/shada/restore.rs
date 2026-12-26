@@ -20,7 +20,7 @@ use crate::{
         List,
         abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
         mbyte::Position,
-        window::{frame::direct::buflist_setfpos, reovim_buflist_new},
+        window::{buflist_new, frame::direct::buflist_setfpos},
     },
 };
 use core::mem;
@@ -186,8 +186,13 @@ fn buffers(mut e: Entry) {
         };
         for b in items.iter_mut() {
             let short = path_try_shorten_fname(b.filename);
-            let buf = reovim_buflist_new(b.filename, short, 0, 2);
-            if let Some(mut live_buf) = LiveBufferMut::from_raw(buf) {
+            let made = buflist_new(
+                (!b.filename.is_null()).then(|| core::ffi::CStr::from_ptr(b.filename.cast())),
+                (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
+                0,
+                2,
+            );
+            if let Some(mut live_buf) = made {
                 let pos = position(b.pos);
                 let mark = EditorMark {
                     position: pos,
@@ -197,12 +202,17 @@ fn buffers(mut e: Entry) {
                     additional: ptr::null_mut(),
                 };
                 live_buf.set_mark(BufferMark::LAST_CURSOR, mark);
-                let curwin = crate::value::window::host::curwin_live()
-                    .map_or(ptr::null_mut(), |w| w.as_ptr());
-                buflist_setfpos(buf, curwin, pos.line, pos.col, false);
+                let raw_buf = live_buf.as_ptr();
+                buflist_setfpos(
+                    Some(live_buf),
+                    crate::value::window::host::curwin_live_mut(),
+                    pos.line,
+                    pos.col,
+                    false,
+                );
                 let offset = retired::snapshots().additional;
-                xfree(read::<Native>(buf, offset));
-                write(buf, offset, b.extra);
+                xfree(read::<Native>(raw_buf, offset));
+                write(raw_buf, offset, b.extra);
                 b.extra = ptr::null_mut();
             }
         }

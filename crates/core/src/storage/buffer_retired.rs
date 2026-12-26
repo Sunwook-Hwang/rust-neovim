@@ -140,24 +140,15 @@ buffer_type! {
 #[cfg(windows)]
 pub use frame::reovim_buflist_slash_adjust as buflist_slash_adjust;
 pub use frame::{
-    reovim_bt_dontwrite as bt_dontwrite, reovim_bt_dontwrite_msg as bt_dontwrite_msg,
-    reovim_bt_nofilename as bt_nofilename, reovim_buf_clear_file as buf_clear_file,
-    reovim_buf_close_terminal as buf_close_terminal, reovim_buf_ensure_loaded as buf_ensure_loaded,
-    reovim_buf_freeall as buf_freeall, reovim_buf_hide as buf_hide,
-    reovim_buf_name_changed as buf_name_changed, reovim_buf_open_scratch as buf_open_scratch,
-    reovim_buf_spname as buf_spname, reovim_buf_valid as buf_valid,
-    reovim_buflist_add as buflist_add, reovim_buflist_findfmark as buflist_findfmark,
-    reovim_buflist_findname as buflist_findname,
-    reovim_buflist_findname_exp as buflist_findname_exp, reovim_buflist_findnr as buflist_findnr,
-    reovim_buflist_findpat as buflist_findpat, reovim_buflist_getfile as buflist_getfile,
-    reovim_buflist_new as buflist_new, reovim_close_buffer as close_buffer,
+    bt_dontwrite, bt_dontwrite_msg, bt_nofilename_opt as bt_nofilename, buf_clear_file,
+    buf_close_terminal, buf_ensure_loaded, buf_freeall, buf_hide, buf_name_changed,
+    buf_open_scratch, buf_spname, buflist_add, buflist_findfmark_live, buflist_findname,
+    buflist_findname_exp, buflist_findpat, buflist_new, close_buffer, do_bufdel, fname_expand,
+    get_winopts, no_write_message_buf, open_buffer, reovim_buf_valid as buf_valid,
+    reovim_buflist_findnr as buflist_findnr, reovim_buflist_getfile as buflist_getfile,
     reovim_col_print as col_print, reovim_do_autochdir as do_autochdir,
-    reovim_do_bufdel as do_bufdel, reovim_do_modelines as do_modelines,
-    reovim_fileinfo as fileinfo, reovim_fname_expand as fname_expand,
-    reovim_get_winopts as get_winopts, reovim_goto_buffer as goto_buffer,
-    reovim_maketitle as maketitle, reovim_no_write_message_buf as no_write_message_buf,
-    reovim_open_buffer as open_buffer, reovim_setaltfname as setaltfname,
-    reovim_setfname as setfname,
+    reovim_do_modelines as do_modelines, reovim_fileinfo as fileinfo,
+    reovim_goto_buffer as goto_buffer, reovim_maketitle as maketitle, setaltfname, setfname,
 };
 
 #[cfg(test)]

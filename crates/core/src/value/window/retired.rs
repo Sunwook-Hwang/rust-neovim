@@ -94,22 +94,19 @@ pub use super::control::{
     reovim_window_layout_unlock as window_layout_unlock,
 };
 pub use super::frame::{
-    check_colorcolumn, close_tabpage, free_tabpage, goto_tabpage_tp,
-    reovim_close_others as close_others, reovim_close_windows as close_windows,
-    reovim_command_height as command_height, reovim_do_window as do_window,
-    reovim_entering_window as entering_window, reovim_goto_tabpage as goto_tabpage,
+    check_colorcolumn, close_tabpage, close_windows, entering_window, free_tabpage,
+    goto_tabpage_tp, reovim_close_others as close_others, reovim_command_height as command_height,
+    reovim_do_window as do_window, reovim_goto_tabpage as goto_tabpage,
     reovim_goto_tabpage_lastused as goto_tabpage_lastused, reovim_last_status as last_status,
     reovim_may_open_tabpage as reovim_window_may_open_tab, reovim_reset_lnums as reset_lnums,
     reovim_set_winbar as set_winbar,
     reovim_snapshot_windows_scroll_size as snapshot_windows_scroll_size,
     reovim_tabpage_move as tabpage_move, reovim_win_alloc_aucmd_win as win_alloc_aucmd_win,
-    reovim_win_close as win_close, reovim_win_fdccol_count as win_fdccol_count,
-    reovim_win_fix_current_dir as win_fix_current_dir, reovim_win_goto as win_goto,
-    reovim_win_init_empty as win_init_empty, reovim_win_move_after as win_move_after,
-    reovim_win_set_buf as win_set_buf, reovim_win_split as win_split,
+    reovim_win_fix_current_dir as win_fix_current_dir, reovim_win_split as win_split,
     reovim_win_valid_any_tab as win_valid_any_tab,
     reovim_window_layout_locked as window_layout_locked, trigger_tabclosedpre, valid_tabpage_win,
-    win_append, win_new_tabpage, win_remove, win_setheight_win, win_setwidth_win, winframe_remove,
+    win_append, win_close, win_fdccol_count, win_goto, win_init_empty, win_move_after,
+    win_new_tabpage, win_remove, win_set_buf, win_setheight_win, win_setwidth_win, winframe_remove,
 };
 pub use super::{
     find_tabpage, reovim_check_can_set_curbuf_forceit as check_can_set_curbuf_forceit,

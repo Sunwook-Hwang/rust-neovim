@@ -120,10 +120,10 @@ fn emit_fmt_msg(msg: impl AsRef<[u8]>, is_err: bool) {
 pub mod host_fns {
     use super::*;
     // --- Window-internal circular callbacks ---
-    pub(crate) use super::frame::reovim_buf_hide as buffer_hide;
+    pub(crate) use super::frame::buf_hide as buffer_hide;
     pub(crate) use super::frame::reovim_do_autochdir as autochdir;
     #[inline]
-    pub(crate) fn new_buffer() -> *mut c_void {
+    pub(crate) fn new_buffer<'a>() -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
         super::frame::buflist_new(None, None, 1, super::LISTED_BUFFER_CREATION_FLAG)
     }
     #[inline]
@@ -136,13 +136,15 @@ pub mod host_fns {
             0,
         );
     }
-    pub(crate) use super::frame::reovim_buflist_findnr as find_buffer;
+    pub use super::frame::find_buffer;
     #[inline]
     pub(crate) fn edit_alternate(number: i32) {
         super::frame::buflist_getfile(number, 0, super::GETFILE_ALT, 0);
     }
     #[inline]
-    pub(crate) fn find_filename_buffer(name: &CStr) -> *mut c_void {
+    pub(crate) fn find_filename_buffer<'a>(
+        name: &CStr,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
         super::frame::buflist_findname_exp(Some(name))
     }
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
@@ -296,19 +298,18 @@ pub mod host_fns {
     pub(crate) use crate::text::vim_strsize as list_text_width;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version as vim_version;
     #[inline]
-    pub(crate) fn no_name() -> *mut u8 {
-        c"[No Name]".as_ptr().cast_mut().cast()
+    pub(crate) fn no_name() -> &'static CStr {
+        c"[No Name]"
     }
     #[inline]
-    pub(crate) fn buffer_label(label: i32) -> *mut u8 {
-        let s = match label {
+    pub(crate) fn buffer_label(label: i32) -> &'static CStr {
+        match label {
             0 => c"[Quickfix List]",
             1 => c"[Location List]",
             2 => c"[Command Line]",
             3 => c"[Prompt]",
             _ => c"[Scratch]",
-        };
-        s.as_ptr().cast_mut().cast()
+        }
     }
     #[inline]
     pub(crate) fn write_error_message(kind: i32) -> &'static str {

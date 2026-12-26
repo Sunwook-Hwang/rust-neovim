@@ -256,11 +256,7 @@ pub(crate) mod host {
     }
     /// The number of the buffer whose name matches; -1, with an error, when there is not one.
     pub(crate) fn buffer_by_pattern(pattern: &[u8]) -> i32 {
-        let range = pattern.as_ptr_range();
-        // SAFETY: the range is that of the slice.
-        unsafe {
-            crate::value::window::reovim_buflist_findpat(range.start, range.end, true, false, false)
-        }
+        crate::value::window::buflist_findpat(pattern, pattern.len(), true, false, false)
     }
     pub(crate) fn paste_in_cmdline(text: &CStr, literal: bool) {
         // SAFETY: the text ends with a NUL and is copied into the command line.

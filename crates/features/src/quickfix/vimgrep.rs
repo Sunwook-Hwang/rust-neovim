@@ -237,7 +237,7 @@ fn display(name: &core::ffi::CStr) {
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
-fn load(name: *mut u8, start: &mut [u8], now: &mut [u8]) -> *mut c_void {
+fn load(name: &CStr, start: &mut [u8], now: &mut [u8]) -> *mut c_void {
     // SAFETY: `name`, `start`, and `now` are valid main-thread buffers for dummy buffer loading.
     unsafe {
         let saved = dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast());
@@ -566,12 +566,15 @@ fn files(
                 seconds = now_time;
                 display(core::ffi::CStr::from_ptr(fname.cast()));
             }
-            let mut b = window::reovim_buflist_findname_exp(raw_name);
+            let mut b = window::buflist_findname_exp(
+                (!raw_name.is_null()).then(|| core::ffi::CStr::from_ptr(raw_name.cast())),
+            )
+            .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
             let using_dummy = LiveBuffer::from_raw(b).is_none_or(|buf| !buf.is_loaded());
             if using_dummy {
                 duplicate = !b.is_null();
                 *redraw = true;
-                b = load(fname, &mut start, &mut now);
+                b = load(CStr::from_ptr(fname.cast()), &mut start, &mut now);
             }
             let Some(stack) = s.as_mut() else {
                 status = false;
@@ -634,7 +637,9 @@ fn files(
                         b = ptr::null_mut();
                     }
                     DummyDisposition::Unload => {
-                        dummy::unload(b, start.as_mut_ptr());
+                        if let Some(b) = LiveBuffer::from_raw(b) {
+                            dummy::unload(b, start.as_mut_ptr());
+                        }
                         if let Some(mut buf_mut) = LiveBufferMut::from_raw(b) {
                             let flags = buf_mut.read(buf::FLAGS);
                             buf_mut.write(buf::FLAGS, flags & !dummy::FLAGS[0]);

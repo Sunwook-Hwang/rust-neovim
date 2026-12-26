@@ -13,11 +13,6 @@ macro_rules! control {
 }
 
 #[inline]
-fn curwin_ptr() -> *mut c_void {
-    super::host::curwin_live().map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
-}
-
-#[inline]
 fn find_live_window<'a>(target: WindowRef) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
     let others = TabpageId::all()
         .filter(|tab| tab.unless_current().is_some())
@@ -32,7 +27,9 @@ pub fn reovim_check_lnums(current: bool) {
 pub fn reovim_check_lnums_nested(current: bool) {
     super::frame::reovim_check_lnums_both(current, true);
 }
-control!(reovim_curwin_init,()->(),{super::frame::reovim_win_init_empty(curwin_ptr())});
+pub fn reovim_curwin_init() {
+    super::frame::win_init_empty(super::host::curwin_live_mut());
+}
 pub fn reovim_frames_locked() -> bool {
     frames_locked()
 }
@@ -119,7 +116,7 @@ pub fn default_scroll_live(window: reovim_base::typed_refs::LiveWindow<'_>) -> i
 pub fn curwin_default_scroll() -> i64 {
     super::host::curwin_live().map_or(1, default_scroll_live)
 }
-control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16)});
+control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::win_enter_ext(reovim_base::typed_refs::LiveWindow::from_raw(window),i32::from(sync)|8|16)});
 pub fn reovim_win_locked(window: *mut c_void) -> i32 {
     WindowRef::from_raw(window)
         .and_then(find_live_window)

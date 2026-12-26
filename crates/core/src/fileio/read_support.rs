@@ -9,7 +9,7 @@ use crate::{
     filesystem::{operations::os_remove, reovim_os_open},
     storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
-    value::window::{reovim_do_modelines, reovim_setfname},
+    value::window::{reovim_do_modelines, setfname},
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
@@ -62,9 +62,7 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
     }
 }
 pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
-    let name = name.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
-    let short = short.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
-    // SAFETY: Runs on the editor main thread; `name` and `short` are null or valid NUL-terminated C strings.
+    // SAFETY: Runs on the editor main thread.
     unsafe {
         let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
         let apply = |event| {
@@ -81,8 +79,8 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
             super::retired::read_changed_error();
             return false;
         }
-        if reovim_setfname(
-            *crate::value::window::host::current_buf(),
+        if setfname(
+            crate::value::window::host::curbuf_live_mut(),
             name,
             short,
             false,

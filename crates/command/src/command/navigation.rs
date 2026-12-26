@@ -382,17 +382,14 @@ pub(crate) fn reovim_ex_brewind(e: &mut ExCommand<'_>) {
     buffer(e, 1, 1, false);
 }
 pub(crate) fn reovim_ex_bunload(e: &mut ExCommand<'_>) {
-    // SAFETY: `arg` is the NUL-terminated argument of the live command.
-    let error = unsafe {
-        super::ex_docmd_retired::do_bufdel(
-            bufdel_action_for_cmdidx(e.cmdidx, id(0), id(1)) as i32,
-            e.arg,
-            e.addr_count,
-            e.line1,
-            e.line2,
-            e.forceit,
-        )
-    };
+    let error = super::ex_docmd_retired::do_bufdel(
+        bufdel_action_for_cmdidx(e.cmdidx, id(0), id(1)) as i32,
+        Some(e.arg_cstr()),
+        e.addr_count,
+        e.line1,
+        e.line2,
+        e.forceit,
+    );
     e.set_error_ptr(error);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {

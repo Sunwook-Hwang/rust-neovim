@@ -72,13 +72,7 @@ fn select_other(e: &Exarg) -> Option<usize> {
                 n.saturating_mul(10).saturating_add(c_long::from(*b - b'0'))
             }) as i32
         } else {
-            let nr = window::reovim_buflist_findpat(
-                pattern.as_ptr(),
-                pattern.as_ptr().add(pattern.len()),
-                false,
-                true,
-                false,
-            );
+            let nr = window::buflist_findpat(bytes, pattern.len(), false, true, false);
             if nr < 0 {
                 return None;
             }

@@ -283,8 +283,7 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
     }
 }
 pub(crate) fn ml_open_buffer() -> i32 {
-    // SAFETY: Opens the live current buffer on the editor main thread with no alternate file.
-    unsafe { open_buffer(false, ptr::null_mut(), 0) }
+    open_buffer(false, None, 0)
 }
 
 fn cstr_to_path(name: &core::ffi::CStr) -> &std::path::Path {
@@ -395,11 +394,7 @@ fn with_buffer_display_name<R>(
 
 /// The name shown for a buffer that is not a normal file.
 pub(super) fn special_name(buf_ref: LiveBuffer<'_>) -> Option<CString> {
-    // SAFETY: `buf_ref` is a live `buf_T` on the main thread; the name is null or NUL-terminated.
-    unsafe {
-        let name = buf_spname(buf_ref.as_ptr());
-        (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()).to_owned())
-    }
+    buf_spname(Some(buf_ref)).map(ToOwned::to_owned)
 }
 
 pub(super) fn storage_error(error: StorageError<'_>) {
@@ -673,15 +668,12 @@ pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
     crate::message::reovim_msg_ext_set_kind(label);
 }
 pub(super) fn recovery_name(buffer: LiveBuffer<'_>, name: &core::ffi::CStr) -> i32 {
-    // SAFETY: `buffer` is a live `buf_T` and `name` is a valid NUL-terminated CStr on the main thread.
-    unsafe {
-        setfname(
-            buffer.as_ptr(),
-            name.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            true,
-        )
-    }
+    setfname(
+        reovim_base::buffer_store::BufferNumber::of(buffer).get_mut(),
+        Some(name),
+        None,
+        true,
+    )
 }
 pub(super) fn recovery_read(
     name: Option<&core::ffi::CStr>,

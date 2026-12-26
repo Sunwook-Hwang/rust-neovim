@@ -1950,9 +1950,9 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
         helpers::try_enter(&mut saved);
         'create: {
             crate::value::window::eval_retired::reovim_window_block(true);
-            let buf = window::reovim_buflist_new(
-                ptr::null_mut(),
-                ptr::null_mut(),
+            let made = window::buflist_new(
+                None,
+                None,
                 0,
                 vim_hf::new_buffer_flags()[0]
                     | vim_hf::new_buffer_flags()[1]
@@ -1962,10 +1962,11 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                         0
                     },
             );
-            let Some(mut bref) = LiveBufferMut::from_raw(buf) else {
+            let Some(mut bref) = made else {
                 crate::value::window::eval_retired::reovim_window_block(false);
                 break 'create;
             };
+            let buf = bref.as_ptr();
             if crate::storage::memline::lifecycle::reovim_storage_open(buf) == 0 {
                 crate::value::window::eval_retired::reovim_window_block(false);
                 break 'create;
@@ -2058,7 +2059,7 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
                 );
                 return 0;
             }
-            window::reovim_buf_close_terminal(b);
+            window::buf_close_terminal(reovim_base::typed_refs::LiveBufferMut::from_raw(b));
             may_read = false;
         }
         let callback = if opts.present & vim_hf::terminal_bits()[0] != 0 {
@@ -2091,17 +2092,13 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
                 (cwin.view_width() - crate::cursor::viewport::col_off(cwin)).max(0) as u16;
             options.height = cwin.view_height() as u16;
         }
-        let mut contents = crate::decoration::NativeVec::<u8> {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
+        let mut contents = Vec::new();
         if may_read {
-            window::reovim_read_buffer_into(
-                b,
+            window::read_buffer_into(
+                reovim_base::typed_refs::LiveBuffer::from_raw(b),
                 1,
                 bref.read(buf::LINES),
-                ptr::addr_of_mut!(contents).cast(),
+                &mut contents,
             );
         }
         channel::reovim_channel_channel_incref(ch);
@@ -2112,13 +2109,13 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
             crate::value::window::eval_retired::reovim_window_terminal_size(*terminal_slot);
         }
         channel::reovim_channel_channel_decref(ch);
-        if contents.size > 0 {
+        if !contents.is_empty() {
             let mut error = ptr::null();
             channel::reovim_channel_channel_send(
                 read(ch, channel::ID),
-                contents.items,
-                contents.size,
-                true,
+                contents.as_mut_ptr(),
+                contents.len(),
+                false,
                 &mut error,
             );
             if !error.is_null() {

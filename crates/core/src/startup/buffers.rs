@@ -15,7 +15,7 @@ use crate::{
 use core::ffi::{CStr, c_int};
 use core::ptr;
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::typed_refs::{LiveBuffer, buf};
+use reovim_base::typed_refs::buf;
 
 fn check_swap_exists_action() {
     if reovim_base::editor_globals::swap_exists_action() == 2 {
@@ -91,13 +91,12 @@ pub(super) fn read_stdin() {
             return;
         };
         if !curbuf.read(buf::FULL_NAME).is_null() {
-            let stdin = buflist_new(ptr::null_mut(), ptr::null_mut(), 0, 2);
-            let Some(stdin_ref) = LiveBuffer::from_raw(stdin) else {
+            let Some(stdin) = buflist_new(None, None, 0, 2) else {
                 crate::message::semsg_bytes(b"Failed to create buffer for stdin");
                 return;
             };
             let initial_handle = curbuf.number();
-            set_curbuf(stdin, 0, false);
+            set_curbuf(Some(stdin.as_ref()), 0, false);
             readfile(
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -108,7 +107,7 @@ pub(super) fn read_stdin() {
                 5,
                 true,
             );
-            let stdin_handle = stdin_ref.number();
+            let stdin_handle = stdin.as_ref().number();
             let curbuf_after =
                 crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
             let empty = buf_is_empty(curbuf_after);
@@ -120,7 +119,7 @@ pub(super) fn read_stdin() {
             }
         } else {
             set_buflisted(1);
-            open_buffer(true, ptr::null_mut(), 0);
+            open_buffer(true, None, 0);
             if let Some(curbuf_after) = crate::value::window::host::curbuf_live()
                 && buf_is_empty(curbuf_after.as_ptr())
                 && !curbuf_after.read(buf::NEXT).is_null()

@@ -8,7 +8,7 @@ use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBufferMut;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -21,17 +21,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_buffer_last_title_value(icon: bool) -> *mut *mut u8;
     pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
     pub safe fn reovim_upcall_l2s_do_modelines(flags: i32);
-    pub fn reovim_upcall_l2s_bt_nofilename(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_buf_ensure_loaded(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_buflist_add(filename: *mut u8, flags: i32) -> i32;
-    pub fn reovim_upcall_l2s_buflist_findlnum(buffer: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2s_buflist_findname_exp(filename: *mut u8) -> *mut c_void;
-    pub fn reovim_upcall_l2s_buflist_new(
-        full: *mut u8,
-        short: *mut u8,
-        line: i32,
-        flags: i32,
-    ) -> *mut c_void;
     pub safe fn reovim_upcall_l2s_maketitle();
     pub safe fn reovim_upcall_l2s_do_autochdir();
 
@@ -131,6 +120,12 @@ unsafe extern "C-unwind" {
 }
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// Puts the bytes of a line behind those that `text` holds.
+    pub safe fn reovim_upcall_l2s_append_line_bytes(
+        buffer: LiveBuffer<'_>,
+        line: i32,
+        text: &mut Vec<u8>,
+    );
     pub fn reovim_upcall_l2s_recover_names(
         fname: *mut u8,
         do_list: bool,

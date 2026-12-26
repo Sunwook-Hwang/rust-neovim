@@ -7,7 +7,7 @@ pub(crate) mod index;
 mod platform;
 mod query;
 
-use crate::value::window::{host, reovim_buf_set_name, reovim_buflist_add};
+use crate::value::window::{buf_set_name_checked, buflist_add, host};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -66,8 +66,7 @@ fn set_locked(win: &mut LiveWindowMut<'_>, locked: bool) {
 
 /// The number of the buffer for the argument `name`, which is made when there is none.
 fn add_buffer(name: &CStr, flags: i32) -> i32 {
-    // SAFETY: `name` ends with a NUL and is only read.
-    unsafe { reovim_buflist_add(name.as_ptr().cast_mut().cast(), flags) }
+    buflist_add(Some(name), flags)
 }
 
 /// Puts `files` in the list of the current window, behind its first `after` arguments.
@@ -217,8 +216,7 @@ pub mod retired {
             }
             if let Some(&number) = numbers.get(i) {
                 set_arglist_locked(true);
-                // SAFETY: `name` ends with a NUL and is only read.
-                unsafe { reovim_buf_set_name(number, name.as_ptr().cast_mut().cast()) };
+                buf_set_name_checked(number, Some(name));
                 set_arglist_locked(false);
             }
             append(args, name, Some(arg_add_flags(use_curbuf)));

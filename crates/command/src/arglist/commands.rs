@@ -3,8 +3,7 @@ use super::edit::{ArglistAction, reovim_arglist_edit};
 use super::{current_args, may_change, retired};
 use crate::command::{buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd};
 use crate::value::window::{
-    frame::buf_hide, host, reovim_check_can_set_curbuf_forceit, reovim_otherfile_buf,
-    reovim_win_split,
+    frame::buf_hide, host, otherfile_buf, reovim_check_can_set_curbuf_forceit, reovim_win_split,
 };
 use core::ffi::CStr;
 use core::ptr;
@@ -187,15 +186,7 @@ fn is_other_file(buffer: LiveBuffer<'_>, arg: i32) -> bool {
         .and_then(|args| args.at(arg, |argument| argument.shown_name().to_owned()))
         .unwrap_or_default();
     let name = crate::paths::native::fix_name_text(&name);
-    // SAFETY: the buffer is live, and the name ends with a NUL and is only read.
-    unsafe {
-        reovim_otherfile_buf(
-            buffer.as_ptr(),
-            name.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            false,
-        )
-    }
+    otherfile_buf(Some(buffer), Some(&name), None, false)
 }
 
 pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {

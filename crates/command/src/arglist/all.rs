@@ -10,7 +10,7 @@ use crate::{
     value::window::{
         control::reovim_win_valid,
         frame::{buf_hide, win_close, win_enter_ext, win_split},
-        goto_tabpage_tp, host, lastwin_nofloating, reovim_win_move_after, tabpage_index,
+        goto_tabpage_tp, host, lastwin_nofloating, tabpage_index, win_move_after,
     },
 };
 use core::ptr;
@@ -213,8 +213,10 @@ fn move_open(s: &mut State, index: i32) -> bool {
             retired::all_error(false);
             return false;
         }
-        // SAFETY: both windows are open.
-        unsafe { reovim_win_move_after(window.as_ptr(), live_state::current_window_ptr()) };
+        win_move_after(
+            window.id().and_then(WindowId::live_mut),
+            host::curwin_live(),
+        );
     }
     true
 }

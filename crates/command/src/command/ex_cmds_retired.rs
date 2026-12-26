@@ -38,8 +38,12 @@ pub(super) use crate::fold::retired::entry_foldUpdateAll as foldUpdateAll;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
 
+pub(super) use crate::arglist::retired::editing_arg_idx;
+pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 pub(super) use crate::paths::retired::entry_invocation_path_tail as invocation_path_tail;
 use crate::paths::retired::entry_vim_full_name;
+pub(super) use crate::regex::entry_re_multiline as re_multiline;
+pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite_msg;
 pub(super) use crate::storage::buffer_retired::buf_clear_file;
@@ -63,6 +67,7 @@ pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_adjust as mark_adjust;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_adjust_nofold as mark_adjust_nofold;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5i_nm_reset_visual as reset_VIsual;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as diff_buf_add;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate as diff_invalidate;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as changed_window_setting;
@@ -81,24 +86,10 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_got
 pub(super) use crate::value::expression::text::retired::is_id_char as vim_isIDc;
 pub(super) use crate::value::expression::text::retired::transchar_nonprint;
 pub(super) use crate::value::expression::text::retired::vim_isprintc;
+pub(super) use crate::value::mbyte::retired::utf_iscomposing_first;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::curwin_init;
 pub(super) use crate::value::window::retired::win_valid_any_tab;
-#[inline]
-pub(super) fn buf_spname(buf: *mut c_void) -> *const u8 {
-    // SAFETY: Caller passes a valid `buf_T*` on the editor main thread.
-    unsafe {
-        (crate::storage::buffer_retired::buf_spname(buf))
-            .cast_const()
-            .cast()
-    }
-}
-pub(super) use crate::arglist::retired::editing_arg_idx;
-pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
-pub(super) use crate::regex::entry_re_multiline as re_multiline;
-pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
-pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
-pub(super) use crate::value::mbyte::retired::utf_iscomposing_first;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
 pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;

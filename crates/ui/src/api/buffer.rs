@@ -147,8 +147,7 @@ fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWin
 fn ensure_loaded_live<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {
     let b = helpers::find_buffer_live(id, e)?;
     if !b.is_loaded() {
-        // SAFETY: `b` is a live buffer on the main thread.
-        let loaded = unsafe { window::reovim_buf_ensure_loaded(b.as_ptr()) };
+        let loaded = window::buf_ensure_loaded(Some(b));
         if !loaded {
             error(e, b"Failed to load buffer");
             return None;

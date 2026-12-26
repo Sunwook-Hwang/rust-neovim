@@ -117,8 +117,11 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                         | crate::value::window::SWITCHBUF_USETAB)
                     != 0
             {
-                let buffer = crate::value::window::reovim_buflist_findname_exp(filename);
-                if reovim_base::typed_refs::BufferRef::from_raw(buffer)
+                let buffer = crate::value::window::buflist_findname_exp(
+                    (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast())),
+                );
+                if buffer
+                    .map(|b| b.raw())
                     .and_then(crate::value::window::swbuf_goto_win_with_buf)
                     .is_some()
                 {
@@ -347,8 +350,8 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             } else {
                 reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                 if reovim_base::editor_globals::postponed_split() != 0 {
-                    crate::value::window::reovim_win_close(
-                        *crate::value::window::host::current_win(),
+                    crate::value::window::win_close(
+                        crate::value::window::host::curwin_live(),
                         false,
                         false,
                     );

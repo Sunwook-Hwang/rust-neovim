@@ -138,7 +138,9 @@ fn preview_buffer<'a>(number: i32) -> LiveBuffer<'a> {
     let buffer = buflist_findnr(number);
     // SAFETY: A buffer from the buffer list is null or live; nothing deletes it during the preview.
     let live = unsafe {
-        super::ex_cmds_retired::buf_ensure_loaded(buffer);
+        super::ex_cmds_retired::buf_ensure_loaded(reovim_base::typed_refs::LiveBuffer::from_raw(
+            buffer,
+        ));
         LiveBuffer::from_raw(buffer)
     };
     live.expect("the preview buffer exists")

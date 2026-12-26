@@ -18,11 +18,7 @@ pub(super) use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_u_savesub as u_savesub, reovim_upcall_l2s_undo_sync as u_sync,
 };
 use crate::upcalls_l2_storage::{
-    reovim_upcall_l2s_buf_ensure_loaded as buf_ensure_loaded,
-    reovim_upcall_l2s_buflist_add as buflist_add,
-    reovim_upcall_l2s_buflist_findlnum as buflist_findlnum,
-    reovim_upcall_l2s_buflist_findname_exp as buflist_findname_exp,
-    reovim_upcall_l2s_buflist_new as buflist_new, reovim_upcall_l2s_changed_lines as changed_lines,
+    reovim_upcall_l2s_changed_lines as changed_lines,
     reovim_upcall_l2s_ml_delete_current as ml_delete_flags,
     reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
@@ -45,19 +41,12 @@ pub(super) const COB_SIZE: usize = 72;
 
 // Static C callbacks of the retired file, ported.
 pub(super) fn native_find_nr(n: i32) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    let raw = crate::value::window::reovim_buflist_findnr(n);
-    // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(raw) }
+    crate::value::window::host::find_buffer(n)
 }
 pub(super) fn native_find_name(
     s: &core::ffi::CStr,
 ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    // SAFETY: `s` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe {
-        reovim_base::typed_refs::LiveBuffer::from_raw(buflist_findname_exp(
-            s.as_ptr().cast_mut().cast(),
-        ))
-    }
+    crate::value::window::buflist_findname_exp(Some(s))
 }
 /// Pure Safe Rust `'buftype'` predicate for buffers without a filename (`nofile`, `acwrite`, `prompt`, or terminal).
 #[inline]
@@ -105,25 +94,15 @@ pub(super) fn native_check_arg(a: super::ValueRef<'_>) -> bool {
 pub(super) fn native_new_buf(
     s: &core::ffi::CStr,
 ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    // SAFETY: `s` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe {
-        reovim_base::typed_refs::LiveBuffer::from_raw(buflist_new(
-            s.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            1,
-            0,
-        ))
-    }
+    crate::value::window::buflist_new(Some(s), None, 1, 0).map(|buffer| buffer.into_ref())
 }
 pub(super) fn native_ensure_loaded(b: reovim_base::typed_refs::LiveBuffer<'_>) {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread.
-    unsafe {
-        buf_ensure_loaded(b.as_ptr());
-    }
+    crate::value::window::buf_ensure_loaded(Some(b));
 }
 pub(super) fn native_find_lnum(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread.
-    unsafe { buflist_findlnum(b.as_ptr()) }
+    crate::value::window::buflist_findfmark_live(Some(b))
+        .read(reovim_base::typed_refs::fmark::POSITION)
+        .line
 }
 pub(super) fn native_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     crate::value::window::host::is_buffer_changed(b)
@@ -175,9 +154,7 @@ pub(super) fn native_append(line: i32, text: &core::ffi::CStr, length: usize, fi
     }
 }
 pub(super) fn native_add(name: Option<&core::ffi::CStr>, flags: i32) -> i32 {
-    let ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    // SAFETY: `ptr` is null or a valid NUL-terminated buffer name on the editor main thread.
-    unsafe { buflist_add(ptr, flags) }
+    crate::value::window::buflist_add(name, flags)
 }
 pub(super) fn native_prompt(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     buffer.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)

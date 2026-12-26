@@ -46,9 +46,9 @@ pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
         !super::ex_docmd_retired::check_changed(buffer(), flags)
             && (e.arg().is_empty()
                 || crate::value::window::frame::direct::setfname(
-                    buffer(),
-                    e.arg,
-                    ptr::null_mut(),
+                    crate::value::window::host::curbuf_live_mut(),
+                    Some(e.arg_cstr()),
+                    None,
                     true,
                 ) == 1)
     };
@@ -80,7 +80,11 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
     // running command.
     let result = unsafe {
         if !e.arg().is_empty() && reovim_base::option_values::CPOPTIONS.has_flag(ALTERNATE_READ) {
-            super::ex_docmd_retired::setaltfname(e.arg, e.arg, 1);
+            super::ex_docmd_retired::setaltfname(
+                (!e.arg.is_null()).then(|| core::ffi::CStr::from_ptr(e.arg.cast())),
+                (!e.arg.is_null()).then(|| core::ffi::CStr::from_ptr(e.arg.cast())),
+                1,
+            );
         }
         crate::fileio::read::readfile(full, short, e.line2, 0, i32::MAX, e.as_mut_ptr(), 0, false)
     };
@@ -127,8 +131,12 @@ fn is_other_file(name: Option<&CStr>) -> bool {
     {
         return !crate::paths::native::same_name(name, short);
     }
-    // SAFETY: `name` is NUL-terminated and only read.
-    unsafe { super::ex_docmd_retired::otherfile(name.as_ptr().cast_mut().cast()) }
+    crate::value::window::otherfile_buf(
+        crate::value::window::host::curbuf_live(),
+        Some(name),
+        None,
+        false,
+    )
 }
 pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
     let filename = (e.cmdidx != id(2) && !e.arg.is_null()).then(|| e.arg_cstr());

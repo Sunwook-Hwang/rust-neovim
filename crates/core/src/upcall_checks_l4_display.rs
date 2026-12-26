@@ -38,7 +38,7 @@ macro_rules! c_l2 {
 }
 
 // Moved L2 diff upcalls.
-c_l2!(reovim_upcall_l2_diff_mode_buf, (V) -> B);
+c_l2!(reovim_upcall_l2_diff_mode_buf, (reovim_base::typed_refs::LiveBuffer<'_>) -> B);
 c_l2!(reovim_upcall_l2_diff_buf_delete, (V, N));
 c_l2!(
     reovim_upcall_l2_diff_buf_adjust,

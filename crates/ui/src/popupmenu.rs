@@ -1141,7 +1141,11 @@ fn check_clear() {
             s.external.set(false);
             let preview = crate::value::window::reovim_win_float_find_preview();
             if !preview.is_null() {
-                crate::value::window::reovim_win_close(preview, false, false);
+                crate::value::window::win_close(
+                    reovim_base::typed_refs::LiveWindow::from_raw(preview),
+                    false,
+                    false,
+                );
             }
         }
     });
@@ -1879,19 +1883,17 @@ pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
     }
 }
 fn enter_window(window: WindowRef, undo: bool) {
-    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        crate::value::window::reovim_win_enter_ext(
-            window.as_ptr(),
-            crate::value::window::ENTER_AUTOCMD
-                | crate::value::window::LEAVE_AUTOCMD
-                | if undo {
-                    crate::value::window::ENTER_UNDO
-                } else {
-                    0
-                },
-        );
-    }
+    let window = crate::value::window::host::windows_live_iter().find(|w| w.raw() == window);
+    crate::value::window::win_enter_ext(
+        window,
+        crate::value::window::ENTER_AUTOCMD
+            | crate::value::window::LEAVE_AUTOCMD
+            | if undo {
+                crate::value::window::ENTER_UNDO
+            } else {
+                0
+            },
+    );
 }
 fn valid_window(window: WindowRef) -> bool {
     crate::value::window::host::windows_live_iter().any(|w| w.raw() == window)

@@ -74,7 +74,10 @@ fn leave_buffers() {
                     && buf_ref.changedtick() != -1
                 {
                     if exit_buffer_event(buf_ref, false) {
-                        buf_set_changedtick(buf_ref.as_ptr(), -1);
+                        buf_set_changedtick(
+                            reovim_base::buffer_store::BufferNumber::of(buf_ref).get_mut(),
+                            -1,
+                        );
                     }
                     // Any window or tab can disappear inside BufWinLeave.
                     next = reovim_base::tabpage_store::first();

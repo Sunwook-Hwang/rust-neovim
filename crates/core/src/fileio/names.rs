@@ -66,7 +66,7 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
         let name = live_buf.read(bf::FNAME);
         let short = live_buf.read(bf::SFNAME);
         if name.is_null()
-            || bt_nofilename(buf)
+            || bt_nofilename(reovim_base::typed_refs::LiveBuffer::from_raw(buf))
             || with_url_bytes(CStr::from_ptr(name.cast()).to_bytes()) != 0
             || (force == 0
                 && !short.is_null()

@@ -1407,7 +1407,7 @@ pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut A
                 reovim_state::typed_refs::win::WIDTH_REQUEST,
                 width.clamp(0, max_width),
             );
-            crate::value::window::reovim_win_set_inner_size(win.as_ptr(), true);
+            crate::value::window::win_set_inner_size(Some(win_mut), true);
         }
     }
 }

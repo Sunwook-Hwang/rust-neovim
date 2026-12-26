@@ -48,8 +48,8 @@ pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<Live
         reovim_base::option_values::MAGIC.set(true);
         let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
         let number = funcs_retired::native::buflist_findpat(
-            name,
-            name.add(name_bytes.len()),
+            name_bytes,
+            name_bytes.len(),
             true,
             false,
             current_tab != 0,

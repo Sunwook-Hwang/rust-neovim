@@ -63,7 +63,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         let empty = |b| buffer::reovim_buffer_empty(b);
         let mut backup_id = BufferNumber::NONE;
         if !empty(*current) && saved != 0 {
-            let backup = window::reovim_buflist_new(ptr::null_mut(), ptr::null_mut(), 1, 4); // BLN_DUMMY
+            let backup = window::buflist_new(None, None, 1, 4) // BLN_DUMMY
+                .map_or(ptr::null_mut(), |b| b.as_ptr());
             backup_id = BufferNumber::of_opt(LiveBuffer::from_raw(backup));
             if !backup.is_null() && buf == *current {
                 *current = backup;
@@ -142,8 +143,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             }
         }
         reovim_xfree(ea.cmd.cast());
-        if let Some(backup) = backup_id.get() {
-            window::reovim_wipe_buffer(backup.as_ptr(), false);
+        if backup_id.is_live() {
+            window::wipe_buffer(backup_id.get_mut(), false);
         }
         crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate(*current);
         if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {

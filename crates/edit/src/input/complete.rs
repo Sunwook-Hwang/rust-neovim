@@ -1214,10 +1214,9 @@ pub(crate) mod host {
 
     #[inline]
     fn buf_spname_bytes<'a>(buffer: BufferRef) -> &'a [u8] {
-        // SAFETY: `BufferRef` guarantees `buffer` is a live `buf_T`; `buf_spname` returns NUL-terminated or null.
-        unsafe {
-            cstr_bytes_opt(crate::value::window::reovim_buf_spname(buffer.as_ptr())).unwrap_or(&[])
-        }
+        // SAFETY: `BufferRef` guarantees `buffer` is a live `buf_T`.
+        let buffer = unsafe { buffer.as_live() };
+        crate::value::window::buf_spname(Some(buffer)).map_or(&[], CStr::to_bytes)
     }
 
     #[inline]

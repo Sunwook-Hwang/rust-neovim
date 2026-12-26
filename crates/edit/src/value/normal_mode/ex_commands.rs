@@ -128,7 +128,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
             >::new(136))
                 <= 1
             && !crate::value::normal_mode::retired::buf_hide(
-                *crate::value::normal_mode::host::current_buf(),
+                crate::value::window::host::curbuf_live(),
             )
         {
             crate::value::window::eval_retired::reovim_buffer_autowrite(
@@ -143,7 +143,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
             ptr::null_mut(),
             -1,
             i32::from(crate::value::normal_mode::retired::buf_hide(
-                *crate::value::normal_mode::host::current_buf(),
+                crate::value::window::host::curbuf_live(),
             )),
             *crate::value::normal_mode::host::current_win(),
         );

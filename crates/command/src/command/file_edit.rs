@@ -132,7 +132,11 @@ pub unsafe fn reovim_do_ecmd(
                 )
             {
                 if number == 0 && other && !full.is_null() {
-                    super::ex_cmds_retired::setaltfname(full, short, new_line.max(0));
+                    super::ex_cmds_retired::setaltfname(
+                        (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
+                        (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
+                        new_line.max(0),
+                    );
                 }
                 break 'edit;
             }
@@ -166,25 +170,26 @@ pub unsafe fn reovim_do_ecmd(
                             (reovim_base::text::atol(bytes) as i32).max(1)
                         };
                         let added = crate::value::window::frame::direct::buflist_new(
-                            full,
-                            short,
+                            (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
+                            (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
                             line,
                             id(1),
                         );
-                        if !added.is_null() && flags & 0x20 != 0 {
-                            WindowRef::from_raw_unchecked(super::ranges::cur_window()).write(
-                                win::ALT_FNUM,
-                                BufferRef::from_raw_unchecked(added).read(buf::NUMBER),
-                            );
+                        if let Some(added) = added
+                            && flags & 0x20 != 0
+                        {
+                            WindowRef::from_raw_unchecked(super::ranges::cur_window())
+                                .write(win::ALT_FNUM, added.as_ref().number());
                         }
                         break 'edit;
                     }
                     let buffer = crate::value::window::frame::direct::buflist_new(
-                        full,
-                        short,
+                        (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
+                        (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
                         0,
                         id(2) | if flags & 2 != 0 { 0 } else { id(3) },
-                    );
+                    )
+                    .map_or(ptr::null_mut(), |b| b.as_ptr());
                     if !old_window.is_null() {
                         old_window = super::ranges::cur_window();
                     }
@@ -227,8 +232,11 @@ pub unsafe fn reovim_do_ecmd(
                     }
                 }
                 if (old_buffer && new_line == 0) || new_line == -1 {
-                    let position = *crate::storage::buffer_retired::buflist_findfmark(buffer)
-                        .cast::<Position>();
+                    let position = *crate::storage::buffer_retired::buflist_findfmark_live(
+                        reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    )
+                    .as_ptr()
+                    .cast::<Position>();
                     new_line = position.line;
                     saved_column = position.col;
                 }
@@ -279,8 +287,8 @@ pub unsafe fn reovim_do_ecmd(
                             id(6)
                         };
                         let decremented = super::ex_cmds_retired::close_buffer(
-                            old_window,
-                            super::ranges::cur_buffer(),
+                            reovim_base::typed_refs::LiveWindow::from_raw(old_window),
+                            crate::value::window::host::curbuf_live_mut(),
                             action,
                             false,
                             false,
@@ -346,7 +354,9 @@ pub unsafe fn reovim_do_ecmd(
                                 super::ex_cmds_retired::set_forced_fenc(command);
                             }
                         }
-                        super::ex_cmds_retired::get_winopts(super::ranges::cur_buffer());
+                        super::ex_cmds_retired::get_winopts(
+                            crate::value::window::host::curbuf_live(),
+                        );
                         got_options = true;
                     }
                     buffer_store::set_entering(saved_new);
@@ -402,10 +412,16 @@ pub unsafe fn reovim_do_ecmd(
                         break 'edit;
                     }
                     crate::storage::undo::reovim_undo_unchanged(super::ranges::cur_buffer());
-                    super::ex_cmds_retired::buf_freeall(super::ranges::cur_buffer(), id(7));
+                    super::ex_cmds_retired::buf_freeall(
+                        crate::value::window::host::curbuf_live_mut(),
+                        id(7),
+                    );
                     read_flags = id(8);
                 } else {
-                    super::ex_cmds_retired::buf_freeall(super::ranges::cur_buffer(), 0);
+                    super::ex_cmds_retired::buf_freeall(
+                        crate::value::window::host::curbuf_live_mut(),
+                        0,
+                    );
                 }
                 if !held.is_live() {
                     super::ex_cmds_retired::delbuf_msg(&name);
@@ -414,7 +430,9 @@ pub unsafe fn reovim_do_ecmd(
                 if buffer != super::ranges::cur_buffer() || reovim_aborting() {
                     break 'edit;
                 }
-                super::ex_cmds_retired::buf_clear_file(super::ranges::cur_buffer());
+                super::ex_cmds_retired::buf_clear_file(
+                    crate::value::window::host::curbuf_live_mut(),
+                );
                 let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
                 (*cur_buf.field(buf::OP_START)).line = 0;
                 (*cur_buf.field(buf::OP_END)).line = 0;
@@ -442,7 +460,7 @@ pub unsafe fn reovim_do_ecmd(
                     }
                     if reovim_should_abort(crate::value::window::frame::direct::open_buffer(
                         false,
-                        e.cast(),
+                        e.cast::<crate::value::abi_types::Exarg>().as_ref(),
                         read_flags,
                     )) {
                         result = 0;

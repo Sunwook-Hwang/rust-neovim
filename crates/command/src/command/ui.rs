@@ -270,12 +270,11 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     super::ex_cmds_retired::bufIsChanged(b),
                 )));
                 msg_putchar(32);
-                let special = super::ex_cmds_retired::buf_spname(b);
-                if !special.is_null() {
-                    let special = super::ex_cmds_retired::buf_spname(b);
+                let shown = reovim_base::typed_refs::LiveBuffer::from_raw(b);
+                if let Some(special) = crate::value::window::buf_spname(shown) {
                     crate::text::reovim_text_strlcpy(
                         crate::command::ex_docmd_retired::filename_native::io(),
-                        special,
+                        special.as_ptr().cast_mut().cast(),
                         crate::command::ex_docmd_retired::filename_native::IO_SIZE,
                     );
                 } else {

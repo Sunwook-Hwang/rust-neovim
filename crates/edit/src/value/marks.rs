@@ -1469,7 +1469,12 @@ fn fname2fnum(name: &CStr) {
                 )
             },
         );
-        let _ = crate::value::window::reovim_buflist_new(path_buf.as_mut_ptr(), short, 1, 0);
+        let _ = crate::value::window::buflist_new(
+            Some(core::ffi::CStr::from_ptr(path_buf.as_ptr().cast())),
+            (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
+            1,
+            0,
+        );
     }
 }
 

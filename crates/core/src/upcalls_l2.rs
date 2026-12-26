@@ -53,7 +53,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_vim_tempname() -> *mut u8;
 
     // --- diff ---
-    pub fn reovim_upcall_l2_diff_mode_buf(buffer: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l2_diff_mode_buf(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    ) -> bool;
     pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, valid: i32);
     pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
     pub safe fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;

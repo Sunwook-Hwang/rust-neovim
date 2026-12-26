@@ -324,7 +324,7 @@ pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
             crate::value::window::host::curwin(),
         );
-        window::reovim_set_fraction(*crate::value::window::host::current_win());
+        window::set_fraction_opt(crate::value::window::host::curwin_live_mut());
         if !split_window() {
             return;
         }
@@ -351,12 +351,8 @@ pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
                 ) = mapped;
             }
         }
-        let current = *crate::value::window::host::current_win();
-        window::reovim_scroll_to_fraction(
-            current,
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(current)
-                .read(reovim_state::typed_refs::win::HEIGHT),
-        );
+        let height = host::curwin().read(reovim_state::typed_refs::win::HEIGHT);
+        window::scroll_to_fraction(host::curwin_live_mut(), height);
     }
 }
 

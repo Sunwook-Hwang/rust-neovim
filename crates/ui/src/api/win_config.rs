@@ -1190,7 +1190,11 @@ fn open_window_inner(
                 .map_or(ptr::null_mut(), LiveWindow::as_ptr);
             let _autocmd_guard =
                 super::window::AutocmdBlockGuard::enter(curwin_now != win && !c.noautocmd);
-            window::reovim_win_set_buf(win, b.as_ptr(), ptr::from_mut(e).cast());
+            window::win_set_buf(
+                reovim_base::typed_refs::LiveWindow::from_raw(win),
+                Some(b),
+                Some(e),
+            );
             if !c.noautocmd {
                 tab = window::win_find_tabpage(wref.raw());
             }

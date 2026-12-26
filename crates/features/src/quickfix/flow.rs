@@ -200,9 +200,8 @@ fn fnum(list: *mut List, directory: *mut u8, name: *mut u8) -> i32 {
         let text = joined.as_deref().unwrap_or(name);
         let text_bytes = text.to_bytes();
         let made = retired::last_buffer(text_bytes).unwrap_or_else(|| {
-            let made =
-                window::reovim_buflist_new(text.as_ptr().cast_mut().cast(), ptr::null_mut(), 0, 16);
-            let made = BufferNumber::of_opt(LiveBuffer::from_raw(made));
+            let made = window::buflist_new(Some(text), None, 0, 16);
+            let made = made.map_or(BufferNumber::NONE, |b| BufferNumber::of(b.as_ref()));
             retired::set_last_buffer(text_bytes, made);
             made
         });

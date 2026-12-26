@@ -37,7 +37,7 @@ pub(crate) struct CmdModHeader {
 }
 
 /// C-compatible layout of `kvec_t(T)` (`size`, `capacity`, `items`), used for
-/// `aucmd_win_vec`, `StringBuilder`, and `buf_T.b_wininfo`.
+/// `aucmd_win_vec` and `buf_T.b_wininfo`.
 #[repr(C)]
 pub(crate) struct KVec<T> {
     pub size: usize,
@@ -120,23 +120,6 @@ fn dirchanged_scope(scope: i32) -> i32 {
 #[inline]
 fn next_history_capacity(current: usize) -> usize {
     if current != 0 { current << 1 } else { 8 }
-}
-
-/// Computes the next `kv_roundup32`-aligned capacity when extending a byte builder.
-/// Returns `None` if `current_cap` already holds `old_len + count`.
-#[inline]
-fn next_builder_capacity(current_cap: usize, old_len: usize, count: usize) -> Option<usize> {
-    let needed = old_len + count;
-    if current_cap >= needed || needed == 0 {
-        return None;
-    }
-    let mut x = needed - 1;
-    x |= x >> 1;
-    x |= x >> 2;
-    x |= x >> 4;
-    x |= x >> 8;
-    x |= x >> 16;
-    Some(x.wrapping_add(1))
 }
 
 #[inline]
@@ -442,30 +425,6 @@ pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len as reovim_bu
 pub use aucmd_prepbuf as reovim_buffer_prep_buffer;
 pub use aucmd_restbuf as reovim_buffer_restore_buffer;
 pub(crate) use check_arg_idx as reovim_buffer_check_arg_index;
-/// C-compatible layout of Neovim's `StringBuilder` (`kvec_t(char)`).
-#[repr(C)]
-pub(crate) struct StringBuilder {
-    size: usize,
-    capacity: usize,
-    items: *mut u8,
-}
-
-pub(crate) fn reovim_buffer_builder_extend(builder: &mut StringBuilder, count: usize) -> &mut [u8] {
-    let old = builder.size;
-    // SAFETY: `builder.items` is owned by `xmalloc`/`xrealloc` with `builder.capacity` bytes.
-    unsafe {
-        if let Some(new_cap) = next_builder_capacity(builder.capacity, old, count) {
-            builder.capacity = new_cap;
-            builder.items = xrealloc(builder.items.cast(), new_cap).cast();
-        }
-        builder.size = old + count;
-        if count == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(builder.items.add(old), count)
-        }
-    }
-}
 pub(crate) fn reovim_buffer_read_file(
     full: Option<&core::ffi::CStr>,
     name: Option<&core::ffi::CStr>,
@@ -800,12 +759,6 @@ mod tests {
         assert_eq!(next_history_capacity(0), 8);
         assert_eq!(next_history_capacity(8), 16);
         assert_eq!(next_history_capacity(16), 32);
-
-        assert_eq!(next_builder_capacity(0, 0, 0), None);
-        assert_eq!(next_builder_capacity(16, 10, 6), None);
-        assert_eq!(next_builder_capacity(0, 0, 1), Some(1));
-        assert_eq!(next_builder_capacity(0, 0, 5), Some(8));
-        assert_eq!(next_builder_capacity(8, 6, 5), Some(16));
 
         assert_eq!(langmap_key_in_ascii_table(-1), None);
         assert_eq!(langmap_key_in_ascii_table(0), Some(0));

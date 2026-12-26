@@ -40,7 +40,7 @@ macro_rules! e {
 }
 
 // Moved L2 diff upcall exports (originally in fileio/upcall_exports.rs + upcall_exports_l2.rs).
-e!(safe reovim_upcall_l2_diff_mode_buf, (buffer: V) -> B, reovim_base::typed_refs::BufferRef::from_raw(buffer).is_some_and(crate::diff::reovim_diff_mode_buf));
+e!(safe reovim_upcall_l2_diff_mode_buf, (buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> B, crate::diff::reovim_diff_mode_buf(buffer.raw()));
 e!(safe reovim_upcall_l2_diff_buf_delete, (buffer: V, valid: N), if let Some(buffer) = reovim_base::typed_refs::BufferRef::from_raw(buffer) { crate::diff::reovim_diff_buf_delete(buffer, valid) });
 e!(safe reovim_upcall_l2_diff_buf_adjust, (window: reovim_state::typed_refs::LiveWindow<'_>), crate::diff::retired::diff_buf_adjust(window));
 e!(safe reovim_upcall_l2_diffanchors_changed, (buflocal: B) -> N, crate::diff::retired::diffanchors_changed(buflocal));

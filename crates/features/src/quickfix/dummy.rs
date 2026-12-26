@@ -64,7 +64,7 @@ pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
                 let shown = reovim_base::live_state::windows()
                     .find(|win| win.buffer().is_some_and(|buffer| buffer.as_ptr() == b));
                 if let Some(win) = shown {
-                    did = window::reovim_win_close(win.as_ptr(), false, false) == 1;
+                    did = window::win_close(Some(win), false, false) == 1;
                 }
             }
             if !did {
@@ -76,7 +76,7 @@ pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
         if *crate::value::window::host::current_buf() != b && *field::<i32>(b, nw) == 0 {
             let mut saved = retired::empty_ex_cleanup();
             crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup((&raw mut saved).cast());
-            window::reovim_wipe_buffer(b, true);
+            window::wipe_buffer(reovim_base::typed_refs::LiveBufferMut::from_raw(b), true);
             crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup((&raw mut saved).cast());
             if !start.is_null() {
                 restore(start);
@@ -87,25 +87,19 @@ pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
             .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
     }
 }
-pub(super) fn unload(b: *mut c_void, start: *mut u8) {
-    // SAFETY: `b` is a live dummy `buf_T*` and `start` is a NUL-terminated path.
-    unsafe {
-        if *crate::value::window::host::current_buf() == b {
-            return;
-        }
-        window::reovim_close_buffer(ptr::null_mut(), b, FLAGS[5], false, true);
-        restore(start);
+pub(super) fn unload(b: LiveBuffer<'_>, start: *mut u8) {
+    if window::host::curbuf_live() == Some(b) {
+        return;
     }
+    let buffer = BufferNumber::of(b).get_mut();
+    window::close_buffer(None, buffer, FLAGS[5], false, true);
+    restore(start);
 }
-pub(crate) fn load(name: *mut u8, start: *mut u8, now: &mut [u8]) -> *mut c_void {
-    // SAFETY: `name` and `start` are valid main-thread paths for dummy buffer loading.
+pub(crate) fn load(name: &CStr, start: *mut u8, now: &mut [u8]) -> *mut c_void {
+    // SAFETY: `start` is a valid main-thread path for dummy buffer loading.
     unsafe {
-        let mut b = window::reovim_buflist_new(
-            ptr::null_mut(),
-            ptr::null_mut(),
-            1,
-            crate::value::window::DUMMY_CREATION_FLAGS,
-        );
+        let mut b = window::buflist_new(None, None, 1, crate::value::window::DUMMY_CREATION_FLAGS)
+            .map_or(ptr::null_mut(), |b| b.as_ptr());
         if b.is_null() {
             return ptr::null_mut();
         }
@@ -117,10 +111,10 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, now: &mut [u8]) -> *mut c_void
                 .field(reovim_state::typed_refs::buf::LOCKED) += 1;
             let mut saved = AutoCommandSave::default();
             context::reovim_autocmd_prepare(&raw mut saved, b);
-            window::reovim_setfname(
-                *crate::value::window::host::current_buf(),
-                name,
-                ptr::null_mut(),
+            window::setfname(
+                crate::value::window::host::curbuf_live_mut(),
+                Some(name),
+                None,
                 false,
             );
             crate::storage::memline::native::check_need_swap(true);
@@ -130,7 +124,7 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, now: &mut [u8]) -> *mut c_void
             .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
             let mut to_wipe = BufferNumber::NONE;
             let read = crate::fileio::retired::c_readfile(
-                name,
+                name.as_ptr().cast_mut().cast(),
                 ptr::null_mut(),
                 0,
                 0,
@@ -203,7 +197,13 @@ pub(crate) fn wipe_stack(s: *mut Stack) {
             if let Some(mut win) = bare {
                 win.set_buffer(window::host::curbuf_live().map(LiveBuffer::raw));
             }
-            window::reovim_close_buffer(ptr::null_mut(), b, FLAGS[4], false, false);
+            window::close_buffer(
+                None,
+                reovim_base::typed_refs::LiveBufferMut::from_raw(b),
+                FLAGS[4],
+                false,
+                false,
+            );
             (*s).buffer = 0;
             if null && let Some(mut win) = window::host::curwin_live_mut() {
                 win.set_buffer(None);

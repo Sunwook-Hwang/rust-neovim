@@ -138,7 +138,7 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l2_diff_mode_buf(V) -> B;
+        reovim_upcall_l2_diff_mode_buf(reovim_base::typed_refs::LiveBuffer<'_>) -> B;
         reovim_upcall_l2_diff_buf_delete(V, N);
         reovim_upcall_l2_diff_buf_adjust(reovim_base::typed_refs::LiveWindow<'_>);
         reovim_upcall_l2_diffanchors_changed(B) -> N;

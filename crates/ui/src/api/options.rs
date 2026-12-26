@@ -163,12 +163,13 @@ fn ft_buffer(
     let ft = ft.filter(|p| !p.is_null())?;
     // SAFETY: Creating, populating, and running FileType autocmds on a temporary dummy buffer runs on the main thread.
     unsafe {
-        let Some(b) = BufferRef::from_raw(window::reovim_buflist_new(
-            ptr::null_mut(),
-            ptr::null_mut(),
+        let Some(b) = window::buflist_new(
+            None,
+            None,
             1,
             crate::value::window::DUMMY_BUFFER_CREATION_FLAG,
-        )) else {
+        )
+        .map(|b| b.raw()) else {
             fail(e, 0, b"Could not create internal buffer");
             return None;
         };
@@ -227,12 +228,12 @@ fn wipe(b: BufferRef) {
     unsafe {
         crate::value::window::eval_retired::reovim_window_block(true);
         let id = BufferNumber::of(b.as_live());
-        window::reovim_close_windows(raw_b, false);
+        window::close_windows(Some(b.as_live()), false);
         if id.is_live()
             && raw_b != *crate::value::window::host::current_buf()
             && *b.field(buf_fields::WINDOWS) == 0
         {
-            window::reovim_wipe_buffer(raw_b, false);
+            window::wipe_buffer(id.get_mut(), false);
         }
         if id.is_live() {
             *b.field(buf_fields::FLAGS) &= !crate::value::window::DUMMY_BUFFER_FLAG;

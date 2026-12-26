@@ -531,7 +531,7 @@ fn parse_sign_cmd_args(cmd: i32, arg: &CStr) -> Option<SignCmdArgs> {
         SignTargetRange::None => None,
         SignTargetRange::File(offset) => {
             let file = cstr_tail(arg, offset);
-            out.buffer = BufferRef::from_raw(value::window::buflist_findname_exp(Some(file)));
+            out.buffer = value::window::buflist_findname_exp(Some(file)).map(|b| b.raw());
             Some(file)
         }
         SignTargetRange::Buffer {

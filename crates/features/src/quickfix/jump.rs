@@ -417,7 +417,7 @@ fn edit_buffer(
             }
         } else {
             if let Some(pw) = prev_switchable {
-                window::reovim_win_goto(pw);
+                window::win_goto(reovim_base::typed_refs::LiveWindow::from_raw(pw));
             }
             let mut step_ok = 1;
             let mut winfixbuf_err = false;

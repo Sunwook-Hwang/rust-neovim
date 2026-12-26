@@ -261,7 +261,11 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         Reason::Deleted
                     } else if changed() {
                         Reason::Conflict
-                    } else if old_size != *size || window::reovim_buf_contents_changed(b) {
+                    } else if old_size != *size
+                        || window::buf_contents_changed(
+                            reovim_base::typed_refs::LiveBuffer::from_raw(b),
+                        )
+                    {
                         Reason::Changed
                     } else if old_mode != *mode {
                         Reason::Mode

@@ -200,7 +200,9 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                     funcs_retired::native::shell_free_argv(argv);
                     return;
                 }
-                funcs_retired::native::buf_close_terminal(cur_buf.as_ptr().cast());
+                funcs_retired::native::buf_close_terminal(
+                    reovim_base::buffer_store::BufferNumber::of(cur_buf).get_mut(),
+                );
             }
             debug_assert!(!rpc);
             term_name = c"xterm-256color".as_ptr().cast();
@@ -297,7 +299,12 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             let cmd_slice = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
             let name_slice = core::slice::from_raw_parts_mut(NAME_BUFFER, HOST_NAME_SIZE);
             format_terminal_bufname(name_slice, cwd_slice, pid, cmd_slice);
-            funcs_retired::native::setfname(buf_mut.as_ptr(), NAME_BUFFER, ptr::null_mut(), true);
+            funcs_retired::native::setfname(
+                reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()).get_mut(),
+                Some(core::ffi::CStr::from_ptr(NAME_BUFFER.cast())),
+                None,
+                true,
+            );
             crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                 EVENTS[1],
                 reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()),

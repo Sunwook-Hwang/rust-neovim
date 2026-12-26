@@ -169,7 +169,9 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             }
             *field::<*mut c_void>(temporary, WINDOW[1]) = buf.cast::<u8>().add(BUFFER[1]).cast();
             *field::<i32>(buf, engine::BUFFER[4]) += 1;
-            super::retired::win_init_empty(temporary);
+            super::retired::win_init_empty(reovim_base::typed_refs::LiveWindowMut::from_raw(
+                temporary,
+            ));
             let directory = field::<*mut u8>(temporary, WINDOW[2]);
             reovim_base::array_host::free((*directory).cast());
             *directory = ptr::null_mut();
@@ -220,7 +222,9 @@ fn restore(save: &mut AutoCommandSave) {
                     if Some(tab) != reovim_base::live_state::current_tab() {
                         super::retired::goto_tabpage_tp(Some(tab), true, true);
                     }
-                    super::retired::win_goto(temporary);
+                    super::retired::win_goto(reovim_base::typed_refs::LiveWindow::from_raw(
+                        temporary,
+                    ));
                 }
                 // It does not go there while the text is locked or an exception is pending. The
                 // window that is taken out below is the temporary one all the same: nvim takes the
@@ -256,7 +260,7 @@ fn restore(save: &mut AutoCommandSave) {
                 saved
             };
             *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
-            super::retired::entering_window(*current);
+            super::retired::entering_window(LiveWindow::from_raw(*current));
             if let Some(mut buffer) = live_state::current_buffer_mut()
                 && buffer.as_ref().has_type(BufferTypeKind::Prompt)
             {

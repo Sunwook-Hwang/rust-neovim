@@ -6,7 +6,7 @@ use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBufferMut;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 macro_rules! check_upcall_l2s {
     ($name:ident, $ty:ty) => {
@@ -48,30 +48,6 @@ check_upcall_l2s!(
 check_upcall_l2s!(
     reovim_upcall_l2s_do_modelines,
     unsafe extern "C-unwind" fn(i32)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_bt_nofilename,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buf_ensure_loaded,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buflist_add,
-    unsafe extern "C-unwind" fn(*mut u8, i32) -> i32
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buflist_findlnum,
-    unsafe extern "C-unwind" fn(*mut c_void) -> i32
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buflist_findname_exp,
-    unsafe extern "C-unwind" fn(*mut u8) -> *mut c_void
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_buflist_new,
-    unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, i32) -> *mut c_void
 );
 check_upcall_l2s!(reovim_upcall_l2s_maketitle, extern "C-unwind" fn());
 check_upcall_l2s!(reovim_upcall_l2s_do_autochdir, extern "C-unwind" fn());
@@ -168,6 +144,10 @@ check_upcall_l2s!(
 check_upcall_l2s!(
     reovim_upcall_l2s_recover_names,
     unsafe fn(*mut u8, bool, *mut List, i32, *mut *mut u8) -> i32
+);
+check_upcall_l2s!(
+    reovim_upcall_l2s_append_line_bytes,
+    fn(LiveBuffer<'_>, i32, &mut Vec<u8>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_open_file,

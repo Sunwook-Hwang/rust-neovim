@@ -287,9 +287,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
 
 pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
     // SAFETY: Caller passes a valid NUL-terminated path on the main thread.
-    unsafe { LiveBuffer::from_raw(buffer_findname_exp(fname)) }
-        .filter(|b| b.is_loaded())
-        .map_or(ptr::null_mut(), |b| b.as_ptr())
+    unsafe {
+        buffer_findname_exp((!fname.is_null()).then(|| core::ffi::CStr::from_ptr(fname.cast())))
+    }
+    .filter(|b| b.is_loaded())
+    .map_or(ptr::null_mut(), |b| b.as_ptr())
 }
 
 pub(crate) use crate::storage::undo::retired::entry_bufIsChanged as reovim_spell_wordlist_changed;
