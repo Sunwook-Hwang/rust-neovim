@@ -1126,7 +1126,9 @@ fn modify_keymap<const DELETE: bool>(
     opts: Option<&mut mapping::KeymapOptions>,
     e: &mut Error,
 ) {
-    change_keymap(c, Some(id), DELETE, [&mode, &lhs, &rhs], opts, e);
+    // Buffer -1 stands for the mappings of all buffers.
+    let id = (id != -1).then_some(id);
+    change_keymap(c, id, DELETE, [&mode, &lhs, &rhs], opts, e);
 }
 fn name(id: i32, e: &mut Error) -> String {
     let Some(b) = helpers::find_buffer_live(id, e) else {
