@@ -152,6 +152,27 @@ pub(crate) fn ns_link_group(namespace: i32, group: i32, target: i32) {
     };
     define_in_namespace(namespace, group, attrs, target);
 }
+/// Whether a lookup of a highlight can run Lua code: the active namespace has an `_on_hl_def`.
+#[inline]
+pub(crate) fn lookup_runs_lua() -> bool {
+    let namespace = reovim_base::editor_globals::ns_hl_active();
+    namespace > 0 && provider_defines(namespace)
+}
+
+#[cold]
+fn provider_defines(namespace: i32) -> bool {
+    super::namespace_recursive_load() == 0
+        && crate::decoration_provider::with_or_insert_provider_mut(namespace, |provider| {
+            provider.highlight != crate::decoration::NO_REF
+        })
+}
+
+/// Runs `lookup` without the `_on_hl_def` of a namespace.
+pub(crate) fn without_provider<R>(lookup: impl FnOnce() -> R) -> R {
+    let _guard = super::NamespaceRecursiveGuard::enter();
+    lookup()
+}
+
 /// Looks up `id` in namespace `*ns` (updating `*ns` to the active or global namespace as needed).
 pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
     if *ns == 0 {

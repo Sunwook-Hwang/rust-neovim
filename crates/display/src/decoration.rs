@@ -7,7 +7,7 @@ use crate::script::{
 };
 use core::ptr;
 use core::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     mem::ManuallyDrop,
 };
@@ -1147,10 +1147,141 @@ pub fn decor_range_add_sh(
     mark: u32,
     subpriority: u16,
 ) {
+    // Outside of the borrow: this can run an `_on_hl_def` callback.
+    let attr = match sh.highlight {
+        0 => 0,
+        group => crate::highlight_group::boundary::reovim_group_syn_id2attr(group),
+    };
     with_decor_state(|state| {
-        add_highlight(state, start, end, sh, (namespace, mark), subpriority);
+        add_highlight(
+            state,
+            start,
+            end,
+            sh,
+            (namespace, mark),
+            subpriority,
+            |_| attr,
+        );
     });
 }
+/// The attributes of the highlight groups that a walk over the marks can meet.
+///
+/// A highlight namespace can have an `_on_hl_def` callback that defines its groups. It runs any code,
+/// also code that changes the marks or the state of the redraw, so its groups are looked up before
+/// the walk and kept here, once for each time that the walk needs one.
+#[derive(Default)]
+struct MarkAttrs {
+    asked: Option<Vec<(i32, i32)>>,
+    /// The next one that the walk needs.
+    next: Cell<usize>,
+}
+
+impl MarkAttrs {
+    #[inline]
+    fn get(&self, group: i32) -> i32 {
+        use crate::highlight_group::boundary::reovim_group_syn_id2attr;
+        let Some(asked) = &self.asked else {
+            return reovim_group_syn_id2attr(group);
+        };
+        let next = self.next.get();
+        let mut found = asked.get(next).filter(|(id, _)| *id == group);
+        self.next.set(next + usize::from(found.is_some()));
+        if found.is_none() {
+            // The callback changed the marks.
+            found = asked.iter().find(|(id, _)| *id == group);
+        }
+        // A group that only a mark of the callback has: what it was defined as before.
+        found.map_or_else(
+            || {
+                crate::highlight::core::namespace::without_provider(|| {
+                    reovim_group_syn_id2attr(group)
+                })
+            },
+            |&(_, attr)| attr,
+        )
+    }
+
+    /// Looks up the groups of the marks for which `walk` calls its argument.
+    #[cold]
+    #[inline(never)]
+    fn ask(walk: impl FnOnce(&mut dyn FnMut(&Key))) -> Self {
+        let mut groups = Vec::new();
+        walk(&mut |mark: &Key| match mark.decor {
+            InlineDecoration::Highlight(hl) => groups.push(hl.highlight),
+            InlineDecoration::Ext(id) => {
+                with_ext_decor(id, |ext| {
+                    let items = ext.items.iter().filter(|item| item.flags & 1 == 0);
+                    groups.extend(items.map(|item| item.highlight));
+                });
+            }
+        });
+        let attr = crate::highlight_group::boundary::reovim_group_syn_id2attr;
+        let asked = groups.into_iter().filter(|&group| group != 0);
+        Self {
+            asked: Some(asked.map(|group| (group, attr(group))).collect()),
+            next: Cell::new(0),
+        }
+    }
+
+    /// The groups of the marks that [`redraw_start`] adds.
+    fn of_start(window: LiveWindow<'_>, top: i32) -> Self {
+        if !crate::highlight::core::namespace::lookup_runs_lua() {
+            return Self::default();
+        }
+        let buffer = window.buffer().expect("non-null window buffer");
+        Self::ask(|add| {
+            buffer.with_extmarks(|marks| {
+                let mut iterator = Iter::default();
+                let mut pair = Pair::default();
+                if itr_get_overlap(&marks.tree, top, 0, &mut iterator) {
+                    while itr_step_overlap(&marks.tree, &mut iterator, &mut pair) {
+                        if pair.start.flags & MARK_INVALID == 0
+                            && pair.start.flags & MARK_DECOR != 0
+                        {
+                            add(&pair.start);
+                        }
+                    }
+                }
+            });
+        })
+    }
+
+    /// The groups of the marks that [`redraw_col`] adds.
+    #[inline]
+    fn of_columns(window: LiveWindow<'_>, col: i32) -> Self {
+        if !crate::highlight::core::namespace::lookup_runs_lua() {
+            return Self::default();
+        }
+        let buffer = window.buffer().expect("non-null window buffer");
+        let (row, from, mut iterator) = with_decor_state(|state| {
+            let from = state.col_last.saturating_add(1);
+            (state.row, from, state.iterator)
+        });
+        Self::ask(|add| {
+            buffer.with_extmarks(|marks| {
+                let tree = &marks.tree;
+                if !iterator.is_current(tree) {
+                    itr_get(tree, row, from, &mut iterator);
+                }
+                loop {
+                    let mark = itr_current(tree, &iterator);
+                    let MarkPos {
+                        row: at,
+                        col: column,
+                    } = mark.pos;
+                    if at < 0 || at > row || (at == row && column > col) {
+                        break;
+                    }
+                    if drawn_from(&mark, window) {
+                        add(&mark);
+                    }
+                    itr_next(tree, &mut iterator);
+                }
+            });
+        })
+    }
+}
+
 /// Adds the ranges of the highlight `sh` of the mark `(namespace, id)`.
 #[inline]
 fn add_highlight(
@@ -1160,6 +1291,7 @@ fn add_highlight(
     sh: &SignHighlight,
     (namespace, mark): (u32, u32),
     subpriority: u16,
+    attr_of: impl FnOnce(i32) -> i32,
 ) {
     if sh.flags & 1 != 0 {
         return;
@@ -1179,7 +1311,7 @@ fn add_highlight(
     let mut attr = 0;
     if sh.highlight != 0 || sh.url.is_some() || sh.flags & (64 | 16 | 32) != 0 {
         if sh.highlight != 0 {
-            attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(sh.highlight);
+            attr = attr_of(sh.highlight);
         }
         let kind = RangeKind::Highlight {
             flags: sh.flags,
@@ -1198,7 +1330,7 @@ fn add_highlight(
     }
 }
 /// Adds the ranges of the mark `mark`, which ends at `end`.
-fn add_mark(state: &mut DecorState, mark: &Key, end: MarkPos) {
+fn add_mark(state: &mut DecorState, mark: &Key, end: MarkPos, attrs: &MarkAttrs) {
     let start = mark.pos;
     let name = (mark.namespace, mark.id);
     match mark.decor {
@@ -1208,18 +1340,20 @@ fn add_mark(state: &mut DecorState, mark: &Key, end: MarkPos) {
                     add_virtual_text(state, start, end, vt.clone());
                 }
                 for sh in &ext.items {
-                    add_highlight(state, start, end, sh, name, 0);
+                    add_highlight(state, start, end, sh, name, 0, |group| attrs.get(group));
                 }
             });
         }
         InlineDecoration::Highlight(hl) => {
-            add_highlight(state, start, end, &hl.into(), name, 0);
+            add_highlight(state, start, end, &hl.into(), name, 0, |group| {
+                attrs.get(group)
+            });
         }
     }
 }
 /// `decor_redraw_reset`: drops the ranges of the last redraw and points `state` at
 /// `window`. Returns whether the window's buffer has any extmarks.
-pub(crate) fn redraw_reset_in(window: LiveWindow<'_>, state: &mut DecorState) -> bool {
+fn redraw_reset_in(window: LiveWindow<'_>, state: &mut DecorState) -> bool {
     state.row = -1;
     state.window = window.id();
     state.slots.clear();
@@ -1261,7 +1395,12 @@ fn pack_state_inner(state: &mut DecorState) {
     state.indices.truncate(new_count);
     state.future_begin = new_future as i32;
 }
-pub(crate) fn redraw_start(window: LiveWindow<'_>, top: i32, state: &mut DecorState) -> bool {
+fn redraw_start(
+    window: LiveWindow<'_>,
+    top: i32,
+    state: &mut DecorState,
+    attrs: &MarkAttrs,
+) -> bool {
     let buffer = window.buffer().expect("non-null window buffer");
     state.top_row = top;
     state.iterator_valid = true;
@@ -1277,7 +1416,7 @@ pub(crate) fn redraw_start(window: LiveWindow<'_>, top: i32, state: &mut DecorSt
             if mark.flags & MARK_INVALID != 0 || mark.flags & MARK_DECOR == 0 {
                 continue;
             }
-            add_mark(state, mark, pair.end);
+            add_mark(state, mark, pair.end, attrs);
         }
         state.next_row = next_row(tree, &state.iterator);
         true
@@ -1287,10 +1426,10 @@ fn next_row(tree: &Tree, iterator: &Iter) -> i32 {
     itr_pos(tree, iterator).map_or(-1, |pos| pos.row)
 }
 /// `decor_redraw_line`: moves `state` to `row`, (re)starting the mark iterator when needed.
-pub(crate) fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut DecorState) {
+fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut DecorState, attrs: &MarkAttrs) {
     pack_state_inner(state);
     if state.row == -1 {
-        redraw_start(window, row, state);
+        redraw_start(window, row, state, attrs);
     } else if !state.iterator_valid {
         let buffer = window.buffer().expect("non-null window buffer");
         buffer.with_extmarks(|marks| {
@@ -1306,7 +1445,11 @@ pub(crate) fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut Decor
 
 /// [`redraw_line_in`] on the editor's decoration redraw state.
 pub fn decor_redraw_line(window: LiveWindow<'_>, row: i32) {
-    with_decor_state(|state| redraw_line_in(window, row, state));
+    let mut attrs = MarkAttrs::default();
+    if with_decor_state(|state| state.row) == -1 {
+        attrs = MarkAttrs::of_start(window, row);
+    }
+    with_decor_state(|state| redraw_line_in(window, row, state, &attrs));
 }
 
 /// `decor_has_more_decorations`: whether ranges are active or marks remain at or before `row`.
@@ -1498,13 +1641,21 @@ pub fn decor_replace_virttext(
         .flatten()
         .is_some()
 }
-pub(crate) fn redraw_col(
+/// Whether `window` shows a decoration from the key `mark` on.
+#[inline]
+fn drawn_from(mark: &Key, window: LiveWindow<'_>) -> bool {
+    mark.flags & (MARK_INVALID | MARK_END) == 0
+        && mark.flags & MARK_DECOR != 0
+        && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
+}
+fn redraw_col(
     window: LiveWindow<'_>,
     col: i32,
     win_col: i32,
     hidden: bool,
     state: &mut DecorState,
     max_col_last: i32,
+    attrs: &MarkAttrs,
 ) -> i32 {
     let buffer = window.buffer().expect("non-null window buffer");
     let row = state.row;
@@ -1528,12 +1679,9 @@ pub(crate) fn redraw_col(
                 break;
             }
             let mark = itr_current(tree, &state.iterator);
-            if mark.flags & (MARK_INVALID | MARK_END) == 0
-                && mark.flags & MARK_DECOR != 0
-                && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
-            {
+            if drawn_from(&mark, window) {
                 let end = marktree_get_altpos(tree, &mark, None);
-                add_mark(state, &mark, end);
+                add_mark(state, &mark, end, attrs);
             }
             itr_next(tree, &mut state.iterator);
         }
@@ -1651,22 +1799,6 @@ pub(crate) fn redraw_col(
 /// `decor_redraw_col` (inline in `decoration.h`): the state from the last
 /// recompute holds up to `col_last`, so only later columns walk the marks.
 #[inline(always)]
-pub(crate) fn redraw_col_in(
-    window: LiveWindow<'_>,
-    col: i32,
-    win_col: i32,
-    hidden: bool,
-    state: &mut DecorState,
-    max_col_last: i32,
-) -> i32 {
-    if col <= state.col_last {
-        return state.current;
-    }
-    redraw_col(window, col, win_col, hidden, state, max_col_last)
-}
-
-/// [`redraw_col_in`] on the editor's decoration redraw state.
-#[inline(always)]
 pub fn decor_redraw_col(
     window: LiveWindow<'_>,
     col: i32,
@@ -1674,38 +1806,44 @@ pub fn decor_redraw_col(
     hidden: bool,
     max_col_last: i32,
 ) -> i32 {
-    with_decor_state(|state| redraw_col_in(window, col, win_col, hidden, state, max_col_last))
+    let known = with_decor_state(|state| (col <= state.col_last).then_some(state.current));
+    known.unwrap_or_else(|| next_columns(window, col, win_col, hidden, max_col_last))
+}
+
+/// Moves the editor's decoration redraw state on to `col`.
+#[inline(never)]
+fn next_columns(
+    window: LiveWindow<'_>,
+    col: i32,
+    win_col: i32,
+    hidden: bool,
+    max_col_last: i32,
+) -> i32 {
+    let attrs = MarkAttrs::of_columns(window, col);
+    with_decor_state(|state| redraw_col(window, col, win_col, hidden, state, max_col_last, &attrs))
 }
 
 /// `decor_redraw_eol`: finishes the line's ranges at `col`, folds `hl_eol` sign attributes into
 /// `attr`, and returns whether a virtual-text range starts on the row.
-pub(crate) fn redraw_eol_in(
-    window: LiveWindow<'_>,
-    state: &mut DecorState,
-    attr: &mut i32,
-    col: i32,
-) -> bool {
-    if i32::MAX > state.col_last {
-        redraw_col(window, i32::MAX, i32::MAX, false, state, i32::MAX);
-    }
-    state.eol_col = col;
-    let mut virtual_pos = false;
-    let row = state.row;
-    let active_end = state.current_end.max(0) as usize;
-    let (slots, indices, _) = state.active_parts_mut();
-    for &idx in &indices[..active_end.min(indices.len())] {
-        let range = slots[idx as usize].range();
-        virtual_pos |= range.start_row == row && virtual_position(range);
-        if matches!(range.kind, RangeKind::Highlight { flags, .. } if flags & 2 != 0) {
-            *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
-        }
-    }
-    virtual_pos
-}
-
-/// [`redraw_eol_in`] on the editor's decoration redraw state.
 pub fn decor_redraw_eol(window: LiveWindow<'_>, attr: &mut i32, col: i32) -> bool {
-    with_decor_state(|state| redraw_eol_in(window, state, attr, col))
+    if with_decor_state(|state| state.col_last) < i32::MAX {
+        next_columns(window, i32::MAX, i32::MAX, false, i32::MAX);
+    }
+    with_decor_state(|state| {
+        state.eol_col = col;
+        let mut virtual_pos = false;
+        let row = state.row;
+        let active_end = state.current_end.max(0) as usize;
+        let (slots, indices, _) = state.active_parts_mut();
+        for &idx in &indices[..active_end.min(indices.len())] {
+            let range = slots[idx as usize].range();
+            virtual_pos |= range.start_row == row && virtual_position(range);
+            if matches!(range.kind, RangeKind::Highlight { flags, .. } if flags & 2 != 0) {
+                *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
+            }
+        }
+        virtual_pos
+    })
 }
 const CONCEAL_FILTER: [u32; 5] = [0, 0, 0, 0, u32::MAX];
 const SIGN_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
