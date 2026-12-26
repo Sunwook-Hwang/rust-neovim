@@ -2441,20 +2441,19 @@ safe_export!(reovim_is_regex_match, (pattern:*mut u8,text:*mut u8) -> bool, {
     if bytes(pattern) == bytes(text) { return true; }
     reovim_base::editor_globals::add_emsg_off(1);
     reovim_base::editor_globals::add_msg_silent(1);
-    let program = crate::regex::reovim_vim_regcomp(pattern,3);
+    let compiled = crate::regex::Match::compile(CStr::from_ptr(pattern.cast()),3);
     reovim_base::editor_globals::add_emsg_off(-(1));
     reovim_base::editor_globals::add_msg_silent(-(1));
-    if program.is_null() { return false; }
-    let mut expression = crate::regex::Match{prog:program,start:[ptr::null_mut();10],end:[ptr::null_mut();10],col:0,ic:reovim_base::option_values::IGNORECASE.get()};
+    let Some(mut expression) = compiled else { return false; };
+    expression.ic = reovim_base::option_values::IGNORECASE.get();
     if reovim_base::option_values::IGNORECASE.get() && reovim_base::option_values::SMARTCASE.get() {
         expression.ic = !crate::search::patterns::reovim_pat_has_uppercase(pattern);
     }
     reovim_base::editor_globals::add_emsg_off(1);
     reovim_base::editor_globals::add_msg_silent(1);
-    let matched = crate::regex::reovim_vim_regexec_string(&mut expression,text,0,true);
+    let matched = expression.find_newlines(CStr::from_ptr(text.cast()),0);
     reovim_base::editor_globals::add_emsg_off(-(1));
     reovim_base::editor_globals::add_msg_silent(-(1));
-    crate::options::host::completion_free_regex(expression.prog);
     matched
 });
 safe_export!(reovim_concat_pattern_with_buffer_match, (pattern:*mut u8,length:i32,end:*mut crate::value::mbyte::Position,lowercase:bool) -> *mut u8, {
@@ -2548,23 +2547,22 @@ safe_export!(expand_from_context, (xp:&Expand,pattern:&CStr,options:i32) -> Opti
         }
         _ => pattern,
     };
-    let typed: *mut u8 = pattern.as_ptr().cast_mut().cast();
-    let mut expression = crate::regex::Match{prog:ptr::null_mut(),start:[ptr::null_mut();10],end:[ptr::null_mut();10],col:0,ic:false};
+    let mut expression = crate::regex::Match::default();
     if !fuzzy {
-        expression.prog = crate::regex::reovim_vim_regcomp(typed,i32::from(crate::options::reovim_magic_isset()));
-        if expression.prog.is_null() { return None; }
+        expression = crate::regex::Match::compile(pattern,i32::from(crate::options::reovim_magic_isset()))?;
         expression.ic = crate::search::patterns::ignorecase_opt(pattern,i32::from(reovim_base::option_values::IGNORECASE.get()),i32::from(reovim_base::option_values::SMARTCASE.get())) != 0;
     }
     let current = xp.context.get();
     let found = if current == *special.add(7) {
-        crate::options::host::completion_mappings(fuzzy.then_some(pattern),&mut |name| crate::regex::reovim_vim_regexec_string(&raw mut expression,name.as_ptr().cast_mut().cast(),0,false))
+        crate::options::host::completion_mappings(fuzzy.then_some(pattern),&mut |name| expression.is_match(name))
     } else if let Some(entry) = crate::completion::retired::generic_completion(current) {
         if entry.ignore_case { expression.ic = true; }
         Some(named(pattern,xp,entry.callback,entry.escaped,|name,all| {
-            (*name != 0 && (all || crate::regex::reovim_vim_regexec_string(&raw mut expression,name,0,false))).then(|| CStr::from_ptr(name.cast()))
+            let name = CStr::from_ptr(name.cast());
+            (!name.is_empty() && (all || expression.is_match(name))).then_some(name)
         }))
     } else {
-        let mut is_match = |name: &CStr| crate::regex::reovim_vim_regexec_string(&raw mut expression,name.as_ptr().cast_mut().cast(),0,false);
+        let mut is_match = |name: &CStr| expression.is_match(name);
         if current == expand::SETTINGS || current == expand::BOOL_SETTINGS { Some(expand_settings(current == expand::BOOL_SETTINGS,fuzzy.then_some(pattern),&mut is_match)) }
         else if current == expand::USER_DEFINED { expand_user_defined(xp,pattern,&mut is_match) }
         else if current == expand::SETTING_SUBTRACT { crate::options::expand_setting_subtract(xp,&mut is_match) }
@@ -2572,7 +2570,6 @@ safe_export!(expand_from_context, (xp:&Expand,pattern:&CStr,options:i32) -> Opti
         else if current == expand::ARGOPT { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(pattern,xp,&mut is_match) }
         else { None }
     };
-    if !fuzzy { crate::options::host::completion_free_regex(expression.prog); }
     found
 });
 
@@ -3361,8 +3358,8 @@ safe_export!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*m
         let mut flags = 0x10 | 0x80 | 0x800;
         if !reovim_base::option_values::HLSEARCH.get() { flags |= 0x400; }
         if reovim_base::editor_globals::search_first_line() != 0 { flags |= 0x100; }
-        let mut time = crate::profile_retired::profile_setlimit(500);
-        let mut extra = crate::search::patterns::SearchArgs{stop_line:0,time:&mut time,timed_out:0,wrapped:0};
+        let time = crate::profile_retired::profile_setlimit(500);
+        let mut extra = crate::search::patterns::SearchArgs{stop_line:0,time:Some(time),timed_out:0,wrapped:0};
         let next = line.replace_byte(skip+length,0);
         reovim_base::editor_globals::add_emsg_off(1);
         found = crate::search::patterns::reovim_do_search(ptr::null_mut(),if first == b':' as i32 { b'/' as i32 } else { first },delimiter,line.text_ptr().add(skip as usize).cast_mut(),length as usize,count,flags,&mut extra);

@@ -188,7 +188,7 @@ impl Arguments {
             pattern: ptr::null_mut(),
             flags: 0,
             names: FoundNames::default(),
-            matched: retired::empty_multi_match(),
+            matched: MultiMatch::new(None, 0),
             title: Vec::new(),
         }
     }
@@ -205,7 +205,7 @@ impl Arguments {
 }
 
 fn initialize(m: &mut MultiMatch, s: *mut u8) {
-    m.prog = ptr::null_mut();
+    m.prog = None;
     m.maxcol = 0;
     // SAFETY: `m` is a valid writable `MultiMatch` and `s` is null or NUL-terminated.
     unsafe {
@@ -220,7 +220,7 @@ fn initialize(m: &mut MultiMatch, s: *mut u8) {
         } else {
             s
         };
-        m.prog = regex::reovim_vim_regcomp(pattern, RE_MAGIC);
+        m.prog = regex::Program::compile(CStr::from_ptr(pattern.cast()), RE_MAGIC);
         m.ic = i32::from(reovim_base::option_values::IGNORECASE.get());
     }
 }
@@ -308,49 +308,49 @@ fn match_line_regex(
     flags: i32,
     found: &mut bool,
 ) {
-    let curwin_ptr = window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    let win = window::host::curwin_live();
     let buf_nr = if duplicate { 0 } else { b.number() };
-    // SAFETY: `list`, `b`, and `m` are valid main-thread pointers and `line` is in bounds of `b`.
-    unsafe {
-        let mut col = 0i32;
-        while regex::reovim_vim_regexec_multi(
-            m,
-            curwin_ptr,
-            b.as_ptr(),
-            line,
-            col,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        ) > 0
-        {
-            let text = line_text(b, m.start[0].line.wrapping_add(line));
-            let start = m.start[0];
-            let end = m.end[0];
-            record_match_entry(
-                list,
-                name,
-                buf_nr,
-                text,
-                MatchSpan {
-                    lnum: start.line.wrapping_add(line),
-                    end_lnum: end.line.wrapping_add(line),
-                    col: start.col.wrapping_add(1),
-                    end_col: end.col.wrapping_add(1),
-                },
-                maximum,
-                found,
-            );
-            if *maximum == 0 {
-                break;
-            }
-            if flags & VGR_GLOBAL == 0 || m.end[0].line > 0 {
-                break;
-            }
-            let end_col = m.end[0].col;
-            col = end_col.wrapping_add(i32::from(col == end_col));
-            if col > memline::buf_line_len(b, line) {
-                break;
-            }
+    let mut col = 0i32;
+    while m
+        .find(
+            regex::Place {
+                win,
+                buf: b,
+                line,
+                col,
+            },
+            None,
+        )
+        .lines
+        > 0
+    {
+        let text = line_text(b, m.start[0].line.wrapping_add(line));
+        let start = m.start[0];
+        let end = m.end[0];
+        record_match_entry(
+            list,
+            name,
+            buf_nr,
+            text,
+            MatchSpan {
+                lnum: start.line.wrapping_add(line),
+                end_lnum: end.line.wrapping_add(line),
+                col: start.col.wrapping_add(1),
+                end_col: end.col.wrapping_add(1),
+            },
+            maximum,
+            found,
+        );
+        if *maximum == 0 {
+            break;
+        }
+        if flags & VGR_GLOBAL == 0 || m.end[0].line > 0 {
+            break;
+        }
+        let end_col = m.end[0].col;
+        col = end_col.wrapping_add(i32::from(col == end_col));
+        if col > memline::buf_line_len(b, line) {
+            break;
         }
     }
 }
@@ -371,13 +371,12 @@ fn matches(
     let mut found = false;
     let total_lines = b.as_ref().line_count();
     let buf_nr = if duplicate { 0 } else { b.as_ref().number() };
-    // SAFETY: `list`, `name`, `b`, `pattern`, and `m` are valid main-thread references/pointers.
-    unsafe {
+    {
         if flags & VGR_FUZZY == 0
             && total_lines >= 1024
             && *maximum > 0
-            && !m.prog.is_null()
-            && regex::entry_re_multiline(m.prog) == 0
+            && m.prog.is_some()
+            && !m.is_multiline()
             && let Some(sp) =
                 crate::storage::parallel_search::parse_simple_pattern(pat_bytes, m.ic != 0)
         {
@@ -508,7 +507,7 @@ fn arguments(e: &ExCommand<'_>, a: &mut Arguments) -> bool {
             return false;
         }
         initialize(&mut a.matched, a.pattern);
-        if a.matched.prog.is_null() {
+        if a.matched.prog.is_none() {
             return false;
         }
         let p = text::reovim_text_skipwhite(p);
@@ -726,7 +725,6 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                 }
             }
         }
-        regex::boundaries::reovim_regex_free_program(a.matched.prog);
     }
 }
 

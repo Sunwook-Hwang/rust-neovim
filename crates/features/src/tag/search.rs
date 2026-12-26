@@ -90,7 +90,7 @@ pub(super) fn find(search: &Search<'_>) -> Option<TagMatches> {
     s.pattern.prepare(flags & 4 != 0);
     reovim_base::editor_globals::set_emsg_off(saved_errors);
     let found = 'search: {
-        if flags & 4 != 0 && s.pattern.matched.prog.is_null() {
+        if flags & 4 != 0 && s.pattern.matched.prog.is_none() {
             break 'search false;
         }
         match apply(&mut s, search) {

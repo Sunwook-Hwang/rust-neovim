@@ -47,17 +47,6 @@ const ESTACK_NONE: i32 = 0;
 const VV_EXCEPTION: i32 = 30;
 const VV_THROWPOINT: i32 = 31;
 const VV_STACKTRACE: i32 = 93;
-/// `sizeof(regmatch_T)` and `offsetof(regmatch_T, regprog)`
-const REGMATCH_SIZE: usize = 176;
-
-/// `regmatch_T` (176 bytes, 8-byte aligned; `regprog` at offset 0, `rm_ic` at offset 172).
-#[repr(C, align(8))]
-struct RegMatch {
-    program: *mut c_void,
-    rest: [u8; REGMATCH_SIZE - size_of::<*mut c_void>()],
-}
-const _: () = assert!(size_of::<RegMatch>() == REGMATCH_SIZE);
-
 /// File-scope `static bool cause_abort = false;` from `ex_eval.c`.
 static CAUSE_ABORT: AtomicBool = AtomicBool::new(false);
 
@@ -189,7 +178,7 @@ pub(super) fn pattern_end(argument: &core::ffi::CStr) -> Option<usize> {
 }
 
 /// The compiled pattern of a `:catch`.
-pub(super) struct CatchPattern(RegMatch);
+pub(super) struct CatchPattern(crate::regex::Match);
 
 impl CatchPattern {
     /// `None` when `pattern` is not valid.
@@ -204,32 +193,11 @@ impl CatchPattern {
             long = std::ffi::CString::new(pattern).ok()?;
             &long
         };
-        // SAFETY: `terminated` is NUL-terminated; the result is null or a program for this owner.
-        let program = unsafe { crate::regex::reovim_vim_regcomp(terminated.as_ptr().cast(), 3) };
-        (!program.is_null()).then(|| {
-            Self(RegMatch {
-                program: program.cast(),
-                rest: [0; REGMATCH_SIZE - size_of::<*mut c_void>()],
-            })
-        })
+        crate::regex::Match::compile(terminated, 3).map(Self)
     }
 
     pub(super) fn matches(&mut self, text: &core::ffi::CStr) -> bool {
-        // SAFETY: The record holds a live program, which the matcher may replace by another one.
-        unsafe {
-            crate::regex::boundaries::reovim_regex_exec_newlines(
-                (&raw mut self.0).cast(),
-                text.as_ptr().cast(),
-                0,
-            )
-        }
-    }
-}
-
-impl Drop for CatchPattern {
-    fn drop(&mut self) {
-        // SAFETY: The program is null or this owner's.
-        unsafe { crate::regex::entry_vim_regfree(self.0.program.cast()) };
+        self.0.find_newlines(text, 0)
     }
 }
 

@@ -1,25 +1,15 @@
 //! Errorformat grammar compiles directly into the canonical regex owner.
-use crate::regex::Prog;
+use crate::regex::{Match, Program};
 use core::{ffi::CStr, ptr};
 const COMPILE_FLAGS: i32 = 3;
 const COMMAND_SIZE: usize = 1024;
 
 pub struct Format {
-    pub program: *mut Prog,
+    pub program: Option<Program>,
     pub captures: [i8; 14],
     pub prefix: i8,
     pub flags: i8,
     pub continue_here: i32,
-}
-
-impl Drop for Format {
-    fn drop(&mut self) {
-        if !self.program.is_null() {
-            // SAFETY: `self.program` was compiled by `reovim_vim_regcomp` and is uniquely owned here.
-            unsafe { crate::regex::boundaries::reovim_regex_free_program(self.program) };
-            self.program = ptr::null_mut();
-        }
-    }
 }
 
 pub struct Fields {
@@ -446,11 +436,8 @@ pub(super) fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
                     return None;
                 }
             };
-            let program =
-                crate::regex::reovim_vim_regcomp(compiled.as_ptr().cast_mut(), COMPILE_FLAGS);
-            if program.is_null() {
-                return None;
-            }
+            let compiled = CStr::from_bytes_until_nul(&compiled).unwrap_or(c"");
+            let program = Some(Program::compile(compiled, COMPILE_FLAGS)?);
             formats.push(Format {
                 program,
                 captures: state.captures,
@@ -590,69 +577,35 @@ fn extract(
     true
 }
 
-/// Matches `input` (mutable NUL-terminated buffer of `len` bytes) against `fmt`, populating `fields`.
+/// Matches `line` against `fmt`, populating `fields`. `input` is the line with what stands behind a
+/// NUL in it, and `tail` where the rest of the line is that is to be parsed again.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn parse_fields(
-    input: *mut u8,
-    len: usize,
+    line: &CStr,
+    input: &[u8],
     fmt: &mut Format,
     fields: &mut Fields,
     multiline: bool,
     multiscan: bool,
-    tail: &mut *mut u8,
+    tail: &mut Option<usize>,
 ) -> bool {
-    // SAFETY: `input` is a valid mutable NUL-terminated buffer of at least `len` bytes.
-    unsafe {
-        if multiscan && !b"OPQ".contains(&(fmt.prefix as u8)) {
-            return false;
-        }
-        fields.reset_for_match(multiscan);
-        *tail = ptr::null_mut();
-        let mut m = crate::regex::Match {
-            prog: fmt.program,
-            start: [ptr::null_mut(); 10],
-            end: [ptr::null_mut(); 10],
-            col: 0,
-            ic: true,
-        };
-        let matched = crate::regex::boundaries::reovim_regex_exec(&raw mut m, input, 0);
-        fmt.program = m.prog;
-        if matched {
-            let input_slice = if len == 0 || input.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(input, len)
-            };
-            let base = input.addr();
-            let captures = core::array::from_fn(|k| {
-                let p = m.start[k];
-                if p.is_null() {
-                    return None;
-                }
-                let start = p.addr().saturating_sub(base).min(input_slice.len());
-                let len = m
-                    .group_len(k, |s| CStr::from_ptr(s.cast()).count_bytes())
-                    .map(|n| n.min(input_slice.len() - start));
-                Some(CaptureSpan { start, len })
-            });
-            let mut tail_offset = None;
-            let ok = extract(
-                input_slice,
-                fmt,
-                &captures,
-                fields,
-                multiline,
-                multiscan,
-                &mut tail_offset,
-            );
-            if let Some(off) = tail_offset {
-                *tail = input.add(off);
-            }
-            ok
-        } else {
-            false
-        }
+    if multiscan && !b"OPQ".contains(&(fmt.prefix as u8)) {
+        return false;
     }
+    fields.reset_for_match(multiscan);
+    *tail = None;
+    let mut m = Match::new(fmt.program.take(), true);
+    let matched = m.is_match(line);
+    fmt.program = m.prog.take();
+    if !matched {
+        return false;
+    }
+    let captures = core::array::from_fn(|k| {
+        let start = m.range(k)?.0.min(input.len());
+        let len = m.group(k, input).map(<[u8]>::len);
+        Some(CaptureSpan { start, len })
+    });
+    extract(input, fmt, &captures, fields, multiline, multiscan, tail)
 }
 
 #[cfg(test)]

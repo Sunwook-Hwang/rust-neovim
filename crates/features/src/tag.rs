@@ -1,5 +1,5 @@
 //! Tag records borrow their packed line; patterns share canonical regex ownership.
-use crate::regex::Match;
+use crate::regex::{Match, Program};
 use core::{ffi::CStr, ops::Range, ptr};
 use reovim_base::arena::WindowId;
 use std::ffi::CString;
@@ -105,13 +105,7 @@ impl Pattern {
             len: text.count_bytes(),
             head: 0,
             head_len: 0,
-            matched: Match {
-                prog: ptr::null_mut(),
-                start: [ptr::null_mut(); 10],
-                end: [ptr::null_mut(); 10],
-                col: 0,
-                ic: false,
-            },
+            matched: Match::default(),
         }
     }
 
@@ -148,18 +142,8 @@ impl Pattern {
         }
         self.head_len = shorten_to_taglength(self.head_len);
         let magic = i32::from(crate::options::reovim_magic_isset());
-        // SAFETY: the text ends with a NUL and is only read; `drop` frees the program.
-        self.matched.prog =
-            unsafe { crate::regex::reovim_vim_regcomp(self.text.as_ptr().cast_mut(), magic) };
-    }
-}
-
-impl Drop for Pattern {
-    fn drop(&mut self) {
-        if !self.matched.prog.is_null() {
-            // SAFETY: the program is the one `prepare` or its last use left, freed only here.
-            unsafe { crate::regex::boundaries::reovim_regex_free_program(self.matched.prog) };
-        }
+        let text = CStr::from_bytes_until_nul(&self.text).unwrap_or(c"");
+        self.matched.prog = Program::compile(text, magic);
     }
 }
 

@@ -335,30 +335,6 @@ pub(super) const fn empty_ex_cleanup() -> ExCleanup {
     }
 }
 
-#[inline]
-pub(super) const fn empty_match() -> Match {
-    Match {
-        prog: ptr::null_mut(),
-        start: [ptr::null_mut(); 10],
-        end: [ptr::null_mut(); 10],
-        col: 0,
-        ic: false,
-    }
-}
-
-#[inline]
-pub(super) const fn empty_multi_match() -> MultiMatch {
-    const ZERO_POS: crate::regex::Pos = crate::regex::Pos { line: 0, col: 0 };
-    MultiMatch {
-        prog: ptr::null_mut(),
-        start: [ZERO_POS; 10],
-        end: [ZERO_POS; 10],
-        col: 0,
-        ic: 0,
-        maxcol: 0,
-    }
-}
-
 // Static callback shims matching the retired `quickfix.c` helpers.
 pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
 
@@ -497,7 +473,7 @@ mod runtime_state_tests {
         set_format_cache(Some((
             b"%f:%l:%m".to_vec(),
             vec![Format {
-                program: ptr::null_mut(),
+                program: None,
                 captures: [0; 14],
                 prefix: 0,
                 flags: 0,

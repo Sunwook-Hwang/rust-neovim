@@ -86,16 +86,16 @@ fn file(list: &ListHandle, name: &CStr, m: &mut Match) {
         while !crate::fileio::stdio::vim_fgets(io, 1025, fd)
             && !reovim_base::editor_globals::got_int()
         {
-            if regex::reovim_vim_regexec_string(m, io, 0, false) {
+            if m.is_match(CStr::from_ptr(io.cast())) {
+                let (start, end) = m.range(0).unwrap_or_default();
                 let io_slice = core::slice::from_raw_parts_mut(io, 1025);
                 trim_trailing_signed_ws(io_slice);
-                let start = m.start[0].offset_from(io) as i32;
                 let new = flow::NewEntry {
                     name: Some(name),
                     text: CStr::from_ptr(io.cast()).to_owned().into(),
                     line,
-                    column: start + 1,
-                    end_column: m.end[0].offset_from(io) as i32 + 1,
+                    column: start as i32 + 1,
+                    end_column: end as i32 + 1,
                     kind: 1,
                     valid: true,
                     ..flow::NewEntry::default()
@@ -171,14 +171,12 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
             // The title is the command line up to the language.
             e.split_arg_at(pattern.len());
         }
-        let mut m = retired::empty_match();
-        m.prog = regex::reovim_vim_regcomp(e.arg, FLAGS[1]);
-        let updated = !m.prog.is_null();
-        if updated {
+        let m = Match::compile(CStr::from_ptr(e.arg.cast()), FLAGS[1]);
+        let updated = m.is_some();
+        if let Some(mut m) = m {
             s.new_list(Some(&command::title_of(e.line())));
             let list = s.current_place().unwrap_or_default();
             runtime(&list, &mut m, language.as_deref());
-            regex::boundaries::reovim_regex_free_program(m.prog);
             list.with(|list| {
                 list.none_valid = false;
                 list.select_first();

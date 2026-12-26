@@ -1,4 +1,6 @@
 //! Decides which lines of a tags file match.
+use core::ffi::CStr;
+
 use super::{
     shorten_to_taglength,
     stream::{MatchArgs, SearchInfo, State},
@@ -133,15 +135,14 @@ pub(super) fn reovim_tag_parse_candidate(
     1
 }
 
-/// The first place where the regular expression matches the name of the line.
+/// The first place where the regular expression matches the name of the line, which ends with a NUL.
 fn name_match(s: &mut State) -> Option<usize> {
-    let line = s.line.as_ptr();
-    // SAFETY: the program is the one of the pattern, the line has a NUL behind the name, and the
-    // match is a place in it.
-    let found = unsafe {
-        crate::regex::boundaries::reovim_regex_exec(&raw mut s.pattern.matched, line.cast_mut(), 0)
-    };
-    found.then(|| s.pattern.matched.start[0].addr() - line.addr())
+    let name = CStr::from_bytes_until_nul(&s.line).ok()?;
+    let matched = &mut s.pattern.matched;
+    matched
+        .is_match(name)
+        .then(|| matched.range(0))?
+        .map(|(start, _)| start)
 }
 
 pub(super) fn reovim_tag_match_candidate(s: &mut State, t: &Candidate, a: &mut MatchArgs) -> bool {
@@ -160,7 +161,7 @@ pub(super) fn reovim_tag_match_candidate(s: &mut State, t: &Candidate, a: &mut M
         }
     }
     a.regexp = false;
-    if !matched && !s.pattern.matched.prog.is_null() {
+    if !matched && s.pattern.matched.prog.is_some() {
         s.line[t.name_end] = 0;
         let found = name_match(s);
         if let Some(offset) = found {

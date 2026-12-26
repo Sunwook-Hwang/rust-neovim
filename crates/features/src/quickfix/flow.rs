@@ -318,27 +318,30 @@ fn line(
 ) -> ParsedLine {
     // SAFETY: `list` is a live `List` and `text` is a mutable NUL-terminated buffer of `len` bytes.
     unsafe {
-        let mut tail = ptr::null_mut();
         let mut code = 0;
         loop {
+            let line = CStr::from_ptr(text.cast());
+            let input = core::slice::from_raw_parts(text, len);
+            let mut rest = None;
             let start_idx = retired::take_fmt_start_idx().unwrap_or(0);
             f.valid = true;
             let mut matched_idx = None;
             for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
                 code = fmt.prefix as u8 as i32;
                 if parser::parse_fields(
-                    text,
-                    len,
+                    line,
+                    input,
                     fmt,
                     f,
                     list.with(|list| list.multiline),
                     list.with(|list| list.scan),
-                    &mut tail,
+                    &mut rest,
                 ) {
                     matched_idx = Some(idx);
                     break;
                 }
             }
+            let tail = rest.map_or(ptr::null_mut(), |at| text.add(at));
             list.with(|list| list.scan = false);
             let prefix = FormatPrefix::from_byte(code as u8);
             if matched_idx.is_none()
@@ -351,12 +354,7 @@ fn line(
                     crate::message::emsg_cstr(c"E379: Missing or empty directory name");
                     return ParsedLine::Failed;
                 }
-                let text_slice = if len == 0 || text.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(text, len)
-                };
-                f.set_nomatch(text_slice);
+                f.set_nomatch(input);
                 if matched_idx.is_none() {
                     list.with(|list| {
                         list.multiline = false;
