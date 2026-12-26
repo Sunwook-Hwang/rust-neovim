@@ -7,7 +7,11 @@ use super::vterm::{
     },
     state::State,
 };
-use super::*;
+use super::{
+    record::TermData,
+    retired::{K_EXTMARK_UNDO, K_MARK_ADJUST_TERM, SB_MAX, TERM_ATTRS_MAX},
+    *,
+};
 use crate::{
     grid::controller::{schar_len, schar_write_into},
     highlight::{
@@ -21,10 +25,19 @@ use crate::{
     value::marks::direct::mark_adjust_buf,
 };
 use core::slice;
-use reovim_base::typed_refs::{LiveBufferMut, buf};
+use reovim_base::{
+    buffer_store::BufferNumber,
+    typed_refs::{LiveBufferMut, buf},
+};
 use std::collections::VecDeque;
 
-const TEXTBUF_SIZE: usize = 0x1fff;
+pub(super) const TEXTBUF_SIZE: usize = 0x1fff;
+
+/// The highlight flags of the cell attributes: eight single ones in the order of [`term_attr_bits`],
+/// the three underlines, and an indexed foreground and background.
+const HIGHLIGHT_FLAGS: [i32; 13] = [
+    2, 512, 32768, 65536, 131072, 4, 1, 128, 8, 24, 16, 4096, 2048,
+];
 
 /// Safe Rust terminal scrollback ring buffer (index 0 = newest pushed row).
 /// Replaces the C flexible-array `Row` and manual `xmalloc`/`xrealloc`/`xfree` pointer ring.
@@ -126,137 +139,73 @@ impl Scrollback {
     }
 }
 
-#[repr(C)]
-pub(super) struct Cells {
-    pub(super) scrollback: usize,
-    pub(super) pending: usize,
-    pub(super) deleted: usize,
-    pub(super) old_deleted: usize,
-    pub(super) old_height: usize,
-    pub(super) altscreen: usize,
-    pub(super) sync: usize,
-    pub(super) text: usize,
-    pub(super) colors: usize,
-    pub(super) lines: usize,
-    pub(super) pause: usize,
-    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-    pub(super) max_scrollback: i64,
-    pub(super) max_attrs: i32,
-    pub(super) mark_term: i32,
-    pub(super) ext_undo: i32,
-    pub(super) highlight: [i32; 13],
-}
-
 /// 'scrollback' of the terminal buffer, which gets the largest value when it has none yet.
 fn option(terminal: &mut LiveBufferMut<'_>) -> usize {
     let value = terminal.read(buf::SCROLLBACK);
     if value < 1 {
-        let most = retired::cells().max_scrollback;
-        terminal.write(buf::SCROLLBACK, most);
-        most as usize
+        terminal.write(buf::SCROLLBACK, SB_MAX);
+        SB_MAX as usize
     } else {
         value as usize
     }
 }
-pub(super) unsafe fn mark_dirty(term: Terminal) {
-    let h = retired::cells();
-    // SAFETY: `term` is a live `TermData` pointer and `h.sync` is a valid `bool` field offset.
-    let sync = unsafe { read::<bool>(term, h.sync) };
-    if !sync {
-        retired::mark_dirty_terminal(term);
+/// Gives the scrollback its size on first use. False when the buffer is gone.
+pub(super) fn reovim_term_may_alloc_scrollback(term: &TermData) -> bool {
+    if term.scrollback.borrow().is_allocated() {
+        return true;
     }
-}
-pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
-    term: Terminal,
-    mut buf: Terminal,
-) -> bool {
-    let h = retired::cells();
-    // SAFETY: `term` is a live `TermData` pointer with an initialized `Scrollback` field at `h.scrollback`,
-    // and `buf` (or the resolved buffer handle) is a valid buffer pointer.
-    unsafe {
-        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
-        if sb.is_allocated() {
-            return true;
-        }
-        if buf.is_null() {
-            buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
-        }
-        let Some(mut live_buf) = LiveBufferMut::from_raw(buf) else {
-            return false;
-        };
-        sb.ensure_allocated(option(&mut live_buf));
-        true
-    }
-}
-pub(super) fn reovim_term_sb_push(cells: &[Cell], term: requests::LiveTerminal<'_>) {
-    let term = term.as_ptr();
-    let h = retired::cells();
-    // SAFETY: `term` is a proof-carrying live `TermData` pointer; `sb_push` runs exclusively on the main thread.
-    unsafe {
-        if !reovim_term_may_alloc_scrollback(term, ptr::null_mut()) {
-            return;
-        }
-        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
-        let limit = sb.capacity;
-        if limit == 0 {
-            return;
-        }
-        if sb.push(cells) {
-            write(term, h.deleted, read::<usize>(term, h.deleted) + 1);
-        }
-        let pending: i32 = read(term, h.pending);
-        if pending < (limit as i32) {
-            write(term, h.pending, pending + 1);
-        }
-        mark_dirty(term);
-    }
-}
-pub(super) fn reovim_term_sb_pop(cells: &mut [Cell], term: requests::LiveTerminal<'_>) -> bool {
-    let term = term.as_ptr();
-    let h = retired::cells();
-    // SAFETY: `term` is a proof-carrying live `TermData` pointer; `sb_pop` runs exclusively on the main thread.
-    unsafe {
-        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
-        if !sb.pop_into(cells) {
-            return false;
-        }
-        let pending: i32 = read(term, h.pending);
-        if pending > 0 {
-            write(term, h.pending, pending - 1)
-        } else {
-            write(term, h.old_height, read::<i32>(term, h.old_height) + 1)
-        }
-        mark_dirty(term);
-        true
-    }
-}
-pub(super) fn reovim_term_sb_clear(term: requests::LiveTerminal<'_>) -> i32 {
-    let term = term.as_ptr();
-    let h = retired::cells();
-    // SAFETY: `term` is a proof-carrying live `TermData` pointer and `h.invalidate` expects `(term, start, end)`.
-    unsafe {
-        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
-        if read::<bool>(term, h.altscreen) || sb.capacity == 0 || sb.len() == 0 {
-            return 1;
-        }
-        let count = sb.clear();
-        write(term, h.deleted, read::<usize>(term, h.deleted) + count);
-        write(term, h.pending, 0i32);
-        (h.invalidate)(term, -1, -1);
-        1
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_row_to_linenr(term: Terminal, row: i32) -> i32 {
-    if row == i32::MAX {
-        return row;
-    }
-    // SAFETY: `term` is a live `TermData` pointer with an initialized `Scrollback` at `cells().scrollback`.
-    let sb = unsafe {
-        &*term
-            .byte_add(retired::cells().scrollback)
-            .cast::<Scrollback>()
+    let Some(mut buffer) = BufferNumber::from(term.buf_handle.get()).get_mut() else {
+        return false;
     };
-    sb.row_to_linenr(row)
+    let limit = option(&mut buffer);
+    term.scrollback.borrow_mut().ensure_allocated(limit);
+    true
+}
+pub(super) fn reovim_term_sb_push(cells: &[Cell], term: &TermData) {
+    if !reovim_term_may_alloc_scrollback(term) {
+        return;
+    }
+    let mut sb = term.scrollback.borrow_mut();
+    let limit = sb.capacity;
+    if limit == 0 {
+        return;
+    }
+    if sb.push(cells) {
+        term.sb_deleted.set(term.sb_deleted.get() + 1);
+    }
+    let pending = term.sb_pending.get();
+    if pending < (limit as i32) {
+        term.sb_pending.set(pending + 1);
+    }
+    term.mark_dirty();
+}
+pub(super) fn reovim_term_sb_pop(cells: &mut [Cell], term: &TermData) -> bool {
+    if !term.scrollback.borrow_mut().pop_into(cells) {
+        return false;
+    }
+    let pending = term.sb_pending.get();
+    if pending > 0 {
+        term.sb_pending.set(pending - 1);
+    } else {
+        term.old_height.set(term.old_height.get() + 1);
+    }
+    term.mark_dirty();
+    true
+}
+pub(super) fn reovim_term_sb_clear(term: &TermData) {
+    let count = {
+        let mut sb = term.scrollback.borrow_mut();
+        if term.in_altscreen.get() || sb.capacity == 0 || sb.len() == 0 {
+            return;
+        }
+        sb.clear()
+    };
+    term.sb_deleted.set(term.sb_deleted.get() + count);
+    term.sb_pending.set(0);
+    refresh::reovim_terminal_invalidate_terminal(term, -1, -1);
+}
+pub(super) fn reovim_terminal_row_to_linenr(term: &TermData, row: i32) -> i32 {
+    term.scrollback.borrow().row_to_linenr(row)
 }
 
 struct RowTextWriter<'a> {
@@ -315,15 +264,9 @@ fn format_scrollback_row(textbuf: &mut [u8], sb: &Scrollback, row: i32, end_col:
 
 /// Writes the text of `row` into `textbuf`, NUL-terminated after the last
 /// non-blank cell, and returns its byte length.
-fn format_row_into(
-    textbuf: &mut [u8],
-    sb: &Scrollback,
-    term: Terminal,
-    row: i32,
-    end_col: i32,
-) -> usize {
+fn format_row_into(textbuf: &mut [u8], term: &TermData, row: i32, end_col: i32) -> usize {
     if row < 0 {
-        return format_scrollback_row(textbuf, sb, row, end_col);
+        return format_scrollback_row(textbuf, &term.scrollback.borrow(), row, end_col);
     }
     let mut writer = RowTextWriter::new(textbuf);
     // One emulator read and one row slice for the whole row. While the
@@ -343,21 +286,7 @@ fn format_row_into(
     writer.finish()
 }
 
-/// Writes the text of `row` to the terminal's text buffer, NUL-terminated
-/// after the last non-blank cell, and returns its length.
-fn fetch_row(term: requests::LiveTerminal<'_>, row: i32, end_col: i32) -> usize {
-    let term = term.as_ptr();
-    let h = retired::cells();
-    // SAFETY: `term` is a proof-carrying live `TermData` pointer; `h.scrollback` (`Scrollback`)
-    // and `h.text` (`[u8; TEXTBUF_SIZE]`) refer to disjoint initialized fields.
-    let (sb, textbuf) = unsafe {
-        let sb = &*term.byte_add(h.scrollback).cast::<Scrollback>();
-        let textbuf = &mut *term.byte_add(h.text).cast::<[u8; TEXTBUF_SIZE]>();
-        (sb, textbuf)
-    };
-    format_row_into(textbuf, sb, term, row, end_col)
-}
-/// The cell attributes in the order of `highlight[..8]`, underline from bit 8.
+/// The cell attributes in the order of `HIGHLIGHT_FLAGS[..8]`, underline from bit 8.
 fn term_attr_bits(a: Attrs) -> u32 {
     let bit = |f| u32::from(a.get(f));
     bit(BOLD)
@@ -472,21 +401,20 @@ fn resolve_pen(
 }
 
 fn collect_line_attr_runs(
-    sb: &Scrollback,
-    term: Terminal,
-    row: i32,
-    max_attrs: i32,
-    highlight: &[i32; 13],
-    color_set: &[bool; 16],
+    term: &TermData,
+    line: i32,
     runs: &mut Vec<(usize, ResolvedTermPen)>,
 ) -> Option<bool> {
     runs.clear();
+    let sb = term.scrollback.borrow();
+    let row = sb.linenr_to_row(line);
+    let (highlight, color_set) = (&HIGHLIGHT_FLAGS, &term.color_set.get());
     emulator::get(term, |vt| {
         let height = vt.screen.rows;
         if row >= height {
             return false;
         }
-        let limit = vt.screen.cols.min(max_attrs).max(0) as usize;
+        let limit = vt.screen.cols.clamp(0, TERM_ATTRS_MAX) as usize;
         if row >= 0 {
             let Some(cells) = vt.screen.row_cells(row) else {
                 return true;
@@ -553,48 +481,41 @@ std::thread_local! {
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
+/// Writes the attributes of buffer line `line`, for as many cells as the terminal has.
+///
+/// # Safety
+/// `attrs` is writable for `TERM_ATTRS_MAX` entries.
 pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
     term: Terminal,
     _win: Terminal,
     line: i32,
     attrs: *mut i32,
 ) {
-    let h = retired::cells();
     debug_assert_ne!(line, 0);
+    let Some(term) = record::find(term) else {
+        return;
+    };
 
     // Hoist emulator access and RGB conversion to one read per row, then
     // resolve Neovim highlight IDs after releasing the emulator guard.
     let mut runs = TERM_ATTR_RUNS.with(|slot| core::mem::take(&mut *slot.borrow_mut()));
-    // SAFETY: `term` is a live `TermData` pointer with initialized `scrollback` and `color_set`
-    // fields, and `attrs` is writable for at least `total_len` entries when `collected == Some(true)`.
-    unsafe {
-        let sb = &*term.byte_add(h.scrollback).cast::<Scrollback>();
-        let color_set = &*term.byte_add(h.colors).cast::<[bool; 16]>();
-        let row = sb.linenr_to_row(line);
-        let collected = collect_line_attr_runs(
-            sb,
-            term,
-            row,
-            h.max_attrs,
-            &h.highlight,
-            color_set,
-            &mut runs,
-        );
-        let total_len = runs.last().map_or(0, |&(end, _)| end);
-        if collected == Some(true) && total_len > 0 {
-            let out = slice::from_raw_parts_mut(attrs, total_len);
-            let mut start = 0usize;
-            for &(end, spec) in &runs {
-                let mut id = match spec.to_hl_attrs() {
-                    Some(mut a) => hl_get_term_attr(&raw mut a),
-                    None => 0,
-                };
-                if spec.uri > 0 {
-                    id = hl_combine_attr_safe(id, spec.uri);
-                }
-                out[start..end].fill(id);
-                start = end;
+    let collected = collect_line_attr_runs(&term, line, &mut runs);
+    let total_len = runs.last().map_or(0, |&(end, _)| end);
+    if collected == Some(true) && total_len > 0 {
+        // SAFETY: a run ends at the last column at most, and the columns are cut at `TERM_ATTRS_MAX`.
+        let out = unsafe { slice::from_raw_parts_mut(attrs, total_len) };
+        let mut start = 0usize;
+        for &(end, spec) in &runs {
+            let mut id = match spec.to_hl_attrs() {
+                // SAFETY: the attributes are a local value, read during the call.
+                Some(mut a) => unsafe { hl_get_term_attr(&raw mut a) },
+                None => 0,
+            };
+            if spec.uri > 0 {
+                id = hl_combine_attr_safe(id, spec.uri);
             }
+            out[start..end].fill(id);
+            start = end;
         }
     }
 
@@ -606,9 +527,8 @@ pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
         }
     });
 }
-fn adjust_marks(buf: &mut LiveBufferMut<'_>, count: i32) {
-    let h = retired::cells();
-    // SAFETY: `buf` is a live mutable `buf_T` handle and `mark_adjust_buf` is called on the main thread.
+fn adjust_marks(buf: &LiveBufferMut<'_>, count: i32) {
+    // SAFETY: `buf` is a live buffer on the main thread.
     unsafe {
         mark_adjust_buf(
             buf.as_ptr(),
@@ -617,124 +537,125 @@ fn adjust_marks(buf: &mut LiveBufferMut<'_>, count: i32) {
             i32::MAX,
             -count,
             true,
-            h.mark_term,
-            h.ext_undo,
+            K_MARK_ADJUST_TERM,
+            K_EXTMARK_UNDO,
         );
     }
 }
-pub unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
-    // SAFETY: `term` is a live `TermData` pointer with an initialized `Scrollback` field.
-    unsafe {
-        let sb = &*term
-            .byte_add(retired::cells().scrollback)
-            .cast::<Scrollback>();
-        if sb.is_allocated() {
-            (retired::transport().refresh)(term);
-        }
+pub fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
+    if let Some(term) = record::find(term)
+        && term.scrollback.borrow().is_allocated()
+    {
+        refresh::reovim_terminal_refresh_terminal(&term);
     }
 }
+fn delete_line(buf: &LiveBufferMut<'_>, line: i32) {
+    // SAFETY: `buf` is a live buffer on the main thread.
+    unsafe { ml_delete_buf(buf.as_ptr(), line, false) };
+}
+/// Tells the windows, marks and watchers of `buf` that `count` lines from `first` on are gone.
+fn report_deleted(buf: &LiveBufferMut<'_>, first: i32, count: i32) {
+    // SAFETY: as in `delete_line`.
+    unsafe { deleted_lines_buf(buf.as_ptr(), first, count) };
+}
+/// Appends `text`, which holds its NUL, below line `after`.
+fn append_line(buf: &LiveBufferMut<'_>, after: i32, text: &[u8]) {
+    debug_assert!(text.contains(&0));
+    // SAFETY: as in `delete_line`; length 0 makes the callee read `text` up to its NUL.
+    unsafe { ml_append_buf(buf.as_ptr(), after, text.as_ptr().cast_mut(), 0, false) };
+}
+/// Empties a buffer that becomes a terminal.
+pub(super) fn delete_all_lines(buf: &LiveBufferMut<'_>) {
+    if buf.as_ref().has_no_lines() {
+        return;
+    }
+    let lines = buf.as_ref().line_count();
+    while !buf.as_ref().has_no_lines() {
+        delete_line(buf, 1);
+    }
+    report_deleted(buf, 1, lines);
+}
 /// Deletes the first `count` lines of the terminal buffer: the rows its scrollback dropped.
-fn delete_dropped_rows(live_buf: &mut LiveBufferMut<'_>, count: usize) {
+fn delete_dropped_rows(buf: &LiveBufferMut<'_>, count: usize) {
     if count == 0 {
         return;
     }
-    let buf = live_buf.as_ptr();
-    // SAFETY: `buf` is the live buffer behind `live_buf`, on the main thread.
-    unsafe {
-        for _ in 0..count {
-            ml_delete_buf(buf, 1, false);
-        }
-        adjust_marks(live_buf, count as i32);
-        deleted_lines_buf(buf, 1, count as i32);
+    for _ in 0..count {
+        delete_line(buf, 1);
     }
+    adjust_marks(buf, count as i32);
+    report_deleted(buf, 1, count as i32);
 }
-pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Terminal, buf: Terminal) {
-    let h = retired::cells();
+pub(super) fn reovim_terminal_refresh_scrollback(term: &TermData, buf: &mut LiveBufferMut<'_>) {
     let (height, width) = emulator::size(term).unwrap_or_default();
-    // SAFETY: `term` and `buf` are live pointers; `h.text` holds NUL-terminated UTF-8 bytes from `fetch_row`.
-    unsafe {
-        let pause = |on: bool| {
-            read::<unsafe extern "C" fn(bool, Terminal)>(term, h.pause)(
-                on,
-                read(term, retired::transport().data),
-            )
-        };
-        let lines = || read::<i32>(buf, h.lines);
-        pause(true);
-        let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
-        let mut deleted = (read::<usize>(term, h.deleted).wrapping_sub(read(term, h.old_deleted))
-            as i32)
-            .min(lines());
-        adjust_marks(&mut live_buf, deleted);
-        write(term, h.old_deleted, read::<usize>(term, h.deleted));
-        let mut old: i32 = read(term, h.old_height);
-        while deleted > 0 && lines() > old {
-            ml_delete_buf(buf, 1, false);
-            deleted_lines_buf(buf, 1, 1);
-            deleted -= 1;
-        }
-        old = old.min(lines());
-        let live_term = requests::LiveTerminal::from_raw(term);
-        while read::<i32>(term, h.pending) > 0 {
-            fetch_row(live_term, -read::<i32>(term, h.pending), width);
-            let index = lines() - old;
-            ml_append_buf(buf, index, term.byte_add(h.text).cast(), 0, false);
-            appended_lines_buf(buf, index, 1);
-            write(term, h.pending, read::<i32>(term, h.pending) - 1);
-        }
-        let sb_len = (&*term.byte_add(h.scrollback).cast::<Scrollback>()).len();
-        let max = sb_len as i32 + height;
-        while lines() > max {
-            ml_delete_buf(buf, lines(), false);
-            deleted_lines_buf(buf, lines(), 1);
-        }
-        let limit = option(&mut live_buf);
-        if read::<i32>(term, h.pending) > 0 {
-            std::process::abort();
-        }
-        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
-        let dropped = sb.set_capacity(limit);
-        delete_dropped_rows(&mut live_buf, dropped);
-        pause(false);
+    let mut text = term.take_textbuf();
+    term.pause_reads(true);
+    let mut deleted = (term
+        .sb_deleted
+        .get()
+        .wrapping_sub(term.old_sb_deleted.get()) as i32)
+        .min(buf.as_ref().line_count());
+    adjust_marks(buf, deleted);
+    term.old_sb_deleted.set(term.sb_deleted.get());
+    let mut old = term.old_height.get();
+    while deleted > 0 && buf.as_ref().line_count() > old {
+        delete_line(buf, 1);
+        report_deleted(buf, 1, 1);
+        deleted -= 1;
     }
+    old = old.min(buf.as_ref().line_count());
+    while term.sb_pending.get() > 0 {
+        format_row_into(&mut text, term, -term.sb_pending.get(), width);
+        let index = buf.as_ref().line_count() - old;
+        append_line(buf, index, &text);
+        // SAFETY: as in `delete_line`.
+        unsafe { appended_lines_buf(buf.as_ptr(), index, 1) };
+        term.sb_pending.set(term.sb_pending.get() - 1);
+    }
+    let max = term.scrollback.borrow().len() as i32 + height;
+    while buf.as_ref().line_count() > max {
+        delete_line(buf, buf.as_ref().line_count());
+        report_deleted(buf, buf.as_ref().line_count(), 1);
+    }
+    let limit = option(buf);
+    if term.sb_pending.get() > 0 {
+        std::process::abort();
+    }
+    let dropped = term.scrollback.borrow_mut().set_capacity(limit);
+    delete_dropped_rows(buf, dropped);
+    term.pause_reads(false);
+    term.put_textbuf(text);
 }
-pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, buf: Terminal) {
-    let h = retired::cells();
-    let t = retired::transport();
+pub(super) fn reovim_terminal_refresh_screen(term: &TermData, buf: &mut LiveBufferMut<'_>) {
     let (height, width) = emulator::size(term).unwrap_or_default();
-    // SAFETY: `term` and `buf` are live pointers; `fetch_row` writes at most `len` valid bytes plus NUL at `h.text`.
-    unsafe {
-        let end = read::<i32>(term, t.end).min(height);
-        write(term, t.end, end);
-        let mut row = read::<i32>(term, t.start);
-        if row >= end {
-            write(term, t.start, i32::MAX);
-            write(term, t.end, -1i32);
-            return;
-        }
-        let (mut changed, mut added) = (0, 0);
-        let mut line = reovim_terminal_row_to_linenr(term, row);
-        let text = term.byte_add(h.text).cast::<u8>();
-        let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
-        let live_term = requests::LiveTerminal::from_raw(term);
-        while row < read::<i32>(term, t.end) {
-            let len = fetch_row(live_term, row, width);
-            if line <= read::<i32>(buf, h.lines) {
-                ml_mirror_line(&mut live_buf, line, slice::from_raw_parts(text, len));
-                changed += 1;
-            } else {
-                ml_append_buf(buf, line - 1, text, 0, false);
-                added += 1;
-            }
-            row += 1;
-            line += 1;
-        }
-        write(term, h.old_height, height);
-        let first = reovim_terminal_row_to_linenr(term, read(term, t.start));
-        write(term, t.start, i32::MAX);
-        write(term, t.end, -1i32);
-        changed_lines(buf, first, 0, first + changed, added, true);
+    let end = term.invalid_end.get().min(height);
+    term.invalid_end.set(end);
+    let mut row = term.invalid_start.get();
+    if row >= end {
+        term.set_invalid(i32::MAX, -1);
+        return;
     }
+    let mut text = term.take_textbuf();
+    let (mut changed, mut added) = (0, 0);
+    let mut line = reovim_terminal_row_to_linenr(term, row);
+    while row < term.invalid_end.get() {
+        let len = format_row_into(&mut text, term, row, width);
+        if line <= buf.as_ref().line_count() {
+            ml_mirror_line(buf, line, &text[..len]);
+            changed += 1;
+        } else {
+            append_line(buf, line - 1, &text);
+            added += 1;
+        }
+        row += 1;
+        line += 1;
+    }
+    term.put_textbuf(text);
+    term.old_height.set(height);
+    let first = reovim_terminal_row_to_linenr(term, term.invalid_start.get());
+    term.set_invalid(i32::MAX, -1);
+    // SAFETY: as in `delete_line`.
+    unsafe { changed_lines(buf.as_ptr(), first, 0, first + changed, added, true) };
 }
 
 #[cfg(test)]

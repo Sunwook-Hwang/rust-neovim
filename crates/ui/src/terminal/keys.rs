@@ -1,14 +1,19 @@
 //! Translate Neovim terminal-mode keys and mouse input into libvterm events.
 use super::*;
+use super::{
+    record::TermData,
+    retired::{MSCR_DOWN, MSCR_LEFT, MSCR_RIGHT, MSCR_UP, UPD_NOT_VALID},
+};
 use crate::{
     cursor::{
         mouse::control::{Command, do_mousescroll},
         viewport::col_off,
     },
-    input::buffer::{OperatorArguments, ins_char_typebuf, ungetchars},
+    input::buffer::{ins_char_typebuf, ungetchars},
     screen::redraw_later,
-    value::operators::clear_oparg,
+    value::window::host,
 };
+use reovim_base::typed_refs::{LiveWindow, buf, win};
 
 const fn key(first: u8, second: u8) -> i32 {
     -(first as i32 + ((second as i32) << 8))
@@ -127,49 +132,23 @@ fn convert_key(key: &mut i32, modifiers: &mut i32) -> u32 {
         _ => KEY_NONE,
     }
 }
-#[repr(C)]
-pub(super) struct Mouse {
-    pub(super) buffer: usize,
-    pub(super) height: usize,
-    pub(super) width: usize,
-    pub(super) winbar: usize,
-    pub(super) redraw: usize,
-    pub(super) forward: usize,
-    pub(super) invalid: i32,
-    pub(super) scroll_up: i32,
-    pub(super) scroll_down: i32,
-    pub(super) scroll_left: i32,
-    pub(super) scroll_right: i32,
-    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-}
-
-pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: i32) {
+pub(super) fn reovim_terminal_send_key(term: &TermData, mut c: i32) {
     if c == K_ZERO {
         c = 0;
     }
     let mut modifiers = 0;
     let key = convert_key(&mut c, &mut modifiers);
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe {
-        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                if key != KEY_NONE {
-                    st.keyboard_key(key, modifiers as u32, d);
-                } else if c >= 0 {
-                    st.keyboard_unichar(c as u32, modifiers as u32, d);
-                }
-            });
+    emulator::with(term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            if key != KEY_NONE {
+                st.keyboard_key(key, modifiers as u32, d);
+            } else if c >= 0 {
+                st.keyboard_unichar(c as u32, modifiers as u32, d);
+            }
         });
-    }
+    });
 }
-fn mouse_action(
-    term: requests::LiveTerminal<'_>,
-    button: i32,
-    row: i32,
-    col: i32,
-    pressed: bool,
-    modifiers: i32,
-) {
+fn mouse_action(term: &TermData, button: i32, row: i32, col: i32, pressed: bool, modifiers: i32) {
     emulator::with(term, |vt, host| {
         vt.with_dispatch(host, |st, d| {
             st.mouse_move(row, col, modifiers as u32, d);
@@ -199,95 +178,88 @@ pub(super) fn button(c: i32) -> Option<(i32, bool)> {
         _ => return None,
     })
 }
-pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
-    term: Terminal,
-    mut c: i32,
-) -> bool {
+/// Scrolls `win` as the current window, for a mouse event the terminal does not get.
+/// True when the current window is `win`.
+fn scroll_other_window(term: &TermData, win: LiveWindow<'_>, c: i32, direction: i32) -> bool {
+    let target = win.as_ptr();
+    let saved = host::curwin();
+    select_window(win);
+    do_mousescroll(&mut Command {
+        character: c,
+        argument: direction,
+        ..Command::empty()
+    });
+    if let Some(mut scrolled) = host::curwin_live_mut() {
+        scrolled.write(win::REDR_STATUS, true);
+    }
+    select_window(saved);
+    redraw_later(win, UPD_NOT_VALID);
+    refresh::reovim_terminal_invalidate_terminal(term, -1, -1);
+    host::curwin().as_ptr() == target
+}
+/// Makes `win` the current window and its buffer the current one, without autocommands.
+fn select_window(win: LiveWindow<'_>) {
+    // SAFETY: the two globals are written on the main thread, with a window and the buffer it shows.
     unsafe {
-        let h = retired::mouse();
-        let (mut grid, mut row, mut col) = (
-            reovim_base::editor_globals::mouse_grid(),
-            reovim_base::editor_globals::mouse_row(),
-            reovim_base::editor_globals::mouse_col(),
-        );
-        if let Some(found) = crate::cursor::mouse::inner(&mut grid, &mut row, &mut col) {
-            let win = found.as_ptr();
-            let win_buf: Terminal = read(win, h.buffer);
-            let own = read::<Terminal>(win_buf, retired::transport().buf_term) == term;
-            if !reovim_terminal_suspended(term)
-                && reovim_terminal_running(term)
-                && read::<bool>(term, h.forward)
-                && own
-                && row >= 0
-                && (grid > 1 || row + read::<i32>(win, h.winbar) < read::<i32>(win, h.height))
-            {
-                let offset = col_off(found);
-                if col >= offset && (grid > 1 || col < read::<i32>(win, h.width)) {
-                    if let Some((button, pressed)) = button(c) {
-                        let mut modifiers = 0;
-                        convert_modifiers(
-                            &mut c,
-                            reovim_base::editor_globals::mod_mask(),
-                            &mut modifiers,
-                        );
-                        mouse_action(
-                            requests::LiveTerminal::from_raw(term),
-                            button,
-                            row,
-                            col - offset,
-                            pressed,
-                            modifiers,
-                        );
-                    }
-                    return false;
+        *globals::curwin.get().cast::<Terminal>() = win.as_ptr();
+        *CURBUF = win.read(win::BUFFER);
+    }
+}
+pub(super) fn reovim_terminal_send_mouse_event(term: &TermData, mut c: i32) -> bool {
+    let (mut grid, mut row, mut col) = (
+        reovim_base::editor_globals::mouse_grid(),
+        reovim_base::editor_globals::mouse_row(),
+        reovim_base::editor_globals::mouse_col(),
+    );
+    if let Some(found) = crate::cursor::mouse::inner(&mut grid, &mut row, &mut col) {
+        let own = found
+            .buffer()
+            .is_some_and(|buffer| buffer.read(buf::TERMINAL) == term.handle());
+        if !term.suspended.get()
+            && term.running()
+            && term.forward_mouse.get()
+            && own
+            && row >= 0
+            && (grid > 1 || row + found.read(win::BAR_HEIGHT) < found.read(win::HEIGHT))
+        {
+            let offset = col_off(found);
+            if col >= offset && (grid > 1 || col < found.read(win::WIDTH)) {
+                if let Some((button, pressed)) = button(c) {
+                    let mut modifiers = 0;
+                    convert_modifiers(
+                        &mut c,
+                        reovim_base::editor_globals::mod_mask(),
+                        &mut modifiers,
+                    );
+                    mouse_action(term, button, row, col - offset, pressed, modifiers);
                 }
-            }
-            let scroll = match c {
-                K_MOUSEUP => Some(h.scroll_up),
-                K_MOUSEDOWN => Some(h.scroll_down),
-                K_MOUSELEFT => Some(h.scroll_left),
-                K_MOUSERIGHT => Some(h.scroll_right),
-                _ => None,
-            };
-            if let Some(dir) = scroll {
-                let save = crate::value::window::host::curwin_live()
-                    .map_or(ptr::null_mut(), |w| w.as_ptr());
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<Terminal>() = win;
-                *CURBUF = win_buf;
-                do_mousescroll(&mut Command {
-                    character: c,
-                    argument: dir,
-                    ..Command::empty()
-                });
-                let curwin = crate::value::window::host::curwin_live()
-                    .map_or(ptr::null_mut(), |w| w.as_ptr());
-                write(curwin, h.redraw, true);
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<Terminal>() = save;
-                *CURBUF = read(save, h.buffer);
-                redraw_later(found, h.invalid);
-                (h.invalidate)(term, -1, -1);
-                return crate::value::window::host::curwin_live()
-                    .is_some_and(|w| w.as_ptr() == win);
-            }
-            if c == K_LEFTRELEASE && own {
                 return false;
             }
         }
-        if c == K_MOUSEMOVE {
+        let scroll = match c {
+            K_MOUSEUP => Some(MSCR_UP),
+            K_MOUSEDOWN => Some(MSCR_DOWN),
+            K_MOUSELEFT => Some(MSCR_LEFT),
+            K_MOUSERIGHT => Some(MSCR_RIGHT),
+            _ => None,
+        };
+        if let Some(direction) = scroll {
+            return scroll_other_window(term, found, c, direction);
+        }
+        if c == K_LEFTRELEASE && own {
             return false;
         }
-        let len = ins_char_typebuf(
-            reovim_base::editor_globals::vgetc_char(),
-            reovim_base::editor_globals::vgetc_mod_mask(),
-            true,
-        );
-        if reovim_base::editor_globals::key_typed() {
-            ungetchars(len);
-        }
-        true
     }
+    if c == K_MOUSEMOVE {
+        return false;
+    }
+    let len = ins_char_typebuf(
+        reovim_base::editor_globals::vgetc_char(),
+        reovim_base::editor_globals::vgetc_mod_mask(),
+        true,
+    );
+    if reovim_base::editor_globals::key_typed() {
+        ungetchars(len);
+    }
+    true
 }

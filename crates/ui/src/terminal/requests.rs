@@ -1,5 +1,9 @@
 //! Collect libvterm string fragments and deliver terminal requests after scrollback refresh.
 use super::*;
+use super::{
+    record::{TermData, TermRetainGuard},
+    retired::{AUGROUP_ALL, EVENT_TERMREQUEST, VTERM_SELECTION_PRIMARY, VV_TERMREQUEST},
+};
 use crate::{
     api::{helpers::clear_error_ref, variables::Variables},
     autocmd::dispatch::direct::has_event,
@@ -10,101 +14,56 @@ use crate::{
         direct::set_vim_var_string, provider::direct::eval_call_provider,
     },
 };
-use core::ffi::CStr;
-use reovim_state::typed_refs::LiveBuffer;
+use core::{cell::RefCell, ffi::CStr};
+use reovim_base::{
+    buffer_store::BufferNumber,
+    typed_refs::{LiveBuffer, LiveBufferMut, buf},
+};
+use std::{collections::VecDeque, rc::Rc};
 
-mod sealed {
-    use super::Terminal;
-    use core::marker::PhantomData;
+/// What a TermRequest autocommand answers, kept back until the request itself was handled.
+pub(super) type Reply = Rc<RefCell<Vec<u8>>>;
 
-    /// Proof-carrying handle to a live main-thread `TermData` instance.
-    #[derive(Clone, Copy)]
-    pub(in crate::terminal) struct LiveTerminal<'a> {
-        raw: Terminal,
-        _life: PhantomData<&'a ()>,
-    }
+/// A sequence of the job that waits for its TermRequest event.
+pub(super) struct TermRequest {
+    buf_handle: i32,
+    sequence: Vec<u8>,
+    reply: Reply,
+    /// The cursor when the sequence came: buffer line and column, and the rows deleted until then.
+    line: i32,
+    col: i32,
+    deleted: usize,
+    terminator: i32,
+}
 
-    impl<'a> LiveTerminal<'a> {
-        /// # Safety
-        /// `raw` must point to a live `TermData` on the main editor thread for `'a`.
-        pub(in crate::terminal) unsafe fn from_raw(raw: Terminal) -> Self {
-            Self {
-                raw,
-                _life: PhantomData,
-            }
-        }
+/// Work of a terminal for the main loop.
+pub(super) enum MainWork {
+    Request(TermRequest),
+    /// OSC 52: the selection mask and the text.
+    SetClipboard(i32, Vec<u8>),
+    /// A synchronized update ended in the terminal of this buffer.
+    SyncFlush(i32),
+}
 
-        #[inline]
-        pub(in crate::terminal) fn as_ptr(self) -> Terminal {
-            self.raw
-        }
+thread_local! {
+    /// One entry for each [`run_main_work`] event in the main queue, in the same order.
+    static MAIN_WORK: RefCell<VecDeque<MainWork>> = const { RefCell::new(VecDeque::new()) };
+}
 
-        /// Private to this module: only `TermRetainGuard` pairs the two updates.
-        #[inline]
-        fn adjust_refcount(self, delta: isize) {
-            let off = super::retired::requests().refcount;
-            // SAFETY: `self` is a proof-carrying live main-thread `TermData` handle;
-            // `off` is its `refcount` field.
-            unsafe {
-                super::write(
-                    self.raw,
-                    off,
-                    super::read::<usize>(self.raw, off).wrapping_add_signed(delta),
-                );
-            }
-        }
-    }
+pub(super) fn post(work: MainWork) {
+    MAIN_WORK.with_borrow_mut(|queue| queue.push_back(work));
+    refresh::put_event(refresh::EventQueue::Main, run_main_work);
+}
 
-    /// RAII refcount guard keeping a `TermData` alive across autocmds and event dispatch.
-    pub(in crate::terminal) struct TermRetainGuard<'a>(LiveTerminal<'a>);
-
-    impl<'a> TermRetainGuard<'a> {
-        pub(in crate::terminal) fn new(term: LiveTerminal<'a>) -> Self {
-            term.adjust_refcount(1);
-            Self(term)
-        }
-    }
-
-    impl Drop for TermRetainGuard<'_> {
-        fn drop(&mut self) {
-            self.0.adjust_refcount(-1);
-        }
+extern "C" fn run_main_work(_argv: *mut *mut c_void) {
+    match MAIN_WORK.with_borrow_mut(VecDeque::pop_front) {
+        Some(MainWork::Request(request)) => emit_termrequest(request),
+        Some(MainWork::SetClipboard(mask, text)) => set_clipboard(mask, &text),
+        Some(MainWork::SyncFlush(buf_handle)) => refresh::flush_sync(buf_handle),
+        None => {}
     }
 }
 
-pub(super) use sealed::{LiveTerminal, TermRetainGuard};
-
-#[repr(C)]
-pub(super) struct Requests {
-    pub(super) buffer: usize,
-    pub(super) terminator: usize,
-    pub(super) pending: usize,
-    pub(super) events: usize,
-    pub(super) cursor_row: usize,
-    pub(super) cursor_col: usize,
-    pub(super) deleted: usize,
-    pub(super) refcount: usize,
-    pub(super) destroy: usize,
-    pub(super) close: usize,
-    pub(super) selection: usize,
-    pub(super) event: i32,
-    pub(super) vvar: i32,
-    pub(super) group: i32,
-    pub(super) primary: i32,
-}
-unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), args: &[Terminal]) {
-    let mut argv = [ptr::null_mut(); 10];
-    argv[..args.len()].copy_from_slice(args);
-    unsafe {
-        reovim_multiqueue_put_event(
-            q,
-            Event {
-                handler: Some(handler),
-                argv,
-            },
-        );
-    }
-}
 fn obj_string(data: &[u8]) -> ApiObject {
     ApiObject {
         kind: 4,
@@ -131,8 +90,7 @@ pub(super) fn integer(value: i64) -> ApiObject {
         data: ApiData { integer: value },
     }
 }
-fn fire(term: LiveTerminal<'_>, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, bel: bool) {
-    let h = retired::requests();
+fn fire(term: &TermData, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, bel: bool) {
     let mut cursor = [integer(row), integer(col)];
     let bytes = if bel { c"\x07" } else { c"\x1b\\" };
     let mut items = [
@@ -167,93 +125,68 @@ fn fire(term: LiveTerminal<'_>, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: 
     // and `items`/`cursor` outlive the synchronous `apply_autocmds_group` call.
     unsafe {
         crate::autocmd::apply_autocmds_group(
-            h.event,
+            EVENT_TERMREQUEST,
             ptr::null(),
             ptr::null(),
             true,
-            h.group,
+            AUGROUP_ALL,
             buf.as_ptr(),
             ptr::null_mut(),
             &raw mut data,
         );
     }
 }
-unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
-    unsafe {
-        let h = retired::requests();
-        let t = retired::transport();
-        let args = slice::from_raw_parts(argv, 7);
-        let seq_ptr = args[1].cast::<Vec<u8>>();
-        let pending = args[2].cast::<Vec<u8>>();
-        let buf = crate::api::helpers::find_buffer(args[0] as isize as i32);
-        let Some(live_buf) = LiveBuffer::from_raw(buf) else {
-            drop(Box::from_raw(seq_ptr));
-            drop(Box::from_raw(pending));
-            return;
-        };
-        let term = read::<Terminal>(live_buf.as_ptr(), t.buf_term);
-        if term.is_null() {
-            drop(Box::from_raw(seq_ptr));
-            drop(Box::from_raw(pending));
-            return;
-        }
-        if read::<i32>(term, h.pending) > 0 {
-            queue(read(term, h.events), reovim_terminal_emit_termrequest, args);
-            return;
-        }
-        let seq = Box::from_raw(seq_ptr);
-        set_vim_var_string(h.vvar, seq.as_ptr(), seq.len() as isize);
-        let diff = read::<usize>(term, h.deleted).wrapping_sub(args[5] as usize) as i64;
-        fire(
-            LiveTerminal::from_raw(term),
-            live_buf,
-            &seq,
-            (args[3] as isize as i32 as i64).wrapping_sub(diff),
-            args[4] as isize as i32 as i64,
-            args[6].is_null(),
-        );
-        drop(seq);
-        let saved = read::<*mut Vec<u8>>(term, t.pending_send);
-        write(term, t.pending_send, ptr::null_mut::<Vec<u8>>());
-        let pending_buf = Box::from_raw(pending);
-        if !pending_buf.is_empty() {
-            reovim_terminal_send(LiveTerminal::from_raw(term), &pending_buf);
-        }
-        if saved != pending {
-            write(term, t.pending_send, saved);
-        }
-        drop(pending_buf);
-        if reovim_terminal_buf(term) == 0 && read::<usize>(term, h.refcount) == 0 {
-            super::mode::close_terminal(LiveTerminal::from_raw(term));
-        }
+fn emit_termrequest(request: TermRequest) {
+    let Some(buffer) = BufferNumber::from(request.buf_handle).get() else {
+        return;
+    };
+    let Some(term) = record::find(buffer.read(buf::TERMINAL)) else {
+        return;
+    };
+    if term.sb_pending.get() > 0 {
+        term.pending_requests.borrow_mut().push(request);
+        return;
+    }
+    let TermRequest {
+        sequence, reply, ..
+    } = &request;
+    // SAFETY: the callee copies the text of the slice.
+    unsafe { set_vim_var_string(VV_TERMREQUEST, sequence.as_ptr(), sequence.len() as isize) };
+    let diff = term.sb_deleted.get().wrapping_sub(request.deleted) as i64;
+    fire(
+        &term,
+        buffer,
+        sequence,
+        i64::from(request.line).wrapping_sub(diff),
+        i64::from(request.col),
+        request.terminator == 0,
+    );
+    let saved = term.pending_send.take();
+    let answer = reply.take();
+    if !answer.is_empty() {
+        reovim_terminal_send(&term, &answer);
+    }
+    if !saved.as_ref().is_some_and(|saved| Rc::ptr_eq(saved, reply)) {
+        term.pending_send.replace(saved);
+    }
+    // The buffer was closed by the autocommand.
+    if term.buf_handle.get() == 0 && !term.is_retained() {
+        term.close_job();
     }
 }
-fn schedule_termrequest(term: LiveTerminal<'_>) {
-    let term = term.as_ptr();
-    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle with initialized
-    // request/transport fields and event queue.
-    unsafe {
-        let h = retired::requests();
-        let t = retired::transport();
-        let pending = Box::into_raw(Box::<Vec<u8>>::default());
-        write(term, t.pending_send, pending);
-        let line = super::cells::reovim_terminal_row_to_linenr(term, read(term, h.cursor_row));
-        let b = &*term.byte_add(h.buffer).cast::<Vec<u8>>();
-        let seq = Box::into_raw(Box::new(b.clone()));
-        queue(
-            *t.events,
-            reovim_terminal_emit_termrequest,
-            &[
-                reovim_terminal_buf(term) as isize as Terminal,
-                seq.cast(),
-                pending.cast(),
-                line as isize as Terminal,
-                read::<i32>(term, h.cursor_col) as isize as Terminal,
-                read::<usize>(term, h.deleted) as Terminal,
-                read::<i32>(term, h.terminator) as isize as Terminal,
-            ],
-        );
-    }
+fn schedule_termrequest(term: &TermData, sequence: &[u8]) {
+    let reply = Reply::default();
+    term.pending_send.replace(Some(Rc::clone(&reply)));
+    let cursor = term.cursor.get();
+    post(MainWork::Request(TermRequest {
+        buf_handle: term.buf_handle.get(),
+        sequence: sequence.to_vec(),
+        reply,
+        line: super::cells::reovim_terminal_row_to_linenr(term, cursor.row),
+        col: cursor.col,
+        deleted: term.sb_deleted.get(),
+        terminator: term.termrequest_terminator.get(),
+    }));
 }
 /// Parses an OSC 8 payload (`params;uri`), returning `Some(uri)` (empty slice clears the URL)
 /// or `None` when the `;` separator is missing.
@@ -302,82 +235,75 @@ fn dcs_command_prefix(cmd: &[u8]) -> &[u8] {
 /// in `uri`, for the emulator to set on the pen.
 pub(super) fn collect(
     kind: Request<'_>,
-    term: LiveTerminal<'_>,
+    term: &TermData,
     data: &[u8],
     initial: bool,
     last: bool,
     end: i32,
     uri: &mut Option<i32>,
 ) -> i32 {
-    let live = term;
-    let term = live.as_ptr();
-    // SAFETY: `live` is a proof-carrying live main-thread `TermData` handle with an initialized
-    // `Vec<u8>` request buffer and request state; `url` is NUL-terminated inside `buf`.
-    unsafe {
-        let h = retired::requests();
-        if data.is_empty() && !matches!(kind, Request::Dcs(..)) {
-            return 0;
-        }
-        if !matches!(kind, Request::Osc(8)) && !has_event(h.event) {
-            return 1;
-        }
-        let buf = &mut *term.byte_add(h.buffer).cast::<Vec<u8>>();
-        if initial {
-            buf.clear();
-            match kind {
-                Request::Osc(n) => {
-                    let mut prefix_buf = [0u8; 24];
-                    let start = format_osc_prefix(n, &mut prefix_buf);
-                    buf.extend_from_slice(start);
-                }
-                Request::Dcs(cmd) => {
-                    buf.extend_from_slice(b"\x1bP");
-                    buf.extend_from_slice(dcs_command_prefix(cmd));
-                }
-                Request::Apc => buf.extend_from_slice(b"\x1b_"),
-            }
-        }
-        buf.extend_from_slice(data);
-        if last {
-            write(term, h.terminator, end);
-            if !matches!(kind, Request::Osc(_)) || has_event(h.event) {
-                schedule_termrequest(live);
-            }
-            if matches!(kind, Request::Osc(8)) {
-                buf.push(0);
-                if buf.len() > 4 {
-                    let payload = buf[4..].split(|&b| b == 0).next().unwrap_or(&[]);
-                    if let Some(url) = parse_osc8_uri(payload) {
-                        *uri = Some(if url.is_empty() {
-                            0
-                        } else {
-                            hl_add_url(0, url.as_ptr())
-                        });
-                    }
-                }
-            }
-        }
-        1
+    if data.is_empty() && !matches!(kind, Request::Dcs(..)) {
+        return 0;
     }
-}
-unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
-    unsafe {
-        let reg = if *argv as isize as i32 == retired::requests().primary {
-            b'*'
-        } else {
-            b'+'
-        };
-        let data = Box::from_raw((*argv.add(1)).cast::<Vec<u8>>());
-        let lines = crate::value::List::alloc_new(-3);
-        let bytes = data.split(|&b| b == 0).next().unwrap_or(&[]);
-        for line in bytes.split(|&b| b == b'\n') {
-            lines.append_bytes(line);
+    if !matches!(kind, Request::Osc(8)) && !has_event(EVENT_TERMREQUEST) {
+        return 1;
+    }
+    let mut buf = term.termrequest_buffer.borrow_mut();
+    if initial {
+        buf.clear();
+        match kind {
+            Request::Osc(n) => {
+                let mut prefix_buf = [0u8; 24];
+                let start = format_osc_prefix(n, &mut prefix_buf);
+                buf.extend_from_slice(start);
+            }
+            Request::Dcs(cmd) => {
+                buf.extend_from_slice(b"\x1bP");
+                buf.extend_from_slice(dcs_command_prefix(cmd));
+            }
+            Request::Apc => buf.extend_from_slice(b"\x1b_"),
         }
-        drop(data);
-        let args = crate::value::List::alloc_new(3);
-        args.append_list(lines);
-        args.append_bytes(b"v");
-        args.append_bytes(&[reg]);
+    }
+    buf.extend_from_slice(data);
+    if last {
+        term.termrequest_terminator.set(end);
+        if !matches!(kind, Request::Osc(_)) || has_event(EVENT_TERMREQUEST) {
+            schedule_termrequest(term, &buf);
+        }
+        if matches!(kind, Request::Osc(8)) {
+            buf.push(0);
+            if buf.len() > 4
+                && let Ok(payload) = CStr::from_bytes_until_nul(&buf[4..])
+                && let Some(url) = parse_osc8_uri(payload.to_bytes())
+            {
+                *uri = Some(if url.is_empty() {
+                    0
+                } else {
+                    // SAFETY: `url` is the end of `payload`, so the NUL follows it.
+                    unsafe { hl_add_url(0, url.as_ptr()) }
+                });
+            }
+        }
+    }
+    1
+}
+fn set_clipboard(mask: i32, text: &[u8]) {
+    let reg = if mask == VTERM_SELECTION_PRIMARY {
+        b'*'
+    } else {
+        b'+'
+    };
+    let lines = crate::value::List::alloc_new(-3);
+    let bytes = text.split(|&b| b == 0).next().unwrap_or(&[]);
+    for line in bytes.split(|&b| b == b'\n') {
+        lines.append_bytes(line);
+    }
+    let args = crate::value::List::alloc_new(3);
+    args.append_list(lines);
+    args.append_bytes(b"v");
+    args.append_bytes(&[reg]);
+    // SAFETY: both names are literals, and the call takes the list over.
+    unsafe {
         eval_call_provider(
             c"clipboard".as_ptr().cast_mut().cast(),
             c"set".as_ptr().cast_mut().cast(),
@@ -391,69 +317,40 @@ pub(super) fn reovim_term_selection_set(
     data: &[u8],
     initial: bool,
     last: bool,
-    term: LiveTerminal<'_>,
-) -> i32 {
-    let term = term.as_ptr();
-    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle with an initialized
-    // `Vec<u8>` selection buffer and transport event queue.
-    unsafe {
-        let b = &mut *term
-            .byte_add(retired::requests().selection)
-            .cast::<Vec<u8>>();
-        if initial {
-            b.clear();
-        }
-        if !data.is_empty() {
-            b.extend_from_slice(data);
-        }
-        if last {
-            let data = Box::into_raw(Box::new(b.clone()));
-            queue(
-                *retired::transport().events,
-                reovim_term_clipboard_set,
-                &[mask as isize as Terminal, data.cast()],
-            );
-        }
-        1
+    term: &TermData,
+) {
+    let mut selection = term.selection.borrow_mut();
+    if initial {
+        selection.clear();
+    }
+    selection.extend_from_slice(data);
+    if last {
+        post(MainWork::SetClipboard(mask, selection.clone()));
     }
 }
-#[repr(C)]
-pub(super) struct Properties {
-    pub(super) alt: usize,
-    pub(super) visible: usize,
-    pub(super) forward: usize,
-    pub(super) blink: usize,
-    pub(super) shape: usize,
-    pub(super) pending: usize,
-    pub(super) theme: usize,
-    pub(super) sync: usize,
-    pub(super) title: usize,
-    pub(super) locked: usize,
-    pub(super) vars: usize,
-    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-}
-pub(super) unsafe fn reovim_terminal_buf_set_term_title(buf: Terminal, title: &[u8]) {
-    if buf.is_null() {
-        return;
+/// Sets `b:term_title`. Its watchers may run.
+pub(super) fn reovim_terminal_buf_set_term_title(mut buffer: LiveBufferMut<'_>, title: &[u8]) {
+    let name = c"term_title".to_bytes();
+    let key = ApiString {
+        data: name.as_ptr().cast_mut(),
+        size: name.len(),
+    };
+    let mut err = crate::decoration::ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) + 1);
+    // SAFETY: the buffer is locked, so its variables live as long as this block.
+    if let Some(mut variables) = unsafe { Variables::from_raw(buffer.read(buf::VARS).cast()) } {
+        variables.set(&key, obj_string(title), false, None, &mut err);
     }
-    unsafe {
-        let h = retired::properties();
-        let key = c"term_title";
-        let mut err = crate::decoration::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        write(buf, h.locked, read::<i32>(buf, h.locked) + 1);
-        if let Some(mut variables) = Variables::from_raw(read(buf, h.vars)) {
-            let key = ApiString {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            };
-            variables.set(&key, obj_string(title), false, None, &mut err);
-        }
-        write(buf, h.locked, read::<i32>(buf, h.locked) - 1);
-        clear_error_ref(&mut err);
-        status_redraw_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf));
+    buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) - 1);
+    clear_error_ref(&mut err);
+    status_redraw_buf(buffer.raw());
+}
+fn set_title(term: &TermData, title: &[u8]) {
+    if let Some(buffer) = BufferNumber::from(term.buf_handle.get()).get_mut() {
+        reovim_terminal_buf_set_term_title(buffer, title);
     }
 }
 pub(super) fn reovim_term_settermprop(
@@ -462,60 +359,53 @@ pub(super) fn reovim_term_settermprop(
     data: &[u8],
     first: bool,
     last: bool,
-    term: LiveTerminal<'_>,
+    term: &TermData,
 ) -> i32 {
-    let term = term.as_ptr();
-    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle with initialized
-    // property fields and title `Vec<u8>`.
-    unsafe {
-        let h = retired::properties();
-        match prop {
-            1 => {
-                write(term, h.visible, value != 0);
-                (h.invalidate)(term, -1, -1);
+    let on = value != 0;
+    let invalidate = || refresh::reovim_terminal_invalidate_terminal(term, -1, -1);
+    match prop {
+        1 => {
+            term.update_cursor(|cursor| cursor.visible = on);
+            invalidate();
+        }
+        2 => {
+            term.update_cursor(|cursor| cursor.blink = on);
+            term.pending_cursor.set(true);
+            invalidate();
+        }
+        3 => term.in_altscreen.set(on),
+        4 => {
+            if first && last {
+                set_title(term, data);
+                return 1;
             }
-            2 => {
-                write(term, h.blink, value != 0);
-                write(term, h.pending, true);
-                (h.invalidate)(term, -1, -1);
-            }
-            3 => write(term, h.alt, value != 0),
-            4 => {
-                let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
-                if first && last {
-                    reovim_terminal_buf_set_term_title(buf, data);
-                    return 1;
-                }
-                let title = &mut *term.byte_add(h.title).cast::<Vec<u8>>();
+            {
+                let mut title = term.title.borrow_mut();
                 if first {
                     title.clear();
                 }
-                if !data.is_empty() {
-                    title.extend_from_slice(data);
-                }
-                if last {
-                    reovim_terminal_buf_set_term_title(buf, title);
-                    title.clear();
-                    title.shrink_to_fit();
-                }
+                title.extend_from_slice(data);
             }
-            7 => {
-                write(term, h.shape, value);
-                write(term, h.pending, true);
-                (h.invalidate)(term, -1, -1);
+            if last {
+                set_title(term, &term.title.take());
             }
-            8 => write(term, h.forward, value != 0),
-            10 => write(term, h.theme, value != 0),
-            11 => {
-                write(term, h.sync, value != 0);
-                if value == 0 {
-                    write(term, retired::transport().sync_pending, true);
-                }
-            }
-            _ => return 0,
         }
-        1
+        7 => {
+            term.update_cursor(|cursor| cursor.shape = value);
+            term.pending_cursor.set(true);
+            invalidate();
+        }
+        8 => term.forward_mouse.set(on),
+        10 => term.theme_updates.set(on),
+        11 => {
+            term.synchronized_output.set(on);
+            if !on {
+                term.sync_flush_pending.set(true);
+            }
+        }
+        _ => return 0,
     }
+    1
 }
 
 #[cfg(test)]

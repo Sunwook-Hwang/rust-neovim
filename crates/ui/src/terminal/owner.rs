@@ -1,10 +1,16 @@
 //! Allocate, attach and close terminal instances in the selected Neovim buffer.
-use super::vterm::{
-    pen::Color,
-    state::{Prop, PropValue},
+use super::{
+    record::TermData,
+    retired::{
+        AUGROUP_ALL, EVENT_TERMCLOSE, EVENT_TERMOPEN, K_OPT_VAL_TYPE_STRING, OPT_LOCAL, SHAPE_HOR,
+        SHAPE_VER,
+    },
+    vterm::{
+        pen::Color,
+        state::{Prop, PropValue},
+    },
+    *,
 };
-use super::*;
-use crate::event_args::ApiValue;
 use crate::{
     allocation::xfree,
     api::{converter::vim_to_object, helpers::api_free_object},
@@ -13,289 +19,239 @@ use crate::{
         dispatch::is_autocmd_blocked,
     },
     decoration::{ApiData, ApiDict, ApiObject},
-    event::multiqueue as q,
+    event::channel::TerminalOptions as Job,
+    event_args::ApiValue,
     highlight_group::name_to_color,
-    options::{OptionData, OptionString, OptionValue, set_option_value},
-    storage::{change::deleted_lines_buf, memline::ml_delete_buf},
-    value::{event::EventScope, expression::evaluator::vars::get_globvar_dict},
+    options::{OptionData, OptionString, OptionValue, ids::K_OPT_BUFTYPE, set_option_value},
+    value::{
+        Dict, abi_types::AutoCommandSave, event::EventScope,
+        expression::evaluator::vars::get_globvar_dict, window::host,
+    },
 };
-use core::ffi::CStr;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::{
+    Position,
+    buffer_store::BufferNumber,
+    editor_globals::exiting,
+    typed_refs::{LiveBuffer, LiveBufferMut, buf, win},
+};
 
-#[repr(C)]
-pub(super) struct Owner {
-    pub(super) handle: usize,
-    pub(super) buf_vars: usize,
-    pub(super) buf_lines: usize,
-    pub(super) locked: usize,
-    pub(super) ffname: usize,
-    pub(super) old_height: usize,
-    pub(super) scrollback: usize,
-    pub(super) pending: usize,
-    pub(super) refcount: usize,
-    pub(super) destroy: usize,
-    pub(super) close: usize,
-    pub(super) cursor_row: usize,
-    pub(super) colors: usize,
-    pub(super) win_buf: usize,
-    pub(super) status: usize,
-    pub(super) cursor: usize,
-    pub(super) scb: usize,
-    pub(super) crb: usize,
-    pub(super) shape: *mut crate::cursor::shape::Entry,
-    pub(super) opt_idx: i32,
-    pub(super) local: i32,
-    pub(super) string_kind: i32,
-    pub(super) block: i32,
-    pub(super) hor: i32,
-    pub(super) ver: i32,
-    pub(super) open: i32,
-    pub(super) close_event: i32,
-    pub(super) group: i32,
-}
-
-pub(super) unsafe extern "C" fn reovim_terminal_alloc(
-    buf: Terminal,
-    opts: Terminal,
-    width: u16,
-    height: u16,
-) -> Terminal {
-    unsafe {
-        let h = retired::owner();
-        let t = retired::transport();
-        let term = retired::alloc_term_data(ptr::read(opts.cast::<retired::TerminalOptions>()));
-        write(term, t.buf_handle, read::<i32>(buf, h.handle));
-        write(buf, t.buf_term, term);
-        write(term, t.vt, emulator::new(term, height.into(), width.into()));
-        let shape = if (*h.shape).shape == h.hor {
-            2
-        } else if (*h.shape).shape == h.ver {
-            3
-        } else {
-            1
+/// `terminal_alloc`: makes `buffer` a terminal and returns the handle of the new terminal.
+pub(super) fn alloc(mut buffer: LiveBufferMut<'_>, job: Job) -> Terminal {
+    let height = job.height;
+    let term = TermData::register(job, buffer.read(buf::NUMBER));
+    buffer.write(buf::TERMINAL, term.handle());
+    emulator::setup(&term);
+    let (shape, blink) = refresh::with_shape(|entry| {
+        let shape = match entry.shape {
+            SHAPE_HOR => 2,
+            SHAPE_VER => 3,
+            _ => 1,
         };
-        let blink = (*h.shape).blinkon != 0 && (*h.shape).blinkoff != 0;
-        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                st.set_termprop(Prop::CursorShape, &PropValue::Int(shape), d);
-                st.set_termprop(Prop::CursorBlink, &PropValue::Bool(blink), d);
-            });
+        (shape, entry.blinkon != 0 && entry.blinkoff != 0)
+    });
+    emulator::with(&term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            st.set_termprop(Prop::CursorShape, &PropValue::Int(shape), d);
+            st.set_termprop(Prop::CursorBlink, &PropValue::Bool(blink), d);
         });
-        write(term, t.start, 0i32);
-        write(term, t.end, i32::from(height));
-        write(
+    });
+    term.set_invalid(0, i32::from(height));
+    cells::delete_all_lines(&buffer);
+    term.old_height.set(1);
+    term.handle()
+}
+/// The colour that the variable `key` of the buffer names, or the global one without it.
+fn config_color(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Color> {
+    let name = config_string(buffer, key)?;
+    let mut index = 0;
+    // SAFETY: `name` is the text of an API string, which ends with a NUL and is freed here.
+    let rgb = unsafe {
+        let rgb = name_to_color(name, &raw mut index);
+        xfree(name.cast());
+        rgb
+    };
+    (rgb != -1).then(|| Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
+}
+fn config_string(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<*mut u8> {
+    for dict in [buffer.read(buf::VARS).cast::<Dict>(), get_globvar_dict()] {
+        // SAFETY: the variables of a live buffer and the global ones, on the main thread.
+        let Some(found) = unsafe { dict.as_mut() }.and_then(|dict| dict.find_value_mut(key)) else {
+            continue;
+        };
+        // Copy strings so nested values and the selected name have independent ownership.
+        let value = vim_to_object(found, None, false);
+        if let Some(ApiValue::String(text)) = ApiValue::decode(&value) {
+            return (!text.data.is_null()).then_some(text.data);
+        }
+        let kind = value.kind;
+        // SAFETY: `value` is a copy of its own, used no more.
+        unsafe { api_free_object(value) };
+        if kind != 0 {
+            break;
+        }
+    }
+    None
+}
+fn set_locked(number: BufferNumber, change: i32) {
+    if let Some(mut buffer) = number.get_mut() {
+        buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) + change);
+    }
+}
+/// `terminal_open`: shows the terminal in its buffer and runs TermOpen.
+pub(super) fn open(term: &TermData) {
+    let number = BufferNumber::from(term.buf_handle.get());
+    let Some(mut buffer) = number.get_mut() else {
+        return;
+    };
+    let raw = buffer.as_ptr();
+    let mut aco = AutoCommandSave::default();
+    // SAFETY: `raw` is this live buffer; `aucmd_restbuf` gets the same state below.
+    unsafe { aucmd_prepbuf(&mut aco, raw) };
+    if term.scrollback.borrow().is_allocated() {
+        cells::reovim_terminal_refresh_scrollback(term, &mut buffer);
+    } else {
+        debug_assert!(term.invalid_start.get() >= 0);
+    }
+    cells::reovim_terminal_refresh_screen(term, &mut buffer);
+    set_locked(number, 1);
+    let terminal = OptionValue {
+        kind: K_OPT_VAL_TYPE_STRING,
+        data: OptionData {
+            string: OptionString {
+                data: c"terminal".as_ptr().cast_mut().cast(),
+                size: 8,
+            },
+        },
+    };
+    // SAFETY: the value is a literal that the callee copies.
+    unsafe { set_option_value(K_OPT_BUFTYPE, terminal, OPT_LOCAL) };
+    set_locked(number, -1);
+    if let Some(buffer) = number.get_mut()
+        && let Some(name) = buffer
+            .read_cstr(buf::FULL_NAME)
+            .map(|name| name.to_bytes().to_vec())
+    {
+        requests::reovim_terminal_buf_set_term_title(buffer, &name);
+    }
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        curwin.write(win::SCROLLBIND, 0);
+        curwin.write(win::CURSORBIND, 0);
+        curwin.write(
+            win::CURSOR,
+            Position {
+                line: 1,
+                col: 0,
+                extra: 0,
+            },
+        );
+    }
+    // SAFETY: `raw` is the current buffer since `aucmd_prepbuf`.
+    unsafe { crate::autocmd::apply_autocmds(EVENT_TERMOPEN, ptr::null(), ptr::null(), false, raw) };
+    // SAFETY: `aucmd_prepbuf` filled `aco`.
+    unsafe { aucmd_restbuf(&mut aco) };
+    if record::find(term.handle()).is_none() || term.buf_handle.get() == 0 {
+        return;
+    }
+    if !cells::reovim_term_may_alloc_scrollback(term) {
+        std::process::abort();
+    }
+    for index in 0..16u8 {
+        let key = format!("terminal_color_{index}");
+        if let Some(buffer) = number.get()
+            && let Some(color) = config_color(buffer, key.as_bytes())
+        {
+            emulator::with(term, |vt, _| {
+                vt.state.set_palette_color(index.into(), &color)
+            });
+            let mut set = term.color_set.get();
+            set[usize::from(index)] = true;
+            term.color_set.set(set);
+        }
+    }
+}
+/// Ends the link between the terminal and its buffer, and returns the buffer.
+fn detach(term: &TermData) {
+    if let Some(mut buffer) = BufferNumber::from(term.buf_handle.take()).get_mut() {
+        buffer.write(buf::TERMINAL, ptr::null_mut());
+    }
+}
+/// `terminal_destroy`. False if an autocommand still holds the terminal.
+pub(super) fn destroy(term: &TermData) -> bool {
+    detach(term);
+    if term.is_retained() {
+        return false;
+    }
+    if term.is_dirty() {
+        refresh::refresh_silently(term);
+        term.unmark_dirty();
+    }
+    term.unregister();
+    true
+}
+/// `terminal_close`. With `status` -1 the buffer is about to be freed.
+pub(super) fn close(term: &TermData, status: i32) {
+    if term.destroy.get() {
+        return;
+    }
+    let number = BufferNumber::from(term.buf_handle.get());
+    let only_destroy = !term.running();
+    if !only_destroy {
+        if !exiting() {
+            refresh::refresh_silently(term);
+        }
+        term.closed.set(true);
+    }
+    let mut pos = number.get().map_or(0, |buffer| buffer.line_count() - 1);
+    if status == -1 || exiting() {
+        detach(term);
+        if !term.is_retained() {
+            term.close_job();
+        }
+    } else if !only_destroy {
+        let mut next = host::firstwin_live_mut();
+        while let Some(mut win) = next {
+            if number.names(win.as_ref().buffer()) {
+                win.set_redr_status(true);
+            }
+            next = win.into_next();
+        }
+        pos = pos.min(cells::reovim_terminal_row_to_linenr(
             term,
-            h.pending,
-            q::reovim_multiqueue_new(None, ptr::null_mut()),
-        );
-        let live_buf = LiveBuffer::from_raw(buf).expect("a live buffer");
-        if !live_buf.has_no_lines() {
-            let lines = live_buf.line_count();
-            while !live_buf.has_no_lines() {
-                ml_delete_buf(buf, 1, false);
-            }
-            deleted_lines_buf(buf, 1, lines);
-        }
-        write(term, h.old_height, 1i32);
-        term
+            term.cursor.get().row,
+        ));
+    }
+    if only_destroy || is_autocmd_blocked() {
+        return;
+    }
+    if let Some(buffer) = number.get() {
+        report_close(buffer, status, pos);
     }
 }
-unsafe fn get_config_string(buf: Terminal, key: &[u8]) -> *mut u8 {
-    unsafe {
-        let h = retired::owner();
-        for dict in [read(buf, h.buf_vars), get_globvar_dict()] {
-            let Some(found) = dict.as_mut().and_then(|dict| dict.find_value_mut(key)) else {
-                continue;
-            };
-            // Copy strings so nested values and the selected name have independent ownership.
-            let value = vim_to_object(found, None, false);
-            if let Some(ApiValue::String(text)) = ApiValue::decode(&value) {
-                return text.data;
-            }
-            api_free_object(value);
-            if value.kind != 0 {
-                break;
-            }
-        }
-        ptr::null_mut()
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_open(
-    slot: *mut Terminal,
-    buf: Terminal,
-    aco: Terminal,
-) {
-    unsafe {
-        let term = *slot;
-        let h = retired::owner();
-        let t = retired::transport();
-        aucmd_prepbuf(aco.cast(), buf);
-        if (&*term.byte_add(h.scrollback).cast::<cells::Scrollback>()).is_allocated() {
-            cells::reovim_terminal_refresh_scrollback(term, buf);
-        } else {
-            debug_assert!(read::<i32>(term, t.start) >= 0);
-        }
-        cells::reovim_terminal_refresh_screen(term, buf);
-        write(buf, h.locked, read::<i32>(buf, h.locked) + 1);
-        set_option_value(
-            h.opt_idx,
-            OptionValue {
-                kind: h.string_kind,
-                data: OptionData {
-                    string: OptionString {
-                        data: c"terminal".as_ptr().cast_mut().cast(),
-                        size: 8,
-                    },
-                },
+/// Runs TermClose.
+fn report_close(buffer: LiveBuffer<'_>, status: i32, pos: i32) {
+    let mut event = EventScope::enter();
+    event.add_number(b"status", i64::from(status));
+    event.set_keys_readonly();
+    let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
+    let mut data = ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: ApiDict {
+                size: 1,
+                capacity: 1,
+                items: &raw mut pair,
             },
-            h.local,
-        );
-        write(buf, h.locked, read::<i32>(buf, h.locked) - 1);
-        let name = read::<*const u8>(buf, h.ffname);
-        if !name.is_null() {
-            requests::reovim_terminal_buf_set_term_title(
-                buf,
-                CStr::from_ptr(name.cast()).to_bytes(),
-            );
-        }
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        write(curwin, h.scb, 0i32);
-        write(curwin, h.crb, 0i32);
-        write(curwin, h.cursor, [1i32, 0, 0]);
-        crate::autocmd::apply_autocmds(h.open, ptr::null(), ptr::null(), false, buf);
-        aucmd_restbuf(aco.cast());
-        if (*slot).is_null() || reovim_terminal_buf(term) == 0 {
-            return;
-        }
-        if !cells::reovim_term_may_alloc_scrollback(term, buf) {
-            std::process::abort();
-        }
-        for i in 0..16 {
-            let mut key = *b"terminal_color_00\0";
-            let n = if i < 10 {
-                key[15] = b'0' + i;
-                16
-            } else {
-                key[15] = b'1';
-                key[16] = b'0' + i - 10;
-                17
-            };
-            key[n] = 0;
-            let name = get_config_string(buf, &key[..n]);
-            if !name.is_null() {
-                let mut index = 0;
-                let rgb = name_to_color(name, &raw mut index);
-                if rgb != -1 {
-                    let color = Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
-                    emulator::with(requests::LiveTerminal::from_raw(term), |vt, _| {
-                        vt.state.set_palette_color(i.into(), &color);
-                    });
-                    *term.byte_add(h.colors).cast::<bool>().add(i.into()) = true;
-                }
-                xfree(name.cast());
-            }
-        }
-    }
-}
-pub unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
+        },
+    };
+    // SAFETY: `buffer` is live, and `data` and `pair` live until the autocommands are done.
     unsafe {
-        let term = *slot;
-        let h = retired::owner();
-        let t = retired::transport();
-        let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
-        if !buf.is_null() {
-            write(term, t.buf_handle, 0i32);
-            write(buf, t.buf_term, ptr::null_mut::<c_void>());
-        }
-        if read::<usize>(term, h.refcount) != 0 {
-            return;
-        }
-        if retired::has_dirty_terminal(term) {
-            block_autocmds();
-            refresh::reovim_terminal_refresh_terminal(term);
-            unblock_autocmds();
-            retired::remove_dirty_terminal(term);
-        }
-        emulator::free(term);
-        q::reovim_multiqueue_free(read(term, h.pending));
-        drop(Box::from_raw(term.cast::<retired::TermData>()));
-        *slot = ptr::null_mut();
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_close(slot: *mut Terminal, status: i32) {
-    unsafe {
-        let term = *slot;
-        let h = retired::owner();
-        let t = retired::transport();
-        if read::<bool>(term, h.destroy) {
-            return;
-        }
-        let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
-        let only_destroy = !reovim_terminal_running(term);
-        if !only_destroy {
-            if !reovim_base::editor_globals::exiting() {
-                block_autocmds();
-                refresh::reovim_terminal_refresh_terminal(term);
-                unblock_autocmds();
-            }
-            write(term, t.closed, true);
-        }
-        let mut pos = if buf.is_null() {
-            0
-        } else {
-            read::<i32>(buf, h.buf_lines) - 1
-        };
-        if status == -1 || reovim_base::editor_globals::exiting() {
-            write(term, t.buf_handle, 0i32);
-            if !buf.is_null() {
-                write(buf, t.buf_term, ptr::null_mut::<c_void>());
-            }
-            if read::<usize>(term, h.refcount) == 0 {
-                write(term, h.destroy, true);
-                read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
-            }
-        } else if !only_destroy {
-            let mut next = crate::value::window::host::firstwin_live_mut();
-            while let Some(mut win) = next {
-                if win
-                    .as_ref()
-                    .buffer()
-                    .is_some_and(|shown| shown.as_ptr() == buf)
-                {
-                    win.set_redr_status(true);
-                }
-                next = win.into_next();
-            }
-            pos = pos.min(cells::reovim_terminal_row_to_linenr(
-                term,
-                read(term, h.cursor_row),
-            ));
-        }
-        if only_destroy || buf.is_null() || is_autocmd_blocked() {
-            return;
-        }
-        let mut event = EventScope::enter();
-        event.add_number(b"status", i64::from(status));
-        event.set_keys_readonly();
-        let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
-        let mut data = ApiObject {
-            kind: 6,
-            data: ApiData {
-                dict: ApiDict {
-                    size: 1,
-                    capacity: 1,
-                    items: &raw mut pair,
-                },
-            },
-        };
         crate::autocmd::apply_autocmds_group(
-            h.close_event,
+            EVENT_TERMCLOSE,
             ptr::null(),
             ptr::null(),
             status >= 0,
-            h.group,
-            buf,
+            AUGROUP_ALL,
+            buffer.as_ptr(),
             ptr::null_mut(),
             &raw mut data,
         );

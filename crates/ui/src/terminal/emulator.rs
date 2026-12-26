@@ -12,9 +12,11 @@
 //!   keys, mouse events, paste brackets, focus reports and palette updates are
 //!   dropped; the size check on resize and cell fetches are skipped (a fetch
 //!   reports failure); a refresh reschedules itself.
-//! - Freeing the emulator ([`free`]) is deferred until the current call ends.
+//! - Destroying the terminal only ends its name; the caller of [`with`] still holds the state.
 use super::{
-    Terminal, cells, refresh, reovim_terminal_send, requests, retired,
+    cells,
+    record::TermData,
+    refresh, reovim_terminal_send, requests,
     vterm::{
         parser::{StringFragment, Terminator},
         screen::{DamageSize, ScreenCallbacks, ScreenCell, Vterm},
@@ -23,9 +25,8 @@ use super::{
 };
 use core::{
     cell::{Cell, RefCell},
-    mem, ptr,
+    mem,
 };
-use std::{collections::HashMap, rc::Rc};
 
 /// Size of the OSC 52 decode buffer.
 const SELECTION_BUFLEN: usize = 1024;
@@ -36,124 +37,60 @@ pub(super) struct Emulator {
     busy: Cell<bool>,
     /// Input received while busy.
     deferred: RefCell<Vec<u8>>,
-    /// [`free`] was called while busy: drop when the current call ends.
-    release: Cell<bool>,
 }
 
-thread_local! {
-    static EMULATORS: RefCell<HashMap<usize, Rc<Emulator>>> = RefCell::new(HashMap::new());
-}
-
-/// Receives the emulator's callbacks for the terminal at `term`.
-pub(super) struct TermCallbacks {
-    term: Terminal,
+/// Receives the emulator's callbacks for `term`.
+pub(super) struct TermCallbacks<'a> {
+    term: &'a TermData,
     /// URI an OSC 8 sequence set, applied to the pen by the state.
     uri: Option<i32>,
 }
 
-impl TermCallbacks {
-    fn new(term: Terminal) -> Self {
-        Self { term, uri: None }
-    }
-
-    fn live_term_mut(&mut self) -> (requests::LiveTerminal<'_>, &mut Option<i32>) {
-        // SAFETY: `TermCallbacks` is only constructed inside `new`/`with_slot` from a live
-        // main-thread `Terminal` handle that remains valid for the duration of the callback.
-        (
-            unsafe { requests::LiveTerminal::from_raw(self.term) },
-            &mut self.uri,
-        )
-    }
-}
-
-/// Creates the emulator of `term`, set up as `terminal_alloc` does.
-pub(super) unsafe fn new(term: Terminal, rows: i32, cols: i32) -> *mut Emulator {
-    let mut state = State::new(rows, cols);
-    state.set_utf8(true);
-    state.set_selection_callbacks(SELECTION_BUFLEN);
-    let mut vt = Vterm::with_state(state);
-    let mut host = TermCallbacks::new(term);
-    vt.screen.enable_altscreen(true);
-    vt.screen.enable_reflow(true);
-    vt.screen.set_damage_merge(&mut host, DamageSize::Scroll);
-    vt.screen_reset(true, &mut host);
-    let slot = Rc::new(Emulator {
-        vt: RefCell::new(vt),
-        busy: Cell::new(false),
-        deferred: RefCell::new(Vec::new()),
-        release: Cell::new(false),
-    });
-    EMULATORS.with(|m| {
-        m.borrow_mut().insert(term as usize, slot);
-    });
-    ptr::null_mut()
-}
-
-fn lookup(term: Terminal) -> Option<Rc<Emulator>> {
-    EMULATORS.with(|m| m.borrow().get(&(term as usize)).cloned())
-}
-
-/// Frees the emulator of `term`.
-pub(super) fn free(term: Terminal) {
-    let key = term as usize;
-    EMULATORS.with(|m| {
-        let mut map = m.borrow_mut();
-        if map
-            .get(&key)
-            .is_some_and(|slot| slot.should_drop_on_release())
-        {
-            map.remove(&key);
-        }
-    });
-}
-
 impl Emulator {
-    /// Returns `true` when the emulator can be dropped immediately; while `busy`,
-    /// records a deferred release and returns `false`.
-    fn should_drop_on_release(&self) -> bool {
-        if self.busy.get() {
-            self.release.set(true);
-            false
-        } else {
-            true
+    /// An emulator that [`setup`] has still to prepare.
+    pub(super) fn new(rows: i32, cols: i32) -> Self {
+        let mut state = State::new(rows, cols);
+        state.set_utf8(true);
+        state.set_selection_callbacks(SELECTION_BUFLEN);
+        Self {
+            vt: RefCell::new(Vterm::with_state(state)),
+            busy: Cell::new(false),
+            deferred: RefCell::new(Vec::new()),
         }
     }
 }
 
-struct BusyGuard {
-    key: usize,
-    slot: Rc<Emulator>,
+/// Sets the emulator of a new terminal up as `terminal_alloc` does.
+pub(super) fn setup(term: &TermData) {
+    with(term, |vt, host| {
+        vt.screen.enable_altscreen(true);
+        vt.screen.enable_reflow(true);
+        vt.screen.set_damage_merge(host, DamageSize::Scroll);
+        vt.screen_reset(true, host);
+    });
 }
 
-impl Drop for BusyGuard {
+struct BusyGuard<'a>(&'a Cell<bool>);
+
+impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        self.slot.busy.set(false);
-        if self.slot.release.get() {
-            EMULATORS.with(|m| {
-                let mut map = m.borrow_mut();
-                if map
-                    .get(&self.key)
-                    .is_some_and(|cur| Rc::ptr_eq(cur, &self.slot))
-                {
-                    map.remove(&self.key);
-                }
-            });
-        }
+        self.0.set(false);
     }
 }
 
-fn with_slot<R>(
-    term: Terminal,
-    slot: Rc<Emulator>,
-    f: impl FnOnce(&mut Vterm, &mut TermCallbacks) -> R,
-) -> R {
-    slot.busy.set(true);
-    let _guard = BusyGuard {
-        key: term as usize,
-        slot: Rc::clone(&slot),
-    };
+/// Runs `f` on the emulator of `term` with its host, then any input that
+/// arrived meanwhile. `None` if the emulator is already in use.
+pub(super) fn with<R>(
+    term: &TermData,
+    f: impl FnOnce(&mut Vterm, &mut TermCallbacks<'_>) -> R,
+) -> Option<R> {
+    let slot = &term.emulator;
+    if slot.busy.replace(true) {
+        return None;
+    }
+    let _guard = BusyGuard(&slot.busy);
     let mut vt = slot.vt.borrow_mut();
-    let mut host = TermCallbacks::new(term);
+    let mut host = TermCallbacks { term, uri: None };
     let r = f(&mut vt, &mut host);
     if !slot.deferred.borrow().is_empty() {
         loop {
@@ -172,56 +109,32 @@ fn with_slot<R>(
         // The queued input skipped the flush its own receive would do.
         vt.screen.flush_damage(&mut host);
     }
-    r
-}
-
-/// Runs `f` on the emulator of `term` with its host, then any input that
-/// arrived meanwhile. `None` if the emulator is already in use.
-pub(super) fn with<R>(
-    term: requests::LiveTerminal<'_>,
-    f: impl FnOnce(&mut Vterm, &mut TermCallbacks) -> R,
-) -> Option<R> {
-    let raw = term.as_ptr();
-    let slot = lookup(raw)?;
-    if slot.busy.get() {
-        return None;
-    }
-    Some(with_slot(raw, slot, f))
+    Some(r)
 }
 
 /// Reads the emulator of `term`. `None` while it is in use.
-pub(super) fn get<R>(term: Terminal, f: impl FnOnce(&Vterm) -> R) -> Option<R> {
-    let slot = lookup(term)?;
-    if slot.busy.get() {
-        None
-    } else {
-        let vt = slot.vt.borrow();
-        Some(f(&vt))
-    }
+pub(super) fn get<R>(term: &TermData, f: impl FnOnce(&Vterm) -> R) -> Option<R> {
+    let slot = &term.emulator;
+    (!slot.busy.get()).then(|| f(&slot.vt.borrow()))
 }
 
 /// True while the emulator of `term` is in use.
-pub(super) fn busy(term: Terminal) -> bool {
-    lookup(term).is_some_and(|slot| slot.busy.get())
+pub(super) fn busy(term: &TermData) -> bool {
+    term.emulator.busy.get()
 }
 
 /// `vterm_input_write`. Input that arrives while the emulator is in use runs
 /// after the current write; returns false in that case.
-pub(super) fn input(term: requests::LiveTerminal<'_>, bytes: &[u8]) -> bool {
-    let raw = term.as_ptr();
-    let Some(slot) = lookup(raw) else {
-        return false;
-    };
-    if slot.busy.get() {
-        slot.deferred.borrow_mut().extend_from_slice(bytes);
+pub(super) fn input(term: &TermData, bytes: &[u8]) -> bool {
+    if busy(term) {
+        term.emulator.deferred.borrow_mut().extend_from_slice(bytes);
         return false;
     }
-    with_slot(raw, slot, |vt, host| vt.input_write(bytes, host));
-    true
+    with(term, |vt, host| vt.input_write(bytes, host)).is_some()
 }
 
 /// `vterm_get_size`: (rows, cols).
-pub(super) fn size(term: Terminal) -> Option<(i32, i32)> {
+pub(super) fn size(term: &TermData) -> Option<(i32, i32)> {
     get(term, |vt| (vt.state.rows, vt.state.cols))
 }
 
@@ -232,12 +145,9 @@ fn terminator(t: Terminator) -> i32 {
     }
 }
 
-impl ScreenCallbacks for TermCallbacks {
+impl ScreenCallbacks for TermCallbacks<'_> {
     fn damage(&mut self, rect: Rect) {
-        // SAFETY: `self.term` is a live `Terminal` handle for the duration of `Vterm::input_write`.
-        unsafe {
-            refresh::reovim_terminal_invalidate_terminal(self.term, rect.start_row, rect.end_row)
-        }
+        refresh::reovim_terminal_invalidate_terminal(self.term, rect.start_row, rect.end_row);
     }
     fn moverect(&mut self, dest: Rect, src: Rect) -> bool {
         self.damage(Rect {
@@ -248,55 +158,46 @@ impl ScreenCallbacks for TermCallbacks {
         true
     }
     fn movecursor(&mut self, pos: Pos, _oldpos: Pos, _visible: bool) {
-        // SAFETY: `self.term` is a live `Terminal` handle for the duration of the callback.
-        unsafe { refresh::reovim_term_movecursor(self.term, pos.row, pos.col) }
+        refresh::reovim_term_movecursor(self.term, pos.row, pos.col);
     }
     fn settermprop(&mut self, prop: Prop, val: &PropValue<'_>) -> bool {
         let (value, bytes, first, last) = match *val {
             PropValue::Str(f) if prop == Prop::Title => (0, f.bytes, f.initial, f.final_),
             _ => (val.int(), &[][..], false, false),
         };
-        requests::reovim_term_settermprop(
-            prop as i32,
-            value,
-            bytes,
-            first,
-            last,
-            self.live_term_mut().0,
-        ) != 0
+        requests::reovim_term_settermprop(prop as i32, value, bytes, first, last, self.term) != 0
     }
     fn bell(&mut self) {
-        crate::ui::vim_beep(retired::transport().bell);
+        crate::ui::vim_beep(super::retired::K_OPT_BO_FLAG_TERM);
     }
     fn theme(&mut self) -> Option<bool> {
         Some(reovim_base::option_values::BACKGROUND.first_byte() == b'd')
     }
     fn sb_pushline(&mut self, cells: &[ScreenCell]) {
-        cells::reovim_term_sb_push(cells, self.live_term_mut().0);
+        cells::reovim_term_sb_push(cells, self.term);
     }
     fn sb_popline(&mut self, cells: &mut [ScreenCell]) -> bool {
-        cells::reovim_term_sb_pop(cells, self.live_term_mut().0)
+        cells::reovim_term_sb_pop(cells, self.term)
     }
     fn sb_clear(&mut self) -> bool {
-        cells::reovim_term_sb_clear(self.live_term_mut().0);
+        cells::reovim_term_sb_clear(self.term);
         true
     }
     fn fallback_osc(&mut self, command: i32, frag: StringFragment<'_>) -> bool {
-        let (term, uri) = self.live_term_mut();
         requests::collect(
             requests::Request::Osc(command),
-            term,
+            self.term,
             frag.bytes,
             frag.initial,
             frag.final_,
             terminator(frag.terminator),
-            uri,
+            &mut self.uri,
         ) != 0
     }
     fn fallback_dcs(&mut self, command: &[u8], frag: StringFragment<'_>) -> bool {
         requests::collect(
             requests::Request::Dcs(command),
-            self.live_term_mut().0,
+            self.term,
             frag.bytes,
             frag.initial,
             frag.final_,
@@ -307,7 +208,7 @@ impl ScreenCallbacks for TermCallbacks {
     fn fallback_apc(&mut self, frag: StringFragment<'_>) -> bool {
         requests::collect(
             requests::Request::Apc,
-            self.live_term_mut().0,
+            self.term,
             frag.bytes,
             frag.initial,
             frag.final_,
@@ -321,11 +222,11 @@ impl ScreenCallbacks for TermCallbacks {
             frag.bytes,
             frag.initial,
             frag.final_,
-            self.live_term_mut().0,
+            self.term,
         );
     }
     fn output(&mut self, bytes: &[u8]) {
-        reovim_terminal_send(self.live_term_mut().0, bytes)
+        reovim_terminal_send(self.term, bytes)
     }
     fn take_pen_uri(&mut self) -> Option<i32> {
         self.uri.take()
@@ -353,24 +254,5 @@ impl ScreenCallbacks for TermCallbacks {
     }
     fn schar_from_buf(&mut self, grapheme: &[u8]) -> u32 {
         crate::grid::controller::schar_from_slice(grapheme)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn release_while_busy_is_deferred() {
-        let e = Emulator {
-            vt: RefCell::new(Vterm::with_state(State::new(2, 4))),
-            busy: Cell::new(true),
-            deferred: RefCell::new(Vec::new()),
-            release: Cell::new(false),
-        };
-        assert!(!e.should_drop_on_release());
-        assert!(e.release.get(), "a busy emulator must stay alive");
-        e.busy.set(false);
-        assert!(e.should_drop_on_release());
     }
 }

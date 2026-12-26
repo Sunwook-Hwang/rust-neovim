@@ -5,6 +5,7 @@ mod keys;
 mod mode;
 pub(crate) use mode::reovim_terminal_enter;
 mod owner;
+mod record;
 mod refresh;
 pub(crate) use refresh::{
     reovim_terminal_init, reovim_terminal_set_state, reovim_terminal_teardown,
@@ -14,54 +15,24 @@ pub(crate) mod retired;
 use crate::cursor::shape_retired::shape_table;
 use crate::{
     decoration::ApiString,
-    event::{
-        loop_state::{read, write},
-        multiqueue::{Event, Queue, reovim_multiqueue_put_event},
-    },
+    event::multiqueue::{Event, Queue, reovim_multiqueue_put_event},
     ui::vim_beep,
 };
 use core::{ffi::c_void, ptr, slice};
 pub(crate) use reovim_base::vterm;
 use std::borrow::Cow;
+/// The name of a terminal outside of this module: see [`record`].
 type Terminal = *mut c_void;
-type Writer = unsafe extern "C" fn(*const u8, usize, *mut c_void);
 
-#[repr(C)]
-pub(super) struct Transport {
-    pub(super) vt: usize,
-    pub(super) closed: usize,
-    pub(super) suspended: usize,
-    pub(super) buf_handle: usize,
-    pub(super) pending_send: usize,
-    pub(super) stream: usize,
-    pub(super) theme: usize,
-    pub(super) crlf: usize,
-    pub(super) sync_pending: usize,
-    pub(super) start: usize,
-    pub(super) end: usize,
-    pub(super) write_cb: usize,
-    pub(super) data: usize,
-    pub(super) buf_term: usize,
-    pub(super) events: *mut *mut Queue,
-    pub(super) refresh: unsafe extern "C" fn(Terminal),
-    pub(super) bell: u32,
-}
 use crate::startup::globals_retired as globals;
 /// `&curbuf`
 const CURBUF: *mut *mut c_void = globals::curbuf.get().cast();
-/// `&State`
-const STATE: *mut i32 = globals::State.get().cast();
-/// `&exiting`
 /// `&main_loop`
 const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
-fn current() -> Terminal {
-    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
-        b.read(reovim_base::typed_refs::buf::TERMINAL)
-    })
-}
+use record::{TermData, current};
 /// `vterm_keyboard_start_paste` / `vterm_keyboard_end_paste`.
-fn paste_bracket(term: requests::LiveTerminal<'_>, start: bool) {
+fn paste_bracket(term: &TermData, start: bool) {
     emulator::with(term, |vt, host| {
         vt.with_dispatch(host, |st, d| {
             if start {
@@ -124,104 +95,93 @@ const fn theme_response(dark: bool) -> &'static [u8] {
     if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" }
 }
 
-fn reovim_terminal_send(term: requests::LiveTerminal<'_>, data: &[u8]) {
-    let term = term.as_ptr();
-    // SAFETY: `term` is a proof-carrying live `TermData` handle on the main thread.
-    unsafe {
-        let h = retired::transport();
-        if read::<bool>(term, h.closed) {
-            return;
-        }
-        let pending = read::<*mut Vec<u8>>(term, h.pending_send);
-        if pending.is_null() {
-            read::<Writer>(term, h.write_cb)(data.as_ptr(), data.len(), read(term, h.data));
-        } else if !data.is_empty() {
-            (&mut *pending).extend_from_slice(data);
-        }
+fn reovim_terminal_send(term: &TermData, data: &[u8]) {
+    if !term.running() {
+        return;
     }
+    if let Some(reply) = &*term.pending_send.borrow() {
+        reply.borrow_mut().extend_from_slice(data);
+        return;
+    }
+    term.write_to_job(data);
 }
-pub unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe {
-        let field = retired::transport().stream;
-        if read::<bool>(term, field) != streamed {
-            let cur = current();
-            if !cur.is_null() {
-                paste_bracket(requests::LiveTerminal::from_raw(cur), streamed);
+pub fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
+    let Some(term) = record::find(term) else {
+        return;
+    };
+    if term.streamed_paste.get() != streamed
+        && let Some(cur) = current()
+    {
+        paste_bracket(&cur, streamed);
+    }
+    term.streamed_paste.set(streamed);
+}
+/// Sends `lines` to the terminal of the current buffer, `count` times. What it writes can run
+/// editor code, so each step asks for the current terminal again.
+fn paste_lines(count: i32, lines: &[&[u8]]) {
+    let Some(first) = lines.first() else {
+        return;
+    };
+    let Some(cur) = current() else {
+        return;
+    };
+    let flags = tpf_flags();
+    let eol: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
+    if !cur.streamed_paste.get() {
+        paste_bracket(&cur, true);
+    }
+    let mut buffer = Vec::with_capacity(first.len());
+    for _ in 0..count {
+        for (j, line) in lines.iter().enumerate() {
+            if j != 0
+                && let Some(cur) = current()
+            {
+                reovim_terminal_send(&cur, eol);
+            }
+            filter_paste_line(line, flags, &mut buffer);
+            if let Some(cur) = current() {
+                reovim_terminal_send(&cur, &buffer);
             }
         }
-        write(term, field, streamed);
+    }
+    if let Some(cur) = current()
+        && !cur.streamed_paste.get()
+    {
+        paste_bracket(&cur, false);
     }
 }
+/// The bytes of a C `(pointer, length)` pair, empty for null.
+///
+/// # Safety
+/// A non-null `data` is readable for `len` bytes as long as the result is used.
+unsafe fn bytes_of<'a>(data: *const u8, len: usize) -> &'a [u8] {
+    if data.is_null() {
+        return &[];
+    }
+    // SAFETY: the caller's contract.
+    unsafe { slice::from_raw_parts(data, len) }
+}
+/// # Safety
+/// A non-null `lines` holds `n` strings that live during the call.
 pub(crate) unsafe extern "C" fn reovim_terminal_paste(
     count: i32,
     lines: *const ApiString,
     n: usize,
 ) {
-    if n == 0 || lines.is_null() || current().is_null() {
+    if lines.is_null() {
         return;
     }
-    let flags = tpf_flags();
-    let eol: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
-    // SAFETY: `lines` points to `n` valid `ApiString` entries on the main thread, and `current()`
-    // returns a live `TermData` handle.
-    unsafe {
-        let stream = retired::transport().stream;
-        if !read::<bool>(current(), stream) {
-            paste_bracket(requests::LiveTerminal::from_raw(current()), true);
-        }
-        let raw_lines = slice::from_raw_parts(lines, n);
-        let mut buffer = Vec::with_capacity(raw_lines[0].size);
-        for _ in 0..count {
-            for (j, line) in raw_lines.iter().enumerate() {
-                if j != 0 {
-                    let cur = current();
-                    if !cur.is_null() {
-                        reovim_terminal_send(requests::LiveTerminal::from_raw(cur), eol);
-                    }
-                }
-                let bytes = if line.data.is_null() || line.size == 0 {
-                    &[]
-                } else {
-                    slice::from_raw_parts(line.data.cast_const(), line.size)
-                };
-                filter_paste_line(bytes, flags, &mut buffer);
-                let cur = current();
-                if !cur.is_null() {
-                    reovim_terminal_send(requests::LiveTerminal::from_raw(cur), &buffer);
-                }
-            }
-        }
-        let cur = current();
-        if !cur.is_null() && !read::<bool>(cur, stream) {
-            paste_bracket(requests::LiveTerminal::from_raw(cur), false);
-        }
-    }
+    // SAFETY: the caller's contract.
+    let strings = unsafe { slice::from_raw_parts(lines, n) };
+    let lines: Vec<&[u8]> = strings
+        .iter()
+        // SAFETY: as above.
+        .map(|line| unsafe { bytes_of(line.data, line.size) })
+        .collect();
+    paste_lines(count, &lines);
 }
-unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    if reovim_base::editor_globals::exiting() {
-        return;
-    }
-    // SAFETY: `argv[0]` encodes a buffer handle, and
-    // `find_buffer` / `LiveBuffer::from_raw` / `h.refresh` run on the main thread.
-    unsafe {
-        let h = retired::transport();
-        let buf_handle = *argv as isize as i32;
-        if let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(
-            crate::api::helpers::find_buffer(buf_handle),
-        ) {
-            let term: Terminal = buf.read(reovim_base::typed_refs::buf::TERMINAL);
-            if !term.is_null() {
-                block_autocmds();
-                (h.refresh)(term);
-                unblock_autocmds();
-            }
-        }
-    }
-}
+/// # Safety
+/// A non-null `data` is readable for `len` bytes.
 pub(crate) unsafe extern "C" fn reovim_terminal_receive(
     term: Terminal,
     data: *const u8,
@@ -230,59 +190,41 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
     if data.is_null() {
         return;
     }
-    // SAFETY: `term` is a live `TermData` handle on the main thread, `data` is valid for `len`
-    // bytes when `len > 0`, and `h.events` points to the main-loop event queue.
-    unsafe {
-        let h = retired::transport();
-        let raw = if len == 0 {
-            &[]
-        } else {
-            slice::from_raw_parts(data, len)
-        };
-        let input = normalize_crlf(raw, read::<bool>(term, h.crlf));
-        let live_term = requests::LiveTerminal::from_raw(term);
-        if !emulator::input(live_term, &input) {
-            return;
-        }
-        emulator::with(live_term, |vt, host| vt.screen.flush_damage(host));
-        if read::<bool>(term, h.sync_pending) {
-            write(term, h.sync_pending, false);
-            let height = emulator::size(term).map_or(0, |(rows, _)| rows);
-            write(term, h.start, 0i32);
-            write(term, h.end, height);
-            let mut argv = [ptr::null_mut(); 10];
-            argv[0] = read::<i32>(term, h.buf_handle) as isize as *mut c_void;
-            reovim_multiqueue_put_event(
-                *h.events,
-                Event {
-                    handler: Some(reovim_terminal_on_sync_flush),
-                    argv,
-                },
-            );
-        }
+    let Some(term) = record::find(term) else {
+        return;
+    };
+    // SAFETY: the caller's contract; the emulator copies what it keeps.
+    receive(&term, unsafe { bytes_of(data, len) });
+}
+fn receive(term: &TermData, bytes: &[u8]) {
+    let input = normalize_crlf(bytes, term.force_crlf());
+    if !emulator::input(term, &input) {
+        return;
+    }
+    emulator::with(term, |vt, host| vt.screen.flush_damage(host));
+    if term.sync_flush_pending.replace(false) {
+        let height = emulator::size(term).map_or(0, |(rows, _)| rows);
+        term.set_invalid(0, height);
+        requests::post(requests::MainWork::SyncFlush(term.buf_handle.get()));
     }
 }
-pub unsafe extern "C" fn reovim_terminal_buf(term: Terminal) -> i32 {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe { read(term, retired::transport().buf_handle) }
+pub fn reovim_terminal_buf(term: Terminal) -> i32 {
+    record::find(term).map_or(0, |term| term.buf_handle.get())
 }
-pub unsafe extern "C" fn reovim_terminal_running(term: Terminal) -> bool {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe { !read::<bool>(term, retired::transport().closed) }
+pub fn reovim_terminal_running(term: Terminal) -> bool {
+    record::find(term).is_some_and(|term| term.running())
 }
-pub unsafe extern "C" fn reovim_terminal_suspended(term: Terminal) -> bool {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe { read(term, retired::transport().suspended) }
+pub fn reovim_terminal_suspended(term: Terminal) -> bool {
+    record::find(term).is_some_and(|term| term.suspended.get())
 }
-pub unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe {
-        if read::<bool>(term, retired::transport().theme) {
-            reovim_terminal_send(requests::LiveTerminal::from_raw(term), theme_response(dark));
-        }
+pub fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
+    if let Some(term) = record::find(term)
+        && term.theme_updates.get()
+    {
+        reovim_terminal_send(&term, theme_response(dark));
     }
 }
-fn reovim_terminal_focus(term: requests::LiveTerminal<'_>, focus: bool) {
+fn reovim_terminal_focus(term: &TermData, focus: bool) {
     emulator::with(term, |vt, host| {
         vt.with_dispatch(host, |st, d| {
             if focus {
@@ -293,12 +235,15 @@ fn reovim_terminal_focus(term: requests::LiveTerminal<'_>, focus: bool) {
         });
     });
 }
-fn reovim_terminal_is_focused(term: Terminal) -> bool {
-    (reovim_base::live_state::mode_state() & 0x80 != 0) && current() == term
+fn in_terminal_mode() -> bool {
+    reovim_base::live_state::mode_state() & 0x80 != 0
 }
-extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
-    vim_beep(retired::transport().bell);
-    1
+/// Whether the terminal of the current buffer is `term` and gets the keys.
+fn reovim_terminal_is_focused(term: &TermData) -> bool {
+    in_terminal_mode()
+        && crate::value::window::host::curbuf_live().is_some_and(|buffer| {
+            buffer.read(reovim_base::typed_refs::buf::TERMINAL) == term.handle()
+        })
 }
 
 #[cfg(test)]
