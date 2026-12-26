@@ -158,7 +158,7 @@ fn set_ref_in_item_list(
 }
 
 fn set_ref_in_item_partial(
-    partial: Option<&mut Partial>,
+    partial: Option<&Partial>,
     id: i32,
     mut hash: Option<&mut *mut HashStack>,
     mut list: Option<&mut *mut ListStack>,
@@ -166,25 +166,17 @@ fn set_ref_in_item_partial(
     let Some(partial) = partial else {
         return false;
     };
-    if partial.copy_id == id {
+    if partial.copy_id.replace(id) == id {
         return false;
     }
-    partial.copy_id = id;
-    // SAFETY: `partial` is a live `Partial` whose `argv[0..argc]` are initialized `Value`s.
-    let (mut abort, argv) = unsafe {
-        let abort = userfunc::reovim_user_set_ref_in_func(partial.name, partial.func.cast(), id);
-        let argv = if partial.argc > 0 && !partial.argv.is_null() {
-            core::slice::from_raw_parts(partial.argv, partial.argc as usize)
-        } else {
-            &[]
-        };
-        (abort, argv)
-    };
-    if !partial.dict.is_null() {
-        let tv = Value::new(TypedPayload::Dict(partial.dict));
+    // SAFETY: the name and the function of a live partial are null or live.
+    let mut abort =
+        unsafe { userfunc::reovim_user_set_ref_in_func(partial.name, partial.func.cast(), id) };
+    if let Some(dict) = &partial.dict {
+        let tv = dict.as_value();
         abort = abort || reovim_gc_item(&tv, id, hash.as_deref_mut(), list.as_deref_mut());
     }
-    for arg in argv {
+    for arg in &partial.args {
         if abort {
             break;
         }
@@ -218,14 +210,7 @@ pub(crate) fn reovim_gc_item(
             TypvalKind::Func => {
                 userfunc::reovim_user_set_ref_in_func(tv.text_ptr(), ptr::null_mut(), id)
             }
-            TypvalKind::Partial => set_ref_in_item_partial(
-                tv_ref
-                    .as_partial_ptr()
-                    .and_then(|p| p.cast::<Partial>().as_mut()),
-                id,
-                hash,
-                list,
-            ),
+            TypvalKind::Partial => set_ref_in_item_partial(tv.as_partial(), id, hash, list),
             _ => false,
         }
     }

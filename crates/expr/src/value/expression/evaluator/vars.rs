@@ -826,14 +826,10 @@ pub(super) fn init() {
     set_vim_number(indices[10], i64::from(i32::MAX));
     let echo_space = reovim_base::editor_globals::sc_col().wrapping_sub(1);
     set_vim_number(indices[11], i64::from(echo_space));
-    // SAFETY: a partial of zeros is one without a function; it gets its name and its owner, `v:lua`.
-    let partial = unsafe {
-        let partial: *mut Partial =
-            crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast();
-        (*partial).name = crate::allocation::xcalloc(1, 1).cast();
-        (*partial).refs.set(1);
-        partial
-    };
+    // `v:lua` is a partial with an empty name.
+    let mut partial = Box::new(Partial::new());
+    partial.name = crate::value::duplicate_bytes(b"");
+    let partial = Box::into_raw(partial);
     with_vim_value_mut(VV_LUA_INDEX, |value| {
         value.set_payload(TypedPayload::Partial(partial))
     });

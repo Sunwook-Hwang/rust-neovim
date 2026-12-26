@@ -107,16 +107,38 @@ impl FuncExec {
     }
 }
 
+/// A function with the arguments and the dictionary that a call of it gets.
 #[repr(C)]
 pub struct Partial {
     pub refs: Cell<i32>,
-    pub copy_id: i32,
+    pub copy_id: Cell<i32>,
     pub name: *mut u8,
     pub func: *mut c_void,
     pub auto: bool,
-    pub argc: i32,
-    pub argv: *mut Value,
-    pub dict: *mut Dict,
+    /// What a call has before its own arguments.
+    pub args: Vec<Value>,
+    pub dict: Option<owned::OwnedDict>,
+}
+
+impl Partial {
+    /// A partial with one reference that has no function yet.
+    pub const fn new() -> Self {
+        Self {
+            refs: Cell::new(1),
+            copy_id: Cell::new(0),
+            name: ptr::null_mut(),
+            func: ptr::null_mut(),
+            auto: false,
+            args: Vec::new(),
+            dict: None,
+        }
+    }
+}
+
+impl Default for Partial {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[repr(C)]

@@ -16,13 +16,11 @@ pub fn reovim_f_flattennew(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_funcref(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    common_function(&frame, args, ret, true);
+    common_function(args, ret, true);
 }
 
 pub fn reovim_f_function(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    common_function(&frame, args, ret, false);
+    common_function(args, ret, false);
 }
 
 pub fn reovim_f_max(args: &mut [Value], ret: &mut Value) {

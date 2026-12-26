@@ -29,12 +29,12 @@ macro_rules! c {
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
 c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
 c!(reovim_upcall_l4e_x_encode_tv2string, (*mut Tv, *mut usize) -> *mut u8);
-c!(reovim_upcall_l4e_x_partial_name, (*mut Partial) -> *mut u8);
+c!("Rust" reovim_upcall_l4e_x_partial_name, (*mut Partial) -> *mut u8);
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
 c!(reovim_upcall_l4e_x_eval0, (CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N);
 c!(reovim_upcall_l4e_x_eval_to_string_skip, (CV, *mut u8, V, B) -> *mut u8);
-c!(reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
+c!("Rust" reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
 c!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable);
 c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
 const _: () = {

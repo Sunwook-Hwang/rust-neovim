@@ -481,20 +481,19 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         let data = frame.data.partial;
                         match data.stage {
                             0 => {
-                                let argc = if data.partial.is_null() {
-                                    0
-                                } else {
-                                    (*data.partial).argc
-                                };
+                                let argc = data
+                                    .partial
+                                    .as_ref()
+                                    .map_or(0, |partial| partial.args.len());
                                 if !self.numeric(11, value, argc as i64) {
                                     return false;
                                 }
                                 self.stack[frame_index].data.partial.stage = 1;
                                 if argc > 0 {
-                                    if !self.sized(15, ptr::null_mut(), argc as usize) {
+                                    if !self.sized(15, ptr::null_mut(), argc) {
                                         return false;
                                     }
-                                    let argv = (*data.partial).argv;
+                                    let argv = (*data.partial).args.as_mut_ptr();
                                     self.push(ConversionValue {
                                         kind: 4,
                                         value: ptr::null_mut(),
@@ -503,7 +502,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                             arguments: ConversionArguments {
                                                 argument: argv,
                                                 argv,
-                                                todo: argc as usize,
+                                                todo: argc,
                                             },
                                         },
                                     });
@@ -511,12 +510,10 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                             }
                             1 => {
                                 self.stack[frame_index].data.partial.stage = 2;
-                                let dict = if data.partial.is_null() {
-                                    ptr::null_mut()
-                                } else {
-                                    (*data.partial).dict
-                                };
-                                if let Some(dict_ref) = dict.as_mut() {
+                                let partial = data.partial.as_mut();
+                                if let Some(dict_ref) =
+                                    partial.and_then(|partial| partial.dict.as_deref_mut())
+                                {
                                     let used = dict_ref.table.used;
                                     if !self.numeric(12, value, used as i64) {
                                         return false;

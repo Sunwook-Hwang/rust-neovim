@@ -51,11 +51,11 @@ pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
 e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
-e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
+e!("Rust" reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
 e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
-e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
+e!("Rust" reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 #[unsafe(no_mangle)]

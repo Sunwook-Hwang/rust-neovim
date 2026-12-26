@@ -267,7 +267,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
     pub fn reovim_upcall_l4e_x_tv_dict2list(args: *mut Tv, ret: *mut Tv, what: N);
     pub fn reovim_upcall_l4e_x_encode_tv2string(tv: *mut Tv, len: *mut usize) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_partial_name(partial: *mut Partial) -> *mut u8;
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
     pub fn reovim_upcall_l4e_x_eval_to_bool(
         _h: CV,
@@ -290,14 +289,6 @@ unsafe extern "C-unwind" {
         cmd: V,
         skip: B,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_user_call_func(
-        key: U,
-        len: N,
-        result: *mut Tv,
-        argc: N,
-        argv: *mut Tv,
-        exec: *mut FuncExec,
-    ) -> N;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
@@ -347,6 +338,15 @@ unsafe extern "Rust" {
     pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
     pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
+    pub fn reovim_upcall_l4e_x_partial_name(partial: *mut Partial) -> *mut u8;
+    pub fn reovim_upcall_l4e_x_user_call_func(
+        key: U,
+        len: N,
+        result: *mut Tv,
+        argc: N,
+        argv: *mut Tv,
+        exec: *mut FuncExec,
+    ) -> N;
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     pub safe fn reovim_upcall_l4e_run_lines(

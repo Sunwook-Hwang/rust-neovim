@@ -2745,15 +2745,9 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let missing_func = match args[1].kind {
         FUNC | STRING => safe_tv::is_empty(&args[1]),
-        PARTIAL => TypvalRef::from_ref(&args[1])
-            .as_partial_ptr()
-            .is_none_or(|ptr| {
-                // SAFETY: `as_partial_ptr()` returned a non-null `Partial` pointer from a `PARTIAL` `Value`.
-                unsafe {
-                    let p = crate::value::expression::evaluator::reovim_partial_name(ptr.cast());
-                    p.is_null() || *p == 0
-                }
-            }),
+        PARTIAL => args[1]
+            .as_partial()
+            .is_none_or(|partial| evaluator::partial_name(partial).is_empty()),
         _ => safe_tv::get_string_buf(&args[1], &mut buf).is_none_or(CStr::is_empty),
     };
     if missing_func {

@@ -6,6 +6,7 @@ pub use crate::value::expr_types::{EvalArg, FuncExec};
 use crate::value::expression::safe_tv;
 use crate::value::list_items::ListItems;
 use crate::value::list_walk::ListWalk;
+use crate::value::owned::OwnedDict;
 use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::{cell::RefCell, ffi::CStr};
@@ -424,20 +425,6 @@ impl MatchKind {
 #[inline]
 const fn empty_callback() -> Callback {
     Callback::None
-}
-
-#[inline]
-const fn empty_partial(name: *mut u8) -> Partial {
-    Partial {
-        refs: core::cell::Cell::new(0),
-        copy_id: 0,
-        name,
-        func: ptr::null_mut(),
-        auto: false,
-        argc: 0,
-        argv: ptr::null_mut(),
-        dict: ptr::null_mut(),
-    }
 }
 
 /// RAII guard that increments `emsg_off` on entry and decrements on drop.
@@ -1794,26 +1781,17 @@ fn eval_interp_string(
         ValueMut::from_value(ret).set_owned_string(ptr::null_mut());
     }
 }
-fn eval_expr_callable(
-    e: &EvaluatorFrame,
-    expr: &Value,
-    argv: *mut Value,
-    argc: i32,
-    ret: &mut Value,
-) -> i32 {
+fn eval_expr_callable(expr: &Value, argv: *mut Value, argc: i32, ret: &mut Value) -> i32 {
     let mut buf = [0u8; 65];
     let mut partial = ptr::null_mut();
     // SAFETY: `expr` discriminates `PARTIAL`/`FUNC`; `name` stays live through `call_func`.
     unsafe {
         let name = if expr.kind == PARTIAL {
-            partial = TypvalRef::from_ref(expr)
-                .as_partial_ptr()
-                .unwrap_or(ptr::null_mut())
-                .cast::<Partial>();
-            if partial.is_null() {
+            partial = expr.partial_ptr();
+            let Some(bound) = expr.as_partial() else {
                 return 0;
-            }
-            partial_name(e, partial).cast_const()
+            };
+            partial_name(bound).as_ptr().cast()
         } else if expr.kind == FUNC {
             expr.text_ptr().cast_const()
         } else {
@@ -1863,7 +1841,7 @@ evaluation!(eval_expr_typval, reovim_eval_expr_typval, (e, expr: *const Value, w
         let expr_ref = &*expr;
         let ret_ref = &mut *ret;
         if expr_ref.kind == PARTIAL || expr_ref.kind == FUNC || want_func {
-            eval_expr_callable(e, expr_ref, argv, argc, ret_ref)
+            eval_expr_callable(expr_ref, argv, argc, ret_ref)
         } else {
             eval_expr_string(e, expr_ref, ret_ref)
         }
@@ -1972,53 +1950,49 @@ evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, c
         }
     }
 });
-evaluation!(partial_name, reovim_partial_name, (e, partial: *mut Partial) -> *mut u8, {
-    // SAFETY: partial and function storage remain alive for the borrowed name.
-    unsafe {
-        if !partial.is_null() {
-            if !(*partial).name.is_null() {
-                return (*partial).name;
-            }
-            if !(*partial).func.is_null() {
-                return ptr::addr_of!((*(*partial).func.cast::<userfunc::Function>()).name)
-                    .cast::<u8>()
-                    .cast_mut();
-            }
-        }
-        crate::value::host::empty().cast_mut()
+/// The name of the function that `partial` calls, empty when it has none.
+pub(crate) fn partial_name(partial: &Partial) -> &CStr {
+    let name = if partial.name.is_null() && !partial.func.is_null() {
+        userfunc::name(partial.func.cast())
+    } else {
+        partial.name
+    };
+    if name.is_null() {
+        return c"";
     }
+    // SAFETY: a partial has a reference to its function, whose name, like the one of its own, is
+    // NUL-terminated and stays.
+    unsafe { CStr::from_ptr(name.cast()) }
+}
+evaluation!(partial_name_ptr, reovim_partial_name, (_e, partial: *mut Partial) -> *mut u8, {
+    // SAFETY: `partial` is null or live.
+    unsafe { partial.as_ref() }.map_or(c"", partial_name).as_ptr().cast::<u8>().cast_mut()
 });
-unsafe fn partial_free(_e: &EvaluatorFrame, partial: *mut Partial) {
-    // SAFETY: owned argument array, dictionary and function references are released before the partial.
+/// Gives back one reference to `partial`, which is released with the last one.
+///
+/// # Safety
+/// `partial` is null or live, and the caller has a reference to it and gives that up.
+pub unsafe fn reovim_partial_unref(partial: *mut Partial) {
+    // SAFETY: a live partial was made as a box, and it owns its arguments and its name.
     unsafe {
-        if (*partial).argc > 0 && !(*partial).argv.is_null() {
-            let argv = core::slice::from_raw_parts_mut((*partial).argv, (*partial).argc as usize);
-            for arg in argv {
-                TypvalMut::from_mut(arg).clear();
-            }
+        let Some(live) = partial.as_ref() else {
+            return;
+        };
+        live.refs.update(|refs| refs - 1);
+        if live.refs.get() > 0 {
+            return;
         }
-        crate::allocation::xfree((*partial).argv.cast());
-        crate::value::chain::unref((*partial).dict);
-        if !(*partial).name.is_null() {
-            userfunc::func_unref(CStr::from_ptr((*partial).name.cast()));
-            crate::allocation::xfree((*partial).name.cast());
+        let mut gone = Box::from_raw(partial);
+        gone.args.iter_mut().for_each(safe_tv::clear_val);
+        drop(gone.dict.take());
+        if gone.name.is_null() {
+            eval_host::function_unref(gone.func.cast());
         } else {
-            eval_host::function_unref((*partial).func.cast());
+            userfunc::func_unref(CStr::from_ptr(gone.name.cast()));
+            crate::allocation::xfree(gone.name.cast());
         }
-        crate::allocation::xfree(partial.cast());
     }
 }
-evaluation!(partial_unref, reovim_partial_unref, (e, partial: *mut Partial) -> (), {
-    // SAFETY: nullable references free only after the final decrement.
-    unsafe {
-        if !partial.is_null() {
-            (*partial).refs.update(|refs| refs - 1);
-            if (*partial).refs.get() <= 0 {
-                partial_free(e, partial);
-            }
-        }
-    }
-});
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ContainerKind {
     Blob,
@@ -2157,17 +2131,12 @@ evaluation!(func_equal, reovim_func_equal, (e, a: *mut Value, b: *mut Value, ic:
     unsafe {
         let a_ref = &*a;
         let b_ref = &*b;
-        let a_partial = TypvalRef::from_ref(a_ref)
-            .as_partial_ptr()
-            .map(|p| &*p.cast::<Partial>());
-        let b_partial = TypvalRef::from_ref(b_ref)
-            .as_partial_ptr()
-            .map(|p| &*p.cast::<Partial>());
+        let a_partial = a_ref.as_partial();
+        let b_partial = b_ref.as_partial();
         // C `func_equal`: a NULL or empty name compares as "no name".
-        let partial_bytes = |partial: Option<&Partial>| -> Option<&[u8]> {
-            let p = partial_name(e, ptr::from_ref(partial?).cast_mut());
-            (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes())
-        };
+        fn partial_bytes(partial: Option<&Partial>) -> Option<&[u8]> {
+            partial.map(|partial| partial_name(partial).to_bytes())
+        }
         let name_a = if a_ref.kind == FUNC {
             TypvalRef::from_ref(a_ref).as_func_name().map(CStr::to_bytes)
         } else {
@@ -2181,8 +2150,10 @@ evaluation!(func_equal, reovim_func_equal, (e, a: *mut Value, b: *mut Value, ic:
         if name_a.filter(|n| !n.is_empty()) != name_b.filter(|n| !n.is_empty()) {
             return false;
         }
-        let da = a_partial.map_or(ptr::null_mut(), |p| p.dict);
-        let db = b_partial.map_or(ptr::null_mut(), |p| p.dict);
+        let dict_of = |partial: Option<&Partial>| {
+            partial.and_then(|p| p.dict.as_ref()).map_or(ptr::null_mut(), OwnedDict::as_ptr)
+        };
+        let (da, db) = (dict_of(a_partial), dict_of(b_partial));
         if da.is_null() || db.is_null() {
             if da != db {
                 return false;
@@ -2190,23 +2161,10 @@ evaluation!(func_equal, reovim_func_equal, (e, a: *mut Value, b: *mut Value, ic:
         } else if !dict_equal(da, db, ic) {
             return false;
         }
-        let na = a_partial.map_or(0, |p| p.argc);
-        let nb = b_partial.map_or(0, |p| p.argc);
-        if na != nb {
-            return false;
-        }
-        let args_slice = |partial: Option<&Partial>| -> &[Value] {
-            match partial {
-                Some(p) if p.argc > 0 && !p.argv.is_null() => {
-                    core::slice::from_raw_parts(p.argv, p.argc as usize)
-                }
-                _ => &[],
-            }
-        };
-        args_slice(a_partial)
-            .iter()
-            .zip(args_slice(b_partial).iter())
-            .all(|(va, vb)| safe_tv::values_equal(va, vb, ic))
+        let args_a = a_partial.map_or(&[][..], |p| &p.args);
+        let args_b = b_partial.map_or(&[][..], |p| &p.args);
+        args_a.len() == args_b.len()
+            && args_a.iter().zip(args_b).all(|(va, vb)| safe_tv::values_equal(va, vb, ic))
     }
 });
 #[inline]
@@ -3125,7 +3083,7 @@ evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, ar
             }
             Callback::Partial(held) => {
                 partial = held.as_ptr();
-                name = partial_name(e, partial);
+                name = reovim_partial_name(partial);
             }
             Callback::Lua(id) => {
                 return crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_callback(
@@ -3210,15 +3168,14 @@ fn call_func_rettv<'a>(
     let mut name = (c"", -1);
     if evaluate {
         function = core::mem::replace(ret, empty_value());
-        if let Some(held) = TypvalRef::from_ref(&function).as_partial_ptr() {
-            partial = held.cast::<Partial>();
+        if let Some(held) = function.as_partial() {
+            partial = function.partial_ptr();
             name.0 = if parser::is_lua_callable(&function) {
                 let start = site.lua_name.unwrap_or(*cursor);
                 name.1 = cursor.since(start).len() as i32;
                 start.rest()
             } else {
-                // SAFETY: `function` keeps the partial and with it the name alive.
-                unsafe { CStr::from_ptr(partial_name(e, partial).cast()) }
+                partial_name(held)
             };
         } else if let Some(text) = TypvalRef::from_ref(&function)
             .as_func_name()
@@ -3635,7 +3592,7 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
             FUNC => args[0].text_ptr(),
             PARTIAL => {
                 partial = args[0].partial_ptr();
-                partial_name(&frame, partial)
+                reovim_partial_name(partial)
             }
             _ => {
                 if crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_table(
@@ -4486,32 +4443,31 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             let mut buf = [0u8; 65];
             let what_cstr = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
             let query = PartialQuery::from_bytes(what_cstr.to_bytes());
-            let mut temporary = empty_partial(ptr::null_mut());
+            let partial = args[0].as_partial();
             // SAFETY: `args[0]` is `FUNC` or `PARTIAL`; partial and dict/func refs stay valid through `ret` assignment.
             let (handled, is_dict) = unsafe {
-                let partial = if args[0].kind == PARTIAL {
-                    args[0].partial_ptr()
-                } else {
-                    temporary.name = args[0].text_ptr();
-                    &mut temporary
-                };
-                if partial.is_null() {
+                if args[0].kind == PARTIAL && partial.is_none() {
                     (false, false)
                 } else {
+                    let called = partial.map_or(args[0].text_ptr().cast_const(), |partial| {
+                        partial_name(partial).as_ptr().cast()
+                    });
                     let mut is_dict = false;
                     match query {
                         Some(PartialQuery::Func | PartialQuery::Name) => {
-                            let mut name = partial_name(&frame, partial).cast_const();
+                            let mut name = called;
                             let is_func = query == Some(PartialQuery::Func);
                             if is_func {
                                 if !name.is_null() {
                                     userfunc::func_ref(CStr::from_ptr(name.cast()));
                                 }
-                            } else if (*partial).name.is_null() && !(*partial).func.is_null() {
-                                name = userfunc::reovim_user_printable_func_name(
-                                    (*partial).func.cast(),
-                                )
-                                .cast_const();
+                            } else if let Some(partial) = partial
+                                && partial.name.is_null()
+                                && !partial.func.is_null()
+                            {
+                                name =
+                                    userfunc::reovim_user_printable_func_name(partial.func.cast())
+                                        .cast_const();
                             }
                             let owned = duplicate(name, garray::string_len(name));
                             ret.set_payload(if is_func {
@@ -4521,25 +4477,18 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                             });
                         }
                         Some(PartialQuery::Dict) => {
-                            let dict = (*partial).dict;
-                            if !dict.is_null() {
-                                ret.set_payload(TypedPayload::Dict(dict));
-                                (*dict).refs += 1;
+                            if let Some(dict) = partial.and_then(|partial| partial.dict.clone()) {
+                                *ret = dict.into();
                             } else {
                                 is_dict = true;
                             }
                         }
                         Some(PartialQuery::Args) => {
+                            let bound = partial.map_or(&[][..], |partial| &partial.args);
                             if let Some(mut list) =
-                                ValueMut::from_value(ret).alloc_list((*partial).argc as isize)
-                                && (*partial).argc > 0
-                                && !(*partial).argv.is_null()
+                                ValueMut::from_value(ret).alloc_list(bound.len() as isize)
                             {
-                                let argv = core::slice::from_raw_parts_mut(
-                                    (*partial).argv,
-                                    (*partial).argc as usize,
-                                );
-                                for arg in argv {
+                                for arg in bound {
                                     list.append_clone(arg);
                                 }
                             }
@@ -4550,13 +4499,16 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                             let mut varargs = false;
                             parser::get_func_arity(
                                 &frame,
-                                partial_name(&frame, partial),
+                                called.cast_mut(),
                                 &mut required,
                                 &mut optional,
                                 &mut varargs,
                             );
-                            let (required, optional) =
-                                adjust_partial_arity(required, optional, (*partial).argc);
+                            let (required, optional) = adjust_partial_arity(
+                                required,
+                                optional,
+                                partial.map_or(0, |partial| partial.args.len() as i32),
+                            );
                             if let Some(mut dict) = ValueMut::from_value(ret).alloc_dict() {
                                 dict.add_number(b"required", i64::from(required));
                                 dict.add_number(b"optional", i64::from(optional));
@@ -4646,18 +4598,15 @@ fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, Commo
     })
 }
 
-fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, funcref: bool) {
+fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
     // SAFETY: partials acquire independent copied argument, dict and function references; `OwnedXString` balances owned names.
     unsafe {
-        let mut arg_partial = ptr::null_mut();
+        let arg_partial = args[0].as_partial();
         let mut string = false;
         let mut buf = [0u8; 65];
-        let mut name = match args[0].kind {
-            FUNC => args[0].text_ptr(),
-            PARTIAL if !args[0].partial_ptr().is_null() => {
-                arg_partial = args[0].partial_ptr();
-                partial_name(e, arg_partial)
-            }
+        let mut name = match (args[0].kind, arg_partial) {
+            (FUNC, _) => args[0].text_ptr(),
+            (_, Some(bound)) => partial_name(bound).as_ptr().cast::<u8>().cast_mut(),
             _ => {
                 string = true;
                 safe_tv::get_string_buf(&args[0], &mut buf)
@@ -4730,68 +4679,38 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
             if let Some(plan) = plan {
                 if plan.dict_index.is_some()
                     || plan.arg_index.is_some()
-                    || !arg_partial.is_null()
+                    || arg_partial.is_some()
                     || funcref
                 {
-                    let partial =
-                        crate::allocation::xcalloc(1, size_of::<Partial>()).cast::<Partial>();
-                    if plan.arg_index.is_some()
-                        || (!arg_partial.is_null() && (*arg_partial).argc > 0)
-                    {
-                        let old = if arg_partial.is_null() {
-                            0
-                        } else {
-                            (*arg_partial).argc
-                        };
-                        (*partial).argc = old.wrapping_add(plan.list_len);
-                        (*partial).argv = crate::allocation::xmalloc(
-                            size_of::<Value>() * (*partial).argc as usize,
-                        )
-                        .cast();
-                        let dst_argv = core::slice::from_raw_parts_mut(
-                            (*partial).argv,
-                            (*partial).argc as usize,
-                        );
-                        let mut index = 0usize;
-                        if !arg_partial.is_null() && old > 0 {
-                            let src_argv =
-                                core::slice::from_raw_parts((*arg_partial).argv, old as usize);
-                            for (src, dst) in src_argv.iter().zip(dst_argv.iter_mut()) {
-                                safe_tv::copy_temporary(src, dst);
-                            }
-                            index = src_argv.len();
-                        }
-                        if let Some(a_idx) = plan.arg_index {
-                            for (item, dst) in
-                                safe_tv::list_values(&args[a_idx]).zip(dst_argv[index..].iter_mut())
-                            {
-                                safe_tv::copy_temporary(item, dst);
-                            }
-                        }
+                    let mut partial = Box::new(Partial::new());
+                    let bound = arg_partial.map_or(&[][..], |old| &old.args);
+                    partial
+                        .args
+                        .reserve_exact(bound.len() + plan.list_len as usize);
+                    partial.args.extend(bound.iter().map(Value::duplicate));
+                    if let Some(a_idx) = plan.arg_index {
+                        let more = safe_tv::list_values(&args[a_idx]);
+                        partial.args.extend(more.map(Value::duplicate));
                     }
                     if let Some(d_idx) = plan.dict_index {
-                        (*partial).dict = args[d_idx].dict_ptr();
-                        (*(*partial).dict).refs += 1;
-                    } else if !arg_partial.is_null() {
-                        (*partial).dict = (*arg_partial).dict;
-                        (*partial).auto = (*arg_partial).auto;
-                        if !(*partial).dict.is_null() {
-                            (*(*partial).dict).refs += 1;
-                        }
+                        let mut value = args[d_idx];
+                        partial.dict = value.as_dict_mut().map(OwnedDict::share);
+                    } else if let Some(old) = arg_partial {
+                        partial.dict.clone_from(&old.dict);
+                        partial.auto = old.auto;
                     }
-                    (*partial).refs.set(1);
-                    if !arg_partial.is_null() && !(*arg_partial).func.is_null() {
-                        (*partial).func = (*arg_partial).func;
-                        userfunc::reovim_user_func_ptr_ref((*partial).func.cast());
+                    if let Some(old) = arg_partial.filter(|old| !old.func.is_null()) {
+                        partial.func = old.func;
+                        userfunc::reovim_user_func_ptr_ref(partial.func.cast());
                     } else if funcref {
-                        (*partial).func =
+                        partial.func =
                             userfunc::reovim_user_find_func(translated.as_ptr()).cast::<c_void>();
-                        userfunc::reovim_user_func_ptr_ref((*partial).func.cast());
+                        userfunc::reovim_user_func_ptr_ref(partial.func.cast());
                     } else {
-                        let raw_owned = owned.into_raw();
-                        (*partial).name = raw_owned;
-                        userfunc::func_ref(CStr::from_ptr(raw_owned.cast()));
+                        partial.name = owned.into_raw();
+                        userfunc::func_ref(CStr::from_ptr(partial.name.cast()));
                     }
+                    let partial = Box::into_raw(partial);
                     ret.set_payload(TypedPayload::Partial(partial));
                 } else {
                     let raw_owned = owned.into_raw();

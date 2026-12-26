@@ -1263,11 +1263,8 @@ parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
     // SAFETY: `ret` is a live `Value` and `dict` is a live `Dict`.
     unsafe {
         let _ = e;
-        if let Some(partial_ptr) = TypvalRef::from_ref(&*ret).as_partial_ptr() {
-            let partial = partial_ptr.cast::<Partial>();
-            if !(*partial).auto && !(*partial).dict.is_null() {
-                return;
-            }
+        if (*ret).as_partial().is_some_and(|partial| !partial.auto && partial.dict.is_some()) {
+            return;
         }
         userfunc::reovim_user_make_partial(dict, ret);
     }
@@ -2269,7 +2266,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 if !partial.is_null() {
                     *partial = p;
                 }
-                let name = partial_name(e, p);
+                let name = super::reovim_partial_name(p);
                 *length = garray::string_len(name) as i32;
                 name
             }
@@ -2310,7 +2307,7 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
         let _ = e;
         let mut argv = [empty_value(); 21];
         let mut result = 0;
-        let limit = 20 - if partial.is_null() { 0 } else { (*partial).argc };
+        let limit = 20 - partial.as_ref().map_or(0, |bound| bound.args.len() as i32);
         let (argc, valid) = collect_list_call_args(&*args, limit, &mut argv);
         if valid {
             let line = eval_host::cursor_line();
@@ -2393,7 +2390,7 @@ pub(super) fn get_func_tv(
 ) -> bool {
     let evaluate = is_evaluating(context.as_deref());
     // SAFETY: the partial of a call is live or NULL.
-    let bound = unsafe { call.partial.as_ref() }.map_or(0, |p| p.argc as usize);
+    let bound = unsafe { call.partial.as_ref() }.map_or(0, |p| p.args.len());
     let mut argv = [empty_value(); MAX_FUNC_ARGS + 1];
     let slots = &mut argv[..MAX_FUNC_ARGS.saturating_sub(bound)];
     let (argc, parsed) = get_func_arguments(e, cursor, context, slots);
@@ -3164,18 +3161,14 @@ fn eval_callee(
     if let Some(name) = func_name_bytes(reference.as_value()) {
         return (end, CString::new(name).ok());
     }
-    let Some(partial) = TypvalRef::from_ref(reference.as_value()).as_partial_ptr() else {
+    let Some(partial) = reference.as_value().as_partial() else {
         if verbose {
             safe_tv::emit_string_error(c"E1085: Not a callable type: %s", callee);
         }
         return (end, None);
     };
-    // SAFETY: `partial` is the live partial in `reference`, and its name lives as long.
-    let name = unsafe {
-        let partial = partial.cast::<Partial>();
-        ((*partial).argc <= 0 && (*partial).dict.is_null())
-            .then(|| CStr::from_ptr(partial_name(e, partial).cast()).to_owned())
-    };
+    let name = (partial.args.is_empty() && partial.dict.is_none())
+        .then(|| partial_name(partial).to_owned());
     if name.is_none() && verbose {
         safe_tv::emit_error(c"E1265: Cannot use a partial here");
     }

@@ -314,6 +314,13 @@ impl Value {
         }
     }
 
+    /// The Partial, unless it is null or this is of another kind.
+    #[inline]
+    pub fn as_partial(&self) -> Option<&expr_types::Partial> {
+        // SAFETY: a Partial that is not null lives as long as the value that refers to it.
+        unsafe { self.partial_ptr().as_ref() }
+    }
+
     /// The address of the Partial; null for other kinds.
     #[inline]
     pub const fn partial_ptr(&self) -> *mut expr_types::Partial {
@@ -2654,10 +2661,11 @@ impl FuncName {
     }
 }
 
-/// One counted reference to a live partial.
+/// One counted reference to a live partial. The pointer is opaque, as that of a [`ListHandle`]: a
+/// callback is a field of structs that the `extern "C-unwind"` upcalls name.
 #[repr(transparent)]
 #[derive(Debug)]
-pub struct PartialRef(ptr::NonNull<expr_types::Partial>);
+pub struct PartialRef(ptr::NonNull<c_void>);
 
 impl PartialRef {
     /// Takes a new reference to `partial`; `None` for a null pointer.
@@ -2666,12 +2674,12 @@ impl PartialRef {
     /// A non-null `partial` is live.
     pub unsafe fn retain(partial: *mut expr_types::Partial) -> Option<Self> {
         // The count this borrowed handle does not hold is taken by `retained`.
-        ptr::NonNull::new(partial).map(|partial| Self(partial).retained())
+        ptr::NonNull::new(partial.cast()).map(|partial| Self(partial).retained())
     }
 
     fn partial(&self) -> &expr_types::Partial {
         // SAFETY: the partial is live while `self` is (`retain`).
-        unsafe { self.0.as_ref() }
+        unsafe { self.0.cast().as_ref() }
     }
 
     pub fn retained(&self) -> Self {
@@ -2681,7 +2689,7 @@ impl PartialRef {
     }
 
     pub fn as_ptr(&self) -> *mut expr_types::Partial {
-        self.0.as_ptr()
+        self.0.as_ptr().cast()
     }
 
     /// The name of the function, when the partial is not a lambda.

@@ -9,6 +9,7 @@ use crate::value::ex_command::ExCommand;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use crate::value::expression::safe_tv;
+use crate::value::owned::OwnedDict;
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
@@ -592,7 +593,7 @@ fn find_item(key: &core::ffi::CStr) -> *mut HashItem {
     }
 }
 #[inline]
-fn name(fp: *const Function) -> *mut u8 {
+pub(super) fn name(fp: *const Function) -> *mut u8 {
     fp.wrapping_byte_add(core::mem::offset_of!(Function, name))
         .cast::<u8>()
         .cast_mut()
@@ -1261,9 +1262,8 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
     unsafe {
         let mut fp=ptr::null_mut();
         let result_ref = reovim_features::safe_facade::TypvalRef::from_ref(&*result);
-        if let Some(bound) = result_ref
-            .as_partial_ptr()
-            .and_then(|p| p.cast::<Partial>().as_ref())
+        if let Some(bound) = (*result)
+            .as_partial()
             .filter(|p| !p.func.is_null())
         {
             fp = bound.func.cast::<Function>();
@@ -1272,10 +1272,7 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
                 s.cast_mut()
             } else if (*result).kind == FUNC {
                 (*result).text_ptr()
-            } else if let Some(bound) = result_ref
-                .as_partial_ptr()
-                .and_then(|p| p.cast::<Partial>().as_ref())
-            {
+            } else if let Some(bound) = (*result).as_partial() {
                 bound.name
             } else {
                 ptr::null_mut()
@@ -1288,32 +1285,24 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
             }
         }
         if !fp.is_null() && (*fp).flags & FC_DICT != 0 {
-            let partial=crate::allocation::xcalloc(1,size_of::<Partial>()).cast::<Partial>();
-            (*partial).refs.set(1);(*partial).dict=selfdict;(*selfdict).refs+=1;(*partial).auto=true;
-            if matches!((*result).kind,FUNC|STRING) {(*partial).name=(*result).text_ptr();}
-            else {
-                let previous=(*result).partial_ptr();
-                if !(*previous).name.is_null() {
-                    let prev_name = CStr::from_ptr((*previous).name.cast()).to_bytes();
-                    (*partial).name = OwnedXString::from_bytes(prev_name).into_raw();
-                    if !(*partial).name.is_null() {
-                        func_ref(CStr::from_ptr((*partial).name.cast()));
-                    }
+            let mut partial = Box::new(Partial::new());
+            partial.dict = Some(OwnedDict::share(&mut *selfdict));
+            partial.auto = true;
+            if let Some(previous) = (*result).as_partial() {
+                if previous.name.is_null() {
+                    partial.func = previous.func;
+                    func_ptr_ref(partial.func.cast());
                 } else {
-                    (*partial).func = (*previous).func;
-                    func_ptr_ref((*partial).func.cast());
+                    let name = CStr::from_ptr(previous.name.cast());
+                    partial.name = OwnedXString::from_bytes(name.to_bytes()).into_raw();
+                    func_ref(name);
                 }
-                if (*previous).argc > 0 {
-                    let argc = (*previous).argc as usize;
-                    (*partial).argv =
-                        crate::allocation::xmalloc(size_of::<Value>() * argc).cast();
-                    (*partial).argc = (*previous).argc;
-                    let src_argv = core::slice::from_raw_parts((*previous).argv, argc);
-                    let dst_argv = core::slice::from_raw_parts_mut((*partial).argv, argc);
-                    let _ = copy_values_into(src_argv, dst_argv);
-                }
-                super::reovim_partial_unref(previous.cast());
+                partial.args = previous.args.iter().map(Value::duplicate).collect();
+                super::reovim_partial_unref((*result).partial_ptr());
+            } else {
+                partial.name = (*result).text_ptr();
             }
+            let partial = Box::into_raw(partial);
             (*result).set_payload(TypedPayload::Partial(partial));
         }
     }
@@ -1725,12 +1714,12 @@ fn autoload_suffix_bytes(script_bytes: &[u8]) -> Option<&[u8]> {
 /// Pure Safe Rust combinator for partial-bound arguments and call-site arguments into `storage`.
 /// Returns `Ok((copied_partial_count, total_count))` or `Err(FuncCallError::TooManyArgs)`.
 fn combine_partial_and_call_args(
-    partial_argc: i32,
     partial_argv: &[Value],
     input_count: i32,
     input: &[Value],
     storage: &mut [Value; 21],
 ) -> Result<(i32, i32), FuncCallError> {
+    let partial_argc = partial_argv.len() as i32;
     if partial_argc + input_count > 20 {
         return Err(FuncCallError::TooManyArgs);
     }
@@ -1806,15 +1795,12 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
         let mut ret = 0;
         'dispatch: {
             if let Some(p) = partial.as_ref() {
-                if !p.dict.is_null() && (selfdict.is_null() || !p.auto) {
-                    selfdict = p.dict;
+                if let Some(dict) = &p.dict
+                    && (selfdict.is_null() || !p.auto)
+                {
+                    selfdict = dict.as_ptr();
                 }
-                if error == FuncCallError::Ok.as_code() && p.argc > 0 {
-                    let partial_argv = if p.argv.is_null() {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(p.argv, p.argc as usize)
-                    };
+                if error == FuncCallError::Ok.as_code() && !p.args.is_empty() {
                     let in_len = input_count.max(0) as usize;
                     let in_slice = if in_len > 0 && !input.is_null() {
                         core::slice::from_raw_parts(input, in_len)
@@ -1822,8 +1808,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                         &[]
                     };
                     match combine_partial_and_call_args(
-                        p.argc,
-                        partial_argv,
+                        &p.args,
                         input_count,
                         in_slice,
                         &mut storage,
@@ -2511,15 +2496,11 @@ unsafe fn ex_defer_inner(
         let mut storage = [empty_value(); 21];
         let mut bound = 0usize;
         if let Some(p) = partial {
-            if !p.dict.is_null() {
+            if p.dict.is_some() {
                 argument_error(FuncArgError::DeferPartialWithDict, None);
                 return false;
             }
-            if p.argc > 0 && !p.argv.is_null() {
-                let src_argv =
-                    core::slice::from_raw_parts(p.argv, (p.argc as usize).min(storage.len()));
-                bound = copy_values_into(src_argv, &mut storage);
-            }
+            bound = copy_values_into(&p.args, &mut storage);
         }
         let (count, parsed) = with_cursor(cursor, None, |cursor| {
             let slots = &mut storage[bound.min(20)..20];
@@ -3611,10 +3592,9 @@ fn new_lambda(args: OwnedStringGArray, body: &[u8], uses_locals: bool) -> *mut P
         fp.calls = 0;
         ptr::copy_nonoverlapping(fn_host::script_context(), &raw mut fp.script, 1);
         fp.script.line += *retired::reovim_userfunc_source_line() - line_count;
-        let partial = crate::allocation::xcalloc(1, size_of::<Partial>()).cast::<Partial>();
-        (*partial).func = fp_ptr.cast();
-        (*partial).refs.set(1);
-        partial
+        let mut partial = Box::new(Partial::new());
+        partial.func = fp_ptr.cast();
+        Box::into_raw(partial)
     }
 }
 
@@ -4920,7 +4900,7 @@ mod heredoc_tests {
         let partial = [super::number_value(10), super::number_value(20)];
         let call_args = [super::number_value(30)];
         assert_eq!(
-            super::combine_partial_and_call_args(2, &partial, 1, &call_args, &mut storage),
+            super::combine_partial_and_call_args(&partial, 1, &call_args, &mut storage),
             Ok((2, 3))
         );
         assert_eq!(
@@ -4935,7 +4915,7 @@ mod heredoc_tests {
             ]
         );
         assert_eq!(
-            super::combine_partial_and_call_args(15, &[], 6, &[], &mut storage),
+            super::combine_partial_and_call_args(&[super::empty_value(); 15], 6, &[], &mut storage),
             Err(super::FuncCallError::TooManyArgs)
         );
 

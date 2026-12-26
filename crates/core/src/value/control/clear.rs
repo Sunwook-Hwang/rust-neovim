@@ -43,10 +43,7 @@ enum ClearFrame {
         partial: *mut Partial,
         stage: PartialClearStage,
     },
-    Arguments {
-        next: *mut Value,
-        todo: usize,
-    },
+    Arguments(std::vec::IntoIter<Value>),
 }
 
 impl Value {
@@ -243,6 +240,7 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
             let Some(frame) = stack.last_mut() else {
                 break;
             };
+            let mut arg;
             let leaf = match frame {
                 ClearFrame::Dict {
                     dict,
@@ -296,14 +294,14 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                     }
                     match cur_stage {
                         PartialClearStage::Args => {
-                            if (*partial).argc > 0 {
-                                let next = (*partial).argv;
-                                let todo = (*partial).argc as usize;
-                                stack.push(ClearFrame::Arguments { next, todo });
+                            let args = core::mem::take(&mut (*partial).args);
+                            if !args.is_empty() {
+                                stack.push(ClearFrame::Arguments(args.into_iter()));
                             }
                         }
                         PartialClearStage::Dict => {
-                            if let Some(dict) = (*partial).dict.as_mut() {
+                            if let Some(dict) = (*partial).dict.take() {
+                                let dict = &mut *dict.into_raw();
                                 let empty = dict.table.used == 0;
                                 let being_released = dict.copy_id == copy_id;
                                 // Of a cycle, the frame further up releases the dictionary.
@@ -312,11 +310,9 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                                     release_dict(&mut stack, dict, copy_id);
                                 }
                             }
-                            (*partial).dict = ptr::null_mut();
                         }
                         PartialClearStage::End => {
                             stack.pop();
-                            (*partial).argc = 0;
                             assert!((*partial).refs.get() <= 1);
                             crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(
                                 partial.cast(),
@@ -325,15 +321,13 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                     }
                     continue;
                 }
-                ClearFrame::Arguments { next, todo } => {
-                    if *todo == 0 {
+                ClearFrame::Arguments(args) => {
+                    let Some(next) = args.next() else {
                         stack.pop();
                         continue;
-                    }
-                    let arg = *next;
-                    *next = arg.add(1);
-                    *todo -= 1;
-                    arg
+                    };
+                    arg = next;
+                    &raw mut arg
                 }
             };
             // Frame borrow is dropped before calling `one` so `stack` may reallocate freely.
