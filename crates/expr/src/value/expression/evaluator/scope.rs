@@ -1,10 +1,10 @@
 //! Variables by name: the scope that a name leads to, and the item that the scope has for it.
-use super::vars::ScriptVars;
 use super::vars::retired::{
     SID_LUA, SID_STR, current_script_dict, new_context_script, reovim_evaluator_resolve_context,
     reovim_gc_script_count, var_runtime_host,
 };
-use super::{eval_host, safe_tv, userfunc};
+use super::vars::{ScriptVars, dict_item_from_key};
+use super::{eval_host, is_empty_slot, lookup, safe_tv, userfunc};
 use crate::value::owned::OwnedDict;
 use crate::value::window::{host, tab_scope};
 use crate::value::{Dict, DictItem};
@@ -129,7 +129,15 @@ impl ScopeDict {
     /// The variable with the name `key`, which has no scope in front.
     #[inline]
     pub(super) fn find(self, key: &[u8]) -> Option<Variable> {
-        self.with_mut(|dict| dict.find_item_mut(key).map(Variable::of))
+        let slot = self.with(|dict| lookup(&dict.table, key));
+        // SAFETY: the lookup gives a slot of the table, which is live.
+        let slot = unsafe { &*slot };
+        // Not `Dict::find_item_mut`, which works the place of the slot out and looks at it again.
+        if is_empty_slot(slot) {
+            None
+        } else {
+            Variable::new(dict_item_from_key(slot.key))
+        }
     }
 }
 

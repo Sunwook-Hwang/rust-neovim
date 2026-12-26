@@ -234,7 +234,7 @@ pub(super) const fn dict_table(dict: *mut Dict) -> *mut HashTable {
 }
 
 #[inline]
-const fn dict_item_from_key(key: *const u8) -> *mut DictItem {
+pub(super) const fn dict_item_from_key(key: *const u8) -> *mut DictItem {
     key.wrapping_byte_sub(offset_of!(DictItem, key))
         .cast_mut()
         .cast()
