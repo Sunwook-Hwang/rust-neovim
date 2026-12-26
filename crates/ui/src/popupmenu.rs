@@ -174,32 +174,6 @@ fn current_pum_array_gen() -> u64 {
     PUM_ARRAY_GEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-#[inline]
-fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
-}
-
-/// Hashes an optional byte slice with null/length framing into FNV-1a state.
-fn fnv1a_opt_bytes(mut hash: u64, bytes: Option<&[u8]>) -> u64 {
-    match bytes {
-        None => fnv1a_update(hash, &[0]),
-        Some(b) => {
-            hash = fnv1a_update(hash, &[1]);
-            hash = fnv1a_update(hash, &(b.len() as u64).to_le_bytes());
-            fnv1a_update(hash, b)
-        }
-    }
-}
-
-type PumItemSlices<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, Option<&'a [u8]>);
-
 #[derive(Clone, Copy)]
 struct PumItemView<'a> {
     text: Option<&'a CStr>,
@@ -234,20 +208,9 @@ impl<'a> PumItemView<'a> {
     }
 }
 
-fn pum_slices_fingerprint<'a>(items: impl ExactSizeIterator<Item = PumItemSlices<'a>>) -> u64 {
-    let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &(items.len() as u64).to_le_bytes());
-    for (text, kind, extra) in items {
-        hash = fnv1a_opt_bytes(hash, text);
-        hash = fnv1a_opt_bytes(hash, kind);
-        hash = fnv1a_opt_bytes(hash, extra);
-    }
-    hash
-}
-
 struct PumSizeCache {
     generation: u64,
     last_size: i32,
-    fingerprint: u64,
     opts: Option<crate::unicode::DisplayWidthKey>,
     base_width: i32,
     kind_width: i32,
@@ -260,7 +223,6 @@ impl PumSizeCache {
         Self {
             generation: 0,
             last_size: 0,
-            fingerprint: 0,
             opts: None,
             base_width: 0,
             kind_width: 0,
@@ -272,7 +234,6 @@ impl PumSizeCache {
     fn clear_session(&mut self) {
         self.generation = 0;
         self.last_size = 0;
-        self.fingerprint = 0;
         self.non_ascii.clear();
     }
 
@@ -282,21 +243,14 @@ impl PumSizeCache {
         opts_key: crate::unicode::DisplayWidthKey,
         generation: u64,
         size: i32,
-        fingerprint: u64,
     ) -> Option<(i32, i32, i32)> {
         if self.opts != Some(opts_key) {
             self.non_ascii.clear();
             self.generation = 0;
             self.last_size = 0;
-            self.fingerprint = 0;
             self.opts = Some(opts_key);
         }
-        if !changed
-            && generation != 0
-            && self.generation == generation
-            && self.last_size == size
-            && self.fingerprint == fingerprint
-        {
+        if !changed && generation != 0 && self.generation == generation && self.last_size == size {
             return Some((self.base_width, self.kind_width, self.extra_width));
         }
         None
@@ -306,14 +260,12 @@ impl PumSizeCache {
         &mut self,
         generation: u64,
         size: i32,
-        fingerprint: u64,
         base_width: i32,
         kind_width: i32,
         extra_width: i32,
     ) {
         self.generation = generation;
         self.last_size = size;
-        self.fingerprint = fingerprint;
         self.base_width = base_width;
         self.kind_width = kind_width;
         self.extra_width = extra_width;
@@ -355,6 +307,8 @@ fn cached_item_width(bytes: &[u8], has_cellwidths: bool, cache: &mut PumSizeCach
     w
 }
 
+/// Finds how wide the columns of the menu are. `changed` tells that it did not show these items before:
+/// the menu shares its items with their owner, and shared items do not change.
 fn compute_size_cached(changed: bool) {
     pum_state(|state| {
         state.base_width.set(0);
@@ -374,18 +328,8 @@ fn compute_size_cached(changed: bool) {
         } else {
             current_pum_array_gen()
         };
-        let fingerprint = with_pum_item_views(|iter| {
-            pum_slices_fingerprint(iter.map(|item| {
-                (
-                    item.text.map(CStr::to_bytes),
-                    item.kind.map(CStr::to_bytes),
-                    item.extra.map(CStr::to_bytes),
-                )
-            }))
-        });
-
         let (base, kind, extra) = PUM_SIZE_CACHE.with_borrow_mut(|cache| {
-            if let Some(cached) = cache.lookup(changed, opts_key, generation, size, fingerprint) {
+            if let Some(cached) = cache.lookup(changed, opts_key, generation, size) {
                 return cached;
             }
             let (base, kind, extra) = with_pum_item_views(|iter| {
@@ -405,7 +349,7 @@ fn compute_size_cached(changed: bool) {
                 }
                 (base, kind, extra)
             });
-            cache.store(generation, size, fingerprint, base, kind, extra);
+            cache.store(generation, size, base, kind, extra);
             (base, kind, extra)
         });
         state.base_width.set(base);
@@ -1579,7 +1523,8 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 {
                     return;
                 }
-                state.items.replace(Some(Rc::clone(&items)));
+                let last = state.items.replace(Some(Rc::clone(&items)));
+                let changed = !last.is_some_and(|last| Rc::ptr_eq(&last, &items));
                 state.size.set(size);
                 if state.external.get() {
                     return;
@@ -3084,77 +3029,22 @@ mod tests {
     }
 
     #[test]
-    fn pum_size_cache_misses_on_same_address_aba_reuse() {
-        let mut text0 = *b"foo\0\0\0";
-        let saved_addr = text0.as_ptr() as usize;
-        let opts = dummy_display_width_key();
-        let gen1 = bump_pum_array_gen();
-
-        let fp1 = pum_slices_fingerprint(
-            [
-                (Some(&text0[..3]), Some(&b"f"[..]), None),
-                (Some(&b"bar"[..]), None, None),
-            ]
-            .into_iter(),
-        );
-        let mut cache = PumSizeCache::new();
-        assert_eq!(cache.lookup(true, opts, gen1, 2, fp1), None);
-        cache.store(gen1, 2, fp1, 3, 2, 0);
-
-        // Unchanged items with same generation -> cache hit.
-        assert_eq!(cache.lookup(false, opts, gen1, 2, fp1), Some((3, 2, 0)));
-
-        // Mutate item text in place at the exact same buffer address
-        // (simulating ABA heap reuse with the same size and `changed == false`).
-        text0.copy_from_slice(b"foobar");
-        assert_eq!(text0.as_ptr() as usize, saved_addr);
-
-        let fp2 = pum_slices_fingerprint(
-            [
-                (Some(&text0[..6]), Some(&b"f"[..]), None),
-                (Some(&b"bar"[..]), None, None),
-            ]
-            .into_iter(),
-        );
-        assert_ne!(fp1, fp2);
-        assert_eq!(
-            cache.lookup(false, opts, gen1, 2, fp2),
-            None,
-            "ABA reuse at the same address with different item content must miss PUM_SIZE_CACHE"
-        );
-    }
-
-    #[test]
     fn pum_size_cache_misses_on_generation_bump_and_session_clear() {
         let opts = dummy_display_width_key();
         let gen1 = bump_pum_array_gen();
-        let fp = pum_slices_fingerprint([(Some(&b"alpha"[..]), None, None)].into_iter());
         let mut cache = PumSizeCache::new();
-        assert_eq!(cache.lookup(true, opts, gen1, 1, fp), None);
-        cache.store(gen1, 1, fp, 5, 0, 0);
-        assert_eq!(cache.lookup(false, opts, gen1, 1, fp), Some((5, 0, 0)));
+        assert_eq!(cache.lookup(true, opts, gen1, 1), None);
+        cache.store(gen1, 1, 5, 0, 0);
+        assert_eq!(cache.lookup(false, opts, gen1, 1), Some((5, 0, 0)));
 
         // Bumping the monotonic array generation invalidates even identical content.
         let gen2 = bump_pum_array_gen();
         assert!(gen2 > gen1);
-        assert_eq!(cache.lookup(false, opts, gen2, 1, fp), None);
+        assert_eq!(cache.lookup(false, opts, gen2, 1), None);
 
         // Clearing the session resets the generation so prior generations cannot hit.
         cache.clear_session();
-        assert_eq!(cache.lookup(false, opts, gen1, 1, fp), None);
-    }
-
-    #[test]
-    fn pum_items_fingerprint_distinguishes_null_empty_and_field_boundaries() {
-        let fp_null = pum_slices_fingerprint([(Some(&b"ab"[..]), None, None)].into_iter());
-        let fp_empty =
-            pum_slices_fingerprint([(Some(&b"ab"[..]), Some(&b""[..]), None)].into_iter());
-        let fp_ab_c =
-            pum_slices_fingerprint([(Some(&b"ab"[..]), Some(&b"c"[..]), None)].into_iter());
-        let fp_a_bc =
-            pum_slices_fingerprint([(Some(&b"a"[..]), Some(&b"bc"[..]), None)].into_iter());
-        assert_ne!(fp_null, fp_empty);
-        assert_ne!(fp_ab_c, fp_a_bc);
+        assert_eq!(cache.lookup(false, opts, gen1, 1), None);
     }
 
     #[test]
