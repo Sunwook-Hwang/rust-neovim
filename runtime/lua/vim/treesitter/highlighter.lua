@@ -333,13 +333,6 @@ end
 function TSHighlighter:on_changedtree(changes)
   for _, ch in ipairs(changes) do
     api.nvim__redraw({ buf = self.bufnr, range = { ch[1], ch[4] + 1 }, flush = false })
-    if rvim_hl_cache_invalidate then
-      if ch[4] >= 2 ^ 31 then
-        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
-      else
-        rvim_hl_cache_invalidate(self.bufnr, ch[1], ch[4])
-      end
-    end
     -- Only invalidate the _conceal_checked range if _conceal_line is set and
     -- ch[4] is not UINT32_MAX (empty range on first changedtree).
     if ch[4] == 2 ^ 32 - 1 then

@@ -1239,6 +1239,17 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
         } else {
             ts_tree_get_changed_ranges(old_tree, owned_tree.as_ptr(), &mut length)
         });
+        // No range is reported where two nodes of one kind became one, or one became two.
+        let is_same = !old_tree.is_null()
+            && length == 0
+            && owned_tree.descendant_count()
+                == crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(old_tree));
+        if !is_same && lua.type_at(3) == NUMBER {
+            let mut count = 0;
+            let covered = ts_parser_included_ranges(p, &mut count);
+            let covered = core::slice::from_raw_parts(covered, count as usize);
+            highlight::drop_ts_hl_cache_tree(lua.to_integer(3) as i32, covered);
+        }
         reovim_ts_push_tree(lua, owned_tree.into_raw());
         let slice = if changed.is_null() || length == 0 {
             &[]

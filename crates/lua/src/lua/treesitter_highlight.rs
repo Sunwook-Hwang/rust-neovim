@@ -157,8 +157,18 @@ struct TsHlCacheKey {
     base_priority: u16,
 }
 
+/// What the query gives for rows of one tree. A cached row depends on three things, and each of them
+/// drops it when it changes:
+/// - The syntax of the whole tree: any node can belong to the match that colours the row, also one that
+///   the query does not capture. The parse that finds other syntax drops the rows of its tree
+///   (`drop_ts_hl_cache_tree`).
+/// - The text of the row, and the text that a predicate of one of its matches read (`depends`).
+/// - Which text the tree covers. An edit moves that with the text and nobody hears of it, so an edit
+///   next to the start or the end of a range (`regions`) drops every row.
 #[derive(Default)]
 struct TsHlBufCache {
+    /// The text that the tree covers, in order.
+    regions: Vec<Range>,
     /// Ordered, so that a change drops the cached rows it covers without a look at every row.
     rows: BTreeMap<u32, Vec<CachedTsSpan>>,
     multiline: Vec<CachedTsSpan>,
@@ -175,6 +185,15 @@ impl TsHlBufCache {
         }
     }
 
+    /// Whether the change of rows `first` to `last` can move where a range of the tree starts or ends.
+    fn covers_other_text(&self, first: u32, last: u32) -> bool {
+        let next = self.regions.partition_point(|r| r.end.row < first);
+        self.regions.get(next).is_some_and(|r| {
+            let whole_buffer = r.end.row == u32::MAX;
+            !whole_buffer && (r.end.row <= last || (first..=last).contains(&r.start.row))
+        })
+    }
+
     /// Stores `spans`, everything the query gives for `rows`, in the order it gave them.
     fn record(
         &mut self,
@@ -183,7 +202,10 @@ impl TsHlBufCache {
         depends: &[(u32, u32)],
     ) {
         if self.rows.len() + rows.len() > TS_HL_CACHE_MAX_ROWS {
-            *self = Self::default();
+            *self = Self {
+                regions: core::mem::take(&mut self.regions),
+                ..Self::default()
+            };
         }
         for depend in depends {
             if !self.depends.contains(depend) {
@@ -283,6 +305,17 @@ fn tree_region_key(ranges: &[Range]) -> u64 {
     hasher.finish() & ((1 << 53) - 1)
 }
 
+/// Drops the rows of the tree that covers `ranges` of `buf`: a parse has just given it other syntax.
+pub(super) fn drop_ts_hl_cache_tree(buf: i32, ranges: &[Range]) {
+    let region = tree_region_key(ranges);
+    TS_HL_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .retain(|k, _| k.buf != buf || k.region != region);
+    });
+}
+
+/// The text of rows `start_row` to `end_row` changed, or all text if `start_row` is negative.
 fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
     TS_HL_CACHE.with(|cache| {
         let mut map = cache.borrow_mut();
@@ -304,7 +337,7 @@ fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
                 .depends
                 .iter()
                 .any(|&(first, last)| first as i32 <= er && last as i32 >= sr);
-            if multi_hit || depend_hit {
+            if multi_hit || depend_hit || v.covers_other_text(sr as u32, er as u32) {
                 return false;
             }
             v.drop_rows(sr as u32..=er as u32);
@@ -1632,11 +1665,11 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                 if map.len() >= TS_HL_CACHE_MAX_TREES && !map.contains_key(&cache_key) {
                     map.clear();
                 }
-                map.entry(cache_key).or_default().record(
-                    first_row..end_row,
-                    &state.consumed,
-                    &state.depends,
-                );
+                let entry = map.entry(cache_key).or_insert_with(|| TsHlBufCache {
+                    regions: state.tree_ranges.clone(),
+                    ..TsHlBufCache::default()
+                });
+                entry.record(first_row..end_row, &state.consumed, &state.depends);
             });
         }
 

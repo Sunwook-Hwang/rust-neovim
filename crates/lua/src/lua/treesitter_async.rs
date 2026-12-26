@@ -41,6 +41,7 @@ enum TsTextSource {
 
 struct TsAsyncJob {
     job_id: u64,
+    bufnr: i32,
     lang: TsLanguageRef,
     ranges: Vec<Range>,
     old_tree: OwnedTsTree,
@@ -53,6 +54,8 @@ struct TsAsyncJob {
 struct TsAsyncResult {
     tree: OwnedTsTree,
     changed: Vec<Range>,
+    /// The buffer and the ranges of the tree, if it has other syntax than the old tree.
+    other_syntax: Option<(i32, Vec<Range>)>,
     bytes: bool,
     fresh_gc_step_kib: Option<i32>,
 }
@@ -62,6 +65,7 @@ impl TsAsyncResult {
         Self {
             tree: OwnedTsTree::empty(),
             changed: Vec::new(),
+            other_syntax: None,
             bytes,
             fresh_gc_step_kib: None,
         }
@@ -211,9 +215,14 @@ fn run_job(job: TsAsyncJob) {
             } else {
                 None
             };
+            // As in `reovim_ts_parser_parse`.
+            let is_same = !was_fresh
+                && changed.is_empty()
+                && job.old_tree.descendant_count() == new_tree.descendant_count();
             TsAsyncResult {
                 tree: new_tree,
                 changed,
+                other_syntax: (!is_same).then_some((job.bufnr, job.ranges)),
                 bytes: job.bytes,
                 fresh_gc_step_kib,
             }
@@ -364,6 +373,7 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
 
     let job = TsAsyncJob {
         job_id,
+        bufnr,
         lang,
         ranges,
         old_tree,
@@ -428,6 +438,7 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
     let TsAsyncResult {
         tree,
         changed,
+        other_syntax,
         bytes,
         fresh_gc_step_kib,
     } = res;
@@ -435,6 +446,9 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
 
     lua.push_integer(1);
     reovim_ts_push_tree(lua, raw_tree);
+    if let Some((bufnr, ranges)) = other_syntax {
+        super::highlight::drop_ts_hl_cache_tree(bufnr, &ranges);
+    }
     push_ranges(lua, &changed, bytes);
     if let Some(kib) = fresh_gc_step_kib {
         lua.gc_step(kib);
