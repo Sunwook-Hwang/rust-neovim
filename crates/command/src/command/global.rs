@@ -139,10 +139,13 @@ pub(crate) fn reovim_ex_global(e: &mut ExCommand<'_>) {
         GlobalError::NestedRange.report();
         return;
     }
-    let wanted = if e.forceit != 0 || e.cmd().first() == Some(&b'v') {
-        Wanted::NotMatching
-    } else {
-        Wanted::Matching
+    // After a second mark, as in `:1'>g/x/d`, the text of the command begins with that mark: nvim then
+    // sees neither command and selects no line.
+    let wanted = match e.cmd().first() {
+        _ if e.forceit != 0 => Wanted::NotMatching,
+        Some(b'v') => Wanted::NotMatching,
+        Some(b'g') => Wanted::Matching,
+        _ => Wanted::Neither,
     };
     let magic = crate::options::magic_isset();
     let argument = GlobalArgument::parse(e.arg(), magic, |first| {
@@ -171,7 +174,7 @@ pub(crate) fn reovim_ex_global(e: &mut ExCommand<'_>) {
         Ok(lines) if lines.is_empty() => {
             let message: &[u8] = match wanted {
                 Wanted::NotMatching => b"Pattern found in every line: ",
-                Wanted::Matching => b"Pattern not found: ",
+                Wanted::Matching | Wanted::Neither => b"Pattern not found: ",
             };
             smsg_bytes(0, &[message, pattern.text().to_bytes()].concat());
         }

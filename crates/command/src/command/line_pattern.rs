@@ -27,11 +27,17 @@ pub(crate) enum LastPattern {
 pub(crate) enum Wanted {
     Matching,
     NotMatching,
+    /// None at all: the pattern is still compiled and searched for.
+    Neither,
 }
 
 impl Wanted {
     pub(crate) fn accepts(self, matched: bool) -> bool {
-        matched == (self == Self::Matching)
+        match self {
+            Self::Matching => matched,
+            Self::NotMatching => !matched,
+            Self::Neither => false,
+        }
     }
 }
 
@@ -207,8 +213,11 @@ impl LinePattern {
     ) -> Result<Vec<i32>, Interrupted> {
         let selected = match self.scan_text(first, last) {
             ScanOutcome::Interrupted => return Err(Interrupted),
-            ScanOutcome::Done(matching) if wanted == Wanted::Matching => matching,
-            ScanOutcome::Done(matching) => lines_between(first, last, &matching),
+            ScanOutcome::Done(matching) => match wanted {
+                Wanted::Matching => matching,
+                Wanted::NotMatching => lines_between(first, last, &matching),
+                Wanted::Neither => Vec::new(),
+            },
             ScanOutcome::Fallback => self.select_one_by_one(first, last, wanted),
         };
         if reovim_base::editor_globals::got_int() {
@@ -290,6 +299,7 @@ mod tests {
     #[test]
     fn wanted_accepts_one_kind_of_line() {
         assert!(Wanted::Matching.accepts(true) && !Wanted::Matching.accepts(false));
+        assert!(!Wanted::Neither.accepts(true) && !Wanted::Neither.accepts(false));
         assert!(Wanted::NotMatching.accepts(false) && !Wanted::NotMatching.accepts(true));
     }
 }
