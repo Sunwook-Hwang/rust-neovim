@@ -1,7 +1,7 @@
 //! Directory components and construction of editor-owned pathnames.
-use super::{ends_with_separator, separator};
+use super::{ends_with_separator, separator, text_len};
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc};
-use crate::grapheme::reovim_cluster_len;
+use crate::grapheme::{cluster_len_slice, stateful_break};
 use crate::text::length;
 use std::ffi::c_char;
 
@@ -124,33 +124,17 @@ pub unsafe fn reovim_path_concat_realloc(
     }
 }
 
-/// # Safety
-/// path is writable through the additional separator and NUL when they fit max.
-pub unsafe fn reovim_path_add_separator(
-    path: *mut u8,
-    max: usize,
-    flags: u32,
-    pathsep: c_char,
-) -> bool {
-    // SAFETY: `path` is NUL-terminated with capacity `max`.
-    unsafe {
-        let len = length(path);
-        let buf = core::slice::from_raw_parts_mut(path, max);
-        add_separator_bytes(buf, len, flags, pathsep as u8)
-    }
+/// Adds a separator to the NUL-terminated path in `path` when it has none; `false` when it has no room.
+pub fn add_separator(path: &mut [u8], flags: u32, pathsep: u8) -> bool {
+    let len = text_len(path);
+    add_separator_bytes(path, len, flags, pathsep)
 }
 
-/// # Safety
-/// path is NUL-terminated. breaks is the host Unicode grapheme predicate.
-pub unsafe fn reovim_path_directory_end(path: *const u8, flags: u32, arabic: bool) -> *const u8 {
-    // SAFETY: `path` is NUL-terminated; `reovim_cluster_len` advances within `0..=bytes.len()`.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(path, length(path));
-        let end = directory_end_offset(bytes, flags, |idx| {
-            reovim_cluster_len(path.add(idx), 0, false, arabic) as usize
-        });
-        path.add(end)
-    }
+/// The length of the directory part of `path`, without the separators at its end.
+pub fn directory_end(path: &[u8], flags: u32, arabic: bool) -> usize {
+    directory_end_offset(path, flags, |at| {
+        cluster_len_slice::<false>(&path[at..], arabic, stateful_break)
+    })
 }
 
 #[cfg(test)]

@@ -204,10 +204,6 @@ pub(crate) mod status_hf {
     pub(crate) fn path_flags() -> u32 {
         retired::PATH_FLAGS
     }
-    #[inline(always)]
-    pub(crate) fn path_alpha() -> crate::paths::Alpha {
-        crate::ffi::libc_ext::isalpha
-    }
     #[inline]
     pub(crate) fn virtual_column(win: reovim_state::typed_refs::LiveWindow<'_>, out: &mut i32) {
         let mut pos = crate::cursor::cursor_pos(win);
@@ -1073,11 +1069,10 @@ export!(reovim_draw_tabline, () -> (), {
                 if let Some(b) = current_window_live.and_then(LiveWindow::buffer) {
                     reovim_get_trans_bufname(b.as_ptr());
                 }
-                crate::paths::reovim_path_shorten_dir(
-                    status_hf::name_buffer(),
+                crate::paths::shorten_dir_text(
+                    core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY),
                     1,
                     status_hf::path_flags(),
-                    status_hf::path_alpha(),
                     arabic,
                 );
                 let name_bytes = core::ffi::CStr::from_ptr(status_hf::name_buffer().cast()).to_bytes_with_nul();
@@ -2334,11 +2329,7 @@ fn stl_basic_value(
                     NAME_CAPACITY as i32,
                 );
                 v.text = if v.option == b't' {
-                    crate::paths::reovim_path_tail(
-                        status_hf::name_buffer(),
-                        status_hf::path_flags(),
-                        status_hf::path_alpha(),
-                    )
+                    reovim_state::paths::path_tail(status_hf::name_buffer())
                 } else {
                     status_hf::name_buffer()
                 };

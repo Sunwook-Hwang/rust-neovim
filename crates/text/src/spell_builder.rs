@@ -1,6 +1,6 @@
 //! The spell file builder behind `:mkspell` and the word-list rebuild after `zg`: picks the
 //! output name, reads every input, compresses the trees and writes the .spl and .sug files.
-use crate::spell_affix::{self as affix, AffFile, strlen};
+use crate::spell_affix::{self as affix, AffFile};
 use crate::spell_characters as characters;
 use crate::spell_commands::reload_one;
 use crate::spell_models::SpellInfo;
@@ -14,12 +14,19 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
 };
 use core::ffi::CStr;
-use reovim_base::paths::path_tail_cstr as path_tail;
+use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
 use reovim_base::upcalls::emsg_cstr;
 
 const MAXPATHL: usize = 4096;
 const MAXREGIONS: usize = 8;
 const FAIL: i32 = 0;
+
+/// The name of a file without its directories.
+fn file_name(path: &CStr) -> &[u8] {
+    tail_bytes(path.to_bytes(), HOST_PATH_FLAGS, |b| {
+        b.is_ascii_alphabetic()
+    })
+}
 
 /// The bytes of `parts` joined into a NUL-terminated name of at most `MAXPATHL - 1` bytes.
 fn name(parts: &[&[u8]]) -> Vec<u8> {
@@ -40,7 +47,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
     let first_in = if fcount == 1 { 0 } else { 1 };
     let mut incount = fcount as isize - 1;
     let mut wfname = vec![0u8];
-    // SAFETY: Global encoding pointer and `path_tail` / `emsg` / filesystem upcalls run on the main thread.
+    // SAFETY: Global encoding pointer and `emsg` / filesystem upcalls run on the main thread.
     unsafe {
         if fcount >= 1 {
             let out = fnames[0].to_bytes();
@@ -61,7 +68,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 // Name should be language, make the file name from it.
                 wfname = name(&[out, b".", enc, b".spl"]);
             }
-            let tail = CStr::from_ptr(path_tail(wfname.as_ptr()).cast()).to_bytes();
+            let tail = file_name(CStr::from_ptr(wfname.as_ptr().cast()));
             // Check for .ascii.spl.
             if contains(tail, b".ascii.") {
                 spin.ascii = true;
@@ -75,10 +82,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
 
         if incount <= 0 {
             emsg_cstr(c"E474: Invalid argument");
-        } else if CStr::from_ptr(path_tail(wf).cast())
-            .to_bytes()
-            .contains(&b'_')
-        {
+        } else if file_name(CStr::from_ptr(wf.cast())).contains(&b'_') {
             emsg_cstr(c"E751: Output file name must not have region name");
         } else if incount > MAXREGIONS as isize {
             crate::spell_affix::semsg_fmt(
@@ -110,7 +114,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                     let input_cstr = fnames[first_in + i];
                     let input = input_cstr.to_bytes();
                     let len = input.len();
-                    if strlen(path_tail(input_cstr.as_ptr().cast())) < 5 || input[len - 3] != b'_' {
+                    if file_name(input_cstr).len() < 5 || input[len - 3] != b'_' {
                         crate::spell_affix::semsg_fmt(
                             b"E755: Invalid region in %s",
                             &[crate::spell_affix::FormatArg::Bytes(input)],

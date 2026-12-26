@@ -18,7 +18,7 @@ use crate::upcalls::{
 use core::{ffi::CStr, ffi::c_void, ptr};
 use reovim_base::allocation;
 use reovim_base::libc_ext::{fclose, fputc, fseek, ftell, fwrite};
-use reovim_base::paths::{is_pathsep, path_tail_with_sep_cstr as path_tail_with_sep};
+use reovim_base::paths::{HOST_PATH_FLAGS, is_pathsep, tail_sep_bytes};
 use reovim_base::text::option_parts;
 use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 
@@ -235,7 +235,9 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
                 // need to create the "spell" directory first. We already checked the runtime
                 // directory is writable in init_spellfile().
                 if !directory_exists(CStr::from_ptr(fname.cast())) {
-                    let p = path_tail_with_sep(fname);
+                    let name = CStr::from_ptr(fname.cast()).to_bytes();
+                    let tail = tail_sep_bytes(name, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+                    let p = fname.add(name.len() - tail.len());
                     if p != fname {
                         let c = *p;
                         // The directory doesn't exist. Try creating it and opening the file

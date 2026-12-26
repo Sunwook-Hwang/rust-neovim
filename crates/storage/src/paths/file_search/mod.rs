@@ -1,7 +1,6 @@
 //! L2 `reovim-storage::paths::file_search`: context, state, init, iterate, find, and cursor search.
 pub use super::identity::FileId;
 pub use reovim_base::api_string::ApiString;
-pub use reovim_base::libc_ext::isalpha;
 
 pub mod cursor;
 pub mod find;
@@ -196,7 +195,6 @@ pub struct StateCfg {
     pub maxpath: usize,
     pub ignore_case: &'static reovim_base::option_values::BoolOption,
     pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub compare_n: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
     pub stat: fn(&core::ffi::CStr) -> Option<FileId>,
     pub trace_list: Option<unsafe extern "C" fn(bool, *const u8)>,
 }

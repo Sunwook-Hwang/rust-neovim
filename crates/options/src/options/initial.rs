@@ -81,7 +81,7 @@ option_cb!(reovim_set_init_default_backupskip,()->(),{
         let value=if temporary {TEMPORARY.cast_mut()} else {crate::options::retired::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1].as_ptr().cast())};
         if !value.is_null() && *value!=0 {
             let source=bytes(value);
-            let trailing=!temporary && crate::paths::reovim_path_after_separator(value,value.add(source.len()),PATH_FLAGS)!=0;
+            let trailing=!temporary && crate::paths::ends_with_separator(source,PATH_FLAGS);
             item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
             if !trailing {item.extend_from_slice(bytes(SEPARATOR));}
             item.push(b'*');let length=item.len();item.push(0);

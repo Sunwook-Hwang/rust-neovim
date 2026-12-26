@@ -2,7 +2,7 @@
 use super::retired;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
-    paths::reovim_path_with_url,
+    paths::{HOST_PATH_FLAGS, is_absolute_bytes, with_url_bytes},
     storage::memline::lines_mut,
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
@@ -67,8 +67,10 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
         let short = live_buf.read(bf::SFNAME);
         if name.is_null()
             || bt_nofilename(buf)
-            || reovim_path_with_url(name) != 0
-            || (force == 0 && !short.is_null() && !crate::paths::native::is_absolute(short))
+            || with_url_bytes(CStr::from_ptr(name.cast()).to_bytes()) != 0
+            || (force == 0
+                && !short.is_null()
+                && !is_absolute_bytes(CStr::from_ptr(short.cast()).to_bytes(), HOST_PATH_FLAGS))
         {
             return;
         }
@@ -77,7 +79,7 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
             reovim_xfree(short.cast());
             live_buf.write(bf::SFNAME, ptr::null_mut());
         }
-        let suffix = crate::paths::native::shorten(full, dir);
+        let suffix = crate::paths::native::name_in_directory(full, CStr::from_ptr(dir.cast()));
         if suffix.is_null() {
             live_buf.write(bf::FNAME, full);
         } else {

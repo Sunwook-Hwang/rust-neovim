@@ -5,19 +5,9 @@ use super::*;
 
 use crate::environment::access::getenv_bytes;
 use core::ffi::CStr;
-/// Pure Safe Rust ASCII alphabetic check (`isalpha` C-ABI callback replacement).
-pub(super) extern "C" fn isalpha(c: i32) -> i32 {
-    i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
-}
-
 pub(super) const MAXPATHL: usize = 4096;
 
 pub(super) const PLATFORM: u32 = HOST_PATH_FLAGS;
-
-#[cfg(unix)]
-pub(super) const PATHSEP_STR: *const u8 = c"/".as_ptr().cast();
-#[cfg(windows)]
-pub(super) const PATHSEP_STR: *const u8 = c"\\".as_ptr().cast();
 
 #[cfg(unix)]
 pub(super) const PATHSEP_BYTE: u8 = b'/';
@@ -33,6 +23,10 @@ pub(super) const PATHSEP_CHAR: core::ffi::c_char = b'\\' as core::ffi::c_char;
 const ENV_SEPCHAR: u8 = b':';
 #[cfg(windows)]
 const ENV_SEPCHAR: u8 = b';';
+
+fn letter(byte: u8) -> bool {
+    byte.is_ascii_alphabetic()
+}
 
 macro_rules! safe_entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
@@ -66,18 +60,31 @@ entry!("path_full_compare", entry_path_full_compare,
     )
 });
 entry!("path_tail", entry_path_tail, (fname: *const u8) -> *mut u8,
-    reovim_path_tail(fname, PLATFORM, isalpha));
+if fname.is_null() {
+    c"".as_ptr().cast_mut().cast()
+} else {
+    fname.add(tail_start_offset(CStr::from_ptr(fname.cast()).to_bytes(), PLATFORM, letter)).cast_mut()
+});
 entry!("path_tail_with_sep", entry_path_tail_with_sep, (fname: *mut u8) -> *mut u8,
-    reovim_path_tail_sep(fname, PLATFORM, isalpha));
+{
+    let name = CStr::from_ptr(fname.cast()).to_bytes();
+    fname.add(name.len() - tail_sep_bytes(name, PLATFORM, letter).len())
+});
 entry!("invocation_path_tail", entry_invocation_path_tail,
 (invocation: *const u8, len: *mut usize) -> *const u8,
-reovim_path_invocation(
-    invocation,
-    len,
-    PLATFORM,
-    isalpha,
-    reovim_base::live_state::arabic_shaping(),
-));
+{
+    let range = invocation_tail_range(
+        CStr::from_ptr(invocation.cast()).to_bytes(),
+        PLATFORM,
+        letter,
+        reovim_base::live_state::arabic_shaping(),
+        reovim_base::grapheme::stateful_break,
+    );
+    if let Some(len) = len.as_mut() {
+        *len = range.len();
+    }
+    invocation.add(range.start)
+});
 safe_entry!("path_head_length", entry_path_head_length, () -> i32,
     search::reovim_path_head_length(PLATFORM));
 safe_entry!("vim_ispathsep", entry_vim_ispathsep, (c: i32) -> bool,
@@ -85,12 +92,9 @@ safe_entry!("vim_ispathsep", entry_vim_ispathsep, (c: i32) -> bool,
 safe_entry!("vim_ispathlistsep", entry_vim_ispathlistsep, (c: i32) -> bool,
     reovim_path_list_separator(c, PLATFORM));
 entry!("shorten_dir", entry_shorten_dir, (s: *mut u8) -> (),
-reovim_path_shorten_dir(
-    s,
+native::shorten_dir(
+    core::slice::from_raw_parts_mut(s, CStr::from_ptr(s.cast()).count_bytes()),
     1,
-    PLATFORM,
-    isalpha,
-    reovim_base::live_state::arabic_shaping(),
 ));
 entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: *mut u8) -> bool,
     super::native::directory_exists(core::ffi::CStr::from_ptr(fname.cast())));
@@ -106,28 +110,28 @@ entry!("concat_fnames_realloc", entry_concat_fnames_realloc,
     (f1: *mut u8, f2: *const u8, sep: bool) -> *mut u8,
     directory::reovim_path_concat_realloc(f1, f2, sep, PLATFORM, PATHSEP_CHAR));
 entry!("add_pathsep", entry_add_pathsep, (p: *mut u8) -> bool,
-    native::add_pathsep(p));
+    native::add_pathsep(core::slice::from_raw_parts_mut(p, MAXPATHL)));
 entry!("FullName_save", entry_full_name_save, (fname: *const u8, force: bool) -> *mut u8,
     resolve::reovim_path_save_full_name(fname, force, PLATFORM));
 entry!("save_abs_path", entry_save_abs_path, (name: *const u8) -> *mut u8,
     resolve::reovim_path_save_absolute(name, PLATFORM));
 entry!("path_has_wildcard", entry_path_has_wildcard, (p: *const u8) -> bool,
-    reovim_path_wild(p, PLATFORM, 0));
+    wild_bytes(CStr::from_ptr(p.cast()).to_bytes(), PLATFORM, 0));
 entry!("gettail_dir", entry_gettail_dir, (fname: *const u8) -> *const u8,
-directory::reovim_path_directory_end(
-    fname,
+fname.add(directory::directory_end(
+    CStr::from_ptr(fname.cast()).to_bytes(),
     PLATFORM,
     reovim_base::live_state::arabic_shaping(),
-));
+)));
 entry!("simplify_filename", entry_simplify_filename, (filename: *mut u8) -> usize,
     identity::reovim_path_simplify(filename, PLATFORM, ptr::null()));
 entry!("path_has_drive_letter", entry_path_has_drive_letter,
     (p: *const u8, path_len: usize) -> bool,
-    reovim_path_drive(p, path_len));
+    path_len >= 2 && drive_bytes(core::slice::from_raw_parts(p, path_len)));
 entry!("path_is_url", entry_path_is_url, (p: *const u8) -> i32,
-    reovim_path_url(p));
+    url_bytes(CStr::from_ptr(p.cast()).to_bytes()));
 entry!("path_with_url", entry_path_with_url, (fname: *const u8) -> i32,
-    reovim_path_with_url(fname));
+    with_url_bytes(CStr::from_ptr(fname.cast()).to_bytes()));
 entry!("path_with_extension", entry_path_with_extension,
     (path: *const u8, extension: *const u8) -> bool,
     native::path_with_extension(path, extension));
@@ -142,7 +146,8 @@ entry!("path_fix_case", entry_path_fix_case, (name: *mut u8) -> (), {
     }
 });
 entry!("after_pathsep", entry_after_pathsep, (b: *const u8, p: *const u8) -> i32,
-    reovim_path_after_separator(b, p, PLATFORM));
+    i32::from(p > b
+        && ends_with_separator(core::slice::from_raw_parts(b, p.offset_from(b) as usize), PLATFORM)));
 entry!("same_directory", entry_same_directory, (f1: *mut u8, f2: *mut u8) -> bool,
     !f1.is_null() && !f2.is_null()
         && same_directory(CStr::from_ptr(f1.cast()), CStr::from_ptr(f2.cast())));
@@ -154,10 +159,14 @@ pub(crate) fn same_directory(first: &CStr, second: &CStr) -> bool {
 entry!("pathcmp", entry_pathcmp, (p: *const u8, q: *const u8, maxlen: i32) -> i32,
     compare::reovim_path_compare(p, q, maxlen, PLATFORM));
 entry!("path_try_shorten_fname", entry_path_try_shorten_fname, (full_path: *mut u8) -> *mut u8,
-    search::reovim_path_try_shorten(full_path, PLATFORM, isalpha, entry_path_fnamencmp));
+if full_path.is_null() {
+    full_path
+} else {
+    full_path.add(search::offset_in_current_directory(CStr::from_ptr(full_path.cast()), PLATFORM))
+});
 entry!("path_shorten_fname", entry_path_shorten_fname,
     (full_path: *mut u8, dir_name: *mut u8) -> *mut u8,
-    reovim_path_shorten(full_path, dir_name, PLATFORM, isalpha, entry_path_fnamencmp));
+    native::name_in_directory(full_path, CStr::from_ptr(dir_name.cast())));
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
     let su = reovim_base::option_values::SUFFIXES.read();
     compare::reovim_path_match_suffix(fname, su.as_ptr().cast_mut().cast(), PLATFORM)
@@ -170,7 +179,7 @@ i32::from(resolve::full_directory(
     PLATFORM,
 )));
 entry!("path_is_absolute", entry_path_is_absolute, (fname: *const u8) -> bool,
-    reovim_path_absolute(fname, PLATFORM));
+    is_absolute_bytes(CStr::from_ptr(fname.cast()).to_bytes(), PLATFORM));
 entry!("path_guess_exepath", entry_path_guess_exepath,
 (argv0: *const u8, buf: *mut u8, bufsize: usize) -> (),
 expand::guess_executable(

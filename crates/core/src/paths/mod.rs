@@ -2,9 +2,7 @@
 use core::ptr;
 pub mod file_search;
 pub mod native;
-pub use native::{
-    add_pathsep, after_pathsep, full_name_save, is_pathsep, path_tail, path_tail_with_sep,
-};
+pub use native::{add_pathsep, full_name_save, is_pathsep, path_tail};
 pub mod retired;
 
 pub use reovim_base::paths::*;

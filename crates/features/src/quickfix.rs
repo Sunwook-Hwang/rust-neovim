@@ -697,7 +697,7 @@ pub(super) fn try_shorten_fname(path: *mut u8) -> *mut u8 {
     // SAFETY: `path` is a NUL-terminated path pointer and `dir` is a 4096-byte scratch buffer.
     unsafe {
         if let Ok(dir) = crate::runtime_rs::uv::os::current_dir(&mut dir) {
-            let suffix = crate::paths::native::shorten(path, dir.as_ptr().cast_mut().cast());
+            let suffix = crate::paths::native::name_in_directory(path, dir);
             if !suffix.is_null() && !CStr::from_ptr(suffix.cast()).is_empty() {
                 return suffix;
             }

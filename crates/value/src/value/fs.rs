@@ -261,8 +261,9 @@ filesystem!(reovim_fs_pathshorten,(h,args:*mut Value,result:*mut Value)->(),{
         (*result).set_empty_string();
     } else {
         let output = crate::allocation::reovim_xstrdup(text);
+        let path = core::slice::from_raw_parts_mut(output, garray::string_len(output));
+        crate::paths::native::shorten_dir(path, trim);
         (*result).set_owned_string(output);
-        crate::paths::native::shorten_dir(output, trim);
     }
 });
 filesystem!(reovim_fs_rename,(h,args:*mut Value,result:*mut Value)->(),{
@@ -825,7 +826,10 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
         return;
     }
     if *crate::paths::path_tail(directory) == 0 {
-        *crate::paths::path_tail_with_sep(directory.cast_mut()) = 0;
+        let end = crate::filesystem::operations::tail_sep_offset(
+            std::ffi::CStr::from_ptr(directory.cast()).to_bytes(),
+        );
+        *directory.cast_mut().add(end) = 0;
     }
     let (mut defer, mut recursive) = (false, false);
     let mut created: *mut u8 = ptr::null_mut();
@@ -1341,7 +1345,10 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 cursor = cursor.add(crate::paths::native::character_len(cursor));
             }
             if *cursor != 0
-                || !crate::paths::native::is_abs_name(*filename)
+                || !crate::paths::is_abs_name_bytes(
+                    core::ffi::CStr::from_ptr((*filename).cast()).to_bytes(),
+                    crate::paths::HOST_PATH_FLAGS,
+                )
                 || (WINDOWS_PATHS && (**filename == b'/' || **filename == b'\\'))
             {
                 *filename = crate::paths::full_name_save(*filename, *cursor != 0);
@@ -1359,7 +1366,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 *filename = expanded;
                 crate::allocation::xfree((*buffer).cast());
                 *buffer = *filename;
-                crate::paths::add_pathsep(*filename);
+                crate::paths::add_pathsep(core::slice::from_raw_parts_mut(expanded, count + 3));
             }
         }
         while *source.add(*used) == b':' && matches!(*source.add(*used + 1), b'.' | b'~' | b'8') {
@@ -1424,12 +1431,15 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
         while *source.add(*used) == b':' && *source.add(*used + 1) == b'h' {
             valid |= 2;
             *used += 2;
-            let start = crate::paths::native::past_head(*filename);
-            let start_off = start.offset_from(*filename) as usize;
+            let start_off = crate::paths::past_head_offset(
+                core::ffi::CStr::from_ptr((*filename).cast()).to_bytes(),
+                crate::paths::HOST_PATH_FLAGS,
+                |b| b.is_ascii_alphabetic(),
+            );
             let mut tail_off = tail.offset_from(*filename) as usize;
             let fname_slice = core::slice::from_raw_parts(*filename, *length);
             while tail_off > start_off
-                && crate::paths::after_pathsep(start, (*filename).add(tail_off))
+                && crate::paths::is_pathsep(i32::from(*(*filename).add(tail_off - 1)))
             {
                 tail_off = previous_char_offset(fname_slice, tail_off);
             }
@@ -1443,7 +1453,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 *length = 1;
             } else {
                 while tail_off > start_off
-                    && !crate::paths::after_pathsep(start, (*filename).add(tail_off))
+                    && !crate::paths::is_pathsep(i32::from(*(*filename).add(tail_off - 1)))
                 {
                     tail_off = previous_char_offset(fname_slice, tail_off);
                 }

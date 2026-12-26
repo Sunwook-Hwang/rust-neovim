@@ -262,10 +262,34 @@ pub fn fnamecmp_cstr(a: &CStr, b: &CStr, flags: u32) -> i32 {
     unsafe { reovim_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast(), flags) }
 }
 
-/// [`reovim_path_fnamencmp`] for two owned path strings.
-pub(crate) fn fnamencmp_cstr(a: &CStr, b: &CStr, len: usize, flags: u32) -> i32 {
-    // SAFETY: both arguments are NUL-terminated.
-    unsafe { reovim_path_fnamencmp(a.as_ptr().cast(), b.as_ptr().cast(), len, flags) }
+/// Compares at most `len` bytes of two file names, with 'fileignorecase' and the separators of `flags`.
+pub fn fnamencmp_cstr(a: &CStr, b: &CStr, len: usize, flags: u32) -> i32 {
+    let ignore = ignore_case();
+    if flags & BACKSLASH == 0 {
+        if !ignore {
+            return compare_bytes_n(a.to_bytes(), b.to_bytes(), len);
+        }
+        let prefix = |text: &'_ CStr| text.to_bytes_with_nul().len().min(len);
+        return reovim_base::text_unicode::utf_casecmp(
+            &a.to_bytes_with_nul()[..prefix(a)],
+            &b.to_bytes_with_nul()[..prefix(b)],
+        );
+    }
+    let arabic = crate::upcalls::arabic_shaping();
+    #[cfg(windows)]
+    // SAFETY: `_getdrive` only reads the current drive of the process.
+    let current_drive = Some(unsafe { _getdrive() });
+    #[cfg(not(windows))]
+    let current_drive = None;
+    fnamencmp_backslash_bytes(
+        a.to_bytes(),
+        b.to_bytes(),
+        len,
+        flags,
+        ignore,
+        arabic,
+        current_drive,
+    )
 }
 
 fn fnamencmp_backslash_bytes<'a>(
@@ -339,24 +363,8 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
     flags: u32,
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated path strings `a` and `b`.
-    unsafe {
-        let ignore = ignore_case();
-        let sa = CStr::from_ptr(a.cast()).to_bytes();
-        let sb = CStr::from_ptr(b.cast()).to_bytes();
-        if flags & BACKSLASH == 0 {
-            return if ignore {
-                reovim_base::text_unicode::reovim_text_utf_compare(a, b, len, len)
-            } else {
-                compare_bytes_n(sa, sb, len)
-            };
-        }
-        let arabic = crate::upcalls::arabic_shaping();
-        #[cfg(windows)]
-        let current_drive = Some(_getdrive());
-        #[cfg(not(windows))]
-        let current_drive = None;
-        fnamencmp_backslash_bytes(sa, sb, len, flags, ignore, arabic, current_drive)
-    }
+    let (a, b) = unsafe { (CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())) };
+    fnamencmp_cstr(a, b, len, flags)
 }
 
 #[cfg(test)]

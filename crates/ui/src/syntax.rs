@@ -330,7 +330,6 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_var;
     pub(crate) use crate::value::mbyte::isprintc_direct as printable;
     pub(crate) use reovim_features::profile::reovim_profile_divide as profile_divide;
-    pub(crate) use reovim_state::paths::native::is_absolute as path_absolute;
 }
 
 macro_rules! export {
@@ -5246,8 +5245,10 @@ fn syn_cmd_include(command: &mut ExCommand<'_>) {
     }
     command.set_argt(command.argt | 0x008 | 0x010);
     filename::reovim_separate_nextcmd(command);
-    // SAFETY: The argument is NUL-terminated.
-    let absolute = unsafe { syn_hf::path_absolute(command.arg_cstr().as_ptr().cast()) };
+    let absolute = crate::paths::is_absolute_bytes(
+        command.arg_cstr().to_bytes(),
+        crate::paths::HOST_PATH_FLAGS,
+    );
     let source = absolute || matches!(command.arg().first(), Some(b'<' | b'$'));
     if source && let Err(error) = filename::reovim_expand_filename(command) {
         if let Some(error) = error {

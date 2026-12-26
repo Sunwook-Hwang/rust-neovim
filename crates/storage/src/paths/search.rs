@@ -1,10 +1,8 @@
 //! Expand search directories and find the shortest distinguishing path suffix.
+use super::compare::fnamencmp_cstr;
 use super::file_search::CBytes;
 use super::retired::MAXPATHL;
-use super::{
-    Alpha, Compare, WINDOWS, is_absolute_bytes, reovim_path_shorten, separator, tail_bytes,
-    with_url_bytes,
-};
+use super::{WINDOWS, is_absolute_bytes, separator, shorten_offset, tail_bytes, with_url_bytes};
 use core::ffi::CStr;
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
@@ -92,25 +90,25 @@ pub(super) fn cutoff_offset(
     Some(p)
 }
 
-pub unsafe extern "C" fn reovim_path_try_shorten(
-    path: *mut u8,
-    flags: u32,
-    alpha: Alpha,
-    compare: Compare,
-) -> *mut u8 {
-    // SAFETY: Caller provides valid NUL-terminated `path` and valid callback pointers.
-    unsafe {
-        let mut dir = vec![0u8; MAXPATHL];
-        let mut result = path;
-        if let Ok(dir) = super::retired::os_dirname(&mut dir) {
-            let dir = dir.as_ptr().cast_mut().cast();
-            let suffix = reovim_path_shorten(path, dir, flags, alpha, compare);
-            if !suffix.is_null() && *suffix != 0 {
-                result = suffix;
-            }
-        }
-        result
+/// Where the name of `file` in the directory `dir` starts; `None` when the file is not in it.
+pub fn offset_in_directory(file: &CStr, dir: &CStr, flags: u32) -> Option<usize> {
+    let dir_bytes = dir.to_bytes();
+    if fnamencmp_cstr(dir, file, dir_bytes.len(), flags) != 0 {
+        return None;
     }
+    shorten_offset(file.to_bytes(), dir_bytes, flags, |b| {
+        b.is_ascii_alphabetic()
+    })
+}
+
+/// Where `file` starts as a name relative to the current directory; 0 when it has to stay as it is.
+pub fn offset_in_current_directory(file: &CStr, flags: u32) -> usize {
+    let mut dir = vec![0u8; MAXPATHL];
+    super::retired::os_dirname(&mut dir)
+        .ok()
+        .and_then(|dir| offset_in_directory(file, dir, flags))
+        .filter(|&start| start < file.count_bytes())
+        .unwrap_or(0)
 }
 
 #[allow(clippy::too_many_arguments)]

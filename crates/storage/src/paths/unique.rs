@@ -1,11 +1,13 @@
 //! Remove duplicate search results and shorten each match against the others.
-use super::compare::{reovim_path_fnamecmp, reovim_path_fnamencmp};
-use super::directory::reovim_path_directory_end;
+use super::compare::{fnamecmp_cstr, fnamencmp_cstr};
+use super::directory::directory_end;
 use super::file_search::CBytes;
 use super::identity::reovim_path_simplify;
 use super::retired::{MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck};
-use super::search::{cutoff_offset, expand_option, is_unique_suffix, previous_separator};
-use super::{is_absolute_bytes, separator, shorten_offset};
+use super::search::{
+    cutoff_offset, expand_option, is_unique_suffix, offset_in_directory, previous_separator,
+};
+use super::{is_absolute_bytes, separator};
 use core::{ffi::CStr, ptr};
 use reovim_base::found_names::FoundNames;
 
@@ -63,19 +65,15 @@ pub(super) fn reovim_path_uniquefy(
             && pattern_bytes.starts_with(b"**")
             && separator(i32::from(pattern_bytes[2]), platform, true);
         let arabic = crate::upcalls::arabic_shaping();
-        let mut cmp_eq = |a: &CStr, b: &CStr| {
-            reovim_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast(), platform) == 0
-        };
+        let mut cmp_eq = |a: &CStr, b: &CStr| fnamecmp_cstr(a, b, platform) == 0;
 
         for (i, current_slot) in current.iter_mut().enumerate() {
             if reovim_base::editor_globals::got_int() {
                 break;
             }
-            let dir_len = reovim_path_directory_end(paths[i].as_ptr(), platform, arabic)
-                .offset_from(paths[i].as_ptr()) as usize;
+            let dir_len = directory_end(paths[i].as_bytes(), platform, arabic);
             if dir_len == cwd.count_bytes()
-                && reovim_path_fnamencmp(cwd.as_ptr().cast(), paths[i].as_ptr(), dir_len, platform)
-                    == 0
+                && fnamencmp_cstr(cwd, paths[i].as_c_str(), dir_len, platform) == 0
             {
                 *current_slot = Some(paths[i].clone());
             }
@@ -124,16 +122,7 @@ pub(super) fn reovim_path_uniquefy(
                 }
             }
             if is_absolute_bytes(paths[i].as_bytes(), platform)
-                && reovim_path_fnamencmp(
-                    cwd.as_ptr().cast(),
-                    paths[i].as_ptr(),
-                    cwd.to_bytes().len(),
-                    super::retired::PLATFORM,
-                ) == 0
-                && let Some(short_off) =
-                    shorten_offset(paths[i].as_bytes(), cwd.to_bytes(), platform, |b| {
-                        b.is_ascii_alphabetic()
-                    })
+                && let Some(short_off) = offset_in_directory(paths[i].as_c_str(), cwd, platform)
                 && short_off > 1
             {
                 let short_bytes = &paths[i].as_bytes()[short_off..];
@@ -155,20 +144,7 @@ pub(super) fn reovim_path_uniquefy(
             let Some(saved) = slot.as_ref() else {
                 continue;
             };
-            let short_off = if reovim_path_fnamencmp(
-                cwd.as_ptr().cast(),
-                saved.as_ptr(),
-                cwd.to_bytes().len(),
-                super::retired::PLATFORM,
-            ) == 0
-            {
-                shorten_offset(saved.as_bytes(), cwd.to_bytes(), platform, |b| {
-                    b.is_ascii_alphabetic()
-                })
-                .unwrap_or(0)
-            } else {
-                0
-            };
+            let short_off = offset_in_directory(saved.as_c_str(), cwd, platform).unwrap_or(0);
             let short_bytes = &saved.as_bytes()[short_off..];
             let short_cstr = CStr::from_bytes_until_nul(&saved.as_bytes_with_nul()[short_off..])
                 .expect("CBytes suffix is NUL-terminated");

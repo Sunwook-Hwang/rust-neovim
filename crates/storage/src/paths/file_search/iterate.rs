@@ -1,10 +1,8 @@
 //! Resume a depth-first file search and ascend to each permitted parent directory.
-use super::{
-    CBytes, Context, PATHSEPSTR, StackFrame, init::needs_separator, isalpha, state::*, state_host,
-};
+use super::{CBytes, Context, PATHSEPSTR, StackFrame, init::needs_separator, state::*, state_host};
 use crate::paths::{
-    compare::fnamecmp_cstr, is_abs_name_bytes, reovim_path_shorten, retired::PLATFORM, separator,
-    with_url_bytes,
+    compare::fnamecmp_cstr, is_abs_name_bytes, retired::PLATFORM, search::offset_in_directory,
+    separator, with_url_bytes,
 };
 use crate::upcalls::{
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
@@ -256,18 +254,9 @@ fn check_names(
                         let mut dir_buf = vec![0u8; state.maxpath];
                         if let Ok(dir) =
                             crate::upcalls::reovim_upcall_l2_path_os_dirname(&mut dir_buf)
+                            && let Some(start) = offset_in_directory(file.as_c_str(), dir, flags)
                         {
-                            let short = reovim_path_shorten(
-                                file.as_mut_ptr(),
-                                dir.as_ptr().cast_mut().cast(),
-                                flags,
-                                isalpha,
-                                state.compare_n,
-                            );
-                            if !short.is_null() {
-                                let offset = short.offset_from(file.as_ptr()) as usize;
-                                file.trim_prefix(offset);
-                            }
+                            file.trim_prefix(start);
                         }
                         if let Some(trace) = h.trace {
                             trace(3, file.as_ptr(), ptr::null());

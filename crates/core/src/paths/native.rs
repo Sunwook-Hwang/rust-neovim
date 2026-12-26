@@ -1,17 +1,11 @@
 //! Path operations using the running editor's platform, options and allocator.
-use super::directory::reovim_path_add_separator;
-use super::retired::{MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha};
+use super::retired::{PATHSEP_BYTE, PATHSEP_CHAR, PLATFORM};
 
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
 use std::ffi::CString;
 
 pub use tail as path_tail;
-
-pub unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `path` is NULL or a valid NUL-terminated path buffer.
-    unsafe { super::reovim_path_tail_sep(path, PLATFORM, isalpha) }
-}
 
 pub fn is_pathsep(c: i32) -> bool {
     super::separator(c, PLATFORM, false)
@@ -21,12 +15,10 @@ pub fn is_pathsep_nocolon(c: i32) -> bool {
     super::separator(c, PLATFORM, true)
 }
 
-pub unsafe fn add_pathsep(path: *mut u8) -> bool {
-    // SAFETY: Caller guarantees `path` is a writable NUL-terminated buffer of capacity `MAXPATHL`.
-    unsafe { reovim_path_add_separator(path, MAXPATHL, PLATFORM, PATHSEP_CHAR) }
+/// Adds a separator to the NUL-terminated path in `path` when it has none; `false` when it has no room.
+pub fn add_pathsep(path: &mut [u8]) -> bool {
+    super::directory::add_separator(path, PLATFORM, PATHSEP_BYTE)
 }
-
-pub use after_separator as after_pathsep;
 
 pub use full_name as full_name_save;
 
@@ -54,44 +46,27 @@ pub fn native_separator() -> u8 {
     PATHSEP_BYTE
 }
 
-pub unsafe fn after_separator(base: *const u8, end: *const u8) -> bool {
-    // SAFETY: Caller guarantees `base` and `end` point within the same path buffer.
-    unsafe { super::reovim_path_after_separator(base, end, PLATFORM) != 0 }
+/// Shortens every directory of the NUL-terminated path in `path` to `trim` characters, in place.
+pub fn shorten_dir(path: &mut [u8], trim: i32) {
+    super::shorten_dir_text(path, trim, PLATFORM, crate::value::mbyte::arabic_shaping());
 }
 
-pub unsafe fn is_absolute(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { super::absolute(name, PLATFORM) }
-}
-
-pub unsafe fn is_abs_name(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { super::reovim_path_abs_name(name, PLATFORM) }
-}
-
-pub unsafe fn shorten_dir(path: *mut u8, trim: i32) {
-    // SAFETY: Caller passes a writable NUL-terminated path buffer on the main thread.
+/// The part of `full` after the directory `dir`; null when `full` is null or not in it.
+///
+/// # Safety
+/// `full` is null or NUL-terminated.
+pub unsafe fn name_in_directory(full: *mut u8, dir: &CStr) -> *mut u8 {
+    if full.is_null() {
+        return full;
+    }
+    // SAFETY: `full` is NUL-terminated, and the offset is one of its text.
     unsafe {
-        super::reovim_path_shorten_dir(
-            path,
-            trim,
-            PLATFORM,
-            isalpha,
-            crate::value::mbyte::arabic_shaping(),
-        );
+        super::search::offset_in_directory(CStr::from_ptr(full.cast()), dir, PLATFORM)
+            .map_or(core::ptr::null_mut(), |start| full.add(start))
     }
 }
 
 pub fn adjust_slashes(_path: *mut u8) {}
-
-pub unsafe fn shorten(full: *mut u8, dir: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated `full` and `dir` path buffers.
-    unsafe {
-        super::shorten(full, dir, PLATFORM, isalpha, |a, b, n| {
-            super::compare::reovim_path_fnamencmp(a, b, n, PLATFORM)
-        })
-    }
-}
 
 pub fn backslash_filenames() -> bool {
     PLATFORM & super::BACKSLASH != 0
@@ -99,16 +74,18 @@ pub fn backslash_filenames() -> bool {
 
 pub unsafe fn tail(path: *const u8) -> *mut u8 {
     // SAFETY: Caller passes null or a valid NUL-terminated path string.
-    unsafe { super::reovim_path_tail(path, PLATFORM, isalpha) }
+    unsafe { super::retired::entry_path_tail(path) }
 }
 
 pub fn separator_byte() -> u8 {
     PATHSEP_BYTE
 }
 
-pub unsafe fn append(name: *mut u8, tail: *const u8, max: usize) -> i32 {
-    // SAFETY: Caller passes a writable NUL-terminated `name` of capacity `max` and NUL-terminated `tail`.
-    unsafe { super::reovim_path_append(name, tail, max, PLATFORM, PATHSEP_STR) }
+/// Appends `tail` to the NUL-terminated path in `path`, with a separator between the two; `false`
+/// when it has no room.
+pub fn append(path: &mut [u8], tail: &[u8]) -> bool {
+    let used = super::text_len(path);
+    super::append_bytes(path, used, tail, PLATFORM, &[PATHSEP_BYTE]) != 0
 }
 
 pub unsafe fn fix_name(name: *const u8) -> *mut u8 {
@@ -177,11 +154,6 @@ pub use super::compare::reovim_path_with_extension as path_with_extension;
 
 pub fn is_separator(byte: u8) -> bool {
     is_pathsep(i32::from(byte))
-}
-
-pub unsafe fn past_head(path: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { super::reovim_path_past_head(path, PLATFORM, isalpha) }
 }
 
 pub fn is_separator_no_colon(byte: u8) -> bool {

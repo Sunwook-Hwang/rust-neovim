@@ -3,7 +3,7 @@ use super::{
     Context, StateCfg,
     state::{reovim_file_search_cleanup, split_stopdir_in_place},
 };
-use crate::paths::{Alpha, WINDOWS, is_abs_name_bytes, separator, tail_bytes, with_url_bytes};
+use crate::paths::{WINDOWS, is_abs_name_bytes, separator, tail_bytes, with_url_bytes};
 use crate::upcalls::{
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
 };
@@ -36,7 +36,6 @@ pub struct FindCfg {
     pub state: *const StateCfg,
     pub options: *const core::ffi::c_void,
     pub namebuf: *mut u8,
-    pub alpha: Alpha,
     pub path: &'static StringOption,
     pub cdpath: &'static StringOption,
     pub local: unsafe extern "C" fn() -> *mut u8,

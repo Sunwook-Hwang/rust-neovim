@@ -63,7 +63,7 @@ fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
             if insertion.is_none() {
                 // SAFETY: `scratch` is a NUL-terminated buffer of `path_limit()` bytes and `root` is a valid `CStr`.
                 unsafe {
-                    crate::paths::native::add_pathsep(scratch.as_mut_ptr());
+                    crate::paths::native::add_pathsep(&mut scratch);
                     let full = crate::paths::native::fix_name(scratch.as_ptr());
                     if full.is_null() {
                         return None;

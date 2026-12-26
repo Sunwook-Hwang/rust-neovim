@@ -115,30 +115,32 @@ pub(crate) unsafe fn reovim_storage_make_swap(
         let resolved = target.as_mut().map_or(name, |target| target.as_mut_ptr());
         let len = string_len(directory) as i32;
         let end = directory.offset(len as isize);
-        let raw =
-            if native::after_separator(directory, end) && len > 1 && *end.sub(1) == *end.sub(2) {
-                let percent = lifecycle::reovim_storage_percent_name(directory, end, resolved);
-                let result = if percent.is_null() {
-                    ptr::null_mut()
-                } else {
-                    native::modname(percent, c".swp".as_ptr().cast(), false)
-                };
-                allocation::reovim_xfree(percent.cast());
-                result
+        let raw = if len > 1
+            && crate::paths::is_pathsep(i32::from(*end.sub(1)))
+            && *end.sub(1) == *end.sub(2)
+        {
+            let percent = lifecycle::reovim_storage_percent_name(directory, end, resolved);
+            let result = if percent.is_null() {
+                ptr::null_mut()
             } else {
-                let file = native::modname(
-                    resolved,
-                    c".swp".as_ptr().cast(),
-                    *directory == b'.' && *directory.add(1) == 0,
-                );
-                let result = if file.is_null() {
-                    ptr::null_mut()
-                } else {
-                    lifecycle::reovim_storage_file_in_directory(file, directory)
-                };
-                allocation::reovim_xfree(file.cast());
-                result
+                native::modname(percent, c".swp".as_ptr().cast(), false)
             };
+            allocation::reovim_xfree(percent.cast());
+            result
+        } else {
+            let file = native::modname(
+                resolved,
+                c".swp".as_ptr().cast(),
+                *directory == b'.' && *directory.add(1) == 0,
+            );
+            let result = if file.is_null() {
+                ptr::null_mut()
+            } else {
+                lifecycle::reovim_storage_file_in_directory(file, directory)
+            };
+            allocation::reovim_xfree(file.cast());
+            result
+        };
         let swap = (!raw.is_null()).then(|| CStr::from_ptr(raw.cast()).to_owned());
         allocation::reovim_xfree(raw.cast());
         swap
@@ -290,8 +292,8 @@ pub(crate) fn reovim_storage_find_recovery(
                 reovim_storage_recovery_names(names.as_mut_ptr(), name, true)
             } else {
                 let end = directory.add(length);
-                let tail = if native::after_separator(directory, end)
-                    && length > 1
+                let tail = if length > 1
+                    && crate::paths::is_pathsep(i32::from(*end.sub(1)))
                     && *end.sub(1) == *end.sub(2)
                 {
                     lifecycle::reovim_storage_percent_name(directory, end, name)

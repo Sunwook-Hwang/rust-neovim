@@ -129,7 +129,6 @@ pub(super) use crate::fileio::retired::{c_modname as modname, c_readfile as read
 pub(crate) use crate::fileio::retired::{
     c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
 };
-use crate::paths::after_pathsep;
 use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::startup::main_retired::getout;
 use crate::storage::buffer_retired::{buf_spname, setfname};
@@ -267,7 +266,10 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
             let text = unsafe {
                 LiveBuffer::from_raw(buf).map(|buf_ref| {
                     get_trans_bufname(buf_ref);
-                    crate::paths::native::shorten_dir(NameBuff.get().cast(), 0);
+                    crate::paths::native::shorten_dir(
+                        &mut *NameBuff.get().cast::<[u8; crate::paths::MAXPATHL]>(),
+                        0,
+                    );
                     let fnum = buf_ref.number();
                     let name = crate::logging::cstr_lossy(NameBuff.get().cast_const().cast());
                     format_ml_missing_line_message(number, fnum, &name)
@@ -442,7 +444,6 @@ pub(super) fn read_link(name: &core::ffi::CStr, out: &mut [u8]) -> (i32, bool) {
 pub(super) fn symlink_error(name: &core::ffi::CStr) {
     emsg_with_arg(b"E773: Symlink loop for \"", name, b"\"");
 }
-pub(super) use crate::paths::native::after_separator;
 pub(super) fn swap_event(name: Option<&core::ffi::CStr>) {
     apply_storage_autocmd(EVENT_SWAPEXISTS, name, None);
 }

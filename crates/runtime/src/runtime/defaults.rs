@@ -20,9 +20,7 @@ pub fn reovim_get_lib_dir() -> *mut u8 {
         }
         let mut path = vec![0; path_limit()];
         reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());
-        if crate::paths::native::append(path.as_mut_ptr(), c"lib/nvim".as_ptr().cast(), path.len())
-            == 0
-        {
+        if !crate::paths::native::append(&mut path, b"lib/nvim") {
             return ptr::null_mut();
         }
         xstrdup(path.as_ptr())

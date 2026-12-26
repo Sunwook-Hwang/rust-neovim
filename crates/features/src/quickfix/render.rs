@@ -213,7 +213,10 @@ pub(super) fn reovim_qf_render_line(
                         let short = err_buf.read(buf::SFNAME);
                         if first
                             && (short.is_null()
-                                || crate::paths::reovim_path_abs_name(short, PATH_FLAGS))
+                                || crate::paths::is_abs_name_bytes(
+                                    CStr::from_ptr(short.cast()).to_bytes(),
+                                    PATH_FLAGS,
+                                ))
                         {
                             if directory[0] == 0 {
                                 super::dummy::current_directory(directory);
