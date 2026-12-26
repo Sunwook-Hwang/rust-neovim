@@ -989,14 +989,8 @@ pub fn remove_callback(namespace: u32, check_error: bool) {
 }
 /// Recomputes aggregated UI callback extension flags.
 pub use update_callback_extensions as reovim_ui_cb_update_ext;
-/// # Safety
-/// Extensions references five booleans; reference ownership transfers to the callback registry.
-pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extensions: *const bool) {
-    let mut ext_flags = [false; GLOBAL_COUNT];
-    // SAFETY: Caller guarantees `extensions` points to `GLOBAL_COUNT` readable booleans.
-    unsafe {
-        ext_flags.copy_from_slice(core::slice::from_raw_parts(extensions, GLOBAL_COUNT));
-    }
+/// Gives `namespace` the Lua function `reference`, which the callback registry releases.
+pub fn reovim_ui_add_cb(namespace: u32, reference: i32, ext_flags: [bool; GLOBAL_COUNT]) {
     let old_ref = with_ui_event_cbs(|reg| reg.add(namespace, reference, ext_flags));
     if let Some(old_ref) = old_ref {
         crate::upcalls::reovim_lua_free_ref(old_ref);

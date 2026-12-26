@@ -2244,7 +2244,7 @@ runtime!(reovim_lua_ui_attach,(h,state:*mut State)->i32,{
         lua.raise_error("opts table must contain at least one 'true' ext_widget");
     }
     let callback = reovim_lua_ref_global(state, 3);
-    retired::ui_add_cb(namespace, callback, widgets.as_mut_ptr());
+    retired::ui_add_cb(namespace, callback, widgets);
     reovim_base::editor_globals::set_ui_refresh_cmdheight(true);
     0
 });

@@ -92,25 +92,7 @@ fn format_single_percent_s(template: &[u8], arg: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
-fn format_lua_type_error(kind_name: &[u8], kind: i32, table: bool) -> Vec<u8> {
-    if table {
-        let mut out =
-            Vec::with_capacity(b"Expected ".len() + kind_name.len() + b"-like Lua table".len());
-        out.extend_from_slice(b"Expected ");
-        out.extend_from_slice(kind_name);
-        out.extend_from_slice(b"-like Lua table");
-        out
-    } else {
-        let name: &[u8] = if kind == 3 { b"number" } else { b"table" };
-        let mut out = Vec::with_capacity(b"Expected Lua ".len() + name.len());
-        out.extend_from_slice(b"Expected Lua ");
-        out.extend_from_slice(name);
-        out
-    }
-}
-
 callback!(reovim_api_indirect_reovim_ctx_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&mut *error,kind,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_lua_conversion_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&mut *error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_rpc_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&mut *error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_unpacker_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&mut *error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(&mut *error,0,helpers::bytes(text))});
@@ -122,9 +104,6 @@ callback!(reovim_api_indirect_reovim_hl_dictionary_error,(error:*mut Error,code:
 1=>helpers::set_expected_bytes(&mut *error,helpers::bytes(key),b"String or Integer",None),
 2=>helpers::set_out_of_range(&mut *error,c"blend"),
 3=>{let msg=format_single_percent_s(b"Invalid Key: '%s'",Some(helpers::bytes(key)));helpers::set_error(&mut *error,1,&msg)},_=>()}});
-callback!(reovim_api_indirect_reovim_lua_type_error,(error:*mut Error,kind:i32,table:bool)->(),{let kind_name=if table{helpers::typename(kind)}else{b""};let msg=format_lua_type_error(kind_name,kind,table);helpers::set_error(&mut *error,1,&msg)});
-callback!(reovim_api_indirect_reovim_lua_key_error,(error:*mut Error,key:*const u8,length:usize)->(),{let slice=if length==0||key.is_null(){&[][..]}else{core::slice::from_raw_parts(key,length)};let msg=format_bounded_c_prefix(b"invalid key: ",slice);helpers::set_error(&mut *error,1,&msg)});
-callback!(reovim_api_indirect_reovim_lua_runtime_error,(error:*mut Error,kind:i32,length:usize,text:*const u8)->(),{let slice=if length==0||text.is_null(){&[][..]}else{core::slice::from_raw_parts(text,length)};let msg=format_bounded_c_prefix(b"Lua: ",slice);helpers::set_error(&mut *error,kind,&msg)});
 callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(&mut *error,0,format!("error converting argument {argument}").as_bytes())});
 callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(&mut *error,1,format!("Invalid channel: {channel}").as_bytes())});
 callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Error,name:*const u8)->(),{helpers::invalid_cstr(&mut *error,c"option (not found)",(!name.is_null()).then(||helpers::bytes(name)),0,true)});
@@ -153,7 +132,7 @@ callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clea
 
 #[cfg(test)]
 mod incoming_safe_tests {
-    use super::{format_bounded_c_prefix, format_lua_type_error, format_single_percent_s};
+    use super::{format_bounded_c_prefix, format_single_percent_s};
 
     #[test]
     fn bounded_prefix_stops_at_nul() {
@@ -176,15 +155,5 @@ mod incoming_safe_tests {
             b"Invalid (empty) LHS"
         );
         assert_eq!(format_single_percent_s(b"LHS: %s", None), b"LHS: ");
-    }
-
-    #[test]
-    fn lua_type_error_formats_table_and_scalar_variants() {
-        assert_eq!(
-            format_lua_type_error(b"Array", 5, true),
-            b"Expected Array-like Lua table"
-        );
-        assert_eq!(format_lua_type_error(b"", 3, false), b"Expected Lua number");
-        assert_eq!(format_lua_type_error(b"", 6, false), b"Expected Lua table");
     }
 }

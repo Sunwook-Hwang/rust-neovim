@@ -264,6 +264,10 @@ impl<T: Copy> Slots<T> {
         self.all().get_mut(last)
     }
 
+    pub const fn count(&self) -> usize {
+        self.len
+    }
+
     pub const fn is_full(&self) -> bool {
         self.len == self.capacity
     }

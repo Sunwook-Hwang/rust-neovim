@@ -1,28 +1,27 @@
 //! API containers that are filled one element at a time.
-use super::helpers;
-pub(super) use crate::script::api_build::Slots;
-use crate::{
-    allocation::Arena,
-    decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
+pub use super::api_build::Slots;
+use super::{
+    api_build::{array, nil},
+    api_object::{ApiObject, ApiPair, ApiString, dictionary},
 };
 
 /// An API value under construction.
-pub(super) enum Node {
+pub enum Node {
     Value(ApiObject),
     Array(Slots<ApiObject>),
     Dict(Slots<ApiPair>),
 }
 
 impl Node {
-    pub(super) const NIL: Self = Self::Value(helpers::nil());
+    pub const NIL: Self = Self::Value(nil());
 
     /// An array or dict without slots: it holds no allocation that must be freed.
-    pub(super) const EMPTY_ARRAY: Self = Self::Array(Slots::EMPTY);
-    pub(super) const EMPTY_DICT: Self = Self::Dict(Slots::EMPTY);
+    pub const EMPTY_ARRAY: Self = Self::Array(Slots::EMPTY);
+    pub const EMPTY_DICT: Self = Self::Dict(Slots::EMPTY);
 
     /// Adds `child` to this array.
     #[inline]
-    pub(super) fn push_element(&mut self, child: ApiObject, expect_full: bool) {
+    pub fn push_element(&mut self, child: ApiObject, expect_full: bool) {
         let Self::Array(elements) = self else {
             unreachable!("an array element outside an array");
         };
@@ -32,19 +31,16 @@ impl Node {
 
     /// Adds a pair named `key` to this dict; [`Self::set_value`] gives it its value.
     #[inline]
-    pub(super) fn push_key(&mut self, key: ApiString) {
+    pub fn push_key(&mut self, key: ApiString) {
         let Self::Dict(pairs) = self else {
             unreachable!("a key outside a dict");
         };
-        pairs.push(ApiPair {
-            key,
-            value: helpers::nil(),
-        });
+        pairs.push(ApiPair { key, value: nil() });
     }
 
     /// Sets the value of the pair that the last [`Self::push_key`] added.
     #[inline]
-    pub(super) fn set_value(&mut self, child: ApiObject, expect_full: bool) {
+    pub fn set_value(&mut self, child: ApiObject, expect_full: bool) {
         let Self::Dict(pairs) = self else {
             unreachable!("a pair outside a dict");
         };
@@ -52,12 +48,21 @@ impl Node {
         debug_assert!(!expect_full || pairs.is_full());
     }
 
+    /// Adds `child` to this array, or as the value of the last key of this dict.
     #[inline]
-    pub(super) fn finish(self) -> ApiObject {
+    pub fn add(&mut self, child: ApiObject) {
+        match self {
+            Self::Array(_) => self.push_element(child, false),
+            _ => self.set_value(child, false),
+        }
+    }
+
+    #[inline]
+    pub fn finish(self) -> ApiObject {
         match self {
             Self::Value(object) => object,
-            Self::Array(elements) => helpers::array(elements.into_array()),
-            Self::Dict(pairs) => helpers::dictionary(pairs.into_dict()),
+            Self::Array(elements) => array(elements.into_array()),
+            Self::Dict(pairs) => dictionary(pairs.into_dict()),
         }
     }
 }
@@ -65,27 +70,30 @@ impl Node {
 const INLINE_DEPTH: usize = 16;
 
 /// The values under construction, innermost last. Nesting up to `INLINE_DEPTH` needs no heap.
-pub(super) struct NodeStack {
+pub struct NodeStack {
     inline: [Node; INLINE_DEPTH],
     inline_len: usize,
     deep: Vec<Node>,
 }
 
-impl NodeStack {
-    pub(super) const fn new() -> Self {
+impl Default for NodeStack {
+    #[inline]
+    fn default() -> Self {
         Self {
             inline: [const { Node::NIL }; INLINE_DEPTH],
             inline_len: 0,
             deep: Vec::new(),
         }
     }
+}
 
-    pub(super) const fn len(&self) -> usize {
+impl NodeStack {
+    pub const fn depth(&self) -> usize {
         self.inline_len + self.deep.len()
     }
 
     #[inline]
-    pub(super) fn push(&mut self, node: Node) {
+    pub fn push(&mut self, node: Node) {
         match self.inline.get_mut(self.inline_len) {
             Some(slot) => {
                 *slot = node;
@@ -96,7 +104,7 @@ impl NodeStack {
     }
 
     #[inline]
-    pub(super) fn pop(&mut self) -> Node {
+    pub fn pop(&mut self) -> Node {
         self.deep.pop().unwrap_or_else(|| {
             self.inline_len -= 1;
             core::mem::replace(&mut self.inline[self.inline_len], Node::NIL)
@@ -104,7 +112,7 @@ impl NodeStack {
     }
 
     #[inline]
-    pub(super) fn last_mut(&mut self) -> &mut Node {
+    pub fn last_mut(&mut self) -> &mut Node {
         match self.deep.last_mut() {
             Some(node) => node,
             None => &mut self.inline[self.inline_len - 1],
@@ -115,9 +123,10 @@ impl NodeStack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        api::helpers::{array_items, dict_pairs, string_bytes},
-        event_args::ApiValue,
+    use crate::script::{
+        api_build::{arena_bytes, with_scratch_arena},
+        api_object::{ApiArray, ApiData, ApiDict},
+        api_value::{ApiValue, array_items, dict_pairs, string_bytes},
     };
 
     fn number(integer: i64) -> Node {
@@ -136,28 +145,28 @@ mod tests {
 
     #[test]
     fn the_stack_keeps_its_order_past_the_inline_depth() {
-        let mut stack = NodeStack::new();
+        let mut stack = NodeStack::default();
         let depth = INLINE_DEPTH as i64 + 5;
         for n in 0..depth {
             stack.push(number(n));
-            assert_eq!(stack.len() as i64, n + 1);
+            assert_eq!(stack.depth() as i64, n + 1);
         }
         *stack.last_mut() = number(100);
         assert_eq!(integer(&stack.pop().finish()), Some(100));
         for n in (0..depth - 1).rev() {
             assert_eq!(integer(&stack.pop().finish()), Some(n));
         }
-        assert_eq!(stack.len(), 0);
+        assert_eq!(stack.depth(), 0);
     }
 
     #[test]
     fn containers_are_filled_in_order() {
-        helpers::with_scratch_arena(|arena| {
+        with_scratch_arena(|arena| {
             let mut array = Node::Array(Slots::objects(Some(arena), 2));
             array.push_element(number(7).finish(), false);
             array.push_element(number(8).finish(), true);
             let mut dict = Node::Dict(Slots::pairs(Some(arena), 1));
-            dict.push_key(helpers::arena_bytes(Some(arena), b"list"));
+            dict.push_key(arena_bytes(Some(arena), b"list"));
             dict.set_value(array.finish(), true);
 
             let object = dict.finish();

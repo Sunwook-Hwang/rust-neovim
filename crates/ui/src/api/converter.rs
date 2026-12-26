@@ -1,9 +1,7 @@
 //! Object conversion extends the existing Rust iterative typval walker.
-use super::{
-    builder::{Node, NodeStack, Slots},
-    helpers,
-};
+use super::helpers;
 use crate::decoration::{ApiData, ApiObject as Object, ApiString as String};
+use crate::script::api_node::{Node, NodeStack, Slots};
 use crate::{
     allocation::{self, Arena},
     event_args::{self, ApiValue, ContentMut},
@@ -262,12 +260,12 @@ pub fn vim_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> 
 #[inline(never)]
 fn container_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     let mut context = Context {
-        stack: NodeStack::new(),
+        stack: NodeStack::default(),
         arena,
         reuse,
     };
     assert!(encode::write_value(tv, &mut context).is_ok());
-    assert_eq!(context.stack.len(), 1);
+    assert_eq!(context.stack.depth(), 1);
     context.stack.pop().finish()
 }
 /// Converts `obj` into `tv`. With `take`, the function references in `obj` move into `tv`.
@@ -462,7 +460,7 @@ mod tests {
     #[test]
     fn a_sink_with_reuse_builds_objects_safely() {
         let mut ctx = Context {
-            stack: NodeStack::new(),
+            stack: NodeStack::default(),
             arena: None,
             reuse: true,
         };

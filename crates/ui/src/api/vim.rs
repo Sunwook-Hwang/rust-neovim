@@ -1234,7 +1234,7 @@ pub(crate) fn paste(
     data: String,
     crlf: bool,
     phase: i64,
-    mut arena: Option<&mut Arena>,
+    arena: Option<&mut Arena>,
     err: &mut Error,
 ) -> bool {
     if !(-1..=3).contains(&phase) {
@@ -1252,7 +1252,7 @@ pub(crate) fn paste(
         PasteBeginAction::ShortCircuitFalse => return false,
         PasteBeginAction::Continue => {}
     }
-    let lines = helpers::lines(data, crlf, arena.as_deref_mut());
+    let lines = helpers::lines(data, crlf, arena);
     let args = [helpers::array(lines), integer(phase)];
     let rv = Call::new(&args, Keep::Truth).chunk(b"return vim.paste(...)", err);
     let accepted = err.kind == -1 && !matches!(Arg::from(rv.get()), Arg::Bool(false));
