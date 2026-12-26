@@ -176,6 +176,95 @@ struct Selected {
     silent: bool,
 }
 
+/// The waiting keys as they are compared with the mappings.
+struct Typed<'t> {
+    text: &'t [u8],
+    flags: &'t [u8],
+    /// Bytes at the start that come from a mapping.
+    mapped: i32,
+    /// The first key, after 'langmap'.
+    first: i32,
+    /// They start with <Plug>.
+    plug: bool,
+    timed_out: bool,
+}
+
+/// How the mappings match the waiting keys.
+struct Best {
+    /// The longest part of a mapping that is typed, when that is not all of it.
+    maximum_match: usize,
+    /// The mapping that applies, and the length of its keys.
+    found: Option<(Rc<mapping::Mapping>, usize)>,
+}
+
+impl Typed<'_> {
+    /// The mapping that applies, `None` when more keys are needed to tell. Not a part of `look_up`:
+    /// most keys start no mapping, and each would pay for the room that this needs.
+    #[inline(never)]
+    fn best_mapping(&self, real_mode: i32) -> Option<Best> {
+        let &Self {
+            text,
+            flags,
+            mapped,
+            first,
+            plug,
+            timed_out,
+        } = self;
+        let bytes = &text[..text.len().min(COMPARED)];
+        let special = if text[0] == 128 { 2 } else { 0 };
+        let mut maximum_match = 0;
+        let mut best: Option<Candidate> = None;
+        // Made for the first candidate.
+        let mut typed: Option<TypedKeys> = None;
+        let mut needs_more = false;
+        mapping::visit_candidates(real_mode, first, |entry| {
+            let keys = entry.keys();
+            if keys.first().is_none_or(|&key| i32::from(key) != first)
+                || entry.mode() & real_mode == 0
+                || (entry.mode() & 32 != 0 && mapped != 0)
+            {
+                return ControlFlow::Continue(());
+            }
+            let typed = typed.get_or_insert_with(|| TypedKeys::new(bytes, mapped, special));
+            let mut matched = typed.matched(keys);
+            // ASCII lead bytes cannot exceed a nonempty decoded cluster.
+            if !(0..128).contains(&first) && is_part_of_character(first, keys) {
+                matched = 0;
+            }
+            if matched != keys.len() && matched != text.len() {
+                maximum_match = maximum_match.max(matched);
+                return ControlFlow::Continue(());
+            }
+            let script_allowed = flags[0] != 2 || keys.starts_with(&[128, 253, 82]);
+            let remappable = || flags[..matched].iter().all(|flag| flag & 5 == 0);
+            if !script_allowed || !(plug || remappable()) {
+                return ControlFlow::Continue(());
+            }
+            if keys.len() > text.len() {
+                if !timed_out && best.as_ref().is_none_or(|best| !best.nowait) {
+                    needs_more = true;
+                    return ControlFlow::Break(());
+                }
+            } else if best.as_ref().is_none_or(|best| {
+                keys.len() > best.length
+                    || (keys.len() == best.length && !best.language && entry.mode() & 32 != 0)
+            }) {
+                best = Some(Candidate {
+                    mapping: Rc::clone(entry),
+                    length: keys.len(),
+                    language: entry.mode() & 32 != 0,
+                    nowait: entry.action.nowait,
+                });
+            }
+            ControlFlow::Continue(())
+        });
+        (!needs_more).then(|| Best {
+            maximum_match,
+            found: best.map(|best| (best.mapping, best.length)),
+        })
+    }
+}
+
 /// What the start of the typeahead is.
 enum Found {
     Nothing,
@@ -210,7 +299,7 @@ fn look_up(timed_out: bool) -> Found {
         let mode = mode_state();
         let mut first = i32::from(first_byte);
         let mut maximum_match = 0;
-        let mut best: Option<Candidate> = None;
+        let mut selected = None;
         let plug = bytes.starts_with(&[128, 253, 83]);
         if !mappings_off
             && (reovim_base::editor_globals::no_zero_mapping() == 0 || first_byte != b'0')
@@ -225,61 +314,30 @@ fn look_up(timed_out: bool) -> Found {
             if special == 0 {
                 first = language_of_key(first, mode & 24 == 0 && real_mode != 64, || mapped);
             }
-            // Made for the first candidate: most keys have none.
-            let mut typed: Option<TypedKeys> = None;
-            let mut needs_more = false;
-            mapping::visit_candidates(real_mode, first, |entry| {
-                let keys = entry.keys();
-                if keys.first().is_none_or(|&key| i32::from(key) != first)
-                    || entry.mode() & real_mode == 0
-                    || (entry.mode() & 32 != 0 && mapped != 0)
-                {
-                    return ControlFlow::Continue(());
-                }
-                let typed = typed.get_or_insert_with(|| TypedKeys::new(bytes, mapped, special));
-                let mut matched = typed.matched(keys);
-                // ASCII lead bytes cannot exceed a nonempty decoded cluster.
-                if !(0..128).contains(&first) && is_part_of_character(first, keys) {
-                    matched = 0;
-                }
-                if matched != keys.len() && matched != text.len() {
-                    maximum_match = maximum_match.max(matched);
-                    return ControlFlow::Continue(());
-                }
-                let script_allowed = flags[0] != 2 || keys.starts_with(&[128, 253, 82]);
-                let remappable = || flags[..matched].iter().all(|flag| flag & 5 == 0);
-                if !script_allowed || !(plug || remappable()) {
-                    return ControlFlow::Continue(());
-                }
-                if keys.len() > text.len() {
-                    if !timed_out && best.as_ref().is_none_or(|best| !best.nowait) {
-                        needs_more = true;
-                        return ControlFlow::Break(());
+            if mapping::may_start(real_mode, first) {
+                let typed = Typed {
+                    text,
+                    flags,
+                    mapped,
+                    first,
+                    plug,
+                    timed_out,
+                };
+                match typed.best_mapping(real_mode) {
+                    None => return Found::Incomplete { key: false },
+                    Some(best) => {
+                        maximum_match = best.maximum_match;
+                        selected = best.found.map(|(mapping, length)| Selected {
+                            mapping,
+                            length: length as i32,
+                            mapped: mapped.max(0),
+                            silent: typeahead.is_silent(),
+                        });
                     }
-                } else if best.as_ref().is_none_or(|best| {
-                    keys.len() > best.length
-                        || (keys.len() == best.length && !best.language && entry.mode() & 32 != 0)
-                }) {
-                    best = Some(Candidate {
-                        mapping: Rc::clone(entry),
-                        length: keys.len(),
-                        language: entry.mode() & 32 != 0,
-                        nowait: entry.action.nowait,
-                    });
                 }
-                ControlFlow::Continue(())
-            });
-            if needs_more {
-                return Found::Incomplete { key: false };
             }
         }
-        let best_length = best.as_ref().map_or(0, |best| best.length);
-        let selected = best.map(|best| Selected {
-            mapping: best.mapping,
-            length: best.length as i32,
-            mapped: mapped.max(0),
-            silent: typeahead.is_silent(),
-        });
+        let best_length = selected.as_ref().map_or(0, |best| best.length as usize);
         if (selected.is_none() || maximum_match > best_length)
             && (!mappings_off || reovim_base::editor_globals::allow_keys() != 0)
         {
@@ -331,6 +389,7 @@ fn record_waiting(typed: Range<usize>) {
 
 /// Puts the text of the mapping `selected` in the place of its keys; false after an error. An
 /// expression mapping may remove itself: `selected` keeps it alive.
+#[inline(never)]
 fn apply_mapping(selected: &Selected, depth: &mut i32) -> bool {
     use reovim_base::editor_globals as globals;
     let (mapping, keylen) = (&*selected.mapping, selected.length);
@@ -357,8 +416,9 @@ fn apply_mapping(selected: &Selected, depth: &mut i32) -> bool {
         globals::set_visual_select(false);
         buffer::insert_typeahead(&[128, 245, 88], -1, 0, true, false);
     }
-    // The other spelling as it is before an expression runs.
-    let alternate = mapping.alternate();
+    // The other spelling as it is before an expression runs. Only keys that can be mapped again are
+    // compared with it.
+    let alternate = (action.noremap == 0).then(|| mapping.alternate()).flatten();
     let evaluated;
     let replacement = if action.expression {
         evaluated = replacement_of_expression(action);

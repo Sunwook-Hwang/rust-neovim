@@ -29,7 +29,7 @@ use std::rc::Rc;
 pub(crate) mod table;
 pub use crate::script::LuaCallback;
 use table::Change;
-pub(crate) use table::{Action, Mapping, Place, visit_candidates};
+pub(crate) use table::{Action, Mapping, Place, may_start, visit_candidates};
 
 /// Safe Rust expansion context for `:map`/`:unmap`/`:abbrev` command-line completion,
 /// replacing `expand_mapmodes`, `expand_isabbrev`, and `expand_buffer` `SyncCell` globals.
@@ -2209,24 +2209,17 @@ fn find_abbreviation(
     let word = &line[start..column];
     let state = reovim_base::live_state::mode_state();
     let mut unescaped = Vec::new();
-    let found = [Place::current(), Place::Global]
-        .into_iter()
-        .find_map(|place| {
-            table::find(place, true, table::all_lists(true), |mapping| {
-                let mut keys = mapping.keys();
-                if keys.contains(&K_SPECIAL) {
-                    unescaped.clear();
-                    unescaped.extend_from_slice(keys);
-                    unescape_keys(&mut unescaped);
-                    keys = &unescaped;
-                }
-                abbrev_key_matches(mapping.mode(), state, keys, word)
-            })
-        })?;
-    Some(Abbreviation {
-        action: Rc::clone(&found.action),
-        characters,
-    })
+    let action = table::find_abbreviation(|mapping| {
+        let mut keys = mapping.keys();
+        if keys.contains(&K_SPECIAL) {
+            unescaped.clear();
+            unescaped.extend_from_slice(keys);
+            unescape_keys(&mut unescaped);
+            keys = &unescaped;
+        }
+        abbrev_key_matches(mapping.mode(), state, keys, word)
+    })?;
+    Some(Abbreviation { action, characters })
 }
 
 /// Replaces the abbreviation in `line` before `column`, if `character` ends one: its right side and
@@ -2262,7 +2255,7 @@ pub(crate) fn check_abbr_at(character: i32, at: reovim_base::Position, minimum: 
 fn replace_abbreviation(character: i32, found: &Abbreviation) {
     let action = &*found.action;
     let mut character = character;
-    let mut typed = Vec::new();
+    let mut typed = Vec::with_capacity(32);
     if character != CTRL_RBRACKET {
         let mut encoded = [0u8; 32];
         if let Some(length) = encode_abbr_trigger_special(character, &mut encoded) {

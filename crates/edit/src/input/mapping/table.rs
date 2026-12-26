@@ -9,6 +9,7 @@ use crate::value::expression::evaluator::parser::ScriptContext;
 use core::cell::{Cell, RefCell};
 use core::mem::{self, ManuallyDrop};
 use core::ops::{ControlFlow, Range};
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 use std::ffi::CString;
 use std::rc::{Rc, Weak};
@@ -149,6 +150,26 @@ impl Table {
             &mut self.mappings[index]
         }
     }
+
+    /// Adds a mapping, before all others of its list.
+    fn push(&mut self, abbreviation: bool, index: usize, mapping: Rc<Mapping>) {
+        if !abbreviation {
+            USED[index / 64].fetch_or(1 << (index % 64), Relaxed);
+        }
+        self.list_mut(abbreviation, index).push(mapping);
+    }
+}
+
+/// A bit for each list that can have a mapping, in any table. It is read for each key, and most keys
+/// start no mapping. A list that is empty again keeps its bit.
+static USED: [AtomicU64; LISTS / 64] = [const { AtomicU64::new(0) }; LISTS / 64];
+
+/// Whether a mapping of the modes `mode` can start with `first`.
+#[inline]
+pub(crate) fn may_start(mode: i32, first: i32) -> bool {
+    let index = list_of(mode, first);
+    USED.get(index / 64)
+        .is_some_and(|bits| bits.load(Relaxed) >> (index % 64) & 1 != 0)
 }
 
 struct Tables {
@@ -163,6 +184,16 @@ impl Tables {
             Place::Global => Some(&self.global),
             Place::Buffer(number) => self.buffers.get(usize::try_from(number).ok()?)?.as_deref(),
         }
+    }
+
+    /// The table of the current buffer.
+    #[inline]
+    fn current(&self) -> Option<&Table> {
+        // Most of the time no buffer has one, and this is asked for each key.
+        if self.buffers.is_empty() {
+            return None;
+        }
+        self.get(Place::current())
     }
 
     fn get_mut(&mut self, place: Place) -> Option<&mut Table> {
@@ -237,7 +268,7 @@ pub(super) fn change(
                         gone.push(list.remove(at));
                     } else if !abbreviation && target != index {
                         let mapping = list.remove(at);
-                        table.mappings[target].push(mapping);
+                        table.push(false, target, mapping);
                     }
                 }
             }
@@ -256,8 +287,7 @@ pub(super) fn add(place: Place, abbreviation: bool, mapping: &Rc<Mapping>) {
         tables
             .borrow_mut()
             .get_or_make(place)
-            .list_mut(abbreviation, index)
-            .push(Rc::clone(mapping));
+            .push(abbreviation, index, Rc::clone(mapping));
     });
 }
 
@@ -322,7 +352,6 @@ pub(super) fn matching(
 
 /// Shows `visit` the mappings whose keys can start with `first`: the ones of the current buffer, then
 /// the global ones, until it breaks. `visit` must not change a mapping.
-#[inline]
 pub(crate) fn visit_candidates(
     mode: i32,
     first: i32,
@@ -331,17 +360,36 @@ pub(crate) fn visit_candidates(
     let index = list_of(mode, first);
     TABLES.with(|tables| {
         let tables = tables.borrow();
-        for place in [Place::current(), Place::Global] {
-            let list = tables
-                .get(place)
-                .map_or(&[][..], |table| table.list(false, index));
-            for mapping in list.iter().rev() {
+        for table in [tables.current(), Some(&tables.global)]
+            .into_iter()
+            .flatten()
+        {
+            for mapping in table.list(false, index).iter().rev() {
                 if visit(mapping).is_break() {
                     return;
                 }
             }
         }
     });
+}
+
+/// What the first abbreviation that `pick` takes does: one of the current buffer, else a global
+/// one. `pick` must not change a mapping.
+pub(super) fn find_abbreviation(mut pick: impl FnMut(&Mapping) -> bool) -> Option<Rc<Action>> {
+    TABLES.with(|tables| {
+        let tables = tables.borrow();
+        for table in [tables.current(), Some(&tables.global)]
+            .into_iter()
+            .flatten()
+        {
+            for mapping in table.abbreviations.iter().rev() {
+                if pick(mapping) {
+                    return Some(Rc::clone(&mapping.action));
+                }
+            }
+        }
+        None
+    })
 }
 
 #[cfg(test)]
@@ -369,6 +417,22 @@ mod tests {
         };
         let keys = CString::new(keys).unwrap();
         Rc::new(Mapping::new(keys, Rc::new(action), mode, false))
+    }
+
+    #[test]
+    fn a_list_with_a_mapping_is_marked() {
+        let n = mapping(b"\x07x", 1);
+        add(Place::Global, false, &n);
+        assert!(may_start(1, 7));
+        assert!(!may_start(1, 300) && !may_start(1, -1));
+        // It moves to the list of the modes that it has now.
+        let mixed = mapping(b"\x06x", 1 | 8);
+        add(Place::Global, false, &mixed);
+        change(Place::Global, false, list_of(1, 6), |mapping| {
+            mapping.set_mode(8);
+            Change::Modes
+        });
+        assert!(may_start(8, 6));
     }
 
     #[test]
