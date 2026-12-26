@@ -440,8 +440,8 @@ impl Value {
     /// Allocates a Vimscript `Dict` into this `Value` slot and returns a mutable handle.
     #[inline]
     pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
-        let d = Dict::alloc_new(1);
-        self.set_payload(TypedPayload::Dict(d));
+        let d = Dict::alloc_new(0);
+        self.set_payload(TypedPayload::Dict(OwnedDict::share(d).into_raw()));
         Some(DictMut(d))
     }
 
@@ -2328,10 +2328,6 @@ impl Chained for Dict {
         &chain::DICTS
     }
 }
-kernel!(dict_free, reovim_tv_dict_free, (d: *mut Dict) -> (), {
-    // SAFETY: the caller gives up the live dictionary, so its last reference goes here.
-    unsafe { (*d).refs = 1; drop(OwnedDict::from_raw(d)); }
-});
 kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
     // SAFETY: scope/function-name validation remains a host service before hash mutation.
     unsafe {

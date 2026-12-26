@@ -1239,9 +1239,9 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                                 }
                                 DICT_OBJECT => {
                                     if props.string_keys == 0 {
-                                        let dict = value::Dict::alloc_new(1);
+                                        let mut dict = value::owned::OwnedDict::new();
                                         dict.lua_ref = reference;
-                                        *current.value = Value::new(TypedPayload::Dict(dict));
+                                        *current.value = dict.into();
                                     } else {
                                         current.special = props.string_with_nul;
                                         if current.special {
@@ -1255,9 +1255,9 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                                             (*(*current.value).data.list.ptr()).lua_ref = reference;
                                             current.length = props.string_keys;
                                         } else {
-                                            let dict = value::Dict::alloc_new(1);
+                                            let mut dict = value::owned::OwnedDict::new();
                                             dict.lua_ref = reference;
-                                            *current.value = Value::new(TypedPayload::Dict(dict));
+                                            *current.value = dict.into();
                                         }
                                         current.container = true;
                                         current.index = lua.get_top();
