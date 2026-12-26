@@ -1,5 +1,5 @@
 //! Buffer replacement/append and window state preserve live autocmd boundaries.
-use super::{EntryKey, List, Stack, properties, render, retired, window_state};
+use super::{EntryKey, List, ListHandle, Stack, properties, render, retired, window_state};
 use crate::options::field;
 use crate::{
     storage::memline::Lines,
@@ -15,10 +15,10 @@ fn lines(b: *mut c_void) -> *mut Lines {
 pub(crate) fn reovim_qf_buffer_title(l: *const List) {
     // SAFETY: Caller passes null or a valid `List` on the editor main thread.
     unsafe {
-        if !l.is_null() && !(*l).contents.title.is_null() {
+        if let Some(title) = l.as_ref().and_then(|l| l.title()) {
             retired::set_internal_string_var(
                 c"w:quickfix_title".as_ptr().cast(),
-                (*l).contents.title,
+                title.as_ptr().cast_mut().cast(),
             );
         }
     }
@@ -149,27 +149,31 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
             }
             retired::u_clearallandblockfree(*crate::value::window::host::current_buf());
         }
-        if !l.is_null() && !(*l).contents.first.is_null() {
+        if let Some(l) = l.as_mut()
+            && !l.is_empty()
+        {
+            let l = ListHandle::new(l);
             let mut directory = [0u8; 4096];
             let mut n = if old.is_none() {
                 0
             } else {
                 (*lines(b)).count()
             };
-            let custom = render::reovim_qf_render_callback(l, win, n + 1, (*l).contents.count);
-            // The callback may have freed the entries.
-            let mut e = match old.map(EntryKey::get) {
-                None => (*l).contents.first,
-                Some(old) if old.is_null() || (*old).next.is_null() => old,
-                Some(old) => (*old).next,
+            let custom = render::reovim_qf_render_callback(l, win, n + 1);
+            // 'quickfixtextfunc' and messages can change the list: it is looked at again.
+            let mut at = match old {
+                None => Some(0),
+                Some(old) => old
+                    .is_there()
+                    .then(|| old.at + usize::from(l.with(|l| old.at + 1 < l.entries().len()))),
             };
             let mut custom_texts = custom.as_ref().map(|list| list.iter());
             let mut previous = -1;
             let live_buf = reovim_state::typed_refs::LiveBuffer::from_raw(b);
-            while n < (*l).contents.count && !e.is_null() {
-                let Some(live_buf) = live_buf else {
-                    break;
-                };
+            while let Some(place) = at
+                && let Some(live_buf) = live_buf
+                && l.with(|l| n < l.count() && place < l.entries().len())
+            {
                 let mut text = ptr::null();
                 if let Some(value) = custom_texts.as_mut().and_then(Iterator::next) {
                     text = retired::tv_get_string_chk(value);
@@ -179,20 +183,25 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
                 }
                 let custom_bytes =
                     (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes());
-                if render::reovim_qf_render_line(
-                    live_buf,
-                    n,
-                    &*e,
-                    &mut directory,
-                    custom_bytes,
-                    previous != (*e).buffer,
-                ) == 0
-                {
+                let shown = l.with(|l| {
+                    let e = l.entries().get(place)?;
+                    let first = previous != e.buffer;
+                    let done = render::reovim_qf_render_line(
+                        live_buf,
+                        n,
+                        e,
+                        &mut directory,
+                        custom_bytes,
+                        first,
+                    );
+                    done.then_some(e.buffer)
+                });
+                let Some(buffer) = shown else {
                     break;
-                }
-                previous = (*e).buffer;
+                };
+                previous = buffer;
                 n += 1;
-                e = (*e).next;
+                at = Some(place + 1);
             }
             if old.is_none() {
                 crate::storage::memline::reovim_ml_delete_current(n + 1, 0);
@@ -254,7 +263,7 @@ pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
             winid = w.handle();
         }
         super::reovim_qf_increment_busy();
-        let old = old.filter(|old| !old.get().is_null());
+        let old = old.filter(|old| old.is_there());
         let mut save = AutoCommandSave::default();
         if old.is_none() {
             crate::autocmd::context::aucmd_prepbuf(&raw mut save, b);

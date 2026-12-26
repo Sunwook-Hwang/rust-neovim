@@ -1,5 +1,5 @@
 //! Help search keeps regex, option restoration and location-list ownership connected.
-use super::{List, Stack, buffer, command, flow, intake, jump, open, properties, retired};
+use super::{ListHandle, Stack, buffer, command, flow, intake, jump, open, properties, retired};
 use crate::{
     autocmd::dispatch,
     ex_command::ExCommand,
@@ -70,11 +70,13 @@ fn location(new: &mut bool) -> *mut Stack {
     }
     list
 }
-fn file(list: *mut List, name: &CStr, m: &mut Match) {
-    let name = name.as_ptr().cast_mut().cast::<u8>();
+fn file(list: ListHandle, name: &CStr, m: &mut Match) {
     // SAFETY: Caller supplies live `list` and NUL-terminated `name` on the editor main thread.
     unsafe {
-        let fd = crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast());
+        let fd = crate::filesystem::descriptors::reovim_os_fopen(
+            name.as_ptr().cast(),
+            c"r".as_ptr().cast(),
+        );
         if fd.is_null() {
             return;
         }
@@ -86,28 +88,18 @@ fn file(list: *mut List, name: &CStr, m: &mut Match) {
             if regex::reovim_vim_regexec_string(m, io, 0, false) {
                 let io_slice = core::slice::from_raw_parts_mut(io, 1025);
                 trim_trailing_signed_ws(io_slice);
-                if flow::reovim_qf_add_entry(
-                    list,
-                    ptr::null_mut(),
-                    name,
-                    ptr::null_mut(),
-                    0,
-                    io,
+                let start = m.start[0].offset_from(io) as i32;
+                let new = flow::NewEntry {
+                    name: Some(name),
+                    text: CStr::from_ptr(io.cast()).to_owned().into(),
                     line,
-                    0,
-                    m.start[0].offset_from(io) as i32 + 1,
-                    m.end[0].offset_from(io) as i32 + 1,
-                    0,
-                    ptr::null_mut(),
-                    0,
-                    1,
-                    ptr::null_mut(),
-                    1,
-                ) == 0
-                {
-                    reovim_base::editor_globals::set_got_int(true);
-                    break;
-                }
+                    column: start + 1,
+                    end_column: m.end[0].offset_from(io) as i32 + 1,
+                    kind: 1,
+                    valid: true,
+                    ..flow::NewEntry::default()
+                };
+                flow::reovim_qf_add_entry(list, new);
             }
             line = line.wrapping_add(1);
             crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
@@ -115,7 +107,7 @@ fn file(list: *mut List, name: &CStr, m: &mut Match) {
         crate::ffi::libc_ext::fclose(fd);
     }
 }
-fn directory(list: *mut List, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
+fn directory(list: ListHandle, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
     let Some(glob) = help_glob(dir) else {
         return;
     };
@@ -131,7 +123,7 @@ fn directory(list: *mut List, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
         }
     }
 }
-fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
+fn runtime(list: ListHandle, m: &mut Match, lang: Option<&[u8]>) {
     let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
     for path in option_parts(runtimepath.to_bytes()).at_most(4095) {
         if reovim_base::editor_globals::got_int() {
@@ -185,11 +177,10 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
         if updated {
             super::reovim_qf_new_list(s, command::title_of(e.line()).as_ptr().cast());
             let list = (*s).current_list_ptr();
-            runtime(list, &mut m, language.as_deref());
+            runtime(ListHandle::new(&mut *list), &mut m, language.as_deref());
             regex::boundaries::reovim_regex_free_program(m.prog);
             (*list).contents.none_valid = false;
-            (*list).contents.current = (*list).contents.first;
-            (*list).contents.index = 1;
+            (*list).select_first();
             (*list).bump_changed();
         }
         options::restore_cpoptions(blank_cpo);

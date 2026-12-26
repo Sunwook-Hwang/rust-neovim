@@ -35,7 +35,6 @@ pub struct Fields {
     pub pattern: Vec<u8>,
     pub number: i32,
     pub kind: i8,
-    pub user: *mut crate::value::Value,
     pub valid: bool,
 }
 
@@ -55,7 +54,6 @@ impl Fields {
             pattern: vec![0u8; COMMAND_SIZE + 1],
             number: -1,
             kind: 0,
-            user: ptr::null_mut(),
             valid: false,
         }
     }
@@ -83,23 +81,18 @@ impl Fields {
     }
 
     #[inline]
-    pub(super) fn filename_ptr(&mut self) -> *mut u8 {
-        self.filename.as_mut_ptr()
+    pub(super) fn module(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.module).unwrap_or(c"")
     }
 
     #[inline]
-    pub(super) fn module_ptr(&mut self) -> *mut u8 {
-        self.module.as_mut_ptr()
+    pub(super) fn message(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.message).unwrap_or(c"")
     }
 
     #[inline]
-    pub(super) fn message_ptr(&mut self) -> *mut u8 {
-        self.message.as_mut_ptr()
-    }
-
-    #[inline]
-    pub(super) fn pattern_ptr(&mut self) -> *mut u8 {
-        self.pattern.as_mut_ptr()
+    pub(super) fn pattern(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.pattern).unwrap_or(c"")
     }
 
     /// Copies `src` into `self.message` (growing if needed), always NUL-terminating.

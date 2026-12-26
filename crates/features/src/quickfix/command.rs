@@ -88,18 +88,13 @@ fn current_list<R>(cmdidx: i32, read: impl FnOnce(&List) -> R) -> Option<R> {
 }
 
 pub(crate) fn reovim_qf_command_size(cmdidx: i32) -> usize {
-    current_list(cmdidx, |l| l.count as usize).unwrap_or(0)
+    current_list(cmdidx, |l| l.entries().len()).unwrap_or(0)
 }
 
 pub(crate) fn reovim_qf_command_valid_size(cmdidx: i32) -> usize {
     let by_file = !(cmdidx == IDS[0] || cmdidx == IDS[1]);
     current_list(cmdidx, |l| {
-        count_valid_entries(
-            EntryNode::list_nodes(l).first,
-            l.count,
-            by_file,
-            reovim_base::editor_globals::got_int,
-        )
+        count_valid_entries(l.entries(), by_file, reovim_base::editor_globals::got_int)
     })
     .unwrap_or(0)
 }
@@ -119,7 +114,7 @@ pub(crate) fn reovim_qf_command_valid_index(cmdidx: i32) -> i32 {
             return 1;
         }
         assert!(l.index >= 0);
-        count_valid_index(EntryNode::list_nodes(l).first, l.index as usize, by_file)
+        count_valid_index(l.entries(), l.index as usize, by_file)
     })
     .unwrap_or(1)
 }

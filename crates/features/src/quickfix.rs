@@ -29,25 +29,56 @@ use core::{
     sync::atomic::Ordering,
 };
 use reovim_state::typed_refs::{FieldOffset, LiveWindowMut, WindowTag, win};
-#[repr(C)]
+use std::ffi::CString;
+/// A value that is cleared when its owner goes.
+#[derive(Default)]
+pub struct HeldValue(Value);
+
+impl HeldValue {
+    /// A copy of `value`. One that is no value at all gives an error message, as in nvim.
+    pub(super) fn copy_of(value: &Value) -> Self {
+        Self(value.duplicate())
+    }
+}
+
+impl Drop for HeldValue {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl Deref for HeldValue {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl DerefMut for HeldValue {
+    fn deref_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
+}
+
+#[derive(Default)]
 pub struct Entry {
-    pub next: *mut Entry,
-    pub previous: *mut Entry,
     pub line: i32,
     pub end_line: i32,
     pub buffer: i32,
     pub column: i32,
     pub end_column: i32,
     pub number: i32,
-    pub module: *mut u8,
-    pub filename: *mut u8,
-    pub pattern: *mut u8,
-    pub text: *mut u8,
+    pub module: Option<CString>,
+    /// The name, when it is not the one of the buffer.
+    pub filename: Option<CString>,
+    pub pattern: Option<CString>,
+    pub text: CString,
+    pub user: HeldValue,
     pub visual: i8,
-    pub cleared: i8,
     pub kind: i8,
-    pub user: Value,
-    pub valid: i8,
+    /// Its line was deleted.
+    pub cleared: bool,
+    pub valid: bool,
 }
 /// A list of a stack, or an empty one. It is only the handle of its contents: a new list on a full
 /// stack gives the handles, not the lists, to the places before.
@@ -81,18 +112,18 @@ impl DerefMut for List {
 pub struct ListContents {
     pub id: u32,
     pub kind: i32,
-    pub first: *mut Entry,
-    pub last: *mut Entry,
-    pub current: *mut Entry,
-    pub count: i32,
+    entries: Vec<Entry>,
+    /// The place of the current entry in `entries`.
+    pub current: usize,
+    /// The number of the current entry, 0 while no valid one was added.
     pub index: i32,
     pub none_valid: bool,
     pub has_user: bool,
-    pub title: *mut u8,
-    pub context: *mut Value,
+    title: Option<CString>,
+    pub context: Option<HeldValue>,
     pub callback: Callback,
-    pub directories: Vec<std::ffi::CString>,
-    pub files: Vec<std::ffi::CString>,
+    pub directories: Vec<CString>,
+    pub files: Vec<CString>,
     pub multiline: bool,
     pub ignore: bool,
     pub scan: bool,
@@ -106,15 +137,13 @@ impl Default for ListContents {
         Self {
             id: 0,
             kind: 0,
-            first: ptr::null_mut(),
-            last: ptr::null_mut(),
-            current: ptr::null_mut(),
-            count: 0,
+            entries: Vec::new(),
+            current: 0,
             index: 0,
             none_valid: false,
             has_user: false,
-            title: ptr::null_mut(),
-            context: ptr::null_mut(),
+            title: None,
+            context: None,
             callback: Callback::None,
             directories: Vec::new(),
             files: Vec::new(),
@@ -180,39 +209,42 @@ struct EntryKey {
     list: ListHandle,
     id: u32,
     freed: u32,
-    entry: *mut Entry,
+    at: usize,
 }
 
 impl EntryKey {
-    /// The key of `entry`, which is null or an entry of `list`.
-    fn new(list: &mut List, entry: *mut Entry) -> Self {
+    /// The key of the entry at the place `at` of `list`.
+    fn new(list: &mut List, at: usize) -> Self {
         Self {
             id: list.id,
             freed: list.freed,
-            entry,
+            at,
             list: ListHandle::new(list),
         }
     }
 
     /// Whether the entry is still there: its list was not freed, and no other is in its place.
     fn is_in(self, list: &List) -> bool {
-        list.id == self.id && list.freed == self.freed
+        list.id == self.id && list.freed == self.freed && self.at < list.entries.len()
     }
 
-    /// The entry, or null when it is gone.
-    fn get(self) -> *mut Entry {
-        if self.list.with(|list| self.is_in(list)) {
-            self.entry
-        } else {
-            ptr::null_mut()
-        }
+    /// Whether the entry is not gone.
+    fn is_there(self) -> bool {
+        self.list.with(|list| self.is_in(list))
+    }
+
+    /// Lends the entry for `f`, which must not run autocommands or other editor callbacks; `None`
+    /// when it is gone.
+    fn with<R>(self, f: impl FnOnce(&mut Entry) -> R) -> Option<R> {
+        self.list
+            .with(|list| self.is_in(list).then(|| f(&mut list.entries[self.at])))
     }
 
     /// Makes the entry, which has number `index`, the current one of its list.
     fn make_current(self, index: i32) {
         self.list.with(|list| {
             if self.is_in(list) {
-                list.current = self.entry;
+                list.current = self.at;
                 list.index = index;
             }
         });
@@ -294,7 +326,39 @@ impl ListContents {
     /// Returns `true` if the list contains no quickfix entries.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.count <= 0
+        self.entries.is_empty()
+    }
+
+    /// How many entries it has.
+    #[inline]
+    pub fn count(&self) -> i32 {
+        self.entries.len() as i32
+    }
+
+    /// Its entries, in their order.
+    #[inline]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// Makes the first entry the current one.
+    fn select_first(&mut self) {
+        self.current = 0;
+        self.index = 1;
+    }
+
+    /// Adds `entry` at the end. The first valid one becomes the current one.
+    fn push(&mut self, entry: Entry) {
+        if self.entries.is_empty() {
+            self.current = 0;
+            self.index = 0;
+        }
+        let valid = entry.valid;
+        self.entries.push(entry);
+        if self.index == 0 && valid {
+            self.current = self.entries.len() - 1;
+            self.index = self.count();
+        }
     }
 
     /// Returns `true` if the list has at least one valid quickfix entry.
@@ -309,13 +373,11 @@ impl ListContents {
         self.changed = self.changed.wrapping_add(1);
     }
 
-    /// Resets item-level list state after linked entries have been freed.
+    /// Resets item-level list state after the entries have been freed.
     #[inline]
     pub fn reset_items_state(&mut self) {
-        self.first = ptr::null_mut();
-        self.current = ptr::null_mut();
+        self.current = 0;
         self.index = 0;
-        self.last = ptr::null_mut();
         self.none_valid = true;
         self.directories.clear();
         self.files.clear();
@@ -324,83 +386,37 @@ impl ListContents {
         self.scan = false;
     }
 
-    /// Frees all linked entries owned by this quickfix list and resets item-level state.
+    /// Frees all entries and resets item-level state.
     pub(crate) fn free_items(&mut self) {
-        // SAFETY: `self` is a live `List` whose linked entries are owned by quickfix.
-        unsafe {
-            let mut stop = false;
-            while self.count != 0 && !self.first.is_null() {
-                let e = self.first;
-                let next = (*e).next;
-                if !stop {
-                    for ptr in [(*e).filename, (*e).module, (*e).text, (*e).pattern] {
-                        crate::allocation::xfree(ptr.cast());
-                    }
-                    (*e).user.clear();
-                    stop = e == next;
-                    crate::allocation::xfree(e.cast());
-                    if stop {
-                        self.count = 1;
-                    } else {
-                        self.first = next;
-                    }
-                }
-                self.count -= 1;
-            }
-        }
+        self.entries = Vec::new();
         self.freed = self.freed.wrapping_add(1);
         self.reset_items_state();
     }
 
     /// The title.
     pub(crate) fn title(&self) -> Option<&CStr> {
-        // SAFETY: the title is null or a NUL-terminated text that the list owns.
-        (!self.title.is_null()).then(|| unsafe { CStr::from_ptr(self.title.cast()) })
+        self.title.as_deref()
     }
 
-    /// Replaces this list's owned title with a copy of `text` (or clears it when `None`).
+    /// Replaces this list's title with a copy of `text` (or clears it when `None`).
     pub(crate) fn set_title(&mut self, text: Option<&CStr>) {
-        // SAFETY: `self.title` is null or an `xmalloc`-owned C string; when `text` is `Some`,
-        // `xmalloc` returns `len + 1` writable bytes preserving the extra trailing NUL.
-        unsafe {
-            crate::allocation::xfree(self.title.cast());
-            self.title = ptr::null_mut();
-            let Some(text) = text else {
-                return;
-            };
-            let bytes = text.to_bytes();
-            let len = bytes.len() + 1;
-            let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
-            // The length includes the source terminator; keep the extra allocated NUL.
-            let buf = core::slice::from_raw_parts_mut(p, len + 1);
-            buf[..bytes.len()].copy_from_slice(bytes);
-            buf[bytes.len()] = 0;
-            buf[len] = 0;
-            self.title = p;
-        }
+        self.title = text.map(CStr::to_owned);
     }
 
     /// Frees all items, title, context, and callback owned by this quickfix list.
     pub(crate) fn clear(&mut self) {
         self.free_items();
-        // SAFETY: `self` is a live `List` whose owned title and context follow the quickfix lifetime contract.
-        unsafe {
-            crate::allocation::xfree(self.title.cast());
-            value::reovim_tv_free(self.context);
-        }
+        self.title = None;
+        self.context = None;
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut self.callback);
-        self.title = ptr::null_mut();
-        self.context = ptr::null_mut();
         self.id = 0;
         self.changed = 0;
     }
 
-    /// Returns a NUL-terminated pointer to the current top directory on the `%D`/`%X` stack, or null.
+    /// The directory that the last `%D` line entered.
     #[inline]
-    pub fn current_directory_ptr(&self) -> *mut u8 {
-        self.directories
-            .last()
-            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut().cast())
+    pub fn current_directory(&self) -> Option<&CStr> {
+        self.directories.last().map(CString::as_c_str)
     }
 }
 
@@ -689,21 +705,14 @@ fn adjusted_current_after_pop(current: i32, new_count: i32) -> i32 {
         current - 1
     }
 }
-pub(super) fn try_shorten_fname(path: *mut u8) -> *mut u8 {
-    if path.is_null() {
-        return path;
-    }
+/// The part of `path` after the working directory, or all of it.
+pub(super) fn try_shorten_fname(path: &CStr) -> &CStr {
     let mut dir = [0u8; 4096];
-    // SAFETY: `path` is a NUL-terminated path pointer and `dir` is a 4096-byte scratch buffer.
-    unsafe {
-        if let Ok(dir) = crate::runtime_rs::uv::os::current_dir(&mut dir) {
-            let suffix = crate::paths::native::name_in_directory(path, dir);
-            if !suffix.is_null() && !CStr::from_ptr(suffix.cast()).is_empty() {
-                return suffix;
-            }
-        }
-    }
-    path
+    crate::runtime_rs::uv::os::current_dir(&mut dir)
+        .ok()
+        .and_then(|dir| crate::paths::native::text_in_directory(path, dir))
+        .filter(|suffix| !suffix.is_empty())
+        .unwrap_or(path)
 }
 /// # Safety
 /// `list` is a valid mutable `List` whose owned title, context, callback, and items may be freed.
@@ -837,13 +846,13 @@ pub extern "C" fn reovim_qf_resize_global(n: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{EntryKey, List, ListContents, ListHandle, Slot, Stack, StackKind};
+    use super::{Entry, EntryKey, List, ListContents, ListHandle, Slot, Stack, StackKind};
     use core::ptr;
 
-    fn make_list(id: u32, count: i32, none_valid: bool) -> List {
+    fn make_list(id: u32, count: usize, none_valid: bool) -> List {
         List::from(ListContents {
             id,
-            count,
+            entries: (0..count).map(|_| Entry::default()).collect(),
             none_valid,
             ..ListContents::default()
         })
@@ -858,7 +867,7 @@ mod tests {
         let mut empty = make_list(1, 0, false);
         assert!(empty.is_empty());
         assert!(!empty.is_valid());
-        assert!(empty.current_directory_ptr().is_null());
+        assert!(empty.current_directory().is_none());
 
         let invalid = make_list(2, 3, true);
         assert!(!invalid.is_empty());
@@ -1003,18 +1012,17 @@ mod tests {
     fn a_new_list_on_a_full_stack_takes_the_place_of_the_last_one() {
         let mut stack = stack_of(1..4, 3);
         let place = stack.current_list_ptr();
-        let key = EntryKey::new(
-            stack.current_slot_mut().expect("a list"),
-            ptr::dangling_mut(),
-        );
-        assert!(!key.get().is_null());
+        let list = stack.current_slot_mut().expect("a list");
+        list.push(Entry::default());
+        let key = EntryKey::new(list, 0);
+        assert!(key.is_there());
         stack.prepare_new_list().expect("a list").id = 4;
         assert_eq!(
             stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(),
             [2, 3, 4]
         );
         assert_eq!(stack.current_list_ptr(), place);
-        assert!(key.get().is_null());
+        assert!(!key.is_there());
     }
 
     #[test]
@@ -1022,7 +1030,9 @@ mod tests {
         let mut stack = stack_of(1..5, 4);
         let mut place = |at| ListHandle::new(stack.slot_mut(at).expect("a place"));
         let (first, last) = (place(0), place(3));
-        let key = EntryKey::new(stack.slot_mut(3).expect("a list"), ptr::dangling_mut());
+        let list = stack.slot_mut(3).expect("a list");
+        list.push(Entry::default());
+        let key = EntryKey::new(list, 0);
         assert!(stack.resize(2));
         assert_eq!(
             stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(),
@@ -1031,10 +1041,10 @@ mod tests {
         assert_eq!(stack.slots().len(), 2);
         assert_eq!(stack.current_list_ptr(), last.as_ptr());
         assert_eq!(stack.index_of(last), Some(1));
-        assert!(!key.get().is_null());
+        assert!(key.is_there());
         assert!(stack.index_of(first).is_some_and(|at| at >= stack.count));
         stack.slot_mut(1).expect("a list").free_items();
-        assert!(key.get().is_null());
+        assert!(!key.is_there());
         assert!(stack.resize(9));
         assert_eq!(stack.slots().len(), 9);
         assert_eq!(stack.lists().len(), 2);

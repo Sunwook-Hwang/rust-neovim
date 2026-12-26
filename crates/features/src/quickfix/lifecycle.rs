@@ -135,10 +135,10 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
     // SAFETY: `s` is a live `Stack` on the editor main thread during GC marking.
     unsafe {
         for l in s.slots_mut() {
-            if !l.context.is_null()
-                && TypvalRef::from_ref(&*l.context).is_complex()
+            if let Some(context) = &mut l.context
+                && TypvalRef::from_ref(context).is_complex()
                 && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
-                    l.context,
+                    &raw mut **context,
                     id,
                     ptr::null_mut(),
                     ptr::null_mut(),
@@ -152,12 +152,13 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
         }
         for l in s.slots_mut() {
             if l.has_user {
-                let mut e = l.first;
-                let mut n = 1;
-                while !reovim_base::editor_globals::got_int() && n <= l.count && !e.is_null() {
-                    if TypvalRef::from_ref(&(*e).user).is_complex()
+                for e in &mut l.entries {
+                    if reovim_base::editor_globals::got_int() {
+                        break;
+                    }
+                    if TypvalRef::from_ref(&e.user).is_complex()
                         && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
-                            &raw mut (*e).user,
+                            &raw mut *e.user,
                             id,
                             ptr::null_mut(),
                             ptr::null_mut(),
@@ -165,8 +166,6 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
                     {
                         return true;
                     }
-                    n += 1;
-                    e = (*e).next;
                 }
             }
         }

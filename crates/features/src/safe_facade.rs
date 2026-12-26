@@ -310,16 +310,17 @@ impl<'a> DictRef<'a> {
         self.0.text_ptr(key)
     }
 
-    /// A copy of the text under `key`, which the caller frees, or null without such a key.
+    /// What `read` makes of the text under `key`: of "" for a value that has no text, after the
+    /// error message.
     #[inline(always)]
-    pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
-        self.0.text_copy(key)
+    pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&CStr) -> R) -> Option<R> {
+        self.0.with_text(key, read)
     }
 
-    /// A copy of the value under `key`.
+    /// The value under `key`.
     #[inline(always)]
-    pub fn value_copy(&self, key: &[u8]) -> Option<Value> {
-        self.0.find_value(key).map(Value::duplicate)
+    pub fn value(&self, key: &[u8]) -> Option<&'a Value> {
+        self.0.find_value(key)
     }
 }
 

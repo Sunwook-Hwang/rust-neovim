@@ -1,11 +1,12 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
 use super::{Entry, List, Stack, control, retired};
 use crate::safe_facade::{DictRef, TypvalRef};
-use crate::value::{self, Dict, List as Values, Value, window};
+use crate::value::{self, Dict, List as Values, window};
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_state::typed_refs::LiveWindow;
 
 pub(super) fn ll_window(w: LiveWindow<'_>) -> bool {
@@ -79,37 +80,31 @@ fn filewinid_val(w: Option<LiveWindow<'_>>, s: &Stack) -> i32 {
     }
 }
 
-fn entry(ent: &Entry, list: &mut Values) -> i32 {
-    // SAFETY: `ent` is a valid `qfline_T` and `list` is a valid `list_T*`.
-    unsafe {
-        let mut n = ent.buffer;
-        if n != 0 && window::reovim_buflist_findnr(n).is_null() {
-            n = 0;
-        }
-        let text = |text: *const u8| match text.is_null() {
-            true => c"",
-            false => CStr::from_ptr(text.cast()),
-        };
-        let d = Dict::alloc_new(0);
-        let complete = d.add_number(b"bufnr", i64::from(n))
-            && d.add_number(b"lnum", i64::from(ent.line))
-            && d.add_number(b"end_lnum", i64::from(ent.end_line))
-            && d.add_number(b"col", i64::from(ent.column))
-            && d.add_number(b"end_col", i64::from(ent.end_column))
-            && d.add_number(b"vcol", ent.visual as i64)
-            && d.add_number(b"nr", i64::from(ent.number))
-            && d.add_text(b"module", Some(text(ent.module)))
-            && d.add_text(b"pattern", Some(text(ent.pattern)))
-            && d.add_text(b"text", Some(text(ent.text)))
-            && d.add_bytes(b"type", &[ent.kind as u8])
-            && (ent.user.kind == 0 || d.add_copy(b"user_data", &ent.user))
-            && d.add_number(b"valid", ent.valid as i64);
-        if !complete {
-            std::process::abort();
-        }
-        list.append_dict(d);
-        1
+/// Appends the dictionary that describes `ent` to `list`.
+fn entry(ent: &Entry, list: &mut Values) {
+    let buffer = if BufferNumber::from(ent.buffer).is_live() {
+        ent.buffer
+    } else {
+        0
+    };
+    let d = Dict::alloc_new(0);
+    let complete = d.add_number(b"bufnr", i64::from(buffer))
+        && d.add_number(b"lnum", i64::from(ent.line))
+        && d.add_number(b"end_lnum", i64::from(ent.end_line))
+        && d.add_number(b"col", i64::from(ent.column))
+        && d.add_number(b"end_col", i64::from(ent.end_column))
+        && d.add_number(b"vcol", i64::from(ent.visual))
+        && d.add_number(b"nr", i64::from(ent.number))
+        && d.add_text(b"module", Some(ent.module.as_deref().unwrap_or(c"")))
+        && d.add_text(b"pattern", Some(ent.pattern.as_deref().unwrap_or(c"")))
+        && d.add_text(b"text", Some(&ent.text))
+        && d.add_bytes(b"type", &[ent.kind as u8])
+        && (ent.user.kind == 0 || d.add_copy(b"user_data", &ent.user))
+        && d.add_number(b"valid", i64::from(ent.valid));
+    if !complete {
+        std::process::abort();
     }
+    list.append_dict(d);
 }
 
 pub(crate) fn reovim_qf_export_errors(
@@ -130,43 +125,22 @@ pub(crate) fn reovim_qf_export_errors(
     let Some(l) = stack.get(index as usize) else {
         return 0;
     };
-    if l.count <= 0 {
+    if l.is_empty() {
         return 0;
     }
-    if selected > l.count {
-        return 1;
-    }
-    if selected > l.count / 2 {
-        let mut cur = super::adjacent::EntryNode::list_nodes(l).last;
-        for i in (selected..=l.count).rev() {
-            let Some(node) = cur else {
-                break;
-            };
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            if i == selected {
-                return entry(node.as_ref(), list);
-            }
-            cur = node.prev();
+    if selected > 0 {
+        if let Some(e) = l.entries().get(selected as usize - 1)
+            && !reovim_base::editor_globals::got_int()
+        {
+            entry(e, list);
         }
         return 1;
     }
-    let mut cur = super::adjacent::EntryNode::list_nodes(l).first;
-    let mut i = 1;
-    while !reovim_base::editor_globals::got_int() && i <= l.count {
-        let Some(node) = cur else {
+    for e in l.entries() {
+        if reovim_base::editor_globals::got_int() {
             break;
-        };
-        if selected > 0 {
-            if selected == i {
-                return entry(node.as_ref(), list);
-            }
-        } else if entry(node.as_ref(), list) == 0 {
-            return 0;
         }
-        i += 1;
-        cur = node.next();
+        entry(e, list);
     }
     1
 }
@@ -312,7 +286,7 @@ fn write_defaults(
 /// Pure Safe Rust quickfix entry index calculation and insertion.
 fn write_entry_index(l: &List, selected: i32, out: &mut Dict) -> i32 {
     let idx = if selected == 0 {
-        if l.count <= 0 { 0 } else { l.index }
+        if l.is_empty() { 0 } else { l.index }
     } else {
         selected
     };
@@ -320,12 +294,10 @@ fn write_entry_index(l: &List, selected: i32, out: &mut Dict) -> i32 {
 }
 
 fn write_context(l: &List, out: &mut Dict) -> i32 {
-    if l.context.is_null() {
+    let Some(context) = &l.context else {
         return i32::from(out.add_bytes(b"context", b""));
-    }
-    // SAFETY: `l.context` is a non-null owned `Value`.
-    let ctx = unsafe { &*l.context };
-    i32::from(out.add_copy(b"context", ctx))
+    };
+    i32::from(out.add_copy(b"context", context))
 }
 
 fn write_callback(l: &mut List, out: &mut Dict) -> i32 {
@@ -408,15 +380,11 @@ pub(crate) fn reovim_qf_query_properties(
                             break;
                         };
                         match bit {
-                            1 => {
-                                let title =
-                                    (!l.title.is_null()).then(|| CStr::from_ptr(l.title.cast()));
-                                i32::from(out.add_text(b"title", title))
-                            }
+                            1 => i32::from(out.add_text(b"title", l.title())),
                             16 => write_context(l, out),
                             32 => i32::from(out.add_number(b"id", l.id as i64)),
                             64 => write_entry_index(l, eidx, out),
-                            128 => i32::from(out.add_number(b"size", l.count as i64)),
+                            128 => i32::from(out.add_number(b"size", i64::from(l.count()))),
                             256 => i32::from(out.add_number(b"changedtick", l.changed as i64)),
                             2048 => write_callback(l, out),
                             _ => unreachable!(),

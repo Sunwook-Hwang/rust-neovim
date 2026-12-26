@@ -71,6 +71,14 @@ pub unsafe fn name_in_directory(full: *mut u8, dir: &CStr) -> *mut u8 {
     }
 }
 
+/// The part of `full` after the directory `dir`, when it is in it.
+pub fn text_in_directory<'a>(full: &'a CStr, dir: &CStr) -> Option<&'a CStr> {
+    let start = super::search::offset_in_directory(full, dir, PLATFORM)?;
+    full.to_bytes_with_nul()
+        .get(start..)
+        .and_then(|rest| CStr::from_bytes_with_nul(rest).ok())
+}
+
 pub fn adjust_slashes(_path: *mut u8) {}
 
 pub fn backslash_filenames() -> bool {

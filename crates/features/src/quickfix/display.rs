@@ -1,7 +1,8 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
-use super::{Entry, EntryKey, List, StackHandle, command, render, retired};
+use super::{Entry, EntryKey, ListHandle, StackHandle, command, render, retired};
 use crate::{ex_command::ExCommand, message, text, value::window};
-use core::{ffi::c_void, ptr};
+use core::ffi::{CStr, c_void};
+use reovim_base::buffer_store::BufferNumber;
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
 fn separator() {
@@ -131,115 +132,90 @@ fn format_qf_entry_prefix(dst: &mut [u8], index: i32, label: Option<&[u8]>) -> u
     pos
 }
 
-fn list_entry(e: &Entry, index: i32, selected: bool) {
-    // SAFETY: `e` is a valid quickfix `Entry` and editor globals/buffers are live on the main thread.
-    unsafe {
-        let io = retired::iobuff_ptr();
-        let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
-        let mut fname = ptr::null_mut();
-        let module = !e.module.is_null() && *e.module != 0;
-        if module {
-            let mod_bytes = core::ffi::CStr::from_ptr(e.module.cast()).to_bytes();
-            format_qf_entry_prefix(io_buf, index, Some(mod_bytes));
-        } else {
-            if e.buffer != 0 {
-                let b = window::reovim_buflist_findnr(e.buffer);
-                if let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) {
-                    fname = if e.filename.is_null() {
-                        buf_ref.read(reovim_state::typed_refs::buf::FNAME)
-                    } else {
-                        e.filename
-                    };
-                    if e.kind == 1 {
-                        fname = crate::paths::path_tail(fname);
-                    }
-                }
-            }
-            let fname_bytes =
-                (!fname.is_null()).then(|| core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
-            format_qf_entry_prefix(io_buf, index, fname_bytes);
-        }
-        let mut filtered = true;
-        if module {
-            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(e.module.cast()));
-        }
-        if filtered && !fname.is_null() {
-            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(fname.cast()));
-        }
-        if filtered && !e.pattern.is_null() {
-            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(e.pattern.cast()));
-        }
-        if filtered {
-            filtered = crate::message::filtered_cstr(core::ffi::CStr::from_ptr(e.text.cast()));
-        }
-        if filtered {
-            return;
-        }
-        if reovim_base::editor_globals::msg_col() > 0 {
-            message::reovim_msg_putchar(i32::from(b'\n'));
-        }
-        crate::message::msg_outtrans_bytes(
-            core::ffi::CStr::from_bytes_until_nul(io_buf)
-                .unwrap_or(c"")
-                .to_bytes(),
-            if selected {
-                FALLBACK[2]
-            } else {
-                retired::hl_file_id()
-            },
-            false,
-        );
-        if e.line != 0 {
-            separator();
-        }
-        let mut buf = render::ScratchBuf::take();
-        if e.line != 0 {
-            render::append_qf_range(&mut buf, e);
-        }
-        let mut type_buf = [0u8; 32];
-        let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
-        if type_len > 0 {
-            buf.extend_from_slice(&type_buf[..type_len]);
-        }
-        buf.push(0);
-        if buf[0] != 0 {
-            crate::message::msg_puts_hl_bytes(
-                core::ffi::CStr::from_bytes_until_nul(&buf)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-                retired::hl_line_id(),
-                false,
-            );
-        }
-        separator();
-        if !e.pattern.is_null() {
-            buf.clear();
-            render::append_collapsed_cstr(&mut buf, e.pattern);
-            buf.push(0);
-            crate::message::msg_puts_bytes(
-                core::ffi::CStr::from_bytes_until_nul(&buf)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-            );
-            separator();
-        }
-        crate::message::msg_puts_bytes(b" ");
-        buf.clear();
-        let value = if !fname.is_null() || e.line != 0 {
-            text::reovim_text_skipwhite(e.text)
-        } else {
-            e.text
-        };
-        render::append_collapsed_cstr(&mut buf, value);
-        buf.push(0);
-        crate::message::msg_prt_line_bytes(
-            core::ffi::CStr::from_bytes_until_nul(&buf)
-                .unwrap_or(c"")
-                .to_bytes(),
-            false,
-        );
-    }
+/// What `:clist` shows of an entry: one text, and where its parts end.
+struct ShownEntry {
+    label: usize,
+    position: usize,
+    /// `None` without a pattern.
+    pattern: Option<usize>,
+    has_line: bool,
 }
+
+/// Puts what is shown of `e` in `out`, or gives `None` when `:filter` takes it out.
+fn shown_entry(e: &Entry, index: i32, out: &mut Vec<u8>) -> Option<ShownEntry> {
+    let module = e.module.as_deref();
+    let buffer = BufferNumber::from(e.buffer)
+        .get()
+        .filter(|_| module.is_none() && e.buffer != 0);
+    let full = buffer.and_then(|b| b.read_cstr(reovim_state::typed_refs::buf::FNAME));
+    let name = buffer.and(e.filename.as_deref()).or(full).map(|name| {
+        let tail = crate::paths::native::path_tail_slice(name.to_bytes()).len();
+        let start = name.to_bytes().len() - tail;
+        if e.kind == 1 { &name[start..] } else { name }
+    });
+    let mut filtered = [module, name, e.pattern.as_deref(), Some(&*e.text)]
+        .into_iter()
+        .flatten();
+    if filtered.all(crate::message::filtered_cstr) {
+        return None;
+    }
+    out.clear();
+    let mut label = [0u8; retired::IOSIZE];
+    let label_len = format_qf_entry_prefix(&mut label, index, module.or(name).map(CStr::to_bytes));
+    out.extend_from_slice(&label[..label_len]);
+    if e.line != 0 {
+        render::append_qf_range(out, e);
+    }
+    let mut type_buf = [0u8; 32];
+    let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
+    out.extend_from_slice(&type_buf[..type_len]);
+    let position = out.len();
+    let pattern = e.pattern.as_deref().map(|pattern| {
+        render::append_collapsed_qf_text(out, pattern.to_bytes());
+        out.len()
+    });
+    let text = e.text.to_bytes();
+    let text = if name.is_some() || e.line != 0 {
+        render::skip_blanks(text)
+    } else {
+        text
+    };
+    render::append_collapsed_qf_text(out, text);
+    Some(ShownEntry {
+        label: label_len,
+        position,
+        pattern,
+        has_line: e.line != 0,
+    })
+}
+
+/// Prints an entry: `text` and `shown` come from [`shown_entry`].
+fn list_entry(shown: &ShownEntry, text: &[u8], selected: bool) {
+    if reovim_base::editor_globals::msg_col() > 0 {
+        message::reovim_msg_putchar(i32::from(b'\n'));
+    }
+    let highlight = if selected {
+        FALLBACK[2]
+    } else {
+        retired::hl_file_id()
+    };
+    crate::message::msg_outtrans_bytes(&text[..shown.label], highlight, false);
+    if shown.has_line {
+        separator();
+    }
+    if shown.position > shown.label {
+        let position = &text[shown.label..shown.position];
+        crate::message::msg_puts_hl_bytes(position, retired::hl_line_id(), false);
+    }
+    separator();
+    if let Some(end) = shown.pattern {
+        crate::message::msg_puts_bytes(&text[shown.position..end]);
+        separator();
+    }
+    crate::message::msg_puts_bytes(b" ");
+    crate::message::msg_prt_line_bytes(&text[shown.pattern.unwrap_or(shown.position)..], false);
+}
+
 /// `:clist` and `:llist`.
 pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
     // SAFETY: The selected stack and the list it shows are live on the editor main thread.
@@ -264,7 +240,7 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         let (first, last) = (range.first.unwrap_or(1), range.last.unwrap_or(-1));
         let l = (*s).current_list_ptr();
         let (first, last) =
-            resolve_list_range(plus, first, last, (*l).contents.index, (*l).contents.count);
+            resolve_list_range(plus, first, last, (*l).contents.index, (*l).count());
         // The names of all buffers, but not those that are already short.
         crate::fileio::retired::c_shorten_fnames(0);
         let (file_hl, sep_hl, line_hl) = retired::hl_id_ptrs();
@@ -283,19 +259,29 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         }
         let all = e.forceit != 0 || (*l).contents.none_valid;
         message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        let mut item = (*l).contents.first;
+        let l = ListHandle::new(&mut *l);
+        let mut text = render::ScratchBuf::take();
+        // A user interface in Lua sees the messages and can change the list.
+        let start = l.with(|l| (l.id, l.freed));
         let mut i = 1;
-        while !reovim_base::editor_globals::got_int() && i <= (*l).contents.count && !item.is_null()
+        while !reovim_base::editor_globals::got_int()
+            && l.with(|l| i <= l.count() && (l.id, l.freed) == start)
         {
-            let key = EntryKey::new(&mut *l, item);
-            if ((*item).valid != 0 || all) && first <= i && i <= last {
-                list_entry(&*item, i, i == (*l).contents.index);
+            let shown = l.with(|l| {
+                let e = &l.entries()[i as usize - 1];
+                if (e.valid || all) && first <= i && i <= last {
+                    shown_entry(e, i, &mut text).map(|shown| (shown, i == l.index))
+                } else {
+                    None
+                }
+            });
+            if let Some((shown, selected)) = shown {
+                list_entry(&shown, &text, selected);
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-            // A user interface in Lua sees the message and can free the list.
-            item = key.get().as_ref().map_or(ptr::null_mut(), |e| e.next);
             i += 1;
         }
+        drop(text);
         render::scratch_clear();
     }
 }
@@ -318,20 +304,21 @@ pub(super) fn reovim_qf_display_jump(
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }
         }
+        let count = s.with(|stack| stack.current_slot().map_or(0, |l| l.count()));
         // The redraw evaluates expressions of the user, which can free the entry.
-        let Some(e) = e.get().as_ref() else {
+        let there = e.with(|e| {
+            let mut header = [0u8; retired::IOSIZE];
+            let mut type_buf = [0u8; 32];
+            let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
+            let length =
+                format_qf_jump_header(&mut header, index, count, e.cleared, &type_buf[..type_len]);
+            buf.extend_from_slice(&header[..length]);
+            render::append_collapsed_qf_text(&mut buf, render::skip_blanks(e.text.to_bytes()));
+            buf.push(0);
+        });
+        if there.is_none() {
             return;
-        };
-        let io = retired::iobuff_ptr();
-        let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
-        let mut type_buf = [0u8; 32];
-        let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
-        let count = s.with(|stack| stack.current_slot().map_or(0, |l| l.count));
-        let length =
-            format_qf_jump_header(io_buf, index, count, e.cleared != 0, &type_buf[..type_len]);
-        buf.extend_from_slice(&io_buf[..length]);
-        render::append_collapsed_cstr(&mut buf, text::reovim_text_skipwhite(e.text));
-        buf.push(0);
+        }
         let scroll = reovim_base::editor_globals::msg_scroll();
         if (*crate::value::window::host::current_buf()).cast_const() == old
             && (*field::<crate::value::mbyte::Position>(

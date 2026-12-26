@@ -1,5 +1,5 @@
 //! Internal grep keeps file loading, matching, list invalidation and jump ownership connected.
-use super::{List, Stack, buffer, command, dummy, flow, intake, jump, retired, window_state};
+use super::{ListHandle, Stack, buffer, command, dummy, flow, intake, jump, retired, window_state};
 use crate::{
     autocmd::{context, dispatch},
     ex_command::ExCommand,
@@ -267,45 +267,40 @@ fn valid(win: Option<LiveWindow<'_>>, s: &mut Stack, id: u32, title: Option<&CSt
     s.restore(id)
 }
 
+/// A copy of line `line`: the autocommands of a new buffer can change it.
+fn line_text(b: LiveBuffer<'_>, line: i32) -> CString {
+    memline::with_buf_line(b, line, |text| CString::new(text).unwrap_or_default())
+}
+
 fn record_match_entry(
-    list: *mut List,
-    name: *mut u8,
+    list: ListHandle,
+    name: &CStr,
     buf_nr: i32,
-    text: *mut u8,
+    text: CString,
     span: MatchSpan,
     maximum: &mut i32,
     found: &mut bool,
-) -> bool {
-    if flow::reovim_qf_add_entry(
-        list,
-        ptr::null_mut(),
-        name,
-        ptr::null_mut(),
-        buf_nr,
-        text,
-        span.lnum,
-        span.end_lnum,
-        span.col,
-        span.end_col,
-        0,
-        ptr::null_mut(),
-        0,
-        0,
-        ptr::null_mut(),
-        1,
-    ) == 0
-    {
-        return false;
-    }
+) {
+    let new = flow::NewEntry {
+        buffer: buf_nr,
+        name: Some(name),
+        text: text.into(),
+        line: span.lnum,
+        end_line: span.end_lnum,
+        column: span.col,
+        end_column: span.end_col,
+        valid: true,
+        ..flow::NewEntry::default()
+    };
+    flow::reovim_qf_add_entry(list, new);
     *found = true;
     *maximum -= 1;
-    true
 }
 
 #[allow(clippy::too_many_arguments)]
 fn match_line_regex(
-    list: *mut List,
-    name: *mut u8,
+    list: ListHandle,
+    name: &CStr,
     b: LiveBuffer<'_>,
     m: &mut MultiMatch,
     line: i32,
@@ -329,10 +324,10 @@ fn match_line_regex(
             ptr::null_mut(),
         ) > 0
         {
-            let text = memline::buf_line_ptr(b, m.start[0].line.wrapping_add(line));
+            let text = line_text(b, m.start[0].line.wrapping_add(line));
             let start = m.start[0];
             let end = m.end[0];
-            if !record_match_entry(
+            record_match_entry(
                 list,
                 name,
                 buf_nr,
@@ -345,10 +340,7 @@ fn match_line_regex(
                 },
                 maximum,
                 found,
-            ) {
-                reovim_base::editor_globals::set_got_int(true);
-                break;
-            }
+            );
             if *maximum == 0 {
                 break;
             }
@@ -366,8 +358,8 @@ fn match_line_regex(
 
 #[allow(clippy::too_many_arguments)]
 fn matches(
-    list: *mut List,
-    name: *mut u8,
+    list: ListHandle,
+    name: &CStr,
     b: &mut LiveBufferMut<'_>,
     pattern: &CStr,
     m: &mut MultiMatch,
@@ -433,7 +425,6 @@ fn matches(
                 );
             } else {
                 let mut col = 0i32;
-                let text = memline::buf_line_ptr(b.as_ref(), line);
                 let len = memline::buf_line_len(b.as_ref(), line);
                 let mut positions = [0u32; 1024];
                 while memline::with_buf_line(b.as_ref(), line, |text| {
@@ -443,11 +434,11 @@ fn matches(
                         &mut positions,
                     )
                 }) {
-                    if !record_match_entry(
+                    record_match_entry(
                         list,
                         name,
                         buf_nr,
-                        text,
+                        line_text(b.as_ref(), line),
                         MatchSpan {
                             lnum: line,
                             end_lnum: 0,
@@ -456,10 +447,7 @@ fn matches(
                         },
                         maximum,
                         &mut found,
-                    ) {
-                        reovim_base::editor_globals::set_got_int(true);
-                        break;
-                    }
+                    );
                     if *maximum == 0 || flags & VGR_GLOBAL == 0 {
                         break;
                     }
@@ -559,22 +547,19 @@ fn files(
             if reovim_base::editor_globals::got_int() || a.maximum <= 0 {
                 break;
             }
-            let raw_name = name.as_ptr().cast_mut().cast();
-            let fname = super::try_shorten_fname(raw_name);
+            let fname = super::try_shorten_fname(name);
             let now_time = crate::os_time::reovim_os_time() as i64;
             if now_time > seconds {
                 seconds = now_time;
-                display(core::ffi::CStr::from_ptr(fname.cast()));
+                display(fname);
             }
-            let mut b = window::buflist_findname_exp(
-                (!raw_name.is_null()).then(|| core::ffi::CStr::from_ptr(raw_name.cast())),
-            )
-            .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+            let mut b = window::buflist_findname_exp(Some(name))
+                .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
             let using_dummy = LiveBuffer::from_raw(b).is_none_or(|buf| !buf.is_loaded());
             if using_dummy {
                 duplicate = !b.is_null();
                 *redraw = true;
-                b = load(CStr::from_ptr(fname.cast()), &mut start, &mut now);
+                b = load(fname, &mut start, &mut now);
             }
             let Some(stack) = s.as_mut() else {
                 status = false;
@@ -587,16 +572,14 @@ fn files(
             id = stack.current_slot().map_or(0, |l| l.id);
             let Some(mut buf_live) = LiveBufferMut::from_raw(b) else {
                 if !reovim_base::editor_globals::got_int() {
-                    let fname_bytes = if fname.is_null() {
-                        &b"[NULL]"[..]
-                    } else {
-                        CStr::from_ptr(fname.cast()).to_bytes()
-                    };
-                    VimgrepError::CannotOpenFile(fname_bytes).emit();
+                    VimgrepError::CannotOpenFile(fname.to_bytes()).emit();
                 }
                 continue;
             };
-            let list = stack.current_list_ptr();
+            let Some(list) = stack.current_slot_mut().map(ListHandle::new) else {
+                status = false;
+                break;
+            };
             let pat_cstr = CStr::from_ptr(a.pattern.cast());
             let found = matches(
                 list,
@@ -720,8 +703,7 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                     && let Some(list) = stack.current_slot_mut()
                 {
                     list.none_valid = false;
-                    list.current = list.first;
-                    list.index = 1;
+                    list.select_first();
                     list.bump_changed();
                 }
                 buffer::reovim_qf_buffer_update(s, None);

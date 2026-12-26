@@ -1,6 +1,6 @@
 //! List initialization, copying and navigation keep live Native state boundaries.
 use super::{
-    Entry, EntryKey, List, ListHandle, Stack,
+    Entry, EntryKey, HeldValue, List, ListHandle, Stack,
     adjacent::EntryNode,
     flow,
     flow::NextLine,
@@ -57,8 +57,8 @@ pub(crate) fn reovim_qf_initialize(
                 adding = false;
             } else {
                 adding = true;
-                if (*list).contents.count > 0 {
-                    old = Some(EntryKey::new(&mut *list, (*list).contents.last));
+                if let Some(last) = (*list).entries().len().checked_sub(1) {
+                    old = Some(EntryKey::new(&mut *list, last));
                 }
             }
             let format = if ptr::eq(
@@ -105,16 +105,12 @@ pub(crate) fn reovim_qf_initialize(
                 if !failed {
                     if !state.has_file_error() {
                         if (*list).contents.index == 0 {
-                            (*list).contents.current = (*list).contents.first;
-                            (*list).contents.index = 1;
+                            (*list).select_first();
                             (*list).contents.none_valid = true;
                         } else {
                             (*list).contents.none_valid = false;
-                            if (*list).contents.current.is_null() {
-                                (*list).contents.current = (*list).contents.first;
-                            }
                         }
-                        result = (*list).contents.count;
+                        result = (*list).count();
                     } else {
                         crate::message::emsg_cstr(c"E47: Error while reading errorfile");
                         failed = true;
@@ -137,83 +133,55 @@ pub(crate) fn reovim_qf_initialize(
         result
     }
 }
-/// Copies all quickfix entries from `from` into `to`.
-pub(crate) fn reovim_qf_copy_entries(from: &List, to: &mut List) -> i32 {
-    // SAFETY: the entries of a list are live, and an entry without a name runs no autocommands.
-    unsafe {
-        let mut i = 1;
-        let mut entry = from.first;
-        while !reovim_base::editor_globals::got_int() && i <= from.count && !entry.is_null() {
-            if flow::reovim_qf_add_entry(
-                &raw mut *to,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                (*entry).module,
-                0,
-                (*entry).text,
-                (*entry).line,
-                (*entry).end_line,
-                (*entry).column,
-                (*entry).end_column,
-                (*entry).visual,
-                (*entry).pattern,
-                (*entry).number,
-                0,
-                &raw mut (*entry).user,
-                (*entry).valid,
-            ) == 0
-            {
-                return 0;
-            }
-            let last = to.last;
-            (*last).buffer = (*entry).buffer;
-            (*last).kind = (*entry).kind;
-            if from.current == entry {
-                to.current = last;
-            }
-            i += 1;
-            entry = (*entry).next;
-        }
-        1
+
+/// A copy of `entry` for the list of another window, which does not keep its file name.
+fn copy_entry(entry: &Entry) -> Entry {
+    Entry {
+        line: entry.line,
+        end_line: entry.end_line,
+        buffer: entry.buffer,
+        column: entry.column,
+        end_column: entry.end_column,
+        number: entry.number,
+        module: entry.module.clone(),
+        filename: None,
+        pattern: entry.pattern.clone(),
+        text: entry.text.clone(),
+        user: if entry.user.kind == 0 {
+            HeldValue::default()
+        } else {
+            HeldValue::copy_of(&entry.user)
+        },
+        visual: entry.visual,
+        kind: entry.kind,
+        cleared: false,
+        valid: entry.valid,
     }
 }
-/// Deep-copies a quickfix list (metadata, callback, context, and entries) into `to`.
-pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) -> i32 {
-    // SAFETY: the texts and values of a list are live and its own.
-    unsafe {
-        to.kind = from.kind;
-        to.none_valid = from.none_valid;
-        to.has_user = from.has_user;
-        to.count = 0;
-        to.index = 0;
-        to.first = ptr::null_mut();
-        to.last = ptr::null_mut();
-        to.current = ptr::null_mut();
-        to.title = if from.title.is_null() {
-            ptr::null_mut()
-        } else {
-            duplicate(from.title)
-        };
-        if !from.context.is_null() {
-            to.context = crate::allocation::xcalloc(1, core::mem::size_of::<Value>()).cast();
-            (*from.context).clone_into(&mut *to.context);
-        } else {
-            to.context = ptr::null_mut();
+
+/// Fills the empty list `to` with a copy of `from`, which gets an id of its own.
+pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) {
+    to.kind = from.kind;
+    to.none_valid = from.none_valid;
+    to.has_user = from.has_user;
+    to.set_title(from.title());
+    to.context = from.context.as_deref().map(HeldValue::copy_of);
+    to.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&from.callback);
+    to.entries.reserve_exact(from.entries.len());
+    for (at, entry) in from.entries().iter().enumerate() {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
-        (&raw mut to.callback).write(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-            &from.callback,
-        ));
-        if from.count != 0 && reovim_qf_copy_entries(from, to) == 0 {
-            return 0;
+        to.push(copy_entry(entry));
+        if from.current == at {
+            to.current = at;
         }
-        to.index = from.index;
-        to.id = super::next_list_id();
-        to.changed = 0;
-        if to.none_valid {
-            to.current = to.first;
-            to.index = 1;
-        }
-        1
+    }
+    to.index = from.index;
+    to.id = super::next_list_id();
+    to.changed = 0;
+    if to.none_valid {
+        to.select_first();
     }
 }
 /// # Safety
@@ -234,33 +202,14 @@ pub(crate) fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
         let mut index = 0;
         while index < (*source).count {
             (**slot).current = index;
-            if reovim_qf_copy_list(
+            reovim_qf_copy_list(
                 &*(*source).list_ptr_mut(index),
                 &mut *(**slot).list_ptr_mut(index),
-            ) == 0
-            {
-                super::reovim_qf_free_all(to);
-                return;
-            }
+            );
             index += 1;
         }
         (**slot).current = (*source).current;
     }
-}
-fn present_safe(list: &List, wanted: *const Entry, interrupted: impl Fn() -> bool) -> bool {
-    let mut i = 1;
-    let mut cur = EntryNode::list_nodes(list).first;
-    while !interrupted() && i <= list.count {
-        let Some(e) = cur else {
-            break;
-        };
-        if core::ptr::eq(e.as_ptr(), wanted) {
-            break;
-        }
-        i += 1;
-        cur = e.next();
-    }
-    i <= list.count
 }
 
 fn next_safe<'a>(
@@ -272,7 +221,7 @@ fn next_safe<'a>(
     let mut i = *index;
     let old = e.buffer();
     loop {
-        if i == list.count {
+        if i == list.count() {
             return None;
         }
         let next = e.next()?;
@@ -315,7 +264,7 @@ fn nth_valid_safe<'a>(
     dir: i32,
     index: &mut i32,
 ) -> Result<Option<EntryNode<'a>>, ()> {
-    let mut e = EntryNode::list_nodes(list).current;
+    let mut e = EntryNode::at(list.entries(), list.current);
     let mut i = list.index;
     let mut error = true;
     while n != 0 {
@@ -341,36 +290,27 @@ fn nth_valid_safe<'a>(
     Ok(e)
 }
 
+/// The entry with number `n`, or the nearest one, and its number in `index`.
 fn nth_safe<'a>(list: &'a List, n: i32, index: &mut i32) -> Option<EntryNode<'a>> {
-    let nodes = EntryNode::list_nodes(list);
-    let mut e = nodes.current;
-    let mut i = list.index;
+    let entries = list.entries();
+    let count = list.count();
+    let (mut at, mut i) = (list.current as i32, list.index);
     let distance = n.abs_diff(i);
     if distance > 1 {
         if n < i && n.abs_diff(1) < distance {
-            e = nodes.first;
-            i = 1;
-        } else if n > i && n.abs_diff(list.count) < distance {
-            e = nodes.last;
-            i = list.count;
+            (at, i) = (0, 1);
+        } else if n > i && n.abs_diff(count) < distance {
+            (at, i) = (count - 1, count);
         }
     }
-    while n < i && i > 1 {
-        let Some(prev) = e.and_then(EntryNode::prev) else {
-            break;
-        };
-        i -= 1;
-        e = Some(prev);
-    }
-    while n > i && i < list.count {
-        let Some(next) = e.and_then(EntryNode::next) else {
-            break;
-        };
-        i += 1;
-        e = Some(next);
-    }
-    *index = i;
-    e
+    // As many steps as there are entries on that side.
+    let steps = if n < i {
+        -(i - n.max(1)).clamp(0, at)
+    } else {
+        (n.min(count) - i).clamp(0, (count - 1 - at).max(0))
+    };
+    *index = i + steps;
+    EntryNode::at(entries, (at + steps) as usize)
 }
 
 /// Resolves an entry in `list` relative to `dir`/`n` and writes the resolved 1-based index into
@@ -381,7 +321,7 @@ pub(super) fn resolve_entry<'a>(
     dir: i32,
     index: &mut i32,
 ) -> Result<Option<EntryNode<'a>>, ()> {
-    let mut e = EntryNode::list_nodes(list).current;
+    let mut e = EntryNode::at(list.entries(), list.current);
     let mut i = list.index;
     if dir != 0 {
         e = nth_valid_safe(list, n, dir, &mut i)?;
@@ -392,77 +332,41 @@ pub(super) fn resolve_entry<'a>(
     Ok(e)
 }
 
-/// Returns `true` if `wanted` is still present in `list`.
-pub(crate) fn reovim_qf_entry_present(list: &List, wanted: *const Entry) -> bool {
-    present_safe(list, wanted, reovim_base::editor_globals::got_int)
-}
-
-/// Returns the `n`-th entry in `list` and writes the resolved 1-based index into `index`.
-pub(crate) fn reovim_qf_nth_entry(list: &List, n: i32, index: &mut i32) -> *mut Entry {
-    nth_safe(list, n, index).map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut())
+/// The place of the entry with number `n`, or of the nearest one, and its number in `index`.
+pub(crate) fn reovim_qf_nth_entry(list: &List, n: i32, index: &mut i32) -> Option<usize> {
+    nth_safe(list, n, index).map(EntryNode::place)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::quickfix::ListContents;
-    use crate::value::{Callback, TypedPayload};
 
-    fn make_entry(buffer: i32, line: i32, valid: i8) -> Entry {
+    fn make_entry(buffer: i32, line: i32, valid: bool) -> Entry {
         Entry {
-            next: ptr::null_mut(),
-            previous: ptr::null_mut(),
             line,
-            end_line: 0,
             buffer,
             column: 1,
-            end_column: 0,
-            number: 0,
-            module: ptr::null_mut(),
-            filename: ptr::null_mut(),
-            pattern: ptr::null_mut(),
-            text: ptr::null_mut(),
-            visual: 0,
-            cleared: 0,
-            kind: 0,
-            user: Value::new(TypedPayload::Unknown),
             valid,
+            ..Entry::default()
         }
-    }
-
-    fn make_list(
-        first: *mut Entry,
-        last: *mut Entry,
-        current: *mut Entry,
-        count: i32,
-        index: i32,
-    ) -> List {
-        List::from(ListContents {
-            id: 1,
-            kind: 0,
-            first,
-            last,
-            current,
-            count,
-            index,
-            ..ListContents::default()
-        })
     }
 
     #[test]
     fn quickfix_navigation_traverses_valid_files_and_nth() {
-        let mut e1 = make_entry(1, 10, 1);
-        let mut e2 = make_entry(1, 20, 0);
-        let mut e3 = make_entry(2, 30, 1);
-        e1.next = &raw mut e2;
-        e2.previous = &raw mut e1;
-        e2.next = &raw mut e3;
-        e3.previous = &raw mut e2;
-
-        let list = make_list(&raw mut e1, &raw mut e3, &raw mut e1, 3, 1);
-        assert!(present_safe(&list, &raw const e2, || false));
+        let list = List::from(ListContents {
+            id: 1,
+            entries: vec![
+                make_entry(1, 10, true),
+                make_entry(1, 20, false),
+                make_entry(2, 30, true),
+            ],
+            index: 1,
+            ..ListContents::default()
+        });
+        let first = EntryNode::at(list.entries(), 0).unwrap();
         let mut idx = 1;
-        let next = next_safe(&list, EntryNode::from_ref(&e1), &mut idx, 1).unwrap();
+        let next = next_safe(&list, first, &mut idx, 1).unwrap();
         assert_eq!(next.line(), 30);
         assert_eq!(idx, 3);
 
@@ -474,6 +378,12 @@ mod tests {
         let mut nth_idx = 0;
         let third = nth_safe(&list, 3, &mut nth_idx).unwrap();
         assert_eq!(third.line(), 30);
+        assert_eq!(nth_idx, 3);
+
+        // Before the first and after the last entry is the nearest one.
+        assert_eq!(nth_safe(&list, -7, &mut nth_idx).unwrap().line(), 10);
+        assert_eq!(nth_idx, 1);
+        assert_eq!(nth_safe(&list, 9, &mut nth_idx).unwrap().line(), 30);
         assert_eq!(nth_idx, 3);
 
         // nth_valid_safe forward 1 from e1 lands on e3; backward from e1 errors (E553)

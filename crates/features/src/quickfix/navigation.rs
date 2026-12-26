@@ -147,7 +147,7 @@ fn history_message(s: StackHandle, index: i32, lead: &CStr) {
     let shown = s.with(|s| {
         let l = s.slot(usize::try_from(index).ok()?)?;
         let (at, title) = (index + 1, l.title().map(CStr::to_bytes));
-        format_history_message(&mut text, lead.to_bytes(), at, s.count, l.count, title);
+        format_history_message(&mut text, lead.to_bytes(), at, s.count, l.count(), title);
         Some(())
     });
     if shown.is_none() {

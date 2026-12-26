@@ -1,10 +1,13 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
-use super::{Entry, EntryKey, List, ListHandle, Stack, StackHandle, control, flow, retired};
+use super::{
+    Entry, EntryKey, HeldValue, List, ListHandle, Stack, StackHandle, control, flow, retired,
+};
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
 use crate::value::list_walk::ListWalk;
 use crate::value::{self, Callback, Dict, List as Values, Value};
-use core::{ffi::CStr, mem::size_of, ptr};
+use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::BufferNumber;
 use std::ffi::CString;
 
 /// Pure Safe Rust comparison checking whether `e` is closer than `other` to `(file, line, col)`.
@@ -131,70 +134,57 @@ fn set_callback(l: &mut List, given: &Value) -> i32 {
     1
 }
 
-fn add_dict(l: *mut List, d: DictRef<'_>, first: bool, valid_entry: &mut bool) -> i32 {
-    // SAFETY: `l` is a valid main-thread quickfix list pointer.
-    unsafe {
-        if first {
-            retired::set_buffer_error_seen(false);
-        }
-        let filename = d.text_copy(b"filename");
-        let module = d.text_copy(b"module");
-        let mut buffer = d.get_number_def(b"bufnr", 0) as i32;
-        let line = d.get_number_def(b"lnum", 0) as i32;
-        let end = d.get_number_def(b"end_lnum", 0) as i32;
-        let col = d.get_number_def(b"col", 0) as i32;
-        let endcol = d.get_number_def(b"end_col", 0) as i32;
-        let visual = d.get_number_def(b"vcol", 0) as i8;
-        let nr = d.get_number_def(b"nr", 0) as i32;
-        let kind = d.text_ptr(b"type");
-        let pattern = d.text_copy(b"pattern");
-        let mut message = d.text_copy(b"text");
-        if message.is_null() {
-            message = crate::allocation::xcalloc(1, 1).cast();
-        }
-        let mut user = d
-            .value_copy(b"user_data")
-            .unwrap_or_else(retired::empty_value);
-        let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
-        if buffer != 0 && value::window::reovim_buflist_findnr(buffer).is_null() {
-            if !retired::buffer_error_seen() {
-                retired::set_buffer_error_seen(true);
-                crate::message::semsg_bytes(format!("E92: Buffer {buffer} not found").as_bytes());
-            }
-            valid = false;
-            buffer = 0;
-        }
-        if d.contains("valid") {
-            valid = d.get_bool(b"valid", 0);
-        }
-        let result = flow::reovim_qf_add_entry(
-            l,
-            ptr::null_mut(),
-            filename,
-            module,
-            buffer,
-            message,
-            line,
-            end,
-            col,
-            endcol,
-            visual,
-            pattern,
-            nr,
-            if kind.is_null() { 0 } else { *kind as i8 },
-            &mut user,
-            i8::from(valid),
-        );
-        crate::allocation::xfree(filename.cast());
-        crate::allocation::xfree(module.cast());
-        crate::allocation::xfree(pattern.cast());
-        crate::allocation::xfree(message.cast());
-        user.clear();
-        if valid {
-            *valid_entry = true;
-        }
-        result
+/// Adds the entry that `d` describes, and tells whether it is a valid one.
+fn add_dict(l: ListHandle, d: DictRef<'_>, first: bool) -> bool {
+    if first {
+        retired::set_buffer_error_seen(false);
     }
+    // The dictionary can be changed by the autocommands of a new buffer.
+    let text = |key: &[u8]| d.with_text(key, CStr::to_owned);
+    let filename = text(b"filename");
+    let module = text(b"module");
+    let mut buffer = d.get_number_def(b"bufnr", 0) as i32;
+    let line = d.get_number_def(b"lnum", 0) as i32;
+    let end_line = d.get_number_def(b"end_lnum", 0) as i32;
+    let column = d.get_number_def(b"col", 0) as i32;
+    let end_column = d.get_number_def(b"end_col", 0) as i32;
+    let visual = d.get_number_def(b"vcol", 0) as i8;
+    let number = d.get_number_def(b"nr", 0) as i32;
+    let kind = d.with_text(b"type", |kind| kind.to_bytes_with_nul()[0] as i8);
+    let pattern = text(b"pattern");
+    let message = text(b"text").unwrap_or_default();
+    let user = d.value(b"user_data").map(HeldValue::copy_of);
+    let mut valid = !((filename.is_none() && buffer == 0) || (line == 0 && pattern.is_none()));
+    if buffer != 0 && !BufferNumber::from(buffer).is_live() {
+        if !retired::buffer_error_seen() {
+            retired::set_buffer_error_seen(true);
+            crate::message::semsg_bytes(format!("E92: Buffer {buffer} not found").as_bytes());
+        }
+        valid = false;
+        buffer = 0;
+    }
+    if d.contains("valid") {
+        valid = d.get_bool(b"valid", 0);
+    }
+    let new = flow::NewEntry {
+        buffer,
+        name: filename.as_deref(),
+        in_directory: false,
+        module: module.as_deref(),
+        text: message.into(),
+        line,
+        end_line,
+        column,
+        end_column,
+        visual,
+        pattern: pattern.as_deref(),
+        number,
+        kind: kind.unwrap_or(0),
+        user,
+        valid,
+    };
+    flow::reovim_qf_add_entry(l, new);
+    valid
 }
 
 /// Adds or replaces quickfix entries from a Vimscript `List` of entry dicts.
@@ -210,14 +200,11 @@ pub(crate) fn reovim_qf_add_entries(
         let act = SetAction::from_raw(action);
         let mut l = (*s).list_ptr_mut(index);
         let mut old_last = None;
-        let mut result = 1;
         let mut valid = false;
-        let (file, line, col) = if (*l).contents.current.is_null() {
-            (0, 0, 0)
-        } else {
-            let p = &*(*l).contents.current;
-            (p.buffer, p.line, p.column)
-        };
+        let (file, line, col) = (*l)
+            .entries()
+            .get((*l).contents.current)
+            .map_or((0, 0, 0), |e| (e.buffer, e.line, e.column));
         let mut first = false;
         let mut nearest = false;
         if act == SetAction::New || index == (*s).count {
@@ -226,10 +213,9 @@ pub(crate) fn reovim_qf_add_entries(
             index = (*s).current;
             l = (*s).list_ptr_mut(index);
         } else if act == SetAction::Append {
-            if (*l).contents.count <= 0 {
-                first = true;
-            } else {
-                old_last = Some(EntryKey::new(&mut *l, (*l).contents.last));
+            match (*l).entries().len().checked_sub(1) {
+                None => first = true,
+                Some(last) => old_last = Some(EntryKey::new(&mut *l, last)),
             }
         } else if act.is_replace_or_update() {
             first = act == SetAction::Replace;
@@ -241,53 +227,53 @@ pub(crate) fn reovim_qf_add_entries(
                 list.set_title(title_cstr);
             }
         }
-        // An entry can make a buffer, and the autocommands of that can change the list or free its
-        // entries.
-        let mut select = EntryKey::new(&mut *l, ptr::null_mut());
-        let mut select_index = 0;
+        let place = ListHandle::new(&mut *l);
+        // The entry to select. User code that runs for a new buffer can free it.
+        let mut select: Option<EntryKey> = None;
         let mut walk = ListWalk::new(&Value::new(TypedPayload::List(items)));
         while let Some(walk) = &mut walk
             && let Some(entry) = walk.step_to_new(Value::dict_ptr)
         {
-            // The list may lose the entry meanwhile.
-            let entry = entry.as_mut().map(crate::value::owned::OwnedDict::share);
-            let added = entry.is_some();
-            if let Some(entry) = entry {
-                result = add_dict(
-                    l,
-                    DictRef::from_ref(&entry),
-                    walk.position() == Some(0),
-                    &mut valid,
-                );
-            }
-            if result == 0 {
-                break;
-            }
-            if added {
-                let e = (*l).contents.last;
-                let selected = select.get();
-                if (first && selected.is_null())
-                    || (nearest
-                        && (selected.is_null()
-                            || entry_is_closer(&*e, &*selected, file, line, col)))
-                {
-                    select = EntryKey::new(&mut *l, e);
-                    select_index = (*l).contents.count;
+            // The entry can be freed while its buffer is made.
+            let Some(entry) = entry.as_mut().map(crate::value::owned::OwnedDict::share) else {
+                continue;
+            };
+            valid |= add_dict(place, DictRef::from_ref(&entry), walk.position() == Some(0));
+            select = select.filter(|select| select.is_there());
+            select = place.with(|l| {
+                let last = l.entries.len().checked_sub(1)?;
+                let better = match select {
+                    None => first || nearest,
+                    Some(old) => {
+                        nearest
+                            && entry_is_closer(
+                                &l.entries[last],
+                                &l.entries[old.at],
+                                file,
+                                line,
+                                col,
+                            )
+                    }
+                };
+                if better {
+                    Some(EntryKey::new(l, last))
+                } else {
+                    select
                 }
+            });
+        }
+        place.with(|l| {
+            if valid {
+                l.none_valid = false;
+            } else if l.index == 0 {
+                l.none_valid = true;
             }
-        }
-        if valid {
-            (*l).contents.none_valid = false;
-        } else if (*l).contents.index == 0 {
-            (*l).contents.none_valid = true;
-        }
-        let selected = select.get();
-        if !selected.is_null() {
-            (*l).contents.current = selected;
-            (*l).contents.index = select_index;
+        });
+        if let Some(select) = select {
+            select.make_current(select.at as i32 + 1);
         }
         super::buffer::reovim_qf_buffer_update_native(s, old_last);
-        result
+        1
     }
 }
 
@@ -361,14 +347,8 @@ fn set_lines(
 }
 
 fn set_context(l: &mut List, given: &Value) -> i32 {
-    // SAFETY: `l` and `given` are valid main-thread refs; `p` is zero-initialized `Value`.
-    unsafe {
-        value::reovim_tv_free(l.context);
-        let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
-        (*given).clone_into(&mut *p);
-        l.context = p;
-        1
-    }
+    l.context = Some(HeldValue::copy_of(given));
+    1
 }
 
 fn set_current(s: &mut Stack, index_slot: i32, given: &Value) -> i32 {
@@ -377,7 +357,7 @@ fn set_current(s: &mut Stack, index_slot: i32, given: &Value) -> i32 {
     let Some(l) = usize::try_from(index_slot).ok().and_then(|i| s.slot_mut(i)) else {
         return 0;
     };
-    let list_count = l.count;
+    let list_count = l.count();
     let mut index = if v.is_dollar_string() {
         list_count
     } else {
@@ -392,11 +372,10 @@ fn set_current(s: &mut Stack, index_slot: i32, given: &Value) -> i32 {
     index = index.min(list_count);
     let old = l.index;
     let l_id = l.id;
-    let p = control::reovim_qf_nth_entry(l, index, &mut index);
-    if p.is_null() {
+    let Some(at) = control::reovim_qf_nth_entry(l, index, &mut index) else {
         return 0;
-    }
-    l.current = p;
+    };
+    l.current = at;
     l.index = index;
     if cur_id == l_id {
         super::buffer::reovim_qf_buffer_position_native(s, old);
@@ -474,23 +453,11 @@ mod tests {
 
     fn make_entry(buffer: i32, line: i32, column: i32) -> Entry {
         Entry {
-            next: ptr::null_mut(),
-            previous: ptr::null_mut(),
             line,
-            end_line: 0,
             buffer,
             column,
-            end_column: 0,
-            number: 0,
-            filename: ptr::null_mut(),
-            module: ptr::null_mut(),
-            pattern: ptr::null_mut(),
-            text: ptr::null_mut(),
-            visual: 0,
-            valid: 1,
-            kind: 0,
-            cleared: 0,
-            user: Value::new(TypedPayload::Unknown),
+            valid: true,
+            ..Entry::default()
         }
     }
 

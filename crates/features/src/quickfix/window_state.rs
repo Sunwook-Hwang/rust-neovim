@@ -15,7 +15,7 @@ use reovim_state::typed_refs::{
 fn adjust_entry_line(entry: &mut Entry, first: i32, last: i32, amount: i32, after: i32) {
     if entry.line >= first && entry.line <= last {
         if amount == i32::MAX {
-            entry.cleared = 1;
+            entry.cleared = true;
         } else {
             entry.line = entry.line.wrapping_add(amount);
         }
@@ -115,17 +115,14 @@ pub(crate) fn reovim_qf_adjust(
         }
         let target_buf = buf_ref.read(buf::NUMBER);
         let mut found = false;
-        for l in (*s).lists() {
-            if l.count > 0 {
-                let mut e = l.first;
-                let mut n = 1;
-                while !reovim_base::editor_globals::got_int() && n <= l.count && !e.is_null() {
-                    if (*e).buffer == target_buf {
-                        found = true;
-                        adjust_entry_line(&mut *e, first, last, amount, after);
-                    }
-                    n += 1;
-                    e = (*e).next;
+        for l in (*s).lists_mut() {
+            for e in &mut l.entries {
+                if reovim_base::editor_globals::got_int() {
+                    break;
+                }
+                if e.buffer == target_buf {
+                    found = true;
+                    adjust_entry_line(e, first, last, amount, after);
                 }
             }
         }
@@ -152,27 +149,14 @@ pub(crate) fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{TypedPayload, Value};
 
     fn entry_at(line: i32) -> Entry {
         Entry {
-            next: ptr::null_mut(),
-            previous: ptr::null_mut(),
             line,
-            end_line: 0,
             buffer: 1,
             column: 1,
-            end_column: 0,
-            number: 0,
-            module: ptr::null_mut(),
-            filename: ptr::null_mut(),
-            pattern: ptr::null_mut(),
-            text: ptr::null_mut(),
-            visual: 0,
-            cleared: 0,
-            kind: 0,
-            user: Value::new(TypedPayload::Unknown),
-            valid: 1,
+            valid: true,
+            ..Entry::default()
         }
     }
 
@@ -181,12 +165,12 @@ mod tests {
         let mut inside = entry_at(10);
         adjust_entry_line(&mut inside, 5, 15, 3, 7);
         assert_eq!(inside.line, 13);
-        assert_eq!(inside.cleared, 0);
+        assert!(!inside.cleared);
 
         let mut deleted = entry_at(10);
         adjust_entry_line(&mut deleted, 5, 15, i32::MAX, -10);
         assert_eq!(deleted.line, 10);
-        assert_eq!(deleted.cleared, 1);
+        assert!(deleted.cleared);
 
         let mut below = entry_at(20);
         adjust_entry_line(&mut below, 5, 15, 3, -4);

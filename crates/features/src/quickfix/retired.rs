@@ -32,7 +32,7 @@ use crate::{
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
     ffi::c_void,
-    mem::size_of,
+    mem::{ManuallyDrop, size_of},
     ptr,
     sync::atomic::{AtomicI32, AtomicU32},
 };
@@ -139,7 +139,8 @@ pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);
 
 /// Thread-local runtime state for the quickfix subsystem (replacing the retired C file-scope globals).
 struct QuickfixRuntimeState {
-    ql_info_actual: UnsafeCell<Stack>,
+    /// Not dropped when the thread ends: the values in it need parts of the editor that can be gone.
+    ql_info_actual: UnsafeCell<ManuallyDrop<Stack>>,
     ql_info: Cell<*mut Stack>,
     qf_delq: RefCell<Vec<*mut Stack>>,
     fmt_start_idx: Cell<Option<usize>>,
@@ -159,7 +160,7 @@ struct QuickfixRuntimeState {
 impl QuickfixRuntimeState {
     const fn new() -> Self {
         Self {
-            ql_info_actual: UnsafeCell::new(Stack::const_empty()),
+            ql_info_actual: UnsafeCell::new(ManuallyDrop::new(Stack::const_empty())),
             ql_info: Cell::new(ptr::null_mut()),
             qf_delq: RefCell::new(Vec::new()),
             fmt_start_idx: Cell::new(None),
@@ -184,7 +185,7 @@ std::thread_local! {
 
 #[inline]
 pub(super) fn ql_info_actual_ptr() -> *mut Stack {
-    QF_STATE.with(|s| s.ql_info_actual.get())
+    QF_STATE.with(|s| s.ql_info_actual.get().cast())
 }
 
 #[inline]

@@ -1,9 +1,10 @@
 //! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
-use super::{Entry, List, retired};
+use super::{Entry, ListHandle, retired};
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
-use crate::value::{self, Callback, TypedPayload, Value};
-use core::{ffi::CStr, ptr};
-use reovim_state::typed_refs::{BufferRef, LiveBuffer, buf};
+use crate::value::{self, Callback};
+use core::ffi::CStr;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_state::typed_refs::{LiveBuffer, buf};
 const PATH_FLAGS: u32 = 1;
 const SCRATCH_INITIAL_CAP: usize = 256;
 const SCRATCH_MAX_RETAIN_CAP: usize = 1000;
@@ -88,14 +89,10 @@ pub(crate) fn append_collapsed_qf_text(out: &mut Vec<u8>, input: &[u8]) {
     }
 }
 
-/// Appends a C-string's collapsed quickfix text into `out`.
-pub(super) fn append_collapsed_cstr(out: &mut Vec<u8>, text: *const u8) {
-    if text.is_null() {
-        return;
-    }
-    // SAFETY: `text` is a valid NUL-terminated C string.
-    let bytes = unsafe { CStr::from_ptr(text.cast()).to_bytes() };
-    append_collapsed_qf_text(out, bytes);
+/// `text` without the spaces and tabs at its start.
+pub(super) fn skip_blanks(text: &[u8]) -> &[u8] {
+    let blanks = text.iter().take_while(|&&b| matches!(b, b' ' | b'\t'));
+    &text[blanks.count()..]
 }
 // i32::MIN is representable after widening; no allocation or printf dispatch.
 fn decimal(n: i32, out: &mut [u8; 11]) -> &[u8] {
@@ -185,7 +182,34 @@ pub(super) fn append_qf_range(out: &mut Vec<u8>, e: &Entry) {
     out.extend_from_slice(&buf[..len]);
 }
 
-/// Formats and appends one quickfix entry line into buffer `b`.
+/// The name that a line of the quickfix window shows for `entry`: `first` is false when the line
+/// above shows the same buffer. `directory` keeps the working directory from line to line.
+fn append_file_name(out: &mut Vec<u8>, entry: &Entry, directory: &mut [u8], first: bool) {
+    let Some(b) = BufferNumber::from(entry.buffer).get() else {
+        return;
+    };
+    let Some(name) = b.read_cstr(buf::FNAME) else {
+        return;
+    };
+    if entry.kind == 1 {
+        out.extend_from_slice(crate::paths::native::path_tail_slice(name.to_bytes()));
+        return;
+    }
+    if first
+        && b.read_cstr(buf::SFNAME)
+            .is_none_or(|short| crate::paths::is_abs_name_bytes(short.to_bytes(), PATH_FLAGS))
+    {
+        if directory[0] == 0 {
+            super::dummy::current_directory(directory);
+        }
+        // SAFETY: the buffer is live, and `directory` is a NUL-terminated name.
+        unsafe { retired::shorten_buf_fname(b.as_ptr(), directory.as_mut_ptr(), 0) };
+    }
+    let name = entry.filename.as_deref();
+    out.extend_from_slice(name.map_or_else(|| b.read_cstr_bytes(buf::FNAME), CStr::to_bytes));
+}
+
+/// Appends the line for `entry` after line `n` of the quickfix buffer `b`.
 pub(super) fn reovim_qf_render_line(
     b: LiveBuffer<'_>,
     n: i32,
@@ -193,123 +217,91 @@ pub(super) fn reovim_qf_render_line(
     directory: &mut [u8],
     custom: Option<&[u8]>,
     first: bool,
-) -> i32 {
-    // SAFETY: `entry` strings and `b` are live on the editor main thread.
-    unsafe {
-        let mut buf = ScratchBuf::take();
-        if let Some(custom_bytes) = custom.filter(|s| !s.is_empty()) {
-            buf.extend_from_slice(custom_bytes);
-        } else {
-            if !entry.module.is_null() {
-                buf.extend_from_slice(CStr::from_ptr(entry.module.cast()).to_bytes());
-            } else if entry.buffer != 0 {
-                let error_buffer = value::window::reovim_buflist_findnr(entry.buffer);
-                if let Some(err_buf) = BufferRef::from_raw(error_buffer)
-                    && !err_buf.read(buf::FNAME).is_null()
-                {
-                    if entry.kind == 1 {
-                        let tail = crate::paths::path_tail(err_buf.read(buf::FNAME).cast_const());
-                        buf.extend_from_slice(CStr::from_ptr(tail.cast()).to_bytes());
-                    } else {
-                        let short = err_buf.read(buf::SFNAME);
-                        if first
-                            && (short.is_null()
-                                || crate::paths::is_abs_name_bytes(
-                                    CStr::from_ptr(short.cast()).to_bytes(),
-                                    PATH_FLAGS,
-                                ))
-                        {
-                            if directory[0] == 0 {
-                                super::dummy::current_directory(directory);
-                            }
-                            retired::shorten_buf_fname(error_buffer, directory.as_mut_ptr(), 0);
-                        }
-                        let name = if entry.filename.is_null() {
-                            err_buf.read(buf::FNAME)
-                        } else {
-                            entry.filename
-                        };
-                        buf.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
-                    }
-                }
-            }
-            buf.push(b'|');
-            if entry.line > 0 {
-                append_qf_range(&mut buf, entry);
-                let mut type_buf = [0u8; 32];
-                let type_len =
-                    format_qf_type_label(i32::from(entry.kind), entry.number, &mut type_buf);
-                if type_len > 0 {
-                    buf.extend_from_slice(&type_buf[..type_len]);
-                }
-            } else if !entry.pattern.is_null() {
-                append_collapsed_cstr(&mut buf, entry.pattern);
-            }
-            buf.push(b'|');
-            buf.push(b' ');
-            let text_ptr = if buf.len() > 3 {
-                crate::text::reovim_text_skipwhite(entry.text)
-            } else {
-                entry.text
-            };
-            append_collapsed_cstr(&mut buf, text_ptr);
+) -> bool {
+    let mut buf = ScratchBuf::take();
+    if let Some(custom_bytes) = custom.filter(|s| !s.is_empty()) {
+        buf.extend_from_slice(custom_bytes);
+    } else {
+        if let Some(module) = &entry.module {
+            buf.extend_from_slice(module.to_bytes());
+        } else if entry.buffer != 0 {
+            append_file_name(&mut buf, entry, directory, first);
         }
-        buf.push(0);
-        i32::from(
-            crate::storage::memline::reovim_ml_append_buffer(
-                b.as_ptr(),
-                n,
-                buf.as_mut_ptr(),
-                buf.len(),
-                false,
-            ) != 0,
-        )
+        buf.push(b'|');
+        if entry.line > 0 {
+            append_qf_range(&mut buf, entry);
+            let mut type_buf = [0u8; 32];
+            let type_len = format_qf_type_label(i32::from(entry.kind), entry.number, &mut type_buf);
+            buf.extend_from_slice(&type_buf[..type_len]);
+        } else if let Some(pattern) = &entry.pattern {
+            append_collapsed_qf_text(&mut buf, pattern.to_bytes());
+        }
+        buf.extend_from_slice(b"| ");
+        let text = entry.text.to_bytes();
+        let text = if buf.len() > 3 {
+            skip_blanks(text)
+        } else {
+            text
+        };
+        append_collapsed_qf_text(&mut buf, text);
+    }
+    buf.push(0);
+    // SAFETY: the line is NUL-terminated and copied, and `b` is a live buffer.
+    unsafe {
+        crate::storage::memline::reovim_ml_append_buffer(
+            b.as_ptr(),
+            n,
+            buf.as_mut_ptr(),
+            buf.len(),
+            false,
+        ) != 0
     }
 }
 
-/// # Safety
-/// Native supplies live metadata, exclusive scratch storage and canonical services.
-pub unsafe fn reovim_qf_render_callback(
-    l: *mut List,
+/// The lines that 'quickfixtextfunc' gives for the entries from number `first` on.
+pub(super) fn reovim_qf_render_callback(
+    l: ListHandle,
     win: i32,
     first: i32,
-    last: i32,
 ) -> Option<value::owned::OwnedList> {
-    // SAFETY: `l` is a valid quickfix `List*` and callback evaluation runs on the editor main thread.
+    let _render_guard = retired::QfRenderRecursiveGuard::try_enter()?;
+    // The function can replace the list, and its own callback: it gets a reference of its own.
+    let held = l.with(|l| {
+        (!l.callback.is_none())
+            .then(|| crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&l.callback))
+    });
+    let held = match held {
+        Some(own) => own.into(),
+        None => option_callbacks::callback(CallbackOwner::Global, CallbackUse::QuickfixText),
+    };
+    if held.is_none() {
+        return None;
+    }
+    let mut d = value::owned::OwnedDict::new();
+    // SAFETY: the main thread alone uses the lock, and the dictionary is live.
     unsafe {
-        let _render_guard = retired::QfRenderRecursiveGuard::try_enter()?;
+        let (kind, id, last) = l.with(|l| (l.kind, l.id, l.count()));
+        d.lock = 2;
+        d.add_number(b"quickfix", i64::from(kind == 0));
+        d.add_number(b"winid", i64::from(win));
+        d.add_number(b"id", i64::from(id));
+        d.add_number(b"start_idx", i64::from(first));
+        d.add_number(b"end_idx", i64::from(last));
         let mut result = None;
-        // With a reference of its own: the function can set the option.
-        let list = &(*l).contents.callback;
-        let held = if list.is_none() {
-            option_callbacks::callback(CallbackOwner::Global, CallbackUse::QuickfixText)
-        } else {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(list).into()
-        };
-        if !held.is_none() {
-            let mut d = value::owned::OwnedDict::new();
-            d.lock = 2;
-            d.add_number(b"quickfix", i64::from((*l).contents.kind == 0));
-            d.add_number(b"winid", i64::from(win));
-            d.add_number(b"id", i64::from((*l).contents.id));
-            d.add_number(b"start_idx", i64::from(first));
-            d.add_number(b"end_idx", i64::from(last));
-            let mut ret = retired::empty_value();
-            *retired::textlock_ptr() += 1;
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                &held,
-                &mut [d.as_value(), retired::empty_value()],
-                &mut ret,
-            ) {
-                if ret.kind == 4 {
-                    result = value::owned::OwnedList::from_raw(ret.list_ptr());
-                    ret.forget_payload();
-                }
-                ret.clear();
+        let mut ret = retired::empty_value();
+        *retired::textlock_ptr() += 1;
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+            &held,
+            &mut [d.as_value(), retired::empty_value()],
+            &mut ret,
+        ) {
+            if ret.kind == 4 {
+                result = value::owned::OwnedList::from_raw(ret.list_ptr());
+                ret.forget_payload();
             }
-            *retired::textlock_ptr() -= 1;
-            drop(d);
+            ret.clear();
         }
+        *retired::textlock_ptr() -= 1;
         result
     }
 }

@@ -1,7 +1,7 @@
 //! Jump controllers preserve list invalidation, live window state and recovery order.
 use super::{
-    Entry, EntryKey, List, Stack, StackHandle, buffer, control, display, lifecycle, open,
-    properties, retired, window_state,
+    EntryKey, Stack, StackHandle, buffer, control, display, lifecycle, open, properties, retired,
+    window_state,
 };
 use crate::{
     fold, search::patterns, storage::buffer::reovim_buffer_current_no_write, value::window,
@@ -108,17 +108,15 @@ impl ListSnapshot {
     }
 
     /// Re-reads the stack after callbacks: same current list, same changedtick, entry still there.
-    fn is_unchanged(self, stack: StackHandle, entry: *const Entry) -> bool {
+    fn is_unchanged(self, stack: StackHandle, entry: EntryKey) -> bool {
         stack.with(|stack| {
             stack.current_slot().is_some_and(|list| {
-                self.current == stack.current
-                    && self.changed == list.changed
-                    && control::reovim_qf_entry_present(list, entry)
+                self.current == stack.current && self.changed == list.changed && entry.is_in(list)
             })
         })
     }
 
-    fn ensure_unchanged(self, stack: StackHandle, entry: *const Entry) -> bool {
+    fn ensure_unchanged(self, stack: StackHandle, entry: EntryKey) -> bool {
         if self.is_unchanged(stack, entry) {
             true
         } else {
@@ -287,8 +285,8 @@ fn clamp_cursor_line(line: i32) {
     }
 }
 
-fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
-    let saved_cursor = if pattern.is_null() {
+fn goto_line(line: i32, column: i32, visual: i8, pattern: Option<&CStr>) {
+    let saved_cursor = if pattern.is_none() {
         clamp_cursor_line(line);
         if column > 0
             && let Some(mut curwin) = window::host::curwin_live_mut()
@@ -311,21 +309,21 @@ fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
         })
     };
 
-    // SAFETY: `curwin` is live on the editor main thread; if `pattern` is non-null it is a
-    // valid NUL-terminated search pattern.
-    let search_missed = unsafe {
-        if !pattern.is_null() {
-            let pat_len = CStr::from_ptr(pattern.cast()).to_bytes().len();
-            patterns::reovim_do_search(
-                ptr::null_mut(),
-                i32::from(b'/'),
-                i32::from(b'/'),
-                pattern,
-                pat_len,
-                1,
-                0x400,
-                ptr::null_mut(),
-            ) == 0
+    let search_missed = {
+        if let Some(pattern) = pattern {
+            // SAFETY: the pattern is a text of `count_bytes()` bytes that the search only reads.
+            unsafe {
+                patterns::reovim_do_search(
+                    ptr::null_mut(),
+                    i32::from(b'/'),
+                    i32::from(b'/'),
+                    pattern.as_ptr().cast_mut().cast(),
+                    pattern.count_bytes(),
+                    1,
+                    0x400,
+                    ptr::null_mut(),
+                ) == 0
+            }
         } else if column > 0 {
             if visual == VISUAL_COLUMN
                 && let Some(curwin) = window::host::curwin_live()
@@ -459,7 +457,7 @@ fn edit_buffer(
         jump_error(JumpError::changed(0));
         return JumpStepStatus::ListChanged;
     }
-    if !snapshot.ensure_unchanged(stack, entry.key.get()) {
+    if !snapshot.ensure_unchanged(stack, entry.key) {
         return JumpStepStatus::ListChanged;
     }
     JumpStepStatus::from_raw(result)
@@ -482,30 +480,22 @@ fn to_buffer(
     }
     let same_buf =
         window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr) == old_buf;
-    // SAFETY: Main-thread mark, fold options, and display state are initialized; `stack`,
-    // the entry, and `old_buf` remain live across optional mark/fold/display updates.
-    unsafe {
-        if same_buf {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-        }
-        // Autocommands of the new buffer can move the entry: it is read after them.
-        let (line, column, visual, pattern) = {
-            let e = &*entry.key.get();
-            (e.line, e.column, e.visual, e.pattern)
-        };
-        goto_line(line, column, visual, pattern);
-        if reovim_base::editor_globals::FDO_FLAGS.intersects(FOLD_QUICKFIX) && opts.open_fold {
-            fold::reovim_fold_open_cursor();
-        }
-        if opts.print {
-            display::reovim_qf_display_jump(
-                stack,
-                index,
-                entry.key,
-                old_buf.cast_const(),
-                old_line,
-            );
-        }
+    if same_buf {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+    }
+    // Autocommands of the new buffer can move the entry: it is read after them.
+    let Some((line, column, visual, pattern)) = entry
+        .key
+        .with(|e| (e.line, e.column, e.visual, e.pattern.clone()))
+    else {
+        return JumpStepStatus::ListChanged;
+    };
+    goto_line(line, column, visual, pattern.as_deref());
+    if reovim_base::editor_globals::FDO_FLAGS.intersects(FOLD_QUICKFIX) && opts.open_fold {
+        fold::reovim_fold_open_cursor();
+    }
+    if opts.print {
+        display::reovim_qf_display_jump(stack, index, entry.key, old_buf.cast_const(), old_line);
     }
     JumpStepStatus::Ok
 }
@@ -529,7 +519,7 @@ fn open_window(
     {
         return OpenWindowStatus::Failed;
     }
-    if !snapshot.ensure_unchanged(stack, entry.key.get()) {
+    if !snapshot.ensure_unchanged(stack, entry.key) {
         return OpenWindowStatus::ListChanged;
     }
     if window::host::curbuf_live().is_some_and(|b| b.has_type(BufferTypeKind::Quickfix)) && !*opened
@@ -541,7 +531,7 @@ fn open_window(
             return OpenWindowStatus::Failed;
         }
     }
-    if !snapshot.ensure_unchanged(stack, entry.key.get()) {
+    if !snapshot.ensure_unchanged(stack, entry.key) {
         return OpenWindowStatus::ListChanged;
     }
     OpenWindowStatus::Ready
@@ -558,25 +548,14 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
         let Some(list) = s.current_slot_mut() else {
             return Ok(None);
         };
-        let old_e = list.current;
         let old_index = list.index;
-        let old_key = EntryKey::new(list, old_e);
+        let old_key = EntryKey::new(list, list.current);
         let mut index = old_index;
-        let node = match control::resolve_entry(list, number, direction, &mut index) {
-            Ok(Some(node)) => node,
-            Ok(None) => {
-                list.current = old_e;
-                list.index = old_index;
-                return Ok(None);
-            }
-            Err(()) => {
-                list.current = old_e;
-                list.index = old_index;
-                return Err(());
-            }
+        let Some(node) = control::resolve_entry(list, number, direction, &mut index)? else {
+            return Ok(None);
         };
         let e = node.as_ref();
-        let (current, kind, buffer) = (ptr::from_ref(e).cast_mut(), e.kind, e.buffer);
+        let (current, kind, buffer) = (node.place(), e.kind, e.buffer);
         list.index = index;
         list.current = current;
         let key = EntryKey::new(list, current);
