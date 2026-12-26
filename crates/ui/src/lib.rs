@@ -153,14 +153,12 @@ pub mod upcall_exports {
         crate::compositor::ui_comp_syn_init();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_init")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {
-        // SAFETY: Caller invokes during editor startup.
-        unsafe { crate::terminal::reovim_terminal_init() }
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {
+        crate::terminal::reovim_terminal_init();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_teardown")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {
-        // SAFETY: Caller invokes during editor teardown.
-        unsafe { crate::terminal::reovim_terminal_teardown() }
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {
+        crate::terminal::reovim_terminal_teardown();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_receive")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_receive(
@@ -172,12 +170,11 @@ pub mod upcall_exports {
         unsafe { crate::terminal::reovim_terminal_receive(term.cast(), data, len) }
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_set_state")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_set_state(
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_set_state(
         term: *mut c_void,
         suspended: bool,
     ) {
-        // SAFETY: Caller passes valid terminal handle.
-        unsafe { crate::terminal::reovim_terminal_set_state(term.cast(), suspended) }
+        crate::terminal::reovim_terminal_set_state(term, suspended);
     }
     #[unsafe(export_name = "reovim_upcall_l6u_c_hl_group_set")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(name: ApiString, id: i64) {

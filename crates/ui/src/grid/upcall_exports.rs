@@ -139,19 +139,35 @@ upcall_export!(
     (),
     pum::dump_pum_width_stats()
 );
-upcall_export!(reovim_upcall_l6g_terminal_running, (term: *mut c_void) -> bool, term::retired::c_terminal_running(term.cast()));
-upcall_export!(reovim_upcall_l6g_terminal_check_size, (term: *mut c_void), term::retired::c_terminal_check_size(term.cast()));
+// These take a terminal by its handle, which `terminal::record` looks up and never dereferences.
+#[unsafe(export_name = "reovim_upcall_l6g_terminal_running")]
+pub extern "C-unwind" fn reovim_upcall_l6g_terminal_running(term: *mut c_void) -> bool {
+    term::retired::c_terminal_running(term)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_terminal_check_size")]
+pub extern "C-unwind" fn reovim_upcall_l6g_terminal_check_size(term: *mut c_void) {
+    term::retired::c_terminal_check_size(term)
+}
 upcall_export!(reovim_upcall_l6g_terminal_close, (termpp: *mut *mut c_void, status: i32), term::retired::c_terminal_close(termpp.cast(), status));
 upcall_export!(reovim_upcall_l6g_terminal_destroy, (termpp: *mut *mut c_void), term::retired::c_terminal_destroy(termpp.cast()));
 upcall_export!(reovim_upcall_l6g_terminal_alloc, (buf: *mut c_void, opts: TerminalOptions) -> *mut c_void, term::retired::c_terminal_alloc(buf.cast(), opts).cast());
-upcall_export!(reovim_upcall_l6g_terminal_enter, () -> bool, term::reovim_terminal_enter());
+upcall_export!(safe reovim_upcall_l6g_terminal_enter, () -> bool, term::reovim_terminal_enter());
 upcall_export!(reovim_upcall_l6g_terminal_paste, (count: i32, lines: *const ApiString, n: usize), term::reovim_terminal_paste(count, lines, n));
-upcall_export!(reovim_upcall_l6g_on_scrollback_option_changed, (term: *mut c_void), term::retired::c_on_scrollback_option_changed(term.cast()));
-upcall_export!(reovim_upcall_l6g_terminal_notify_theme, (term: *mut c_void, dark: bool), term::retired::c_terminal_notify_theme(term.cast(), dark));
-upcall_export!(reovim_upcall_l6g_terminal_buf, (term: *mut c_void) -> i32, term::retired::c_terminal_buf(term.cast()));
+#[unsafe(export_name = "reovim_upcall_l6g_on_scrollback_option_changed")]
+pub extern "C-unwind" fn reovim_upcall_l6g_on_scrollback_option_changed(term: *mut c_void) {
+    term::retired::c_on_scrollback_option_changed(term)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_terminal_notify_theme")]
+pub extern "C-unwind" fn reovim_upcall_l6g_terminal_notify_theme(term: *mut c_void, dark: bool) {
+    term::retired::c_terminal_notify_theme(term, dark)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_terminal_buf")]
+pub extern "C-unwind" fn reovim_upcall_l6g_terminal_buf(term: *mut c_void) -> i32 {
+    term::retired::c_terminal_buf(term)
+}
 upcall_export!(reovim_upcall_l6g_terminal_open, (termpp: *mut *mut c_void, buf: *mut c_void), term::retired::c_terminal_open(termpp.cast(), buf.cast()));
 upcall_export!(
-    reovim_upcall_l6g_terminal_check_refresh,
+    safe reovim_upcall_l6g_terminal_check_refresh,
     (),
     term::retired::c_terminal_check_refresh()
 );
