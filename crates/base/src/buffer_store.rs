@@ -648,6 +648,28 @@ mod tests {
     }
 
     #[test]
+    fn a_window_of_a_closing_tab_page_does_not_show_its_buffer() {
+        let buffer_id = BufferId::alloc();
+        let buffer = BufferRef::from_raw(buffer_id.as_ptr()).expect("a buffer");
+        let id = WindowId::alloc();
+        let tab = TabpageId::alloc(1);
+        tab.insert_at(0);
+        tab.set_first_win(Some(id));
+        id.set_listed(true);
+        id.live_mut().expect("a window").set_buffer(Some(buffer));
+        let shown = || {
+            let window = id.live().expect("a window");
+            window.buffer().expect("a buffer").is_shown()
+        };
+        assert!(shown());
+        tab.unlist();
+        assert!(!shown());
+        tab.free();
+        id.free();
+        buffer_id.free();
+    }
+
+    #[test]
     fn a_walk_over_the_windows_of_a_buffer_has_their_order_and_goes_on_when_one_leaves() {
         let buffer_id = BufferId::alloc();
         let buffer = BufferRef::from_raw(buffer_id.as_ptr()).expect("a buffer");

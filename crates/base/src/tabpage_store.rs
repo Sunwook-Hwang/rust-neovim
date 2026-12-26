@@ -429,8 +429,13 @@ impl TabpageId {
         }
     }
 
-    /// Takes the tab page off the list; `false` when it was not listed.
+    /// Takes the tab page off the list, and its windows off the lists of the buffers they show: a
+    /// walk over the windows of all tab pages does not see them either. `false` when it was not
+    /// listed.
     pub fn unlist(self) -> bool {
+        for id in self.windows().filter_map(LiveWindow::id) {
+            id.set_listed(false);
+        }
         STORE.with_borrow_mut(|store| {
             if let Some(tab) = store.arena.get_mut(self) {
                 tab.listed = false;
