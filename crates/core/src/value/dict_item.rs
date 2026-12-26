@@ -1,0 +1,149 @@
+//! An item of a dictionary: a name, a value and what script code may do with it.
+
+use core::cell::RefCell;
+use core::ffi::CStr;
+use core::ops::{Deref, DerefMut};
+
+use super::Value;
+use reovim_base::table::Named;
+
+#[repr(C)]
+pub struct DictItem {
+    pub value: Value,
+    pub flags: u8,
+    name: ItemName,
+}
+
+/// The name that an item gets for `name`: it ends at the first NUL.
+#[inline]
+pub fn item_name(name: &[u8]) -> &[u8] {
+    match name.iter().position(|&byte| byte == 0) {
+        None => name,
+        Some(end) => &name[..end],
+    }
+}
+
+/// The longest name that has its place in the item.
+const SHORT: usize = 21;
+
+enum ItemName {
+    /// The length and the text, which ends with a NUL.
+    Short(u8, [u8; SHORT + 1]),
+    Long(Box<CStr>),
+}
+
+impl ItemName {
+    #[inline]
+    fn new(name: &[u8]) -> Self {
+        debug_assert!(!name.contains(&0));
+        if name.len() <= SHORT {
+            let mut text = [0; SHORT + 1];
+            text[..name.len()].copy_from_slice(name);
+            return Self::Short(name.len() as u8, text);
+        }
+        Self::Long(std::ffi::CString::new(name).unwrap_or_default().into())
+    }
+}
+
+impl DictItem {
+    /// Script code cannot change the value.
+    pub const READ_ONLY: u8 = 1;
+    /// Script code cannot remove the item.
+    pub const FIXED: u8 = 4;
+
+    /// The name of the item.
+    #[inline]
+    pub fn name(&self) -> &CStr {
+        match &self.name {
+            ItemName::Short(_, text) => CStr::from_bytes_until_nul(text).unwrap_or_default(),
+            ItemName::Long(name) => name,
+        }
+    }
+
+    /// Whether this is the name of the item, a short one: a comparison without a call.
+    #[inline(always)]
+    pub fn is_named<const N: usize>(&self, name: &[u8; N]) -> bool {
+        match &self.name {
+            ItemName::Short(length, text) => {
+                usize::from(*length) == N && text.first_chunk() == Some(name)
+            }
+            ItemName::Long(_) => false,
+        }
+    }
+
+    /// The name of the item without the NUL.
+    #[inline]
+    pub fn name_bytes(&self) -> &[u8] {
+        match &self.name {
+            ItemName::Short(length, text) => &text[..usize::from(*length)],
+            ItemName::Long(name) => name.to_bytes(),
+        }
+    }
+}
+
+/// An item with its one owner. The value in it is given back with [`Self::into_value`] or belongs to
+/// someone else. The item keeps its address when the owner moves.
+#[repr(transparent)]
+pub struct OwnedItem(Box<DictItem>);
+
+/// Items to use again: a function call makes and drops one for every argument.
+struct Spare(Vec<OwnedItem>);
+
+const MOST_SPARE: usize = 64;
+
+thread_local! {
+    static SPARE: RefCell<Spare> = const { RefCell::new(Spare(Vec::new())) };
+}
+
+impl OwnedItem {
+    /// `name` has no NUL.
+    #[inline]
+    pub fn new(name: &[u8], value: Value, flags: u8) -> Self {
+        let item = DictItem {
+            value,
+            flags,
+            name: ItemName::new(name),
+        };
+        match SPARE.with_borrow_mut(|spare| spare.0.pop()) {
+            Some(mut used) => {
+                *used.0 = item;
+                used
+            }
+            None => Self(Box::new(item)),
+        }
+    }
+
+    /// Drops the item; the value is up to the caller now.
+    #[inline]
+    pub fn into_value(self) -> Value {
+        let value = self.0.value;
+        SPARE.with_borrow_mut(|spare| {
+            if spare.0.len() < MOST_SPARE {
+                spare.0.push(self);
+            }
+        });
+        value
+    }
+}
+
+impl Deref for OwnedItem {
+    type Target = DictItem;
+    #[inline]
+    fn deref(&self) -> &DictItem {
+        &self.0
+    }
+}
+
+impl DerefMut for OwnedItem {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut DictItem {
+        &mut self.0
+    }
+}
+
+impl Named for OwnedItem {
+    #[inline]
+    fn name(&self) -> &[u8] {
+        self.0.name_bytes()
+    }
+}

@@ -15,7 +15,7 @@ use reovim_base::buffer_marks::BufferMark;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, buf, win};
 use reovim_expr::value::expression::evaluator::{
     direct::get_copy_id,
-    gc::direct::{set_ref_in_ht, set_ref_in_list_items},
+    gc::direct::{set_ref_in_dict, set_ref_in_list_items},
 };
 use std::collections::HashSet;
 #[repr(C)]
@@ -192,7 +192,7 @@ fn variable_allowed(v: &Value) -> bool {
             5 => {
                 let d = v.dict_ptr();
                 let id = get_copy_id();
-                set_ref_in_ht(&raw mut (*d).table, id, ptr::null_mut()) || (*d).copy_id.get() != id
+                set_ref_in_dict(d, id, ptr::null_mut()) || (*d).copy_id.get() != id
             }
             4 => {
                 let l = v.list_ptr();

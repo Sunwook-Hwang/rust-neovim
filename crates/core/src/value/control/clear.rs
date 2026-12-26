@@ -6,7 +6,6 @@
 //! The walk visits only the values that may have others below them. A number, a text or a Blob goes
 //! together with the container that holds it.
 use super::*;
-use crate::hashtab::HashItem;
 use core::ops::ControlFlow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,8 +29,7 @@ impl PartialClearStage {
 enum ClearFrame {
     Dict {
         dict: OwnedDict,
-        slot: *mut HashItem,
-        todo: usize,
+        at: usize,
         saved_copy_id: i32,
     },
     List {
@@ -59,7 +57,7 @@ impl Value {
     fn holds_nothing(&self) -> bool {
         match self.kind {
             LIST => self.as_list().is_none_or(|list| list.items.is_empty()),
-            DICT => self.as_dict().is_none_or(|dict| dict.table.used == 0),
+            DICT => self.as_dict().is_none_or(|dict| dict.is_empty()),
             _ => self.is_leaf(),
         }
     }
@@ -78,13 +76,12 @@ fn give_back(refs: &mut i32, empty: bool, being_released: bool) -> bool {
 /// Releases the reference to `dict` that the caller took out of a value or partial: at once when
 /// the dictionary is empty, else after its items.
 fn release_dict(stack: &mut Vec<ClearFrame>, dict: OwnedDict, copy_id: i32) {
-    if dict.table.used == 0 {
+    if dict.is_empty() {
         return;
     }
     let saved_copy_id = dict.copy_id.replace(copy_id);
     stack.push(ClearFrame::Dict {
-        slot: dict.table.array,
-        todo: dict.table.used,
+        at: 0,
         dict,
         saved_copy_id,
     });
@@ -130,7 +127,7 @@ fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
                 _ => drop(OwnedList::from_raw(list)),
             },
             TypedPayload::Dict(dict) => match dict.as_mut() {
-                Some(dict) if dict.table.used != 0 => {
+                Some(dict) if !dict.is_empty() => {
                     if !give_back(&mut dict.refs, false, walk == Some(dict.copy_id.get())) {
                         return false;
                     }
@@ -219,26 +216,22 @@ fn release_graph(value: &mut Value, copy_id: i32) {
             let leaf = match frame {
                 ClearFrame::Dict {
                     dict,
-                    slot,
-                    todo,
+                    at,
                     saved_copy_id,
                 } => {
-                    if *todo == 0 {
+                    let place = {
+                        let mut entries = dict.table.entries_from(*at);
+                        entries
+                            .find(|(_, item, _)| !item.value.is_leaf())
+                            .map(|entry| entry.0)
+                    };
+                    let Some(item) = place.and_then(|place| dict.item_at_mut(place)) else {
                         dict.copy_id.set(*saved_copy_id);
                         stack.pop();
                         continue;
-                    }
-                    let mut cur = *slot;
-                    while (*cur).key.is_null() || (*cur).key == crate::value::host::removed() {
-                        cur = cur.add(1);
-                    }
-                    let item = dict_slot_item(cur);
-                    *slot = cur.add(1);
-                    *todo -= 1;
-                    if (*item).value.is_leaf() {
-                        continue;
-                    }
-                    ptr::addr_of_mut!((*item).value)
+                    };
+                    *at = place.map_or(0, |place| place + 1);
+                    &raw mut item.value
                 }
                 ClearFrame::List {
                     list,
@@ -273,7 +266,7 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                         }
                         PartialClearStage::Dict => {
                             if let Some(mut dict) = partial.dict.take() {
-                                let empty = dict.table.used == 0;
+                                let empty = dict.is_empty();
                                 let being_released = dict.copy_id.get() == copy_id;
                                 // Of a cycle, the frame further up releases the dictionary.
                                 let cycle = !empty && being_released;

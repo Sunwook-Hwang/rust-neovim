@@ -4568,7 +4568,7 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
             let mut tried=[0usize; 16];
             crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
             error_kind=8;
-            let found=crate::options::host::cmdline_color_global_dictionary().as_mut().map_or(Some(Callback::None),|dictionary| dictionary.callback(b"Nvim_color_cmdline"));
+            let found=crate::options::host::cmdline_color_global_dictionary().ptr().as_mut().map_or(Some(Callback::None),|dictionary| dictionary.callback(b"Nvim_color_cmdline"));
             let ok=found.is_some();
             global=found.unwrap_or_default();
             crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);

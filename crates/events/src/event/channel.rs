@@ -258,7 +258,7 @@ impl PayloadBytes {
 fn empty_reader() -> Reader {
     Reader {
         callback: Callback::None,
-        dict: ptr::null_mut(),
+        dict: crate::value::DictHandle::new(ptr::null_mut()),
         buffer: garray::GArray {
             len: 0,
             maxlen: 0,
@@ -585,7 +585,7 @@ fn string(p: Option<&CStr>) -> Object {
     obj_string(s)
 }
 fn set(r: &Reader) -> bool {
-    !r.callback.is_none() || !r.dict.is_null()
+    !r.callback.is_none() || !r.dict.ptr().is_null()
 }
 pub(crate) fn instream_offset(kind: i32) -> Option<usize> {
     match StreamKind::from_raw(kind)? {
@@ -1126,7 +1126,7 @@ fn reader_callbacks(ch: Channel, slot: ReaderSlot) {
     unsafe {
         let (buffered, eof, dict, kind, has_data) = {
             let r = (*ch.cast::<ChannelRepr>()).reader_mut(slot);
-            (r.buffered, r.eof, r.dict, r.kind, r.buffer.len > 0)
+            (r.buffered, r.eof, r.dict.ptr(), r.kind, r.buffer.len > 0)
         };
         if buffered {
             if eof {

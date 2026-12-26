@@ -13,7 +13,6 @@ use crate::script::api_object::ApiError as Error;
 use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
-use crate::value::Dict as VimDict;
 use crate::value::Value;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
@@ -140,7 +139,7 @@ unsafe extern "C-unwind" {
         info: Array,
     );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
-        dict: *mut VimDict,
+        dict: crate::value::DictHandle,
         name: *const u8,
         value: i64,
         error: E,
@@ -278,7 +277,7 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(String, E) -> String;
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(E, i32, *const u8, *const u8);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(*mut VimDict, *const u8, i64, E);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(Array, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);
         reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(T, V);

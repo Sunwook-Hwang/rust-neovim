@@ -9,7 +9,7 @@ use crate::value::TypedPayload;
 use crate::value::ex_command::ExCommand;
 use crate::value::expr_types::FunctionProfile;
 pub use crate::value::expr_types::SavedCall;
-pub use crate::value::expr_types::{Call, Deferred, FC_NATIVE_REF, FixedItem, Function};
+pub use crate::value::expr_types::{Call, Deferred, FC_NATIVE_REF, Function};
 use crate::value::expression::safe_tv;
 use crate::value::function::{
     self as functions, FunctionName, FunctionRef, PartialFunction, is_counted_name,
@@ -580,6 +580,60 @@ pub(crate) fn func_unref(name: &CStr) {
         None => {}
     }
 }
+
+/// The frames of calls that are over, for the next ones. In `a:` is nothing but [`Call::fixed`].
+struct SpareCalls {
+    frames: [Option<Box<Call>>; 8],
+    count: usize,
+}
+
+impl SpareCalls {
+    #[inline]
+    fn take(&mut self) -> Option<Box<Call>> {
+        self.count = self.count.checked_sub(1)?;
+        self.frames[self.count].take()
+    }
+
+    /// Gives the frame back when there are enough.
+    #[inline]
+    fn keep(&mut self, frame: Box<Call>) -> Option<Box<Call>> {
+        let Some(place) = self.frames.get_mut(self.count) else {
+            return Some(frame);
+        };
+        self.count += 1;
+        place.replace(frame)
+    }
+}
+
+thread_local! {
+    static SPARE_CALLS: core::cell::RefCell<SpareCalls> = const {
+        core::cell::RefCell::new(SpareCalls { frames: [const { None }; 8], count: 0 })
+    };
+}
+
+/// The variables that every call has in `a:`, in the order in which nvim adds them.
+const FIXED_ARGUMENTS: [&[u8]; 4] = [b"0", b"000", b"firstline", b"lastline"];
+
+/// Gives [`FIXED_ARGUMENTS`] their values, before `a:` gets any other variable.
+#[inline]
+fn set_fixed_arguments(call: &mut Call, values: [Value; 4]) {
+    if let Some(places) = call.fixed {
+        for (at, mut value) in places.into_iter().zip(values) {
+            value.lock = 2;
+            if let Some(item) = call.args.item_at_mut(at) {
+                item.value = value;
+            }
+        }
+        return;
+    }
+    let mut places = [0; 4];
+    for ((name, value), at) in FIXED_ARGUMENTS.into_iter().zip(values).zip(&mut places) {
+        add_argument(&mut call.args, name, value);
+        *at = call.args.place_of(name).unwrap_or_default();
+    }
+    call.fixed = Some(places);
+}
+
 unsafe fn free_funccal(fc: *mut Call) {
     // SAFETY: `fc` is a valid heap-allocated `Call` frame being torn down on the main thread.
     unsafe {
@@ -588,18 +642,18 @@ unsafe fn free_funccal(fc: *mut Call) {
                 (*fp).scoped.set(ptr::null_mut());
             }
         }
-        drop(std::mem::take(&mut (*fc).defer));
-        drop((*fc).function.take());
-        // The values are not owned or are cleared by now; this gives back the room they lay in.
-        drop(std::mem::take(&mut (*fc).varargs));
-        crate::allocation::xfree(fc.cast());
+        (*fc).defer.clear();
+        (*fc).function = None;
+        // The values are not owned or are cleared by now.
+        let fc = Box::from_raw(fc);
+        drop(SPARE_CALLS.with_borrow_mut(|spare| spare.keep(fc)));
     }
 }
 unsafe fn free_funccal_contents(fc: *mut Call) {
     // SAFETY: `fc` is a valid `Call` frame whose `locals`, `args`, and `varargs` are owned.
     unsafe {
-        reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).locals.table), true);
-        reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).args.table), true);
+        (*fc).locals.clear_variables(true);
+        (*fc).args.clear_variables(true);
         (*fc).varargs.items.release();
         free_funccal(fc);
     }
@@ -629,7 +683,7 @@ unsafe fn cleanup_function_call(fc: *mut Call) {
             && (*fc).locals.refs
                 == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
         {
-            reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).locals.table), true);
+            (*fc).locals.clear_variables(true);
         } else {
             free = false;
         }
@@ -637,29 +691,20 @@ unsafe fn cleanup_function_call(fc: *mut Call) {
             && (*fc).args.refs
                 == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
         {
-            reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).args.table), false);
+            let is_over = free
+                && (*fc).varargs.refs
+                    == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT;
+            let keep = |places: [usize; 4]| (*fc).args.keep_first(&places);
+            if !is_over || !(*fc).fixed.is_some_and(keep) {
+                (*fc).args.clear_variables(false);
+                (*fc).fixed = None;
+            }
         } else {
             free = false;
-            let remaining = (*fc).args.table.used;
-            if remaining > 0 && !(*fc).args.table.array.is_null() {
-                let slots = core::slice::from_raw_parts_mut(
-                    (*fc).args.table.array,
-                    (*fc).args.table.mask + 1,
-                );
-                let removed = crate::hashtab::removed();
-                for slot in slots
-                    .iter_mut()
-                    .filter(|item| item.is_live(removed))
-                    .take(remaining)
-                {
-                    let value = &mut *slot
-                        .key
-                        .byte_sub(offset_of!(DictItem, key))
-                        .cast_mut()
-                        .cast::<Value>();
-                    clone_value_in_place(value);
-                }
-            }
+            (*fc).fixed = None;
+            (*fc)
+                .args
+                .for_each_item_mut(|item| clone_value_in_place(&mut item.value));
         }
         if may_free
             && (*fc).varargs.refs
@@ -711,19 +756,33 @@ fn funccal_unref(fc: &mut Call, fp: &Function, force: bool) {
     fc.functions.retain(|closure| !core::ptr::eq(*closure, fp));
 }
 function!(create_funccal,reovim_user_create_funccal,(fp:FunctionRef,result:*mut Value)->*mut Call,{
-    // SAFETY: `result` is valid on the main editor thread.
-    unsafe {
-        let fc = crate::allocation::xcalloc(1, size_of::<Call>()).cast::<Call>();
-        // Zeroes are no list and no vector; all other parts start as zeroes.
-        (&raw mut (*fc).varargs).write(List::default());
-        (&raw mut (*fc).defer).write(Vec::new());
-        (&raw mut (*fc).functions).write(Vec::new());
-        (*fc).caller = fn_host::current_call();
-        fn_host::set_current_call(fc);
-        (&raw mut (*fc).function).write(Some(fp));
-        (*fc).result = result;
-        fc
-    }
+    let spare = SPARE_CALLS.with_borrow_mut(SpareCalls::take);
+    let mut fc = spare.unwrap_or_else(|| {
+        Box::new(Call {
+            function: None,
+            locals: Dict::empty(),
+            args: Dict::empty(),
+            varargs: List::default(),
+            result,
+            state: BodyState::default(),
+            defer: Vec::new(),
+            profile_child: 0,
+            caller: ptr::null_mut(),
+            refs: 0,
+            copy_id: 0,
+            functions: Vec::new(),
+            fixed: None,
+        })
+    });
+    fc.function = Some(fp);
+    fc.result = result;
+    fc.profile_child = 0;
+    fc.caller = fn_host::current_call();
+    fc.refs = 0;
+    fc.copy_id = 0;
+    let fc = Box::into_raw(fc);
+    fn_host::set_current_call(fc);
+    fc
 });
 fn register_closure(fp: &FunctionRef) {
     // SAFETY: `fp.scoped` and `fn_host::current_call()` are null or live `Call` frames on the main thread.
@@ -1002,18 +1061,6 @@ function!(safe get_funccal_local_dict,reovim_user_get_funccal_local_dict,()->*mu
 function!(safe get_funccal_args_dict,reovim_user_get_funccal_args_dict,()->*mut Dict,{
     with_active_funccal(|fc| &raw mut fc.args).unwrap_or(ptr::null_mut())
 });
-function!(safe get_funccal_local_ht,reovim_user_get_funccal_local_ht,()->*mut HashTable,{
-    with_active_funccal(|fc| &raw mut fc.locals.table).unwrap_or(ptr::null_mut())
-});
-function!(safe get_funccal_args_ht,reovim_user_get_funccal_args_ht,()->*mut HashTable,{
-    with_active_funccal(|fc| &raw mut fc.args.table).unwrap_or(ptr::null_mut())
-});
-function!(safe get_funccal_local_var,reovim_user_get_funccal_local_var,()->*mut DictItem,{
-    with_active_funccal(|fc| (&raw mut fc.local_scope).cast()).unwrap_or(ptr::null_mut())
-});
-function!(safe get_funccal_args_var,reovim_user_get_funccal_args_var,()->*mut DictItem,{
-    with_active_funccal(|fc| (&raw mut fc.arg_scope).cast()).unwrap_or(ptr::null_mut())
-});
 /// Copies up to `dst.len()` values from `src` into `dst` via `tv_copy`, returning the count copied.
 fn copy_values_into(src: &[Value], dst: &mut [Value]) -> usize {
     let count = src.len().min(dst.len());
@@ -1112,8 +1159,8 @@ pub(super) fn find_in_closures(name: &[u8], autoload: bool) -> Option<(ScopeDict
 fn mark_frame_gc_containers(fc: &mut Call, mark: i32) -> bool {
     // SAFETY: `fc` is an exclusively borrowed `Call` frame on the main editor thread.
     unsafe {
-        gc::reovim_gc_hash(&raw mut fc.locals.table, mark, ptr::null_mut())
-            || gc::reovim_gc_hash(&raw mut fc.args.table, mark, ptr::null_mut())
+        gc::reovim_gc_dict(&raw mut fc.locals, mark, ptr::null_mut())
+            || gc::reovim_gc_dict(&raw mut fc.args, mark, ptr::null_mut())
             || gc::reovim_gc_list(&raw mut fc.varargs, mark, ptr::null_mut())
     }
 }
@@ -3276,20 +3323,12 @@ unsafe fn list_functions_matching_pat(command: &Exarg) -> *mut u8 {
         cursor
     }
 }
-fn insert_nr_arg(
-    fixed_slots: &mut [FixedItem<21>; 12],
-    fixed: &mut usize,
-    table: &mut HashTable,
-    key: &[u8],
-    number: i64,
-) {
-    let item = argument_slot(fixed_slots, fixed, key);
-    // SAFETY: `table` is an initialized argument `HashTable` and `item` is a live `DictItem`.
-    unsafe {
-        crate::hashtab::reovim_hash_add(table, ptr::addr_of_mut!((*item).key).cast());
-        (*item).value = number_value(number);
-        (*item).value.lock = 2;
-    }
+/// Adds an argument to a scope of a call. When its name is taken, which was said, it is dropped.
+#[inline(always)]
+fn add_argument<'a>(scope: &'a mut Dict, name: &[u8], mut value: Value) -> Option<&'a mut Value> {
+    value.lock = 2;
+    let flags = DictItem::READ_ONLY | DictItem::FIXED;
+    Some(&mut scope.add_item(name, value, flags).ok()?.value)
 }
 
 #[repr(C)]
@@ -3343,26 +3382,6 @@ fn verbose_value(value: &mut Value, returning: bool) {
         crate::message::msg_puts_bytes(shown.to_bytes());
     }
 }
-fn argument_slot(
-    fixed_slots: &mut [FixedItem<21>; 12],
-    index: &mut usize,
-    key: &[u8],
-) -> *mut DictItem {
-    if let Some(slot) = fixed_slots.get_mut(*index).filter(|_| key.len() <= 20) {
-        *index += 1;
-        slot.flags = 5;
-        slot.key[..key.len()].copy_from_slice(key);
-        slot.key[key.len()] = 0;
-        core::ptr::from_mut(slot).cast::<DictItem>()
-    } else {
-        // SAFETY: `key` is a valid byte slice of `key.len()` bytes on the main thread.
-        unsafe {
-            let item = crate::value::reovim_tv_dict_item_alloc_len(key.as_ptr(), key.len());
-            (*item).flags |= 5;
-            item
-        }
-    }
-}
 enum ProfileCaller<'a> {
     None,
     SameAsCallee,
@@ -3409,28 +3428,21 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
         let redo=(!retired::ins_compl_active()).then(reovim_base::key_input::save_redo);
         fp.calls.update(|calls| calls + 1);crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp.clone(),result);
         (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, fp.name.as_ptr().cast_mut().cast(), 0));
-        let lambda=fp.name.to_bytes().starts_with(b"<lambda>");let mut fixed=0;
-        reovim_init_var_dict(ptr::addr_of_mut!((*fc).locals),ptr::addr_of_mut!((*fc).local_scope).cast(),2);
+        let lambda=fp.name.to_bytes().starts_with(b"<lambda>");
+        (*fc).locals.start_scope(2);
         if !selfdict.is_null(){
-            let item=argument_slot(&mut (*fc).fixed,&mut fixed,b"self");
-            crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).locals.table),ptr::addr_of_mut!((*item).key).cast());
-            (*item).value = OwnedDict::share(&mut *selfdict).into();
+            let value: Value = OwnedDict::share(&mut *selfdict).into();
+            let _ = (*fc).locals.add_item(b"self", value, DictItem::READ_ONLY | DictItem::FIXED);
         }
-        reovim_init_var_dict(ptr::addr_of_mut!((*fc).args),ptr::addr_of_mut!((*fc).arg_scope).cast(),1);
+        (*fc).args.start_scope(1);
+        (*fc).args.lock=2;(*fc).varargs.init_static();(*fc).varargs.lock=2;
         if fp.flags.get() & FC_NOARGS == 0 {
-            insert_nr_arg(&mut (*fc).fixed, &mut fixed, &mut (*fc).args.table, b"0", i64::from((count - fp.args.len() as i32).max(0)));
-        }
-        (*fc).args.lock=2;
-        if fp.flags.get() & FC_NOARGS == 0{
-            let item=argument_slot(&mut (*fc).fixed,&mut fixed,b"000");
-            crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).args.table),ptr::addr_of_mut!((*item).key).cast());
-            (*item).value.set_payload(TypedPayload::List(ptr::addr_of_mut!((*fc).varargs))); (*item).value.lock = 2;
-        }
-        (*fc).varargs.init_static();(*fc).varargs.lock=2;
-        if fp.flags.get() & FC_NOARGS == 0 {
-            for (key, value) in [(b"firstline".as_slice(), firstline), (b"lastline".as_slice(), lastline)] {
-                insert_nr_arg(&mut (*fc).fixed, &mut fixed, &mut (*fc).args.table, key, i64::from(value));
-            }
+            let more = i64::from((count - fp.args.len() as i32).max(0));
+            let rest = Value::new(TypedPayload::List(&raw mut (*fc).varargs));
+            let (first, last) = (number_value(i64::from(firstline)), number_value(i64::from(lastline)));
+            set_fixed_arguments(&mut *fc, [number_value(more), rest, first, last]);
+        } else if (*fc).fixed.take().is_some() {
+            (*fc).args.clear_variables(false);
         }
         let mut defaults=[ptr::null_mut::<Value>();20];let mut defaults_len=0;let mut failed_default=false;let mut index=0;
         let fp_args = fp.args.as_slice();
@@ -3454,12 +3466,16 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
                 formatted = format!("{}", (argument + 1) as u32);
                 formatted.as_bytes()
             };
-            let item=argument_slot(&mut (*fc).fixed,&mut fixed,key_slice);let tv=ptr::addr_of_mut!((*item).value);
-            *tv = if is_default { default } else { *args.add(index as usize) };
-            (*tv).lock = 2;
-            if is_default{defaults[defaults_len]=tv;defaults_len+=1;}
-            if local{clone_value_in_place(&mut *tv);crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).locals.table),ptr::addr_of_mut!((*item).key).cast());}
-            else{crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).args.table),ptr::addr_of_mut!((*item).key).cast());}
+            let mut value = if is_default { default } else { *args.add(index as usize) };
+            if local {
+                clone_value_in_place(&mut value);
+                add_argument(&mut (*fc).locals, key_slice, value);
+            } else if let Some(value) = add_argument(&mut (*fc).args, key_slice, value)
+                && is_default
+            {
+                defaults[defaults_len] = value;
+                defaults_len += 1;
+            }
             if argument >= 0 {
                 (*fc).varargs.append_owned(*args.add(index as usize)).lock = 2;
             }
@@ -3721,7 +3737,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 .item
                 .as_ref()
                 .map_or(dictionary.new_key.cast_const(), |item| {
-                    item.key.as_ptr().cast()
+                    item.name().as_ptr().cast()
                 });
             let entry = (!entry.is_null()).then(|| CStr::from_ptr(entry.cast()).to_owned());
             if !get_function_body(cmd, &mut lines, input, line_free.slot_mut(), show)
@@ -3832,12 +3848,10 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
             }
             if !dictionary.dict.is_null() {
                 if dictionary.item.is_null() {
-                    dictionary.item = crate::value::reovim_tv_dict_item_alloc_len(
-                        dictionary.new_key,
-                        garray::string_len(dictionary.new_key),
-                    );
-                    if crate::value::reovim_tv_dict_add(dictionary.dict, dictionary.item) == 0 {
-                        crate::allocation::xfree(dictionary.item.cast());
+                    let name = CStr::from_ptr(dictionary.new_key.cast()).to_bytes();
+                    let added = (*dictionary.dict).add_item(name, Value::unknown(), 0);
+                    dictionary.item = added.map_or(ptr::null_mut(), ptr::from_mut);
+                    if dictionary.item.is_null() {
                         break 'define;
                     }
                 } else {

@@ -269,7 +269,7 @@ fn restore(save: &mut AutoCommandSave) {
                     .and_then(LiveWindow::id),
             );
             let dict = *field::<*mut Dict>(temporary, WINDOW[3]);
-            super::retired::vars_clear(ptr::addr_of_mut!((*dict).table));
+            (*dict).clear_variables(true);
             if !(*field::<*mut u8>(temporary, WINDOW[2])).is_null() {
                 super::retired::win_fix_current_dir();
             }

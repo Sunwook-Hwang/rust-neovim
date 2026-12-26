@@ -103,14 +103,13 @@ c!(reovim_upcall_l4e_v_set_str, (N, U, isize));
 c!(reovim_upcall_l4e_v_set_type, (N, N));
 c!(reovim_upcall_l4e_v_set_tv, (N, *mut crate::value::Value));
 c!(reovim_upcall_l4e_v_set_char, (N));
-c!(reovim_upcall_l4e_v_clear, (*mut crate::hashtab::HashTable));
 c!(reovim_upcall_l4e_v_diff, (U, U, U));
 c!(reovim_upcall_l4e_v_patch, (U, U, U));
 c!(reovim_upcall_l4e_v_charconvert, (U, U, U, U) -> N);
 c!(reovim_upcall_l4e_v_get_var_value, (U) -> *mut u8);
 c!(reovim_upcall_l4e_v_reset_options, ());
 r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
-c!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict);
+c!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle);
 c!(reovim_upcall_l4e_v_internal_str, (U, *mut u8));
 c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);
 c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
@@ -129,14 +128,10 @@ c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
 c!(reovim_upcall_l4e_e_tv_check_str_or_nr, (*const Tv) -> B);
 c!(
     reovim_upcall_l4e_e_tv_dict_watcher_notify,
-    (*mut crate::value::Dict, U, *mut Tv, *mut Tv)
+    (crate::value::DictHandle, U, *mut Tv, *mut Tv)
 );
 c!(reovim_upcall_l4e_e_tv_get_lnum, (*const Tv) -> N);
 c!(reovim_upcall_l4e_e_tv_get_lnum_buf, (*const Tv, CV) -> N);
-c!(
-    reovim_upcall_l4e_e_init_var_dict,
-    (*mut crate::value::Dict, *mut crate::value::DictItem, N)
-);
 c!(reovim_upcall_l4e_e_list2fpos, (*mut Tv, *mut crate::value::mbyte::Position, *mut N, *mut N, B) -> N);
 c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
 c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);

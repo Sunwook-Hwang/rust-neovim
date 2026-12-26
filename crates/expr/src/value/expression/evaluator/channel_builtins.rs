@@ -312,7 +312,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
             reader.callback = on_data;
             reader.buffered = dict.number(b"data_buffered").unwrap_or(0) != 0;
             if reader.buffered && reader.callback.is_none() {
-                reader.dict = dict;
+                reader.dict = crate::value::DictHandle::new(dict);
             }
         }
         let mut error = ptr::null();
@@ -356,7 +356,7 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
             PRINT_CALLBACK.write(print);
             reader.buffered = dict.number(b"stdin_buffered").unwrap_or(0) != 0;
             if reader.buffered && reader.callback.is_none() {
-                reader.dict = dict;
+                reader.dict = crate::value::DictHandle::new(dict);
             }
         }
         let mut error = ptr::null();

@@ -9,16 +9,10 @@ use core::ffi::CStr;
 use core::mem::offset_of;
 use reovim_base::line_source::SourceLine;
 use reovim_features::ex_command::ExCommand;
-#[repr(C)]
-pub struct VimItem {
-    value: Value,
-    flags: u8,
-    key: [u8; 17],
-}
-#[repr(C)]
 pub struct VimVar {
-    name: *mut u8,
-    pub(super) item: VimItem,
+    name: &'static CStr,
+    /// The type of the value at the start; `UNKNOWN` for one that is only there while it is used.
+    kind: i32,
     flags: i8,
 }
 #[repr(C)]
@@ -29,7 +23,6 @@ pub struct InitSeed {
 }
 #[repr(C)]
 pub struct ScriptVars {
-    pub(super) item: ScopeItem,
     pub(super) dict: Dict,
 }
 /// How far the completion of variable names is.
@@ -43,9 +36,6 @@ pub struct VarCompletion {
 const VV_LUA_INDEX: i32 = 101;
 const VV_CMDARG_INDEX: i32 = 22;
 const E_ILLVAR: &CStr = c"E461: Illegal variable name: %s";
-/// Item flag of a variable with storage of its own, the only one that a plain variable has.
-const DI_FLAGS_ALLOC: u8 = 16;
-
 /// The scopes in the order in which `:let` shows their variables.
 const LISTED_SCOPES: [VarScope; 7] = [
     VarScope::Global,
@@ -229,27 +219,15 @@ impl Drop for EmsgOffGuard {
 }
 
 #[inline]
-pub(super) const fn dict_table(dict: *mut Dict) -> *mut HashTable {
-    dict.wrapping_byte_add(offset_of!(Dict, table)).cast()
-}
-
-#[inline]
-pub(super) const fn dict_item_from_key(key: *const u8) -> *mut DictItem {
-    key.wrapping_byte_sub(offset_of!(DictItem, key))
-        .cast_mut()
-        .cast()
-}
-
-#[inline]
 fn is_ws_or_cmd_end(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t') || super::eval_host::ends_command(i32::from(byte))
 }
 
 #[inline]
 fn slot(index: i32) -> *mut Value {
-    retired::var_runtime_host::vimvars()
-        .wrapping_add(index as usize)
-        .wrapping_byte_add(offset_of!(VimVar, item) + offset_of!(VimItem, value))
+    retired::vim_item(index)
+        .unwrap_or(ptr::null_mut())
+        .wrapping_byte_add(offset_of!(DictItem, value))
         .cast()
 }
 #[path = "vars_retired.rs"]
@@ -282,21 +260,12 @@ fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
 }
 /// Adds a variable without a value to the scope; `None` when the scope has the name already.
 fn add_variable(place: &VarPlace<'_>, constant: bool) -> Option<Variable> {
-    let key = place.key.to_bytes_with_nul();
-    // SAFETY: the item has room for the key and its NUL, which the table refers to from now on.
-    unsafe {
-        let item: *mut DictItem =
-            crate::allocation::xmalloc(offset_of!(DictItem, key) + key.len()).cast();
-        let destination = ptr::addr_of_mut!((*item).key).cast::<u8>();
-        ptr::copy_nonoverlapping(key.as_ptr(), destination, key.len());
-        if crate::hashtab::reovim_hash_add(dict_table(place.scope.as_ptr()), destination) == 0 {
-            crate::allocation::xfree(item.cast());
-            return None;
-        }
-        ptr::addr_of_mut!((*item).value).write(Value::unknown());
-        (*item).flags = DI_FLAGS_ALLOC | if constant { 8 } else { 0 };
-        Some(Variable::of(&mut *item))
-    }
+    let flags = if constant { 8 } else { 0 };
+    let add = |dict: &mut Dict| {
+        let item = dict.add_item(place.key.to_bytes(), Value::unknown(), flags);
+        item.ok().map(Variable::of)
+    };
+    place.scope.with_mut(add)
 }
 /// What became of a value for a `v:` variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -452,7 +421,7 @@ pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
     }
     item.is_some_and(|item| {
         item.with(|item| {
-            item.flags & !DI_FLAGS_ALLOC == 0
+            item.flags == 0
                 && item.value.lock == 0
                 && executor::mod_op_in_place(&mut item.value, right, op)
         })
@@ -469,15 +438,12 @@ pub fn global_actual_cur_needs_immediate_unlet() -> bool {
             || [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()]
                 .into_iter()
                 .filter_map(|name| dict.find_item(name))
-                .any(|item| item.value.lock != 0 || item.flags & !DI_FLAGS_ALLOC != 0)
+                .any(|item| item.value.lock != 0 || item.flags != 0)
     };
     VarScope::Global.dict().is_none_or(|dict| dict.with(needs))
 }
 pub extern "C" fn reovim_vars_get_global_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::global_dict()
-}
-pub extern "C" fn reovim_vars_get_global_table() -> *mut HashTable {
-    dict_table(crate::value::expression::evaluator::eval_host::global_dict())
 }
 pub extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::vim_dict()
@@ -664,30 +630,12 @@ pub fn spellword(pair: Option<&List>) -> Option<(*const u8, i32)> {
 /// `evalvars_init()`: fills `g:` and `v:`.
 pub(super) fn init() {
     let vim_dict = super::eval_host::vim_dict();
-    // SAFETY: the scopes and the table of `v:` variables are statics that nothing refers to yet; every
-    // name in the table is a NUL-terminated literal.
-    unsafe {
-        reovim_init_var_dict(
-            super::eval_host::global_dict(),
-            retired::var_runtime_host::global_scope(),
-            2,
-        );
-        reovim_init_var_dict(vim_dict, retired::var_runtime_host::vim_scope(), 1);
-        (*vim_dict).lock = 2;
-        let vimvars = core::slice::from_raw_parts_mut(
-            retired::var_runtime_host::vimvars(),
-            retired::VIMVAR_COUNT,
-        );
-        for variable in vimvars {
-            let name = CStr::from_ptr(variable.name.cast()).to_bytes_with_nul();
-            variable.item.key[..name.len()].copy_from_slice(name);
-            variable.item.flags = vimvar_item_flags(variable.flags);
-            let key = variable.item.key.as_mut_ptr();
-            if variable.item.value.kind != UNKNOWN {
-                crate::hashtab::reovim_hash_add(dict_table(vim_dict), key);
-            }
-        }
-    }
+    // SAFETY: the scopes are statics that nothing refers to yet.
+    let (globals, vim) = unsafe { (&mut *super::eval_host::global_dict(), &mut *vim_dict) };
+    globals.start_scope(2);
+    vim.start_scope(1);
+    vim.lock = 2;
+    retired::init_vim_items(vim);
     let indices = &retired::reovim_vars_init_indices;
     let version = crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version();
     let patch = crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch();
@@ -1186,36 +1134,11 @@ fn list_value(prefix: &CStr, name: &[u8], kind: i32, text: &CStr, first: &mut i3
 fn echo_text(value: &Value) -> CString {
     encode::to_c_string(encode::echo(value))
 }
-/// The first used slot of `table` from `at` on, with its key and value.
-fn next_entry(table: &HashTable, at: usize) -> Option<(usize, &CStr, &Value)> {
-    let removed = crate::hashtab::removed();
-    // SAFETY: a table has `mask + 1` slots, and the key of a live one is the NUL-terminated `key` of
-    // an item of a Dict: the tables here are those of scopes.
-    unsafe {
-        let slots = core::slice::from_raw_parts(table.array, table.mask + 1);
-        let at = at
-            + slots
-                .get(at..)?
-                .iter()
-                .position(|slot| slot.is_live(removed))?;
-        let item = &*dict_item_from_key(slots[at].key);
-        Some((at, CStr::from_ptr(slots[at].key.cast()), &item.value))
-    }
-}
-/// Keys and values of `dict` in the order of its table.
-fn dict_entries(dict: &Dict) -> impl Iterator<Item = (&CStr, &Value)> {
-    let mut next = 0;
-    core::iter::from_fn(move || {
-        let (at, key, value) = next_entry(&dict.table, next)?;
-        next = at + 1;
-        Some((key, value))
-    })
-    .take(dict.table.used)
-}
 /// Lists the variables of `dict` that `:filter` lets through; a String that was never set only when
 /// `unset` is true.
 pub(super) fn list_dict_vars(dict: &Dict, prefix: &CStr, unset: bool, first: &mut i32) {
-    for (key, value) in dict_entries(dict) {
+    for (item, _) in dict.items() {
+        let (key, value) = (item.name(), &item.value);
         if reovim_base::editor_globals::got_int() {
             break;
         }
@@ -1657,27 +1580,27 @@ pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> 
     let context = reovim_features::completion::boundary::command_context_window();
     let mut found = None;
     for scope in 0..4 {
-        let table = if scope == 0 {
-            reovim_vars_get_global_table()
+        let dict = if scope == 0 {
+            reovim_vars_get_global_dict()
         } else {
-            completion_table(scope as i32, context)
+            completion_dict(scope as i32, context)
         };
-        // SAFETY: the table is null or that of a live scope, and no script runs here.
-        let Some(table) = (unsafe { table.as_ref() }) else {
+        // SAFETY: the dictionary is null or that of a live scope, and no script runs here.
+        let Some(dict) = (unsafe { dict.as_ref() }) else {
             continue;
         };
-        if state.done[scope] < table.used {
+        if state.done[scope] < dict.len() {
             let start = if state.done[scope] == 0 {
                 0
             } else {
                 state.slot + 1
             };
             state.done[scope] += 1;
-            let Some((at, key, _)) = next_entry(table, start) else {
+            let Some((at, item, _)) = dict.table.entries_from(start).next() else {
                 continue;
             };
             state.slot = at;
-            found = Some((completion_prefix(scope), key));
+            found = Some((completion_prefix(scope), item.name()));
             break;
         }
     }
@@ -1711,14 +1634,12 @@ pub fn delete_menu_translations() {
 /// `new_script_vars()`: makes the `s:` scope of the script `index`, which has none yet.
 pub fn reovim_vars_new_script(index: i32) {
     assert!((1..=retired::reovim_gc_script_count()).contains(&index));
+    let script = Box::leak(Box::new(ScriptVars {
+        dict: Dict::empty(),
+    }));
+    script.dict.start_scope(1);
     // SAFETY: the script exists, and its scope is never released, like the script.
-    unsafe {
-        let script: *mut ScriptVars =
-            crate::allocation::xcalloc(1, core::mem::size_of::<ScriptVars>()).cast();
-        let item = ptr::addr_of_mut!((*script).item).cast();
-        reovim_init_var_dict(ptr::addr_of_mut!((*script).dict), item, 1);
-        *retired::script_item_slot(index) = script;
-    }
+    unsafe { *retired::script_item_slot(index) = script };
 }
 /// `assert_error()`: adds `text` to `v:errors`, which becomes a List when it is none.
 pub fn assert_error(text: &[u8]) {
@@ -1769,15 +1690,15 @@ pub extern "C-unwind" fn ex_lockvar(mut command: ExCommand<'_>) {
         command.set_next_in_arg(next);
     }
 }
-/// Variable table completed for scope `a0` (1 = `b:`, 2 = `w:`, 3 = `t:`); `b:` and `w:` come
+/// The variables completed for scope `a0` (1 = `b:`, 2 = `w:`, 3 = `t:`); `b:` and `w:` come
 /// from `context`, the command line's context window.
 #[inline]
-pub(crate) fn completion_table(
+pub(crate) fn completion_dict(
     a0: i32,
     context: Option<reovim_base::typed_refs::LiveWindow<'_>>,
-) -> *mut HashTable {
+) -> *mut Dict {
     use reovim_state::typed_refs::{buf, win};
-    let dict = if a0 == 1 || a0 == 2 {
+    if a0 == 1 || a0 == 2 {
         context.map_or(ptr::null_mut(), |w| {
             if a0 == 1 {
                 w.buffer()
@@ -1788,17 +1709,11 @@ pub(crate) fn completion_table(
         })
     } else {
         crate::value::window::tab_scope::current_dict()
-    };
-    if dict.is_null() {
-        ptr::null_mut()
-    } else {
-        dict_table(dict)
     }
 }
 
 pub use self::{
-    reovim_vars_get_global_dict as get_globvar_dict,
-    reovim_vars_get_global_table as get_globvar_ht, set_vim_number as set_vim_var_nr,
+    reovim_vars_get_global_dict as get_globvar_dict, set_vim_number as set_vim_var_nr,
     vim_var_list as get_vim_var_list,
 };
 
@@ -1945,13 +1860,6 @@ mod vars_safe_tests {
         assert_eq!(leading_ws_len(b"hello"), 0);
         assert_eq!(common_prefix_len(b"  \tfoo", b"  \t "), 3);
         assert_eq!(common_prefix_len(b"foo", b"  "), 0);
-    }
-
-    #[test]
-    fn dict_helpers_table_offset() {
-        let mut dict = super::Dict::empty();
-        let dict_ptr = &raw mut dict;
-        assert_eq!(super::dict_table(dict_ptr), &raw mut dict.table);
     }
 
     fn heredoc_lines(

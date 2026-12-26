@@ -507,7 +507,7 @@ fn dict_target(
     }
     let Some(item) = item else {
         if dict_ptr == retired::hosts::get_vimvar_dict()
-            || ptr::eq(&dict.table, userfunc::reovim_user_get_funccal_args_ht())
+            || ptr::eq(dict, userfunc::reovim_user_get_funccal_args_dict())
         {
             safe_tv::emit_string_error(reovim_base::errors::E_ILLVAR, start.rest());
             return Err(LvalueError::Invalid);
@@ -947,7 +947,7 @@ impl LValue<'_> {
                 store(&mut *item, result, copy);
             }
             if let (Some(dict), Target::Item { item: entry, .. }) = (watched_dict, &self.target) {
-                let key = (&raw const (**entry).key).cast();
+                let key = (**entry).name().as_ptr().cast();
                 crate::value::expression::reovim_tv_dict_watcher_notify(
                     dict,
                     key,
@@ -1103,11 +1103,10 @@ fn add_item(
         if matches!(result.kind, FUNC | PARTIAL) && refuses_function_name(dict, key) {
             return;
         }
-        let item = crate::value::reovim_tv_dict_item_alloc_len(name, key.to_bytes().len());
-        if crate::value::reovim_tv_dict_add(dict, item) == 0 {
-            crate::allocation::xfree(item.cast());
+        let Ok(item) = dict.add_item(key.to_bytes(), Value::unknown(), 0) else {
             return;
-        }
+        };
+        let item = ptr::from_mut(item);
         store(&mut (*item).value, result, copy);
         if parser::watched(Some(dict)) {
             let value = &raw mut (*item).value;

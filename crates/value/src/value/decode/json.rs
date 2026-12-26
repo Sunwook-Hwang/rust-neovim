@@ -106,7 +106,7 @@ impl ContainerKind {
     fn is_empty(&self) -> bool {
         match self {
             Self::List(list) => list.is_empty(),
-            Self::Dict(dict) => dict.table.used == 0,
+            Self::Dict(dict) => dict.is_empty(),
             Self::SpecialMap { list, .. } => list.is_empty(),
         }
     }
@@ -217,7 +217,7 @@ impl<'a> JsonDecoder<'a> {
                     object.value.clear();
                     return 0;
                 }
-                if !object.comma && dict.table.used != 0 {
+                if !object.comma && !dict.is_empty() {
                     self.slice_error_at(
                         c"E474: Expected comma before dictionary key: %.*s",
                         location,

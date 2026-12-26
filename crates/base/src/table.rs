@@ -169,6 +169,12 @@ impl<V: Named> Table<V> {
         }
     }
 
+    /// Where a name with this hash lies when no other one was there before it.
+    #[inline]
+    pub fn first_place(&self, hash: usize) -> usize {
+        hash & (self.slots().len() - 1)
+    }
+
     /// The item with this name, whose hash is `hash`.
     #[inline(always)]
     pub fn find(&self, name: &[u8], hash: usize) -> Option<&V> {
@@ -227,12 +233,41 @@ impl<V: Named> Table<V> {
         self.locked -= 1;
     }
 
+    /// Takes all items out but those at `places`, which came first of all. The table is then as if the
+    /// others had never come. False, and nothing changes, for a table that has grown since or that lost
+    /// an item: those that are left may have moved.
+    #[inline]
+    pub fn keep_first(&mut self, places: &[usize], mut gone: impl FnMut(V)) -> bool {
+        if self.large.is_some() || self.filled != self.used {
+            return false;
+        }
+        for (at, slot) in self.small.iter_mut().enumerate() {
+            if self.used == places.len() {
+                break;
+            }
+            if !places.contains(&at)
+                && let Some(item) = slot.item.take()
+            {
+                slot.hash = 0;
+                self.used -= 1;
+                self.changed = self.changed.wrapping_add(1);
+                gone(item);
+            }
+        }
+        self.filled = self.used;
+        true
+    }
+
     /// Empties the slots from `at` on until one has an item, which it gives; `at` is behind it then.
     /// The table is as new after the call that gives `None`.
     #[inline]
     pub fn drain_next(&mut self, at: &mut usize) -> Option<V> {
         while self.filled > 0 {
-            let slot = &mut self.slots_mut()[*at];
+            let Some(slot) = self.slots_mut().get_mut(*at) else {
+                // An item came to a slot that was empty already.
+                *at = 0;
+                continue;
+            };
             *at += 1;
             let unused = slot.is_unused();
             let item = slot.item.take();
@@ -310,7 +345,7 @@ fn move_items<V>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Named, Place, Table};
+    use super::{Named, Place, SMALL, Table};
     use crate::hash::hash_bytes;
 
     impl Named for String {
@@ -370,6 +405,47 @@ mod tests {
         assert_eq!(names(&table), ["a", "b", "c"]);
         table.unlock();
         assert_eq!(names(&table), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_table_that_keeps_its_first_items_is_as_if_no_other_came() {
+        let first = ["0", "000", "firstline", "lastline"];
+        for count in 0..30 {
+            let mut table = Table::EMPTY;
+            first.iter().for_each(|name| add(&mut table, name));
+            let place = |name: &str| table.place(name.as_bytes(), hash_bytes(name.as_bytes()));
+            let places = first.map(|name| match place(name) {
+                Place::Taken(at) => at,
+                Place::Free(_) => panic!("{name} is not there"),
+            });
+            let before: Vec<String> = names(&table).iter().map(ToString::to_string).collect();
+            (0..count).for_each(|n| add(&mut table, &format!("arg{n}")));
+            let is_small = table.large.is_none();
+            let mut gone = 0;
+            assert_eq!(table.keep_first(&places, |_| gone += 1), is_small);
+            if is_small {
+                assert_eq!((gone, table.len(), table.filled), (count, 4, 4));
+                assert_eq!(names(&table), before);
+                let unused = table.small.iter().filter(|slot| slot.is_unused());
+                assert_eq!(unused.count(), SMALL - 4);
+            }
+        }
+    }
+
+    #[test]
+    fn what_comes_while_a_table_is_drained_goes_too() {
+        let mut table = Table::EMPTY;
+        for n in 0..12 {
+            add(&mut table, &format!("k{n}"));
+        }
+        let (mut at, mut taken) = (0, 0);
+        while table.drain_next(&mut at).is_some() {
+            taken += 1;
+            if taken <= 8 {
+                add(&mut table, &format!("new{taken}"));
+            }
+        }
+        assert_eq!((taken, table.len(), table.filled), (20, 0, 0));
     }
 
     #[test]

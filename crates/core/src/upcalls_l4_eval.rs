@@ -118,13 +118,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_set_type(a: N, b: N);
     pub fn reovim_upcall_l4e_v_set_tv(a: N, b: *mut crate::value::Value);
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
-    pub fn reovim_upcall_l4e_v_clear(a: *mut crate::hashtab::HashTable);
     pub fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_patch(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_charconvert(a: U, b: U, c: U, d: U) -> N;
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
-    pub fn reovim_upcall_l4e_v_get_global_dict() -> *mut crate::value::Dict;
+    pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
     pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
@@ -132,18 +131,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
-        a: *mut crate::value::Dict,
+        a: crate::value::DictHandle,
         b: U,
         c: *mut Tv,
         d: *mut Tv,
     );
     pub fn reovim_upcall_l4e_e_tv_get_lnum(a: *const Tv) -> N;
     pub fn reovim_upcall_l4e_e_tv_get_lnum_buf(a: *const Tv, b: CV) -> N;
-    pub fn reovim_upcall_l4e_e_init_var_dict(
-        a: *mut crate::value::Dict,
-        b: *mut crate::value::DictItem,
-        c: N,
-    );
     pub fn reovim_upcall_l4e_e_list2fpos(
         a: *mut Tv,
         b: *mut crate::value::mbyte::Position,
@@ -623,13 +617,12 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
         reovim_upcall_l4e_e_gc_collect(B) -> B;
-        reovim_upcall_l4e_e_init_var_dict(*mut crate::value::Dict, *mut crate::value::DictItem, N);
         reovim_upcall_l4e_e_invoke_all_defer();
         reovim_upcall_l4e_e_last_set_msg(ScriptContext);
         reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
         reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
-        reovim_upcall_l4e_e_tv_dict_watcher_notify(*mut crate::value::Dict, U, *mut Tv, *mut Tv);
+        reovim_upcall_l4e_e_tv_dict_watcher_notify(crate::value::DictHandle, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
         reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
@@ -638,7 +631,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
         reovim_upcall_l4e_v_charconvert(U, U, U, U) -> N;
-        reovim_upcall_l4e_v_clear(*mut crate::hashtab::HashTable);
         reovim_upcall_l4e_v_diff(U, U, U);
         reovim_upcall_l4e_v_get_list(N) -> *mut crate::value::List;
         reovim_upcall_l4e_v_get_nr(N) -> i64;

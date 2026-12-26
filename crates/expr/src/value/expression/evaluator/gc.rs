@@ -9,15 +9,15 @@ use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, Wind
 
 #[repr(C)]
 pub struct HashStack {
-    table: *mut HashTable,
+    dict: *mut Dict,
     previous: *mut HashStack,
 }
 
 impl HashStack {
     #[inline]
-    fn push(head: &mut *mut Self, table: *mut HashTable) {
+    fn push(head: &mut *mut Self, dict: *mut Dict) {
         *head = Box::into_raw(Box::new(Self {
-            table,
+            dict,
             previous: *head,
         }));
     }
@@ -85,8 +85,13 @@ pub(crate) fn mark_callback(cb: &Callback, id: i32) -> bool {
 
 fn mark_callback_reader(reader: &CallbackReader, id: i32) -> bool {
     mark_callback(&reader.callback, id)
-        || !reader.dict.is_null()
-            && reovim_gc_item(&Value::new(TypedPayload::Dict(reader.dict)), id, None, None)
+        || !reader.dict.ptr().is_null()
+            && reovim_gc_item(
+                &Value::new(TypedPayload::Dict(reader.dict.ptr())),
+                id,
+                None,
+                None,
+            )
 }
 
 fn set_ref_in_item_dict(
@@ -103,10 +108,10 @@ fn set_ref_in_item_dict(
     }
     let Some(head) = hash else {
         let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
-        // SAFETY: `dict.table` is live and `list_ptr` is null or a valid GC list stack.
-        return unsafe { reovim_gc_hash(&raw mut dict.table, id, list_ptr) };
+        // SAFETY: `dict` is live and `list_ptr` is null or a valid GC list stack.
+        return unsafe { reovim_gc_dict(dict, id, list_ptr) };
     };
-    HashStack::push(head, &raw mut dict.table);
+    HashStack::push(head, &raw mut *dict);
     for watcher in dict.watchers() {
         let _ = callback(&watcher.callback, id, Some(head), list.as_deref_mut());
     }
@@ -197,44 +202,23 @@ pub(crate) fn reovim_gc_item(
 }
 
 /// # Safety
-/// `table` is a live `HashTable*` and `list` is null or a valid GC list stack pointer on the editor main thread.
-pub unsafe fn reovim_gc_hash(
-    mut table: *mut HashTable,
-    id: i32,
-    list: *mut *mut ListStack,
-) -> bool {
-    let removed = crate::value::host::removed();
-    let mut hash = ptr::null_mut::<HashStack>();
+/// `dict` is live and `list` is null or a valid GC list stack pointer on the editor main thread.
+pub unsafe fn reovim_gc_dict(mut dict: *mut Dict, id: i32, list: *mut *mut ListStack) -> bool {
+    let mut stack = ptr::null_mut::<HashStack>();
     let mut abort = false;
-    // SAFETY: `table` is a live `HashTable` and `hash` nodes are `Box`-allocated in `set_ref_in_item_dict`.
+    // SAFETY: `dict` is live and `stack` nodes are `Box`-allocated in `set_ref_in_item_dict`.
     unsafe {
         loop {
-            if !abort {
-                let cap = (*table).mask + 1;
-                let array = (*table).array;
-                let mut todo = (*table).used;
-                for idx in 0..cap {
-                    if todo == 0 || abort {
-                        break;
-                    }
-                    let slot = array.add(idx);
-                    if (*slot).is_live(removed) {
-                        todo -= 1;
-                        abort = reovim_gc_item(
-                            &(*crate::value::dict_slot_item(slot)).value,
-                            id,
-                            Some(&mut hash),
-                            list.as_mut(),
-                        );
-                    }
-                }
-            }
-            if hash.is_null() {
+            abort = abort
+                || (*dict).items().any(|(item, _)| {
+                    reovim_gc_item(&item.value, id, Some(&mut stack), list.as_mut())
+                });
+            if stack.is_null() {
                 break;
             }
-            let node = Box::from_raw(hash);
-            table = node.table;
-            hash = node.previous;
+            let node = Box::from_raw(stack);
+            dict = node.dict;
+            stack = node.previous;
         }
     }
     abort
@@ -265,23 +249,23 @@ pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashS
 }
 
 pub fn reovim_gc_globals(id: i32) -> i32 {
-    let table = hosts::reovim_gc_global_table();
+    let dict = hosts::reovim_gc_global_dict();
     // SAFETY: Global variable table is live on the editor main thread.
-    i32::from(unsafe { reovim_gc_hash(table, id, ptr::null_mut()) })
+    i32::from(unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) })
 }
 
 pub fn reovim_gc_vimvars(id: i32) -> bool {
-    let table = hosts::reovim_gc_vim_table();
+    let dict = hosts::reovim_gc_vim_dict();
     // SAFETY: Vim variable table is live on the editor main thread.
-    unsafe { reovim_gc_hash(table, id, ptr::null_mut()) }
+    unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) }
 }
 
 pub fn reovim_gc_scripts(id: i32) -> bool {
     let mut abort = false;
     for i in 1..=hosts::reovim_gc_script_count() {
-        let table = hosts::reovim_gc_script_table(i);
+        let dict = hosts::reovim_gc_script_dict(i);
         // SAFETY: Script variable table `i` in `1..=count` is live on the editor main thread.
-        abort = abort || unsafe { reovim_gc_hash(table, id, ptr::null_mut()) };
+        abort = abort || unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) };
     }
     abort
 }
@@ -313,10 +297,10 @@ fn maybe_shrink_exestack() {
 
 fn gc_mark_scope_tv<Tag>(
     owner: LiveRef<'_, Tag>,
-    offset: FieldOffset<Tag, c_void>,
+    dict: FieldOffset<Tag, *mut c_void>,
     id: i32,
 ) -> bool {
-    let tv = owner.read(FieldOffset::<Tag, Value>::new(offset.offset()));
+    let tv = Value::new(TypedPayload::Dict(owner.read(dict).cast()));
     reovim_gc_item(&tv, id, None, None)
 }
 
@@ -355,17 +339,17 @@ fn gc_collect_inner(testing: bool) -> bool {
     let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
     abort = abort || reovim_gc_scripts(id);
     for live_buf in crate::value::window::host::buffers_live_iter() {
-        abort = abort || gc_mark_scope_tv(live_buf, buf::SCOPE_VARIABLE, id);
+        abort = abort || gc_mark_scope_tv(live_buf, buf::VARS, id);
     }
     abort = abort || crate::option_callbacks::any(|cb| mark_callback(cb, id));
     for live_win in reovim_base::live_state::all_windows() {
-        abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
+        abort = abort || gc_mark_scope_tv(live_win, win::VARS, id);
     }
     for i in 0..hosts::reovim_gc_autocmd_count() {
         if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
             // SAFETY: `reovim_gc_autocmd_window(i)` returns a live `win_T*` on the main thread.
             let live_win = unsafe { win_ref.as_live() };
-            abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
+            abort = abort || gc_mark_scope_tv(live_win, win::VARS, id);
         }
     }
     drain_gc_cursor(|c| {
@@ -414,7 +398,7 @@ pub fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
 }
 
 pub mod direct {
-    pub use super::{reovim_gc_hash as set_ref_in_ht, reovim_gc_list as set_ref_in_list_items};
+    pub use super::{reovim_gc_dict as set_ref_in_dict, reovim_gc_list as set_ref_in_list_items};
 }
 
 #[cfg(test)]

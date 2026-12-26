@@ -1263,7 +1263,6 @@ pub mod host_fns {
     pub(crate) fn conceal_line(w: reovim_base::typed_refs::LiveWindow<'_>, line: i32) -> bool {
         crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, line, false)
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
     #[inline]
     pub(crate) fn destroy_grid(handle: i32) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
@@ -1280,21 +1279,6 @@ pub mod host_fns {
         if api_err.kind == -1 {
             api_err.kind = 0; // kErrorTypeException
             api_err.message = crate::value::duplicate_bytes(text.to_bytes());
-        }
-    }
-    #[inline]
-    pub(crate) fn init_vars<Tag>(
-        d: &mut Dict,
-        owner: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
-        field: reovim_base::typed_refs::FieldOffset<Tag, c_void>,
-    ) {
-        // SAFETY: `d` is a live `Dict` and `owner`'s `field` is its scope `dictitem_T` slot.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(
-                d,
-                owner.field_ptr(field).cast(),
-                1,
-            );
         }
     }
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as script_aborting;

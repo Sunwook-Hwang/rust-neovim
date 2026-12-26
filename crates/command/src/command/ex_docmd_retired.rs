@@ -59,7 +59,7 @@ pub(super) const fn empty_callback() -> Callback {
 const fn empty_callback_reader() -> CallbackReader {
     CallbackReader {
         callback: empty_callback(),
-        dict: ptr::null_mut(),
+        dict: crate::value::DictHandle::new(ptr::null_mut()),
         buffer: GArray {
             len: 0,
             maxlen: 0,
@@ -626,7 +626,7 @@ fn channel_job_start(
             cwd,
             pty_width,
             pty_height,
-            env.cast(),
+            crate::value::DictHandle::new(env.cast()),
             status_out,
         )
     }

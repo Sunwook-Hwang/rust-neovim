@@ -256,7 +256,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             cwd,
             width,
             height,
-            env.into_raw(),
+            crate::value::DictHandle::new(env.into_raw()),
             &mut status,
         );
         result.set_number(status);
@@ -320,14 +320,14 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             buf_mut.write(buf::LOCKED, prev_locked.wrapping_add(1));
             let vars_dict = buf_mut.read(buf::VARS).cast::<Dict>();
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                vars_dict,
+                crate::value::DictHandle::new(vars_dict),
                 c"terminal_job_id".as_ptr().cast(),
                 *channel.add(CHANNEL_ID_OFFSET).cast::<u64>() as i64,
                 &mut error,
             );
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                vars_dict,
+                crate::value::DictHandle::new(vars_dict),
                 c"terminal_job_pid".as_ptr().cast(),
                 i64::from(pid),
                 &mut error,

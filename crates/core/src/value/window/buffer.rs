@@ -997,11 +997,14 @@ pub fn buf_set_changedtick(live_buf: Option<reovim_base::typed_refs::LiveBufferM
         let mut old = *value;
         (*value).set_number(tick);
         let dictionary = b.read(buf::VARS).cast::<Dict>();
+        if let Some(shown) = (*dictionary).find_known_mut(b"changedtick") {
+            shown.set_number(tick);
+        }
         if (*dictionary).is_watched() {
             b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
-                dictionary,
-                b.field_ptr(buf::TICK_KEY),
+                crate::value::DictHandle::new(dictionary),
+                c"changedtick".as_ptr().cast(),
                 value,
                 &mut old,
             );
@@ -1209,16 +1212,7 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
             crate::garray::reovim_ga_clear(b.field_ptr(buf::LANGUAGES).cast());
         }
         let dictionary = b.read(buf::VARS).cast::<Dict>();
-        let table = ptr::addr_of_mut!((*dictionary).table);
-        let tick = crate::hashtab::reovim_hash_find(
-            (*table).array,
-            (*table).mask,
-            c"changedtick".as_ptr().cast(),
-            crate::value::host::removed(),
-        );
-        debug_assert!(!tick.is_null());
-        crate::foundations::hashtab_retired::entry_hash_remove(table, tick);
-        super::host::vars_clear(table);
+        (*dictionary).clear_variables(true);
         if flags & 2 != 0 {
             super::host::init_changedtick(b.as_ptr());
         }
@@ -1998,8 +1992,8 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         free_buffer_stuff_live(&mut live_buf, 1);
         let dictionary = live_buf.read(buf::VARS).cast::<Dict>();
         if (*dictionary).refs > super::DICT_KEEP_THRESHOLD {
-            let copy = reovim_tv_dict_item_copy(live_buf.field_ptr(buf::TICK_VALUE).cast());
-            reovim_tv_dict_add(dictionary, copy);
+            let tick = Value::new(TypedPayload::Number(live_buf.as_ref().changedtick()));
+            let _ = (*dictionary).add_item(b"changedtick", tick, 0);
         }
         drop((*dictionary).leave_scope());
         eval_retired::reovim_buffer_remove_local_autocommands(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
@@ -2948,7 +2942,7 @@ pub fn buflist_new<'a>(
             let mut new_buf = LiveBufferMut::from_raw(buffer).expect("allocated buffer");
             let variables = Dict::alloc_new(0);
             new_buf.write(buf::VARS, ptr::from_mut(variables).cast());
-            super::host::init_vars(variables, &mut new_buf, buf::SCOPE_VARIABLE);
+            variables.start_scope(1);
             super::host::init_changedtick(new_buf.as_ptr());
         }
         let mut live_buf = LiveBufferMut::from_raw(buffer).expect("live buffer");

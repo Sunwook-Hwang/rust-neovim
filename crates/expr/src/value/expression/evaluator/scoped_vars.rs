@@ -17,16 +17,16 @@ enum Scope<'a> {
     Tab(TabpageId),
 }
 
-/// The value of a scope's own dictionary item: a Dictionary holding its variables.
-fn scope_dict_value<Tag>(owner: LiveRef<'_, Tag>, item: FieldOffset<Tag, c_void>) -> Value {
-    owner.read(FieldOffset::<Tag, Value>::new(item.offset()))
+/// The variables of a scope as a value.
+fn scope_dict_value<Tag>(owner: LiveRef<'_, Tag>, dict: FieldOffset<Tag, *mut c_void>) -> Value {
+    Value::with_lock(TypedPayload::Dict(owner.read(dict).cast()), 2)
 }
 
 impl Scope<'_> {
     fn variables(self) -> Option<Value> {
         match self {
-            Self::Buffer(b) => Some(scope_dict_value(b, buf::SCOPE_VARIABLE)),
-            Self::Window(w) => Some(scope_dict_value(w, win::WINVAR)),
+            Self::Buffer(b) => Some(scope_dict_value(b, buf::VARS)),
+            Self::Window(w) => Some(scope_dict_value(w, win::VARS)),
             Self::Tab(t) => tab_scope::value(t),
         }
     }

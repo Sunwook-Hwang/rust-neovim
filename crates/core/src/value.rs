@@ -4,13 +4,15 @@ use self::function::FunctionName;
 use self::list_items::ListItems;
 use self::owned::{Container, Counted, OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
 use crate::garray::{self, GArray};
-use crate::hashtab::{HashItem, HashTable};
 use core::cell::Cell;
 use core::ffi::c_void;
-use core::mem::{ManuallyDrop, offset_of, size_of};
+use core::mem::{ManuallyDrop, size_of};
 use core::ptr;
+pub use dict_item::DictItem;
+use dict_item::OwnedItem;
 use reovim_base::arena::TabpageId;
 use reovim_base::hash::hash_bytes;
+use reovim_base::table::Table;
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -24,24 +26,33 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
-/// The pointer to a list that a [`Value`] holds. A `Value` goes through functions with a C calling
-/// convention, but a `List` is a Rust type without a fixed layout, so such a function gets an opaque
-/// pointer.
+/// The pointer to a container that a [`Value`] holds. A `Value` goes through functions with a C calling
+/// convention, but a `List` and a `Dict` are Rust types without a fixed layout, so such a function gets
+/// an opaque pointer.
 #[repr(transparent)]
-#[derive(Clone, Copy)]
-pub struct ListHandle(*mut c_void);
+pub struct Opaque<T>(*mut c_void, core::marker::PhantomData<*mut T>);
 
-impl ListHandle {
+impl<T> Clone for Opaque<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Opaque<T> {}
+
+impl<T> Opaque<T> {
     #[inline]
-    pub const fn new(list: *mut List) -> Self {
-        Self(list.cast())
+    pub const fn new(container: *mut T) -> Self {
+        Self(container.cast(), core::marker::PhantomData)
     }
 
     #[inline]
-    pub const fn ptr(self) -> *mut List {
+    pub const fn ptr(self) -> *mut T {
         self.0.cast()
     }
 }
+
+pub type DictHandle = Opaque<Dict>;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -50,9 +61,9 @@ pub union Payload {
     pub float: f64,
     pub small: i32,
     pub string: *mut u8,
-    pub list: ListHandle,
-    pub dict: *mut Dict,
-    /// A [`Blob`]; opaque as a [`ListHandle`] is.
+    pub list: Opaque<List>,
+    pub dict: Opaque<Dict>,
+    /// A [`Blob`]; opaque as a [`Opaque`] is.
     pub blob: *mut c_void,
     pub pointer: *mut c_void,
 }
@@ -124,10 +135,13 @@ impl TypedPayload {
             Self::List(list) => (
                 LIST,
                 Payload {
-                    list: ListHandle::new(list),
+                    list: Opaque::new(list),
                 },
             ),
-            Self::Dict(dict) => (DICT, Payload { dict }),
+            Self::Dict(dict) => {
+                let dict = Opaque::new(dict);
+                (DICT, Payload { dict })
+            }
             Self::Blob(blob) => (BLOB, Payload { blob: blob.cast() }),
             Self::Partial(partial) => {
                 let pointer = partial.cast();
@@ -230,7 +244,7 @@ impl Value {
                 STRING => TypedPayload::Text(self.data.string),
                 FUNC => TypedPayload::Func(self.data.string),
                 LIST => TypedPayload::List(self.data.list.ptr()),
-                DICT => TypedPayload::Dict(self.data.dict),
+                DICT => TypedPayload::Dict(self.data.dict.ptr()),
                 BLOB => TypedPayload::Blob(self.data.blob.cast()),
                 PARTIAL => TypedPayload::Partial(self.data.pointer.cast()),
                 _ => TypedPayload::Unknown,
@@ -1171,40 +1185,19 @@ impl Default for List {
         }
     }
 }
-#[repr(C)]
 pub struct Dict {
     pub lock: i32,
     pub scope: i32,
     pub refs: i32,
     pub copy_id: Cell<i32>,
-    pub table: HashTable,
+    pub table: Table<OwnedItem>,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
+    /// The variable that a scope is itself, as `g:`, once someone asked for it.
+    itself: Option<OwnedItem>,
     pub links: chain::Links<Dict>,
-    pub watchers: Option<Box<dict_watch::Watchers>>,
+    watchers: Option<Box<dict_watch::Watchers>>,
     pub lua_ref: i32,
-}
-#[repr(C)]
-pub struct DictItem {
-    pub value: Value,
-    pub flags: u8,
-    pub key: [u8; 0],
-}
-/// The item that stands for a whole scope like `t:`: a `DictItem` without a name.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ScopeItem {
-    pub value: Value,
-    pub flags: u8,
-    pub key: u8,
-}
-
-impl ScopeItem {
-    pub const EMPTY: Self = Self {
-        value: Value::new(TypedPayload::Unknown),
-        flags: 0,
-        key: 0,
-    };
 }
 impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
@@ -1329,15 +1322,16 @@ impl List {
 }
 
 impl Dict {
-    /// A dictionary that is not ready for use: its table refers to its own place.
+    /// A dictionary that is on no chain.
     pub const fn empty() -> Self {
         Self {
             lock: 0,
             scope: 0,
             refs: 0,
             copy_id: Cell::new(0),
-            table: HashTable::EMPTY,
+            table: Table::EMPTY,
             copy_at: Cell::new(0),
+            itself: None,
             links: chain::Links::NONE,
             watchers: None,
             lua_ref: 0,
@@ -1347,13 +1341,54 @@ impl Dict {
     /// Returns the number of entries in this dictionary.
     #[inline]
     pub const fn len(&self) -> usize {
-        self.table.used
+        self.table.len()
     }
 
     /// Returns `true` if this dictionary contains zero entries.
     #[inline]
     pub const fn is_empty(&self) -> bool {
-        self.table.used == 0
+        self.table.is_empty()
+    }
+
+    /// Makes this the dictionary of a scope of the kind `scope`, at the place where it stays.
+    pub fn start_scope(&mut self, scope: i32) {
+        self.lock = 0;
+        self.scope = scope;
+        self.refs = i32::MAX / 2;
+        self.copy_id.set(0);
+        self.watchers = None;
+    }
+
+    /// The variable that this scope is itself: `g:`, `b:` and so on.
+    pub fn scope_item(&mut self) -> &mut DictItem {
+        let me = ptr::from_mut(self);
+        self.itself.get_or_insert_with(|| {
+            let mut value = Value::new(TypedPayload::Dict(me));
+            value.lock = 2;
+            OwnedItem::new(b"", value, DictItem::READ_ONLY | DictItem::FIXED)
+        })
+    }
+
+    /// Takes all items out but those at `places`, which came first of all, and releases no value. False
+    /// when these may have moved since: all stay.
+    #[inline]
+    pub fn keep_first(&mut self, places: &[usize]) -> bool {
+        self.itself.take().map(OwnedItem::into_value);
+        self.table.keep_first(places, |item| {
+            item.into_value();
+        })
+    }
+
+    /// Takes all items out, one after the other, and releases their values when those are `owned`.
+    pub fn clear_variables(&mut self, owned: bool) {
+        self.itself.take().map(OwnedItem::into_value);
+        let mut at = 0;
+        while let Some(item) = self.table.drain_next(&mut at) {
+            let mut value = item.into_value();
+            if owned {
+                value.clear();
+            }
+        }
     }
 
     /// Gives back the references that keep the dictionary of a scope alive. The last one is given
@@ -1365,13 +1400,11 @@ impl Dict {
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> &'static mut Self {
-        let dict = chain::DICTS.add(Self {
+        chain::DICTS.add(Self {
             refs,
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::empty()
-        });
-        dict.table.use_own_slots();
-        dict
+        })
     }
 
     /// Allocates a new `Dict` with `lock` set before it escapes.
@@ -1517,14 +1550,6 @@ pub mod host {
 }
 
 // Separate Rust kernels let adjacent operations inline without crossing an ABI boundary.
-macro_rules! kernel {
-    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
-        // Preserve the existing C operation's argument contract.
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        pub unsafe fn $name($($arg: $ty),*) -> $ret $body
-        pub use $name as $export;
-    };
-}
 
 /// Room for the text of a value that is a number.
 pub type NumberBuffer = [u8; 65];
@@ -1687,38 +1712,6 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
     }
 }
 
-#[inline]
-pub fn dict_key(di: *const DictItem) -> *const u8 {
-    di.cast::<u8>().wrapping_add(offset_of!(DictItem, key))
-}
-#[inline]
-pub unsafe fn dict_slot_item(slot: *const HashItem) -> *mut DictItem {
-    // SAFETY: live slot keys are embedded in separately allocated dictionary items.
-    unsafe { (*slot).key.sub(offset_of!(DictItem, key)).cast_mut().cast() }
-}
-#[inline]
-pub unsafe fn each_dict(d: *const Dict, mut f: impl FnMut(*mut HashItem, *mut DictItem) -> bool) {
-    // SAFETY: mirrors HASHTAB_ITER's initial live count and raw slot progression.
-    unsafe {
-        if d.is_null() {
-            return;
-        }
-        let mut todo = (*d).table.used;
-        let array = (*d).table.array;
-        let cap = (*d).table.mask + 1;
-        let mut idx = 0usize;
-        while todo > 0 && idx < cap {
-            let slot = ptr::from_mut(&mut core::slice::from_raw_parts_mut(array, cap)[idx]);
-            if !(*slot).key.is_null() && (*slot).key != host::removed() {
-                todo -= 1;
-                if !f(slot, dict_slot_item(slot)) {
-                    break;
-                }
-            }
-            idx += 1;
-        }
-    }
-}
 /// Clears and frees a value that is on the C heap.
 ///
 /// # Safety
@@ -1730,32 +1723,6 @@ pub unsafe fn reovim_tv_free(value: *mut Value) {
         crate::allocation::xfree(value.cast());
     }
 }
-kernel!(dict_item_alloc, reovim_tv_dict_item_alloc_len, (key: *const u8, len: usize) -> *mut DictItem, {
-    // SAFETY: allocate at least sizeof(C dictitem_T), including short flexible-array keys.
-    unsafe {
-        let size = size_of::<DictItem>().max(offset_of!(DictItem, key) + len + 1);
-        let di = crate::allocation::xmalloc(size).cast::<DictItem>();
-        let dst = ptr::addr_of_mut!((*di).key).cast::<u8>();
-        let key_buf = core::slice::from_raw_parts_mut(dst, len + 1);
-        if len > 0 {
-            key_buf[..len].copy_from_slice(core::slice::from_raw_parts(key, len));
-        }
-        key_buf[len] = 0;
-        (*di).flags = 16; (*di).value = Value::unknown();
-        di
-    }
-});
-kernel!(dict_item_free, reovim_tv_dict_item_free, (di: *mut DictItem) -> (), {
-    // SAFETY: value always clears; only DI_FLAGS_ALLOC storage is released.
-    unsafe { (*di).value.clear(); if (*di).flags & 16 != 0 { crate::allocation::xfree(di.cast()); } }
-});
-kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut DictItem, {
-    // SAFETY: original key is terminated; copied value acquires references independently.
-    unsafe {
-        let key = dict_key(di); let copy = dict_item_alloc(key, garray::string_len(key));
-        (*di).value.clone_into(&mut (*copy).value); copy
-    }
-});
 impl Counted for Dict {
     #[inline]
     fn count(&mut self) -> &Cell<i32> {
@@ -1784,20 +1751,7 @@ impl Chained for Dict {
     }
 
     fn release_items(&mut self) {
-        self.table.lock();
-        assert!(self.table.locked > 0);
-        let table = &raw mut self.table;
-        // SAFETY: the lock keeps the slots in place. An item is out of the live dictionary before it is
-        // released.
-        unsafe {
-            each_dict(self, |slot, di| {
-                crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
-                dict_item_free(di);
-                true
-            });
-            (crate::foundations::hashtab_retired::entry_hash_clear)(table);
-        }
-        self.table.start();
+        self.clear_variables(true);
         self.watchers = None;
     }
 
@@ -1816,14 +1770,6 @@ impl Chained for Dict {
         &chain::DICTS
     }
 }
-kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
-    // SAFETY: scope/function-name validation remains a host service before hash mutation.
-    unsafe {
-        if (*d).refuses_function(&*item) { return 0; }
-        (crate::value::typval_retired::reovim_value_hash_add)(ptr::addr_of_mut!((*d).table), dict_key(item))
-    }
-});
-
 /// A function name held by a [`Callback`]. Copies share the name and its one reference on a numbered
 /// function; `release` of the last copy gives both back. Dropping a copy releases nothing.
 /// The pointer is one count of an `Rc<CString>`, kept raw because a callback is a field of structs
@@ -1957,6 +1903,7 @@ pub mod list;
 
 pub mod chain;
 pub mod copy;
+pub mod dict_item;
 pub mod dict_walk;
 pub mod dict_watch;
 pub mod equal;

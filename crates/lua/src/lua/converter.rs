@@ -997,7 +997,6 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                 if current.special || (*current.value).kind == 5 {
                     if next_string_key(lua) {
                         let bytes = lua.bytes_at(-2);
-                        let (text, length) = (bytes.as_ptr(), bytes.len());
                         if current.special {
                             let pair = value::List::alloc_new(2);
                             let key = decode::decode_bytes(Some(bytes), true);
@@ -1008,12 +1007,13 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                             (*(*current.value).data.list.ptr()).append_list(pair);
                             current = ValueItem::leaf(slot);
                         } else {
-                            let item = value::reovim_tv_dict_item_alloc_len(text, length);
-                            if value::reovim_tv_dict_add((*current.value).data.dict, item) == 0 {
+                            let dict = &mut *(*current.value).data.dict.ptr();
+                            let name = value::dict_item::item_name(bytes);
+                            let Ok(item) = dict.add_item(name, Value::unknown(), 0) else {
                                 std::process::abort();
-                            }
+                            };
                             stack.push(current);
-                            current = ValueItem::leaf(ptr::addr_of_mut!((*item).value));
+                            current = ValueItem::leaf(&raw mut item.value);
                         }
                     } else {
                         lua.pop(1);

@@ -3,7 +3,6 @@
 use crate::grid::upcall_exports as defs;
 use crate::script::api_object::ApiString;
 use crate::upcalls_l6_grid as decls;
-use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 use reovim_base::{
@@ -101,7 +100,7 @@ check_upcall_l6g!(
 );
 check_upcall_l6g!(
     reovim_upcall_l6g_pum_set_event_info,
-    rust(Option<&mut Dict>) -> ()
+    rust(Option<&mut crate::value::Dict>) -> ()
 );
 check_upcall_l6g!(reovim_upcall_l6g_pum_make_popup, (*const u8, i32));
 check_upcall_l6g!(reovim_upcall_l6g_dump_pum_width_stats, ());

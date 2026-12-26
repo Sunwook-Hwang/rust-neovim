@@ -1,16 +1,14 @@
 //! Variables by name: the scope that a name leads to, and the item that the scope has for it.
 use super::vars::retired::{
-    SID_LUA, SID_STR, VIMVAR_COUNT, current_script_dict, new_context_script,
-    reovim_evaluator_resolve_context, reovim_gc_script_count, var_runtime_host,
+    SID_LUA, SID_STR, current_script_dict, new_context_script, reovim_evaluator_resolve_context,
+    reovim_gc_script_count, var_runtime_host, vim_item,
 };
-use super::vars::{ScriptVars, VimVar, dict_item_from_key};
-use super::{eval_host, is_empty_slot, lookup, safe_tv, userfunc};
+use super::{eval_host, safe_tv, userfunc};
 use crate::value::owned::OwnedDict;
-use crate::value::typval_retired::reovim_value_hash_add;
 use crate::value::window::{host, tab_scope};
-use crate::value::{Dict, DictItem};
-use core::mem::offset_of;
+use crate::value::{Dict, dict_item::DictItem};
 use core::ptr::{self, NonNull};
+use reovim_base::hash::hash_bytes;
 use reovim_state::typed_refs::{buf, win};
 
 /// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
@@ -66,24 +64,8 @@ impl VarScope {
 
     /// The variable that `g:`, `b:` and so on is itself.
     fn item(self) -> Option<Variable> {
-        Variable::new(match self {
-            Self::Global => var_runtime_host::global_scope(),
-            Self::Vim => var_runtime_host::vim_scope(),
-            Self::Buffer => host::curbuf_live()
-                .map_or(ptr::null_mut(), |b| b.field_ptr(buf::SCOPE_VARIABLE).cast()),
-            Self::Window => {
-                host::curwin_live().map_or(ptr::null_mut(), |w| w.field_ptr(win::WINVAR).cast())
-            }
-            Self::Tab => tab_scope::current_item(),
-            Self::Args => userfunc::reovim_user_get_funccal_args_var(),
-            Self::Local => userfunc::reovim_user_get_funccal_local_var(),
-            Self::Script => {
-                let dict = self.dict()?.0.as_ptr();
-                dict.wrapping_byte_sub(offset_of!(ScriptVars, dict))
-                    .wrapping_byte_add(offset_of!(ScriptVars, item))
-                    .cast()
-            }
-        })
+        let scope = self.dict()?;
+        Some(scope.with_mut(|dict| Variable::of(dict.scope_item())))
     }
 }
 
@@ -130,15 +112,8 @@ impl ScopeDict {
     /// The variable with the name `key`, which has no scope in front.
     #[inline]
     pub(super) fn find(self, key: &[u8]) -> Option<Variable> {
-        let slot = self.with(|dict| lookup(&dict.table, key));
-        // SAFETY: the lookup gives a slot of the table, which is live.
-        let slot = unsafe { &*slot };
-        // Not `Dict::find_item_mut`, which works the place of the slot out and looks at it again.
-        if is_empty_slot(slot) {
-            None
-        } else {
-            Variable::new(dict_item_from_key(slot.key))
-        }
+        let find = |dict: &Dict| Some(NonNull::from(&**dict.table.find(key, hash_bytes(key))?));
+        self.with(find).map(Variable)
     }
 }
 
@@ -161,18 +136,7 @@ impl Variable {
     /// The `v:` variable at `index`; `None` when the table has no such index.
     #[inline]
     pub(super) fn vim(index: i32) -> Option<Self> {
-        let index = usize::try_from(index)
-            .ok()
-            .filter(|&at| at < VIMVAR_COUNT)?;
-        let variable = var_runtime_host::vimvars().wrapping_add(index);
-        Self::new(variable.wrapping_byte_add(offset_of!(VimVar, item)).cast())
-    }
-
-    /// Makes `scope`, which does not have the name of this variable, find it.
-    pub(super) fn add_to(self, scope: ScopeDict) {
-        let key = self.with(|item| ptr::from_ref(item.name()));
-        // SAFETY: both are live, see the types, and the name ends with a NUL.
-        unsafe { reovim_value_hash_add(&raw mut (*scope.as_ptr()).table, key.cast()) };
+        Self::new(vim_item(index)?)
     }
 
     /// Runs `f`, which runs no script code and shows no message, on the item of the variable.

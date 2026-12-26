@@ -40,7 +40,7 @@ pub(super) const fn callback_none() -> Callback {
 pub(super) fn callback_reader_init() -> CallbackReader {
     CallbackReader {
         callback: callback_none(),
-        dict: core::ptr::null_mut(),
+        dict: crate::value::DictHandle::new(core::ptr::null_mut()),
         buffer: GArray {
             len: 0,
             maxlen: 0,

@@ -98,7 +98,6 @@ pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_exit as pr
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as check_pos;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;

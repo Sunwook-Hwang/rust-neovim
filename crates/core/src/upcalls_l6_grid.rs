@@ -5,7 +5,6 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_grid`.
 use crate::script::api_object::ApiString;
-use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 use reovim_base::{
@@ -18,7 +17,7 @@ type V = *mut c_void;
 #[cfg(not(test))]
 unsafe extern "Rust" {
     /// Puts the place and the size of the popup menu in `dict`, when it is shown.
-    pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut Dict>);
+    pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut crate::value::Dict>);
     /// Gives `grid` cells for `rows` and `cols`, with what it showed when `copy` is set.
     pub safe fn reovim_upcall_l6g_grid_alloc(
         grid: &ScreenGrid,
@@ -183,7 +182,7 @@ pub use tui_test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod tui_test_stubs {
     use super::*;
-    pub fn reovim_upcall_l6g_pum_set_event_info(_: Option<&mut Dict>) {}
+    pub fn reovim_upcall_l6g_pum_set_event_info(_: Option<&mut crate::value::Dict>) {}
     pub fn reovim_upcall_l6g_window_line_start(_: LiveWindow<'_>, _: i32) {}
     pub fn reovim_upcall_l6g_pum_display(_: Rc<MenuItems>, _: i32, _: bool, _: i32) {}
     pub fn reovim_upcall_l6g_grid_alloc(_: &ScreenGrid, _: i32, _: i32, _: bool, _: bool) {}

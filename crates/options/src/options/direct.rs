@@ -174,7 +174,7 @@ pub(super) mod host_fns {
         let eval_val: crate::value::abi_types::OptionValue = core::ptr::read((&raw const value).cast());
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv(eval_val, numbool)
     });
-    host_forward!(cmdline_color_global_dictionary() -> *mut Dict => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
+    host_forward!(cmdline_color_global_dictionary() -> crate::value::DictHandle => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char as cmdline_set_variable_character;
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──

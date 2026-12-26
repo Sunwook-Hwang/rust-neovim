@@ -13,7 +13,7 @@ use reovim_base::typed_refs::{
     BufferTag, BufferTypeKind, FieldOffset, LiveBuffer, LiveBufferMut, buf,
 };
 use reovim_expr::value::expression::evaluator::{
-    parser::direct::var_flavour, vars::get_globvar_ht,
+    parser::classify_variable_bytes, vars::get_globvar_dict,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -26,31 +26,24 @@ pub(super) struct Layout {
     pub(super) timestamp: usize,
     pub(super) reg_index: fn(i32) -> i32,
 }
-use reovim_state::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 /// Iterate global variables matching `flavour`, passing each `(name, copied_value)` to `f`.
 /// Stops early if `f` returns `false`, always clearing the temporary `Value` copy.
 pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) -> bool) -> bool {
-    // SAFETY: Main-thread traversal of the global variable hash table `get_globvar_ht()`.
-    unsafe {
-        let table = &*get_globvar_ht();
-        let entries = core::slice::from_raw_parts(table.array, table.mask + 1);
-        for entry in entries {
-            let key = entry.key;
-            if key.is_null() || key == &raw const hash_removed || var_flavour(key) & flavour == 0 {
-                continue;
-            }
-            let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
-            let mut val = empty_value();
-            (*item).value.clone_into(&mut val);
-            let keep_going = f(CStr::from_ptr(key.cast()), &val);
-            val.clear();
-            if !keep_going {
-                return false;
-            }
+    // SAFETY: `g:` lives as long as the editor, and `f` does not change it.
+    let globals = unsafe { &*get_globvar_dict() };
+    for (item, _) in globals.table.entries() {
+        if classify_variable_bytes(item.name_bytes()) & flavour == 0 {
+            continue;
         }
-        true
+        let mut value = item.value.duplicate();
+        let keep_going = f(item.name(), &value);
+        value.clear();
+        if !keep_going {
+            return false;
+        }
     }
+    true
 }
 /// The buffer of each file that was asked for. It lives as long as the read, and the buffer list in
 /// a file runs autocommands: a buffer is kept by its number.

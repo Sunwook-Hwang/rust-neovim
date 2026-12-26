@@ -27,6 +27,8 @@ use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::runtime::retired::c_new_script_item as new_script_item;
 use crate::runtime::retired::script_items;
+use crate::value::dict_item::OwnedItem;
+use core::cell::Cell;
 
 #[repr(transparent)]
 pub struct SyncConstU8(*const u8);
@@ -44,25 +46,13 @@ const fn zero_value(kind: i32) -> Value {
     Value::new(TypedPayload::empty(kind))
 }
 
-const fn vim_var(name: *const u8, kind: i32, flags: i8) -> VimVar {
-    VimVar {
-        name: name.cast_mut(),
-        item: VimItem {
-            value: zero_value(kind),
-            flags: 0,
-            key: [0; 17],
-        },
-        flags,
-    }
+const fn vim_var(name: &'static CStr, kind: i32, flags: i8) -> VimVar {
+    VimVar { name, kind, flags }
 }
 
 thread_local! {
-    static GLOBVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
-        const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
         const { core::cell::UnsafeCell::new(Dict::empty()) };
-    static VIMVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
-        const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static VIMVARDICT: core::cell::UnsafeCell<Dict> =
         const { core::cell::UnsafeCell::new(Dict::empty()) };
     static REOVIM_RANDOM_STATE: core::cell::UnsafeCell<RandomState> = const {
@@ -97,124 +87,157 @@ pub(super) fn drop_prefixed_name() {
 }
 /// The name of the `v:` variable at `index`.
 pub(in crate::value::expression) fn vim_name(index: usize) -> &'static CStr {
-    // SAFETY: the names in the table are literals that never change, and the index is checked.
-    VIMVARS.with(|table| unsafe { CStr::from_ptr((&*table.get())[index].name.cast()) })
+    VIMVARS[index].name
 }
 
 pub(in crate::value::expression) const VIMVAR_COUNT: usize = 107;
 thread_local! {
-    static VIMVARS: core::cell::UnsafeCell<[VimVar; VIMVAR_COUNT]> = const {
-        core::cell::UnsafeCell::new([
-    vim_var(c"count".as_ptr().cast(), 1, 2),
-    vim_var(c"count1".as_ptr().cast(), 1, 2),
-    vim_var(c"prevcount".as_ptr().cast(), 1, 2),
-    vim_var(c"errmsg".as_ptr().cast(), 2, 0),
-    vim_var(c"warningmsg".as_ptr().cast(), 2, 0),
-    vim_var(c"statusmsg".as_ptr().cast(), 2, 0),
-    vim_var(c"shell_error".as_ptr().cast(), 1, 2),
-    vim_var(c"this_session".as_ptr().cast(), 2, 0),
-    vim_var(c"version".as_ptr().cast(), 1, 2),
-    vim_var(c"lnum".as_ptr().cast(), 1, 4),
-    vim_var(c"termrequest".as_ptr().cast(), 2, 2),
-    vim_var(c"termresponse".as_ptr().cast(), 2, 2),
-    vim_var(c"fname".as_ptr().cast(), 2, 2),
-    vim_var(c"lang".as_ptr().cast(), 2, 2),
-    vim_var(c"lc_time".as_ptr().cast(), 2, 2),
-    vim_var(c"ctype".as_ptr().cast(), 2, 2),
-    vim_var(c"charconvert_from".as_ptr().cast(), 2, 2),
-    vim_var(c"charconvert_to".as_ptr().cast(), 2, 2),
-    vim_var(c"fname_in".as_ptr().cast(), 2, 2),
-    vim_var(c"fname_out".as_ptr().cast(), 2, 2),
-    vim_var(c"fname_new".as_ptr().cast(), 2, 2),
-    vim_var(c"fname_diff".as_ptr().cast(), 2, 2),
-    vim_var(c"cmdarg".as_ptr().cast(), 2, 2),
-    vim_var(c"foldstart".as_ptr().cast(), 1, 4),
-    vim_var(c"foldend".as_ptr().cast(), 1, 4),
-    vim_var(c"folddashes".as_ptr().cast(), 2, 4),
-    vim_var(c"foldlevel".as_ptr().cast(), 1, 4),
-    vim_var(c"progname".as_ptr().cast(), 2, 2),
-    vim_var(c"servername".as_ptr().cast(), 2, 2),
-    vim_var(c"dying".as_ptr().cast(), 1, 2),
-    vim_var(c"exception".as_ptr().cast(), 2, 2),
-    vim_var(c"throwpoint".as_ptr().cast(), 2, 2),
-    vim_var(c"register".as_ptr().cast(), 2, 2),
-    vim_var(c"cmdbang".as_ptr().cast(), 1, 2),
-    vim_var(c"insertmode".as_ptr().cast(), 2, 2),
-    vim_var(c"val".as_ptr().cast(), 0, 2),
-    vim_var(c"key".as_ptr().cast(), 0, 2),
-    vim_var(c"profiling".as_ptr().cast(), 1, 2),
-    vim_var(c"fcs_reason".as_ptr().cast(), 2, 2),
-    vim_var(c"fcs_choice".as_ptr().cast(), 2, 0),
-    vim_var(c"beval_bufnr".as_ptr().cast(), 1, 2),
-    vim_var(c"beval_winnr".as_ptr().cast(), 1, 2),
-    vim_var(c"beval_winid".as_ptr().cast(), 1, 2),
-    vim_var(c"beval_lnum".as_ptr().cast(), 1, 2),
-    vim_var(c"beval_col".as_ptr().cast(), 1, 2),
-    vim_var(c"beval_text".as_ptr().cast(), 2, 2),
-    vim_var(c"scrollstart".as_ptr().cast(), 2, 0),
-    vim_var(c"swapname".as_ptr().cast(), 2, 2),
-    vim_var(c"swapchoice".as_ptr().cast(), 2, 0),
-    vim_var(c"swapcommand".as_ptr().cast(), 2, 2),
-    vim_var(c"char".as_ptr().cast(), 2, 0),
-    vim_var(c"mouse_win".as_ptr().cast(), 1, 0),
-    vim_var(c"mouse_winid".as_ptr().cast(), 1, 0),
-    vim_var(c"mouse_lnum".as_ptr().cast(), 1, 0),
-    vim_var(c"mouse_col".as_ptr().cast(), 1, 0),
-    vim_var(c"operator".as_ptr().cast(), 2, 2),
-    vim_var(c"searchforward".as_ptr().cast(), 1, 0),
-    vim_var(c"hlsearch".as_ptr().cast(), 1, 0),
-    vim_var(c"oldfiles".as_ptr().cast(), 4, 0),
-    vim_var(c"windowid".as_ptr().cast(), 1, 4),
-    vim_var(c"progpath".as_ptr().cast(), 2, 2),
-    vim_var(c"completed_item".as_ptr().cast(), 5, 0),
-    vim_var(c"option_new".as_ptr().cast(), 2, 2),
-    vim_var(c"option_old".as_ptr().cast(), 2, 2),
-    vim_var(c"option_oldlocal".as_ptr().cast(), 2, 2),
-    vim_var(c"option_oldglobal".as_ptr().cast(), 2, 2),
-    vim_var(c"option_command".as_ptr().cast(), 2, 2),
-    vim_var(c"option_type".as_ptr().cast(), 2, 2),
-    vim_var(c"errors".as_ptr().cast(), 4, 0),
-    vim_var(c"false".as_ptr().cast(), 7, 2),
-    vim_var(c"true".as_ptr().cast(), 7, 2),
-    vim_var(c"null".as_ptr().cast(), 8, 2),
-    vim_var(c"numbermax".as_ptr().cast(), 1, 2),
-    vim_var(c"numbermin".as_ptr().cast(), 1, 2),
-    vim_var(c"numbersize".as_ptr().cast(), 1, 2),
-    vim_var(c"vim_did_enter".as_ptr().cast(), 1, 2),
-    vim_var(c"testing".as_ptr().cast(), 1, 0),
-    vim_var(c"t_number".as_ptr().cast(), 1, 2),
-    vim_var(c"t_string".as_ptr().cast(), 1, 2),
-    vim_var(c"t_func".as_ptr().cast(), 1, 2),
-    vim_var(c"t_list".as_ptr().cast(), 1, 2),
-    vim_var(c"t_dict".as_ptr().cast(), 1, 2),
-    vim_var(c"t_float".as_ptr().cast(), 1, 2),
-    vim_var(c"t_bool".as_ptr().cast(), 1, 2),
-    vim_var(c"t_blob".as_ptr().cast(), 1, 2),
-    vim_var(c"event".as_ptr().cast(), 5, 2),
-    vim_var(c"versionlong".as_ptr().cast(), 1, 2),
-    vim_var(c"echospace".as_ptr().cast(), 1, 2),
-    vim_var(c"argf".as_ptr().cast(), 4, 2),
-    vim_var(c"argv".as_ptr().cast(), 4, 2),
-    vim_var(c"collate".as_ptr().cast(), 2, 2),
-    vim_var(c"exiting".as_ptr().cast(), 1, 2),
-    vim_var(c"maxcol".as_ptr().cast(), 1, 2),
-    vim_var(c"stacktrace".as_ptr().cast(), 4, 2),
-    vim_var(c"vim_did_init".as_ptr().cast(), 1, 2),
-    vim_var(c"stderr".as_ptr().cast(), 1, 2),
-    vim_var(c"msgpack_types".as_ptr().cast(), 5, 2),
-    vim_var(c"_null_string".as_ptr().cast(), 2, 2),
-    vim_var(c"_null_list".as_ptr().cast(), 4, 2),
-    vim_var(c"_null_dict".as_ptr().cast(), 5, 2),
-    vim_var(c"_null_blob".as_ptr().cast(), 10, 2),
-    vim_var(c"lua".as_ptr().cast(), 9, 2),
-    vim_var(c"relnum".as_ptr().cast(), 1, 2),
-    vim_var(c"virtnum".as_ptr().cast(), 1, 2),
-    vim_var(c"starttime".as_ptr().cast(), 1, 2),
-    vim_var(c"exitreason".as_ptr().cast(), 2, 2),
-    vim_var(c"startreason".as_ptr().cast(), 2, 2),
-        ])
-    };
+    /// The items of the `v:` variables, which keep their addresses from the start to the end.
+    static VIM_ITEMS: [Cell<*mut DictItem>; VIMVAR_COUNT] =
+        const { [const { Cell::new(ptr::null_mut()) }; VIMVAR_COUNT] };
+    /// Those that `v:` does not have now.
+    static PARKED: [Cell<Option<OwnedItem>>; VIMVAR_COUNT] =
+        const { [const { Cell::new(None) }; VIMVAR_COUNT] };
 }
+
+/// The item of the `v:` variable at `index`; `None` when the table has no such index.
+#[inline(always)]
+pub(in crate::value::expression) fn vim_item(index: i32) -> Option<*mut DictItem> {
+    let index = usize::try_from(index).ok()?;
+    VIM_ITEMS.with(|items| items.get(index).map(Cell::get))
+}
+/// Takes the item of the variable at `index`, which `v:` does not have.
+pub(in crate::value::expression) fn unpark(index: i32) -> Option<OwnedItem> {
+    PARKED.with(|parked| parked[index as usize].take())
+}
+/// Keeps the item of the variable at `index` while `v:` does not have it.
+pub(in crate::value::expression) fn park(index: i32, item: OwnedItem) {
+    PARKED.with(|parked| parked[index as usize].set(Some(item)));
+}
+/// Makes all `v:` variables.
+pub(super) fn init_vim_items(vim: &mut Dict) {
+    for (index, variable) in (0..).zip(&VIMVARS) {
+        let flags = super::vimvar_item_flags(variable.flags);
+        let value = zero_value(variable.kind);
+        let mut item = OwnedItem::new(variable.name.to_bytes(), value, flags);
+        VIM_ITEMS.with(|items| items[index as usize].set(&raw mut *item));
+        if variable.kind == UNKNOWN {
+            park(index, item);
+        } else {
+            let _ = vim.add_owned(item);
+        }
+    }
+}
+
+static VIMVARS: [VimVar; VIMVAR_COUNT] = [
+    vim_var(c"count", 1, 2),
+    vim_var(c"count1", 1, 2),
+    vim_var(c"prevcount", 1, 2),
+    vim_var(c"errmsg", 2, 0),
+    vim_var(c"warningmsg", 2, 0),
+    vim_var(c"statusmsg", 2, 0),
+    vim_var(c"shell_error", 1, 2),
+    vim_var(c"this_session", 2, 0),
+    vim_var(c"version", 1, 2),
+    vim_var(c"lnum", 1, 4),
+    vim_var(c"termrequest", 2, 2),
+    vim_var(c"termresponse", 2, 2),
+    vim_var(c"fname", 2, 2),
+    vim_var(c"lang", 2, 2),
+    vim_var(c"lc_time", 2, 2),
+    vim_var(c"ctype", 2, 2),
+    vim_var(c"charconvert_from", 2, 2),
+    vim_var(c"charconvert_to", 2, 2),
+    vim_var(c"fname_in", 2, 2),
+    vim_var(c"fname_out", 2, 2),
+    vim_var(c"fname_new", 2, 2),
+    vim_var(c"fname_diff", 2, 2),
+    vim_var(c"cmdarg", 2, 2),
+    vim_var(c"foldstart", 1, 4),
+    vim_var(c"foldend", 1, 4),
+    vim_var(c"folddashes", 2, 4),
+    vim_var(c"foldlevel", 1, 4),
+    vim_var(c"progname", 2, 2),
+    vim_var(c"servername", 2, 2),
+    vim_var(c"dying", 1, 2),
+    vim_var(c"exception", 2, 2),
+    vim_var(c"throwpoint", 2, 2),
+    vim_var(c"register", 2, 2),
+    vim_var(c"cmdbang", 1, 2),
+    vim_var(c"insertmode", 2, 2),
+    vim_var(c"val", 0, 2),
+    vim_var(c"key", 0, 2),
+    vim_var(c"profiling", 1, 2),
+    vim_var(c"fcs_reason", 2, 2),
+    vim_var(c"fcs_choice", 2, 0),
+    vim_var(c"beval_bufnr", 1, 2),
+    vim_var(c"beval_winnr", 1, 2),
+    vim_var(c"beval_winid", 1, 2),
+    vim_var(c"beval_lnum", 1, 2),
+    vim_var(c"beval_col", 1, 2),
+    vim_var(c"beval_text", 2, 2),
+    vim_var(c"scrollstart", 2, 0),
+    vim_var(c"swapname", 2, 2),
+    vim_var(c"swapchoice", 2, 0),
+    vim_var(c"swapcommand", 2, 2),
+    vim_var(c"char", 2, 0),
+    vim_var(c"mouse_win", 1, 0),
+    vim_var(c"mouse_winid", 1, 0),
+    vim_var(c"mouse_lnum", 1, 0),
+    vim_var(c"mouse_col", 1, 0),
+    vim_var(c"operator", 2, 2),
+    vim_var(c"searchforward", 1, 0),
+    vim_var(c"hlsearch", 1, 0),
+    vim_var(c"oldfiles", 4, 0),
+    vim_var(c"windowid", 1, 4),
+    vim_var(c"progpath", 2, 2),
+    vim_var(c"completed_item", 5, 0),
+    vim_var(c"option_new", 2, 2),
+    vim_var(c"option_old", 2, 2),
+    vim_var(c"option_oldlocal", 2, 2),
+    vim_var(c"option_oldglobal", 2, 2),
+    vim_var(c"option_command", 2, 2),
+    vim_var(c"option_type", 2, 2),
+    vim_var(c"errors", 4, 0),
+    vim_var(c"false", 7, 2),
+    vim_var(c"true", 7, 2),
+    vim_var(c"null", 8, 2),
+    vim_var(c"numbermax", 1, 2),
+    vim_var(c"numbermin", 1, 2),
+    vim_var(c"numbersize", 1, 2),
+    vim_var(c"vim_did_enter", 1, 2),
+    vim_var(c"testing", 1, 0),
+    vim_var(c"t_number", 1, 2),
+    vim_var(c"t_string", 1, 2),
+    vim_var(c"t_func", 1, 2),
+    vim_var(c"t_list", 1, 2),
+    vim_var(c"t_dict", 1, 2),
+    vim_var(c"t_float", 1, 2),
+    vim_var(c"t_bool", 1, 2),
+    vim_var(c"t_blob", 1, 2),
+    vim_var(c"event", 5, 2),
+    vim_var(c"versionlong", 1, 2),
+    vim_var(c"echospace", 1, 2),
+    vim_var(c"argf", 4, 2),
+    vim_var(c"argv", 4, 2),
+    vim_var(c"collate", 2, 2),
+    vim_var(c"exiting", 1, 2),
+    vim_var(c"maxcol", 1, 2),
+    vim_var(c"stacktrace", 4, 2),
+    vim_var(c"vim_did_init", 1, 2),
+    vim_var(c"stderr", 1, 2),
+    vim_var(c"msgpack_types", 5, 2),
+    vim_var(c"_null_string", 2, 2),
+    vim_var(c"_null_list", 4, 2),
+    vim_var(c"_null_dict", 5, 2),
+    vim_var(c"_null_blob", 10, 2),
+    vim_var(c"lua", 9, 2),
+    vim_var(c"relnum", 1, 2),
+    vim_var(c"virtnum", 1, 2),
+    vim_var(c"starttime", 1, 2),
+    vim_var(c"exitreason", 2, 2),
+    vim_var(c"startreason", 2, 2),
+];
 
 pub(super) static msgpack_type_names: [&CStr; 8] = [
     c"nil", c"boolean", c"integer", c"float", c"string", c"array", c"map", c"ext",
@@ -541,20 +564,8 @@ pub mod var_runtime_host {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn vimvars() -> *mut VimVar {
-        VIMVARS.with(core::cell::UnsafeCell::get).cast()
-    }
-    #[inline(always)]
     pub(crate) fn locals_used() -> *mut *mut bool {
         super::super::super::retired::eval_lavars_used_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn global_scope() -> *mut DictItem {
-        GLOBVARS_VAR.with(core::cell::UnsafeCell::get).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn vim_scope() -> *mut DictItem {
-        VIMVARS_VAR.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
     pub(crate) fn script_context() -> &'static core::cell::Cell<crate::options::OptionContext> {
@@ -577,19 +588,17 @@ pub fn reovim_gc_script_count() -> i32 {
     unsafe { (*script_items.get()).len }
 }
 
-pub fn reovim_gc_script_table(index: i32) -> *mut HashTable {
+pub fn reovim_gc_script_dict(index: i32) -> *mut Dict {
     // SAFETY: `index` is in `1..=reovim_gc_script_count()` on the editor main thread.
-    unsafe { ptr::addr_of_mut!((**script_item_slot(index)).dict.table) }
+    unsafe { ptr::addr_of_mut!((**script_item_slot(index)).dict) }
 }
 
-pub fn reovim_gc_global_table() -> *mut HashTable {
-    // SAFETY: `GLOBVARDICT` is a live thread-local `Dict` on the editor main thread.
-    unsafe { ptr::addr_of_mut!((*GLOBVARDICT.with(core::cell::UnsafeCell::get)).table) }
+pub fn reovim_gc_global_dict() -> *mut Dict {
+    GLOBVARDICT.with(core::cell::UnsafeCell::get)
 }
 
-pub fn reovim_gc_vim_table() -> *mut HashTable {
-    // SAFETY: `VIMVARDICT` is a live thread-local `Dict` on the editor main thread.
-    unsafe { ptr::addr_of_mut!((*VIMVARDICT.with(core::cell::UnsafeCell::get)).table) }
+pub fn reovim_gc_vim_dict() -> *mut Dict {
+    VIMVARDICT.with(core::cell::UnsafeCell::get)
 }
 
 /// `set_vim_var_string()`: stores a copy of a text in a `v:` variable.

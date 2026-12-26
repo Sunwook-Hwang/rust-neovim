@@ -91,7 +91,7 @@ const _: () = assert!(
 fn callback_reader_init() -> CallbackReader {
     CallbackReader {
         callback: crate::value::Callback::None,
-        dict: ptr::null_mut(),
+        dict: crate::value::DictHandle::new(ptr::null_mut()),
         buffer: crate::garray::GArray {
             len: 0,
             maxlen: 0,
@@ -786,7 +786,7 @@ mod tests {
     fn callback_reader_init_matches_empty_garray_layout() {
         let reader = callback_reader_init();
         assert!(reader.callback.is_none());
-        assert!(reader.dict.is_null());
+        assert!(reader.dict.ptr().is_null());
         assert_eq!(reader.buffer.len, 0);
         assert_eq!(reader.buffer.maxlen, 0);
         assert_eq!(reader.buffer.itemsize, 0);

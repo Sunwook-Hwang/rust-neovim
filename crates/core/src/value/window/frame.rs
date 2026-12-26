@@ -3993,7 +3993,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
         w.write(win::GRID, Some(grid));
         let vars = Dict::alloc_new(0);
         w.write(win::VARS, ptr::from_mut(vars).cast());
-        super::host::init_vars(vars, &mut w, win::WINVAR);
+        vars.start_scope(1);
         crate::value::window::eval_retired::reovim_window_block(true);
         if !hidden {
             let tab = after
@@ -4130,7 +4130,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
             super::host::clear_options(live_win.field_ptr(opt_field));
         }
         let variables = live_win.read(win::VARS).cast::<Dict>();
-        super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
+        (*variables).clear_variables(true);
         drop((*variables).leave_scope());
         if live_state::previous_window_id() == id {
             live_state::set_previous_window(None);

@@ -245,7 +245,6 @@ mod c6b {
     e!(safe reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
     e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::set_vim_value(a, &*b));
     e!(safe reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
-    e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), ee::reovim_vars_clear_ext(a, true));
     e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), false));
     e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), true));
     e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, i32::from(ev::charconvert(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast()), CStr::from_ptr(c.cast()), CStr::from_ptr(d.cast()))));
@@ -263,7 +262,7 @@ mod c6b {
     ) -> Option<crate::value::owned::OwnedList> {
         ev::heredoc(command, at, script)
     }
-    e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());
+    e!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
     e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::set_variable_text(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
     e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::spell_expr(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
     e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, match ev::spellword(a.as_ref()) {
@@ -307,10 +306,9 @@ mod c6b {
     }
     e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
     e!(reovim_upcall_l4e_e_tv_check_str_or_nr, (a: *const Tv) -> B, ex::check_str_or_nr_val(&*a));
-    e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: *mut crate::value::Dict, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a, b, c, d));
+    e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: crate::value::DictHandle, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a.ptr(), b, c, d));
     e!(reovim_upcall_l4e_e_tv_get_lnum, (a: *const Tv) -> N, ex::tv_get_lnum(&*a));
     e!(reovim_upcall_l4e_e_tv_get_lnum_buf, (a: *const Tv, b: CV) -> N, ex::tv_get_lnum_buf(&*a, reovim_state::typed_refs::LiveBuffer::from_raw(b.cast_mut())));
-    e!(reovim_upcall_l4e_e_init_var_dict, (a: *mut crate::value::Dict, b: *mut crate::value::DictItem, c: N), ee::reovim_init_var_dict(a, b, c));
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, N::from(ee::cursor::list2fpos(&*a, &mut *b.cast(), c.as_mut(), d.as_mut(), e)));
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
     e!(safe reovim_upcall_l4e_e_prepare_vimvar, (a: N) -> Tv, ee::prepare_vim_variable(a));

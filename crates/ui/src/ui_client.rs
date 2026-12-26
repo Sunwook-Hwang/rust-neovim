@@ -200,7 +200,7 @@ pub(crate) const fn empty_callback() -> crate::value::Callback {
 pub(crate) const fn empty_callback_reader() -> crate::value::expression::evaluator::CallbackReader {
     crate::value::expression::evaluator::CallbackReader {
         callback: empty_callback(),
-        dict: ptr::null_mut(),
+        dict: crate::value::DictHandle::new(ptr::null_mut()),
         buffer: crate::garray::GArray {
             len: 0,
             maxlen: 0,
@@ -682,7 +682,7 @@ mod tests {
 
         let reader = super::empty_callback_reader();
         assert!(reader.callback.is_none());
-        assert!(reader.dict.is_null());
+        assert!(reader.dict.ptr().is_null());
         assert!(!reader.eof);
     }
 }

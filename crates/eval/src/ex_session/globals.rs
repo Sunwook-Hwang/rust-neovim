@@ -1,6 +1,5 @@
 //! Session global-variable output on the existing Native dictionary and stream writer.
-use crate::value::{DictItem, FLOAT, NUMBER, STRING, ScalarSnapshot, ValueRef};
-use core::{ffi::CStr, mem::offset_of, ptr};
+use crate::value::{FLOAT, NUMBER, STRING, ScalarSnapshot, ValueRef};
 use std::io::Write;
 
 fn normalize_escaped_string_newlines(bytes: &mut [u8]) {
@@ -56,60 +55,35 @@ fn write_session_float(out: &mut impl Write, key: &[u8], mut value: f64) -> bool
 }
 
 pub(super) fn store_session_globals(out: &mut impl Write) -> bool {
-    // SAFETY: Global dictionary layout, tombstones, and value/escape services are live on the main thread.
-    unsafe {
-        let removed = &raw const super::retired::hash_removed;
-        let dictionary = super::retired::get_globvar_dict()
-            .cast_const()
-            .cast::<crate::value::Dict>();
-        let table = ptr::addr_of!((*dictionary).table);
-        let mut remaining = (*table).used;
-        let mut slot = (*table).array;
-        while remaining != 0 {
-            let key = (*slot).key;
-            if !key.is_null() && key != removed {
-                remaining -= 1;
-                // Flexible key storage can be smaller than sizeof(DictItem).
-                let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
-                let value = ptr::addr_of!((*item).value);
-                let kind = (*value).kind;
-                let key_bytes = CStr::from_ptr(key.cast()).to_bytes();
-                if crate::value::expression::evaluator::parser::classify_variable_bytes(key_bytes)
-                    == 2
-                {
-                    if matches!(kind, NUMBER | STRING) {
-                        let mut number = [0u8; 65];
-                        let text = (*value)
-                            .text(&mut number)
-                            .unwrap_or_default()
-                            .as_ptr()
-                            .cast();
-                        let escaped =
-                            crate::completion::escape_text(text, c"\\\"\n\r".as_ptr().cast());
-                        let mut escaped_bytes = if escaped.is_null() {
-                            Vec::new()
-                        } else {
-                            let bytes = CStr::from_ptr(escaped.cast()).to_bytes().to_vec();
-                            crate::allocation::xfree(escaped.cast());
-                            bytes
-                        };
-                        if !write_session_scalar(out, key_bytes, kind == STRING, &mut escaped_bytes)
-                        {
-                            return false;
-                        }
-                    } else if kind == FLOAT
-                        && let Some(ScalarSnapshot::Float(float_val)) =
-                            ValueRef::from_value(&*value).scalar_snapshot()
-                        && !write_session_float(out, key_bytes, float_val)
-                    {
-                        return false;
-                    }
-                }
-            }
-            slot = slot.add(1);
+    // SAFETY: `g:` lives as long as the editor, and no script runs here.
+    let globals = unsafe { &*super::retired::get_globvar_dict() };
+    for (item, _) in globals.items() {
+        let (name, value) = (item.name_bytes(), &item.value);
+        if crate::value::expression::evaluator::parser::classify_variable_bytes(name) != 2 {
+            continue;
         }
-        true
+        let written = match value.kind {
+            NUMBER | STRING => {
+                let mut number = [0u8; 65];
+                let text = value.text(&mut number).unwrap_or_default();
+                let arabic = reovim_base::live_state::arabic_shaping();
+                let special = b"\\\"\n\r";
+                let text = text.to_bytes();
+                let mut escaped =
+                    reovim_base::text_unicode::escape_chars(text, special, b'\\', arabic);
+                write_session_scalar(out, name, value.kind == STRING, &mut escaped)
+            }
+            FLOAT => match ValueRef::from_value(value).scalar_snapshot() {
+                Some(ScalarSnapshot::Float(float)) => write_session_float(out, name, float),
+                _ => true,
+            },
+            _ => true,
+        };
+        if !written {
+            return false;
+        }
     }
+    true
 }
 
 #[cfg(test)]

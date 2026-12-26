@@ -1,16 +1,16 @@
 //! `v:event`, the dictionary that tells the autocommands of an event about it.
 use super::chain::Chained;
+use super::dict_item::OwnedItem;
 use super::owned::OwnedDict;
-use crate::hashtab::HashTable;
 use core::ops::{Deref, DerefMut};
+use reovim_base::table::Table;
 
 /// `v:event` of one event, empty at first. When this is dropped, the dictionary has again what the
 /// event around this one had put there.
 pub struct EventScope {
     event: OwnedDict,
-    /// The items of the event around this one. A small table is only used where it was made, so
-    /// this one is not read before it is back.
-    outer: Option<HashTable>,
+    /// The items of the event around this one.
+    outer: Option<Table<OwnedItem>>,
 }
 
 impl EventScope {
@@ -20,11 +20,7 @@ impl EventScope {
 
     fn of(mut event: OwnedDict) -> Self {
         let table = &mut event.table;
-        let outer = (table.used > 0).then(|| {
-            let outer = core::mem::replace(table, HashTable::EMPTY);
-            table.start();
-            outer
-        });
+        let outer = (!table.is_empty()).then(|| core::mem::take(table));
         Self { event, outer }
     }
 }
@@ -64,13 +60,13 @@ mod tests {
         outer.add_bytes(b"name", b"outer");
         {
             let mut inner = EventScope::of(v_event.clone());
-            assert_eq!(inner.table.used, 0);
+            assert_eq!(inner.len(), 0);
             inner.add_number(b"level", 2);
             assert_eq!(v_event.number(b"level"), Some(2));
         }
-        assert_eq!(v_event.table.used, 2);
+        assert_eq!(v_event.len(), 2);
         assert_eq!(v_event.number(b"level"), Some(1));
         drop(outer);
-        assert_eq!(v_event.table.used, 0);
+        assert_eq!(v_event.len(), 0);
     }
 }

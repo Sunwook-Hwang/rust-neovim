@@ -535,8 +535,9 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         }
         let mut old = Value::new(TypedPayload::Unknown);
         if item.is_null() {
-            item = value::reovim_tv_dict_item_alloc_len(key, len);
-            value::reovim_tv_dict_add(dict, item);
+            let name = value::dict_item::item_name(key_slice);
+            let added = (*dict).add_item(name, Value::unknown(), 0);
+            item = added.map_or(ptr::null_mut(), ptr::from_mut);
         } else {
             if watched {
                 (*item).value.clone_into(&mut old);

@@ -5,8 +5,6 @@
 use super::*;
 use reovim_base::SyncCell;
 
-use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
-use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
 use crate::upcalls::api_free_luaref;
 
 pub const LUA_NOREF: i32 = -2;
@@ -55,20 +53,10 @@ pub extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }
 
-pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `table` is a valid `HashTable` and `key` is a valid hash key entry.
-    unsafe { hash_add(table, key.cast_mut()) }
-}
-
 pub mod host_fns {
-    use super::*;
     #[inline(always)]
     pub fn empty() -> *const u8 {
         c"".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn removed() -> *const u8 {
-        &raw const hash_removed
     }
     #[inline(always)]
     pub(crate) fn no_free_count() -> i32 {

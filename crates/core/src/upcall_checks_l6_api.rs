@@ -10,7 +10,6 @@ use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
 use crate::upcalls_l6_api as decls;
-use crate::value::Dict as VimDict;
 use crate::value::Value;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
@@ -131,7 +130,7 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable,
-    (*mut VimDict, *const u8, i64, E)
+    (crate::value::DictHandle, *const u8, i64, E)
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo,

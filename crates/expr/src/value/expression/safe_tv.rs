@@ -280,7 +280,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
             FUNC => v.as_text().is_none_or(CStr::is_empty),
             PARTIAL => false,
             LIST => list_ref(v).is_none_or(List::is_empty),
-            DICT => dict_ref(v).is_none_or(|d| d.table.used == 0),
+            DICT => dict_ref(v).is_none_or(|d| d.is_empty()),
             BLOB => v.blob_bytes().is_empty(),
             _ => unreachable!(),
         },
@@ -298,7 +298,7 @@ pub(crate) fn value_len(v: &Value) -> Option<i64> {
         }
         LIST => Some(list_ref(v).map_or(0, |l| i64::from(l.len()))),
         BLOB => Some(v.blob_bytes().len() as i64),
-        DICT => Some(dict_ref(v).map_or(0, |d| d.table.used as i64)),
+        DICT => Some(dict_ref(v).map_or(0, |d| d.len() as i64)),
         _ => None,
     }
 }

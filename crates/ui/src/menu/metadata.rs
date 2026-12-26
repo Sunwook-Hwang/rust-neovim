@@ -60,7 +60,7 @@ pub(crate) fn reovim_menu_get_recursive(
         let children = List::alloc_new(-3);
         for child in menu.children() {
             if let Some(item) = reovim_menu_get_recursive(Some(child), modes)
-                && item.table.used != 0
+                && !item.is_empty()
             {
                 children.append_dict(item);
             }
@@ -73,7 +73,7 @@ pub(crate) fn reovim_menu_get_recursive(
 pub(crate) fn reovim_menu_get(path: &CStr, modes: i32, list: &mut List) -> bool {
     let mut append = |menu: &Menu| {
         if let Some(item) = reovim_menu_get_recursive(Some(menu), modes)
-            && item.table.used != 0
+            && !item.is_empty()
         {
             list.append_dict(item);
         }

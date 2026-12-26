@@ -1,6 +1,7 @@
 //! Complete the remaining buffer predicates, changedtick initialization and thin entry points.
 use crate::value::{
-    Dict, DictItem, TypedPayload, Value, reovim_tv_dict_add,
+    Dict, TypedPayload, Value,
+    dict_item::DictItem,
     window::{buf_set_changedtick, buflist_setfpos, otherfile_buf, reovim_do_buffer_ext},
 };
 use core::ffi::c_void;
@@ -8,14 +9,7 @@ use reovim_base::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, fmark, win,
 };
 
-#[repr(C)]
-pub struct Changedtick {
-    pub value: Value,
-    pub flags: u8,
-    pub key: [u8; 12],
-}
-
-// `buf::TICK_VALUE` is the changedtick dict item's typval header and `buf::CHANGEDTICK` its
+// `buf::TICK_VALUE` is the header of a value and `buf::CHANGEDTICK` its
 // number payload; readers of the number must use `CHANGEDTICK` (`changedtick()`), never the header.
 const _: () = assert!(
     buf::TICK_VALUE.offset() + core::mem::offset_of!(Value, data) == buf::CHANGEDTICK.offset()
@@ -23,14 +17,6 @@ const _: () = assert!(
 
 fn no_write_error_code(running_terminal: bool, bang: bool) -> i32 {
     i32::from(!running_terminal) + if bang { 0 } else { 2 }
-}
-
-fn changedtick_entry(tick: i64) -> Changedtick {
-    Changedtick {
-        value: Value::with_lock(TypedPayload::Number(tick), 2),
-        flags: 1 | 4,
-        key: *b"changedtick\0",
-    }
 }
 
 /// `DOBUF_FORCEIT`.
@@ -61,9 +47,10 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void) {
     unsafe {
         if let Some(buf) = LiveBufferMut::from_raw(b) {
             let tick = buf.as_ref().changedtick();
-            let item = buf.field_ptr(buf::TICK_VALUE).cast::<Changedtick>();
-            item.write(changedtick_entry(tick));
-            reovim_tv_dict_add(buf.read(buf::VARS).cast::<Dict>(), item.cast::<DictItem>());
+            let value = Value::with_lock(TypedPayload::Number(tick), 2);
+            buf.field_ptr(buf::TICK_VALUE).cast::<Value>().write(value);
+            let flags = DictItem::READ_ONLY | DictItem::FIXED;
+            let _ = (*buf.read(buf::VARS).cast::<Dict>()).add_item(b"changedtick", value, flags);
         }
     }
 }
@@ -180,19 +167,13 @@ pub extern "C-unwind" fn reovim_buffer_current_no_write() {
 
 #[cfg(test)]
 mod tests {
-    use super::{changedtick_entry, no_write_error_code};
+    use super::no_write_error_code;
 
     #[test]
-    fn no_write_error_code_and_changedtick_entry_match_contract() {
+    fn no_write_error_code_matches_contract() {
         assert_eq!(no_write_error_code(true, true), 0);
         assert_eq!(no_write_error_code(false, true), 1);
         assert_eq!(no_write_error_code(true, false), 2);
         assert_eq!(no_write_error_code(false, false), 3);
-
-        let entry = changedtick_entry(42);
-        assert_eq!(entry.value.kind, 1);
-        assert_eq!(entry.value.lock, 2);
-        assert_eq!(entry.flags, 5);
-        assert_eq!(&entry.key, b"changedtick\0");
     }
 }

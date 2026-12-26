@@ -316,10 +316,10 @@ pub(crate) fn reovim_system_job_callbacks(
     stdout.buffered = dref.get_number_def(b"stdout_buffered", 0) != 0;
     stderr.buffered = dref.get_number_def(b"stderr_buffered", 0) != 0;
     if stdout.buffered && stdout.callback.is_none() {
-        stdout.dict = options;
+        stdout.dict = crate::value::DictHandle::new(options);
     }
     if stderr.buffered && stderr.callback.is_none() {
-        stderr.dict = options;
+        stderr.dict = crate::value::DictHandle::new(options);
     }
     // The channel gives this reference back when the job is over.
     OwnedDict::share(options).into_raw();

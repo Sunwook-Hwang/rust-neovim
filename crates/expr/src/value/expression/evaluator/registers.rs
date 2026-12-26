@@ -284,7 +284,7 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
     let mut text_buf = [0u8; 65];
 
     let empty_dict =
-        args[1].kind == DICT && safe_tv::dict_ref(&args[1]).is_none_or(|d| d.table.used == 0);
+        args[1].kind == DICT && safe_tv::dict_ref(&args[1]).is_none_or(|d| d.is_empty());
 
     let write_op = if empty_dict {
         RegWrite::List(&mut empty_lines)

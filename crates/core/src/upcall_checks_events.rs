@@ -9,7 +9,7 @@ use reovim_state::script::api_object::{
     ApiArray as Array, ApiDict, ApiError as Error, ApiObject, ApiString,
 };
 use reovim_state::value::{
-    Callback, Dict,
+    Callback,
     abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
 };
 
@@ -130,7 +130,7 @@ check_upcall_ev!(reovim_upcall_ev_ch_job_running_native, (u64) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ch_send_native, (u64, *mut u8, usize, bool, *mut *const u8) -> usize);
 check_upcall_ev!(
     reovim_upcall_ev_ch_job_start_native,
-    (*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, *mut Dict, *mut i64) -> *mut c_void
+    (*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void
 );
 check_upcall_ev!(reovim_upcall_ev_ch_from_stdio_native, (bool, Reader, *mut *const u8) -> u64);
 check_upcall_ev!(reovim_upcall_ev_ch_info_native, (u64, *mut Arena) -> ApiDict);

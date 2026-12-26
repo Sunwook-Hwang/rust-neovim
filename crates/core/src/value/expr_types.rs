@@ -194,20 +194,10 @@ pub struct Function {
 }
 
 #[repr(C)]
-pub struct FixedItem<const N: usize> {
-    pub value: Value,
-    pub flags: u8,
-    pub key: [u8; N],
-}
-
-#[repr(C)]
 pub struct Call {
     pub function: Option<super::function::FunctionRef>,
-    pub fixed: [FixedItem<21>; 12],
     pub locals: Dict,
-    pub local_scope: FixedItem<1>,
     pub args: Dict,
-    pub arg_scope: FixedItem<1>,
     pub varargs: List,
     pub result: *mut Value,
     pub state: reovim_base::line_source::BodyState,
@@ -218,6 +208,9 @@ pub struct Call {
     pub copy_id: i32,
     /// The closures whose `scoped` is this call. They count in `refs`.
     pub functions: Vec<*mut Function>,
+    /// The places in `args` of the variables that every call has. They are there already when a frame
+    /// is used again.
+    pub fixed: Option<[usize; 4]>,
 }
 
 /// What `:defer` runs at the end of a call.

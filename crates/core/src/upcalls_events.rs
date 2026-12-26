@@ -6,7 +6,7 @@ use crate::script::api_object::{
     ApiArray as Array, ApiDict, ApiError as Error, ApiObject, ApiString,
 };
 use crate::value::{
-    Callback, Dict,
+    Callback,
     abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
 };
 use core::ffi::c_void;
@@ -156,7 +156,7 @@ unsafe extern "C-unwind" {
         cwd: *const u8,
         width: u16,
         height: u16,
-        env: *mut Dict,
+        env: crate::value::DictHandle,
         status: *mut i64,
     ) -> *mut c_void;
     pub fn reovim_upcall_ev_ch_from_stdio_native(
@@ -355,7 +355,7 @@ mod test_stubs {
         reovim_upcall_ev_ch_create_event_native(*mut c_void, *const u8);
         reovim_upcall_ev_ch_terminal_alloc_native(*mut c_void, *mut c_void);
         reovim_upcall_ev_ch_send_native(u64, *mut u8, usize, bool, *mut *const u8) -> usize;
-        reovim_upcall_ev_ch_job_start_native(*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, *mut Dict, *mut i64) -> *mut c_void;
+        reovim_upcall_ev_ch_job_start_native(*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void;
         reovim_upcall_ev_ch_from_stdio_native(bool, Reader, *mut *const u8) -> u64;
         reovim_upcall_ev_ch_info_native(u64, *mut Arena) -> ApiDict;
         reovim_upcall_ev_ch_all_info_native(*mut Arena) -> Array;

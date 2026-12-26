@@ -2084,23 +2084,6 @@ pub fn pattern_match(pattern: &CStr, text: &CStr, ic: bool) -> bool {
     CompiledRegex::compile(pattern, ic).is_some_and(|mut reg| reg.exec_at(text, 0, 0).is_some())
 }
 
-#[inline]
-fn lookup(table: &HashTable, key: &[u8]) -> *mut HashItem {
-    // SAFETY: `table` is a valid `HashTable` and `key` is a readable byte slice of `key.len()` bytes.
-    unsafe {
-        crate::hashtab::reovim_hash_find_len(
-            table.array,
-            table.mask,
-            key.as_ptr(),
-            key.len(),
-            crate::value::host::removed(),
-        )
-    }
-}
-#[inline]
-fn is_empty_slot(item: &HashItem) -> bool {
-    item.key.is_null() || item.key == crate::value::host::removed()
-}
 enum VarErrName<'a> {
     Bytes(&'a [u8]),
     CStr(&'a CStr),
@@ -2160,59 +2143,12 @@ fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
 /// Whether a function may not be called `name` in `dict`, for `dict` is a scope; says so.
 pub fn refuses_function_name(dict: &Dict, name: &CStr) -> bool {
     let in_scope = ptr::eq(dict, eval_host::global_dict())
-        || ptr::eq(&dict.table, userfunc::reovim_user_get_funccal_local_ht());
+        || ptr::eq(dict, userfunc::reovim_user_get_funccal_local_dict());
     in_scope && wrong_func_name(name, true)
 }
 evaluation!(var_wrong_func_name, reovim_var_wrong_func_name, (_e, name: *const u8, new_var: bool) -> bool, {
     // SAFETY: `name` is NUL-terminated.
     wrong_func_name(unsafe { CStr::from_ptr(name.cast()) }, new_var)
-});
-evaluation!(init_var_dict, reovim_init_var_dict, (e, dict: *mut Dict, item: *mut DictItem, scope: i32) -> (), {
-    // SAFETY: initialize only the scope fields written by C, preserving unrelated GC and Lua fields.
-    unsafe {
-        let _ = e;
-        crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*dict).table));
-        (*dict).lock = 0;
-        (*dict).scope = scope;
-        (*dict).refs = i32::MAX / 2;
-        (*dict).copy_id.set(0);
-        (*item).value.set_payload(TypedPayload::Dict(dict)); (*item).value.lock = 2;
-        (*item).flags = 5;
-        *ptr::addr_of_mut!((*item).key).cast::<u8>() = 0;
-        ptr::addr_of_mut!((*dict).watchers).write(None);
-    }
-});
-evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e, table: *mut HashTable, free_value: bool) -> (), {
-    // SAFETY: locked slots remain stable; items are freed without resizing, then the whole hash allocation is cleared.
-    unsafe {
-        crate::hashtab::reovim_hash_lock(table);
-        let mut todo = (*table).used;
-        if todo > 0 && !(*table).array.is_null() {
-            let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
-            for slot in slots {
-                if todo == 0 {
-                    break;
-                }
-                if !is_empty_slot(slot) {
-                    todo -= 1;
-                    let item = slot
-                        .key
-                        .sub(offset_of!(DictItem, key))
-                        .cast_mut()
-                        .cast::<DictItem>();
-                    if free_value {
-                        TypvalMut::from_mut(&mut (*item).value).clear();
-                    }
-                    if (*item).flags & 16 != 0 {
-                        crate::allocation::xfree(item.cast());
-                    }
-                }
-            }
-        }
-        (crate::foundations::hashtab_retired::entry_hash_clear)(table);
-        (*table).unlock();
-        (*table).start_again();
-    }
 });
 /// Removes the values from `first` to `last`, or to the end.
 fn tv_list_unlet_range(items: &mut ListItems, first: usize, last: Option<usize>) {
@@ -2245,8 +2181,9 @@ pub fn prepare_vim_variable(index: i32) -> Value {
     });
     if saved.kind == UNKNOWN
         && let Some(scope) = VarScope::Vim.dict()
+        && let Some(item) = vars::retired::unpark(index)
     {
-        variable.add_to(scope);
+        let _ = scope.with_mut(|dict| dict.add_owned(item).map(|_| ()));
     }
     saved
 }
@@ -2259,10 +2196,11 @@ pub fn restore_vim_variable(index: i32, saved: Value) {
         return;
     }
     let name = vars::retired::vim_name(index as usize).to_bytes();
-    let unlink = |dict: &mut Dict| dict.unlink_at(dict.place_of(name)?).is_some().then_some(());
+    let take = |dict: &mut Dict| dict.table.remove(dict.place_of(name)?);
     let scope = VarScope::Vim.dict();
-    if scope.and_then(|scope| scope.with_mut(unlink)).is_none() {
-        safe_tv::emit_internal_error(c"restore_vimvar()");
+    match scope.and_then(|scope| scope.with_mut(take)) {
+        Some(item) => vars::retired::park(index, item),
+        None => safe_tv::emit_internal_error(c"restore_vimvar()"),
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3283,7 +3221,7 @@ pub struct Position {
 pub(super) const fn empty_callback_reader() -> crate::value::abi_types::CallbackReader {
     crate::value::abi_types::CallbackReader {
         callback: empty_callback(),
-        dict: ptr::null_mut(),
+        dict: crate::value::DictHandle::new(ptr::null_mut()),
         buffer: crate::value::expression::empty_zeroed_garray(),
         eof: false,
         buffered: false,
@@ -4745,9 +4683,7 @@ pub mod direct {
 }
 #[cfg(test)]
 mod plain_name_tests {
-    use super::{
-        EvalArg, HashItem, eval_host, is_empty_slot, is_evaluating, plain_name_length_bytes,
-    };
+    use super::{EvalArg, eval_host, is_evaluating, plain_name_length_bytes};
     use core::ptr;
 
     #[test]
@@ -4769,15 +4705,6 @@ mod plain_name_tests {
         assert!(!is_evaluating(Some(&arg)));
         arg.flags = 1;
         assert!(is_evaluating(Some(&arg)));
-    }
-
-    #[test]
-    fn is_empty_slot_recognizes_null_key() {
-        let null_item = HashItem {
-            hash: 0,
-            key: ptr::null_mut(),
-        };
-        assert!(is_empty_slot(&null_item));
     }
 
     #[test]

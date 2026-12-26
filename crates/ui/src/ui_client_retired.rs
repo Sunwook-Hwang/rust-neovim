@@ -217,7 +217,7 @@ pub(super) unsafe fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *co
             ptr::null(),
             0,
             0,
-            ptr::null_mut(),
+            crate::value::DictHandle::new(ptr::null_mut()),
             &mut exit_status,
         );
         ptr::NonNull::new(channel).map_or(0, |ch| {

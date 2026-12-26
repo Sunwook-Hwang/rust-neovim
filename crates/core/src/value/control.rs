@@ -52,14 +52,14 @@ pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
                 at += 1;
             }
         }
-    } else if let Some(dict) = value.as_dict_mut() {
-        if can_mutate_container_lock(dict.refs, check_refs) {
-            change_lock(&mut dict.lock, lock);
-            if should_recurse_lock(deep) {
-                dict.for_each_item_mut(|item| {
-                    item_lock(&mut item.value, inside, lock, check_refs);
-                });
-            }
+    } else if let Some(dict) = value.as_dict_mut()
+        && can_mutate_container_lock(dict.refs, check_refs)
+    {
+        change_lock(&mut dict.lock, lock);
+        if should_recurse_lock(deep) {
+            dict.for_each_item_mut(|item| {
+                item_lock(&mut item.value, inside, lock, check_refs);
+            });
         }
     }
     DEPTH.fetch_sub(1, Ordering::Relaxed);

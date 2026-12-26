@@ -72,7 +72,7 @@ builtin!(rpcstart, (args, ret, _data), {
         ptr::null(),
         0,
         0,
-        ptr::null_mut(),
+        crate::value::DictHandle::new(ptr::null_mut()),
         &mut status,
     );
     (*ret).set_number(status);

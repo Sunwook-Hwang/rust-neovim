@@ -724,7 +724,7 @@ const _: () = assert!(core::mem::align_of::<AutoCommandSave>() == 8);
 #[repr(C)]
 pub struct CallbackReader {
     pub callback: crate::value::Callback,
-    pub dict: *mut crate::value::Dict,
+    pub dict: crate::value::DictHandle,
     pub buffer: crate::garray::GArray,
     pub eof: bool,
     pub buffered: bool,
