@@ -44,7 +44,6 @@ unsafe extern "C-unwind" {
         mtime_ns: i64,
     ) -> bool;
     pub fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_prep_exarg(eap: *mut Exarg, buf: *const c_void);
     pub fn reovim_upcall_l2_filemess(buf: *mut c_void, name: *const u8, s: *const u8);
     pub fn reovim_upcall_l2_need_conversion(fenc: *const u8) -> bool;
     pub fn reovim_upcall_l2_add_quoted_fname(
@@ -112,6 +111,11 @@ unsafe extern "C-unwind" {
 // A `List` is a Rust type without a fixed layout and the argument of `:sign` is lent, so the Rust
 // ABI is used.
 unsafe extern "Rust" {
+    /// Fills `command` with the format, encoding and other ways to read a file again as `buffer`.
+    pub safe fn reovim_upcall_l2_prep_exarg(
+        command: &mut Exarg,
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    );
     pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;
     /// Sets what the argument of `:sign` completes to.
     pub safe fn reovim_upcall_l2_sign_set_context_in_sign_cmd(

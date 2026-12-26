@@ -44,7 +44,7 @@ check_upcall_l2!(
 );
 check_upcall_l2!(
     reovim_upcall_l2_prep_exarg,
-    unsafe extern "C-unwind" fn(*mut Exarg, *const c_void)
+    fn(&mut Exarg, reovim_base::typed_refs::LiveBuffer<'_>)
 );
 check_upcall_l2!(
     reovim_upcall_l2_filemess,

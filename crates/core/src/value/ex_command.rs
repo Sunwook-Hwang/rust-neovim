@@ -1,5 +1,5 @@
 //! The Ex command a handler runs for: `exarg_T` behind a borrow, with its text as slices.
-use super::abi_types::Exarg;
+use super::abi_types::{Exarg, Text};
 use core::{ffi::CStr, marker::PhantomData, ops::Deref, ptr};
 
 /// One Ex command being executed.
@@ -14,17 +14,6 @@ use core::{ffi::CStr, marker::PhantomData, ops::Deref, ptr};
 pub struct ExCommand<'a> {
     raw: &'a mut Exarg,
     text: PhantomData<&'a mut [u8]>,
-}
-
-/// The texts of a command.
-#[derive(Clone, Copy)]
-enum Text {
-    Arg,
-    Cmd,
-    Next,
-    PlusCmd,
-    /// The whole line that holds the command.
-    Line,
 }
 
 impl Deref for ExCommand<'_> {
@@ -94,8 +83,8 @@ impl<'a> ExCommand<'a> {
     /// The part of the command line before the command name: its range and modifiers. `None` when
     /// the command starts the line.
     pub fn text_before_cmd(&self) -> Option<&[u8]> {
-        let line = self.line_start()?;
-        let len = (self.raw.cmd as usize).checked_sub(line as usize)?;
+        let line = self.raw.start(Text::Line);
+        let len = self.raw.cmd.addr().checked_sub(line.addr())?;
         self.text(Text::Line, 0)
             .get(..len)
             .filter(|text| !text.is_empty())
@@ -104,11 +93,6 @@ impl<'a> ExCommand<'a> {
     /// The whole line that holds this command; empty when it is not known.
     pub fn line(&self) -> &[u8] {
         self.text(Text::Line, 0)
-    }
-
-    fn line_start(&self) -> Option<*mut u8> {
-        // SAFETY: `ExCommand::new` requires `cmdlinep` to be null or readable.
-        unsafe { self.raw.cmdlinep.as_ref() }.copied()
     }
 
     /// The argument text with its NUL.
@@ -121,24 +105,13 @@ impl<'a> ExCommand<'a> {
         (!self.raw.do_ecmd_cmd.is_null()).then(|| self.cstr(Text::PlusCmd, 0))
     }
 
-    /// Where `text` starts, or null when the command has no such text.
-    fn start(&self, text: Text) -> *mut u8 {
-        match text {
-            Text::Arg => self.raw.arg,
-            Text::Cmd => self.raw.cmd,
-            Text::Next => self.raw.nextcmd,
-            Text::PlusCmd => self.raw.do_ecmd_cmd,
-            Text::Line => self.line_start().unwrap_or(ptr::null_mut()),
-        }
-    }
-
     fn text(&self, text: Text, from: usize) -> &[u8] {
         self.cstr(text, from).to_bytes()
     }
 
     /// `text` from byte `from` on; `from` is at most one past a NUL that [`ExCommand::put`] wrote.
     fn cstr(&self, text: Text, from: usize) -> &CStr {
-        let start = self.start(text).cast_const();
+        let start = self.raw.start(text).cast_const();
         if start.is_null() {
             return c"";
         }
@@ -196,7 +169,7 @@ impl<'a> ExCommand<'a> {
         }
         assert!(at < self.text(text, 0).len(), "byte {at} is past the text");
         // SAFETY: `at` is before the terminating NUL of the writable text.
-        unsafe { self.start(text).add(at).write(byte) };
+        unsafe { self.raw.start(text).add(at).write(byte) };
     }
 
     /// Drops the first `count` bytes of the argument.

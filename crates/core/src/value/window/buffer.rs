@@ -2713,9 +2713,8 @@ fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
     let new_buffer = new_live_buf.as_ptr();
     // SAFETY: `live_buf` is a live `buf_T` on the editor main thread.
     unsafe {
-        let mut args = [0usize; 128];
-        let args: *mut c_void = args.as_mut_ptr().cast();
-        eval_retired::reovim_buffer_prepare_read_arguments(args.cast(), live_buf.as_ptr());
+        let mut args = crate::value::abi_types::Exarg::new();
+        eval_retired::reovim_buffer_prepare_read_arguments(&mut args, live_buf);
         let mut context = [0usize; 16];
         let context = context.as_mut_ptr().cast();
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, new_buffer);
@@ -2727,7 +2726,7 @@ fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
             && super::host::read_comparison_file(
                 (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
                 (!fname_ptr.is_null()).then(|| CStr::from_ptr(fname_ptr.cast())),
-                args.cast::<crate::value::abi_types::Exarg>().as_ref(),
+                Some(&args),
             ) == 1
             && super::host::curbuf_live()
                 .is_some_and(|cur| live_buf.line_count() == cur.line_count())
@@ -2748,9 +2747,7 @@ fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
                 line += 1;
             }
         }
-        if let Some(eap) = args.cast::<crate::value::abi_types::Exarg>().as_ref() {
-            crate::allocation::xfree(eap.cmd.cast());
-        }
+        crate::allocation::xfree(args.cmd.cast());
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(context);
         if *super::host::current_buf() != new_buffer {
             wipe_buffer(Some(new_live_buf), false);

@@ -236,7 +236,10 @@ impl Reader {
             } else {
                 FileInputKind::Regular
             };
-            encoding::reovim_fileio_set_options(self.i.set_options, self.i.cmd.cast());
+            encoding::reovim_fileio_set_options(
+                self.i.set_options,
+                self.i.cmd.cast::<Exarg>().as_ref(),
+            );
             let b = *crate::value::window::host::current_buf();
             let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
                 return Err(0);
@@ -318,9 +321,9 @@ impl Reader {
                     );
                 }
                 check_marks_read();
-                if !self.i.cmd.is_null() {
+                if let Some(command) = self.i.cmd.cast::<Exarg>().as_ref() {
                     encoding::reovim_fileio_set_encoding(
-                        self.i.cmd.cast(),
+                        command,
                         super::retired::K_OPT_FILEENCODING,
                     );
                 }

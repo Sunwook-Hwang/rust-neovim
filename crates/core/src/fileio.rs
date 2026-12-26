@@ -31,22 +31,20 @@ mod encoding {
         e.forceit = 0;
     }
 
-    pub unsafe extern "C-unwind" fn reovim_fileio_set_options(
-        set: bool,
-        e: *mut crate::value::abi_types::Exarg,
-    ) {
+    /// Sets 'fileformat' and 'binary' of the current buffer as `e` or the options want them.
+    pub fn reovim_fileio_set_options(set: bool, e: Option<&crate::value::abi_types::Exarg>) {
         use crate::options::{
             reovim_default_fileformat, reovim_get_fileformat_force, reovim_set_fileformat,
             reovim_set_options_bin,
         };
-        // SAFETY: Caller passes valid `OptionHost` and nullable `Exarg` pointer.
+        // SAFETY: The current buffer is live on the main thread.
         unsafe {
             if set {
-                if !e.is_null() && (*e).force_ff != 0 {
+                if let Some(e) = e.filter(|e| e.force_ff != 0) {
                     reovim_set_fileformat(
                         reovim_get_fileformat_force(
                             *crate::value::window::host::current_buf(),
-                            e.cast(),
+                            core::ptr::from_ref(e).cast(),
                         ),
                         2,
                     );
@@ -54,31 +52,29 @@ mod encoding {
                     reovim_set_fileformat(reovim_default_fileformat(), 2);
                 }
             }
-            if !e.is_null()
-                && (*e).force_bin != 0
+            if let Some(e) = e
+                && e.force_bin != 0
                 && let Some(mut cur) = reovim_base::typed_refs::LiveBufferMut::from_raw(
                     *crate::value::window::host::current_buf(),
                 )
             {
                 let old = cur.read(reovim_base::typed_refs::buf::BINARY);
-                let new = i32::from((*e).force_bin == 1);
+                let new = i32::from(e.force_bin == 1);
                 cur.write(reovim_base::typed_refs::buf::BINARY, new);
                 reovim_set_options_bin(old, new, 2);
             }
         }
     }
 
-    pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
-        e: *mut crate::value::abi_types::Exarg,
-        id: i32,
-    ) {
+    /// Sets the option `id` to the encoding that `++enc` gave to `e`, if any.
+    pub(super) fn reovim_fileio_set_encoding(e: &crate::value::abi_types::Exarg, id: i32) {
         use crate::options::{OptionData, OptionString, OptionValue, reovim_set_option_direct};
-        // SAFETY: Caller passes a valid `Exarg` pointer with an in-bounds `force_enc` offset into `cmd`.
+        // SAFETY: `force_enc` is the offset in `cmd` of a name that ends in a NUL.
         unsafe {
-            if (*e).force_enc == 0 {
+            if e.force_enc == 0 {
                 return;
             }
-            let name = reovim_enc_canonize((*e).cmd.add((*e).force_enc as usize));
+            let name = reovim_enc_canonize(e.cmd.add(e.force_enc as usize));
             let val = OptionValue {
                 kind: 2,
                 data: OptionData {

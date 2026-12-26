@@ -241,6 +241,17 @@ pub struct Exarg {
     pub line_kept: *mut u8,
 }
 
+/// The texts of a command.
+#[derive(Clone, Copy)]
+pub(super) enum Text {
+    Arg,
+    Cmd,
+    Next,
+    PlusCmd,
+    /// The whole line that holds the command.
+    Line,
+}
+
 impl Exarg {
     /// A command without text, range, flags or source.
     #[must_use]
@@ -287,12 +298,7 @@ impl Exarg {
     /// The text after the command name, up to its NUL; empty when there is none.
     #[must_use]
     pub fn argument(&self) -> &CStr {
-        if self.arg.is_null() {
-            return c"";
-        }
-        // SAFETY: A command's text is null or points into its NUL-terminated line, which lives as
-        // long as the record is used.
-        unsafe { CStr::from_ptr(self.arg.cast()) }
+        self.text(Text::Arg)
     }
 
     /// Whether the command is read from a script that is being sourced.
@@ -306,12 +312,31 @@ impl Exarg {
     /// The line from the command name on, up to its NUL; empty when there is none.
     #[must_use]
     pub fn command_text(&self) -> &CStr {
-        if self.cmd.is_null() {
+        self.text(Text::Cmd)
+    }
+
+    fn text(&self, text: Text) -> &CStr {
+        let start = self.start(text);
+        if start.is_null() {
             return c"";
         }
         // SAFETY: A command's text is null or points into its NUL-terminated line, which lives as
         // long as the record is used.
-        unsafe { CStr::from_ptr(self.cmd.cast()) }
+        unsafe { CStr::from_ptr(start.cast()) }
+    }
+
+    /// Where `text` starts, or null when the command has no such text.
+    pub(super) fn start(&self, text: Text) -> *mut u8 {
+        match text {
+            Text::Arg => self.arg,
+            Text::Cmd => self.cmd,
+            Text::Next => self.nextcmd,
+            Text::PlusCmd => self.do_ecmd_cmd,
+            // SAFETY: `cmdlinep` is null or points to the start of the line that holds the command.
+            Text::Line => {
+                unsafe { self.cmdlinep.as_ref() }.map_or(core::ptr::null_mut(), |line| *line)
+            }
+        }
     }
 
     /// The name that `++enc=` gives.

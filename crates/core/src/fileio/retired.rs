@@ -10,7 +10,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+use reovim_base::typed_refs::{LiveBufferMut, buf};
 
 pub(crate) use reovim_base::paths::MAXPATHL;
 
@@ -625,21 +625,11 @@ pub use patterns::translate as c_file_pat_to_reg_pat;
 pub use remove_recursive as c_delete_recursive;
 
 pub use super::names::modname as c_modname;
-pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
-    // SAFETY: Caller passes valid `Exarg` and non-null `buf_T` pointers on the main thread.
-    let (eap, live_buf) = unsafe {
-        let Some(live_buf) = LiveBuffer::from_raw(buf.cast_mut()) else {
-            return;
-        };
-        (&mut *eap, live_buf)
-    };
-    encoding::prep_exarg(eap, live_buf);
-}
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
 pub use read::reovim_fileio_read as c_readfile;
-pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
-    // SAFETY: Caller passes a valid `Exarg` pointer.
-    unsafe { encoding::reovim_fileio_set_encoding(eap, K_OPT_FILEENCODING) }
+/// Sets 'fileencoding' to the encoding that `++enc` gave to `command`, if any.
+pub fn c_set_forced_fenc(command: &Exarg) {
+    encoding::reovim_fileio_set_encoding(command, K_OPT_FILEENCODING);
 }
 pub use names::shorten as c_shorten_buf_fname;
 pub extern "C-unwind" fn c_shorten_fnames(force: i32) {

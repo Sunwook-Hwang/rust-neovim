@@ -347,9 +347,9 @@ pub unsafe fn reovim_do_ecmd(
                             *super::ranges::buffer() = buffer;
                             let buf_ref = BufferRef::from_raw_unchecked(buffer);
                             buf_ref.write(buf::WINDOWS, buf_ref.read(buf::WINDOWS) + 1);
-                            if !old_buffer && !e.is_null() {
-                                super::ex_cmds_retired::set_file_options(true, e);
-                                super::ex_cmds_retired::set_forced_fenc(e);
+                            if !old_buffer && let Some(command) = e.as_ref() {
+                                super::ex_cmds_retired::set_file_options(true, Some(command));
+                                super::ex_cmds_retired::set_forced_fenc(command);
                             }
                         }
                         super::ex_cmds_retired::get_winopts(super::ranges::cur_buffer());
