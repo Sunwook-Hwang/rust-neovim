@@ -892,19 +892,20 @@ impl LValue<'_> {
                     }
                     // get_lval lets a Blob through for any range, and :redir assigns a String
                     // without asking.
-                    let source = TypvalRef::from_ref(result).as_list_ptr();
-                    let (Some(source), Some(list)) = (source, list.list_ptr()) else {
+                    let mut dest = OwnedValue::copy_of(list.as_ref());
+                    let own = dest.as_ref().list_ptr() == result.list_ptr();
+                    let (Some(source), Some(dest)) =
+                        (result.as_list_mut(), dest.as_mut().as_list_mut())
+                    else {
                         safe_tv::emit_error(RANGE_VALUE);
                         return;
                     };
-                    crate::value::reovim_tv_list_assign_range(
-                        list,
-                        source,
+                    dest.assign_range(
+                        (!own).then_some(source),
                         *first as i32,
-                        last.unwrap_or(0) as i32,
-                        last.is_none(),
-                        op.map_or(ptr::null(), |op| op.as_ptr().cast()),
-                        name.as_ptr().cast(),
+                        last.map(|last| last as i32),
+                        op,
+                        name,
                     );
                     return;
                 }

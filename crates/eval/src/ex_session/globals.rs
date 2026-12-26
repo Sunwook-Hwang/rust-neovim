@@ -1,7 +1,5 @@
 //! Session global-variable output on the existing Native dictionary and stream writer.
-use crate::value::{
-    DictItem, FLOAT, NUMBER, STRING, ScalarSnapshot, ValueRef, reovim_tv_get_string_buf_chk,
-};
+use crate::value::{DictItem, FLOAT, NUMBER, STRING, ScalarSnapshot, ValueRef};
 use core::{ffi::CStr, mem::offset_of, ptr};
 use std::io::Write;
 
@@ -81,7 +79,11 @@ pub(super) fn store_session_globals(out: &mut impl Write) -> bool {
                 {
                     if matches!(kind, NUMBER | STRING) {
                         let mut number = [0u8; 65];
-                        let text = reovim_tv_get_string_buf_chk(value, number.as_mut_ptr());
+                        let text = (*value)
+                            .text(&mut number)
+                            .unwrap_or_default()
+                            .as_ptr()
+                            .cast();
                         let escaped =
                             crate::completion::escape_text(text, c"\\\"\n\r".as_ptr().cast());
                         let mut escaped_bytes = if escaped.is_null() {

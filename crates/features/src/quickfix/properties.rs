@@ -332,12 +332,12 @@ fn write_callback(l: &mut List, out: &mut Dict) -> i32 {
     if l.callback.is_none() {
         return i32::from(out.add_bytes(b"quickfixtextfunc", b""));
     }
-    // SAFETY: `l.callback` is active; `v` is initialized by `cb_put` before `add_tv` and `clear_value`.
+    // SAFETY: `l.callback` is active; `v` is initialized by `cb_put` before `add_tv`.
     unsafe {
         let mut v = retired::empty_value();
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(&raw mut l.callback, &raw mut v);
         let ok = out.add_copy(b"quickfixtextfunc", &v);
-        value::clear_value(&raw mut v);
+        v.clear();
         i32::from(ok)
     }
 }

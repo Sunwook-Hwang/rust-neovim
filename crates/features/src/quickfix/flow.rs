@@ -452,7 +452,7 @@ pub(super) fn reovim_qf_add_entry(
         if user.is_null() || (*user).kind == 0 {
             (*e).user.kind = 0;
         } else {
-            value::reovim_tv_copy(user, &raw mut (*e).user);
+            (*user).clone_into(&mut (*e).user);
             (*list).contents.has_user = true;
         }
         (*e).pattern = if pattern.is_null() || *pattern == 0 {

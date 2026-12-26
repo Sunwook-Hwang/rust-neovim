@@ -2,101 +2,18 @@
 //! globals, `reovim_value_host`, `reovim_value_control_host`, and static callbacks
 //! now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::control::{SortCallback, SortInfo};
 use super::*;
-use crate::value::abi_types::EvalFuncData as Data;
-use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicI32, AtomicPtr};
 use reovim_base::SyncCell;
-
-use crate::ffi::libc_ext::qsort;
 
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
 use crate::upcalls::api_free_luaref;
-
-#[repr(transparent)]
-pub struct SyncPtr(*const u8);
-unsafe impl Sync for SyncPtr {}
 
 pub const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
 pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
     SyncCell::new([0; NUMBUFLEN]);
-
-static reovim_value_equal_count: AtomicI32 = AtomicI32::new(0);
-static tv_equal_recurse_limit: AtomicI32 = AtomicI32::new(0);
-static reovim_value_lock_depth: AtomicI32 = AtomicI32::new(0);
-static sortinfo: AtomicPtr<SortInfo> = AtomicPtr::new(ptr::null_mut());
-
-std::thread_local! {
-    static VALUE_UNCHECKED_BUFFER: UnsafeCell<[u8; NUMBUFLEN]> =
-        const { UnsafeCell::new([0; NUMBUFLEN]) };
-    static VALUE_CHECKED_BUFFER: UnsafeCell<[u8; NUMBUFLEN]> =
-        const { UnsafeCell::new([0; NUMBUFLEN]) };
-}
-
-static NUM_ERRORS: [SyncPtr; 11] = [
-    SyncPtr(c"E685: using an invalid value as a Number".as_ptr().cast()),
-    SyncPtr(ptr::null()),
-    SyncPtr(ptr::null()),
-    SyncPtr(c"E703: Using a Funcref as a Number".as_ptr().cast()),
-    SyncPtr(c"E745: Using a List as a Number".as_ptr().cast()),
-    SyncPtr(c"E728: Using a Dictionary as a Number".as_ptr().cast()),
-    SyncPtr(c"E805: Using a Float as a Number".as_ptr().cast()),
-    SyncPtr(ptr::null()),
-    SyncPtr(ptr::null()),
-    SyncPtr(c"E703: Using a Funcref as a Number".as_ptr().cast()),
-    SyncPtr(c"E974: Using a Blob as a Number".as_ptr().cast()),
-];
-
-static STR_ERRORS: [SyncPtr; 11] = [
-    SyncPtr(c"E908: Using an invalid value as a String".as_ptr().cast()),
-    SyncPtr(ptr::null()),
-    SyncPtr(ptr::null()),
-    SyncPtr(c"E729: Using a Funcref as a String".as_ptr().cast()),
-    SyncPtr(c"E730: Using a List as a String".as_ptr().cast()),
-    SyncPtr(c"E731: Using a Dictionary as a String".as_ptr().cast()),
-    SyncPtr(ptr::null()),
-    SyncPtr(ptr::null()),
-    SyncPtr(ptr::null()),
-    SyncPtr(c"E729: Using a Funcref as a String".as_ptr().cast()),
-    SyncPtr(c"E976: Using a Blob as a String".as_ptr().cast()),
-];
-
-#[repr(C)]
-struct ReovimSortCall {
-    context: *const c_void,
-    compare: SortCallback,
-}
-
-static reovim_sort_call: SyncCell<*mut ReovimSortCall> = SyncCell::new(ptr::null_mut());
-
-unsafe extern "C" fn reovim_sort_compare_bridge(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: `reovim_sort_call` is set to a live stack frame by `reovim_sort_array` for the duration of `qsort`.
-    unsafe {
-        let call = &**reovim_sort_call.get();
-        (call.compare)(call.context, a, b)
-    }
-}
-
-unsafe extern "C" fn reovim_sort_array(
-    array: *mut c_void,
-    count: usize,
-    width: usize,
-    context: *const c_void,
-    compare: SortCallback,
-) {
-    // SAFETY: Caller guarantees `array` holds `count` elements of `width` bytes; `reovim_sort_call` is restored on exit.
-    unsafe {
-        let mut call = ReovimSortCall { context, compare };
-        let saved = *reovim_sort_call.get();
-        *reovim_sort_call.get() = &raw mut call;
-        qsort(array, count, width, reovim_sort_compare_bridge);
-        *reovim_sort_call.get() = saved;
-    }
-}
 
 /// Gives back the reference to a Lua value, if there is one.
 pub(crate) fn clear_lua(reference: &mut i32) {
@@ -134,64 +51,8 @@ pub unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StringGetterMode {
-    Unchecked,
-    Checked,
-    BufUnchecked,
-    BufChecked,
-}
-
-#[inline]
-fn select_string_getter_mode(has_buf: bool, check: bool) -> StringGetterMode {
-    match (has_buf, check) {
-        (false, false) => StringGetterMode::Unchecked,
-        (false, true) => StringGetterMode::Checked,
-        (true, false) => StringGetterMode::BufUnchecked,
-        (true, true) => StringGetterMode::BufChecked,
-    }
-}
-
-pub unsafe extern "C" fn reovim_value_string(
-    tv: *const Value,
-    buf: *mut u8,
-    check: bool,
-) -> *const u8 {
-    // SAFETY: Caller guarantees `tv` is valid and `buf`, if non-null, has at least `NUMBUFLEN` writable bytes.
-    unsafe {
-        match select_string_getter_mode(!buf.is_null(), check) {
-            StringGetterMode::Unchecked => super::control::reovim_value_get_string(tv),
-            StringGetterMode::Checked => super::control::reovim_value_string_checked(tv),
-            StringGetterMode::BufUnchecked => super::control::reovim_value_string_buffer(tv, buf),
-            StringGetterMode::BufChecked => entry_tv_get_string_buf_chk(tv, buf),
-        }
-    }
-}
-
-pub unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
-    // SAFETY: Caller guarantees `buf` has at least `NUMBUFLEN` writable bytes.
-    unsafe {
-        crate::message::format_to_buf(
-            core::slice::from_raw_parts_mut(buf, NUMBUFLEN),
-            c"%g",
-            &[crate::message::FormatArg::Float(n)],
-        );
-    }
-}
-
-use crate::value::mbyte::retired::mb_strcmp_ic as reovim_value_compare_string;
-
 pub extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
-}
-
-unsafe extern "C" fn reovim_value_convert(
-    conv: *const c_void,
-    s: *const u8,
-    len: *mut usize,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `conv`, `s`, and `len` uphold `string_convert`'s contract.
-    unsafe { crate::value::mbyte::retired::string_convert(conv.cast(), s.cast_mut(), len) }
 }
 
 pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
@@ -202,59 +63,12 @@ pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *cons
 pub mod host_fns {
     use super::*;
     #[inline(always)]
-    pub fn num_errors() -> *const *const u8 {
-        (&raw const NUM_ERRORS).cast()
-    }
-    #[inline(always)]
-    pub fn num_error_for(kind: i32) -> *const u8 {
-        usize::try_from(kind)
-            .ok()
-            .and_then(|idx| NUM_ERRORS.get(idx))
-            .map_or(ptr::null(), |entry| entry.0)
-    }
-    #[inline(always)]
-    pub fn str_errors() -> *const *const u8 {
-        (&raw const STR_ERRORS).cast()
-    }
-    #[inline(always)]
-    pub fn str_error_for(kind: i32) -> *const u8 {
-        usize::try_from(kind)
-            .ok()
-            .and_then(|idx| STR_ERRORS.get(idx))
-            .map_or(ptr::null(), |entry| entry.0)
-    }
-    #[inline(always)]
-    pub fn intern_error() -> *const u8 {
-        c"E685: Internal error: %s".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn list_index_error() -> *const u8 {
-        c"E684: List index out of range: %lld".as_ptr().cast()
-    }
-    #[inline(always)]
     pub fn empty() -> *const u8 {
         c"".as_ptr().cast()
     }
     #[inline(always)]
     pub fn removed() -> *const u8 {
         &raw const hash_removed
-    }
-    #[inline(always)]
-    pub(crate) fn compare_string() -> unsafe extern "C" fn(bool, *const u8, *const u8) -> i32 {
-        reovim_value_compare_string
-    }
-    #[inline(always)]
-    pub(crate) fn convert() -> unsafe extern "C" fn(*const c_void, *const u8, *mut usize) -> *mut u8
-    {
-        reovim_value_convert
-    }
-    #[inline(always)]
-    pub(crate) fn equal_count() -> &'static AtomicI32 {
-        &reovim_value_equal_count
-    }
-    #[inline(always)]
-    pub(crate) fn equal_limit() -> &'static AtomicI32 {
-        &tv_equal_recurse_limit
     }
     #[inline(always)]
     pub(crate) fn no_free_count() -> i32 {
@@ -266,144 +80,23 @@ pub mod host_fns {
     }
 }
 
-pub(crate) mod ctrl_hf {
-    use super::*;
-    #[inline(always)]
-    pub(crate) fn depth() -> &'static AtomicI32 {
-        &reovim_value_lock_depth
-    }
-    #[inline(always)]
-    pub(crate) fn max_depth() -> i32 {
-        100
-    }
-    #[inline(always)]
-    pub(crate) fn nested_error() -> *const u8 {
-        c"E743: Variable nested too deep for (un)lock"
-            .as_ptr()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_argument() -> *const u8 {
-        c"E474: Invalid argument".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn sort_info() -> *mut *mut SortInfo {
-        sortinfo.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn compare_fail() -> i32 {
-        999
-    }
-    #[inline(always)]
-    pub(crate) fn sort_array()
-    -> unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback) {
-        reovim_sort_array
-    }
-    #[inline(always)]
-    pub(crate) fn list_error() -> *const u8 {
-        c"E686: Argument of %s must be a List".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn empty_string() -> *const u8 {
-        c"".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn unchecked_buffer() -> *mut u8 {
-        VALUE_UNCHECKED_BUFFER.with(|buf| buf.get().cast())
-    }
-    #[inline(always)]
-    pub(crate) fn checked_buffer() -> *mut u8 {
-        VALUE_CHECKED_BUFFER.with(|buf| buf.get().cast())
-    }
+/// `keys()`.
+pub fn f_keys(args: &mut [Value], result: &mut Value) {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_dict2list(args, result, 0);
 }
 
-macro_rules! val_entry {
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract of `$c`.
-            unsafe { super::$target($($arg),*) }
-        }
-    };
+/// `values()`.
+pub fn f_values(args: &mut [Value], result: &mut Value) {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_dict2list(args, result, 1);
 }
 
+/// Clears a value that is only known by its address.
+///
 /// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_sort(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
-    unsafe { super::control::reovim_value_sort(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
-    unsafe { super::control::reovim_value_uniq(argvars, rettv) }
-}
-val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_keys(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
-    unsafe { super::control::reovim_value_keys(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_values(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
-    unsafe { super::control::reovim_value_values(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
-    // SAFETY: Caller guarantees `value` is a valid `Value` pointer or null.
+/// `value` is null or a live value.
+pub unsafe fn entry_tv_clear(value: *mut Value) {
+    // SAFETY: see above.
     if let Some(value) = unsafe { value.as_mut() } {
         value.clear();
-    }
-}
-val_entry!("tv_free", entry_tv_free, reovim_tv_free, (tv: *mut Value) -> ());
-val_entry!("tv_copy", entry_tv_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> ());
-val_entry!("tv_equal", entry_tv_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool);
-val_entry!("tv_get_number_chk", entry_tv_get_number_chk, reovim_tv_get_number_chk, (tv: *const Value, error: *mut bool) -> i64);
-val_entry!("tv_get_float", entry_tv_get_float, reovim_tv_get_float, (tv: *const Value) -> f64);
-val_entry!("tv_get_string_buf_chk", entry_tv_get_string_buf_chk, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn select_string_getter_mode_covers_all_combinations() {
-        assert_eq!(
-            select_string_getter_mode(false, false),
-            StringGetterMode::Unchecked
-        );
-        assert_eq!(
-            select_string_getter_mode(false, true),
-            StringGetterMode::Checked
-        );
-        assert_eq!(
-            select_string_getter_mode(true, false),
-            StringGetterMode::BufUnchecked
-        );
-        assert_eq!(
-            select_string_getter_mode(true, true),
-            StringGetterMode::BufChecked
-        );
-    }
-
-    #[test]
-    fn error_tables_preserve_null_and_message_slot_layout() {
-        assert_eq!(NUM_ERRORS.len(), 11);
-        assert_eq!(STR_ERRORS.len(), 11);
-        assert!(!NUM_ERRORS[0].0.is_null());
-        assert!(NUM_ERRORS[1].0.is_null());
-        assert!(NUM_ERRORS[2].0.is_null());
-        assert!(!NUM_ERRORS[10].0.is_null());
-        assert!(!STR_ERRORS[0].0.is_null());
-        assert!(STR_ERRORS[6].0.is_null());
-        assert!(!STR_ERRORS[10].0.is_null());
     }
 }

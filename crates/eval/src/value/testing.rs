@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::TypedPayload;
 use crate::value::arg_check::ArgType;
+use crate::value::control::reovim_value_string_buffer_checked as checked_text;
 use crate::value::expression::evaluator::{encode, pattern_match};
 use core::ffi::CStr;
 mod retired;
@@ -41,7 +42,7 @@ unsafe fn fail(
 pub(super) unsafe fn reovim_testing_equal(args: *mut Value, kind: i32) -> i32 {
     // SAFETY: Caller guarantees `args[..=2]` and host value tables are valid.
     unsafe {
-        if reovim_tv_equal(args, args.add(1), false) != (kind == 0) {
+        if (*args).equals(&*args.add(1), false) != (kind == 0) {
             fail(args.add(2), ptr::null(), args, args.add(1), kind)
         } else {
             0
@@ -55,8 +56,8 @@ pub(super) unsafe fn reovim_testing_match(args: *mut Value, kind: i32) -> i32 {
     unsafe {
         let mut first = [0; 65];
         let mut second = [0; 65];
-        let pattern = reovim_tv_get_string_buf_chk(args, first.as_mut_ptr());
-        let text = reovim_tv_get_string_buf_chk(args.add(1), second.as_mut_ptr());
+        let pattern = checked_text(args, first.as_mut_ptr());
+        let text = checked_text(args.add(1), second.as_mut_ptr());
         if !pattern.is_null()
             && !text.is_null()
             && pattern_match(
@@ -77,7 +78,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
     // SAFETY: Caller guarantees `args[0]` and global editor beep/error state are valid.
     unsafe {
         let mut number = [0; 65];
-        let command = reovim_tv_get_string_buf_chk(args, number.as_mut_ptr());
+        let command = checked_text(args, number.as_mut_ptr());
         let mut result = 0;
         reovim_base::editor_globals::set_called_vim_beep(false);
         reovim_base::editor_globals::set_suppress_errthrow(true);
@@ -136,9 +137,9 @@ pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
         let mut expected = [0u8; 200];
         let outside;
         if (*args).kind == FLOAT || (*args.add(1)).kind == FLOAT || (*args.add(2)).kind == FLOAT {
-            let lower = reovim_tv_get_float(args);
-            let upper = reovim_tv_get_float(args.add(1));
-            let actual = reovim_tv_get_float(args.add(2));
+            let lower = (*args).get_float();
+            let upper = (*args.add(1)).get_float();
+            let actual = (*args.add(2)).get_float();
             outside = actual < lower || actual > upper;
             if outside {
                 crate::message::format_to_buf(
@@ -253,7 +254,7 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
     let mut msg = Vec::with_capacity(100);
     reovim_testing_prepare(&mut msg);
     let mut buffer = [0; 65];
-    let text = crate::value::typval_retired::reovim_value_string(args, buffer.as_mut_ptr(), false);
+    let text = crate::value::control::reovim_value_string_buffer(args, buffer.as_mut_ptr());
     if !text.is_null() {
         msg.extend_from_slice(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
     }
@@ -270,7 +271,7 @@ pub(super) fn reovim_testing_garbagecollect() {
 }
 builtin!(reovim_testing_write_list_log, (h, args, _ret), {
     let mut buffer = [0; 65];
-    let text = reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());
+    let text = checked_text(args, buffer.as_mut_ptr());
     if text.is_null() {
         return;
     }
@@ -435,10 +436,7 @@ pub(super) unsafe fn reovim_testing_fill(
                 for (item, hash) in left.items() {
                     let name = item.name().to_bytes();
                     let other = right.find_hashed(name, hash).map(|other| &other.value);
-                    if other.is_some_and(|other| {
-                        let pointer = |value| ptr::from_ref::<Value>(value).cast_mut();
-                        reovim_tv_equal(pointer(&item.value), pointer(other), false)
-                    }) {
+                    if other.is_some_and(|other| item.value.equals(other, false)) {
                         omitted = omitted.wrapping_add(1);
                         continue;
                     }
@@ -485,8 +483,8 @@ pub(super) unsafe fn reovim_testing_fill(
             }
         }
         if copied {
-            clear_value(expected);
-            clear_value(actual);
+            (*expected).clear();
+            (*actual).clear();
         }
     }
 }
@@ -635,7 +633,7 @@ builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
 });
 builtin!(reovim_testing_assert_exception, (h, args, ret), {
     let mut buffer = [0; 65];
-    let error = reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());
+    let error = checked_text(args, buffer.as_mut_ptr());
     let exception = retired::get_vim_var_str(retired::VV_EXCEPTION);
     if *exception == 0 {
         let mut msg = Vec::with_capacity(100);
@@ -721,7 +719,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     .as_ptr()
                     .cast();
                 if (*args.add(1)).kind == STRING {
-                    expected = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
+                    expected = checked_text(args.add(1), buffer.as_mut_ptr());
                     found = expected.is_null()
                         || !contains_bytes(
                             core::ffi::CStr::from_ptr(actual.cast()).to_bytes(),
@@ -737,7 +735,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         wrong = 2;
                         break 'check;
                     };
-                    expected = reovim_tv_get_string_buf_chk(first, buffer.as_mut_ptr());
+                    expected = checked_text(first, buffer.as_mut_ptr());
                     if expected.is_null() {
                         break 'check;
                     }
@@ -750,9 +748,10 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         expected_string = expected;
                     } else if let Some(second) = (*list).find(1) {
                         let source = retired::get_vim_var_str(retired::VV_ERRMSG);
-                        allocated = duplicate(source, garray::string_len(source));
+                        allocated =
+                            crate::value::duplicate_bytes(CStr::from_ptr(source.cast()).to_bytes());
                         actual = allocated;
-                        let last = reovim_tv_get_string_buf_chk(second, buffer.as_mut_ptr());
+                        let last = checked_text(second, buffer.as_mut_ptr());
                         if last.is_null() {
                             break 'check;
                         }

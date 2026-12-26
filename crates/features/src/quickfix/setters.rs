@@ -189,7 +189,7 @@ fn add_dict(l: *mut List, d: DictRef<'_>, first: bool, valid_entry: &mut bool) -
         crate::allocation::xfree(module.cast());
         crate::allocation::xfree(pattern.cast());
         crate::allocation::xfree(message.cast());
-        value::clear_value(&mut user);
+        user.clear();
         if valid {
             *valid_entry = true;
         }
@@ -365,7 +365,7 @@ fn set_context(l: &mut List, given: &Value) -> i32 {
     unsafe {
         value::reovim_tv_free(l.context);
         let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
-        value::reovim_tv_copy(given, p);
+        (*given).clone_into(&mut *p);
         l.context = p;
         1
     }

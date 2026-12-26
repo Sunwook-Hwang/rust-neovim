@@ -125,8 +125,6 @@ thread_local! {
     static LAST_TIMER_ID: core::cell::Cell<u64> = const { core::cell::Cell::new(1) };
     /// `static int reovim_parser_recurse;`
     static PARSER_RECURSE: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
-    /// `static int reovim_parser_copy_recurse;`
-    static PARSER_COPY_RECURSE: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
     /// `static PMap(uint64_t) timers = MAP_INIT;` (48 zero bytes, 8-byte aligned)
     static TIMERS: core::cell::UnsafeCell<[u64; 6]> =
         const { core::cell::UnsafeCell::new([0; 6]) };
@@ -162,16 +160,6 @@ pub(crate) fn parser_recurse_get() -> i32 {
 #[inline]
 pub(crate) fn parser_recurse_set(val: i32) {
     PARSER_RECURSE.set(val);
-}
-
-#[inline]
-pub(crate) fn parser_copy_recurse_get() -> i32 {
-    PARSER_COPY_RECURSE.get()
-}
-
-#[inline]
-pub(crate) fn parser_copy_recurse_set(val: i32) {
-    PARSER_COPY_RECURSE.set(val);
 }
 
 unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {

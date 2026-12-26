@@ -50,7 +50,7 @@ impl Drop for FunctionName {
     fn drop(&mut self) {
         reovim_upcall_l4e_e_func_unref(self.as_cstr());
         let name = self.0.as_ptr();
-        if !core::ptr::eq(name, super::typval_retired::ctrl_hf::empty_string()) {
+        if !core::ptr::eq(name, super::host::empty()) {
             // SAFETY: this owns the text, which is on the C heap unless it is the shared empty one.
             unsafe { crate::allocation::xfree(name.cast()) };
         }

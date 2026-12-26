@@ -9,7 +9,6 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, offset_of, size_of};
 use core::ptr;
-use core::sync::atomic::Ordering;
 use reovim_base::arena::TabpageId;
 use reovim_base::hash::hash_bytes;
 
@@ -473,6 +472,66 @@ impl Value {
         }
     }
 
+    /// Converts this value to `f64`: 0.0 after the error message for a value that is no number.
+    pub fn get_float(&self) -> f64 {
+        match self.payload() {
+            TypedPayload::Number(number) => return number as f64,
+            TypedPayload::Float(float) => return float,
+            TypedPayload::Unknown => internal_error(c"tv_get_float(UNKNOWN)"),
+            _ => {
+                if let Some(error) = float_conversion_error(self.kind) {
+                    crate::message::emsg_cstr(error);
+                }
+            }
+        }
+        0.0
+    }
+
+    /// The text of this value, a number or a name like `v:true` written into `buffer`. `None` after the
+    /// error message for a value that has no text.
+    #[inline]
+    pub fn text<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
+        match self.payload() {
+            TypedPayload::Text(_) => return Some(self.as_text().unwrap_or_default()),
+            TypedPayload::Number(number) => {
+                format_i64_into(buffer, number);
+            }
+            TypedPayload::Float(float) => {
+                let float = crate::message::FormatArg::Float(float);
+                crate::message::format_to_buf(buffer, c"%g", &[float]);
+            }
+            TypedPayload::Bool(small) | TypedPayload::Special(small) => {
+                let name = bool_or_special_name(self.kind, small).unwrap_or(b"\0");
+                buffer[..name.len()].copy_from_slice(name);
+            }
+            _ => {
+                if let Some(error) = string_conversion_error(self.kind) {
+                    crate::message::emsg_cstr(error);
+                }
+                return None;
+            }
+        }
+        core::ffi::CStr::from_bytes_until_nul(buffer).ok()
+    }
+
+    /// `tv2bool()`: whether the value is neither zero nor empty.
+    pub fn is_true(&self) -> bool {
+        match self.payload() {
+            TypedPayload::Number(number) => number != 0,
+            TypedPayload::Float(float) => float != 0.0,
+            TypedPayload::Partial(partial) => !partial.is_null(),
+            TypedPayload::Func(_) | TypedPayload::Text(_) => {
+                self.as_text().is_some_and(|text| !text.is_empty())
+            }
+            TypedPayload::List(_) => self.as_list().is_some_and(|list| !list.is_empty()),
+            TypedPayload::Dict(_) => self.as_dict().is_some_and(|dict| !dict.is_empty()),
+            TypedPayload::Bool(small) => small == 1,
+            TypedPayload::Special(small) => small != 0,
+            TypedPayload::Blob(_) => self.as_blob().is_some_and(|blob| !blob.is_empty()),
+            TypedPayload::Unknown => false,
+        }
+    }
+
     /// Duplicates strings/functions or increments container refcounts after copying non-scalar payload bits.
     fn dup_non_scalar_payload(&mut self) {
         // SAFETY: the payload is a copy of one that another value owns: the text is terminated and
@@ -480,8 +539,8 @@ impl Value {
         unsafe {
             match self.payload() {
                 TypedPayload::Text(s) if !s.is_null() => {
-                    let copy = duplicate(s, garray::string_len(s));
-                    self.set_payload(TypedPayload::Text(copy));
+                    let text = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+                    self.set_payload(TypedPayload::Text(duplicate_bytes(text)));
                 }
                 TypedPayload::Func(s) if !s.is_null() => {
                     let copy = FunctionName::new(core::ffi::CStr::from_ptr(s.cast()));
@@ -493,10 +552,7 @@ impl Value {
                 TypedPayload::List(l) => core::mem::forget(OwnedList::share_raw(l)),
                 TypedPayload::Dict(d) => core::mem::forget(OwnedDict::share_raw(d)),
                 TypedPayload::Unknown => {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        host::intern_error(),
-                        c"tv_copy(UNKNOWN)".as_ptr().cast(),
-                    );
+                    internal_error(c"tv_copy(UNKNOWN)");
                 }
                 _ => {}
             }
@@ -537,13 +593,6 @@ impl Default for OwnedValue {
     #[inline]
     fn default() -> Self {
         Self(Value::unknown())
-    }
-}
-
-impl OwnedValue {
-    #[inline]
-    fn as_mut_ptr(&mut self) -> *mut Value {
-        &mut self.0
     }
 }
 
@@ -1085,7 +1134,8 @@ impl<'a> ValueMut<'a> {
 }
 pub struct List {
     pub items: ListItems,
-    pub copy_list: *mut List,
+    /// Which copy is its own, while `copy_id` is the one of a copy under way.
+    copy_at: Cell<usize>,
     pub links: chain::Links<List>,
     pub refs: i32,
     pub copy_id: Cell<i32>,
@@ -1096,7 +1146,7 @@ impl Default for List {
     fn default() -> Self {
         Self {
             items: ListItems::default(),
-            copy_list: ptr::null_mut(),
+            copy_at: Cell::new(0),
             links: chain::Links::NONE,
             refs: 0,
             copy_id: Cell::new(0),
@@ -1117,7 +1167,8 @@ pub struct Dict {
     pub refs: i32,
     pub copy_id: Cell<i32>,
     pub table: HashTable,
-    pub copy_dict: *mut Dict,
+    /// Which copy is its own, while `copy_id` is the one of a copy under way.
+    copy_at: Cell<usize>,
     pub links: chain::Links<Dict>,
     pub watchers: Queue,
     pub lua_ref: i32,
@@ -1264,64 +1315,6 @@ impl List {
     pub fn append_dict(&mut self, dict: &mut Dict) {
         self.append_owned(OwnedDict::share(dict).into());
     }
-
-    #[inline]
-    fn copy_mode<const DEEP: bool>(
-        &mut self,
-        conv: *const c_void,
-        copy_id: i32,
-    ) -> Option<owned::OwnedList> {
-        let mut handle = owned::OwnedList::share(Self::alloc_new(self.items.len() as isize));
-        let copy = &mut *handle;
-        if copy_id != 0 {
-            self.copy_id.set(copy_id);
-            self.copy_list = copy;
-        }
-        // SAFETY: GC/copy identity is published before recursive callbacks; failed node ownership is cleaned up.
-        unsafe {
-            for at in 0..self.items.len() {
-                if reovim_base::editor_globals::got_int() {
-                    break;
-                }
-                let Some(value) = self.items.get_mut(at) else {
-                    break;
-                };
-                let mut copied = Value::unknown();
-                if DEEP {
-                    if host::deep_copy(conv, value, &raw mut copied, DEEP, copy_id) == 0 {
-                        return None;
-                    }
-                } else {
-                    value.clone_into(&mut copied);
-                }
-                copy.append_owned(copied);
-            }
-        }
-        Some(handle)
-    }
-
-    /// A list with the same values. The containers among them are shared.
-    pub fn copy(&mut self, copy_id: i32) -> Option<owned::OwnedList> {
-        self.copy_mode::<false>(ptr::null(), copy_id)
-    }
-
-    /// Returns a newly allocated shallow slice of `src` covering normalized inclusive bounds
-    /// `[n1..=n2]`. A NULL list (`None`, e.g. `v:_null_list`) is empty: every normalized range
-    /// over it is empty and the result is a new empty list, as in nvim.
-    fn slice(src: Option<&Self>, n1: i64, n2: i64) -> &'static mut Self {
-        let l = Self::alloc_new((n2 - n1 + 1) as isize);
-        let Some(src) = src else {
-            debug_assert!(n2 < n1, "non-empty slice of a NULL list");
-            return l;
-        };
-        let mut values = src.items.iter_from(n1 as usize);
-        while l.items.len() as i64 <= n2 - n1
-            && let Some(value) = values.next()
-        {
-            l.append_clone(value);
-        }
-        l
-    }
 }
 
 impl Dict {
@@ -1333,7 +1326,7 @@ impl Dict {
             refs: 0,
             copy_id: Cell::new(0),
             table: HashTable::EMPTY,
-            copy_dict: ptr::null_mut(),
+            copy_at: Cell::new(0),
             links: chain::Links::NONE,
             watchers: Queue {
                 next: ptr::null_mut(),
@@ -1413,18 +1406,18 @@ impl Dict {
         let Some(value) = self.find_value(key) else {
             return ptr::null_mut();
         };
-        let buffer = typval_retired::reovim_dictionary_number_buffer.get().cast();
-        // SAFETY: the buffer has the size of a number and only the main thread uses it.
-        let text = unsafe { value_string(value, buffer) };
-        if text.is_null() { host::empty() } else { text }.cast_mut()
+        // SAFETY: the main thread alone uses the buffer, and only here.
+        let buffer = unsafe { &mut *typval_retired::reovim_dictionary_number_buffer.get() };
+        let text = value.text(buffer).unwrap_or_default();
+        text.as_ptr().cast_mut().cast()
     }
 
-    /// What `read` makes of the text under `key`, as [`Self::text_ptr`] finds it.
+    /// What `read` makes of the text under `key`: of "" for a value that has no text, after the error
+    /// message.
     #[inline(always)]
     pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&core::ffi::CStr) -> R) -> Option<R> {
-        let text = self.text_ptr(key);
-        // SAFETY: a text that is not null ends with a NUL.
-        (!text.is_null()).then(|| read(unsafe { core::ffi::CStr::from_ptr(text.cast()) }))
+        let value = self.find_value(key)?;
+        Some(read(value.text(&mut [0; 65]).unwrap_or_default()))
     }
 
     /// A copy of the text under `key`, which the caller frees, or null without such a key.
@@ -1447,7 +1440,7 @@ impl Dict {
         }
         let mut value = OwnedValue(value.duplicate());
         // SAFETY: the value and the dictionary are live, and no other reference to them is in use.
-        unsafe { host::set_selfdict(value.as_mut_ptr(), self) };
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(&mut value.0, self);
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value.0)
     }
 
@@ -1514,90 +1507,10 @@ impl Dict {
     pub fn add_dict(&mut self, key: &[u8], dict: &mut Dict) -> bool {
         self.insert(key, OwnedDict::share(dict).into())
     }
-
-    #[inline]
-    fn copy_mode<const DEEP: bool>(
-        &mut self,
-        conv: *const c_void,
-        copy_id: i32,
-    ) -> Option<owned::OwnedDict> {
-        let handle = owned::OwnedDict::new();
-        let copy = handle.as_ptr();
-        if copy_id != 0 {
-            self.copy_id.set(copy_id);
-            self.copy_dict = copy;
-        }
-        // SAFETY: copy identity is published before deep recursion; partial-copy and interrupt semantics match C.
-        unsafe {
-            each_dict(self, |_, di| {
-                if reovim_base::editor_globals::got_int() {
-                    return false;
-                }
-                let key = dict_key(di);
-                let mut len = garray::string_len(key);
-                let new_di = if conv.is_null() || *conv.cast::<i32>() == 0 {
-                    dict_item_alloc(key, len)
-                } else {
-                    let converted = (host::convert())(conv, key, &mut len);
-                    if converted.is_null() {
-                        dict_item_alloc(key, len)
-                    } else {
-                        let item = dict_item_alloc(converted, len);
-                        crate::allocation::xfree(converted.cast());
-                        item
-                    }
-                };
-                if DEEP {
-                    if host::deep_copy(
-                        conv,
-                        ptr::addr_of_mut!((*di).value),
-                        ptr::addr_of_mut!((*new_di).value),
-                        DEEP,
-                        copy_id,
-                    ) == 0
-                    {
-                        crate::allocation::xfree(new_di.cast());
-                        return false;
-                    }
-                } else {
-                    (*di).value.clone_into(&mut (*new_di).value);
-                }
-                if dict_add(copy, new_di) == 0 {
-                    dict_item_free(new_di);
-                    return false;
-                }
-                true
-            });
-        }
-        (!reovim_base::editor_globals::got_int()).then_some(handle)
-    }
 }
 
-/// Host services operate on C allocations; kernels retain no Rust references across callbacks.
 pub mod host {
     pub use super::typval_retired::host_fns::*;
-    use super::*;
-    #[inline]
-    pub unsafe fn deep_copy(
-        conv: *const c_void,
-        from: *mut Value,
-        to: *mut Value,
-        deep: bool,
-        copy_id: i32,
-    ) -> i32 {
-        // SAFETY: Caller passes valid conversion/source/dest pointers for `var_item_copy`.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_item_copy(
-                conv,
-                from.cast_const(),
-                to,
-                deep,
-                copy_id,
-            )
-        }
-    }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_equal as func_equal;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict as set_selfdict;
 }
 
 // Separate Rust kernels let adjacent operations inline without crossing an ABI boundary.
@@ -1610,11 +1523,14 @@ macro_rules! kernel {
     };
 }
 
-#[inline(always)]
-pub unsafe fn list_len(l: *const List) -> i32 {
-    // SAFETY: nullable live host list.
-    unsafe { l.as_ref().map_or(0, List::len) }
+/// Room for the text of a value that is a number.
+pub type NumberBuffer = [u8; 65];
+
+fn internal_error(place: &core::ffi::CStr) {
+    let place = crate::message::FormatArg::Str(place);
+    crate::message::semsg_fmt(c"E685: Internal error: %s", &[place]);
 }
+
 #[inline]
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
     // SAFETY: `bytes` is a valid readable byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy.
@@ -1625,11 +1541,6 @@ pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
 pub fn duplicate_text(bytes: &[u8]) -> *mut u8 {
     let end = bytes.iter().position(|&byte| byte == 0);
     duplicate_bytes(&bytes[..end.unwrap_or(bytes.len())])
-}
-#[inline]
-pub unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
-    // SAFETY: readable source of n bytes, disjoint new allocation with a terminator.
-    unsafe { crate::allocation::reovim_xmemdupz(s.cast(), n).cast() }
 }
 
 fn clear_scalar_ref(tv: &mut Value) -> bool {
@@ -1642,13 +1553,6 @@ fn clear_scalar_ref(tv: &mut Value) -> bool {
     true
 }
 
-#[inline(always)]
-pub unsafe fn clear_value(tv: *mut Value) {
-    // SAFETY: Caller passes null or a live exclusively accessible `Value`.
-    if let Some(value) = unsafe { tv.as_mut() } {
-        value.clear();
-    }
-}
 impl Counted for List {
     #[inline]
     fn count(&mut self) -> &Cell<i32> {
@@ -1701,23 +1605,6 @@ impl Chained for List {
     }
 }
 
-kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), {
-    // SAFETY: raw union copying preserves padding/uninitialized inactive bytes and permits self-copy.
-    unsafe {
-        if ptr::eq(from, to) {
-            (*to).lock = 0;
-            if !matches!((*to).kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-                (*to).dup_non_scalar_payload();
-            }
-        } else {
-            (*from).clone_into(&mut *to);
-        }
-    }
-});
-kernel!(value_number, reovim_tv_get_number_chk, (tv: *const Value, error: *mut bool) -> i64, {
-    // SAFETY: caller passes a valid `Value` and null or writable `error` flag.
-    unsafe { (*tv).get_number(error.as_mut()) }
-});
 /// Pure Safe Rust diagnostic message for converting a non-numeric `Value` kind to Number.
 #[inline]
 fn number_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
@@ -1760,25 +1647,6 @@ pub fn float_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
     }
 }
 
-kernel!(value_float, reovim_tv_get_float, (tv: *const Value) -> f64, {
-    // SAFETY: tag selects one initialized union member; diagnostic strings follow pinned C.
-    unsafe {
-        match (*tv).payload() {
-            TypedPayload::Number(number) => number as f64,
-            TypedPayload::Float(float) => float,
-            TypedPayload::Unknown => {
-                (crate::value::typval_retired::reovim_value_string_error)(host::intern_error(), c"tv_get_float(UNKNOWN)".as_ptr().cast());
-                0.0
-            }
-            _ => {
-                if let Some(error) = float_conversion_error((*tv).kind) {
-                    (crate::value::typval_retired::reovim_value_message)(error.as_ptr().cast());
-                }
-                0.0
-            }
-        }
-    }
-});
 /// Pure Safe Rust decimal `i64` formatter into a NUL-terminated byte slice.
 /// Returns the number of non-NUL bytes written (0 if `dst` is empty).
 #[inline]
@@ -1820,277 +1688,6 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
     }
 }
 
-kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8, {
-    // SAFETY: output has NUMBUFLEN bytes; tables and tagged values are borrowed from C.
-    unsafe {
-        match (*tv).payload() {
-            TypedPayload::Number(number) => {
-                let _ = format_i64_into(core::slice::from_raw_parts_mut(buf, 22), number);
-                buf
-            }
-            TypedPayload::Float(float) => { (crate::value::typval_retired::reovim_value_format_float)(buf, float); buf }
-            TypedPayload::Text(text) => { if text.is_null() { host::empty() } else { text } }
-            TypedPayload::Bool(small) | TypedPayload::Special(small) => {
-                if let Some(name) = bool_or_special_name((*tv).kind, small) {
-                    core::slice::from_raw_parts_mut(buf, name.len()).copy_from_slice(name);
-                }
-                buf
-            }
-            _ => {
-                (crate::value::typval_retired::reovim_value_message)(host::str_error_for((*tv).kind)); ptr::null()
-            }
-        }
-    }
-});
-kernel!(list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8, {
-    // SAFETY: static host string buffer semantics are retained for non-string values.
-    unsafe {
-        let Some(value) = l.as_ref().and_then(|list| list.find(n)) else {
-            (crate::value::typval_retired::reovim_value_number_error)(host::list_index_error(), i64::from(n));
-            return ptr::null();
-        };
-        crate::value::typval_retired::reovim_value_string(value, ptr::null_mut(), false)
-    }
-});
-
-kernel!(list_copy, reovim_tv_list_copy, (conv: *const c_void, orig: *mut List, deep: bool, copy_id: i32) -> *mut List, {
-    // SAFETY: caller supplies null or a live `List`; copy mode is selected once.
-    let Some(orig) = (unsafe { orig.as_mut() }) else {
-        return ptr::null_mut();
-    };
-    let copy = if deep {
-        orig.copy_mode::<true>(conv, copy_id)
-    } else {
-        orig.copy_mode::<false>(conv, copy_id)
-    };
-    copy.map_or(ptr::null_mut(), owned::Owned::into_raw)
-});
-/// Puts copies of the values of `source` before the value at `at` of `dest`, or behind the last one.
-///
-/// # Safety
-/// `dest` is a live list; `source` is null or a live list, and may be `dest`.
-pub unsafe fn list_extend(dest: *mut List, source: *const List, at: Option<usize>) {
-    // SAFETY: the caller gives live lists. All copies are made before `dest` changes, because
-    // `source` may be the same list and its values may refer to `dest`.
-    unsafe {
-        let Some(source) = source.as_ref() else {
-            return;
-        };
-        let copies: Vec<Value> = source.iter().map(Value::duplicate).collect();
-        let dest = &mut (*dest).items;
-        dest.insert_all(at.unwrap_or(dest.len()), copies);
-    }
-}
-kernel!(list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *mut Value) -> i32, {
-    // SAFETY: copies acquire references; destination payload is not overwritten on non-empty-copy failure.
-    unsafe {
-        *tv = Value::new(TypedPayload::List(ptr::null_mut()));
-        let l = if l1.is_null() && l2.is_null() { ptr::null_mut() }
-        else if l1.is_null() { list_copy(ptr::null(), l2, false, 0) }
-        else {
-            let l = list_copy(ptr::null(), l1, false, 0);
-            if !l.is_null() && !l2.is_null() { list_extend(l, l2, None); }
-            l
-        };
-        if l.is_null() && !(l1.is_null() && l2.is_null()) { return 0; }
-        (*tv).set_payload(TypedPayload::List(l)); 1
-    }
-});
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListSliceOp {
-    Index(i64),
-    Range(i64, i64),
-}
-
-fn normalize_list_slice_bounds(
-    len: i64,
-    range: bool,
-    n1_arg: i64,
-    n2_arg: i64,
-    exclusive: bool,
-) -> Option<ListSliceOp> {
-    let mut n1 = if n1_arg < 0 {
-        len.wrapping_add(n1_arg)
-    } else {
-        n1_arg
-    };
-    if n1 < 0 || n1 >= len {
-        if !range {
-            return None;
-        }
-        n1 = len;
-    }
-    if !range {
-        return Some(ListSliceOp::Index(n1));
-    }
-    let mut n2 = if n2_arg < 0 {
-        len.wrapping_add(n2_arg)
-    } else if n2_arg >= len {
-        len - i64::from(!exclusive)
-    } else {
-        n2_arg
-    };
-    if exclusive {
-        n2 = n2.wrapping_sub(1);
-    }
-    if n2 < 0 || n2.wrapping_add(1) < n1 {
-        n2 = -1;
-    }
-    Some(ListSliceOp::Range(n1, n2))
-}
-
-kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range: bool, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value, verbose: bool) -> i32, {
-    let _ = list;
-    // SAFETY: copy or slice before clearing the old container, allowing its final reference to disappear.
-    unsafe {
-        let len = i64::from(list_len((*tv).list_ptr()));
-        match normalize_list_slice_bounds(len, range, n1_arg, n2_arg, exclusive) {
-            None => {
-                if verbose {
-                    (crate::value::typval_retired::reovim_value_number_error)(
-                        host::list_index_error(),
-                        n1_arg,
-                    );
-                }
-                return 0;
-            }
-            Some(ListSliceOp::Range(n1, n2)) => {
-                let l = List::slice((*tv).as_list(), n1, n2);
-                (*tv).clear();
-                (*tv).set_payload(TypedPayload::List(OwnedList::share(l).into_raw()));
-            }
-            Some(ListSliceOp::Index(n1)) => {
-                let found = (*tv).as_list().and_then(|l| l.items.get(n1 as usize));
-                let value = found.map_or_else(Value::default, Value::duplicate);
-                (*tv).clear();
-                *tv = value;
-            }
-        }
-        1
-    }
-});
-kernel!(list_assign, reovim_tv_list_assign_range, (dest: *mut List, src: *mut List, idx1: i32, idx2: i32, empty_idx2: bool, op: *const u8, varname: *const u8) -> i32, {
-    // SAFETY: both lists are live, and may be one. No reference to a value lives over a step that
-    // changes a list: a value is taken out by index, changed on its own and put back by index.
-    unsafe {
-        let last = if empty_idx2 { None } else { Some(i64::from(idx2)) };
-        let Ok(start) = (*dest).range_start(idx1) else { return 0; };
-        let (mut at, mut from) = (start, 0);
-        while from < list_len(src) as usize && let Some(value) = (*dest).items.get(at) {
-            if value.lock != 0 && refusal::refuse_locked(value.lock, core::ffi::CStr::from_ptr(varname.cast()).to_bytes()) { return 0; }
-            from += 1;
-            if last == Some(at as i64) { break; }
-            at += 1;
-        }
-        // A list that is put behind its own start grows with each value; only its old values count.
-        let old_len = list_len(src) as usize;
-        let src_len = || if last.is_none() { old_len } else { list_len(src) as usize };
-        (at, from) = (start, 0);
-        while from < src_len() {
-            if at == (*dest).items.len() { (*dest).append_number(0); }
-            let mut value;
-            if !op.is_null() && *op != b'=' {
-                // The value stays in its place too: the list that `+=` copies may be `dest`.
-                let (Some(&old), Some(&new)) = ((*dest).items.get(at), (*src).items.get(from)) else { return 0; };
-                value = old;
-                let mut new = new;
-                (crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op)(&raw mut value, &raw mut new, op);
-            } else {
-                value = (*dest).items.get_mut(at).map_or_else(Value::default, std::mem::take);
-                value.clear();
-                // The value to copy may be the one that was just cleared.
-                if let Some(slot) = (*dest).items.get_mut(at) { *slot = value; }
-                if let Some(new) = (*src).items.get(from) { new.clone_into(&mut value); }
-            }
-            if let Some(slot) = (*dest).items.get_mut(at) { *slot = value; }
-            from += 1;
-            if from == src_len() || last == Some(at as i64) { break; }
-            at += 1;
-        }
-        if from < src_len() {
-            (crate::value::typval_retired::reovim_value_message)(c"E710: List value has more items than target".as_ptr().cast()); return 0;
-        }
-        if match last { None => at + 1 < (*dest).items.len(), Some(last) => at as i64 != last } {
-            (crate::value::typval_retired::reovim_value_message)(c"E711: List value has not enough items".as_ptr().cast()); return 0;
-        }
-        1
-    }
-});
-
-/// How often one `flatten()` puts a list into itself before it gives up: a list that holds itself
-/// twice would grow without an end.
-const FLATTEN_SELF_LIMIT: usize = 1000;
-
-/// Puts the values of each list inside `l` in the place of that list, `maxdepth` levels deep.
-/// After CTRL-C the rest stays as it is.
-///
-/// # Safety
-/// `l` is a live list that is not locked.
-pub unsafe fn list_flatten(l: *mut List, maxdepth: i64) {
-    if maxdepth == 0 {
-        return;
-    }
-    let mut stopped = false;
-    let mut own_copies = 0;
-    // The lists that gave their values. They are released when `l` has its values back.
-    let mut spent = Vec::new();
-    // The values still to look at inside the value under way, the innermost list last.
-    let mut levels: Vec<(std::collections::VecDeque<Value>, i64)> = Vec::new();
-    // SAFETY: `l` is live, and a list found inside it is null or live: the value that refers to it
-    // is released after the walk. The values of `l` itself are read through `new` and `rest`.
-    unsafe {
-        (*l).items.replace_each(|value, new, rest| {
-            let mut kept = true;
-            let mut current = Some((value, maxdepth));
-            while let Some((value, depth)) = current {
-                if depth != 0 && !stopped {
-                    (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)();
-                    stopped = reovim_base::editor_globals::got_int();
-                }
-                if let TypedPayload::List(inner) = value.payload()
-                    && depth != 0
-                    && !stopped
-                {
-                    let copies = if ptr::eq(inner, l) {
-                        own_copies += 1;
-                        stopped = own_copies == FLATTEN_SELF_LIMIT;
-                        let inside = levels.iter().rev().flat_map(|(values, _)| values);
-                        new.iter()
-                            .chain(inside)
-                            .chain(rest)
-                            .map(Value::duplicate)
-                            .collect()
-                    } else {
-                        let inner = inner.as_ref().map(List::iter).unwrap_or_default();
-                        inner.map(Value::duplicate).collect()
-                    };
-                    kept = false;
-                    spent.push(value);
-                    levels.push((copies, (depth - 1).max(0)));
-                } else {
-                    new.push_back(value);
-                }
-                current = loop {
-                    let Some((values, depth)) = levels.last_mut() else {
-                        break None;
-                    };
-                    if let Some(value) = values.pop_front() {
-                        break Some((value, *depth));
-                    }
-                    levels.pop();
-                };
-            }
-            kept
-        });
-    }
-    for mut value in spent {
-        value.clear();
-    }
-    if own_copies == FLATTEN_SELF_LIMIT {
-        crate::message::emsg_cstr(c"E698: Variable nested too deep for making a copy");
-    }
-}
-
 #[inline]
 pub fn dict_key(di: *const DictItem) -> *const u8 {
     di.cast::<u8>().wrapping_add(offset_of!(DictItem, key))
@@ -2121,6 +1718,17 @@ pub unsafe fn each_dict(d: *const Dict, mut f: impl FnMut(*mut HashItem, *mut Di
             }
             idx += 1;
         }
+    }
+}
+/// Clears and frees a value that is on the C heap.
+///
+/// # Safety
+/// `value` is null or such a value, which nothing uses after this.
+pub unsafe fn reovim_tv_free(value: *mut Value) {
+    // SAFETY: see above.
+    unsafe {
+        typval_retired::entry_tv_clear(value);
+        crate::allocation::xfree(value.cast());
     }
 }
 kernel!(dict_item_alloc, reovim_tv_dict_item_alloc_len, (key: *const u8, len: usize) -> *mut DictItem, {
@@ -2311,161 +1919,6 @@ impl Callback {
         }
     }
 }
-/// Formats a `KEY=VALUE` environment entry (without trailing NUL) in Safe Rust.
-fn format_env_entry(key: &[u8], value: &[u8]) -> Vec<u8> {
-    let mut entry = Vec::with_capacity(key.len() + 1 + value.len());
-    entry.extend_from_slice(key);
-    entry.push(b'=');
-    entry.extend_from_slice(value);
-    entry
-}
-
-kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
-    // SAFETY: each key=value gets an independent terminated C allocation; final slot is NULL.
-    unsafe {
-        let count = d.as_ref().map_or(0, Dict::len);
-        let env = crate::allocation::xmalloc((count + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
-        let slots = core::slice::from_raw_parts_mut(env, count + 1);
-        let mut i = 0;
-        each_dict(d, |_, di| {
-            let s = crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*di).value), ptr::null_mut(), false);
-            assert!(!s.is_null());
-            let key = core::ffi::CStr::from_ptr(dict_key(di).cast()).to_bytes();
-            let val = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-            let entry = format_env_entry(key, val);
-            slots[i] = duplicate_bytes(&entry);
-            i += 1;
-            true
-        });
-        slots[count] = ptr::null_mut();
-        env
-    }
-});
-kernel!(dict_copy, reovim_tv_dict_copy, (conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict, {
-    // SAFETY: caller supplies null or a live `Dict`; copy mode is selected once.
-    let Some(orig) = (unsafe { orig.as_mut() }) else {
-        return ptr::null_mut();
-    };
-    let copy = if deep {
-        orig.copy_mode::<true>(conv, copy_id)
-    } else {
-        orig.copy_mode::<false>(conv, copy_id)
-    };
-    copy.map_or(ptr::null_mut(), owned::Owned::into_raw)
-});
-kernel!(list_equal, reovim_tv_list_equal, (l1: *mut List, l2: *mut List, ic: bool) -> bool, {
-    // SAFETY: equal lengths and non-empty checks precede node traversal; recursive values use the shared limit.
-    unsafe {
-        if l1 == l2 { return true; }
-        if list_len(l1) != list_len(l2) { return false; }
-        if list_len(l1) == 0 { return true; }
-        if l1.is_null() || l2.is_null() { return false; }
-        (*l1).iter().zip(&*l2).all(|(a, b)| value_equal(ptr::from_ref(a).cast_mut(), ptr::from_ref(b).cast_mut(), ic))
-    }
-});
-kernel!(dict_equal, reovim_tv_dict_equal, (d1: *mut Dict, d2: *mut Dict, ic: bool) -> bool, {
-    // SAFETY: empty/null equivalence is decided before iteration; comparisons do not resize dictionaries.
-    unsafe {
-        if d1 == d2 { return true; }
-        let len1 = d1.as_ref().map_or(0, Dict::len);
-        let len2 = d2.as_ref().map_or(0, Dict::len);
-        if len1 != len2 { return false; }
-        if len1 == 0 { return true; }
-        let (Some(left), Some(right)) = (d1.as_ref(), d2.as_ref()) else { return false; };
-        left.items().all(|(item, hash)| {
-            right.find_hashed(item.name().to_bytes(), hash).is_some_and(|other| {
-                value_equal(ptr::from_ref(&item.value).cast_mut(), ptr::from_ref(&other.value).cast_mut(), ic)
-            })
-        })
-    }
-});
-/// RAII guard for the recursive `value_equal` depth counter (`host::equal_count()`).
-struct EqualDepthGuard;
-
-impl EqualDepthGuard {
-    #[inline]
-    fn enter() -> Self {
-        if host::equal_count().load(Ordering::Relaxed) == 0 {
-            host::equal_limit().store(1000, Ordering::Relaxed);
-        }
-        host::equal_count().fetch_add(1, Ordering::Relaxed);
-        Self
-    }
-}
-
-impl Drop for EqualDepthGuard {
-    #[inline]
-    fn drop(&mut self) {
-        host::equal_count().fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool, {
-    // SAFETY: host-owned recursion counters retain the original limit across C/R reentry and cyclic values.
-    unsafe {
-        let kind1 = (*tv1).kind; let kind2 = (*tv2).kind;
-        if !(matches!(kind1, FUNC | PARTIAL) && matches!(kind2, FUNC | PARTIAL)) && kind1 != kind2 { return false; }
-        let payloads = ((*tv1).payload(), (*tv2).payload());
-        let depth = host::equal_count().load(Ordering::Relaxed);
-        if depth == 0 {
-            // The limit is for what lies inside a container; a search of a list compares these most.
-            if let (TypedPayload::Number(n1), TypedPayload::Number(n2)) = payloads { return n1 == n2; }
-        } else if depth >= host::equal_limit().load(Ordering::Relaxed) {
-            host::equal_limit().fetch_sub(1, Ordering::Relaxed);
-            return true;
-        }
-        match payloads {
-            (TypedPayload::List(l1), TypedPayload::List(l2)) => {
-                let _guard = EqualDepthGuard::enter();
-                list_equal(l1, l2, ic)
-            }
-            (TypedPayload::Dict(d1), TypedPayload::Dict(d2)) => {
-                let _guard = EqualDepthGuard::enter();
-                dict_equal(d1, d2, ic)
-            }
-            (TypedPayload::Partial(p), _) | (_, TypedPayload::Partial(p)) if p.is_null() => false,
-            (TypedPayload::Partial(_) | TypedPayload::Func(_), _) => {
-                let _guard = EqualDepthGuard::enter();
-                host::func_equal(tv1, tv2, ic)
-            }
-            (TypedPayload::Blob(b1), TypedPayload::Blob(b2)) => blob_equal(b1.as_ref(), b2.as_ref()),
-            (TypedPayload::Number(n1), TypedPayload::Number(n2)) => n1 == n2,
-            (TypedPayload::Float(f1), TypedPayload::Float(f2)) => f1 == f2,
-            (TypedPayload::Text(s1), TypedPayload::Text(s2)) => {
-                let s1 = if s1.is_null() { host::empty() } else { s1 };
-                let s2 = if s2.is_null() { host::empty() } else { s2 };
-                (host::compare_string())(ic, s1, s2) == 0
-            }
-            (TypedPayload::Bool(b1), TypedPayload::Bool(b2))
-            | (TypedPayload::Special(b1), TypedPayload::Special(b2)) => b1 == b2,
-            _ => false,
-        }
-    }
-});
-kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
-    // SAFETY: container references are released before the separately allocated value itself.
-    unsafe {
-        if tv.is_null() { return; }
-        (*tv).clear();
-        crate::allocation::xfree(tv.cast());
-    }
-});
-kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: active union member follows the tag; NULL and empty containers remain false.
-    unsafe {
-        match (*tv).payload() {
-            TypedPayload::Number(number) => number != 0,
-            TypedPayload::Float(float) => float != 0.0,
-            TypedPayload::Partial(partial) => !partial.is_null(),
-            TypedPayload::Func(text) | TypedPayload::Text(text) => !text.is_null() && *text != 0,
-            TypedPayload::List(list) => list_len(list) > 0,
-            TypedPayload::Dict(dict) => !dict.is_null() && (*dict).table.used > 0,
-            TypedPayload::Bool(small) => small == 1,
-            TypedPayload::Special(small) => small != 0,
-            TypedPayload::Blob(blob) => blob.as_ref().is_some_and(|blob| !blob.is_empty()),
-            TypedPayload::Unknown => false,
-        }
-    }
-});
 
 pub mod abi_types;
 
@@ -2493,16 +1946,19 @@ pub mod headers;
 pub mod list;
 
 pub mod chain;
+pub mod copy;
 pub mod dict_walk;
+pub mod equal;
 pub mod event;
+pub mod list_change;
 pub mod list_items;
 pub mod list_walk;
 pub mod owned;
 pub mod refusal;
+pub mod sort;
+pub mod sorting;
 
 pub mod typval_retired;
-
-pub use reovim_tv_copy as tv_copy;
 
 #[cfg(test)]
 mod layout_tests {
@@ -2682,13 +2138,6 @@ mod layout_tests {
     }
 
     #[test]
-    fn format_env_entry_joins_key_and_value() {
-        assert_eq!(format_env_entry(b"PATH", b"/usr/bin"), b"PATH=/usr/bin");
-        assert_eq!(format_env_entry(b"EMPTY", b""), b"EMPTY=");
-        assert_eq!(format_env_entry(b"", b"v=1"), b"=v=1");
-    }
-
-    #[test]
     fn value_default_and_unknown_match() {
         let d = Value::default();
         let u = Value::unknown();
@@ -2696,41 +2145,6 @@ mod layout_tests {
         assert_eq!(d.lock, 0);
         assert_eq!(d.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
         assert_eq!(u.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
-    }
-
-    #[test]
-    fn normalize_list_slice_bounds_handles_indexing_and_ranges() {
-        assert_eq!(
-            normalize_list_slice_bounds(5, false, 0, 0, false),
-            Some(ListSliceOp::Index(0))
-        );
-        assert_eq!(
-            normalize_list_slice_bounds(5, false, -1, 0, false),
-            Some(ListSliceOp::Index(4))
-        );
-        assert_eq!(normalize_list_slice_bounds(5, false, 5, 0, false), None);
-        assert_eq!(normalize_list_slice_bounds(5, false, -6, 0, false), None);
-
-        assert_eq!(
-            normalize_list_slice_bounds(5, true, 1, 3, false),
-            Some(ListSliceOp::Range(1, 3))
-        );
-        assert_eq!(
-            normalize_list_slice_bounds(5, true, 1, 3, true),
-            Some(ListSliceOp::Range(1, 2))
-        );
-        assert_eq!(
-            normalize_list_slice_bounds(5, true, -2, -1, false),
-            Some(ListSliceOp::Range(3, 4))
-        );
-        assert_eq!(
-            normalize_list_slice_bounds(5, true, 4, 1, false),
-            Some(ListSliceOp::Range(4, -1))
-        );
-        assert_eq!(
-            normalize_list_slice_bounds(5, true, 99, 99, false),
-            Some(ListSliceOp::Range(5, 4))
-        );
     }
 
     #[test]
@@ -2755,14 +2169,6 @@ mod layout_tests {
         assert_eq!(bool_or_special_name(SPECIAL, 0), Some(&b"v:null\0"[..]));
         assert_eq!(bool_or_special_name(BOOL, 2), None);
         assert_eq!(bool_or_special_name(NUMBER, 0), None);
-
-        assert!(!host::num_error_for(LIST).is_null());
-        assert!(!host::num_error_for(BLOB).is_null());
-        assert!(host::num_error_for(NUMBER).is_null());
-        assert!(host::num_error_for(99).is_null());
-        assert!(!host::str_error_for(DICT).is_null());
-        assert!(host::str_error_for(STRING).is_null());
-        assert!(host::str_error_for(-1).is_null());
     }
 
     #[test]

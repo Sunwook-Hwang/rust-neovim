@@ -56,30 +56,6 @@ impl Drop for ParserRecurseGuard {
     }
 }
 
-/// Safe RAII guard for `parser_copy_recurse` depth counter in `var_item_copy`.
-struct CopyRecurseGuard;
-
-impl CopyRecurseGuard {
-    #[inline]
-    fn enter() -> Option<Self> {
-        let cur = super::retired::hosts::parser_copy_recurse_get();
-        if cur >= 100 {
-            return None;
-        }
-        super::retired::hosts::parser_copy_recurse_set(cur + 1);
-        Some(Self)
-    }
-}
-
-impl Drop for CopyRecurseGuard {
-    #[inline]
-    fn drop(&mut self) {
-        super::retired::hosts::parser_copy_recurse_set(
-            super::retired::hosts::parser_copy_recurse_get() - 1,
-        );
-    }
-}
-
 /// RAII wrapper for a stack-allocated `Value` initialized to `UNKNOWN` and cleared on drop.
 #[repr(transparent)]
 struct OwnedValue(Value);
@@ -1023,10 +999,7 @@ fn eval_index_inner(
             }
         }
         LIST => {
-            let list = TypvalRef::from_ref(ret).as_list_ptr();
-            let list = list.unwrap_or(ptr::null_mut());
-            // SAFETY: `list` is NULL or the live list in `ret`.
-            return unsafe { list_slice_index(list, range, n1, n2, exclusive, ret, verbose) != 0 };
+            return ret.slice_list(range, n1, n2, exclusive, verbose);
         }
         DICT => {
             let mut buf = [0u8; 65];
@@ -1178,98 +1151,20 @@ pub(super) fn handle_subscript(
             }
         }
     }
-    if let Some(dict) = dict.dict_ptr()
+    if let Some(dict) = dict.as_mut().as_dict_mut()
         && matches!(ret.kind, FUNC | PARTIAL)
     {
-        // SAFETY: both are live; the callable takes its own reference.
-        unsafe { set_selfdict(e, ret, dict) };
+        set_selfdict(ret, dict);
     }
     ok
 }
-parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
-    // SAFETY: `ret` is a live `Value` and `dict` is a live `Dict`.
-    unsafe {
-        let _ = e;
-        if (*ret).as_partial().is_some_and(|partial| !partial.auto && partial.dict.is_some()) {
-            return;
-        }
-        userfunc::make_partial(&mut *dict, &mut *ret);
+/// Binds `dict` as `self` to the function that `value` refers to, if that takes one and has none yet.
+pub fn set_selfdict(value: &mut Value, dict: &mut Dict) {
+    let bound = |partial: &Partial| !partial.auto && partial.dict.is_some();
+    if !value.as_partial().is_some_and(bound) {
+        userfunc::make_partial(dict, value);
     }
-});
-parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32, {
-    // SAFETY: `source` is a live `Value`, `target` is writable, and optional `conversion` is live.
-    unsafe {
-        let Some(_recurse) = CopyRecurseGuard::enter() else {
-            safe_tv::emit_error(c"E698: Variable nested too deep for making a copy");
-            return 0;
-        };
-        let mut result = 1;
-        match (*source).kind {
-            NUMBER | FLOAT | FUNC | PARTIAL | BOOL | SPECIAL => {
-                safe_tv::copy_temporary(&*source, &mut *target);
-            }
-            STRING => {
-                let src_ref = &*source;
-                let dst_ref = &mut *target;
-                if let Some(str_ptr) = TypvalRef::from_ref(src_ref).as_str_ptr()
-                    && !conversion.is_null()
-                    && (*conversion.cast::<crate::value::mbyte::Conversion>()).kind != 0
-                {
-                    let mut s = crate::value::mbyte::reovim_string_convert_ext(
-                        conversion.cast(),
-                        str_ptr.cast_mut(),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                    );
-                    if s.is_null() {
-                        s = TypvalRef::from_ref(src_ref)
-                            .as_nonnull_str_bytes()
-                            .map_or(ptr::null_mut(), crate::value::duplicate_bytes);
-                    }
-                    ValueMut::from_value(dst_ref).set_owned_string(s);
-                } else {
-                    safe_tv::copy_temporary(src_ref, dst_ref);
-                }
-            }
-            LIST => {
-                let list = TypvalRef::from_ref(&*source).as_list_ptr();
-                let out = match list {
-                    None => ptr::null_mut(),
-                    Some(l) if copy_id != 0 && (*l).copy_id.get() == copy_id => {
-                        let copy = (*l).copy_list;
-                        OwnedList::share_raw(copy).map_or(ptr::null_mut(), OwnedList::into_raw)
-                    }
-                    Some(l) => list_copy(conversion, l, deep, copy_id),
-                };
-                *target = Value::new(TypedPayload::List(out));
-                if out.is_null() && list.is_some() {
-                    result = 0;
-                }
-            }
-            BLOB => (*target).copy_blob_from((*source).as_blob()),
-            DICT => {
-                let dict = TypvalRef::from_ref(&*source).as_dict_ptr();
-                let out = match dict {
-                    None => ptr::null_mut(),
-                    Some(d) if copy_id != 0 && (*d).copy_id.get() == copy_id => {
-                        let copy = (*d).copy_dict;
-                        OwnedDict::share_raw(copy).map_or(ptr::null_mut(), OwnedDict::into_raw)
-                    }
-                    Some(d) => dict_copy(conversion, d, deep, copy_id),
-                };
-                *target = Value::new(TypedPayload::Dict(out));
-                if out.is_null() && dict.is_some() {
-                    result = 0;
-                }
-            }
-            _ => {
-                safe_tv::emit_internal_error(c"var_item_copy(UNKNOWN)");
-                result = 0;
-            }
-        }
-        result
-    }
-});
+}
 /// Pure Safe Rust prefix length of a `v:lua.*` callable identifier (`[A-Za-z0-9_.\-']*`).
 #[inline]
 pub fn skip_luafunc_name_bytes(source: &[u8]) -> usize {
@@ -2349,8 +2244,6 @@ macro_rules! parser_export {
         }
     };
 }
-parser_export!(set_selfdict, reovim_set_selfdict, (ret: *mut Value, dict: *mut Dict) -> ());
-parser_export!(var_item_copy, reovim_var_item_copy, (conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32);
 parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
 /// [`unlet_variable`] for the command crate.
 ///

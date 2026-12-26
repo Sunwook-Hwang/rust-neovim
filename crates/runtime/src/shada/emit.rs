@@ -9,7 +9,7 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     environment::identity::os_get_pid,
     event::packer::Buffer as Packer,
-    value::{Value, abi_types::Mark as EditorMark, tv_copy, window::frame::direct::buflist_findnr},
+    value::{Value, abi_types::Mark as EditorMark, window::frame::direct::buflist_findnr},
 };
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, buf, win};
@@ -206,30 +206,27 @@ fn variable_allowed(v: &Value) -> bool {
 fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -> bool {
     let stamp = now_timestamp();
     for_each_shada_var(4, |name, v| {
-        // SAFETY: `v` is a live `Value` copy from `for_each_shada_var` and `name` is NUL-terminated.
-        unsafe {
-            if variable_allowed(v) {
-                let mut copy = empty_value();
-                tv_copy(v, &raw mut copy);
-                let mut e = Entry {
-                    owned: false,
-                    timestamp: stamp,
-                    extra: ptr::null_mut(),
-                    data: EntryData::Variable(Variable {
-                        name: name.as_ptr().cast_mut().cast(),
-                        value: copy,
-                    }),
-                };
-                let status = reovim_shada_pack_entry(out, &mut e, limit);
-                if let EntryData::Variable(var) = &mut e.data {
-                    var.value.clear();
-                }
-                if status == 2 {
-                    return false;
-                }
-                if status == 0 {
-                    w.variables.insert(name.to_bytes().into());
-                }
+        if variable_allowed(v) {
+            let mut copy = empty_value();
+            v.clone_into(&mut copy);
+            let mut e = Entry {
+                owned: false,
+                timestamp: stamp,
+                extra: ptr::null_mut(),
+                data: EntryData::Variable(Variable {
+                    name: name.as_ptr().cast_mut().cast(),
+                    value: copy,
+                }),
+            };
+            let status = reovim_shada_pack_entry(out, &mut e, limit);
+            if let EntryData::Variable(var) = &mut e.data {
+                var.value.clear();
+            }
+            if status == 2 {
+                return false;
+            }
+            if status == 0 {
+                w.variables.insert(name.to_bytes().into());
             }
         }
         true

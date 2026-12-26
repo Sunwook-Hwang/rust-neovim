@@ -2,7 +2,7 @@
 use super::{history::*, parse::dupz_bytes, *};
 use crate::{
     search::patterns::state::remembered_pattern,
-    value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
+    value::{DictItem, Value, mbyte::Position, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
 use reovim_base::buffer_marks::BufferMark;
@@ -42,7 +42,7 @@ pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) 
             }
             let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
             let mut val = empty_value();
-            tv_copy(&raw const (*item).value, &raw mut val);
+            (*item).value.clone_into(&mut val);
             let keep_going = f(CStr::from_ptr(key.cast()), &val);
             val.clear();
             if !keep_going {

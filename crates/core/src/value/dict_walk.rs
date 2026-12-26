@@ -223,10 +223,16 @@ impl Dict {
 
     /// Script code can neither change nor delete the items that the dictionary has now.
     pub fn set_keys_readonly(&mut self) {
+        self.for_each_item_mut(|item| item.flags |= 1 | 4);
+    }
+
+    /// Lets `change` change every item. It runs no script code.
+    #[inline]
+    pub fn for_each_item_mut(&mut self, mut change: impl FnMut(&mut DictItem)) {
         let (mut left, mut at) = (self.len(), 0);
         while left > 0 && at <= self.table.mask {
             if let Some(item) = self.item_at_mut(at) {
-                item.flags |= 1 | 4;
+                change(item);
                 left -= 1;
             }
             at += 1;

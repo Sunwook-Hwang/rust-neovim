@@ -47,7 +47,8 @@ builtin!(rpcstart, (args, ret, _data), {
     // Empty Native string values use the shared unchecked getter buffer.
     let mut buffer = [0u8; 65];
     for word in list {
-        let text = reovim_tv_get_string_buf_chk(word, buffer.as_mut_ptr());
+        let text =
+            crate::value::control::reovim_value_string_buffer_checked(word, buffer.as_mut_ptr());
         *argv.add(index) = crate::allocation::xstrdup(if text.is_null() {
             crate::value::host::empty()
         } else {

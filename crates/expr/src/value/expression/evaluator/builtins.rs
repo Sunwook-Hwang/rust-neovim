@@ -2,7 +2,7 @@
 use super::*;
 
 pub fn reovim_f_copy(args: &mut [Value], ret: &mut Value) {
-    safe_tv::deep_copy_into(&mut args[0], ret, false, false);
+    safe_tv::deep_copy_into(&args[0], ret, false, false);
 }
 
 pub fn reovim_f_flatten(args: &mut [Value], ret: &mut Value) {

@@ -5097,7 +5097,7 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     let busy = reovim_base::editor_globals::ex_normal_busy();reovim_base::editor_globals::set_ex_normal_busy(0);
     (*result).set_owned_string(reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },Some(CStr::from_ptr(tail.cast())),crate::options::retired::get_echo_hl_id(),kind,(!argument.is_null()).then(|| CStr::from_ptr(argument.cast())),callback,expand::PromptKeys::default()));
     reovim_base::editor_globals::set_ex_normal_busy(busy);
-    if (*result).text_ptr().is_null() && !cancel.is_null() { crate::value::reovim_tv_copy(cancel,result); }
+    if (*result).text_ptr().is_null() && !cancel.is_null() { (*cancel).clone_into(&mut *result); }
     crate::allocation::xfree(argument.cast());
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);

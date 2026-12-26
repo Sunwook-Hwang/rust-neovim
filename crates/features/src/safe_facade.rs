@@ -182,8 +182,7 @@ impl<'a> TypvalRef<'a> {
     #[inline]
     pub fn get_number_checked(&self) -> Option<i64> {
         let mut error = false;
-        // SAFETY: `self.0` is a valid `Value` reference and `error` is a valid stack bool.
-        let n = unsafe { value::reovim_tv_get_number_chk(self.0, &mut error) };
+        let n = self.0.get_number(Some(&mut error));
         if error { None } else { Some(n) }
     }
 
@@ -205,9 +204,7 @@ impl<'a> TypvalRef<'a> {
     /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
     #[inline]
     pub fn to_cstr_ptr(&self, buf: &mut [u8; 65]) -> Option<*const u8> {
-        // SAFETY: `self.0` is a valid `Value` reference and `buf` is a 65-byte writable scratch buffer.
-        let p = unsafe { value::reovim_tv_get_string_buf_chk(self.0, buf.as_mut_ptr()) };
-        if p.is_null() { None } else { Some(p) }
+        self.0.text(buf).map(|text| text.as_ptr().cast())
     }
 
     /// Coerces the value to a NUL-terminated C string pointer, falling back to `""` on error.
@@ -244,8 +241,7 @@ impl<'a> TypvalMut<'a> {
     /// Releases any heap payload owned by this `Value` and resets it to `UNKNOWN`.
     #[inline]
     pub fn clear(&mut self) {
-        // SAFETY: `self.0` is an exclusively borrowed initialized `Value`.
-        unsafe { value::typval_retired::entry_tv_clear(self.0) };
+        self.0.clear();
     }
 
     /// Coerces the value to a number via `tv_get_number_chk`, then clears it.

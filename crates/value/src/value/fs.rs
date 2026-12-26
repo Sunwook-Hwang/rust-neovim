@@ -487,7 +487,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
     let name = control::reovim_value_get_string(args);
     let mut buffer = [0u8; 65];
     if (*args.add(1)).kind != UNKNOWN {
-        let option = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
+        let option = control::reovim_value_string_buffer_checked(args.add(1), buffer.as_mut_ptr());
         if option.is_null() {
             error = true;
         } else {
@@ -495,7 +495,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
                 path = option;
             }
             if (*args.add(2)).kind != UNKNOWN {
-                count = reovim_tv_get_number_chk(args.add(2), &mut error) as i32;
+                count = (*args.add(2)).get_number(Some(&mut error)) as i32;
             }
         }
     }
@@ -663,7 +663,7 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
     }
     let mut ok = true;
     let values = list.as_ref().map(List::iter).unwrap_or_default();
-    let mut left = crate::value::list_len(list);
+    let mut left = list.as_ref().map_or(0, List::len);
     for value in values {
         left -= 1;
         let text = control::reovim_value_string_checked(value);
@@ -758,7 +758,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
         }
     }
     let mut buffer = [0u8; 65];
-    let name = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
+    let name = control::reovim_value_string_buffer_checked(args.add(1), buffer.as_mut_ptr());
     if name.is_null() {
         return;
     }
@@ -835,7 +835,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
     let mut created: *mut u8 = ptr::null_mut();
     if (*args.add(1)).kind != UNKNOWN {
         if (*args.add(2)).kind != UNKNOWN {
-            permissions = reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32;
+            permissions = (*args.add(2)).get_number(None) as i32;
             if permissions == -1 {
                 return;
             }
@@ -1167,11 +1167,11 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
     )
     {
         let mut error = false;
-        number = reovim_tv_get_number_chk(&output, &mut error);
+        number = output.get_number(Some(&mut error));
         if error {
             number = -1;
         }
-        crate::value::typval_retired::entry_tv_clear(&mut output);
+        output.clear();
     }
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, ptr::null(), 0);
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, saved);
@@ -1200,15 +1200,15 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
     let mut error = false;
     (*result).kind = STRING;
     if (*args.add(1)).kind != UNKNOWN {
-        if reovim_tv_get_number_chk(args.add(1), &mut error) != 0 {
+        if (*args.add(1)).get_number(Some(&mut error)) != 0 {
             options |= 0x20;
         }
         if (*args.add(2)).kind != UNKNOWN {
-            if reovim_tv_get_number_chk(args.add(2), &mut error) != 0 {
+            if (*args.add(2)).get_number(Some(&mut error)) != 0 {
                 (*result).set_payload(TypedPayload::List(ptr::null_mut()));
             }
             if (*args.add(3)).kind != UNKNOWN
-                && reovim_tv_get_number_chk(args.add(3), &mut error) != 0
+                && (*args.add(3)).get_number(Some(&mut error)) != 0
             {
                 options |= 0x200;
             }
@@ -1243,22 +1243,22 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
     let mut error = false;
     (*result).kind = STRING;
     if (*args.add(2)).kind != UNKNOWN {
-        if reovim_tv_get_number_chk(args.add(2), &mut error) != 0 {
+        if (*args.add(2)).get_number(Some(&mut error)) != 0 {
             flags |= 0x20;
         }
         if (*args.add(3)).kind != UNKNOWN {
-            if reovim_tv_get_number_chk(args.add(3), &mut error) != 0 {
+            if (*args.add(3)).get_number(Some(&mut error)) != 0 {
                 (*result).set_payload(TypedPayload::List(ptr::null_mut()));
             }
             if (*args.add(4)).kind != UNKNOWN
-                && reovim_tv_get_number_chk(args.add(4), &mut error) != 0
+                && (*args.add(4)).get_number(Some(&mut error)) != 0
             {
                 flags |= 0x200;
             }
         }
     }
     let mut buffer = [0u8; 65];
-    let file = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
+    let file = control::reovim_value_string_buffer_checked(args.add(1), buffer.as_mut_ptr());
     if file.is_null() || error {
         (*result).set_empty_string();
         return;
@@ -1526,7 +1526,7 @@ filesystem!(reovim_fs_fnamemodify,(h,args:*mut Value,result:*mut Value)->(),{
     let mut length = 0;
     let mut storage = [0u8; 65];
     let mut filename = control::reovim_value_string_checked(args).cast_mut();
-    let modifiers = reovim_tv_get_string_buf_chk(args.add(1), storage.as_mut_ptr());
+    let modifiers = control::reovim_value_string_buffer_checked(args.add(1), storage.as_mut_ptr());
     if modifiers.is_null() || filename.is_null() {
         filename = ptr::null_mut();
     } else {

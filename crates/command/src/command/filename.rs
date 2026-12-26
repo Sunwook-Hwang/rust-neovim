@@ -8,10 +8,7 @@ use crate::{
     message::emsg_cstr,
     os_shell::utfc_ptr2len,
     paths::{full_name_save, native::path_tail_slice},
-    value::{
-        BOOL, Callback, LIST, STRING, TypedPayload, Value, owned::OwnedList,
-        reovim_tv_list_find_str,
-    },
+    value::{BOOL, Callback, LIST, List, STRING, TypedPayload, Value, owned::OwnedList},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -460,7 +457,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let mut valid = id(6);
         let mut tilde = false;
         let mut skip_mod = false;
-        let mut number = [0u8; 30];
+        let mut number = [0u8; 65];
         let held_name;
         let mut length;
         if matches!(spec, 2..=4) {
@@ -508,11 +505,11 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                                 *used = 1;
                                 return ptr::null_mut();
                             }
-                            result = reovim_tv_list_find_str(
-                                super::ex_docmd_retired::reovim_filename_oldfiles(),
-                                n - 1,
-                            )
-                            .cast_mut();
+                            let files = super::ex_docmd_retired::reovim_filename_oldfiles();
+                            let none = List::default();
+                            let file = files.as_ref().unwrap_or(&none).text_at(n - 1, &mut number);
+                            result = file
+                                .map_or(ptr::null_mut(), |file| file.as_ptr().cast_mut().cast());
                             if result.is_null() {
                                 *error = c"".as_ptr().cast();
                                 return ptr::null_mut();

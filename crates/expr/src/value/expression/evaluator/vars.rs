@@ -434,9 +434,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
             Some(item)
         };
         if let Some(item) = item {
-            let value = item.with(|item| ptr::from_mut(&mut item.value));
-            // SAFETY: the variable is live; the lock runs no script code.
-            unsafe { crate::value::control::reovim_value_item_lock(value, 100, true, true) };
+            item.with(|item| crate::value::control::item_lock(&mut item.value, 100, true, true));
         }
     }
 }

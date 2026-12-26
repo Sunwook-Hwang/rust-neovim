@@ -126,8 +126,8 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                     return;
                 }
                 if id <= 0 {
-                    let s = value::reovim_tv_get_string_buf_chk(val, buffer.as_mut_ptr());
-                    retired::script_id_error((!s.is_null()).then(|| CStr::from_ptr(s.cast())));
+                    let s = val.text(&mut buffer);
+                    retired::script_id_error(s);
                     return;
                 }
             } else {
@@ -153,14 +153,10 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             d.add_bool(b"autoload", false);
             if id > 0 {
                 let vars = load::<*mut c_void>(scripts::script(n), retired::SCRIPTITEM_SN_VARS_OFF);
-                let copied = value::reovim_tv_dict_copy(
-                    ptr::null(),
-                    field::<Dict>(vars, retired::SCRIPTVAR_SV_DICT_OFF),
-                    true,
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id(),
-                );
-                if let Some(copied) = copied.as_mut() {
-                    d.add_dict(b"variables", copied);
+                let id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
+                let vars = &*field::<Dict>(vars, retired::SCRIPTVAR_SV_DICT_OFF);
+                if let Some(copied) = value::copy::Copying::new(None, true, id).dict(vars) {
+                    d.insert(b"variables", copied.into());
                 }
                 d.add_list(b"functions", reovim_get_script_local_funcs(n));
             }

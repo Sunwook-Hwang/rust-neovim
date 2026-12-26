@@ -412,7 +412,6 @@ pub(crate) use crate::value::expression::evaluator::remaining_builtins::remainin
 
 pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluator_option_tty;
 pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evaluator_option_type;
-pub(crate) use crate::value::control::reovim_value_item_lock as reovim_evaluator_item_lock;
 
 pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
     get_option(opt_idx).flags() & OPT_FLAG_FUNC != 0

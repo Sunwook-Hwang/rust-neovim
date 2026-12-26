@@ -151,11 +151,11 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
             return 0;
         }
         if (*ret).kind == 8 && (*ret).data.small == 0 {
-            value::clear_value(ret);
+            (*ret).clear();
             return 2;
         }
         if (*ret).kind != 4 || (*ret).list_ptr().is_null() {
-            value::clear_value(ret);
+            (*ret).clear();
             invalid();
             return 0;
         }
@@ -165,25 +165,22 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
                 invalid();
                 break;
             }
-            let d = tv.dict_ptr();
             let mut fields: [Option<&[u8]>; 4] = [None; 4];
             let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
-            value::each_dict(d, |_, di| {
-                let tv = ptr::addr_of_mut!((*di).value);
-                if (*tv).kind != 2 || (*tv).text_ptr().is_null() {
-                    return true;
-                }
-                let val_bytes = core::ffi::CStr::from_ptr((*tv).text_ptr().cast()).to_bytes();
-                let key = value::dict_key(di);
-                let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+            for (item, _) in tv.as_dict().into_iter().flat_map(value::Dict::items) {
+                let text = Some(&item.value).filter(|value| value.kind == 2);
+                let Some(text) = text.and_then(Value::as_text) else {
+                    continue;
+                };
+                let val_bytes = text.to_bytes();
+                let key_bytes = item.name().to_bytes();
                 let kind = TagFieldKey::from_bytes(key_bytes);
                 if let Some(slot) = kind.slot() {
                     fields[slot] = Some(val_bytes);
                 } else if !names_only {
                     extras.push((key_bytes, val_bytes));
                 }
-                true
-            });
+            }
             let (Some(name), Some(fname), Some(cmd)) = (fields[0], fields[1], fields[2]) else {
                 invalid();
                 break;
@@ -196,7 +193,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
                 found.push_line(2, b"", &line);
             }
         }
-        value::clear_value(ret);
+        (*ret).clear();
         1
     }
 }

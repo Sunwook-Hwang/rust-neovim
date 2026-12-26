@@ -50,7 +50,7 @@ impl Value {
     /// Whether there can be nothing below this value: its container can release it. False for a value of
     /// unknown kind, which the walk reports.
     #[inline]
-    pub(super) fn is_leaf(&self) -> bool {
+    pub(in crate::value) fn is_leaf(&self) -> bool {
         matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
     }
 

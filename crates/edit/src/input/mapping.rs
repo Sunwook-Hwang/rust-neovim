@@ -1804,9 +1804,9 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     put_pair(&mut dict,c"mode",api_text(opt_cstr(mode)));put_pair(&mut dict,c"abbr",api_number(i64::from(abbreviation)));put_pair(&mut dict,c"mode_bits",api_number((*entry).mode as i64));dict
 });
 export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let name=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
+    let name=crate::value::control::reovim_value_get_string(arguments);let mut buffer=[0u8;65];let mut abbreviation=false;
     let mode=if (*arguments.add(1)).kind==VAL_UNKNOWN {c"nvo".as_ptr().cast()} else {
-        let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),false);
+        let mode=crate::value::control::reovim_value_string_buffer(arguments.add(1),buffer.as_mut_ptr());
         if (*arguments.add(2)).kind!=VAL_UNKNOWN {abbreviation=crate::input::value_number(arguments.add(2))!=0;}
         mode
     };
@@ -1814,10 +1814,10 @@ export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::H
 });
 export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->(),h,{
     (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-    let keys=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false).cast_mut();if *keys==0 {return;}
+    let keys=crate::value::control::reovim_value_get_string(arguments).cast_mut();if *keys==0 {return;}
     let mut buffer=[0u8;65];let mut abbreviation=false;let mut dictionary=false;
     let mode=if (*arguments.add(1)).kind!=VAL_UNKNOWN {
-        let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),true);
+        let mode=crate::value::control::reovim_value_string_buffer_checked(arguments.add(1),buffer.as_mut_ptr());
         if (*arguments.add(2)).kind!=VAL_UNKNOWN {abbreviation=crate::input::value_number(arguments.add(2))!=0;
             if (*arguments.add(3)).kind!=VAL_UNKNOWN {dictionary=crate::input::value_number(arguments.add(3))!=0;}
         }
@@ -1996,7 +1996,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
         if mode.is_null() || abbreviation<0 {(crate::value::typval_retired::reovim_value_message)(host::missing_entries());return;}
         mode.cast_const()
     } else {
-        let mode=crate::value::typval_retired::reovim_value_string(arguments,number_buffer.as_mut_ptr(),true);if mode.is_null() {return;}
+        let mode=crate::value::control::reovim_value_string_buffer_checked(arguments,number_buffer.as_mut_ptr());if mode.is_null() {return;}
         abbreviation=host::boolean(arguments.add(1)) as i32;
         if !crate::value::arg_check::ArgType::Dict.check(&*arguments.add(2),2) {return;}
         dictionary=(*arguments.add(2)).dict_ptr();mode

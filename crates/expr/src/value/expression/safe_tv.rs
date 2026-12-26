@@ -225,8 +225,7 @@ pub(crate) fn copy_temporary(from: &Value, to: &mut Value) {
 /// Safe equality check over two borrowed `Value`s (`tv_equal`).
 #[inline]
 pub(crate) fn values_equal(a: &Value, b: &Value, ic: bool) -> bool {
-    // SAFETY: `value_equal` reads `a` and `b` without mutating them on the main thread.
-    unsafe { value_equal(ptr::from_ref(a).cast_mut(), ptr::from_ref(b).cast_mut(), ic) }
+    a.equals(b, ic)
 }
 
 /// Safe wrapper around `eval_expr_ext` for 2-argument callbacks.
@@ -360,16 +359,14 @@ pub(crate) fn check_opt_bool_arg(args: &[Value], idx: usize) -> bool {
 
 /// Safe deep-copy into `dst`, allocating a fresh copy ID when `use_copy_id` is true.
 #[inline]
-pub(crate) fn deep_copy_into(src: &mut Value, dst: &mut Value, ref_copy: bool, use_copy_id: bool) {
-    // SAFETY: `src` and `dst` are valid `Value` references on the editor main thread.
-    unsafe {
-        let id = if use_copy_id {
-            crate::value::expression::evaluator::next_copy_id()
-        } else {
-            0
-        };
-        crate::value::host::deep_copy(ptr::null(), src, dst, ref_copy, id);
-    }
+pub(crate) fn deep_copy_into(src: &Value, dst: &mut Value, ref_copy: bool, use_copy_id: bool) {
+    let id = if use_copy_id {
+        crate::value::expression::evaluator::next_copy_id()
+    } else {
+        0
+    };
+    let copy = crate::value::copy::Copying::new(None, ref_copy, id).value(src);
+    *dst = copy.unwrap_or(Value::new(TypedPayload::empty(src.kind)));
 }
 
 /// Safe wrapper over `char2bytes_slice` returning the encoded UTF-8 byte slice.
@@ -480,11 +477,7 @@ pub(crate) fn get_string_checked(v: &Value) -> Option<&CStr> {
 /// Converts `v` to a `&CStr` using caller-supplied `buf` for numeric conversions; `None` on error.
 #[inline]
 pub(crate) fn get_string_buf<'a>(v: &'a Value, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
-    // SAFETY: `v` is a live `Value` and `buf` provides 65 writable bytes for numeric formatting.
-    unsafe {
-        let p = value_string(v, buf.as_mut_ptr());
-        (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
-    }
+    v.text(buf)
 }
 
 /// Converts `v` to `(bool_val, error)` via `tv_get_bool_chk`.
@@ -684,12 +677,10 @@ pub(crate) fn for_each_dict(v: &Value, mut visit: impl FnMut(&CStr, &Value) -> b
     let Some(d) = dict_ref(v) else {
         return;
     };
-    // SAFETY: `d` is a live `Dict`; borrows each occupied slot sequentially.
-    unsafe {
-        each_dict(ptr::from_ref(d).cast_mut(), |_, di| {
-            let key = CStr::from_ptr(ptr::addr_of!((*di).key).cast());
-            visit(key, &(*di).value)
-        });
+    for (item, _) in d.items() {
+        if !visit(item.name(), &item.value) {
+            break;
+        }
     }
 }
 

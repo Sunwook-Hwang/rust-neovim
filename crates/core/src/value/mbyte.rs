@@ -40,6 +40,12 @@ pub struct Conversion {
     fd: *mut c_void,
     fail: bool,
 }
+impl Conversion {
+    /// `text` in the other encoding. `None` when it cannot be converted.
+    pub fn convert(&self, text: &[u8]) -> Option<Vec<u8>> {
+        string_convert_ext_vec(self, text, None)
+    }
+}
 #[inline]
 pub fn cellwidths_generation() -> u64 {
     crate::unicode::cellwidths_generation()

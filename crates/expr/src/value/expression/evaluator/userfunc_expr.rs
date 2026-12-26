@@ -675,7 +675,8 @@ fn eval_arith_binop(op: u8, kind: i32, out: &mut Value, rhs: &mut Value) -> bool
             true
         }
         b'+' if kind == LIST && rhs.kind == LIST => {
-            crate::value::expression::eval_addlist(out, rhs) != 0
+            crate::value::expression::eval_addlist(out, rhs);
+            true
         }
         b'+' | b'-' => eval_addsub_number_val(out, rhs, i32::from(op)) != 0,
         // eval_multdiv_number releases both operands itself.
@@ -1069,10 +1070,8 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
         let mut cur = super::empty_value();
         super::tv_copy(target, &mut cur);
         let op = [let_.op, 0];
-        // SAFETY: `cur` and `val` are initialized `Value`s and `op` is NUL-terminated.
-        let ok = unsafe {
-            crate::value::expression::executor::entry_eexe_mod_op(&mut cur, &val, op.as_ptr()) == 1
-        };
+        let op = CStr::from_bytes_until_nul(&op).unwrap_or_default();
+        let ok = crate::value::expression::executor::mod_op_value(&mut cur, &val, op) == 1;
         if ok {
             TypvalMut::from_mut(target).clear();
             *target = cur;

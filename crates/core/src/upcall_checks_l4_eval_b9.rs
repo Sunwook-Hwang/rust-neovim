@@ -27,7 +27,7 @@ macro_rules! c {
 }
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
-c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
+r!(reovim_upcall_l4e_x_tv_dict2list, (&[Tv], &mut Tv, N));
 c!("Rust" reovim_upcall_l4e_x_free_function, (*mut Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!("Rust" reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
@@ -134,11 +134,7 @@ r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
 c!(reovim_upcall_l4e_p_var_redir_str, (U, N));
 c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
 r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
-c!(reovim_upcall_l4e_p_var_item_copy, (CV, *const crate::value::Value, *mut crate::value::Value, B, N) -> N);
-c!(
-    reovim_upcall_l4e_p_set_selfdict,
-    (*mut crate::value::Value, *mut crate::value::Dict)
-);
+r!(reovim_upcall_l4e_p_set_selfdict, (&mut Tv, &mut Dict));
 r!(reovim_upcall_l4e_e_cb_copy, (&Cb) -> Cb);
 r!(reovim_upcall_l4e_e_cb_free, (&mut Cb));
 c!(reovim_upcall_l4e_e_cb_put, (*mut Cb, *mut Tv));
@@ -154,7 +150,6 @@ c!(
 );
 c!(reovim_upcall_l4e_e_tv_get_lnum, (*const Tv) -> N);
 c!(reovim_upcall_l4e_e_tv_get_lnum_buf, (*const Tv, CV) -> N);
-c!(reovim_upcall_l4e_e_func_equal, (*mut Tv, *mut Tv, B) -> B);
 c!(
     reovim_upcall_l4e_e_init_var_dict,
     (*mut crate::value::Dict, *mut crate::value::DictItem, N)
@@ -196,4 +191,4 @@ c!(reovim_upcall_l4e_e_get_buf_arg, (*mut Tv) -> V);
 c!(reovim_upcall_l4e_e_tv_get_buf, (*mut Tv, N) -> V);
 c!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (*mut Tv) -> V);
 c!(reovim_upcall_l4e_e_execute_common, (*mut Tv, *mut Tv, N));
-c!(reovim_upcall_l4e_e_eexe_mod_op, (*mut Tv, *mut Tv, U) -> N);
+r!(reovim_upcall_l4e_e_eexe_mod_op, (&mut Tv, &Tv, &core::ffi::CStr) -> N);

@@ -573,18 +573,11 @@ pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
     clear_val(a);
     a.set_blob_bytes(both);
 }
-/// List `a + b`: replaces `a` with a new list holding the items of both (`b` is cleared on failure).
-pub(crate) fn eval_addlist(a: &mut Value, b: &mut Value) -> i32 {
-    let mut temp = empty_value();
-    // SAFETY: both operands are `LIST` values whose `data.list.ptr()` is null or a live `list_T`.
-    let concatenated = unsafe { list_concat(a.list_ptr(), b.list_ptr(), &mut temp) } != 0;
+/// List `a + b`: replaces `a` with a new list holding the items of both.
+pub(crate) fn eval_addlist(a: &mut Value, b: &Value) {
+    let sum = List::concat(a.as_list(), b.as_list());
     clear_val(a);
-    if !concatenated {
-        clear_val(b);
-        return 0;
-    }
-    *a = temp;
-    1
+    *a = sum.map_or(Value::new(TypedPayload::empty(LIST)), Value::from);
 }
 /// String `a .. b`: appends `b` to `a` in place when `a` owns a string, else rebuilds `a`.
 pub(crate) fn eval_concat_str(a: &mut Value, b: &mut Value) -> i32 {
@@ -807,7 +800,7 @@ pub fn reovim_f_deepcopy(args: &mut [Value], ret: &mut Value) {
         .get(1)
         .filter(|v| v.kind != UNKNOWN)
         .map_or(0, safe_tv::number_or_minus_one);
-    safe_tv::deep_copy_into(&mut args[0], ret, true, noref == 0);
+    safe_tv::deep_copy_into(&args[0], ret, true, noref == 0);
 }
 /// Domain error for Vimscript `range(expr[, max[, stride]])` argument validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -963,28 +956,12 @@ pub(crate) fn flatten_common(
         }
         copy_temporary(&args[0], ret);
     }
-    let Some(src_list) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
-        copy_temporary(&args[0], ret);
-        return;
-    };
-    // SAFETY: `!is_null_container(&args[0], LIST)` and non-locked when in-place; `list_copy` / `list_flatten` preserve ownership.
-    unsafe {
-        let l = if make_copy {
-            let copied = list_copy(
-                ptr::null(),
-                src_list,
-                false,
-                crate::value::expression::evaluator::next_copy_id(),
-            );
-            ret.set_payload(TypedPayload::List(copied));
-            if copied.is_null() {
-                return;
-            }
-            copied
-        } else {
-            src_list
-        };
-        list_flatten(l, i64::from(depth));
+    if make_copy {
+        let copy = args[0].as_list().and_then(|list| list.copy(0));
+        *ret = copy.map_or(Value::new(TypedPayload::empty(LIST)), Value::from);
+    }
+    if let Some(list) = ret.as_list_mut() {
+        list.flatten(i64::from(depth));
     }
 }
 fn count_list(list_val: &Value, needle: &Value, index: i64, ic: bool) -> i64 {
@@ -1209,7 +1186,7 @@ fn dict2list_entries<const WHAT: i32>(dict_val: &Value, list: &mut crate::value:
         true
     });
 }
-fn tv_dict2list_impl(args: &[Value], ret: &mut Value, what: i32) {
+pub fn tv_dict2list(args: &[Value], ret: &mut Value, what: i32) {
     let mut out = crate::value::ValueMut::from_value(ret);
     if !safe_tv::check_dict_arg(args, 0) {
         let _ = out.alloc_list(0);
@@ -1229,11 +1206,6 @@ fn tv_dict2list_impl(args: &[Value], ret: &mut Value, what: i32) {
         _ => dict2list_entries::<-1>(&args[0], &mut list),
     }
 }
-expression!(tv_dict2list, reovim_tv_dict2list, (_e, args: *mut Value, ret: *mut Value, what: i32) -> (), {
-    // SAFETY: `args` is `UNKNOWN`-terminated and `ret` is writable per C caller contract.
-    let (args_slice, ret_ref) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    tv_dict2list_impl(args_slice, ret_ref, what);
-});
 fn tv_list2items(list_val: &Value, ret: &mut Value) {
     let cap = safe_tv::value_len(list_val).unwrap_or(0) as isize;
     let mut out = crate::value::ValueMut::from_value(ret);
@@ -1298,7 +1270,7 @@ pub fn reovim_f_items(args: &mut [Value], ret: &mut Value) {
         STRING => tv_string2items(&args[0], ret),
         LIST => tv_list2items(&args[0], ret),
         BLOB => tv_blob2items(&args[0], ret),
-        DICT => tv_dict2list_impl(args, ret, 2),
+        DICT => tv_dict2list(args, ret, 2),
         _ => safe_tv::emit_arg_error(
             c"E1225: List, Dictionary, Blob or String required for argument %d",
             1,
@@ -1584,8 +1556,7 @@ fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         return;
     };
     if is_new {
-        let mut source = args[0];
-        safe_tv::deep_copy_into(&mut source, ret, false, false);
+        safe_tv::deep_copy_into(&args[0], ret, false, false);
         if is_null_container(ret, DICT) {
             return;
         }
@@ -2346,8 +2317,7 @@ fn filter_map_blob_mode<const MODE: i32>(
     };
     let dest_val;
     let dest = if MODE == 2 {
-        let mut src_copy = *blob_val;
-        safe_tv::deep_copy_into(&mut src_copy, ret, false, false);
+        safe_tv::deep_copy_into(blob_val, ret, false, false);
         dest_val = *ret;
         &dest_val
     } else {

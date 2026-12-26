@@ -145,17 +145,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_p_var_item_copy(
-        a: CV,
-        b: *const crate::value::Value,
-        c: *mut crate::value::Value,
-        d: B,
-        e: N,
-    ) -> N;
-    pub fn reovim_upcall_l4e_p_set_selfdict(
-        a: *mut crate::value::Value,
-        b: *mut crate::value::Dict,
-    );
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
@@ -169,7 +158,6 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l4e_e_tv_get_lnum(a: *const Tv) -> N;
     pub fn reovim_upcall_l4e_e_tv_get_lnum_buf(a: *const Tv, b: CV) -> N;
-    pub fn reovim_upcall_l4e_e_func_equal(a: *mut Tv, b: *mut Tv, c: B) -> B;
     pub fn reovim_upcall_l4e_e_init_var_dict(
         a: *mut crate::value::Dict,
         b: *mut crate::value::DictItem,
@@ -210,7 +198,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
     pub fn reovim_upcall_l4e_e_execute_common(a: *mut Tv, b: *mut Tv, c: N);
-    pub fn reovim_upcall_l4e_e_eexe_mod_op(a: *mut Tv, b: *mut Tv, c: U) -> N;
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
     pub fn reovim_upcall_l4e_cmd_skip_vimgrep_pat(
         a: *mut u8,
@@ -231,7 +218,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_body_end(a: V);
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub safe fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
-    pub fn reovim_upcall_l4e_x_tv_dict2list(args: *mut Tv, ret: *mut Tv, what: N);
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
@@ -349,6 +335,12 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_x_refuses_function(dict: &Dict, name: &core::ffi::CStr) -> B;
+    /// The list of the keys (`what` 0) or values (1) of the dictionary in `args`.
+    pub safe fn reovim_upcall_l4e_x_tv_dict2list(args: &[Tv], result: &mut Tv, what: N);
+    /// Binds `dict` as `self` to the function that `value` refers to, if that takes one.
+    pub safe fn reovim_upcall_l4e_p_set_selfdict(value: &mut Tv, dict: &mut Dict);
+    /// `a op b` in the place of `a`, for an operator like `+=`; 0 after an error message.
+    pub safe fn reovim_upcall_l4e_e_eexe_mod_op(a: &mut Tv, b: &Tv, op: &core::ffi::CStr) -> N;
     /// Sets what the expression argument of `command` completes to.
     pub safe fn reovim_upcall_l4e_e_set_context_for_expr(
         xp: &reovim_base::expand::Expand,
@@ -616,6 +608,14 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_x_tv_dict2list(_: &[Tv], _: &mut Tv, _: N) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_p_set_selfdict(_: &mut Tv, _: &mut Dict) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_eexe_mod_op(_: &mut Tv, _: &Tv, _: &core::ffi::CStr) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_refuses_function(_: &Dict, _: &core::ffi::CStr) -> B {
         false
     }
@@ -665,7 +665,6 @@ mod link_test_stubs {
         vim_isprintc(N) -> B;
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
-        reovim_upcall_l4e_x_tv_dict2list(*mut Tv, *mut Tv, N);
         reovim_upcall_l4e_x_free_function(*mut Function);
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;

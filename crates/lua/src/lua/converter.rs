@@ -1214,7 +1214,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         }
                         let props = traverse(lua);
                         if let Some(parent_value) = find_recursive_parent(lua, &stack) {
-                            value::reovim_tv_copy(parent_value, current.value);
+                            (*parent_value).clone_into(&mut *current.value);
                             current.container = false;
                         } else {
                             match props.kind {
@@ -1310,7 +1310,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
         }
         drop(stack);
         if !success {
-            crate::value::typval_retired::entry_tv_clear(output);
+            (*output).clear();
             *output = Value::new(TypedPayload::Number(0));
             lua.pop(lua.get_top() - initial + 1);
         }

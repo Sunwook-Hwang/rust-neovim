@@ -196,7 +196,7 @@ pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) -> i32 {
         };
         if !from.context.is_null() {
             to.context = crate::allocation::xcalloc(1, core::mem::size_of::<Value>()).cast();
-            value::reovim_tv_copy(from.context, to.context);
+            (*from.context).clone_into(&mut *to.context);
         } else {
             to.context = ptr::null_mut();
         }

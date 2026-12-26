@@ -49,7 +49,10 @@ pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
 }
 
 e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
-e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_tv_dict2list(args: &[Tv], result: &mut Tv, what: N) {
+    ex::tv_dict2list(args, result, what);
+}
 e!("Rust" reovim_upcall_l4e_x_free_function, (function: *mut Function), eu::free_function(function));
 e!("Rust" reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
@@ -273,8 +276,6 @@ mod c6b {
     }
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
     e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
-    e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));
-    e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(a, b));
     use crate::value::expression::{self as ex, evaluator as ee};
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&crate::value::Value>) -> Vec<u8> {
@@ -304,7 +305,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: *mut crate::value::Dict, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a, b, c, d));
     e!(reovim_upcall_l4e_e_tv_get_lnum, (a: *const Tv) -> N, ex::tv_get_lnum(&*a));
     e!(reovim_upcall_l4e_e_tv_get_lnum_buf, (a: *const Tv, b: CV) -> N, ex::tv_get_lnum_buf(&*a, reovim_state::typed_refs::LiveBuffer::from_raw(b.cast_mut())));
-    e!(reovim_upcall_l4e_e_func_equal, (a: *mut Tv, b: *mut Tv, c: B) -> B, ee::functions_equal(&*a, &*b, c));
     e!(reovim_upcall_l4e_e_init_var_dict, (a: *mut crate::value::Dict, b: *mut crate::value::DictItem, c: N), ee::reovim_init_var_dict(a, b, c));
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, N::from(ee::cursor::list2fpos(&*a, &mut *b.cast(), c.as_mut(), d.as_mut(), e)));
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
@@ -368,6 +368,14 @@ mod c6b {
         ee::userfunc::func_unref(name);
     }
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_p_set_selfdict(value: &mut Tv, dict: &mut crate::value::Dict) {
+        ep2::set_selfdict(value, dict);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_eexe_mod_op(a: &mut Tv, b: &Tv, op: &core::ffi::CStr) -> N {
+        ex::executor::mod_op_value(a, b, op)
+    }
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_x_refuses_function(
         dict: &crate::value::Dict,
         name: &core::ffi::CStr,
@@ -378,7 +386,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_tv_get_buf, (a: *mut Tv, b: N) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(&*a, b).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_execute_common, (a: *mut Tv, b: *mut Tv, c: N), ee::capture::capture_funcs_retired::execute_common(a, b, c));
-    e!(reovim_upcall_l4e_e_eexe_mod_op, (a: *mut Tv, b: *mut Tv, c: U) -> N, ex::executor::entry_eexe_mod_op(a, b, c));
 }
 
 // L3 regex shims into the expression text/evaluator code.
@@ -484,14 +491,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
             core::ptr::null_mut()
         } else {
             let mut buf = [0u8; 65];
-            let text = crate::value::reovim_tv_get_string_buf_chk(&ret, buf.as_mut_ptr());
-            if text.is_null() {
-                core::ptr::null_mut()
-            } else {
-                crate::allocation::xmemdupz(text.cast(), crate::garray::string_len(text))
-            }
+            let text = ret.text(&mut buf).map(core::ffi::CStr::to_bytes);
+            text.map_or(core::ptr::null_mut(), crate::value::duplicate_bytes)
         };
-        crate::value::typval_retired::entry_tv_clear(&mut ret);
+        ret.clear();
         out
     }
 }

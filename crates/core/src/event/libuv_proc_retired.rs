@@ -155,7 +155,20 @@ pub extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
 
 pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
     // SAFETY: Caller passes a valid `dict_T*` (or NULL) on the main thread.
-    unsafe { crate::value::typval_retired::entry_tv_dict_to_env(dict.cast()).cast() }
+    let dict = unsafe { dict.cast::<crate::value::Dict>().as_ref() };
+    let items = dict.into_iter().flat_map(crate::value::Dict::items);
+    let entries: Vec<*mut u8> = items
+        .map(|(item, _)| {
+            let mut number = [0; 65];
+            let value = item.value.text(&mut number).unwrap_or_default();
+            [item.name().to_bytes(), b"=", value.to_bytes()].concat()
+        })
+        .map(|entry| crate::value::duplicate_bytes(&entry))
+        .chain([core::ptr::null_mut()])
+        .collect();
+    let size = size_of_val(entries.as_slice());
+    // SAFETY: libuv's callers free the array and its texts one by one, so it is a C allocation.
+    unsafe { crate::allocation::reovim_xmemdupz(entries.as_ptr().cast(), size).cast() }
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.

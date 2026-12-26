@@ -35,8 +35,11 @@ fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
     if let Some(done) = try_assign_null_container(a, b, LIST) {
         return done;
     }
-    // SAFETY: both lists are live, and they may be one list: `a += a`.
-    unsafe { list_extend(a.list_ptr(), b.list_ptr(), None) };
+    // All copies are made before the list changes: `b` may be the same list, or refer to it.
+    let copies: Vec<Value> = safe_tv::list_values(b).map(Value::duplicate).collect();
+    if let Some(list) = a.as_list_mut() {
+        list.items.extend(copies);
+    }
     1
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +149,7 @@ fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
     }
     1
 }
-pub(crate) fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
+pub fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
     let op_byte = op_cstr.to_bytes().first().copied().unwrap_or(0);
     if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
         safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);

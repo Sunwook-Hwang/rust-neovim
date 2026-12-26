@@ -336,7 +336,7 @@ impl ListContents {
                     for ptr in [(*e).filename, (*e).module, (*e).text, (*e).pattern] {
                         crate::allocation::xfree(ptr.cast());
                     }
-                    value::clear_value(&raw mut (*e).user);
+                    (*e).user.clear();
                     stop = e == next;
                     crate::allocation::xfree(e.cast());
                     if stop {

@@ -1,6 +1,8 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+use crate::value::control::item_lock;
+use crate::value::equal::{dict_equal, list_equal};
 use crate::value::ex_command::ExCommand;
 pub use crate::value::expr_types::{EvalArg, FuncExec};
 use crate::value::expression::safe_tv;
@@ -881,8 +883,7 @@ fn eval1(
     if flags & 1 != 0 {
         let mut error = false;
         if falsy {
-            // SAFETY: `ret` is a live value.
-            result = unsafe { value_bool(ret) };
+            result = ret.is_true();
         } else {
             let (n, failed) = safe_tv::get_number_checked(ret);
             result = n != 0;
@@ -1093,7 +1094,8 @@ fn eval5(
             eval_addblob(ret, &second);
             1
         } else if op == b'+' && ret.kind == LIST && second.kind == LIST {
-            eval_addlist(ret, &mut second)
+            eval_addlist(ret, &second);
+            1
         } else {
             eval_addsub_number_val(ret, &mut second, i32::from(op))
         };
@@ -2016,13 +2018,10 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
             safe_tv::clear_val(a);
             return false;
         } else {
-            // SAFETY: both are live values that hold containers of this kind.
-            n = unsafe {
-                match container {
-                    ContainerKind::Blob => blob_equal(a_ref.as_blob(), b_ref.as_blob()),
-                    ContainerKind::List => list_equal(a_ref.list_ptr(), b_ref.list_ptr(), ic),
-                    ContainerKind::Dict => dict_equal(a_ref.dict_ptr(), b_ref.dict_ptr(), ic),
-                }
+            n = match container {
+                ContainerKind::Blob => blob_equal(a_ref.as_blob(), b_ref.as_blob()),
+                ContainerKind::List => list_equal(a_ref.as_list(), b_ref.as_list(), ic),
+                ContainerKind::Dict => dict_equal(a_ref.as_dict(), b_ref.as_dict(), ic),
             };
             if op == Some(CompareOp::Ne) {
                 n = !n;
@@ -2079,53 +2078,6 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
     safe_tv::clear_val(a);
     ValueMut::from_value(a).set_number(i64::from(n));
     true
-}
-/// `func_equal()`: whether two Funcrefs, of which none is a null Partial, are equal.
-pub fn functions_equal(a_ref: &Value, b_ref: &Value, ic: bool) -> bool {
-    let a_partial = a_ref.as_partial();
-    let b_partial = b_ref.as_partial();
-    // C `func_equal`: a NULL or empty name compares as "no name".
-    fn partial_bytes(partial: Option<&Partial>) -> Option<&[u8]> {
-        partial.map(|partial| partial.name().to_bytes())
-    }
-    let name_a = if a_ref.kind == FUNC {
-        TypvalRef::from_ref(a_ref)
-            .as_func_name()
-            .map(CStr::to_bytes)
-    } else {
-        partial_bytes(a_partial)
-    };
-    let name_b = if b_ref.kind == FUNC {
-        TypvalRef::from_ref(b_ref)
-            .as_func_name()
-            .map(CStr::to_bytes)
-    } else {
-        partial_bytes(b_partial)
-    };
-    if name_a.filter(|n| !n.is_empty()) != name_b.filter(|n| !n.is_empty()) {
-        return false;
-    }
-    let dict_of = |partial: Option<&Partial>| {
-        partial
-            .and_then(|p| p.dict.as_ref())
-            .map_or(ptr::null_mut(), OwnedDict::as_ptr)
-    };
-    let (da, db) = (dict_of(a_partial), dict_of(b_partial));
-    if da.is_null() || db.is_null() {
-        if da != db {
-            return false;
-        }
-    // SAFETY: the partials hold both dictionaries.
-    } else if unsafe { !dict_equal(da, db, ic) } {
-        return false;
-    }
-    let args_a = a_partial.map_or(&[][..], |p| &p.args);
-    let args_b = b_partial.map_or(&[][..], |p| &p.args);
-    args_a.len() == args_b.len()
-        && args_a
-            .iter()
-            .zip(args_b)
-            .all(|(va, vb)| safe_tv::values_equal(va, vb, ic))
 }
 /// `pattern_match()`: whether `pattern` matches somewhere in `text`.
 pub fn pattern_match(pattern: &CStr, text: &CStr, ic: bool) -> bool {
@@ -3577,7 +3529,7 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                     ptr::from_mut(&mut item.value)
                 });
                 if deep != 0 {
-                    vars::retired::reovim_evaluator_item_lock(value, deep, lock, false);
+                    item_lock(&mut *value, deep, lock, false);
                 }
             }
             _ if deep == 0 && lv.is_place() => {}
@@ -3586,22 +3538,15 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 let end = last.map_or(len, |last| len.min(last + 1));
                 for at in *first..end {
                     let value = lvalue::list_place(list.as_ref(), at);
-                    vars::retired::reovim_evaluator_item_lock(value, deep, lock, false);
+                    item_lock(&mut *value, deep, lock, false);
                 }
             }
             lvalue::Target::ListItem { list, at } => {
                 let value = lvalue::list_place(list.as_ref(), *at);
-                vars::retired::reovim_evaluator_item_lock(value, deep, lock, false);
+                item_lock(&mut *value, deep, lock, false);
             }
-            lvalue::Target::Item { item, .. } => vars::retired::reovim_evaluator_item_lock(
-                &raw mut (**item).value,
-                deep,
-                lock,
-                false,
-            ),
-            lvalue::Target::Lua(value) => {
-                vars::retired::reovim_evaluator_item_lock(*value, deep, lock, false)
-            }
+            lvalue::Target::Item { item, .. } => item_lock(&mut (**item).value, deep, lock, false),
+            lvalue::Target::Lua(value) => item_lock(&mut **value, deep, lock, false),
             // `:lockvar` does not resolve to a missing key.
             lvalue::Target::BlobIndex { .. }
             | lvalue::Target::BlobRange { .. }

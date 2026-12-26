@@ -57,18 +57,17 @@ pub unsafe fn reovim_job_environment(
             }
         }
         if let Some((custom, custom_dict)) =
-            custom.and_then(|custom| Some((custom, TypvalRef::from_ref(custom).as_dict_ptr()?)))
+            custom.and_then(|custom| Some((custom, custom.as_dict()?)))
         {
             if MICROSOFT {
-                crate::value::each_dict(custom_dict, |_, item| {
+                for (item, _) in custom_dict.items() {
                     let key = crate::value::expression::evaluator::environment::environment_funcs_retired::environment_uppercase(
-                        CStr::from_ptr(crate::value::dict_key(item).cast()),
+                        item.name(),
                     );
-                    let text = safe_tv::get_string(&(*item).value);
+                    let text = safe_tv::get_string(&item.value);
                     replace(&mut env, CStr::from_ptr(key.cast()), text);
                     crate::allocation::xfree(key.cast());
-                    true
-                });
+                }
             } else {
                 add_all(&env, custom);
             }
