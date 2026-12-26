@@ -8,6 +8,7 @@ use crate::options::{OptionKind, bytes, field, ids, load};
 use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
 use crate::value::TypedPayload;
+use crate::value::event::EventScope;
 use crate::value::ex_command::ExCommand;
 use crate::value::window::host::{
     curbuf_live, curbuf_live_mut, curwin_live, curwin_live_mut, lastwin_live, windows_live_iter,
@@ -26,25 +27,6 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::rc::Rc;
-
-#[inline]
-fn empty_saved_event() -> crate::value::abi_types::SavedEvent {
-    crate::value::abi_types::SavedEvent {
-        saved: false,
-        table: crate::hashtab::HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: ptr::null_mut(),
-            smallarray: [crate::hashtab::HashItem {
-                hash: 0,
-                key: ptr::null(),
-            }; 16],
-        },
-    }
-}
 
 #[inline]
 fn empty_garray() -> crate::garray::GArray {
@@ -3581,21 +3563,18 @@ safe_export!(reovim_may_trigger_cursormovedc, (line:&CommandLine,state:*mut c_vo
 safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
     if !crate::options::host::command_has_event(crate::options::COMMAND_CHANGED_EVENT) { return; }
     let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-    let mut saved = empty_saved_event();
-    let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(&mut saved);
+    let mut event = EventScope::enter();
     let name = [first as u8,0];
-    if let Some(dict_mut) = dict.as_mut() {
-        dict_mut.add_bytes(b"cmdtype", &name);
-        dict_mut.add_number(
-            b"cmdlevel",
-            command_line::with_current(|line| line.level.get()).unwrap_or(0) as i64,
-        );
-    }
-    (*dict).set_keys_readonly();
+    event.add_bytes(b"cmdtype", &name);
+    event.add_number(
+        b"cmdlevel",
+        command_line::with_current(|line| line.level.get()).unwrap_or(0) as i64,
+    );
+    event.set_keys_readonly();
     let mut try_state = [0usize; 16];
     crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
     crate::options::host::autocommands(crate::options::COMMAND_CHANGED_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr));
-    crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict,&mut saved);
+    drop(event);
     crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(),&mut error);
     if error.kind != -1 {
         if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::message::reovim_msg_putchar(b'\n' as i32); }
@@ -5666,15 +5645,12 @@ fn command_prompt_event(
 ) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
-        let mut saved = empty_saved_event();
-        let dictionary = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(&mut saved);
-        if let Some(dict_mut) = dictionary.as_mut() {
-            dict_mut.add_bytes(b"cmdtype", name);
-            dict_mut.add_number(b"cmdlevel", command_line::current().level.get() as i64);
-        }
-        (*dictionary).set_keys_readonly();
+        let mut v_event = EventScope::enter();
+        v_event.add_bytes(b"cmdtype", name);
+        v_event.add_number(b"cmdlevel", command_line::current().level.get() as i64);
+        v_event.set_keys_readonly();
         if leaving {
-            (*dictionary).add_bool(b"abort", state_load::<bool>(state, 18));
+            v_event.add_bool(b"abort", state_load::<bool>(state, 18));
             crate::options::host::cmdline_set_variable_character(state_load(state, 3));
         }
         let mut try_state = [0usize; 16];
@@ -5686,15 +5662,11 @@ fn command_prompt_event(
             false,
             curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),
         );
-        if !leaving {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dictionary, &mut saved);
-        }
+        // An event that is not left is over here; `abort` is read before the other one is.
+        let v_event = leaving.then_some(v_event);
         crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(), error);
-        if leaving {
-            if DictRef::from_ptr(dictionary).is_some_and(|d| d.get_number_def(b"abort", 0) != 0) {
-                *state_field::<bool>(state, 18) = true;
-            }
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dictionary, &mut saved);
+        if v_event.is_some_and(|event| event.number(b"abort").unwrap_or(0) != 0) {
+            *state_field::<bool>(state, 18) = true;
         }
     }
 }

@@ -650,12 +650,6 @@ pub struct Replacement {
     pub additional_data: *mut c_void,
 }
 
-#[repr(C)]
-pub struct SavedEvent {
-    pub saved: bool,
-    pub table: crate::hashtab::HashTable,
-}
-
 #[repr(transparent)]
 pub struct VarNames<const N: usize>(pub [*const u8; N]);
 // SAFETY: points only to static immutable C string literals.

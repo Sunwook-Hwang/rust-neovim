@@ -1,6 +1,7 @@
 //! Terminal/UI/filetype triggers retain their independent reentrancy and saved-state rules.
 use super::{dispatch, field, retired};
 use crate::event::multiqueue::{self, Event};
+use crate::value::event::EventScope;
 use core::{
     ffi::c_void,
     ptr,
@@ -117,23 +118,21 @@ export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
         SuspendAction::Noop => {}
     }
 });
-export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
+/// Triggers `UIEnter` or `UILeave` for the UI on a channel.
+pub fn reovim_autocmd_ui(chanid: u64, attached: bool) {
     if reovim_base::editor_globals::starting() == NO_SCREEN {
         return;
     }
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_ui_recursive) else {
         return;
     };
-    let mut saved = crate::empty_saved_event();
-    let dict: *mut crate::value::Dict =
-        super::retired::get_v_event(ptr::addr_of_mut!(saved).cast()).cast();
+    let mut event = EventScope::enter();
     debug_assert!(chanid < i64::MAX as u64);
 
-    (*dict).add_number(b"chan", chanid as i64);
-    (*dict).set_keys_readonly();
+    event.add_number(b"chan", chanid as i64);
+    event.set_keys_readonly();
     apply(EVENTS[if attached { 2 } else { 3 }], current());
-    super::retired::restore_v_event(dict.cast(), ptr::addr_of_mut!(saved).cast());
-});
+}
 export!(reovim_autocmd_focus,(gained:bool)->(),{
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_focus_recursive)
     else {

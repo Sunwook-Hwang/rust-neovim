@@ -1,6 +1,6 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
 use crate::hashtab::HashTable;
-use crate::value::abi_types::{OptionValue, SavedEvent, ScriptContext};
+use crate::value::abi_types::{OptionValue, ScriptContext};
 use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
 use core::ffi::c_void;
@@ -120,11 +120,7 @@ c!(reovim_upcall_l4e_p_do_unlet, (U, usize, B) -> N);
 c!(reovim_upcall_l4e_p_var_redir_str, (U, N));
 c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
 c!(reovim_upcall_l4e_p_encode_list_write, (V, U, usize));
-c!(reovim_upcall_l4e_p_get_v_event, (*mut SavedEvent) -> *mut crate::value::Dict);
-c!(
-    reovim_upcall_l4e_p_restore_v_event,
-    (*mut crate::value::Dict, *mut SavedEvent)
-);
+r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
 c!(reovim_upcall_l4e_p_var_item_copy, (CV, *const crate::value::Value, *mut crate::value::Value, B, N) -> N);
 c!(
     reovim_upcall_l4e_p_set_selfdict,

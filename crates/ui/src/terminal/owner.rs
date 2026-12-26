@@ -17,10 +17,7 @@ use crate::{
     highlight_group::name_to_color,
     options::{OptionData, OptionString, OptionValue, set_option_value},
     storage::{change::deleted_lines_buf, memline::ml_delete_buf},
-    value::expression::evaluator::{
-        parser::direct::{get_v_event, restore_v_event},
-        vars::get_globvar_dict,
-    },
+    value::{event::EventScope, expression::evaluator::vars::get_globvar_dict},
 };
 use core::ffi::CStr;
 use reovim_base::typed_refs::LiveBuffer;
@@ -226,11 +223,7 @@ pub unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         *slot = ptr::null_mut();
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_close(
-    slot: *mut Terminal,
-    status: i32,
-    save: Terminal,
-) {
+pub(super) unsafe extern "C" fn reovim_terminal_close(slot: *mut Terminal, status: i32) {
     unsafe {
         let term = *slot;
         let h = retired::owner();
@@ -282,9 +275,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
         if only_destroy || buf.is_null() || is_autocmd_blocked() {
             return;
         }
-        let dict = get_v_event(save.cast());
-        (*dict).add_number(b"status", i64::from(status));
-        (*dict).set_keys_readonly();
+        let mut event = EventScope::enter();
+        event.add_number(b"status", i64::from(status));
+        event.set_keys_readonly();
         let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
         let mut data = ApiObject {
             kind: 6,
@@ -306,6 +299,5 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
             ptr::null_mut(),
             &raw mut data,
         );
-        restore_v_event(dict, save.cast());
     }
 }

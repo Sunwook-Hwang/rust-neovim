@@ -595,6 +595,16 @@ pub fn vim_var_list(index: i32) -> *mut List {
 pub(super) fn vim_var_dict(index: i32) -> *mut Dict {
     with_vim_value(index, Value::dict_ptr).unwrap_or(ptr::null_mut())
 }
+/// A reference to the dictionary of `v:event`.
+pub fn event_dict() -> crate::value::owned::OwnedDict {
+    with_vim_value_mut(retired::reovim_vars_init_indices[4], |event| {
+        event
+            .as_dict_mut()
+            .map(crate::value::owned::OwnedDict::share)
+    })
+    .flatten()
+    .expect("v:event always is a dictionary")
+}
 /// The partial that `v:lua` holds, which stands for "a Lua function".
 pub(super) fn lua_partial() -> *mut Partial {
     with_vim_value(VV_LUA_INDEX, Value::partial_ptr).unwrap_or(ptr::null_mut())

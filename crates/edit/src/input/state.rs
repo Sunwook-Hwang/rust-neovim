@@ -1,5 +1,5 @@
 //! Mode, event-loop and safe-state control preserve native callback order.
-use crate::value::expression::evaluator::parser::{reovim_get_v_event, reovim_restore_v_event};
+use crate::value::event::EventScope;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_base::editor_globals::VirtualOp;
@@ -370,7 +370,6 @@ fn build_modechanged_pattern(previous: &[u8], current: &[u8]) -> [u8; 8] {
 
 fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize) {
     let current = &mode[..len];
-    let mut saved = crate::input::empty_saved_event();
     let previous_mode = reovim_base::editor_globals::last_mode();
     let previous_len = previous_mode.iter().position(|&b| b == 0).unwrap_or(3);
     let previous = &previous_mode[..previous_len];
@@ -381,10 +380,10 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize) {
     // is NUL-terminated.
     unsafe {
         let mut pattern = build_modechanged_pattern(previous, current);
-        let event = reovim_get_v_event(&mut saved);
-        (*event).add_bytes(b"new_mode", mode);
-        (*event).add_bytes(b"old_mode", &previous_mode);
-        (*event).set_keys_readonly();
+        let mut event = EventScope::enter();
+        event.add_bytes(b"new_mode", mode);
+        event.add_bytes(b"old_mode", &previous_mode);
+        event.set_keys_readonly();
         apply_event(
             MODE_CHANGED_EVENT,
             pattern.as_mut_ptr(),
@@ -393,7 +392,6 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize) {
             *state_hf::buffer(),
         );
         reovim_base::editor_globals::set_last_mode(current);
-        reovim_restore_v_event(event, &mut saved);
     }
 }
 

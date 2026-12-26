@@ -1,7 +1,5 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{
-    CommandExprAst, Exarg, OptionValue, Replacement, SavedEvent, ScriptContext,
-};
+use crate::value::abi_types::{CommandExprAst, Exarg, OptionValue, Replacement, ScriptContext};
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
@@ -176,8 +174,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_p_encode_list_write(a: V, b: U, c: usize);
-    pub fn reovim_upcall_l4e_p_get_v_event(a: *mut SavedEvent) -> *mut crate::value::Dict;
-    pub fn reovim_upcall_l4e_p_restore_v_event(a: *mut crate::value::Dict, b: *mut SavedEvent);
     pub fn reovim_upcall_l4e_p_var_item_copy(
         a: CV,
         b: *const crate::value::Value,
@@ -358,6 +354,8 @@ unsafe extern "Rust" {
         source: Option<&dyn LineSource>,
         flags: N,
     ) -> N;
+    /// The dictionary of `v:event`.
+    pub safe fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
     pub safe fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&Tv>) -> Vec<u8>;
@@ -545,6 +543,10 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict {
+        crate::value::owned::OwnedDict::new()
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {
         None
     }
@@ -588,8 +590,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
         reovim_upcall_l4e_p_do_unlet(U, usize, B) -> N;
         reovim_upcall_l4e_p_encode_list_write(V, U, usize);
-        reovim_upcall_l4e_p_get_v_event(*mut SavedEvent) -> *mut crate::value::Dict;
-        reovim_upcall_l4e_p_restore_v_event(*mut crate::value::Dict, *mut SavedEvent);
         reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;

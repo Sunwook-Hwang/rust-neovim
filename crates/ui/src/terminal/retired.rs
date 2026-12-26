@@ -484,8 +484,7 @@ pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) 
 pub unsafe extern "C" fn c_terminal_close(termpp: *mut Terminal, status: i32) {
     // SAFETY: Caller passes a valid pointer to a `Terminal` handle on the main thread.
     unsafe {
-        let mut save = [0u64; 48];
-        owner::reovim_terminal_close(termpp, status, save.as_mut_ptr().cast());
+        owner::reovim_terminal_close(termpp, status);
     }
 }
 

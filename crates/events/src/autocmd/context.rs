@@ -4,7 +4,7 @@ use crate::{
     event::multiqueue::{self, Event},
     hashtab,
     script::api_object::{ApiError, ApiObject},
-    value::{Dict, TypedPayload, Value, abi_types::AutoCommandSave},
+    value::{Dict, TypedPayload, Value, abi_types::AutoCommandSave, event::EventScope},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -418,9 +418,7 @@ fn deferred(argv: *mut *mut c_void) {
         };
         let buf = super::retired::find_buffer_by_handle((*ev).buffer as i32, &mut error);
         if !buf.is_null() {
-            let mut saved_event = crate::empty_saved_event();
-            let event: *mut crate::value::Dict =
-                super::retired::get_v_event(ptr::addr_of_mut!(saved_event).cast()).cast();
+            let mut event = EventScope::enter();
             let data = (*ev).data;
             if !data.is_null() && (*data).kind == 6 && (*data).data.dict.size > 0 {
                 let items =
@@ -436,10 +434,10 @@ fn deferred(argv: *mut *mut c_void) {
                         true => &[],
                         false => core::slice::from_raw_parts(item.key.data.cast(), item.key.size),
                     };
-                    (*event).insert(key, tv);
+                    event.insert(key, tv);
                 }
             }
-            (*event).set_keys_readonly();
+            event.set_keys_readonly();
             let mut save = AutoCommandSave::default();
             prepare(&mut save, buf);
             engine::apply(
@@ -453,7 +451,6 @@ fn deferred(argv: *mut *mut c_void) {
                 (*ev).data,
             );
             restore(&mut save);
-            super::retired::restore_v_event(event.cast(), ptr::addr_of_mut!(saved_event).cast());
         }
         reovim_base::array_host::free((*ev).filename.cast());
         reovim_base::array_host::free((*ev).io.cast());

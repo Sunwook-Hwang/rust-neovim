@@ -2,6 +2,7 @@
 // Native callbacks can change the interrupt flag through raw host pointers.
 #![allow(clippy::while_immutable_condition)]
 use crate::value::TypedPayload;
+use crate::value::event::EventScope;
 use crate::{
     cursor::{
         buf_line_count, buf_line_len, check_cursor, curbuf, cursor_pos, curwin, win_flags_and_not,
@@ -2691,40 +2692,6 @@ impl Drop for GlobalI32Guard {
     }
 }
 
-/// Unwind-safe RAII guard managing `v:event` save/restore around autocommands.
-pub(super) struct VEventGuard {
-    saved: crate::value::expression::evaluator::parser::SavedEvent,
-    pub(super) event: *mut Dict,
-}
-
-impl VEventGuard {
-    pub(super) fn enter() -> Self {
-        let mut saved = crate::input::empty_saved_event();
-        // SAFETY: `saved` is initialized and `reovim_get_v_event` returns the live `v:event` Dict.
-        let event =
-            unsafe { crate::value::expression::evaluator::parser::reovim_get_v_event(&mut saved) };
-        Self { saved, event }
-    }
-
-    /// `v:event`.
-    pub(super) fn dict(&mut self) -> &mut Dict {
-        // SAFETY: the dictionary of `v:event` is live until the guard gives the old one back.
-        unsafe { &mut *self.event }
-    }
-}
-
-impl Drop for VEventGuard {
-    fn drop(&mut self) {
-        // SAFETY: Paired with `VEventGuard::enter()` on the main editor thread.
-        unsafe {
-            crate::value::expression::evaluator::parser::reovim_restore_v_event(
-                self.event,
-                &mut self.saved,
-            );
-        }
-    }
-}
-
 /// Safe Rust single-pass UTF-8 case-folding helper (`fold_case_api`).
 fn fold_case_bytes(source: &[u8]) -> Vec<u8> {
     let input = nul_trimmed(source);
@@ -4737,12 +4704,10 @@ pub fn reovim_ins_compl_col_range_attr(line: i32, column: i32) -> i32 {
     }
 }
 fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
-    let mut guard = VEventGuard::enter();
+    let mut event = EventScope::enter();
     let mode_name = host::mode_name_bytes(mode);
-    guard
-        .dict()
-        .add_bytes(b"complete_word", word.unwrap_or(&[]));
-    guard.dict().add_bytes(b"complete_type", mode_name);
+    event.add_bytes(b"complete_word", word.unwrap_or(&[]));
+    event.add_bytes(b"complete_type", mode_name);
     let reason: &[u8] = if key == 25 || word.is_some() {
         b"accept"
     } else if key == 5 {
@@ -4750,8 +4715,8 @@ fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
     } else {
         b"discard"
     };
-    guard.dict().add_bytes(b"reason", reason);
-    guard.dict().set_keys_readonly();
+    event.add_bytes(b"reason", reason);
+    event.set_keys_readonly();
     host::completion_event(false);
 }
 
@@ -4763,10 +4728,10 @@ fn trigger_complete_changed_event(current: i32) {
         Some(curr) => ins_compl_dict_alloc(curr),
         None => Dict::alloc_new(0),
     };
-    let mut vevent = VEventGuard::enter();
-    vevent.dict().add_dict_ptr(b"completed_item", item);
-    host::popup_event_info(vevent.event);
-    vevent.dict().set_keys_readonly();
+    let mut event = EventScope::enter();
+    event.add_dict_ptr(b"completed_item", item);
+    host::popup_event_info(event.as_ptr());
+    event.set_keys_readonly();
     let saved_lock = host::ComplGlobals::read().text_lock;
     let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
@@ -9873,7 +9838,7 @@ mod arena_tests {
     }
 
     #[test]
-    fn format_match_reference_and_empty_saved_event_are_safe() {
+    fn format_match_reference_is_safe() {
         let mut buf = [0xAAu8; 81];
         let n = format_match_reference_into(&mut buf, 3, 12);
         assert_eq!(&buf[..n], b"match 3 of 12");
@@ -9896,11 +9861,6 @@ mod arena_tests {
         assert!(state.ofu_cb.get_mut().is_none());
         assert!(state.tsrfu_cb.get_mut().is_none());
         assert!(!state.next_state.get_mut().found_all);
-
-        let ev = crate::input::empty_saved_event();
-        assert!(!ev.saved);
-        assert!(ev.table.array.is_null());
-        assert!(ev.table.smallarray.iter().all(|slot| slot.is_empty()));
     }
 
     #[test]

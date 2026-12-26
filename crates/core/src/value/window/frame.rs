@@ -1,6 +1,7 @@
 //! Frame resizing and separator allocation preserve the editor's traversal order.
 use super::switch_win_noblock;
 use super::*;
+use crate::value::event::EventScope;
 use crate::value::owned::OwnedDict;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::arena::{TabpageId, WindowId};
@@ -4922,34 +4923,30 @@ fn may_trigger_win_scrolled_resized() {
             WindowDecimal::new(0)
         };
         if let Some(windows) = windows {
-            let mut save = [0usize; 128];
-            let event = super::host::get_event(save.as_mut_ptr().cast());
-            if (*event).add_list(b"windows", windows) {
-                (*event).set_keys_readonly();
+            let mut event = EventScope::enter();
+            if event.add_list(b"windows", windows) {
+                event.set_keys_readonly();
                 super::host::autocmd_named(
                     super::EVENT_WINRESIZED,
                     Some(resize_name.as_c_str()),
                     resize_ref.get().or_else(super::host::curbuf_live),
                 );
             }
-            super::host::restore_event(&mut *event, &mut save);
         }
         if let Some(sizes) = scroll_dict {
-            let mut save = [0usize; 128];
-            let event = super::host::get_event(save.as_mut_ptr().cast());
+            let mut event = EventScope::enter();
             crate::value::dict_walk::extend_dict(
-                &crate::value::Value::new(crate::value::TypedPayload::Dict(event)),
+                &event.as_value(),
                 &sizes.as_value(),
                 crate::value::dict_walk::ExtendAction::Keep,
             );
-            (*event).set_keys_readonly();
+            event.set_keys_readonly();
             drop(sizes);
             super::host::autocmd_named(
                 super::EVENT_WINSCROLLED,
                 Some(scroll_name.as_c_str()),
                 scroll_ref.get().or_else(super::host::curbuf_live),
             );
-            super::host::restore_event(&mut *event, &mut save);
         }
         RECURSIVE.store(false, Ordering::Relaxed);
     }

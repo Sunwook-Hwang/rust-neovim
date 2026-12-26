@@ -6,7 +6,6 @@ use super::vars::LetMode;
 use super::vars::retired::var_host_fns as var_host;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
-pub use crate::value::abi_types::SavedEvent;
 pub use crate::value::expr_types::{
     ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
     ConversionValue,
@@ -1407,32 +1406,6 @@ pub unsafe extern "C-unwind" fn classify_variable(source: *const u8) -> i32 {
     classify_variable_bytes(bytes)
 }
 pub use classify_variable as reovim_var_flavour;
-parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
-    // SAFETY: `saved` is a writable `SavedEvent`; `v:event` dict is initialized by runtime.
-    unsafe {
-        let _ = e;
-        let event = vars::vim_var_dict(super::vars::retired::reovim_vars_init_indices[4]);
-        let table = ptr::addr_of_mut!((*event).table);
-        (*saved).saved = (*table).used > 0;
-        if (*saved).saved {
-            ptr::copy_nonoverlapping(table, ptr::addr_of_mut!((*saved).table), 1);
-            crate::hashtab::reovim_hash_init(table);
-        }
-        event
-    }
-});
-parser!(restore_v_event, (e, event: *mut Dict, saved: *mut SavedEvent) -> (), {
-    // SAFETY: `event` and `saved` match a prior `get_v_event` call.
-    unsafe {
-        crate::value::chain::Counted::release_items(&mut *event);
-        let table = ptr::addr_of_mut!((*event).table);
-        if (*saved).saved {
-            ptr::copy_nonoverlapping(ptr::addr_of!((*saved).table), table, 1);
-        } else {
-            crate::hashtab::reovim_hash_init(table);
-        }
-    }
-});
 parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value, {
     // SAFETY: `source` is a NUL-terminated expression and `command` is NULL or a live `Exarg`.
     unsafe {
@@ -3101,8 +3074,6 @@ macro_rules! parser_export {
 }
 parser_export!(set_selfdict, reovim_set_selfdict, (ret: *mut Value, dict: *mut Dict) -> ());
 parser_export!(var_item_copy, reovim_var_item_copy, (conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32);
-parser_export!(get_v_event, reovim_get_v_event, (saved: *mut SavedEvent) -> *mut Dict);
-parser_export!(restore_v_event, reovim_restore_v_event, (event: *mut Dict, saved: *mut SavedEvent) -> ());
 parser_export!(eval_expr_ext, reovim_eval_expr_ext, (source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value);
 parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
 parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
@@ -3327,7 +3298,6 @@ pub mod encoding;
 
 pub mod direct {
     pub use super::{
-        reovim_get_v_event as get_v_event, reovim_restore_v_event as restore_v_event,
         reovim_set_reg_var as set_reg_var, reovim_var_flavour as var_flavour,
         reovim_var_set_global as var_set_global,
     };

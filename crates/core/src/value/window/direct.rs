@@ -1372,17 +1372,6 @@ pub mod host_fns {
             crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_dialog_changed(b.as_ptr(), false);
         }
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_event;
-    #[inline]
-    pub(crate) fn restore_event(event: &mut Dict, s: &mut [usize; 128]) {
-        // SAFETY: `event` and `s` are valid mutable references matching `get_event` on the main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(
-                event,
-                s.as_mut_ptr().cast(),
-            );
-        }
-    }
     #[inline]
     pub(crate) fn close_grid(grid: i32) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());

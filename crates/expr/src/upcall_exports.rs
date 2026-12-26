@@ -11,10 +11,7 @@ use crate::value::expression::evaluator::{
 };
 use crate::value::expression::{self as ex, text as et};
 use crate::value::{Callback as Cb, Dict, List, Value as Tv};
-use crate::value::{
-    abi_types::{Exarg, SavedEvent},
-    ex_command::ExCommand,
-};
+use crate::value::{abi_types::Exarg, ex_command::ExCommand};
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -42,6 +39,10 @@ macro_rules! e {
     };
 }
 
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict {
+    ee::vars::event_dict()
+}
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
     ee::next_copy_id()
@@ -150,7 +151,7 @@ pub use c6b::*;
 
 /// The C6b L4 shims into `value::expression`, moved from reovim-state's `upcall_exports_l4.rs`.
 mod c6b {
-    use crate::value::abi_types::{OptionValue, SavedEvent, ScriptContext};
+    use crate::value::abi_types::{OptionValue, ScriptContext};
     use core::ffi::{CStr, c_void};
     type Cb = crate::value::Callback;
     type Tv = crate::value::Value;
@@ -240,8 +241,6 @@ mod c6b {
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
     e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
     e!(reovim_upcall_l4e_p_encode_list_write, (a: V, b: U, c: usize), ep2::reovim_encode_list_write(a, b, c));
-    e!(reovim_upcall_l4e_p_get_v_event, (a: *mut SavedEvent) -> *mut crate::value::Dict, ep2::reovim_get_v_event(a));
-    e!(reovim_upcall_l4e_p_restore_v_event, (a: *mut crate::value::Dict, b: *mut SavedEvent), ep2::reovim_restore_v_event(a, b));
     e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));
     e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(a, b));
     use crate::value::expression::{self as ex, evaluator as ee};

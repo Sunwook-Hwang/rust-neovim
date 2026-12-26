@@ -7,26 +7,6 @@ pub(crate) use reovim_state::*;
 pub mod autocmd;
 pub mod event;
 
-/// Zero-initialized `SavedEvent` for C `save_v_event`/`restore_v_event` out-parameter calls.
-pub(crate) const fn empty_saved_event() -> value::abi_types::SavedEvent {
-    let empty_item = reovim_base::hashtab::HashItem {
-        hash: 0,
-        key: core::ptr::null_mut(),
-    };
-    value::abi_types::SavedEvent {
-        saved: false,
-        table: reovim_base::hashtab::HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: core::ptr::null_mut(),
-            smallarray: [empty_item; 16],
-        },
-    }
-}
-
 mod upcall_exports {
     use crate::autocmd::retired as ar;
     use crate::script::api_object::{ApiObject, ApiString};
@@ -152,7 +132,7 @@ mod upcall_exports {
         crate::autocmd::registry::reovim_autocmd_delete_id(id, core::ptr::null())
     }
     ac_export!(reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, ar::may_trigger_vim_suspend_resume, (suspend: bool));
-    ac_export!(reovim_upcall_ev_ac_do_autocmd_uienter, ar::do_autocmd_uienter, (chanid: u64, attached: bool));
+    ac_export!(safe reovim_upcall_ev_ac_do_autocmd_uienter, crate::autocmd::triggers::reovim_autocmd_ui, (chanid: u64, attached: bool));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_focusgained, ar::do_autocmd_focusgained, (gained: bool));
     ac_export!(reovim_upcall_ev_ac_do_filetype_autocmd, ar::do_filetype_autocmd, (buf: *mut c_void, force: bool) -> bool);
     ac_export!(reovim_upcall_ev_ac_do_termresponse_autocmd, ar::do_termresponse_autocmd, (sequence: ApiString));

@@ -20,26 +20,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub use crate::value::abi_types::HistoryEntry;
 
-/// Safe Rust constructor for a zero-initialized `SavedEvent` (`save_v_event_T`) without `mem::zeroed()`.
-pub(crate) fn empty_saved_event() -> crate::value::expression::evaluator::parser::SavedEvent {
-    let empty_item = crate::hashtab::HashItem {
-        hash: 0,
-        key: ptr::null(),
-    };
-    crate::value::expression::evaluator::parser::SavedEvent {
-        saved: false,
-        table: crate::hashtab::HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: ptr::null_mut(),
-            smallarray: [empty_item; 16],
-        },
-    }
-}
-
 /// Safe Rust constructor for a regex `Match` (`regmatch_T`) bound to `prog`, without `mem::zeroed()`.
 pub(crate) fn empty_regex_match(prog: *mut Prog) -> Match {
     Match {

@@ -115,9 +115,6 @@ pub(super) use reovim_expr::value::expression::evaluator::vars::{
     vim_var_number as get_vim_var_nr,
 };
 
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event as restore_v_event;
-
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
 pub(crate) const NUM_EVENTS: usize = 145;
 // offsetof(Loop, events)
@@ -775,7 +772,6 @@ entries! {
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
         super::reovim_autocmd_normalize[NO_HOST];
     may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
-    do_autocmd_uienter(chanid: u64, attached: bool) -> () = triggers::reovim_autocmd_ui[NO_HOST];
     do_autocmd_focusgained(gained: bool) -> () = triggers::reovim_autocmd_focus[NO_HOST];
     do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[NO_HOST];
 }

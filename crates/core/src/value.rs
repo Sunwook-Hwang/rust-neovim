@@ -2917,6 +2917,7 @@ pub mod list;
 
 pub mod chain;
 pub mod dict_walk;
+pub mod event;
 pub mod list_items;
 pub mod list_walk;
 pub mod owned;

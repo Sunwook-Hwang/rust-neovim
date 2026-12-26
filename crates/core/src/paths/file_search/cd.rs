@@ -3,10 +3,9 @@ use crate::filesystem::executable::os_chdir;
 #[cfg(windows)]
 use crate::paths::wildcard::reovim_path_adjust_slashes;
 use crate::runtime_rs::uv::error::UvError;
-use crate::value::abi_types::SavedEvent;
+use crate::value::event::EventScope;
 use core::{
     ffi::CStr,
-    mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
@@ -104,45 +103,39 @@ pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool
     } else {
         super::EVENT_DIRCHANGED
     };
-    // SAFETY: Direct main-thread DirChanged autocmd dispatch with valid NUL-terminated `dir`.
-    unsafe {
-        if !crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event(event) {
-            return;
-        }
-        let _guard = ChangingGuard::enter();
-        let mut saved = MaybeUninit::<SavedEvent>::uninit();
-        let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
-        let Some(scope) = CdScope::from_raw(scope) else {
-            std::process::abort();
-        };
-        let Some(cause) = CdCause::from_raw(cause) else {
-            std::process::abort();
-        };
-        let scope_cstr = scope.as_cstr();
-        #[cfg(windows)]
-        let mut adjusted = dir.to_bytes_with_nul().to_vec();
-        #[cfg(windows)]
-        let dir_cstr = {
-            reovim_path_adjust_slashes(
-                adjusted.as_mut_ptr(),
-                *super::psepc.get(),
-                *super::psepcN.get(),
-            );
-            CStr::from_bytes_until_nul(&adjusted).expect("adjusted path is NUL-terminated")
-        };
-        #[cfg(not(windows))]
-        let dir_cstr = dir;
-        let event_dict = &mut *dict;
-        event_dict.add_text(cd_event_key(pre).to_bytes(), Some(dir_cstr));
-        event_dict.add_text(b"scope", Some(scope_cstr));
-        event_dict.add_bool(b"changed_window", cause.changed_window());
-        event_dict.set_keys_readonly();
-        let pattern = build_matcher_pattern(cause.matcher_cstr(scope));
-        let pattern_cstr =
-            CStr::from_bytes_until_nul(&pattern).expect("matcher pattern is NUL-terminated");
-        super::fs_apply_cd(event, pattern_cstr, dir_cstr);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict, saved.as_mut_ptr());
+    if !crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event(event) {
+        return;
     }
+    let _guard = ChangingGuard::enter();
+    let mut v_event = EventScope::enter();
+    let Some(scope) = CdScope::from_raw(scope) else {
+        std::process::abort();
+    };
+    let Some(cause) = CdCause::from_raw(cause) else {
+        std::process::abort();
+    };
+    let scope_cstr = scope.as_cstr();
+    #[cfg(windows)]
+    let mut adjusted = dir.to_bytes_with_nul().to_vec();
+    #[cfg(windows)]
+    let dir_cstr = {
+        reovim_path_adjust_slashes(
+            adjusted.as_mut_ptr(),
+            *super::psepc.get(),
+            *super::psepcN.get(),
+        );
+        CStr::from_bytes_until_nul(&adjusted).expect("adjusted path is NUL-terminated")
+    };
+    #[cfg(not(windows))]
+    let dir_cstr = dir;
+    v_event.add_text(cd_event_key(pre).to_bytes(), Some(dir_cstr));
+    v_event.add_text(b"scope", Some(scope_cstr));
+    v_event.add_bool(b"changed_window", cause.changed_window());
+    v_event.set_keys_readonly();
+    let pattern = build_matcher_pattern(cause.matcher_cstr(scope));
+    let pattern_cstr =
+        CStr::from_bytes_until_nul(&pattern).expect("matcher pattern is NUL-terminated");
+    super::fs_apply_cd(event, pattern_cstr, dir_cstr);
 }
 
 pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32) -> i32 {

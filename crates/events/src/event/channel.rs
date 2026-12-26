@@ -28,6 +28,7 @@ use crate::{
     value::{
         Callback, Dict, List, Payload, TypedPayload, Value,
         abi_types::CallbackReader as Reader,
+        event::EventScope,
         owned::{Owned, OwnedDict, OwnedList},
     },
 };
@@ -1383,15 +1384,14 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
     unsafe {
         let [ch, event_ptr] = *argv.cast::<[*mut c_void; 2]>();
         let event = event_ptr as isize as i32;
-        let mut saved = crate::empty_saved_event();
-        let v = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(&mut saved);
+        let mut v_event = EventScope::enter();
         let mut arena = arena();
         let info = info((*ch.cast::<ChannelRepr>()).id, &mut arena);
         let mut tv = value();
         reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
-        (*v).add_dict_ptr(b"info", tv.dict_ptr());
-        (*v).set_keys_readonly();
+        v_event.add_dict_ptr(b"info", tv.dict_ptr());
+        v_event.set_keys_readonly();
         crate::autocmd::retired::apply_autocmds(
             event,
             ptr::null_mut(),
@@ -1399,7 +1399,7 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
             true,
             *channel_hf::curbuf(),
         );
-        crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(v, &mut saved);
+        drop(v_event);
         reovim_arena_mem_free(reovim_arena_finish(&mut arena));
         decref(ch);
     }
@@ -2008,29 +2008,6 @@ mod tests {
         remove(9001);
         assert_eq!(h1.raw_ptr(), pa);
         remove(9003);
-    }
-
-    #[test]
-    fn empty_saved_event_zero_initializes_table() {
-        let se = crate::empty_saved_event();
-        assert!(!se.saved);
-        assert_eq!(
-            (
-                se.table.mask,
-                se.table.used,
-                se.table.filled,
-                se.table.changed,
-                se.table.locked
-            ),
-            (0, 0, 0, 0, 0)
-        );
-        assert!(se.table.array.is_null());
-        assert!(
-            se.table
-                .smallarray
-                .iter()
-                .all(|it| it.hash == 0 && it.key.is_null())
-        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
 use super::YankRegister;
-use crate::input::complete::VEventGuard;
 use crate::value::List;
+use crate::value::event::EventScope;
 use crate::{
     input::buffer::OperatorArguments,
     storage::memline,
@@ -321,8 +321,7 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
     // The character, or nothing for 0.
     let (name, operator) = (o.register as u8, operation_character(o.operation) as u8);
     let (name, operator) = ([name], [operator]);
-    let mut guard = VEventGuard::enter();
-    let event = guard.dict();
+    let mut event = EventScope::enter();
     event.add_list(b"regcontents", list);
     event.add_bytes(b"regtype", kind);
     event.add_bytes(b"regname", &name);

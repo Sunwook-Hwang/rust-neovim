@@ -963,8 +963,8 @@ pub fn reovim_ui_detach_impl(channel: u64) {
         if !ui_ext[6] && !ui_ext[9] {
             crate::compositor::reovim_ui_comp_detach(attached.as_prefix_ptr());
         }
-        retired::do_autocmd_uienter(channel, false);
     }
+    retired::do_autocmd_uienter(channel, false);
 }
 
 pub fn update_callback_extensions() {
@@ -1468,8 +1468,7 @@ pub fn reovim_do_autocmd_uienter_all() {
     let channels: Vec<u64> =
         with_ui_clients(|clients| clients.iter().map(|ui| ui.channel).collect());
     for channel in channels {
-        // SAFETY: Main-thread editor runtime is live for dispatching UIEnter autocmds.
-        unsafe { retired::do_autocmd_uienter(channel, true) };
+        retired::do_autocmd_uienter(channel, true);
     }
 }
 
