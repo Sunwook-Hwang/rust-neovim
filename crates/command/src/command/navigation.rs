@@ -602,6 +602,20 @@ pub fn close_other_tab(tab: TabpageId, force: i32) {
         tab.set_closed_pre(false);
     }
 }
+/// Closes the current window for as long as it is a floating one, and tells whether that worked. A
+/// window that stays open, because its buffer is changed or autocommands use it, would be the current
+/// one for ever.
+fn close_current_floats(force: bool) -> bool {
+    use crate::value::window::host::curwin_live;
+    while let Some(float) = curwin_live().filter(|w| w.is_floating()) {
+        let id = float.id();
+        super::editing::close_window(force, float, None);
+        if curwin_live().and_then(LiveWindow::id) == id {
+            return false;
+        }
+    }
+    true
+}
 /// # Safety
 /// Live tab/window state is reacquired after autocommands; Native close ordering is retained.
 pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
@@ -617,16 +631,15 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         return;
     };
     saved.set_closed_pre(true);
-    while let Some(w) = host::curwin_live().filter(|w| w.is_floating()) {
-        super::editing::close_window(force != 0, w, None);
-    }
-    if host::firstwin_live() != host::lastwin_live() {
-        super::ex_docmd_retired::close_others(1, force);
-    }
-    if host::firstwin_live() == host::lastwin_live()
-        && let Some(w) = host::curwin_live()
-    {
-        super::editing::close_window(force != 0, w, None);
+    if close_current_floats(force != 0) {
+        if host::firstwin_live() != host::lastwin_live() {
+            super::ex_docmd_retired::close_others(1, force);
+        }
+        if host::firstwin_live() == host::lastwin_live()
+            && let Some(w) = host::curwin_live()
+        {
+            super::editing::close_window(force != 0, w, None);
+        }
     }
     if let Some(saved) = saved.in_place()
         && reovim_base::live_state::current_tab() == Some(saved)
