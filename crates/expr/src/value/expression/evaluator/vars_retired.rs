@@ -491,16 +491,8 @@ pub mod eval_host_fns {
         c"E475: Invalid argument: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn callback_depth() -> *mut i32 {
-        super::super::super::retired::reovim_callback_depth_ptr()
-    }
-    #[inline(always)]
     pub(crate) fn empty_func() -> *const u8 {
         c"E1192: Empty function name".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_recursive() -> *const u8 {
-        c"E169: Command too recursive".as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn too_many_args() -> *const u8 {

@@ -435,16 +435,14 @@ fn matches(
                 let mut col = 0i32;
                 let text = memline::buf_line_ptr(b.as_ref(), line);
                 let len = memline::buf_line_len(b.as_ref(), line);
-                let mut score = 0;
                 let mut positions = [0u32; 1024];
-                while crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match(
-                    text.offset(col as isize),
-                    pattern.as_ptr().cast(),
-                    false,
-                    &mut score,
-                    positions.as_mut_ptr(),
-                    1024,
-                ) {
+                while memline::with_buf_line(b.as_ref(), line, |text| {
+                    crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_words(
+                        &text[col as usize..],
+                        pat_bytes,
+                        &mut positions,
+                    )
+                }) {
                     if !record_match_entry(
                         list,
                         name,

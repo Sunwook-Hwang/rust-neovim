@@ -404,7 +404,8 @@ pub unsafe fn reovim_pat_has_uppercase(pat: *mut u8) -> bool {
     // SAFETY: Caller guarantees `pat` is a valid NUL-terminated C string.
     pat_has_uppercase(unsafe { core::ffi::CStr::from_ptr(pat.cast()) })
 }
-fn ignorecase_opt(pat: &core::ffi::CStr, ic_in: i32, scs: i32) -> i32 {
+/// Whether a search for `pat` ignores case, with `ic_in` for 'ignorecase' and `scs` for 'smartcase'.
+pub fn ignorecase_opt(pat: &core::ffi::CStr, ic_in: i32, scs: i32) -> i32 {
     let mut ic = ic_in;
     if ic != 0
         && !reovim_base::editor_globals::no_smartcase()
@@ -415,12 +416,6 @@ fn ignorecase_opt(pat: &core::ffi::CStr, ic_in: i32, scs: i32) -> i32 {
     }
     reovim_base::editor_globals::set_no_smartcase(false);
     ic
-}
-/// # Safety
-/// `pat` must be a valid NUL-terminated regex pattern string.
-pub unsafe fn reovim_ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
-    // SAFETY: Caller guarantees `pat` is a valid NUL-terminated C string.
-    ignorecase_opt(unsafe { core::ffi::CStr::from_ptr(pat.cast()) }, ic_in, scs)
 }
 fn check_prevcol(bytes: &[u8], col: i32, ch: i32, prev: Option<&mut i32>) -> bool {
     let (prev_col, matched) = prev_col_matches(bytes, col, ch, |idx| {
@@ -941,33 +936,18 @@ fn find_exact_line_in_buf(
     false
 }
 
-/// # Safety
-/// `buf`, `pos`, and NUL-terminated `pat` must be valid on the editor main thread.
-pub unsafe fn reovim_search_for_exact_line(
-    buf: *mut c_void,
-    pos: *mut crate::value::mbyte::Position,
+/// Goes from `pos` in direction `dir` to the next line that starts with `pat` after its indent, or
+/// that has the completed text of Insert mode there. Gives whether there is one.
+pub fn search_for_exact_line(
+    buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    pos: &mut crate::value::mbyte::Position,
     dir: i32,
-    pat: *mut u8,
-) -> i32 {
-    // SAFETY: Caller passes valid `buf`, `pos`, and NUL-terminated `pat` on the main thread.
-    let (live_buf, pat_bytes, pos_ref, compl_len, adding_not_sol) = unsafe {
-        let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buf) else {
-            return 0;
-        };
-        let pat_bytes = core::ffi::CStr::from_ptr(pat.cast()).to_bytes();
-        let len = crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
-        let adding_not_sol = crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
-            && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol();
-        (live_buf, pat_bytes, &mut *pos, len, adding_not_sol)
-    };
-    i32::from(find_exact_line_in_buf(
-        live_buf,
-        pos_ref,
-        dir,
-        pat_bytes,
-        compl_len,
-        adding_not_sol,
-    ))
+    pat: &[u8],
+) -> bool {
+    let len = crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
+    let adding_not_sol = crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
+        && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol();
+    find_exact_line_in_buf(buf, pos, dir, pat, len, adding_not_sol)
 }
 fn run_char_search(
     mut c: i32,

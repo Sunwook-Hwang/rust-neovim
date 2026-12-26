@@ -291,20 +291,18 @@ pub unsafe fn reovim_qf_render_callback(
             d.add_number(b"id", i64::from((*l).contents.id));
             d.add_number(b"start_idx", i64::from(first));
             d.add_number(b"end_idx", i64::from(last));
-            let mut argument = d.as_value();
             let mut ret = retired::empty_value();
             *retired::textlock_ptr() += 1;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                cb,
-                1,
-                &mut argument,
-                &raw mut ret,
+                &*cb,
+                &mut [d.as_value(), retired::empty_value()],
+                &mut ret,
             ) {
                 if ret.kind == 4 {
                     result = value::owned::OwnedList::from_raw(ret.list_ptr());
                     ret.forget_payload();
                 }
-                value::clear_value(&raw mut ret);
+                ret.clear();
             }
             *retired::textlock_ptr() -= 1;
             drop(d);

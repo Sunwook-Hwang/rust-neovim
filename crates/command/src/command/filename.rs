@@ -984,7 +984,8 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
             .write(option.context.get());
         let cb = reovim_find_callback();
         let mut result = Value::unknown();
-        let status = native::callback_call(cb, 2, args.as_mut_ptr(), &raw mut result);
+        let status =
+            crate::value::expression::evaluator::callback_call(&*cb, &mut args, &mut result);
         *native::context() = saved;
         native::set_textlock(native::textlock() - 1);
         let mut list = None;

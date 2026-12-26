@@ -1790,7 +1790,7 @@ pub fn callback_duplicate(src: &Callback) -> Callback {
 }
 
 /// The callback that `buffer` keeps at `field`.
-pub(crate) fn buffer_callback(
+pub fn buffer_callback(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, Callback>,
 ) -> &Callback {
@@ -1940,7 +1940,7 @@ pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedD
 pub(crate) fn notify_watchers(dict: &OwnedDict, key_cstr: &CStr, change: &OwnedDict) {
     let mut key_val = empty_value();
     ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
-    let mut args = [dict.as_value(), key_val, change.as_value()];
+    let mut args = [dict.as_value(), key_val, change.as_value(), empty_value()];
     // SAFETY: `dict` keeps the dictionary during the callbacks; the walk saves `next` before each one.
     unsafe {
         let d = dict.as_ptr();
@@ -1953,12 +1953,7 @@ pub(crate) fn notify_watchers(dict: &OwnedDict, key_cstr: &CStr, change: &OwnedD
             if !(*w).busy && tv_dict_watcher_matches(&*w, key_cstr) {
                 let mut ret = empty_value();
                 (*w).busy = true;
-                crate::value::expression::evaluator::reovim_callback_call(
-                    ptr::addr_of_mut!((*w).callback).cast(),
-                    3,
-                    args.as_mut_ptr().cast(),
-                    (&raw mut ret).cast(),
-                );
+                evaluator::callback_call(&(*w).callback, &mut args, &mut ret);
                 (*w).busy = false;
                 clear_val(&mut ret);
                 any_free |= (*w).needs_free;

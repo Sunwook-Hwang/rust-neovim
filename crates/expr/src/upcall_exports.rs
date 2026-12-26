@@ -289,7 +289,10 @@ mod c6b {
         ex::callback_release(callback);
     }
     e!(reovim_upcall_l4e_e_cb_put, (a: *mut Cb, b: *mut Tv), ex::callback_store(&*a, &mut *b));
-    e!(reovim_upcall_l4e_e_cb_call, (a: *mut Cb, b: N, c: *mut Tv, d: *mut Tv) -> B, ee::reovim_callback_call(a, b, c, d));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_cb_call(callback: &Cb, args: &mut [Tv], ret: &mut Tv) -> bool {
+        ee::callback_call(callback, args, ret)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb> {
         ee::callback_of_value(value)

@@ -1696,12 +1696,11 @@ fn console_bytes(bytes: &[u8]) {
             let mut cstr_buf = Vec::with_capacity(bytes.len() + 1);
             cstr_buf.extend_from_slice(bytes);
             cstr_buf.push(0);
-            let mut argument = crate::value::Value::new(TypedPayload::Text(cstr_buf.as_mut_ptr()));
-            let mut result = crate::value::Value::new(TypedPayload::Unknown);
+            let argument = crate::value::Value::new(TypedPayload::Text(cstr_buf.as_mut_ptr()));
+            let mut result = crate::value::Value::unknown();
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                host::print_callback(),
-                1,
-                &mut argument,
+                &*host::print_callback(),
+                &mut [argument, crate::value::Value::unknown()],
                 &mut result,
             );
             result.clear();

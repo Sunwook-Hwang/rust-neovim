@@ -87,8 +87,7 @@ pub fn prompt_invoke_callback() {
         safe_tv::set_string_bytes(&mut argv[0], &input);
     }
     if has_callback {
-        // SAFETY: `cb` is a valid `Callback`, `argv`/`ret` are live `Value`s.
-        unsafe { reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret) };
+        callback_call(&cb, &mut argv, &mut ret);
         callback_release(&mut cb);
         safe_tv::clear_val(&mut argv[0]);
         safe_tv::clear_val(&mut ret);
@@ -116,13 +115,9 @@ pub(crate) fn invoke_prompt_interrupt() -> bool {
     if cb.is_none() {
         return false;
     }
-    let mut argv = userfunc::empty_value();
     let mut ret = userfunc::empty_value();
-    // SAFETY: `cb` is a valid initialized `Callback` and `got_int`/`argv`/`ret` are live on the main thread.
-    let result = unsafe {
-        reovim_base::editor_globals::set_got_int(false);
-        reovim_callback_call(&mut cb, 0, &mut argv, &mut ret)
-    };
+    reovim_base::editor_globals::set_got_int(false);
+    let result = callback_call(&cb, &mut [userfunc::empty_value()], &mut ret);
     callback_release(&mut cb);
     safe_tv::clear_val(&mut ret);
     result

@@ -18,11 +18,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_add_win_cmd_modifiers
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_addstar,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_addstar,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_addstar
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_allbuf_locked,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_allbuf_locked,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_allbuf_locked

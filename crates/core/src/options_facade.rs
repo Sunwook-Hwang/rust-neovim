@@ -92,24 +92,6 @@ pub mod host {
             )
         }
     }
-    pub use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as fuzzy_string_match;
-    #[inline(always)]
-    pub unsafe fn fuzzy_string_convert(
-        fuzzy: *mut crate::value::abi_types::FuzzyString,
-        matches: *mut *mut *mut u8,
-        count: i32,
-        functions: bool,
-    ) {
-        // SAFETY: Caller passes `count` valid `FuzzyString` entries and writable `matches`.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
-                fuzzy.cast(),
-                matches,
-                count,
-                functions,
-            )
-        }
-    }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     #[inline(always)]
     pub fn breakat_flags() -> *const u8 {

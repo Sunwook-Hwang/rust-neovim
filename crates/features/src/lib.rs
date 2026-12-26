@@ -319,7 +319,6 @@ pub mod upcall_exports {
     ) -> Result<reovim_base::found_names::FoundNames, i32> {
         crate::completion::expand_command_line(xp, column)
     }
-    cmp_e_safe!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current));
     cmp_e_safe!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(&co::command_line::current(), character, shift));
     cmp_e_safe!(
         reovim_upcall_feat_cmp_unputcmdline,

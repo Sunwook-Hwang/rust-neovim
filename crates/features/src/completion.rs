@@ -1231,8 +1231,6 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:&Expand,argument:&CStr,option_fl
     }
 });
 
-pub use crate::value::abi_types::FuzzyString;
-
 struct LuaNameCache {
     health_names: Vec<CString>,
     health_generation: u32,
@@ -2019,17 +2017,8 @@ pub(crate) fn finalize_file_star_pattern(source: &[u8], tail_offset: usize) -> V
     out
 }
 
-safe_export!(reovim_addstar, (filename:*mut u8,length:usize,current:i32) -> *mut u8, {
-    let source = if length == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(filename, length)
-    };
-    let built = star_pattern(source, current);
-    crate::allocation::xmemdupz(built.as_ptr().cast(), built.len() - 1)
-});
 /// The pattern that finds everything starting with `text`, with its final NUL.
-fn star_pattern(text: &[u8], context: i32) -> Vec<u8> {
+pub fn star_pattern(text: &[u8], context: i32) -> Vec<u8> {
     let mut plain = text.to_vec();
     plain.push(0);
     if matches!(
@@ -2569,7 +2558,7 @@ safe_export!(expand_from_context, (xp:&Expand,pattern:&CStr,options:i32) -> Opti
     if !fuzzy {
         expression.prog = crate::regex::reovim_vim_regcomp(typed,i32::from(crate::options::reovim_magic_isset()));
         if expression.prog.is_null() { return None; }
-        expression.ic = crate::search::patterns::reovim_ignorecase_opt(typed,i32::from(reovim_base::option_values::IGNORECASE.get()),i32::from(reovim_base::option_values::SMARTCASE.get())) != 0;
+        expression.ic = crate::search::patterns::ignorecase_opt(pattern,i32::from(reovim_base::option_values::IGNORECASE.get()),i32::from(reovim_base::option_values::SMARTCASE.get())) != 0;
     }
     let current = xp.context.get();
     let found = if current == *special.add(7) {
@@ -4639,9 +4628,8 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
         let column = reovim_base::editor_globals::msg_col();
         reovim_base::editor_globals::add_msg_silent(1);
         let ok = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-            callback,
-            1,
-            &mut arg,
+            &*callback,
+            &mut [arg, crate::value::Value::unknown()],
             &mut value,
         );
         reovim_base::editor_globals::add_msg_silent(-1);

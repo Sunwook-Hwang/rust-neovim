@@ -22,30 +22,7 @@ use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
 use crate::cursor::CharSize;
 use crate::render::{CharInfo, StrCharInfo};
-
-#[repr(C)]
-union TypvalPayload {
-    v_string: *mut u8,
-    _raw: u64,
-}
-
-#[repr(C)]
-struct Typval {
-    v_type: i32,
-    v_lock: i32,
-    vval: TypvalPayload,
-}
-const _: () = assert!(size_of::<Typval>() == 16);
-
-impl Default for Typval {
-    fn default() -> Self {
-        Self {
-            v_type: VAR_UNKNOWN,
-            v_lock: 0,
-            vval: TypvalPayload { _raw: 0 },
-        }
-    }
-}
+use crate::value::{TypedPayload, Value};
 
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
@@ -124,7 +101,7 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as upda
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
 use crate::value::expression::callback_release;
-use crate::value::expression::evaluator::reovim_callback_call as callback_call;
+use crate::value::expression::evaluator::callback_call;
 use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
 use crate::value::indent::retired::entry_change_indent as change_indent;
 pub(crate) use crate::value::indent::retired::entry_fix_indent as fix_indent;
@@ -162,7 +139,6 @@ use crate::value::textformat::retired::entry_auto_format as auto_format;
 pub(crate) use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 pub(crate) use crate::value::textformat::retired::entry_op_format as op_format;
 pub(crate) use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
-use crate::value::typval_retired::entry_tv_clear as tv_clear;
 use reovim_base::text::reovim_text_str2nr as vim_str2nr;
 
 // Verified offsets and constants (from C build headers).
@@ -241,8 +217,6 @@ const STR2NR_BIN: i32 = 1;
 const STR2NR_OCT: i32 = 2;
 const STR2NR_HEX: i32 = 4;
 const ML_EMPTY: i32 = 1;
-const VAR_UNKNOWN: i32 = 0;
-const VAR_STRING: i32 = 2;
 const INDENT_SET: i32 = 1;
 const SIN_CHANGED: i32 = 1;
 const CTRL_V: i32 = 22;
@@ -781,29 +755,16 @@ fn opfunc_motion_label(motion_type: i32) -> &'static CStr {
 
 pub(crate) fn reovim_ops_opfunc_call(motion_type: i32) {
     let label = opfunc_motion_label(motion_type);
-    let mut argv = [
-        Typval {
-            v_type: VAR_STRING,
-            v_lock: 0,
-            vval: TypvalPayload {
-                v_string: s(label).cast_mut(),
-            },
-        },
-        Typval::default(),
-    ];
+    let text = TypedPayload::Text(s(label).cast_mut());
+    let mut args = [Value::new(text), Value::unknown()];
     let _guard = OpfuncCallGuard::enter();
-    let mut rettv = Typval::default();
-    // SAFETY: Main-thread `'operatorfunc'` callback invocation with initialized `Typval` args and return slot.
-    unsafe {
-        if callback_call(
-            opfunc_cb_ptr().cast(),
-            1,
-            argv.as_mut_ptr().cast(),
-            ptr::addr_of_mut!(rettv).cast(),
-        ) {
-            tv_clear(ptr::addr_of_mut!(rettv).cast());
-        }
+    let mut result = Value::unknown();
+    // SAFETY: only the main thread uses the callback of 'operatorfunc', and none of its code runs here.
+    let mut held = crate::value::expression::callback_duplicate(unsafe { &*opfunc_cb_ptr() });
+    if callback_call(&held, &mut args, &mut result) {
+        result.clear();
     }
+    callback_release(&mut held);
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(

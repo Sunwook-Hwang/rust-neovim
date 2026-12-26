@@ -29,11 +29,6 @@ pub(crate) fn set_argv_var(argv: &[*mut u8]) {
     }
 }
 
-pub(crate) fn get_callback_depth() -> i32 {
-    // SAFETY: `callback_depth` is a main-thread global integer.
-    unsafe { *crate::value::expression::evaluator::eval_host::callback_depth() }
-}
-
 pub(crate) fn is_luafunc(partial: *mut Partial) -> bool {
     partial == super::vars::lua_partial()
 }

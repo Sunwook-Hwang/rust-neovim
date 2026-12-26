@@ -73,7 +73,7 @@ fn read_state_flags() -> StateFlags {
         autocmd_busy: reovim_base::editor_globals::autocmd_busy() != 0,
         compl_active,
         unsafe_state,
-        callback_depth: crate::value::expression::evaluator::lifecycle::get_callback_depth(),
+        callback_depth: crate::value::expression::evaluator::retired::callback_depth(),
         scrolled,
     }
 }

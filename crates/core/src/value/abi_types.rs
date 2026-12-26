@@ -654,13 +654,6 @@ impl BlockSpan {
 pub const LINE_COUNT_OFFSET: usize = reovim_base::typed_refs::buf::LINES.offset();
 
 #[repr(C)]
-pub struct FuzzyString {
-    pub index: i32,
-    pub text: *mut u8,
-    pub score: i32,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CommandContextRule {
     pub action: i32,

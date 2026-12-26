@@ -64,12 +64,6 @@ c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);
 c!(reovim_upcall_l4d_diff_lnum_win, (N, V) -> N);
 
 // L4 display (`fuzzy`) upcalls.
-c!(reovim_upcall_l4d_fuzzy_match, (*mut u8, *const u8, B, *mut N, *mut u32, N) -> B);
-c!(reovim_upcall_l4d_fuzzy_match_str, (*mut u8, *const u8) -> N);
-c!(
-    reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches,
-    (V, *mut *mut *mut u8, N, B)
-);
 c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
 
 // Moved L2 highlight_group upcalls.
@@ -95,6 +89,8 @@ const _: fn(&reovim_base::expand::Expand, N) -> *mut u8 = decls::reovim_upcall_l
 const _: fn(&reovim_base::expand::Expand, N) -> *mut u8 = defs::reovim_upcall_l4d_hg_get_name;
 const _: fn(&[u8], &[u8]) -> Option<N> = decls::reovim_upcall_l4d_fuzzy_score;
 const _: fn(&[u8], &[u8]) -> Option<N> = defs::reovim_upcall_l4d_fuzzy_score;
+const _: fn(&[u8], &[u8], &mut [u32]) -> bool = decls::reovim_upcall_l4d_fuzzy_match_words;
+const _: fn(&[u8], &[u8], &mut [u32]) -> bool = defs::reovim_upcall_l4d_fuzzy_match_words;
 
 // Moved L2 highlight_core upcalls.
 c_l2!(reovim_upcall_l2_hl_invalidate_blends, ());

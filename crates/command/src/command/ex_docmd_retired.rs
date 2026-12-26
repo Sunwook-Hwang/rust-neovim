@@ -606,7 +606,6 @@ pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd as norma
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
-use crate::value::expression::evaluator::reovim_callback_call as callback_call;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
 pub(crate) use reovim_features::completion::user_context::usercmd_retired::do_ucmd;
 #[inline]
@@ -1316,15 +1315,6 @@ pub mod filename_native {
     ) -> i32 {
         // SAFETY: `modify_fname` runs on the editor main thread with valid output pointers.
         unsafe { modify_fname(src, tilde, used, result, owned, length) }
-    }
-    pub(crate) fn callback_call(
-        callback: *mut ValueCallback,
-        argc: i32,
-        argv: *mut Value,
-        result: *mut Value,
-    ) -> bool {
-        // SAFETY: `callback_call` invokes a live callback on the editor main thread.
-        unsafe { super::callback_call(callback.cast(), argc, argv.cast(), result.cast()) }
     }
     pub(crate) fn set_callback(option: *mut u8, callback: *mut ValueCallback) -> i32 {
         // SAFETY: `option_set_callback_func` updates an option callback on the editor thread.

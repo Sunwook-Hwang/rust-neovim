@@ -26,9 +26,15 @@ pub fn eval_lavars_used_ptr() -> *mut *mut bool {
     EVAL_LAVARS_USED.with(core::cell::Cell::as_ptr)
 }
 
+/// How many callbacks run now.
 #[inline]
-pub fn reovim_callback_depth_ptr() -> *mut i32 {
-    REOVIM_CALLBACK_DEPTH.with(core::cell::Cell::as_ptr)
+pub(crate) fn callback_depth() -> i32 {
+    REOVIM_CALLBACK_DEPTH.get()
+}
+
+#[inline]
+pub(crate) fn add_callback_depth(change: i32) {
+    REOVIM_CALLBACK_DEPTH.set(REOVIM_CALLBACK_DEPTH.get() + change);
 }
 
 /// `num_divide()` of the retired `eval.c`.

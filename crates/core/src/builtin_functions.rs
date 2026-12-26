@@ -2,6 +2,7 @@
 //! all the crates they live in.
 use reovim_command::arglist::retired as arglist;
 use reovim_display::diff::retired as diff_retired;
+use reovim_display::fuzzy;
 use reovim_edit::input::{buffer as getchar, digraph, history};
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
@@ -77,8 +78,6 @@ unsafe extern "C" {
     fn f_mapcheck(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_maplist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_mapset(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_matchfuzzy(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_matchfuzzypos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_mkdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_pathshorten(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_preinserted(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -538,8 +537,8 @@ const fn body(function: Function) -> Body {
         F::Maplist => Raw(f_maplist),
         F::Mapnew => Takes(|args, ret| expression::reovim_filter_map(args, ret, 2)),
         F::Mapset => Raw(f_mapset),
-        F::Matchfuzzy => Raw(f_matchfuzzy),
-        F::Matchfuzzypos => Raw(f_matchfuzzypos),
+        F::Matchfuzzy => Takes(fuzzy::reovim_f_matchfuzzy),
+        F::Matchfuzzypos => Takes(fuzzy::reovim_f_matchfuzzypos),
         F::Mkdir => Raw(f_mkdir),
         F::Pathshorten => Raw(f_pathshorten),
         F::Preinserted => Raw(f_preinserted),

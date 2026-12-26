@@ -2242,16 +2242,17 @@ pub fn reovim_user_get_return_cmd(value: Option<&Value>) -> Vec<u8> {
     let command = |text: Option<&[u8]>| format_return_cmd_bytes(text, retired::IOSIZE);
     command(value.map(encode::echo).as_deref())
 }
-function!(callback_call_retnr,reovim_user_callback_call_retnr,(callback:*mut Callback,count:i32,args:*mut Value)->i64,{
+/// The number that `callback` gives for `args`, of which the last has no value; -2 when it is not
+/// called.
+pub fn callback_number(callback: &Callback, args: &mut [Value]) -> i64 {
     let mut result = empty_value();
-    // SAFETY: `callback` and `args` satisfy the callback ABI contract.
-    if unsafe { !reovim_callback_call(callback, count, args, &mut result) } {
+    if !super::callback_call(callback, args, &mut result) {
         return -2;
     }
     let number = safe_tv::number_or_minus_one(&result);
-    TypvalMut::from_mut(&mut result).clear();
+    result.clear();
     number
-});
+}
 
 /// Pure Safe Rust arity check for `:defer` user functions.
 #[inline]

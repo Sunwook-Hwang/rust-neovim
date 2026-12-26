@@ -228,11 +228,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_pum_active() -> bool;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_addstar(
-        filename: *mut u8,
-        length: usize,
-        current: i32,
-    ) -> *mut u8;
     #[cfg(not(test))]
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_putcmdline(character: i8, shift: bool);
@@ -664,7 +659,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_cmdline_fuzzy_complete(*const u8) -> bool;
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
-        reovim_upcall_feat_cmp_addstar(*mut u8, usize, i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;

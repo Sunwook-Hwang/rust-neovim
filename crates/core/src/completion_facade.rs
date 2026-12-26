@@ -7,12 +7,10 @@
 )]
 
 use crate::upcalls_features as uf;
-pub use crate::value::abi_types::FuzzyString;
 
 pub use uf::reovim_upcall_feat_cmp_escape_text as escape_text;
 
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_globpath as reovim_globpath;
-pub use uf::reovim_upcall_feat_cmp_addstar as reovim_addstar;
 pub use uf::reovim_upcall_feat_cmp_cmdline_fuzzy_complete as reovim_cmdline_fuzzy_complete;
 pub use uf::reovim_upcall_feat_cmp_cmdline_paste_str as reovim_cmdline_paste_str;
 pub use uf::reovim_upcall_feat_cmp_cmdline_pum_active as reovim_cmdline_pum_active;

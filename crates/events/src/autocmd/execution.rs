@@ -6,7 +6,7 @@ use super::{
 use crate::{
     script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::abi_types::{Command, Pattern},
-    value::{Callback, TypedPayload, Value, abi_types::ScriptContext},
+    value::{Callback, Value, abi_types::ScriptContext},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -468,9 +468,12 @@ fn callback(ac: &mut CallbackSnapshot, apc: &ActiveCommand) -> bool {
             );
             result.kind == 1 && result.data.boolean
         } else if let SnapshotCall::Function(cb) = &mut ac.call {
-            let mut args = Value::new(TypedPayload::Unknown);
-            let mut ret = args;
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(cb, 0, &mut args, &mut ret);
+            let mut ret = Value::unknown();
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+                cb,
+                &mut [Value::unknown()],
+                &mut ret,
+            );
             false
         } else {
             false

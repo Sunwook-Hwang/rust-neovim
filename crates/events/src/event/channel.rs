@@ -1242,12 +1242,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
         };
         argv[2].kind = 2;
         let mut ret = value();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-            callback,
-            3,
-            argv.as_mut_ptr(),
-            &mut ret,
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&*callback, &mut argv, &mut ret);
         crate::value::typval_retired::entry_tv_clear(&mut ret);
         drop(lines);
     }

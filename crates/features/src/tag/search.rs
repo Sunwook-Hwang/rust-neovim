@@ -30,14 +30,11 @@ fn ignores_case(pattern: &CStr) -> bool {
     let ignorecase = option_values::IGNORECASE.get();
     let local = crate::value::window::host::curbuf_live().map_or(0, |b| b.read(buf::TAG_FLAGS));
     let by_pattern = |ignorecase: bool, smartcase: bool| {
-        // SAFETY: the pattern ends with a NUL and is only read.
-        unsafe {
-            crate::search::patterns::reovim_ignorecase_opt(
-                pattern.as_ptr().cast_mut().cast(),
-                i32::from(ignorecase),
-                i32::from(smartcase),
-            ) != 0
-        }
+        crate::search::patterns::ignorecase_opt(
+            pattern,
+            i32::from(ignorecase),
+            i32::from(smartcase),
+        ) != 0
     };
     match if local != 0 {
         local

@@ -271,18 +271,15 @@ unsafe extern "C" fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
     let before = hosts::called_emsg();
     // The timer can be stopped and closed while its callback runs.
     let mut cb = super::super::callback_duplicate(&timer.callback.borrow());
-    // SAFETY: `cb`, `argv`, and `ret` are live on the editor main thread; restores `pressedreturn` after callback.
-    unsafe {
-        let pressed = hosts::get_pressedreturn();
-        reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret);
-        if hosts::called_emsg() > before && reovim_base::editor_globals::did_emsg() != 0 {
-            timer.errors.set(timer.errors.get() + 1);
-            if reovim_base::editor_globals::did_throw() {
-                crate::upcalls_features::reovim_upcall_feat_ex_discard_current_exception();
-            }
+    let pressed = hosts::get_pressedreturn();
+    callback_call(&cb, &mut argv, &mut ret);
+    if hosts::called_emsg() > before && reovim_base::editor_globals::did_emsg() != 0 {
+        timer.errors.set(timer.errors.get() + 1);
+        if reovim_base::editor_globals::did_throw() {
+            crate::upcalls_features::reovim_upcall_feat_ex_discard_current_exception();
         }
-        hosts::set_pressedreturn(pressed);
     }
+    hosts::set_pressedreturn(pressed);
     super::super::callback_release(&mut cb);
     reovim_base::editor_globals::set_did_emsg(saved);
     if timer.errors.get() >= 3 {

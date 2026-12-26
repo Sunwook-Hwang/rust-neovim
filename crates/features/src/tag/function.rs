@@ -133,15 +133,12 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
             .cast::<Position>();
         let mut returned = empty_value();
         let ret = &raw mut returned;
-        let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-            (*super::retired::curbuf_ptr())
-                .cast::<u8>()
-                .add(BUFFER_CALLBACK)
-                .cast(),
-            3,
-            args.as_mut_ptr(),
-            ret,
+        let mut held = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+            &*buffer.add(BUFFER_CALLBACK).cast::<Callback>(),
         );
+        let called =
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&held, &mut args, &mut *ret);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut held);
         *(*super::retired::curwin_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)

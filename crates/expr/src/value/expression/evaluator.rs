@@ -2720,47 +2720,49 @@ pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
     }
     found
 }
-evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, argc: i32, argv: *mut Value, ret: *mut Value) -> bool, {
-    // SAFETY: callback depth is balanced across C dispatch via RAII guard; Lua callbacks keep their separate truthiness service.
-    unsafe {
-        if i64::from(*eval_host::callback_depth()) > reovim_base::option_values::MAXFUNCDEPTH.get() {
-            (crate::value::typval_retired::reovim_value_message)(eval_host::command_recursive());
-            return false;
+/// Calls `callback` with all of `args` but the last, which has no value: it ends them for a C
+/// function. The result goes to `ret`. Gives whether it was called; a script reference is called
+/// without arguments, and gives whether its result is true. The function can change the option or the
+/// record that keeps the callback, so the call holds a reference of its own.
+pub fn callback_call(callback: &Callback, args: &mut [Value], ret: &mut Value) -> bool {
+    if i64::from(retired::callback_depth()) > reovim_base::option_values::MAXFUNCDEPTH.get() {
+        safe_tv::emit_error(c"E169: Command too recursive");
+        return false;
+    }
+    let Some(count) = args.len().checked_sub(1) else {
+        return false;
+    };
+    match callback {
+        Callback::None => return false,
+        Callback::Lua(id) => return vars::retired::reovim_evaluator_lua_callback(*id),
+        // Like Lua callbacks: called without arguments, result is its truthiness.
+        Callback::Native(id) => {
+            return crate::script::call_scalar_reported(
+                crate::script::ScriptEngine::Native,
+                *id,
+                &[],
+            )
+            .is_some_and(|result| result.is_truthy());
         }
-        let partial;
-        let mut name;
-        let mut name_len = -1;
-        match &*callback {
-            Callback::Func(function) => {
-                let bytes = function.as_cstr().to_bytes();
-                name = function.as_cstr().as_ptr().cast::<u8>();
-                if bytes.starts_with(b"v:lua.") {
-                    name = name.add(6);
-                    name_len = parser::check_luafunc_name_bytes(&bytes[6..], false);
-                    if name_len == 0 {
-                        return false;
-                    }
-                    partial = vars::lua_partial();
-                } else {
-                    partial = ptr::null_mut();
+        Callback::Func(_) | Callback::Partial(_) => {}
+    }
+    let mut held = super::callback_duplicate(callback);
+    let mut length = -1;
+    let (name, partial) = match &held {
+        Callback::Func(function) => {
+            let name = function.as_cstr();
+            match name.to_bytes().strip_prefix(b"v:lua.") {
+                Some(lua) => {
+                    length = parser::check_luafunc_name_bytes(lua, false);
+                    (&name.to_bytes_with_nul()[6..], vars::lua_partial())
                 }
+                None => (name.to_bytes_with_nul(), ptr::null_mut()),
             }
-            Callback::Partial(held) => {
-                partial = held.as_ptr();
-                name = (*partial).name().as_ptr().cast();
-            }
-            Callback::Lua(id) => {
-                return crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_callback(
-                    *id,
-                );
-            }
-            // Like Lua callbacks: called without arguments, result is its truthiness.
-            Callback::Native(id) => {
-                return crate::script::call_scalar_reported(crate::script::ScriptEngine::Native, *id, &[])
-                    .is_some_and(|result| result.is_truthy());
-            }
-            Callback::None => return false,
         }
+        Callback::Partial(partial) => (partial.name().to_bytes_with_nul(), partial.as_ptr()),
+        _ => return false,
+    };
+    let called = length != 0 && {
         let line = eval_host::cursor_line();
         let mut call = FuncExec {
             firstline: line,
@@ -2768,12 +2770,18 @@ evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, ar
             partial,
             ..FuncExec::evaluated()
         };
-        *eval_host::callback_depth() += 1;
-        let result = eval_host::call_func(name, name_len, ret, argc, argv, &mut call);
-        *eval_host::callback_depth() -= 1;
+        retired::add_callback_depth(1);
+        // SAFETY: `held` keeps the name and the partial, and `args` has one place more than `count`.
+        let result = unsafe {
+            let args = args.as_mut_ptr();
+            eval_host::call_func(name.as_ptr(), length, ret, count as i32, args, &mut call)
+        };
+        retired::add_callback_depth(-1);
         result != 0
-    }
-});
+    };
+    super::callback_release(&mut held);
+    called
+}
 evaluation!(call_vim_function, reovim_call_vim_function, (e, name: *const u8, argc: i32, argv: *mut Value, ret: *mut Value) -> i32, {
     // SAFETY: invalid Lua names follow C's cleanup path; dispatch initializes result before any evaluation.
     unsafe {

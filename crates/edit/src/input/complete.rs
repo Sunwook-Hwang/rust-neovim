@@ -220,7 +220,7 @@ impl CompleteRuntimeState {
                 found_all: false,
                 dictionary: ptr::null_mut(),
                 dictionary_flags: 0,
-                callback: ptr::null_mut(),
+                callback: None,
             }),
             next_source_buf: RefCell::new(Vec::new()),
             next_source_offset: Cell::new(0),
@@ -710,7 +710,7 @@ pub struct NextState {
     pub found_all: bool,
     pub dictionary: *mut u8,
     pub dictionary_flags: i32,
-    pub callback: *mut Callback,
+    callback: Option<CompleteWith>,
 }
 
 impl NextState {
@@ -727,7 +727,7 @@ impl NextState {
             found_all: false,
             dictionary: ptr::null_mut(),
             dictionary_flags: 0,
-            callback: ptr::null_mut(),
+            callback: None,
         }
     }
 }
@@ -1265,14 +1265,11 @@ pub(crate) mod host {
     pub(super) fn case_insensitive_bytes(pattern: &[u8]) -> i32 {
         let g = ComplGlobals::read();
         with_nul_terminated(pattern, |cstr| {
-            // SAFETY: `cstr` is a valid NUL-terminated copy of `pattern` and `ic`/`scs` globals are live.
-            unsafe {
-                crate::search::patterns::reovim_ignorecase_opt(
-                    cstr.as_ptr().cast_mut().cast(),
-                    i32::from(g.ignore_case),
-                    i32::from(g.smart_case),
-                )
-            }
+            crate::search::patterns::ignorecase_opt(
+                cstr,
+                i32::from(g.ignore_case),
+                i32::from(g.smart_case),
+            )
         })
     }
 
@@ -1386,12 +1383,6 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn drive_letter(text: &[u8]) -> bool {
         drive_letter_platform() && crate::paths::drive_bytes(text)
-    }
-
-    #[inline]
-    pub(crate) fn fuzzy_string(text: *mut u8, pattern: *const u8) -> i32 {
-        // SAFETY: Callers pass live NUL-terminated strings (`text`, `pattern`).
-        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(text, pattern) }
     }
 
     #[inline]
@@ -1676,30 +1667,8 @@ pub(crate) mod host {
         })
     }
 
-    #[inline]
-    pub(super) fn callback_call(cb: *mut Callback, args: &mut [Value], result: &mut Value) -> bool {
-        // SAFETY: `cb` is a live `Callback`, `args` ends with `UNKNOWN`, and `result` is initialized.
-        unsafe {
-            crate::value::expression::evaluator::reovim_callback_call(
-                cb,
-                (args.len().saturating_sub(1)) as i32,
-                args.as_mut_ptr(),
-                result,
-            )
-        }
-    }
-
-    #[inline]
-    pub(super) fn callback_number(cb: *mut Callback, args: &mut [Value]) -> i32 {
-        // SAFETY: `cb` is a live `Callback` and `args` ends with `UNKNOWN`.
-        unsafe {
-            crate::value::expression::evaluator::userfunc::reovim_user_callback_call_retnr(
-                cb,
-                (args.len().saturating_sub(1)) as i32,
-                args.as_mut_ptr(),
-            ) as i32
-        }
-    }
+    pub(super) use crate::value::expression::evaluator::callback_call;
+    pub(super) use crate::value::expression::evaluator::userfunc::callback_number;
 
     #[inline]
     pub(super) fn change_line_marks(line: i32, count: i32, delete: bool) {
@@ -1721,21 +1690,9 @@ pub(crate) mod host {
         super::super::buffer::append_to_redobuff_literally(bytes);
     }
 
-    #[inline]
     pub(super) fn addstar(bytes: &[u8], mode: i32) -> ApiString {
-        let ptr = if bytes.is_empty() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            bytes.as_ptr().cast_mut()
-        };
-        // SAFETY: `ptr` is valid for `bytes.len()` bytes (or static `c""` when empty); returns xmalloc C string.
-        unsafe {
-            let out = crate::completion::reovim_addstar(ptr, bytes.len(), mode);
-            ApiString {
-                data: out,
-                size: cstr_bytes_opt(out).map_or(0, <[u8]>::len),
-            }
-        }
+        let pattern = reovim_features::completion::star_pattern(bytes, mode);
+        super::alloc_api_string(&pattern[..pattern.len() - 1])
     }
 
     #[inline]
@@ -1782,24 +1739,10 @@ pub(crate) mod host {
 
     pub(super) use crate::cursor::ptr2cells_slice;
 
-    #[inline]
-    pub(super) fn fuzzy_string_bytes(text_ptr: *const u8, pattern: &[u8]) -> i32 {
-        if text_ptr.is_null() {
-            return i32::MIN;
-        }
-        with_nul_terminated(pattern, |pat| {
-            fuzzy_string(text_ptr.cast_mut(), pat.as_ptr().cast())
-        })
-    }
-
+    /// How well `text` matches `pattern`; `i32::MIN` when it does not.
     #[inline]
     pub(super) fn fuzzy_string_slice(text: &[u8], pattern: &[u8]) -> i32 {
-        if text.is_empty() {
-            return i32::MIN;
-        }
-        with_nul_terminated(text, |t_cstr| {
-            fuzzy_string_bytes(t_cstr.as_ptr().cast(), pattern)
-        })
+        crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(text, pattern).unwrap_or(i32::MIN)
     }
 
     #[inline]
@@ -1933,22 +1876,12 @@ pub(crate) mod host {
         buffer: BufferRef,
         pos: &mut crate::value::mbyte::Position,
         direction: i32,
-        pat: ApiString,
+        pat: &[u8],
     ) -> i32 {
-        let ptr = if pat.data.is_null() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            pat.data
-        };
-        // SAFETY: `buffer` is live, `pos` is writable, and `ptr` is NUL-terminated.
-        unsafe {
-            crate::search::patterns::reovim_search_for_exact_line(
-                buffer.as_ptr(),
-                pos,
-                direction,
-                ptr,
-            )
-        }
+        let buffer = live_ref(buffer);
+        i32::from(crate::search::patterns::search_for_exact_line(
+            buffer, pos, direction, pat,
+        ))
     }
 
     #[inline]
@@ -3143,7 +3076,40 @@ fn get_complete_funcname_nonempty(kind: i32) -> bool {
     }
 }
 
-fn get_insert_callback(kind: i32) -> *mut Callback {
+/// Which function gives the matches.
+#[derive(Clone, Copy)]
+pub enum CompleteWith {
+    /// The function of the buffer: 'completefunc', 'omnifunc' or 'thesaurusfunc'.
+    Local(usize),
+    /// The global 'thesaurusfunc'.
+    Thesaurus,
+    /// The function that an entry of 'complete' names.
+    Entry(usize),
+}
+
+impl CompleteWith {
+    /// The callback with a reference of its own: the function it calls can change the option.
+    fn callback(self) -> Callback {
+        use crate::value::expression::{buffer_callback, callback_duplicate};
+        match self {
+            Self::Local(index) => callback_duplicate(buffer_callback(
+                host::live_curbuf(),
+                host::buf_func_cb(index),
+            )),
+            Self::Thesaurus => compl_state(|s| {
+                let global = s.tsrfu_cb.take();
+                let held = callback_duplicate(&global);
+                s.tsrfu_cb.write(global);
+                held
+            }),
+            Self::Entry(index) => host::buf_cpt_callbacks_slice(curbuf().raw())
+                .get(index)
+                .map_or(Callback::None, callback_duplicate),
+        }
+    }
+}
+
+fn get_insert_callback(kind: i32) -> CompleteWith {
     let index = match kind {
         12 => 0,
         13 => 1,
@@ -3154,9 +3120,9 @@ fn get_insert_callback(kind: i32) -> *mut Callback {
             .read_cstr_bytes(host::buf_func_str(index))
             .is_empty()
     {
-        host::global_callbacks()[2]
+        CompleteWith::Thesaurus
     } else {
-        host::live_curbuf_mut().field_ptr(host::buf_func_cb(index))
+        CompleteWith::Local(index)
     }
 }
 
@@ -3318,7 +3284,7 @@ fn fuzzy_score_of(entry: MatchId, pattern: &[u8]) -> i32 {
     if entry.get().text.is_none() {
         return i32::MIN;
     }
-    entry.with_text_cstr(|text| host::fuzzy_string_bytes(text.as_ptr().cast(), pattern))
+    entry.with_text_cstr(|text| host::fuzzy_string_slice(text.to_bytes(), pattern))
 }
 
 fn set_fuzzy_score() {
@@ -4012,16 +3978,18 @@ fn setup_cpt_sources() {
     compl_state(|s| s.init_sources(sources));
 }
 
-fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> *mut Callback {
-    let cur = curbuf();
+fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> Option<CompleteWith> {
     match classify_cpt_callback_kind(bytes) {
-        CptCallbackKind::Omni => local_callback(cur.raw(), 1),
-        CptCallbackKind::BufferCallback => host::buf_cpt_callbacks_slice(cur.raw())
-            .get_mut(index.max(0) as usize)
-            .filter(|cb| !cb.is_none())
-            .map_or(ptr::null_mut(), ptr::from_mut),
-        CptCallbackKind::CompleteFunc => local_callback(cur.raw(), 0),
-        CptCallbackKind::None => ptr::null_mut(),
+        CptCallbackKind::Omni => Some(CompleteWith::Local(1)),
+        CptCallbackKind::BufferCallback => {
+            let index = index.max(0) as usize;
+            host::buf_cpt_callbacks_slice(curbuf().raw())
+                .get(index)
+                .is_some_and(|cb| !cb.is_none())
+                .then_some(CompleteWith::Entry(index))
+        }
+        CptCallbackKind::CompleteFunc => Some(CompleteWith::Local(0)),
+        CptCallbackKind::None => None,
     }
 }
 
@@ -4041,11 +4009,10 @@ fn prepare_cpt_compl_funcs() {
         if pos >= bytes.len() {
             break;
         }
-        let callback = get_callback_if_cpt_func(&bytes[pos..], index);
-        if !callback.is_null() {
+        if let Some(callback) = get_callback_if_cpt_func(&bytes[pos..], index) {
             let cur_col = cursor_pos(curwin()).col;
             let mut start = 0;
-            let result = get_userdefined_compl_info(cur_col, callback, Some(&mut start));
+            let result = get_userdefined_compl_info(cur_col, Some(callback), Some(&mut start));
             if result == 0 {
                 if start == -3 {
                     compl_state(|s| {
@@ -6034,14 +6001,13 @@ fn ins_compl_continue_search(line: &[u8]) {
     }
 }
 
-fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
+fn expand_by_function(kind: i32, base: ApiString, callback: Option<CompleteWith>) {
     let original_mode = host::ComplGlobals::read().input_mode;
-    if callback.is_null() {
-        if !get_complete_funcname_nonempty(kind) {
-            return;
-        }
-        callback = get_insert_callback(kind);
-    }
+    let callback = match callback {
+        Some(callback) => callback,
+        None if get_complete_funcname_nonempty(kind) => get_insert_callback(kind),
+        None => return,
+    };
     let base_ptr = if base.data.is_null() {
         c"".as_ptr().cast_mut().cast()
     } else {
@@ -6057,7 +6023,9 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
     let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
     let mut result = Value::unknown();
-    let call_ok = host::callback_call(callback, &mut arguments, &mut result);
+    let mut held = callback.callback();
+    let call_ok = host::callback_call(&held, &mut arguments, &mut result);
+    host::clear_callback(&mut held);
     drop(_lock_guard);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());
@@ -6077,7 +6045,7 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
     host::clear_tv(&mut result);
 }
 
-fn get_cpt_func_completion_matches(callback: *mut Callback) {
+fn get_cpt_func_completion_matches(callback: CompleteWith) {
     let index = compl_state(|s| s.source_index.get()) as usize;
     let Some(src) = compl_state(|s| s.source_at(index)) else {
         return;
@@ -6090,7 +6058,7 @@ fn get_cpt_func_completion_matches(callback: *mut Callback) {
     if !src.refresh_always {
         ins_compl_insert_bytes(api_bytes(leader_text()));
     }
-    expand_by_function(0, compl_source_pattern(), callback);
+    expand_by_function(0, compl_source_pattern(), Some(callback));
     if compl_state(|s| s.source_at(index).is_some_and(|s| !s.refresh_always)) {
         ins_compl_delete(false);
     }
@@ -6115,27 +6083,26 @@ fn cpt_compl_refresh() {
             break;
         }
         let index = compl_state(|s| s.source_index.get()) as usize;
-        if compl_state(|s| s.source_at(index).is_some_and(|src| src.refresh_always)) {
-            let callback = get_callback_if_cpt_func(&source_bytes[pos..], index as i32);
-            if !callback.is_null() {
-                remove_old_matches();
-                let mut start = 0;
-                let cur_col = cursor_pos(curwin()).col;
-                let result = get_userdefined_compl_info(cur_col, callback, Some(&mut start));
-                let (resolved_start, disable_refresh) =
-                    resolve_cpt_refresh_start_col(result, start, cursor_pos(curwin()).col);
-                compl_state(|s| {
-                    s.with_source_mut(index, |src| {
-                        if disable_refresh {
-                            src.refresh_always = false;
-                        }
-                        src.start_column = resolved_start;
-                    })
-                });
-                if result == 1 {
-                    compl_source_start_timer(index as i32);
-                    get_cpt_func_completion_matches(callback);
-                }
+        if compl_state(|s| s.source_at(index).is_some_and(|src| src.refresh_always))
+            && let Some(callback) = get_callback_if_cpt_func(&source_bytes[pos..], index as i32)
+        {
+            remove_old_matches();
+            let mut start = 0;
+            let cur_col = cursor_pos(curwin()).col;
+            let result = get_userdefined_compl_info(cur_col, Some(callback), Some(&mut start));
+            let (resolved_start, disable_refresh) =
+                resolve_cpt_refresh_start_col(result, start, cursor_pos(curwin()).col);
+            compl_state(|s| {
+                s.with_source_mut(index, |src| {
+                    if disable_refresh {
+                        src.refresh_always = false;
+                    }
+                    src.start_column = resolved_start;
+                })
+            });
+            if result == 1 {
+                compl_source_start_timer(index as i32);
+                get_cpt_func_completion_matches(callback);
             }
         }
         let (_, consumed) =
@@ -6426,7 +6393,7 @@ fn get_next_dict_tsr_completion(kind: i32, dictionary: Option<&[u8]>, flags: i32
         && (!local_function_bytes(cur.raw(), 2).is_empty()
             || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0)
     {
-        expand_by_function(kind, compl_pattern(), ptr::null_mut());
+        expand_by_function(kind, compl_pattern(), None);
         return;
     }
     let lb = host::live_curbuf();
@@ -6692,12 +6659,14 @@ fn get_cmdline_compl_info(line: &[u8], column: i32) -> i32 {
 
 fn get_userdefined_compl_info(
     column: i32,
-    mut callback: *mut Callback,
+    callback: Option<CompleteWith>,
     start_column: Option<&mut i32>,
 ) -> i32 {
-    let is_source = !callback.is_null();
+    let is_source = callback.is_some();
     let mode = host::ComplGlobals::read().input_mode;
-    if !is_source {
+    let callback = if let Some(callback) = callback {
+        callback
+    } else {
         let cmode = compl_state(|s| s.mode.get());
         if !get_complete_funcname_nonempty(cmode) {
             let option = if cmode == 12 {
@@ -6708,8 +6677,8 @@ fn get_userdefined_compl_info(
             crate::input::argument_error(c"E764: Option '%s' is not set", option);
             return 0;
         }
-        callback = get_insert_callback(cmode);
-    }
+        get_insert_callback(cmode)
+    };
     let mut arguments = [
         Value::new(TypedPayload::Number(1)),
         Value::new(TypedPayload::Text(c"".as_ptr().cast_mut().cast())),
@@ -6719,7 +6688,9 @@ fn get_userdefined_compl_info(
     let saved_lock = host::ComplGlobals::read().text_lock;
     let lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
-    let start = host::callback_number(callback, &mut arguments);
+    let mut held = callback.callback();
+    let start = host::callback_number(&held, &mut arguments) as i32;
+    host::clear_callback(&mut held);
     drop(lock_guard);
     host::set_global_i32(host::GlobalI32::InputMode, mode);
     with_cursor_mut(curwin(), |c| *c = position);
@@ -6784,7 +6755,7 @@ fn compl_get_info(start: i32, column: i32) -> (i32, bool) {
             false,
         )
     } else if matches!(mode, 12 | 13) || thesaurus {
-        if get_userdefined_compl_info(column, ptr::null_mut(), None) != 1 {
+        if get_userdefined_compl_info(column, None, None) != 1 {
             return (0, false);
         }
         (1, true)
@@ -7734,7 +7705,7 @@ fn process_next_cpt_value(
             mode = 12;
             let cb = get_callback_if_cpt_func(&rem_bytes, compl_state(|s| s.source_index.get()));
             state.update(|ns| ns.callback = cb);
-            if cb.is_null() {
+            if cb.is_none() {
                 mode = -1;
             }
         } else if !matches!(cmode, 3 | 16) && !skip {
@@ -7889,7 +7860,7 @@ fn get_next_default_completion(
                 &mut score,
             ))
         } else if matches!(mode, 3 | 16) || cont & 16 != 0 {
-            host::exact_line_search(buf_ref, &mut cur_pos, dir, compl_pattern())
+            host::exact_line_search(buf_ref, &mut cur_pos, dir, api_bytes(compl_pattern()))
         } else {
             host::word_search(buf_ref, &mut cur_pos, dir, api_bytes(compl_pattern()))
         };
@@ -8023,12 +7994,14 @@ fn get_next_completion_match(
         11 | 17 => get_next_cmdline_completion(),
         12 => {
             if compl_state(|s| s.mode.get()) == 0 {
-                get_cpt_func_completion_matches(state.get().callback);
+                if let Some(callback) = state.get().callback {
+                    get_cpt_func_completion_matches(callback);
+                }
             } else {
-                expand_by_function(kind, compl_pattern(), ptr::null_mut());
+                expand_by_function(kind, compl_pattern(), None);
             }
         }
-        13 => expand_by_function(kind, compl_pattern(), ptr::null_mut()),
+        13 => expand_by_function(kind, compl_pattern(), None),
         14 => get_next_spell_completion(state.get().first_position.line),
         18 => get_next_bufname_token(),
         19 => get_register_completion(),

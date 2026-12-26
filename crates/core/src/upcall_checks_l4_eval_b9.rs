@@ -142,7 +142,7 @@ c!(
 r!(reovim_upcall_l4e_e_cb_copy, (&Cb) -> Cb);
 r!(reovim_upcall_l4e_e_cb_free, (&mut Cb));
 c!(reovim_upcall_l4e_e_cb_put, (*mut Cb, *mut Tv));
-c!(reovim_upcall_l4e_e_cb_call, (*mut Cb, N, *mut Tv, *mut Tv) -> B);
+r!(reovim_upcall_l4e_e_cb_call, (&Cb, &mut [Tv], &mut Tv) -> bool);
 r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 c!(reovim_upcall_l4e_e_cb_set_ref, (*mut Cb, N, *mut V, *mut V) -> B);
 c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);

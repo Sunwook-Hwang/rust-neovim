@@ -157,7 +157,6 @@ unsafe extern "C-unwind" {
         b: *mut crate::value::Dict,
     );
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
-    pub fn reovim_upcall_l4e_e_cb_call(a: *mut Cb, b: N, c: *mut Tv, d: *mut Tv) -> B;
     pub fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
@@ -345,6 +344,8 @@ unsafe extern "Rust" {
     /// Adds bytes to a List as lines of a file.
     pub safe fn reovim_upcall_l4e_x_append_lines(list: &mut crate::value::List, bytes: &[u8]);
     pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
+    /// Calls `callback` with all of `args` but the last, which has no value.
+    pub safe fn reovim_upcall_l4e_e_cb_call(callback: &Cb, args: &mut [Tv], ret: &mut Tv) -> bool;
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_x_refuses_function(dict: &Dict, name: &core::ffi::CStr) -> B;
@@ -601,6 +602,10 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_free(_: &mut Cb) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_cb_call(_: &Cb, _: &mut [Tv], _: &mut Tv) -> bool {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_set_vim_var(_: N, _: Tv) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_ref(_: &core::ffi::CStr) {}
@@ -617,7 +622,6 @@ mod link_test_stubs {
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_call_func_retlist(CV, N, V) -> V;
         reovim_upcall_l4e_e_call_func_retstr(CV, N, V) -> V;
-        reovim_upcall_l4e_e_cb_call(*mut Cb, N, *mut Tv, *mut Tv) -> B;
         reovim_upcall_l4e_e_dump_userfunc_stats();
         reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;

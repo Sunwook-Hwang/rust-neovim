@@ -16,21 +16,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: V) -> N;
-    pub fn reovim_upcall_l4d_fuzzy_match(
-        text: *mut u8,
-        pattern: *const u8,
-        sequence: B,
-        score: *mut N,
-        matches: *mut u32,
-        maximum_matches: N,
-    ) -> B;
-    pub fn reovim_upcall_l4d_fuzzy_match_str(text: *mut u8, pattern: *const u8) -> N;
-    pub fn reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
-        fuzzy: V,
-        matches: *mut *mut *mut u8,
-        count: N,
-        functions: B,
-    );
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
     pub fn reovim_upcall_l4d_hg_syn_name2id(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
@@ -122,6 +107,12 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
     /// How well `text` matches `pattern`; `None` when it does not.
     pub safe fn reovim_upcall_l4d_fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<N>;
+    /// Whether each word of `pattern` matches `text`; the places go to `positions`.
+    pub safe fn reovim_upcall_l4d_fuzzy_match_words(
+        text: &[u8],
+        pattern: &[u8],
+        positions: &mut [u32],
+    ) -> bool;
 }
 
 #[cfg(test)]
@@ -138,6 +129,10 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4d_fuzzy_score(_: &[u8], _: &[u8]) -> Option<N> {
         None
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4d_fuzzy_match_words(_: &[u8], _: &[u8], _: &mut [u32]) -> bool {
+        false
     }
 
     #[allow(unused_imports)]
@@ -159,9 +154,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_diff_update_line(N);
         reovim_upcall_l4d_diff_infold(V, N) -> B;
         reovim_upcall_l4d_diff_lnum_win(N, V) -> N;
-        reovim_upcall_l4d_fuzzy_match(*mut u8, *const u8, B, *mut N, *mut u32, N) -> B;
-        reovim_upcall_l4d_fuzzy_match_str(*mut u8, *const u8) -> N;
-        reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(V, *mut *mut *mut u8, N, B);
         reovim_upcall_l4d_fuzzy_dump_stats();
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;

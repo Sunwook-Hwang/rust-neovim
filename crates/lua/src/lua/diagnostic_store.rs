@@ -266,20 +266,9 @@ fn fuzzy_score_lua_string(vslice: &[u8], pattern: &std::ffi::CStr) -> Option<Opt
     if vslice.contains(&0) {
         return None;
     }
-    let vptr = if vslice.is_empty() {
-        c"".as_ptr().cast::<u8>()
-    } else {
-        vslice.as_ptr()
-    };
-    // SAFETY: Lua strings are NUL-terminated (empty uses static NUL) and free of interior NULs;
-    // `pattern` is a valid NUL-terminated `CStr`.
-    let score = unsafe {
-        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
-            vptr.cast_mut(),
-            pattern.as_ptr().cast(),
-        )
-    };
-    Some((score != i32::MIN).then_some(score))
+    Some(
+        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score(vslice, pattern.to_bytes()),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -3505,7 +3494,7 @@ extern "C-unwind" fn lsp_take_parsed_json(lua: LuaStack) -> i32 {
 
 /// `vim.rvim.fuzzy_score_lsp_items(items: table, prefix: string) -> (indices, scores)?`
 ///
-/// Batch fuzzy-scores LSP `CompletionItem` tables in Rust using `reovim_upcall_l4d_fuzzy_match_str`
+/// Batch fuzzy-scores LSP `CompletionItem` tables in Rust using `reovim_upcall_l4d_fuzzy_score`
 /// (exact same scorer as `vim.fn.matchfuzzypos({ value }, prefix)[3][1]` when `prefix` has no
 /// ASCII whitespace). Returns `nil` to fall back to Lua when `prefix` contains whitespace or NUL.
 extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {

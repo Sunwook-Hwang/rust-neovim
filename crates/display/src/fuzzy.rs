@@ -23,22 +23,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-pub mod retired;
-
-use crate::garray::GArray;
-use crate::value::TypedPayload;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::message::{FormatArg, semsg_fmt};
+use crate::value::list_walk::ListWalk;
+use crate::value::{Callback, List, TypedPayload, Value, ValueRef};
+use core::ffi::CStr;
+use reovim_base::errors;
 const MAX: usize = 1024;
-#[repr(C)]
-pub struct MatchState {
-    pub needle_length: i32,
-    pub haystack_length: i32,
-    pub lower_needle: [i32; MAX],
-    pub lower_haystack: [i32; MAX],
-    pub bonus: [f64; MAX],
+struct MatchState {
+    needle_length: i32,
+    haystack_length: i32,
+    lower_needle: [i32; MAX],
+    lower_haystack: [i32; MAX],
+    bonus: [f64; MAX],
 }
 impl MatchState {
     fn new_zeroed() -> Self {
@@ -50,12 +46,6 @@ impl MatchState {
             bonus: [0.0; MAX],
         }
     }
-}
-#[repr(C)]
-pub struct StringMatch {
-    pub index: i32,
-    pub string: *mut u8,
-    pub score: i32,
 }
 
 /// Host character-classification and case-mapping operations for fuzzy matching.
@@ -616,60 +606,18 @@ fn fuzzy_match_bytes(
     (matched != 0, score, matched)
 }
 
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match(
-    text: *mut u8,
-    pattern: *const u8,
-    sequence: bool,
-    score: *mut i32,
-    matches: *mut u32,
-    maximum_matches: i32,
-) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated `text`/`pattern`, writable `score`, and
-    // if `matches` is non-null, space for `maximum_matches.max(0)` `u32` positions.
-    unsafe {
-        let max_matches = maximum_matches.max(0) as usize;
-        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let matches_slice = if matches.is_null() {
-            None
-        } else {
-            Some(core::slice::from_raw_parts_mut(matches, max_matches))
-        };
-        let env = EditorFuzzyEnv::capture();
-        let (ok, total, _) = fuzzy_match_bytes(
-            text_bytes,
-            pattern_bytes,
-            sequence,
-            matches_slice,
-            max_matches,
-            &env,
-        );
-        *score = total;
-        ok
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_str(text: *mut u8, pattern: *const u8) -> i32 {
-    if text.is_null() || pattern.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller passes valid NUL-terminated `text` and `pattern` C strings.
-    let (text_bytes, pattern_bytes) = unsafe {
-        (
-            CStr::from_ptr(text.cast()).to_bytes(),
-            CStr::from_ptr(pattern.cast()).to_bytes(),
-        )
-    };
-    fuzzy_score(text_bytes, pattern_bytes).unwrap_or(i32::MIN)
-}
 /// How well `text` matches `pattern`; `None` when it does not.
 pub fn fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<i32> {
     let env = EditorFuzzyEnv::capture();
     let (ok, score, _) = fuzzy_match_bytes(text, pattern, true, None, MAX, &env);
     (ok && score != i32::MIN).then_some(score)
+}
+/// Whether each word of `pattern` matches `text`. The places of the matched characters go to
+/// `positions`, as many as it has room for.
+pub fn fuzzy_match_words(text: &[u8], pattern: &[u8], positions: &mut [u32]) -> bool {
+    let room = positions.len();
+    let env = EditorFuzzyEnv::capture();
+    fuzzy_match_bytes(text, pattern, false, Some(positions), room, &env).0
 }
 #[inline]
 fn accumulate_fuzzy_score(total: i32, current: i32) -> i32 {
@@ -682,103 +630,6 @@ fn accumulate_fuzzy_score(total: i32, current: i32) -> i32 {
     }
 }
 
-#[inline]
-fn compare_string_match_keys(
-    functions: bool,
-    a_special: bool,
-    a_score: i32,
-    a_index: i32,
-    b_special: bool,
-    b_score: i32,
-    b_index: i32,
-) -> core::cmp::Ordering {
-    if functions && a_special != b_special {
-        return a_special.cmp(&b_special);
-    }
-    b_score.cmp(&a_score).then_with(|| a_index.cmp(&b_index))
-}
-
-fn string_order<const FUNCTIONS: bool>(a: &StringMatch, b: &StringMatch) -> core::cmp::Ordering {
-    let (a_special, b_special) = if FUNCTIONS {
-        // SAFETY: `StringMatch::string` is a valid NUL-terminated string pointer.
-        unsafe { (*a.string == b'<', *b.string == b'<') }
-    } else {
-        (false, false)
-    };
-    compare_string_match_keys(
-        FUNCTIONS, a_special, a.score, a.index, b_special, b.score, b.index,
-    )
-}
-fn sort_string_matches(slice: &mut [StringMatch], functions: bool) {
-    if slice.len() > 1 {
-        if functions {
-            slice.sort_unstable_by(string_order::<true>);
-        } else {
-            slice.sort_unstable_by(string_order::<false>);
-        }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
-    fuzzy: *mut StringMatch,
-    matches: *mut *mut *mut u8,
-    count: i32,
-    functions: bool,
-) {
-    // SAFETY: Caller passes an owned `fuzzy` array of `count` `StringMatch` items and writable `matches`.
-    unsafe {
-        if count > 0 {
-            let n = count as usize;
-            let dst = crate::codec::allocate(n * core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
-            *matches = dst;
-            let src = core::slice::from_raw_parts_mut(fuzzy, n);
-            sort_string_matches(src, functions);
-            let out =
-                core::slice::from_raw_parts_mut(dst.cast::<core::mem::MaybeUninit<*mut u8>>(), n);
-            for (slot, item) in out.iter_mut().zip(src.iter()) {
-                slot.write(item.string);
-            }
-        }
-        crate::codec::free(fuzzy.cast());
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
-    text: *mut u8,
-    pattern: *const u8,
-) -> *mut GArray {
-    if text.is_null() || pattern.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: Caller passes valid NUL-terminated `text` and `pattern` C strings.
-    let (text_bytes, pattern_bytes) = unsafe {
-        (
-            CStr::from_ptr(text.cast()).to_bytes(),
-            CStr::from_ptr(pattern.cast()).to_bytes(),
-        )
-    };
-    let Some(positions) = fuzzy_match_str_positions(text_bytes, pattern_bytes) else {
-        return ptr::null_mut();
-    };
-    // SAFETY: `output` is a fresh `GArray` of `u32` grown to hold `positions.len()` more items.
-    unsafe {
-        let output = crate::codec::allocate(core::mem::size_of::<GArray>()).cast::<GArray>();
-        crate::garray::reovim_ga_init(output, core::mem::size_of::<u32>() as i32, 10);
-        if !positions.is_empty() {
-            crate::garray::reovim_ga_grow(output, positions.len());
-            let dst = core::slice::from_raw_parts_mut(
-                (*output).data.cast::<u32>().add((*output).len as usize),
-                positions.len(),
-            );
-            dst.copy_from_slice(&positions);
-            (*output).len += positions.len() as i32;
-        }
-        output
-    }
-}
-
 /// Safe `fuzzy_match_str_with_pos`: byte-character positions of `pattern` matched in
 /// `text`, or `None` when `pattern` does not fuzzy-match `text`.
 pub fn fuzzy_match_str_positions(text: &[u8], pattern: &[u8]) -> Option<Vec<u32>> {
@@ -787,18 +638,6 @@ pub fn fuzzy_match_str_positions(text: &[u8], pattern: &[u8]) -> Option<Vec<u32>
     let (ok, score, matched) =
         fuzzy_match_bytes(text, pattern, false, Some(&mut matches), MAX, &env);
     (ok && score != i32::MIN).then(|| matches[..matched].to_vec())
-}
-#[repr(C)]
-pub struct Item {
-    pub index: i32,
-    /// A copy, because the callback may change the list; it goes to the result.
-    pub value: crate::value::Value,
-    pub score: i32,
-    pub positions: *mut crate::value::List,
-    pub pattern: *mut u8,
-    pub text: *mut u8,
-    pub allocated: bool,
-    pub start: i32,
 }
 fn compare_fuzzy_items(
     score_a: i32,
@@ -813,457 +652,283 @@ fn compare_fuzzy_items(
     }
     exact_b.cmp(&exact_a).then_with(|| index_a.cmp(&index_b))
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzmatch_str_free(matches: *mut StringMatch, count: i32) {
-    // SAFETY: Caller passes null or an owned `matches` array of `count` heap-allocated `StringMatch` items.
-    unsafe {
-        if matches.is_null() {
-            return;
-        }
-        // The C source accidentally indexes count on every iteration. Each owned
-        // string must be released exactly once, within the allocation.
-        if count > 0 {
-            for item in core::slice::from_raw_parts(matches, count as usize) {
-                crate::codec::free(item.string.cast());
-            }
-        }
-        crate::codec::free(matches.cast());
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
-    text: *mut *mut u8,
-    pattern: *mut u8,
-    length: *mut i32,
-    position: *mut crate::value::mbyte::Position,
-    score: *mut i32,
-) -> bool {
-    // SAFETY: Caller passes valid out pointers and NUL-terminated `*text` and `pattern`.
-    unsafe {
-        let begin = *text;
-        if begin.is_null() || pattern.is_null() {
-            return false;
-        }
-        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let env = EditorFuzzyEnv::capture();
-        let end = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_line_end(begin);
-        let mut cursor = begin;
-        while cursor < end {
-            let start = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(cursor);
-            if *start == 0 {
-                break;
-            }
-            let stop = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(start);
-            let word_len = stop.offset_from(start).max(0) as usize;
-            let word_slice = core::slice::from_raw_parts(start, word_len);
-            let (ok, word_score, _) =
-                fuzzy_match_bytes(word_slice, pattern_bytes, true, None, MAX, &env);
-            *score = if ok { word_score } else { i32::MIN };
-            if *score != i32::MIN {
-                *length = word_len as i32;
-                *text = start;
-                if !position.is_null() {
-                    (*position).col += stop.offset_from(begin) as i32;
-                }
-                return true;
-            }
-            cursor = stop;
-            let mut rem = CStr::from_ptr(cursor.cast()).to_bytes();
-            while let Some((_, ch)) = decode_fuzzy_char(rem) {
-                if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(ch) {
-                    break;
-                }
-                let step = cluster_len(rem, env.arabic_shaping());
-                cursor = cursor.add(step);
-                rem = &rem[step..];
-            }
-        }
-        *text = end;
-        false
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
-    buffer: *mut c_void,
-    position: *mut crate::value::mbyte::Position,
-    pattern: *mut u8,
-    direction: i32,
-    start: *mut crate::value::mbyte::Position,
-    length: *mut i32,
-    text: *mut *mut u8,
-    score: *mut i32,
-) -> bool {
-    // SAFETY: Caller passes a live `buffer`, valid `Position`/`length`/`text`/`score` pointers, and NUL-terminated `pattern`.
-    unsafe {
-        let mut current = *position;
-        let mut looped = false;
-        let whole = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_mode() == 3;
-        let Some(live) = reovim_state::typed_refs::LiveBuffer::from_raw(buffer) else {
-            return false;
-        };
-        let line_count = live.line_count();
-        let end = if crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buffer)
-        {
-            *start
-        } else {
-            crate::value::mbyte::Position {
-                line: line_count,
-                col: 0,
-                extra: 0,
-            }
-        };
-        if whole && (*start).line != (*position).line {
-            current.line += direction;
-        }
-        loop {
-            if looped
-                && (if whole {
-                    current.line == end.line
-                } else {
-                    current.line == end.line && current.col == end.col && current.extra == end.extra
-                })
-            {
-                break;
-            }
-            if current.line >= 1 && current.line <= line_count {
-                *text = crate::storage::memline::buf_line_ptr(live, current.line);
-                if !whole {
-                    *text = (*text).add(current.col as usize);
-                }
-                if !(*text).is_null() && **text != 0 {
-                    if !whole {
-                        if reovim_fuzzy_match_str_in_line(
-                            text,
-                            pattern,
-                            length,
-                            &mut current,
-                            score,
-                        ) {
-                            *position = current;
-                            return true;
-                        }
-                        if looped && current.line == end.line {
-                            break;
-                        }
-                    } else if reovim_fuzzy_match_str(*text, pattern) != i32::MIN {
-                        *position = current;
-                        *length = crate::storage::memline::buf_line_len(live, current.line);
-                        return true;
-                    }
-                }
-            }
-            if direction == 1 {
-                current.line += 1;
-                if current.line > line_count {
-                    if reovim_base::option_values::WRAPSCAN.get() {
-                        current.line = 1;
-                        looped = true;
-                    } else {
-                        break;
-                    }
-                }
-            } else {
-                current.line -= 1;
-                if current.line < 1 {
-                    if reovim_base::option_values::WRAPSCAN.get() {
-                        current.line = line_count;
-                        looped = true;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            current.col = 0;
-        }
-        false
-    }
+/// How well one text matched, and where its positions are among those of all matches.
+struct Matched {
+    score: i32,
+    exact: bool,
+    positions: core::ops::Range<usize>,
 }
 struct ListMatchItem {
     index: i32,
-    value: crate::value::Value,
-    score: i32,
-    exact: bool,
-    positions: Option<&'static mut crate::value::List>,
+    /// A copy, because the callback may change the list; it goes to the result.
+    value: Value,
+    matched: Matched,
 }
 
-struct ListMatchOptions {
+/// The matches found so far, and what they are matched with.
+struct ListMatcher<'a> {
+    pattern: &'a [u8],
     sequence: bool,
-    positions: bool,
-    /// The 'limit' entry, no limit when it is not positive.
-    maximum_matches: i32,
+    items: Vec<ListMatchItem>,
+    positions: Vec<u32>,
+    /// The positions of the last text. As in nvim, a match behind the first 1024 characters of a text
+    /// sets none, so those of the text before it are given again.
+    places: [u32; MAX],
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-unsafe fn fuzzy_match_in_list(
-    list: *mut crate::value::List,
-    pattern: *mut u8,
-    key: *const u8,
-    callback: *mut crate::value::Callback,
-    result: &mut crate::value::List,
-    options: ListMatchOptions,
-) {
-    let ListMatchOptions {
-        sequence,
-        positions,
-        maximum_matches,
-    } = options;
-    // SAFETY: Caller provides valid Vim list/pattern/callback/result pointers.
-    unsafe {
-        use crate::value::*;
-        if list_len(list) == 0 {
-            return;
-        }
-        let mut capacity = (*list).items.len();
-        if maximum_matches > 0 {
-            capacity = capacity.min(maximum_matches as usize);
-        }
-        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let key = (!key.is_null()).then(|| CStr::from_ptr(key.cast()).to_bytes());
-        let mut items: Vec<ListMatchItem> = Vec::with_capacity(capacity);
-        let mut matches = [0u32; MAX];
-        // The callback may change the list.
-        let mut walk = list_walk::ListWalk::new(&Value::new(TypedPayload::List(list)));
-        while let Some(value) = walk
-            .as_mut()
-            .and_then(|walk| walk.step_to_new(|value| *value))
-        {
-            if maximum_matches > 0 && items.len() >= maximum_matches as usize {
-                break;
+impl ListMatcher<'_> {
+    fn score(&mut self, text: &[u8]) -> Option<Matched> {
+        let env = EditorFuzzyEnv::capture();
+        let (ok, score, count) = fuzzy_match_bytes(
+            text,
+            self.pattern,
+            self.sequence,
+            Some(&mut self.places),
+            MAX,
+            &env,
+        );
+        ok.then(|| {
+            let from = self.positions.len();
+            self.positions.extend_from_slice(&self.places[..count]);
+            Matched {
+                score,
+                exact: text
+                    .get(self.places[0] as usize..)
+                    .is_some_and(|tail| tail.starts_with(self.pattern)),
+                positions: from..self.positions.len(),
             }
-            let mut returned = Value::new(TypedPayload::Unknown);
-            let mut text = ptr::null_mut();
-            let mut held = None;
-            if value.kind == 2 {
-                text = value.text_ptr();
-            } else if value.kind == 5 && (key.is_some() || !(*callback).is_none()) {
-                if let Some(key) = key {
-                    text = value
-                        .as_dict()
-                        .map_or(ptr::null_mut(), |dict| dict.text_ptr(key));
-                } else {
-                    let dictionary = value.dict_ptr();
-                    held = dictionary
-                        .as_mut()
-                        .map(crate::value::owned::OwnedDict::share);
-                    let mut args = [
-                        Value::new(TypedPayload::Dict(dictionary)),
-                        Value::new(TypedPayload::Unknown),
-                    ];
-                    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                        callback,
-                        1,
-                        args.as_mut_ptr(),
-                        &mut returned,
-                    ) && returned.kind == 2
-                    {
-                        text = returned.text_ptr();
-                    }
+        })
+    }
+
+    fn keep(&mut self, value: Value, matched: Matched) {
+        let index = self.items.len() as i32;
+        self.items.push(ListMatchItem {
+            index,
+            value,
+            matched,
+        });
+    }
+}
+
+/// Where the text of a Dictionary comes from.
+enum TextOf<'a> {
+    Key(&'a [u8]),
+    Callback(Callback),
+    /// Only the Strings of the list are matched.
+    Nothing,
+}
+
+/// What the text of an item needs.
+enum Asked {
+    Done,
+    /// The dictionary, with a reference of its own, for the callback.
+    Call(Value),
+}
+
+/// Matches the items of `list`, until there are `limit` matches when that is positive.
+fn match_items(matcher: &mut ListMatcher<'_>, list: &Value, text_of: &TextOf<'_>, limit: i32) {
+    // The callback may change the list.
+    let Some(mut walk) = ListWalk::new(list) else {
+        return;
+    };
+    while limit <= 0 || matcher.items.len() < limit as usize {
+        let asked = walk.step_to_new(|value| {
+            let matched = match (value.payload(), text_of) {
+                (TypedPayload::Text(_), _) => value
+                    .as_text()
+                    .and_then(|text| matcher.score(text.to_bytes())),
+                (TypedPayload::Dict(_), TextOf::Key(key)) => value
+                    .as_dict()
+                    .and_then(|dict| dict.find_value(key))
+                    .and_then(|text| {
+                        let mut number = [0; 65];
+                        let text = ValueRef::from_value(text).str_bytes(&mut number);
+                        matcher.score(text.unwrap_or_default())
+                    }),
+                (TypedPayload::Dict(_), TextOf::Callback(_)) => {
+                    return Asked::Call(value.duplicate());
                 }
+                _ => None,
+            };
+            if let Some(matched) = matched {
+                matcher.keep(value.duplicate(), matched);
             }
-            if !text.is_null() {
-                let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-                let env = EditorFuzzyEnv::capture();
-                let (ok, score, matched) = fuzzy_match_bytes(
-                    text_bytes,
-                    pattern_bytes,
-                    sequence,
-                    Some(&mut matches),
-                    MAX,
-                    &env,
+            Asked::Done
+        });
+        match (asked, text_of) {
+            (None, _) => break,
+            (Some(Asked::Call(mut dictionary)), TextOf::Callback(callback)) => {
+                let mut returned = Value::unknown();
+                let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+                    callback,
+                    &mut [dictionary, Value::unknown()],
+                    &mut returned,
                 );
-                if ok {
-                    let value = value.duplicate();
-                    let exact = text_bytes
-                        .get(matches[0] as usize..)
-                        .is_some_and(|tail| tail.starts_with(pattern_bytes));
-                    let matched_positions = positions.then(|| {
-                        let found = List::alloc_new(-3);
-                        for &pos in &matches[..matched] {
-                            found.append_number(pos as i64);
-                        }
-                        found
-                    });
-                    items.push(ListMatchItem {
-                        index: items.len() as i32,
-                        value,
-                        score,
-                        exact,
-                        positions: matched_positions,
-                    });
+                let matched = match returned.payload() {
+                    TypedPayload::Text(_) if called => returned
+                        .as_text()
+                        .and_then(|text| matcher.score(text.to_bytes())),
+                    _ => None,
+                };
+                match matched {
+                    Some(matched) => matcher.keep(dictionary, matched),
+                    None => dictionary.clear(),
                 }
+                returned.clear();
             }
-            crate::value::typval_retired::entry_tv_clear(&mut returned);
-            drop(held);
-        }
-        if !items.is_empty() {
-            items.sort_unstable_by(|a, b| {
-                compare_fuzzy_items(a.score, a.index, a.exact, b.score, b.index, b.exact)
-            });
-            let values = items.iter().map(|entry| entry.value);
-            if !positions {
-                result.extend(values);
-            } else if let [texts, places, scores] =
-                [0, 1, 2].map(|at| result.find(at).map_or(ptr::null_mut(), Value::list_ptr))
-                && let (Some(texts), Some(places), Some(scores)) =
-                    (texts.as_mut(), places.as_mut(), scores.as_mut())
-            {
-                texts.extend(values);
-                for entry in items {
-                    if let Some(found) = entry.positions {
-                        places.append_list(found);
-                    }
-                    scores.append_number(entry.score as i64);
-                }
-            }
+            _ => {}
         }
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-unsafe fn do_fuzzymatch(
-    arguments: *const crate::value::Value,
-    result: *mut crate::value::Value,
-    positions: bool,
-) {
-    // SAFETY: Caller passes valid Vimscript `arguments` array and writable `result` value.
-    unsafe {
-        use crate::value::*;
-        if (*arguments).kind != 4 || (*arguments).list_ptr().is_null() {
-            retired::report_fuzzy_error(retired::FuzzyError::ListArg(if positions {
-                c"matchfuzzypos()"
-            } else {
-                c"matchfuzzy()"
-            }));
-            return;
+
+/// The third argument of matchfuzzy(): where the texts are, 'limit', and whether 'matchseq' is there.
+/// `None` after an error message.
+fn match_options<'a>(options: &'a mut Value) -> Option<(TextOf<'a>, i32, bool)> {
+    if !crate::value::arg_check::ArgType::NonNullDict.check(options, 2) {
+        return None;
+    }
+    let invalid = |name: &CStr| {
+        semsg_fmt(errors::E_INVARGVAL, &[FormatArg::Str(name)]);
+    };
+    // The callback counts a reference on the dictionary when it takes it as `self`.
+    let callback = match options.as_dict_mut()? {
+        dictionary if dictionary.find_value(b"key").is_some() => Callback::None,
+        dictionary => {
+            let Some(callback) = dictionary.callback(b"text_cb") else {
+                invalid(c"text_cb");
+                return None;
+            };
+            callback
         }
-        if (*arguments.add(1)).kind != 2 || (*arguments.add(1)).text_ptr().is_null() {
-            let name = crate::value::typval_retired::reovim_value_string(
-                arguments.add(1),
-                ptr::null_mut(),
-                false,
-            );
-            retired::report_fuzzy_error(retired::FuzzyError::InvArg2(
-                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-            ));
-            return;
+    };
+    let dictionary = options.as_dict()?;
+    let mut text_of = match dictionary.find_value(b"key") {
+        Some(key) => {
+            let name = matches!(key.payload(), TypedPayload::Text(_))
+                .then(|| key.as_text())
+                .flatten()
+                .filter(|name| !name.is_empty());
+            let Some(name) = name else {
+                let mut number = [0; 65];
+                let shown = ValueRef::from_value(key).str_bytes(&mut number);
+                semsg_fmt(
+                    errors::E_INVARGNVAL,
+                    &[
+                        FormatArg::Str(c"key"),
+                        FormatArg::Bytes(shown.unwrap_or_default()),
+                    ],
+                );
+                return None;
+            };
+            TextOf::Key(name.to_bytes())
         }
-        let mut callback = Callback::None;
-        let mut key = ptr::null();
-        let mut sequence = false;
-        let mut maximum_matches = 0;
-        if (*arguments.add(2)).kind != 0 {
-            if !crate::value::arg_check::ArgType::NonNullDict.check(&*arguments.add(2), 2) {
-                return;
-            }
-            let Some(dictionary) = (*arguments.add(2)).dict_ptr().as_mut() else {
+        None if callback.is_none() => TextOf::Nothing,
+        None => TextOf::Callback(callback),
+    };
+    let mut limit = 0;
+    if let Some(value) = dictionary.find_value(b"limit") {
+        let Some(number) = value.as_number() else {
+            invalid(c"limit");
+            free_callback(&mut text_of);
+            return None;
+        };
+        limit = number as i32;
+    }
+    let sequence = dictionary.find_value(b"matchseq").is_some();
+    Some((text_of, limit, sequence))
+}
+
+fn free_callback(text_of: &mut TextOf<'_>) {
+    if let TextOf::Callback(callback) = text_of {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(callback);
+    }
+}
+
+fn do_fuzzymatch(args: &mut [Value], result: &mut Value, positions: bool) {
+    let (needed, options) = args.split_at_mut(2);
+    if needed[0].as_list().is_none() {
+        let name = if positions {
+            c"matchfuzzypos()"
+        } else {
+            c"matchfuzzy()"
+        };
+        semsg_fmt(errors::E_LISTARG, &[FormatArg::Str(name)]);
+        return;
+    }
+    let pattern = matches!(needed[1].payload(), TypedPayload::Text(_))
+        .then(|| needed[1].as_text())
+        .flatten();
+    let Some(pattern) = pattern else {
+        let mut number = [0; 65];
+        let shown = ValueRef::from_value(&needed[1]).str_bytes(&mut number);
+        semsg_fmt(
+            errors::E_INVARG2,
+            &[FormatArg::Bytes(shown.unwrap_or_default())],
+        );
+        return;
+    };
+    let (mut text_of, limit, sequence) = match options.first_mut() {
+        Some(options) => {
+            let Some(options) = match_options(options) else {
                 return;
             };
-            if let Some(value) = dictionary.find_value(b"key") {
-                if value.kind != 2 || value.text_ptr().is_null() || *value.text_ptr() == 0 {
-                    let bad = crate::value::typval_retired::reovim_value_string(
-                        value,
-                        ptr::null_mut(),
-                        false,
-                    );
-                    retired::report_fuzzy_error(retired::FuzzyError::InvArgNVal {
-                        name: c"key",
-                        value: (!bad.is_null()).then(|| CStr::from_ptr(bad.cast())),
-                    });
-                    return;
-                }
-                key = value.text_ptr();
-            } else if let Some(found) = dictionary.callback(b"text_cb") {
-                callback = found;
-            } else {
-                retired::report_fuzzy_error(retired::FuzzyError::InvArgVal(c"text_cb"));
-                return;
-            }
-            if let Some(value) = dictionary.find_value(b"limit") {
-                if value.kind != 1 {
-                    retired::report_fuzzy_error(retired::FuzzyError::InvArgVal(c"limit"));
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
-                    return;
-                }
-                maximum_matches = value.get_number(None) as i32;
-            }
-            sequence = dictionary.find_value(b"matchseq").is_some();
+            options
         }
-        let Some(mut output) = (*result).alloc_list(if positions { 3 } else { -1 }) else {
-            return;
-        };
-        if positions {
-            for _ in 0..3 {
-                output.append_new_list(-1);
-            }
-        }
-        fuzzy_match_in_list(
-            (*arguments).list_ptr(),
-            (*arguments.add(1)).text_ptr(),
-            key,
-            &mut callback,
-            &mut output,
-            ListMatchOptions {
-                sequence,
-                positions,
-                maximum_matches,
-            },
-        );
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_f_matchfuzzy(
-    arguments: *mut crate::value::Value,
-    result: *mut crate::value::Value,
-    _data: *mut c_void,
-) {
-    // SAFETY: Caller forwards valid Vimscript builtin `arguments` and `result` pointers.
-    unsafe {
-        do_fuzzymatch(arguments, result, false);
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_f_matchfuzzypos(
-    arguments: *mut crate::value::Value,
-    result: *mut crate::value::Value,
-    _data: *mut c_void,
-) {
-    // SAFETY: Caller forwards valid Vimscript builtin `arguments` and `result` pointers.
-    unsafe {
-        do_fuzzymatch(arguments, result, true);
-    }
-}
+        None => (TextOf::Nothing, 0, false),
+    };
+    let mut matcher = ListMatcher {
+        pattern: pattern.to_bytes(),
+        sequence,
+        items: Vec::new(),
+        positions: Vec::new(),
+        places: [0; MAX],
+    };
+    match_items(&mut matcher, &needed[0], &text_of, limit);
+    free_callback(&mut text_of);
 
-crate::foundations::layout!(
-    reovim_foundations_fuzzy_layout,
-    StringMatch {
-        index,
-        string,
-        score
-    },
-    Item {
-        index,
-        value,
-        score,
-        positions,
-        pattern,
-        text,
-        allocated,
-        start
-    },
-    MatchState {
-        needle_length,
-        haystack_length,
-        lower_needle,
-        lower_haystack,
-        bonus
+    let ListMatcher {
+        mut items,
+        positions: places,
+        ..
+    } = matcher;
+    items.sort_unstable_by(|a, b| {
+        compare_fuzzy_items(
+            a.matched.score,
+            a.index,
+            a.matched.exact,
+            b.matched.score,
+            b.index,
+            b.matched.exact,
+        )
+    });
+    let Some(mut output) = result.alloc_list(if positions { 3 } else { -1 }) else {
+        return;
+    };
+    let output: &mut List = &mut output;
+    let values = items.iter().map(|item| item.value);
+    if !positions {
+        output.extend(values);
+        return;
     }
-);
+    output.append_new_list(-1).extend(values);
+    let found = output.append_new_list(-1);
+    for item in &items {
+        let places = &places[item.matched.positions.clone()];
+        let list = found.append_new_list(-3);
+        for &place in places {
+            list.append_number(i64::from(place));
+        }
+    }
+    let scores = output.append_new_list(-1);
+    for item in &items {
+        scores.append_number(i64::from(item.matched.score));
+    }
+}
+pub fn reovim_f_matchfuzzy(args: &mut [Value], result: &mut Value) {
+    do_fuzzymatch(args, result, false);
+}
+pub fn reovim_f_matchfuzzypos(args: &mut [Value], result: &mut Value) {
+    do_fuzzymatch(args, result, true);
+}
 
 #[cfg(test)]
 mod tests {
@@ -1339,29 +1004,6 @@ mod tests {
         assert_eq!(accumulate_fuzzy_score(i32::MAX - 5, 10), i32::MAX);
         assert_eq!(accumulate_fuzzy_score(i32::MIN + 5, -10), i32::MIN + 1);
         assert_eq!(accumulate_fuzzy_score(0, -100), -100);
-    }
-
-    #[test]
-    fn compare_string_match_keys_sorts_special_functions_last() {
-        use core::cmp::Ordering;
-        assert_eq!(
-            compare_string_match_keys(true, false, 10, 1, true, 999, 0),
-            Ordering::Less
-        );
-        assert_eq!(
-            compare_string_match_keys(true, true, 999, 0, false, 10, 1),
-            Ordering::Greater
-        );
-        // Non-function mode ignores special `<...>` prefix.
-        assert_eq!(
-            compare_string_match_keys(false, true, 999, 0, false, 10, 1),
-            Ordering::Less
-        );
-        // Tie-breaker by ascending index.
-        assert_eq!(
-            compare_string_match_keys(false, false, 50, 2, false, 50, 7),
-            Ordering::Less
-        );
     }
 
     #[test]
