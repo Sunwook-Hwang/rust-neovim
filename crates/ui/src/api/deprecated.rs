@@ -14,7 +14,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_state::script::keyset::KeyDict_empty as EmptyOptions;
+use reovim_state::script::{api_object::ApiArena, keyset::KeyDict_empty as EmptyOptions};
 const NIL: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
@@ -443,6 +443,7 @@ fn atomic(id: u64, calls: Array, mut a: Option<&mut Arena>, e: &mut Error) -> Ar
         };
         let call_items = helpers::array_items(&calls);
         let mut failed_idx = 0usize;
+        let mut scratch = None;
         let mut malformed = false;
         for (i, item) in call_items.iter().enumerate() {
             failed_idx = i;
@@ -463,14 +464,17 @@ fn atomic(id: u64, calls: Array, mut a: Option<&mut Arena>, e: &mut Error) -> Ar
                 malformed = true;
                 break;
             };
-            let handler = dispatch::reovim_api_dispatch_native(name.data, name.size, &mut nested);
+            let handler = dispatch::lookup(helpers::string_bytes(name), &mut nested);
             if nested.kind != -1 {
                 break;
             }
             let result = handler.function.expect("resolved API handler")(
                 id,
-                *args,
-                helpers::arena_ptr(a.as_deref_mut()),
+                args,
+                match a.as_deref_mut() {
+                    Some(arena) => arena,
+                    None => scratch.get_or_insert_with(ApiArena::new).arena_mut(),
+                },
                 &mut nested,
             );
             if nested.kind != -1 {

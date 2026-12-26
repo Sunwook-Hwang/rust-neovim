@@ -1,46 +1,27 @@
 //! Generated readonly length/discriminator buckets are interpreted directly in Rust.
-use super::helpers;
+use super::{
+    dispatch_retired::{REOVIM_API_METHOD_POSITIONS, REOVIM_API_METHOD_RANGES, method_handlers},
+    helpers,
+};
 use crate::decoration::ApiError as Error;
 use crate::event::unpacker::Handler;
-use core::ptr;
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C" fn lookup(name: *const u8, n: usize, err: *mut Error) -> Handler {
-    unsafe {
-        let positions = &super::dispatch_retired::REOVIM_API_METHOD_POSITIONS;
-        let ranges = &super::dispatch_retired::REOVIM_API_METHOD_RANGES;
-        let methods = &super::dispatch_retired::method_handlers.0;
-        if n > 0 && n < positions.len() {
-            let pos = positions[n] as usize;
-            assert!(pos < n);
-            let character = *name.add(pos) as usize;
-            if character < 128 {
-                let [low, high] = ranges[n][character];
-                assert!(high as usize <= methods.len());
-                let query = core::slice::from_raw_parts(name, n);
-                for i in low..high {
-                    let method = methods[i as usize];
-                    if query == core::slice::from_raw_parts(method.name, n) {
-                        return method;
-                    }
-                }
-            }
-        }
-        let text = if n == 0 || name.is_null() {
-            &b"<empty>"[..]
-        } else {
-            helpers::truncate_at_nul(core::slice::from_raw_parts(name, n))
-        };
-        let mut message = Vec::with_capacity(b"Invalid method: ".len() + text.len());
-        message.extend_from_slice(b"Invalid method: ");
-        message.extend_from_slice(text);
-        helpers::set_error(&mut *err, 0, &message);
-        Handler {
-            name: ptr::null(),
-            function: None,
-            fast: false,
-            allocated: false,
-        }
+
+/// The handler of the request `name`. An unknown name is an error and gives a handler without a function.
+pub fn lookup(name: &[u8], err: &mut Error) -> Handler {
+    let position = REOVIM_API_METHOD_POSITIONS.get(name.len());
+    if let Some(&byte) = position.and_then(|&position| name.get(position as usize))
+        && let Some(&[low, high]) = REOVIM_API_METHOD_RANGES[name.len()].get(byte as usize)
+        && let Some(method) = method_handlers[low as usize..high as usize]
+            .iter()
+            .find(|method| method.name == name)
+    {
+        return *method;
     }
+    let text = if name.is_empty() {
+        &b"<empty>"[..]
+    } else {
+        helpers::truncate_at_nul(name)
+    };
+    helpers::set_error(err, 0, &[b"Invalid method: ", text].concat());
+    Handler::default()
 }
-pub use self::lookup as reovim_api_dispatch_native;

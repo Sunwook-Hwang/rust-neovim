@@ -145,7 +145,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
     pub fn reovim_upcall_l6u_syn_get_info(a0: *mut i32) -> i32;
@@ -267,9 +266,6 @@ mod ui_client_test_stubs {
     }
     pub fn reovim_upcall_l6u_cl_event_raw_line(_: &GridEvent) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(_: CV) -> B {
-        false
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(_: CV) -> B {
         false
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(_: S, _: I) {}

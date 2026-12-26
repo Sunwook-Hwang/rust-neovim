@@ -35,47 +35,16 @@ use core::{
 };
 use reovim_state::typed_refs::{BufferTag, LiveBufferMut, LiveWindow, buf, win};
 
-pub use reovim_state::script::keyset::KeyDict_get_ns as NamespaceOptions;
-pub use reovim_state::script::keyset::KeyDict_runtime as RuntimeOptions;
-pub use reovim_state::script::keyset::{
-    KeyDict_context as ContextOptions, KeyDict_empty as EmptyOptions,
-    KeyDict_get_highlight as GetHighlight,
-};
-#[repr(C)]
-pub struct EchoOptions {
-    pub present: u64,
-    pub err: bool,
-    pub verbose: bool,
-    pub truncate: bool,
-    pub kind: String,
-    pub id: Object,
-    pub title: String,
-    pub status: String,
-    pub percent: i64,
-    pub source: String,
-    pub data: Dict,
-}
-impl Default for EchoOptions {
-    fn default() -> Self {
-        Self {
-            present: 0,
-            err: false,
-            verbose: false,
-            truncate: false,
-            kind: helpers::empty_string(),
-            id: helpers::nil(),
-            title: helpers::empty_string(),
-            status: helpers::empty_string(),
-            percent: 0,
-            source: helpers::empty_string(),
-            data: helpers::empty_dict(),
-        }
-    }
-}
 pub use reovim_state::script::keyset::KeyDict_complete_set as CompleteOptions;
 pub use reovim_state::script::keyset::KeyDict_eval_statusline as StatuslineOptions;
+pub use reovim_state::script::keyset::KeyDict_get_ns as NamespaceOptions;
 pub use reovim_state::script::keyset::KeyDict_open_term as TerminalOptions;
 pub use reovim_state::script::keyset::KeyDict_redraw as RedrawOptions;
+pub use reovim_state::script::keyset::KeyDict_runtime as RuntimeOptions;
+pub use reovim_state::script::keyset::{
+    KeyDict_context as ContextOptions, KeyDict_echo_opts as EchoOptions,
+    KeyDict_empty as EmptyOptions, KeyDict_get_highlight as GetHighlight,
+};
 #[repr(C)]
 pub struct Stats {
     pub fsync: i64,
@@ -1605,7 +1574,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             reovim_base::editor_globals::msg_didany(),
         );
         let mut needs_clear = !history;
-        if opts.truncate {
+        if opts._truncate {
             reovim_base::editor_globals::adjust_no_wait_return(1);
             reovim_base::editor_globals::set_lines_left(0);
             reovim_base::editor_globals::set_msg_didany(true);
@@ -1620,7 +1589,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             &mut data,
             &mut needs_clear,
         );
-        if opts.truncate {
+        if opts._truncate {
             reovim_base::editor_globals::set_msg_no_more(false);
             reovim_base::editor_globals::set_msg_didany(saved_any);
             reovim_base::editor_globals::set_lines_left(saved_lines);

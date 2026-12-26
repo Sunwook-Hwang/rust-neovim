@@ -35,7 +35,7 @@ pub use reovim_state::script::keyset::{self, bits as keydict_masks};
 
 #[cfg(test)]
 mod keydict_masks_tests {
-    use super::{dispatch_retired, keydict_masks, keyset::KeyDict};
+    use super::{keydict_masks, keyset, keyset::KeyDict};
 
     /// What opening `key` in an empty struct leaves in its record of given keys.
     fn opened<K: KeyDict + Default>(key: &[u8], given: fn(&K) -> u64) -> u64 {
@@ -53,10 +53,7 @@ mod keydict_masks_tests {
             (b"filetype", keydict_masks::option::BIT_FILETYPE),
         ];
         for &(name, mask) in option_cases {
-            assert_eq!(
-                mask,
-                opened::<dispatch_retired::KeyDict_option>(name, |k| k.present)
-            );
+            assert_eq!(mask, opened::<keyset::KeyDict_option>(name, |k| k.present));
         }
 
         let keymap_cases: &[(&[u8], u64)] = &[
@@ -74,39 +71,36 @@ mod keydict_masks_tests {
             ),
         ];
         for &(name, mask) in keymap_cases {
-            assert_eq!(
-                mask,
-                opened::<dispatch_retired::KeyDict_keymap>(name, |k| k.present)
-            );
+            assert_eq!(mask, opened::<keyset::KeyDict_keymap>(name, |k| k.present));
         }
 
         assert_eq!(
             keydict_masks::create_augroup::BIT_CLEAR,
-            opened::<dispatch_retired::KeyDict_create_augroup>(b"clear", |k| k.present)
+            opened::<keyset::KeyDict_create_augroup>(b"clear", |k| k.present)
         );
         assert_eq!(
             keydict_masks::cmd_mods_filter::BIT_PATTERN,
-            opened::<dispatch_retired::KeyDict_cmd_mods_filter>(b"pattern", |k| k.present)
+            opened::<keyset::KeyDict_cmd_mods_filter>(b"pattern", |k| k.present)
         );
         assert_eq!(
             keydict_masks::win_config::BIT__CMDLINE_OFFSET,
-            opened::<dispatch_retired::KeyDict_win_config>(b"_cmdline_offset", |k| k.present)
+            opened::<keyset::KeyDict_win_config>(b"_cmdline_offset", |k| k.present)
         );
         assert_eq!(
             keydict_masks::set_extmark::BIT__SUBPRIORITY,
-            opened::<dispatch_retired::KeyDict_set_extmark>(b"_subpriority", |k| k.present)
+            opened::<keyset::KeyDict_set_extmark>(b"_subpriority", |k| k.present)
         );
         assert_eq!(
             keydict_masks::user_command::BIT_REGISTER,
-            opened::<dispatch_retired::KeyDict_user_command>(b"register", |k| k.present)
+            opened::<keyset::KeyDict_user_command>(b"register", |k| k.present)
         );
         assert_eq!(
             keydict_masks::cmd::BIT_NEXTCMD,
-            opened::<dispatch_retired::KeyDict_cmd>(b"nextcmd", |k| k.present)
+            opened::<keyset::KeyDict_cmd>(b"nextcmd", |k| k.present)
         );
         assert_eq!(
             keydict_masks::cmd_mods::BIT_SPLIT,
-            opened::<dispatch_retired::KeyDict_cmd_mods>(b"split", |k| k.present)
+            opened::<keyset::KeyDict_cmd_mods>(b"split", |k| k.present)
         );
     }
 }

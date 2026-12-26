@@ -1,7 +1,6 @@
 //! Compile-time signature verification for all L6 `api` downcalls (C5d, `R1b`).
 use crate::allocation::Arena;
 use crate::api::upcall_exports as defs;
-use crate::event::unpacker::Dispatch;
 use crate::event::unpacker::Handler;
 use crate::script::ScriptEngine;
 use crate::script::api_object::ApiArray as Array;
@@ -63,15 +62,12 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_vim_to_object_native,
     rust(&mut Value, Option<&mut Arena>, bool) -> Object
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, (*const u8, usize, E) -> Handler);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, rust (&[u8], &mut Error) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_describe_ns_native, (i32, *const u8) -> *const u8);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_parse_virt_text, (Array, E, *mut i32) -> NativeVec<VirtChunk>);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (NativeVec<VirtChunk>, bool, A) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_get_mode, () -> Option<Dispatch>);
-check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_paste, () -> Option<Dispatch>);
-check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_ui_try_resize, () -> Option<Dispatch>);
 check_upcall_l6a!(reovim_upcall_l6a_hl_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String);

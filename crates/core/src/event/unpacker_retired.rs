@@ -2,10 +2,7 @@
 use super::unpacker::{Parser, UiHandler};
 pub(super) use crate::mpack::parse;
 use crate::script::api_object::ApiError as Error;
-pub(super) use crate::upcalls_l6_ui::{
-    reovim_upcall_l6u_is_grid_line_handler as is_grid_line_handler,
-    reovim_upcall_l6u_is_redraw_handler as is_redraw_handler,
-};
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_is_grid_line_handler as is_grid_line_handler;
 
 #[inline]
 pub(super) fn ui_client_get_redraw_handler(name: &[u8], error: Option<&mut Error>) -> UiHandler {

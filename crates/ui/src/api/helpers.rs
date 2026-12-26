@@ -767,6 +767,24 @@ fn static_name(name: &'static CStr) -> String {
     }
 }
 
+/// Why a call may not change text now, or `None` when it may. `allow_cmdwin` is for the calls that
+/// work while the command-line window is open.
+pub fn change_refusal(allow_cmdwin: bool) -> Option<&'static CStr> {
+    use crate::{command::ex_docmd_retired::expr_map_locked, startup::globals_retired::textlock};
+    use reovim_base::errors::{E_CMDWIN, E_TEXTLOCK};
+    if !allow_cmdwin {
+        let in_cmdwin = reovim_base::editor_globals::cmdwin_type() != 0;
+        return crate::completion::ex_getln_retired::c_text_locked().then_some(if in_cmdwin {
+            E_CMDWIN
+        } else {
+            E_TEXTLOCK
+        });
+    }
+    // SAFETY: `textlock` is a counter that only the main thread reads and writes.
+    let locked = unsafe { *textlock.get().cast_const().cast::<i32>() } != 0;
+    (locked || expr_map_locked()).then_some(E_TEXTLOCK)
+}
+
 /// A dict of the keys that are set in `options`, allocated in `arena`.
 pub(crate) fn key_to_dict(options: &dyn KeyDict, arena: Option<&mut Arena>) -> Dict {
     let mut pairs = Slots::pairs(arena, options.key_count());
@@ -1546,7 +1564,7 @@ mod tests {
 
     #[test]
     fn option_struct_opens_its_fields_by_key() {
-        use crate::api::dispatch_retired::KeyDict_cmd_mods_filter;
+        use crate::api::keyset::KeyDict_cmd_mods_filter;
         let mut filter = KeyDict_cmd_mods_filter::default();
         assert!(filter.open(b"patter").is_none());
         filter.visit_set(&mut |name, _| panic!("{name:?} is not set"));

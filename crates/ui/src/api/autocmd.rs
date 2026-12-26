@@ -4,6 +4,7 @@ use super::{
     helpers,
     keydict_masks::{clear_autocmds, create_augroup, create_autocmd, exec_autocmds, get_autocmds},
 };
+pub use crate::value::abi_types::{Command, Commands, Pattern};
 use crate::{
     allocation::Arena,
     decoration::{
@@ -16,20 +17,10 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 pub use reovim_state::script::keyset::KeyDict_clear_autocmds as ClearOptions;
+pub use reovim_state::script::keyset::KeyDict_create_augroup as GroupOptions;
 pub use reovim_state::script::keyset::KeyDict_create_autocmd as CreateOptions;
 pub use reovim_state::script::keyset::KeyDict_exec_autocmds as ExecOptions;
 pub use reovim_state::script::keyset::KeyDict_get_autocmds as GetOptions;
-#[repr(C)]
-pub struct GroupOptions {
-    pub present: u64,
-    pub clear: bool,
-}
-impl GroupOptions {
-    fn should_clear(&self) -> bool {
-        self.present & create_augroup::BIT_CLEAR == 0 || self.clear
-    }
-}
-pub use crate::value::abi_types::{Command, Commands, Pattern};
 const NUM_EVENTS: i32 = 145;
 const NUM_EVENTS_USIZE: usize = NUM_EVENTS as usize;
 const AUGROUP_DEFAULT: i32 = -1;
@@ -445,7 +436,7 @@ fn group_del_id(id: i64, e: &mut Error) {
 }
 
 fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> i64 {
-    let clear = o.should_clear();
+    let clear = !o.has(create_augroup::BIT_CLEAR) || o.clear;
     let old = helpers::sctx(channel);
     // SAFETY: Main-thread augroup creation with valid NUL-terminated `ApiString` `name`;
     // restores the prior script context when `augroup_add` succeeds.

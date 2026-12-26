@@ -827,11 +827,6 @@ const _: () = {
         unsafe extern "C-unwind" fn(*const c_void) -> bool
     );
     check_upcall_l6_ui!(
-        reovim_upcall_l6u_is_redraw_handler,
-        l6u,
-        unsafe extern "C-unwind" fn(*const c_void) -> bool
-    );
-    check_upcall_l6_ui!(
         reovim_upcall_l6g_comp_syn_init,
         l6g,
         unsafe extern "C-unwind" fn()

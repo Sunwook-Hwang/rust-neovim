@@ -73,9 +73,10 @@ pub(crate) fn reovim_rpc_api(
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: `array`, `arena`, `result`, and `call` are valid on the editor main thread.
+    let mut object = call(INTERNAL_ID, &array, arena.arena_mut(), &mut error);
+    // SAFETY: the text of an error is null or NUL-terminated, and `return_allocated` says that the
+    // caller owns `object`.
     unsafe {
-        let mut object = call(INTERNAL_ID, array, arena.as_mut_ptr(), &mut error);
         if error.kind != -1 {
             let msg = if error.message.is_null() {
                 c""

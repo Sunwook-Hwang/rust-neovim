@@ -69,7 +69,7 @@ fn main() {
         fs::write(out_dir.join("api_metadata.bin"), b"").expect("write empty api_metadata.bin");
         fs::write(
             out_dir.join("api_dispatch_wrappers.rs"),
-            "#[unsafe(no_mangle)]\npub static method_handlers: SyncHandlers<0> = SyncHandlers([]);\npub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\npub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n",
+            "pub static method_handlers: [Handler; 0] = [];\npub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\npub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n",
         )
         .expect("write stub api_dispatch_wrappers.rs");
     }

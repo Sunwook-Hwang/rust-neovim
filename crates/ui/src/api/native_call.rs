@@ -3,7 +3,7 @@
 //! internal channel.
 
 #[cfg(not(test))]
-use crate::api::dispatch::reovim_api_dispatch_native;
+use crate::api::dispatch::lookup;
 #[cfg(not(test))]
 use crate::api::helpers::{OwnedObject, take_error_message};
 #[cfg(not(test))]
@@ -40,8 +40,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: `name` is `len` readable bytes; `err` is local.
-    let handler = unsafe { reovim_api_dispatch_native(name.as_ptr(), name.len(), &mut err) };
+    let handler = lookup(name.as_bytes(), &mut err);
     if err.kind != -1 {
         return Err(take_error_message(&mut err, "API call failed"));
     }
@@ -50,8 +49,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     };
     let mut arena = ApiArena::new();
     let array = arena.array(args);
-    // SAFETY: the arguments live in `arena` until after the call; `err` is local.
-    let result = unsafe { function(LUA_INTERNAL_CALL, array, arena.as_mut_ptr(), &mut err) };
+    let result = function(LUA_INTERNAL_CALL, &array, arena.arena_mut(), &mut err);
     let out = if err.kind != -1 {
         Err(take_error_message(&mut err, "API call failed"))
     } else {

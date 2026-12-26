@@ -2,12 +2,12 @@
 use super::grid_row::{Cell, GridRow};
 use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
-    K_ERROR_TYPE_VALIDATION, is_grid_line_handler, is_redraw_handler, parse as mpack_parse,
+    K_ERROR_TYPE_VALIDATION, is_grid_line_handler, parse as mpack_parse,
     parser_init as mpack_parser_init, ui_client_get_redraw_handler,
 };
 use crate::mpack::{Token, TokenData, UnpackerReader as Reader, Value, read_slice, rtoken_slice};
 use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_dispatch_native as reovim_api_dispatch_native,
+    reovim_upcall_l6a_reovim_api_dispatch_native as find_api_handler,
     reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error as reovim_api_indirect_reovim_unpacker_error,
 };
 use crate::{
@@ -33,7 +33,8 @@ const STR: i32 = 10;
 const EXT: i32 = 11;
 pub use crate::mpack::{Node, NodeData as Data, Parser, Walk};
 pub use crate::value::abi_types::UiClientHandler as UiHandler;
-pub type Dispatch = unsafe extern "C" fn(u64, Array, *mut Arena, *mut Error) -> Object;
+/// Checks the arguments of a request, runs it and gives its result. The arena owns the result.
+pub type Dispatch = fn(u64, &Array, &mut Arena, &mut Error) -> Object;
 pub type UiDispatch = unsafe extern "C" fn(Array);
 
 #[inline]
@@ -48,24 +49,23 @@ fn default_parser() -> Parser {
         items: [Node::default(); crate::mpack::MPACK_MAX_OBJECT_DEPTH as usize + 1],
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// The requests that the channel does not treat like every other one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    #[default]
+    Call,
+    GetMode,
+    Paste,
+    ResizeUi,
+    Redraw,
+}
+#[derive(Clone, Copy, Default)]
 pub struct Handler {
-    pub name: *const u8,
+    pub name: &'static [u8],
     pub function: Option<Dispatch>,
     pub fast: bool,
     pub allocated: bool,
-}
-impl Default for Handler {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            name: ptr::null(),
-            function: None,
-            fast: false,
-            allocated: false,
-        }
-    }
+    pub role: Role,
 }
 /// A decoded `grid_line` event: grid, row and start column, then the cells.
 #[derive(Default)]
@@ -758,15 +758,12 @@ fn header(u: &mut Unpacker) -> bool {
                     if (t.length as usize) < u.method_len {
                         return Err(1);
                     }
-                    u.handler = reovim_api_dispatch_native(
-                        if t.length == 0 {
-                            c"".as_ptr().cast()
-                        } else {
-                            t.data.chunk_ptr
-                        },
-                        t.length as usize,
-                        &mut u.unpack_error,
-                    );
+                    let name = if t.length == 0 {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(t.data.chunk_ptr, t.length as usize)
+                    };
+                    u.handler = find_api_handler(name, &mut u.unpack_error);
                 }
                 Ok(())
             });
@@ -926,12 +923,7 @@ pub unsafe extern "C" fn reovim_unpacker_advance(p: *mut Unpacker) -> bool {
             if !header(&mut *p) {
                 return false;
             }
-            if (*p).kind == 2
-                && (*p)
-                    .handler
-                    .function
-                    .is_some_and(|f| is_redraw_handler(f as *const c_void))
-            {
+            if (*p).kind == 2 && (*p).handler.role == Role::Redraw {
                 (*p).kind = 3;
                 (*p).state = 10;
             } else {

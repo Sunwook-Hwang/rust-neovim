@@ -6,8 +6,6 @@ use crate::runtime_rs::uv::error::UvError;
 use crate::script::api_own::{clear_error, free_value};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
 use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_handle_nvim_get_mode, reovim_upcall_l6a_handle_nvim_paste,
-    reovim_upcall_l6a_handle_nvim_ui_try_resize,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data,
     reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error,
@@ -611,12 +609,6 @@ fn parse(live: LiveChannel<'_>) {
         }
     }
 }
-fn same(a: Option<unpacker::Dispatch>, b: Option<unpacker::Dispatch>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => ptr::fn_addr_eq(a, b),
-        _ => false,
-    }
-}
 fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
     assert!(matches!(p.kind, RPC_REQUEST | RPC_NOTIFICATION));
     let ch = live.as_ptr();
@@ -640,12 +632,9 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
         channel::incref(ch);
         let route = classify_dispatch(
             p.handler.fast,
-            same(p.handler.function, reovim_upcall_l6a_handle_nvim_get_mode()),
+            p.handler.role == unpacker::Role::GetMode,
             input_blocking(),
-            same(
-                p.handler.function,
-                reovim_upcall_l6a_handle_nvim_ui_try_resize(),
-            ),
+            p.handler.role == unpacker::Role::ResizeUi,
         );
         match route {
             DispatchRoute::BeforeBlocking => {
@@ -693,10 +682,11 @@ unsafe extern "C" fn request_event(argv: *mut *mut c_void) {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let (closed, ch_id) = live.with(|c| (c.rpc.closed.get(), c.id));
         if !closed {
+            let e = &mut *e;
             let mut result = handler.function.expect("validated handler")(
                 ch_id,
-                e.args,
-                &raw mut e.arena,
+                &e.args,
+                &mut e.arena,
                 &mut err,
             );
             if e.kind == RPC_REQUEST || err.kind != -1 {
@@ -964,9 +954,9 @@ fn serialize_response(
     result: &mut Object,
 ) {
     if err.kind != -1 && kind == RPC_NOTIFICATION {
-        // SAFETY: `err` holds a live `ApiError` and `reovim_upcall_l6a_handle_nvim_paste` returns the static paste handler.
+        // SAFETY: `err` holds a live `ApiError` whose message is null or NUL-terminated.
         let handled = unsafe {
-            if same(handler.function, reovim_upcall_l6a_handle_nvim_paste()) {
+            if handler.role == unpacker::Role::Paste {
                 crate::message::semsg_fmt(
                     c"paste: %s",
                     &[crate::message::FormatArg::from_ptr(err.message)],

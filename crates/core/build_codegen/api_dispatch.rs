@@ -940,44 +940,45 @@ pub fn render_keydict_masks_rs(keysets: &[KeysetDef]) -> String {
 }
 
 #[allow(dead_code)]
-pub fn render_api_dispatch_wrappers_rs(model: &ApiDispatchModel) -> String {
-    render_api_dispatch_wrappers_rs_with_resolver(model, &DirectSymbolIndex::empty())
-}
-
 pub fn render_api_dispatch_wrappers_rs_with_resolver(
     model: &ApiDispatchModel,
     resolver: &DirectSymbolIndex,
 ) -> String {
     let mut code = String::new();
-    let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
 
     // 1. `handle_<name>` functions
     for f in &model.functions {
         if f.impl_name.is_some() || !f.remote {
             continue;
         }
-        emit_handle_fn(&mut code, f, &mut extern_fns);
+        let entry = resolver
+            .resolve_any_fn(&f.name)
+            .unwrap_or_else(|| panic!("{}: no API entry with this name", f.name));
+        emit_handle_fn(&mut code, f, entry);
     }
 
     // 2. `method_handlers`, `REOVIM_API_METHOD_POSITIONS`, `REOVIM_API_METHOD_RANGES`, `reovim_api_dispatch_host`
     let mh_len = model.method_handlers.len();
-    writeln!(
-        code,
-        "#[unsafe(no_mangle)]\npub static method_handlers: SyncHandlers<{mh_len}> = SyncHandlers(["
-    )
-    .unwrap();
+    writeln!(code, "pub static method_handlers: [Handler; {mh_len}] = [").unwrap();
     for h in &model.method_handlers {
         writeln!(
             code,
-            "    Handler {{ name: c\"{}\".as_ptr().cast(), function: Some(handle_{}), fast: {}, allocated: {} }},",
+            "    Handler {{ name: b\"{}\", function: Some(handle_{}), fast: {}, allocated: {}, role: Role::{} }},",
             escape_rust_cstr(&h.name),
             h.impl_name,
             h.fast,
-            h.ret_alloc
+            h.ret_alloc,
+            match h.impl_name.as_str() {
+                "nvim_get_mode" => "GetMode",
+                "nvim_paste" => "Paste",
+                "nvim_ui_try_resize" => "ResizeUi",
+                "ui_client_redraw" => "Redraw",
+                _ => "Call",
+            }
         )
         .unwrap();
     }
-    code.push_str("]);\n");
+    code.push_str("];\n");
 
     let pos_len = model.method_positions.len();
     write!(
@@ -1003,218 +1004,148 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     }
     code.push_str("];\n");
 
-    let header = render_extern_header_with_resolver(&extern_fns, resolver);
-    format!("{header}{code}")
+    code
 }
 
-fn emit_handle_fn(
-    code: &mut String,
-    f: &ApiFunction,
-    extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
-) {
+/// Writes `handle_<name>`: it checks the arguments of a msgpack-RPC request and calls the entry.
+fn emit_handle_fn(code: &mut String, f: &ApiFunction, entry: &FnSymbol) {
     let api_name = &f.name;
-    let handle_name = format!("handle_{api_name}");
     let nargs = f.parameters.len();
-
-    let mut extern_params = Vec::new();
-    let mut rust_call_args = Vec::new();
-
-    if f.receives_channel_id {
-        extern_params.push("u64".to_owned());
-        rust_call_args.push("channel_id".to_owned());
-    }
-    if f.receives_array_args {
-        extern_params.push("ApiArray".to_owned());
-        rust_call_args.push("args".to_owned());
-    }
-    for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
-        let j = i + 1;
-        let rt = real_type(raw_ty, false);
-        if rt.starts_with("KeyDict_") {
-            extern_params.push(format!("*mut {rt}"));
-            rust_call_args.push(format!("&mut arg_{j}"));
-        } else {
-            extern_params.push(c_api_type_to_rust(&rt));
-            rust_call_args.push(format!("arg_{j}"));
-        }
-    }
-    if f.receives_arena {
-        extern_params.push("*mut Arena".to_owned());
-        rust_call_args.push("arena".to_owned());
-    }
-    if f.has_lua_imp {
-        extern_params.push("*mut core::ffi::c_void".to_owned());
-        rust_call_args.push("core::ptr::null_mut()".to_owned());
-    }
-    if f.can_fail {
-        extern_params.push("*mut ApiError".to_owned());
-        rust_call_args.push("error".to_owned());
-    }
-
-    let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    extern_fns
-        .entry(api_name.clone())
-        .or_insert((extern_params, ret_rust_ty.clone()));
-
     writeln!(
         code,
-        "#[unsafe(no_mangle)]\n\
-         #[allow(unused_variables, unused_mut)]\n\
-         pub unsafe extern \"C\" fn {handle_name}(channel_id: u64, args: ApiArray, arena: *mut Arena, error: *mut ApiError) -> ApiObject {{\n\
-         \x20   unsafe {{"
+        "#[allow(unused_variables)]\n\
+         pub fn handle_{api_name}(channel_id: u64, args: &ApiArray, arena: &mut Arena, error: &mut ApiError) -> ApiObject {{"
     )
     .unwrap();
 
-    if !f.receives_array_args {
+    let mut call_args = Vec::new();
+    let mut params = entry.params.iter();
+    let mut next = || params.next().map_or("", String::as_str);
+    if f.receives_channel_id {
+        next();
+        call_args.push("channel_id".to_owned());
+    }
+    if f.receives_array_args {
+        next();
+        call_args.push("*args".to_owned());
+    } else {
+        let items: Vec<_> = (1..=nargs).map(|j| format!("item_{j}")).collect();
         writeln!(
             code,
-            "        if args.size != {nargs} {{\n\
-             \x20           return handle_arity_err(error, {nargs}, args.size);\n\
-             \x20       }}"
+            "    let [{}] = array_items(args) else {{ return handle_arity_err(error, {nargs}, args.size); }};",
+            items.join(", ")
         )
         .unwrap();
     }
 
     for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
         let j = i + 1;
-        let aty = real_type(raw_ty, false);
-        let exp = escape_rust_cstr(raw_ty);
-        let err_stmt = format!(
-            "return handle_arg_type_err(error, {j}, c\"{api_name}\".as_ptr().cast(), c\"{exp}\".as_ptr().cast());"
+        let ty = real_type(raw_ty, false);
+        let param = next();
+        let wrong = format!(
+            "return handle_arg_type_err(error, {j}, c\"{api_name}\", c\"{}\")",
+            escape_rust_cstr(raw_ty)
         );
-        if aty == "Object" {
-            writeln!(code, "        let arg_{j} = *args.items.add({i});").unwrap();
-        } else if aty.starts_with("KeyDict_") {
+        if ty.starts_with("KeyDict_") {
             writeln!(
                 code,
-                "        let mut arg_{j} = {aty}::default();\n\
-                 \x20       let item_{j} = *args.items.add({i});\n\
-                 \x20       if item_{j}.kind == 6 {{\n\
-                 \x20           if !super::helpers::dict_to_key(&mut arg_{j}, item_{j}.data.dict, &mut *error) {{ return nil_object(); }}\n\
-                 \x20       }} else if item_{j}.kind == 5 && item_{j}.data.array.size == 0 {{\n\
-                 \x20       }} else {{ {err_stmt} }}"
+                "    let mut arg_{j} = {ty}::default();\n\
+                 \x20   match options_argument(item_{j}, &mut arg_{j}, error) {{\n\
+                 \x20       Some(true) => {{}}\n\
+                 \x20       Some(false) => return nil_object(),\n\
+                 \x20       None => {wrong},\n\
+                 \x20   }}"
             )
             .unwrap();
-        } else if matches!(aty.as_str(), "Buffer" | "Window" | "Tabpage") {
-            let kind_id = match aty.as_str() {
-                "Buffer" => 8,
-                "Window" => 9,
-                "Tabpage" => 10,
-                _ => unreachable!(),
-            };
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: i32 = if (item_{j}.kind == {kind_id} || item_{j}.kind == 2) && item_{j}.data.integer >= 0 {{\n\
-                 \x20           item_{j}.data.integer as i32\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else if aty == "Boolean" {
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: bool = if item_{j}.kind == 1 {{\n\
-                 \x20           item_{j}.data.boolean\n\
-                 \x20       }} else if item_{j}.kind == 2 && item_{j}.data.integer >= 0 {{\n\
-                 \x20           (item_{j}.data.integer as i32) != 0\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else if aty == "Float" {
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: f64 = if item_{j}.kind == 3 {{\n\
-                 \x20           item_{j}.data.floating\n\
-                 \x20       }} else if item_{j}.kind == 2 {{\n\
-                 \x20           item_{j}.data.integer as f64\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else if aty == "Dict" {
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: ApiDict = if item_{j}.kind == 6 {{\n\
-                 \x20           item_{j}.data.dict\n\
-                 \x20       }} else if item_{j}.kind == 5 && item_{j}.data.array.size == 0 {{\n\
-                 \x20           ApiDict {{ size: 0, capacity: 0, items: core::ptr::null_mut() }}\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else {
-            let (kind_id, rust_ty, field) = match aty.as_str() {
-                "Integer" => (2, "i64", "integer"),
-                "String" => (4, "ApiString", "string"),
-                "Array" => (5, "ApiArray", "array"),
-                "LuaRef" => (7, "i32", "lua_ref"),
-                other => panic!("unexpected handle arg type {other} in {handle_name}"),
-            };
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: {rust_ty} = if item_{j}.kind == {kind_id} {{ item_{j}.data.{field} }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
+            call_args.push(lend(&format!("arg_{j}"), param));
+            continue;
         }
+        let reader = match ty.as_str() {
+            "Object" => {
+                call_args.push(format!("*item_{j}"));
+                continue;
+            }
+            "Buffer" => "handle_argument::<8>",
+            "Window" => "handle_argument::<9>",
+            "Tabpage" => "handle_argument::<10>",
+            "Boolean" => "boolean_argument",
+            "Integer" => "integer_argument",
+            "Float" => "float_argument",
+            "String" => "string_argument",
+            "Array" => "array_argument",
+            "Dict" => "dict_argument",
+            "LuaRef" => "reference_argument",
+            other => panic!("unexpected argument type {other} in {api_name}"),
+        };
+        writeln!(
+            code,
+            "    let Some(arg_{j}) = {reader}(item_{j}) else {{ {wrong}; }};"
+        )
+        .unwrap();
+        call_args.push(format!("arg_{j}"));
+    }
+    if f.textlock || f.textlock_allow_cmdwin {
+        writeln!(
+            code,
+            "    if handle_check_textlock(error, {}) {{ return nil_object(); }}",
+            !f.textlock
+        )
+        .unwrap();
     }
 
-    if f.textlock {
-        code.push_str(
-            "        if handle_check_textlock(error, false) {\n\
-             \x20           return nil_object();\n\
-             \x20       }\n",
-        );
-    } else if f.textlock_allow_cmdwin {
-        code.push_str(
-            "        if handle_check_textlock(error, true) {\n\
-             \x20           return nil_object();\n\
-             \x20       }\n",
+    let returns = real_type(&f.return_type, false);
+    if f.receives_arena {
+        next();
+        let again = returns.starts_with("KeyDict_");
+        call_args.push(
+            if again {
+                "Some(&mut *arena)"
+            } else {
+                "Some(arena)"
+            }
+            .to_owned(),
         );
     }
-
-    let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
-    let ret_rt = real_type(&f.return_type, false);
-    if ret_rust_ty == "()" {
-        writeln!(code, "        {call_expr};").unwrap();
-        if f.can_fail {
-            code.push_str("        if (*error).kind != -1 { return nil_object(); }\n");
-        }
-        code.push_str("        nil_object()\n");
-    } else if ret_rt == "Object" && !f.can_fail {
-        writeln!(code, "        {call_expr}").unwrap();
-    } else {
-        writeln!(code, "        let mut rv = {call_expr};").unwrap();
-        if f.can_fail {
-            code.push_str("        if (*error).kind != -1 { return nil_object(); }\n");
-        }
-        if ret_rt.starts_with("KeyDict_") {
-            writeln!(
-                code,
-                "        let d = super::helpers::key_to_dict(&rv, arena.as_mut());\n\
-                 \x20       ApiObject {{ kind: 6, data: ApiData {{ dict: d }} }}"
-            )
-            .unwrap();
-        } else {
-            let wrap = match ret_rt.as_str() {
-                "Boolean" => "ApiObject { kind: 1, data: ApiData { boolean: rv } }",
-                "Integer" | "HLGroupID" => "ApiObject { kind: 2, data: ApiData { integer: rv } }",
-                "Float" => "ApiObject { kind: 3, data: ApiData { floating: rv } }",
-                "String" => "ApiObject { kind: 4, data: ApiData { string: rv } }",
-                "Array" => "ApiObject { kind: 5, data: ApiData { array: rv } }",
-                "Dict" => "ApiObject { kind: 6, data: ApiData { dict: rv } }",
-                "LuaRef" => "ApiObject { kind: 7, data: ApiData { lua_ref: rv } }",
-                "Buffer" => "ApiObject { kind: 8, data: ApiData { integer: rv as i64 } }",
-                "Window" => "ApiObject { kind: 9, data: ApiData { integer: rv as i64 } }",
-                "Tabpage" => "ApiObject { kind: 10, data: ApiData { integer: rv as i64 } }",
-                "Object" => "rv",
-                other => panic!("unexpected return type {other} in {handle_name}"),
-            };
-            writeln!(code, "        {wrap}").unwrap();
-        }
+    if f.has_lua_imp {
+        next();
+        call_args.push("None".to_owned());
     }
-    code.push_str("    }\n}\n");
+    if f.can_fail {
+        call_args.push("error".to_owned());
+    }
+    let call = format!(
+        "{}::{}({})",
+        entry.mod_path,
+        entry.rust_name,
+        call_args.join(", ")
+    );
+    if returns == "void" {
+        writeln!(code, "    {call};\n    nil_object()\n}}").unwrap();
+        return;
+    }
+    if returns == "Object" && !f.can_fail {
+        writeln!(code, "    {call}\n}}").unwrap();
+        return;
+    }
+    writeln!(code, "    let result = {call};").unwrap();
+    if f.can_fail {
+        code.push_str("    if error.kind != -1 { return nil_object(); }\n");
+    }
+    let value = match returns.as_str() {
+        "Object" => "result",
+        "Boolean" => "helpers::boolean(result)",
+        "Integer" | "HLGroupID" => "helpers::integer(result)",
+        "Float" => "KeyValue::Float(result).into_object()",
+        "String" | "Array" | "Dict" => "result.into()",
+        "Buffer" => "KeyValue::Buffer(result).into_object()",
+        "Window" => "KeyValue::Window(result).into_object()",
+        "Tabpage" => "KeyValue::Tabpage(result).into_object()",
+        other if other.starts_with("KeyDict_") => {
+            "helpers::key_to_dict(&result, Some(arena)).into()"
+        }
+        other => panic!("unexpected return type {other} in {api_name}"),
+    };
+    writeln!(code, "    {value}\n}}").unwrap();
 }
 
 #[allow(dead_code)]
@@ -1672,71 +1603,4 @@ fn emit_lua_api_fn(
          }}\n"
     )
     .unwrap();
-}
-
-pub(super) fn render_extern_header_with_resolver(
-    extern_fns: &BTreeMap<String, (Vec<String>, String)>,
-    resolver: &DirectSymbolIndex,
-) -> String {
-    let mut direct = String::new();
-    let mut unresolved: Vec<(&String, &(Vec<String>, String))> = Vec::new();
-
-    for (fname, sig @ (params, ret)) in extern_fns {
-        if let Some(sym) = resolver.resolve_any_fn(fname)
-            && sym.mod_path.starts_with("crate::api")
-        {
-            let pstr = params
-                .iter()
-                .enumerate()
-                .map(|(i, t)| format!("a{i}: {t}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let ptypes = params.join(", ");
-            let args = (0..params.len())
-                .map(|i| format!("a{i}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let ret_sig = if ret == "()" {
-                String::new()
-            } else {
-                format!(" -> {ret}")
-            };
-            writeln!(
-                direct,
-                "#[inline(always)]\n\
-                 #[allow(clippy::too_many_arguments)]\n\
-                 unsafe fn {fname}({pstr}){ret_sig} {{\n\
-                 \x20   let f: unsafe extern \"{abi}\" fn({ptypes}){ret_sig} =\n\
-                 \x20       unsafe {{ core::mem::transmute({mod_path}::{rust_name} as *const ()) }};\n\
-                 \x20   unsafe {{ f({args}) }}\n\
-                 }}",
-                abi = sym.abi,
-                mod_path = sym.mod_path,
-                rust_name = sym.rust_name,
-            )
-            .unwrap();
-        } else {
-            unresolved.push((fname, sig));
-        }
-    }
-
-    let mut header = direct;
-    if !unresolved.is_empty() {
-        header.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
-        for (fname, (params, ret)) in unresolved {
-            let pstr = params
-                .iter()
-                .enumerate()
-                .map(|(i, t)| format!("a{i}: {t}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if ret == "()" {
-                writeln!(header, "    fn {fname}({pstr});").unwrap();
-            } else {
-                writeln!(header, "    fn {fname}({pstr}) -> {ret};").unwrap();
-            }
-        }
-        header.push_str("}\n");
-    }
-    header
 }

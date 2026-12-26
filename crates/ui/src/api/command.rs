@@ -1535,7 +1535,7 @@ fn execute(
 
 // `api/command.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
 // points live here.
-use crate::api::dispatch_retired::{
+use crate::api::keyset::{
     KeyDict_cmd_magic as MagicOptions, KeyDict_cmd_mods as ModOptions,
     KeyDict_cmd_mods_filter as FilterOptions,
 };

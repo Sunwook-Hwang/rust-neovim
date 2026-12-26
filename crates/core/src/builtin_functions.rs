@@ -103,7 +103,7 @@ const fn body(function: Function) -> Body {
     use Function as F;
     match function {
         F::Api(place) => {
-            let method = &reovim_ui::api::dispatch_retired::method_handlers.0[place as usize];
+            let method = &reovim_ui::api::dispatch_retired::method_handlers[place as usize];
             let call = method.function.expect("an API function");
             if method.allocated {
                 ApiAllocated(call)

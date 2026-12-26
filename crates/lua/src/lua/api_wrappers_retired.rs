@@ -20,24 +20,18 @@ use crate::lua::converter::executor::retired::active_lstate;
 use crate::{
     allocation::Arena,
     api::{
-        dispatch_retired::*,
         helpers::{
-            api_clear_error, api_free_dict, api_free_object, api_free_string,
+            api_clear_error, api_free_dict, api_free_object, api_free_string, change_refusal,
             entry_api_free_array as api_free_array,
             entry_api_luarefs_free_dict as api_luarefs_free_dict,
             entry_api_luarefs_free_object as api_luarefs_free_object,
-            entry_api_set_error as api_set_error,
         },
-        keyset::KeyDict,
-    },
-    command::ex_docmd_retired::expr_map_locked,
-    completion::ex_getln_retired::{
-        c_get_text_locked_msg as get_text_locked_msg, c_text_locked as text_locked,
+        keyset::*,
     },
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
-    startup::globals_retired::textlock,
 };
 use core::ffi::c_void;
+use reovim_state::script::api_own::set_error;
 use reovim_ui::api::buffer::{LineTable, ScriptLines};
 
 const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
@@ -56,15 +50,12 @@ use super::executor::reovim_lua_free_ref as api_free_luaref;
 #[cold]
 #[inline(never)]
 fn nlua_api_prologue_wrong_argc(nargs: i32, err: &mut ApiError) -> bool {
-    let fmt = if nargs == 1 {
-        c"Expected %d argument"
-    } else {
-        c"Expected %d arguments"
-    };
-    // SAFETY: `err` is a live mutable reference and `fmt` matches the single `i32` argument.
-    unsafe {
-        api_set_error(err, 1, fmt.as_ptr().cast(), nargs);
-    }
+    let plural = if nargs == 1 { "" } else { "s" };
+    set_error(
+        err,
+        1,
+        format!("Expected {nargs} argument{plural}").as_bytes(),
+    );
     false
 }
 
@@ -79,23 +70,7 @@ const EMPTY_API_OBJECT: ApiObject = ApiObject {
 };
 
 fn empty_echo_options() -> reovim_ui::api::vim::EchoOptions {
-    reovim_ui::api::vim::EchoOptions {
-        present: 0,
-        err: false,
-        verbose: false,
-        truncate: false,
-        kind: EMPTY_API_STRING,
-        id: EMPTY_API_OBJECT,
-        title: EMPTY_API_STRING,
-        status: EMPTY_API_STRING,
-        percent: 0,
-        source: EMPTY_API_STRING,
-        data: ApiDict {
-            size: 0,
-            capacity: 0,
-            items: core::ptr::null_mut(),
-        },
-    }
+    reovim_ui::api::vim::EchoOptions::default()
 }
 
 const NO_ERROR: ApiError = ApiError {
@@ -163,23 +138,11 @@ fn nlua_api_prologue_flags_slow(
         let name = api_name.to_string_lossy();
         lua.raise_fast_api_disabled(&name);
     }
-    // SAFETY: `err` is a live mutable reference, `textlock` is thread-confined on the main
-    // editor thread, and both error message pointers are static NUL-terminated C strings.
-    unsafe {
-        if (flags & 2) != 0 && text_locked() {
-            api_set_error(err, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
-            return false;
-        } else if (flags & 4) != 0
-            && (*textlock.get().cast_const().cast::<i32>() != 0 || expr_map_locked())
-        {
-            api_set_error(
-                err,
-                0,
-                c"%s".as_ptr().cast(),
-                reovim_base::errors::E_TEXTLOCK.as_ptr().cast::<u8>(),
-            );
-            return false;
-        }
+    if flags & 6 != 0
+        && let Some(message) = change_refusal(flags & 2 == 0)
+    {
+        set_error(err, 0, message.to_bytes());
+        return false;
     }
     true
 }
@@ -477,7 +440,7 @@ fn try_parse_echo_opts(
                     true
                 }
                 b"_truncate" => {
-                    opts.truncate = lua.to_bool(-1);
+                    opts._truncate = lua.to_bool(-1);
                     true
                 }
                 _ => false,

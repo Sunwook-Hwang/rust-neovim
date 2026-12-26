@@ -1,7 +1,6 @@
 //! L6 `api` link-time downcall shims for L0–L5 (`upcalls_l6_api.rs`, C5d).
 #![allow(non_snake_case)]
 use crate::allocation::Arena;
-use crate::event::unpacker::Dispatch;
 use crate::event::unpacker::Handler;
 use crate::highlight::core::dictionary::KeyHighlight;
 use crate::script::ScriptEngine;
@@ -63,17 +62,18 @@ upcall_export!(
     rust(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object,
     super::converter::vim_to_object(tv, arena, reuse)
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_dispatch_native, (name: *const u8, n: usize, err: *mut Error) -> Handler, super::dispatch::reovim_api_dispatch_native(name, n, err));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_dispatch_native,
+    rust(name: &[u8], err: &mut Error) -> Handler,
+    super::dispatch::lookup(name, err)
+);
 upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, safe, () -> i32, super::extmark::create_anonymous_namespace());
 upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, (name: String) -> i64, super::extmark::create_namespace(name));
 upcall_export!(reovim_upcall_l6a_reovim_api_describe_ns_native, (ns: i32, unknown: *const u8) -> *const u8, super::extmark::describe(ns, unknown));
 upcall_export!(reovim_upcall_l6a_reovim_api_parse_virt_text, (chunks: Array, err: *mut Error, width: *mut i32) -> NativeVec<VirtChunk>, super::extmark::parse_text(chunks, &mut *err, width.as_mut()));
 upcall_export!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array, super::extmark::virtual_to_array(vt, hl_name, arena.as_mut()));
-upcall_export!(reovim_upcall_l6a_handle_nvim_get_mode, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_get_mode));
-upcall_export!(reovim_upcall_l6a_handle_nvim_paste, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_paste));
-upcall_export!(reovim_upcall_l6a_handle_nvim_ui_try_resize, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_ui_try_resize));
-upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight>(), values, &mut *err));
-upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight_cterm>(), values, &mut *err));
+upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight>(), values, &mut *err));
+upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, safe, () -> String, super::helpers::entry_api_metadata_raw());
 upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::entry_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, safe, () -> Object, super::helpers::reovim_api_api_metadata_native());

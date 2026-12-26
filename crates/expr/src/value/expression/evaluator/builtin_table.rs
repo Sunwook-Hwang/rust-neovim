@@ -30,8 +30,7 @@ pub type RawBody =
     unsafe extern "C" fn(*mut Value, *mut Value, crate::value::abi_types::EvalFuncData);
 
 /// An API function as the RPC server calls it.
-pub type ApiCall =
-    unsafe extern "C" fn(u64, ApiArray, *mut crate::allocation::Arena, *mut ApiError) -> ApiObject;
+pub type ApiCall = fn(u64, &ApiArray, &mut crate::allocation::Arena, &mut ApiError) -> ApiObject;
 
 /// The functions of `DEFINITIONS`, in its order. Many live in crates that this one does not depend
 /// on, so the editor, which knows every crate, hands them over before it starts.

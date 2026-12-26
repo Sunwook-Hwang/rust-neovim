@@ -138,16 +138,6 @@ pub mod upcall_exports {
             ucr::ui_client_event_grid_line as *const () as *const c_void,
         )
     }
-    #[unsafe(export_name = "reovim_upcall_l6u_is_redraw_handler")]
-    pub extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(a: *const c_void) -> bool {
-        core::ptr::eq(
-            a,
-            crate::api::dispatch_retired::handle_ui_client_redraw as *const () as *const c_void,
-        ) || core::ptr::eq(
-            a,
-            ucr::handle_ui_client_redraw as *const () as *const c_void,
-        )
-    }
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
         crate::compositor::ui_comp_syn_init();
