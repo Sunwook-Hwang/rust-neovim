@@ -41,7 +41,7 @@ pub struct ScreenGrid {
     /// Whether the cells show the state of the editor. False asks for a full redraw.
     pub valid: Cell<bool>,
     /// Changes are not sent to the UIs: the owner sends them at the next flush.
-    pub throttled: Cell<bool>,
+    throttled: Cell<bool>,
     /// The compositor blends the grid with the ones below it.
     pub blending: Cell<bool>,
     pub mouse_enabled: Cell<bool>,
@@ -207,6 +207,19 @@ impl ScreenGrid {
         self.set_allocated(false);
     }
 
+    /// Whether the UIs get what changes in the grid later, all at once: messages that scroll.
+    #[inline]
+    pub fn throttled(&self) -> bool {
+        self.throttled.get()
+    }
+
+    pub fn set_throttled(&self, throttled: bool) {
+        self.throttled.set(throttled);
+        if core::ptr::eq(self, message_grid()) {
+            MESSAGES_THROTTLED.store(throttled, Ordering::Relaxed);
+        }
+    }
+
     fn set_allocated(&self, allocated: bool) {
         self.allocated.set(allocated);
         if core::ptr::eq(self, default_grid()) {
@@ -215,6 +228,7 @@ impl ScreenGrid {
     }
 
     /// The character and the attribute of a cell, none outside the grid.
+    #[inline]
     pub fn cell(&self, row: i32, col: i32) -> Option<(u32, i32)> {
         if !(0..self.cols()).contains(&col) {
             return None;
@@ -254,6 +268,7 @@ impl GridView {
 }
 
 static SCREEN_ALLOCATED: AtomicBool = AtomicBool::new(false);
+static MESSAGES_THROTTLED: AtomicBool = AtomicBool::new(false);
 
 std::thread_local! {
     /// 1 is the handle of the default grid.
@@ -283,6 +298,12 @@ pub fn has_screen() -> bool {
 #[inline]
 pub fn message_grid() -> &'static ScreenGrid {
     MESSAGES.with(|grid| *grid)
+}
+
+/// Whether the message grid is throttled, with one load.
+#[inline]
+pub fn messages_throttled() -> bool {
+    MESSAGES_THROTTLED.load(Ordering::Relaxed)
 }
 
 /// The grid of the popup menu.

@@ -9,7 +9,8 @@ use kind::MessageId;
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
 use reovim_base::screen_grid::{
-    GridView, LineSpan, default_grid, default_view, message_grid, message_view, set_message_view,
+    GridView, LineSpan, default_grid, default_view, message_grid, message_view, messages_throttled,
+    set_message_view,
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1772,7 +1773,7 @@ fn position_event(row: i32, scrolled: bool) {
     grid.pending_comp_index_update.set(false);
 }
 fn set_position(row: i32, scrolled: bool) {
-    if !message_grid().throttled.get() {
+    if !messages_throttled() {
         position_event(row, scrolled);
         host::position_flushed().store(row, core::sync::atomic::Ordering::Relaxed);
     }
@@ -1802,7 +1803,7 @@ fn validate_grid() {
         } else {
             (maximum - reovim_base::editor_globals::msg_scrolled()).max(0)
         };
-        g.throttled.set(false);
+        g.set_throttled(false);
         set_position(position, reovim_base::editor_globals::msg_scrolled() != 0);
         crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
             g,
@@ -1831,7 +1832,7 @@ fn validate_grid() {
         g.free_cells();
         g.dirty_col.take();
         retired::ui_call_grid_destroy(i64::from(g.handle.get()));
-        g.throttled.set(false);
+        g.set_throttled(false);
         set_message_view(default_view());
         reovim_base::editor_globals::set_redraw_cmdline(true);
     } else if g.has_cells()
@@ -1868,7 +1869,7 @@ fn throttle() -> bool {
 fn scroll_up(may_throttle: bool, zero: bool) {
     let g = message_grid();
     if may_throttle && throttle() {
-        g.throttled.set(true);
+        g.set_throttled(true);
     }
     reovim_base::editor_globals::set_msg_did_scroll(true);
     if reovim_base::editor_globals::msg_grid_pos() > 0 {
@@ -1895,9 +1896,9 @@ fn scroll_up(may_throttle: bool, zero: bool) {
     );
 }
 fn scroll_flush() {
-    let g = message_grid();
-    if g.throttled.get() {
-        g.throttled.set(false);
+    if messages_throttled() {
+        let g = message_grid();
+        g.set_throttled(false);
         let pos = reovim_base::editor_globals::msg_grid_pos();
         let rows = host::rows_val();
         let position_delta =
@@ -1955,7 +1956,7 @@ fn reset_scroll() {
         return;
     }
     let g = message_grid();
-    g.throttled.set(false);
+    g.set_throttled(false);
     set_position(host::rows_val() - host::command_height_val() as i32, false);
     reovim_base::editor_globals::set_clear_cmdline(true);
     if g.has_cells() {
@@ -2679,7 +2680,7 @@ fn more_prompt(typed: i32) -> bool {
                     while scroll > 0
                         && let Some(last_idx) = last
                     {
-                        if throttle() && !message_grid().throttled.get() {
+                        if throttle() && !messages_throttled() {
                             reovim_base::editor_globals::set_msg_scrolled_at_flush(
                                 reovim_base::editor_globals::msg_scrolled_at_flush() - 1,
                             );

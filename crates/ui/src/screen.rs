@@ -1424,7 +1424,7 @@ pub fn reovim_update_screen() -> i32 {
             let command_rows = shown.min(usize::try_from(command_height).unwrap_or(0));
             crate::grid::controller::grid_clear_rows(msg_grid, 0..command_rows, true);
             crate::grid::controller::grid_clear_rows(msg_grid, command_rows..shown, false);
-            msg_grid.throttled.set(false);
+            msg_grid.set_throttled(false);
             let mut invalidated = false;
             if kind == 40
                 && !crate::ui::reovim_ui_has(6)

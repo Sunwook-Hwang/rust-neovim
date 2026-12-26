@@ -1172,7 +1172,7 @@ fn scroll_lines(
             }
         }
     });
-    if scrolled.is_some() && !grid.throttled.get() {
+    if scrolled.is_some() && !grid.throttled() {
         crate::ui::retired::ui_call_grid_scroll(
             i64::from(grid.handle.get()),
             row as i64,
@@ -1279,7 +1279,7 @@ pub(crate) fn grid_put_linebuf(
     last_vcol: i32,
     flags: i32,
 ) {
-    let (rows, cols, throttled) = (grid.rows(), grid.cols(), grid.throttled.get());
+    let (rows, cols, throttled) = (grid.rows(), grid.cols(), grid.throttled());
     let debug_flags = reovim_base::editor_globals::RDB_FLAGS.get();
     // A row below the grid is not shown. Without a screen (`-l`, `-es`) 'lines' sets the layout
     // height but the grid keeps its size, so windows may legally reach past its last row.
