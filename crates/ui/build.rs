@@ -28,6 +28,7 @@ fn main() {
         "../core/build_codegen/symbol_resolver.rs",
         "../core/src/state.rs",
         "src/lib.rs",
+        "src/api",
     ] {
         println!("cargo:rerun-if-changed={rel}");
     }

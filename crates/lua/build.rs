@@ -71,7 +71,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", ui_lib_rs.display());
     println!(
         "cargo:rerun-if-changed={}",
-        manifest_dir.join("../ui/src/api/vim.rs").display()
+        manifest_dir.join("../ui/src/api").display()
     );
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan_with_extra(
         &state_src,
