@@ -2262,17 +2262,19 @@ fn get_cpt_sources_count() -> i32 {
 }
 
 fn populate_match_dict(dict: &mut Dict, entry: MatchId, include_match: Option<bool>) {
-    entry.with_text(|text| dict.add_bytes(b"word", text));
-    entry.with_display_bytes(0, |text| dict.add_bytes(b"abbr", text));
-    entry.with_display_bytes(2, |text| dict.add_bytes(b"menu", text));
-    entry.with_display_bytes(1, |text| dict.add_bytes(b"kind", text));
-    entry.with_display_bytes(3, |text| dict.add_bytes(b"info", text));
-    if let Some(in_array) = include_match {
-        dict.add_bool(b"match", in_array);
-    }
-    entry.with_user_data(|value| match value {
-        Some(value) => dict.add_copy(b"user_data", value),
-        None => dict.add_bytes(b"user_data", &[]),
+    entry.with_all(|text, [abbr, kind, menu, info], user_data| {
+        dict.add_bytes(b"word", text);
+        dict.add_bytes(b"abbr", abbr);
+        dict.add_bytes(b"menu", menu);
+        dict.add_bytes(b"kind", kind);
+        dict.add_bytes(b"info", info);
+        if let Some(in_array) = include_match {
+            dict.add_bool(b"match", in_array);
+        }
+        match user_data {
+            Some(value) => dict.add_copy(b"user_data", value),
+            None => dict.add_bytes(b"user_data", &[]),
+        }
     });
 }
 

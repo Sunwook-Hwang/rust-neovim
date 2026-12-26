@@ -265,6 +265,27 @@ impl MatchId {
         self.with_shown(self.get().display[index], read)
     }
 
+    /// Reads the text, the four texts that the menu shows and the `user_data` in one go, like
+    /// `with_text`.
+    pub(super) fn with_all<R>(
+        self,
+        read: impl FnOnce(&[u8], [&[u8]; 4], Option<&Value>) -> R,
+    ) -> R {
+        MATCHES.with_borrow(|list| {
+            let entry = list.get(self);
+            let text = list.text.read();
+            read(
+                entry.text.map_or(&[], |piece| piece.bytes(&text)),
+                entry
+                    .display
+                    .map(|piece| piece.map_or(&[][..], |piece| piece.shown(&text).to_bytes())),
+                entry
+                    .user_data
+                    .and_then(|at| list.values.get(at.get() as usize - 1)),
+            )
+        })
+    }
+
     /// Reads the `user_data` of the match.
     pub(super) fn with_user_data<R>(self, read: impl FnOnce(Option<&Value>) -> R) -> R {
         MATCHES.with_borrow(|list| {
