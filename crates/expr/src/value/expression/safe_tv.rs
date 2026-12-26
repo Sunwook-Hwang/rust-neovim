@@ -4,6 +4,7 @@
 //! expression builtins (`f_abs`, `f_and`, `f_empty`, `f_len`, `f_range`, `f_srand`, etc.) and
 //! internal evaluator kernels operate on safe `&Value`, `&mut Value`, and `&[Value]` slices.
 use super::*;
+use crate::value::expression::evaluator::{self, retired::hosts};
 use crate::value::{
     List, ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef,
     list_items::{Items, ListItems},
@@ -566,19 +567,8 @@ pub(crate) struct SavedKeyValScope<'a> {
 impl<'a> SavedKeyValScope<'a> {
     #[inline]
     pub(crate) fn enter(frame: &'a ExpressionFrame) -> Self {
-        let mut saved_val = empty_value();
-        let mut saved_key = empty_value();
-        // SAFETY: `saved_val` and `saved_key` are initialized `Value` slots on the main thread.
-        unsafe {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(
-                1,
-                &mut saved_val,
-            );
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(
-                0,
-                &mut saved_key,
-            );
-        }
+        let saved_val = evaluator::prepare_vim_variable(hosts::VV_VAL);
+        let saved_key = evaluator::prepare_vim_variable(hosts::VV_KEY);
         let saved_error = reovim_base::editor_globals::take_did_emsg();
         Self {
             frame,
@@ -592,17 +582,8 @@ impl<'a> SavedKeyValScope<'a> {
 impl Drop for SavedKeyValScope<'_> {
     #[inline]
     fn drop(&mut self) {
-        // SAFETY: `saved_key` and `saved_val` hold values produced by `reovim_expression_prepare_var`.
-        unsafe {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(
-                0,
-                &mut self.saved_key,
-            );
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(
-                1,
-                &mut self.saved_val,
-            );
-        }
+        evaluator::restore_vim_variable(hosts::VV_KEY, self.saved_key);
+        evaluator::restore_vim_variable(hosts::VV_VAL, self.saved_val);
         reovim_base::editor_globals::set_did_emsg(
             reovim_base::editor_globals::did_emsg() | self.saved_error,
         );

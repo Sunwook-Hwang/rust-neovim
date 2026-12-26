@@ -1160,8 +1160,7 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
     if (*expr).kind == UNKNOWN {
         return 1;
     }
-    let mut saved = Value::new(TypedPayload::Unknown);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX, &mut saved);
+    let saved = crate::upcalls_l4_eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, name, -1);
     let mut args = [
         Value::new(TypedPayload::Text(name.cast_mut())),
@@ -1184,7 +1183,7 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
         crate::value::typval_retired::entry_tv_clear(&mut output);
     }
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, ptr::null(), 0);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, &saved);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, saved);
     number
 });
 filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{

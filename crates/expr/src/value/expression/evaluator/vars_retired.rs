@@ -95,7 +95,7 @@ pub(super) fn drop_prefixed_name() {
     PREFIXED_NAME.take();
 }
 /// The name of the `v:` variable at `index`.
-pub(super) fn vim_name(index: usize) -> &'static CStr {
+pub(in crate::value::expression) fn vim_name(index: usize) -> &'static CStr {
     // SAFETY: the names in the table are literals that never change, and the index is checked.
     VIMVARS.with(|table| unsafe { CStr::from_ptr((&*table.get())[index].name.cast()) })
 }
@@ -221,7 +221,6 @@ pub(super) static msgpack_type_names: [&CStr; 8] = [
 
 pub use crate::value::abi_types::eval_msgpack_type_lists;
 
-static reovim_variable_indices: [i32; 6] = [32, 30, 31, 2, 0, 1];
 /// `v:option_new` to `v:option_type`.
 pub(super) const OPTION_VARIABLES: [i32; 6] = [62, 63, 64, 65, 66, 67];
 pub(in crate::value::expression) static reovim_vars_init_indices: [i32; 12] =
@@ -421,15 +420,6 @@ pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
 
 pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;
 pub(crate) use crate::search::patterns::retired::entry_set_search_direction as reovim_evaluator_search_direction;
-
-pub mod var_host_fns {
-    use super::*;
-
-    #[inline(always)]
-    pub(crate) fn indices() -> *const i32 {
-        (&raw const reovim_variable_indices).cast()
-    }
-}
 
 pub mod eval_host_fns {
     use super::*;

@@ -149,8 +149,8 @@ c!(
 );
 c!(reovim_upcall_l4e_e_list2fpos, (*mut Tv, *mut crate::value::mbyte::Position, *mut N, *mut N, B) -> N);
 c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
-c!(reovim_upcall_l4e_e_prepare_vimvar, (N, *mut Tv));
-c!(reovim_upcall_l4e_e_restore_vimvar, (N, *const Tv));
+c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
+c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
 r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);

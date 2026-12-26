@@ -187,8 +187,8 @@ unsafe extern "C-unwind" {
         e: B,
     ) -> N;
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
-    pub fn reovim_upcall_l4e_e_prepare_vimvar(a: N, b: *mut Tv);
-    pub fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: *const Tv);
+    pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
+    pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
     pub fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
     pub fn reovim_upcall_l4e_e_call_func_retstr(a: CV, b: N, c: V) -> V;

@@ -13,7 +13,7 @@ use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_byte
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
-use scope::{Variable, find_variable};
+use scope::{VarScope, Variable, find_variable};
 use source::{Cursor, Name, NameError, command_argument, command_text, with_cursor};
 use std::borrow::Cow;
 use std::ffi::CString;
@@ -2281,51 +2281,47 @@ fn tv_list_unlet_range(items: &mut ListItems, first: usize, last: Option<usize>)
 }
 /// Puts `value` into the `v:` variable at `index`. The script cannot change the keys of a dictionary.
 pub fn set_vim_var(index: i32, value: Value) {
-    // SAFETY: the table has this index; no other reference to the variable is used here.
-    let slot = unsafe { &mut (*eval_host::variable_slot(index)).value };
-    let mut old = core::mem::replace(slot, value);
-    if let Some(dict) = slot.as_dict_mut() {
-        dict.set_keys_readonly();
-    }
-    old.clear();
-}
-/// Moves the value of the `v:` variable at `index` to `saved`. The variable keeps its type, and is found
-/// by its name from now on.
-pub fn reovim_prepare_vimvar(index: i32, saved: &mut Value) {
-    assert!((0..vars::retired::VIMVAR_COUNT as i32).contains(&index));
-    // SAFETY: the table has this index; no other reference to the variable is used here.
-    unsafe {
-        let item = eval_host::variable_slot(index);
-        ptr::copy_nonoverlapping(ptr::addr_of!((*item).value), saved, 1);
-        let value = &mut (*item).value;
-        // `saved` owns the payload now, so the variable keeps only its kind.
-        value.forget_payload();
-        if value.kind == UNKNOWN {
-            (crate::value::typval_retired::reovim_value_hash_add)(
-                ptr::addr_of_mut!((*eval_host::vim_dict()).table),
-                ptr::addr_of!((*item).key).cast(),
-            );
+    let old = vars::with_vim_value_mut(index, |slot| {
+        let old = core::mem::replace(slot, value);
+        if let Some(dict) = slot.as_dict_mut() {
+            dict.set_keys_readonly();
         }
+        old
+    });
+    if let Some(mut old) = old {
+        old.clear();
     }
 }
-/// Moves `saved` back into the `v:` variable at `index`; without a type it is no longer found.
-pub fn reovim_restore_vimvar(index: i32, saved: &Value) {
-    assert!((0..vars::retired::VIMVAR_COUNT as i32).contains(&index));
-    // SAFETY: restored UNKNOWN removes its temporary slot; missing slot retains the original internal error.
-    unsafe {
-        let item = eval_host::variable_slot(index);
-        ptr::copy_nonoverlapping(saved, ptr::addr_of_mut!((*item).value), 1);
-        if (*item).value.kind != UNKNOWN {
-            return;
-        }
-        let table = ptr::addr_of_mut!((*eval_host::vim_dict()).table);
-        let key = CStr::from_ptr(ptr::addr_of!((*item).key).cast());
-        let slot = lookup(&*table, key.to_bytes());
-        if is_empty_slot(&*slot) {
-            safe_tv::emit_internal_error(c"restore_vimvar()");
-        } else {
-            crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
-        }
+/// `prepare_vimvar()`: takes the value of the `v:` variable at `index`. The variable keeps its type, and
+/// is found by its name from now on.
+pub fn prepare_vim_variable(index: i32) -> Value {
+    let variable = Variable::vim(index).expect("the table has every index that nvim names");
+    let saved = variable.with(|item| {
+        let saved = item.value;
+        item.value.forget_payload();
+        saved
+    });
+    if saved.kind == UNKNOWN
+        && let Some(scope) = VarScope::Vim.dict()
+    {
+        variable.add_to(scope);
+    }
+    saved
+}
+/// `restore_vimvar()`: puts `saved` back into the `v:` variable at `index`; without a type it is no
+/// longer found.
+pub fn restore_vim_variable(index: i32, saved: Value) {
+    let variable = Variable::vim(index).expect("the table has every index that nvim names");
+    variable.with(|item| item.value = saved);
+    if saved.kind != UNKNOWN {
+        return;
+    }
+    let name = vars::retired::vim_name(index as usize).to_bytes();
+    let removed = VarScope::Vim
+        .dict()
+        .and_then(|scope| scope.with_mut(|dict| dict.remove(name)));
+    if removed.is_none() {
+        safe_tv::emit_internal_error(c"restore_vimvar()");
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4889,15 +4885,6 @@ pub mod eval_host {
     pub use super::vars::retired::eval_host_fns::*;
     use super::*;
 
-    pub(crate) fn variable_slot(a0: i32) -> *mut DictItem {
-        // SAFETY: `a0` is a valid `v:` variable index into the static vimvars table.
-        unsafe {
-            ptr::addr_of_mut!(
-                (*super::vars::retired::var_runtime_host::vimvars().add(a0 as usize)).item
-            )
-            .cast::<DictItem>()
-        }
-    }
     pub(crate) fn ends_command(a0: i32) -> bool {
         crate::completion::user::reovim_ends_excmd(a0) != 0
     }

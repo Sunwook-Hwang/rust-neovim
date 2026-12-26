@@ -74,8 +74,6 @@ pub(crate) use crate::value::mbyte::retired::utf_head_off;
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
 pub(crate) use crate::storage::buffer_retired::bt_prompt;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
-use crate::value::expression::evaluator::reovim_prepare_vimvar as prepare_vimvar;
-use crate::value::expression::evaluator::reovim_restore_vimvar as restore_vimvar;
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
@@ -101,8 +99,8 @@ const W_P_FDE: usize = 920;
 const YANKREG_SIZE: usize = 40;
 /// `sizeof(xfmark_T)` (`_Alignof` 8)
 const XFMARK_SIZE: usize = 48;
-const VV_KEY: i32 = 36;
-const VV_VAL: i32 = 35;
+pub(crate) const VV_KEY: i32 = 36;
+pub(crate) const VV_VAL: i32 = 35;
 const VV_SHELL_ERROR: i32 = 6;
 const HLF_E: i32 = 6;
 const K_UI_MESSAGES: i32 = 4;
@@ -214,21 +212,6 @@ fn vv_key_or_val(which: i32) -> i32 {
 pub(crate) fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
     get_vim_var_tv(vv_key_or_val(which)).cast()
 }
-pub(crate) unsafe extern "C" fn reovim_expression_prepare_var(
-    which: i32,
-    saved: *mut crate::value::Value,
-) {
-    // SAFETY: Caller supplies writable `saved` `Value` storage on the editor main thread.
-    prepare_vimvar(vv_key_or_val(which), unsafe { &mut *saved })
-}
-pub(crate) unsafe extern "C" fn reovim_expression_restore_var(
-    which: i32,
-    saved: *mut crate::value::Value,
-) {
-    // SAFETY: Caller supplies `saved` initialized by `prepare_vimvar` on the editor main thread.
-    restore_vimvar(vv_key_or_val(which), unsafe { &*saved })
-}
-
 /// `static inline void reovim_header_float_error(void)` (typval.h).
 extern "C" fn reovim_header_float_error() {
     crate::value::expression::safe_tv::emit_error(c"E808: Number or Float required");

@@ -52,11 +52,12 @@ fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
         };
         s.to_bytes().first().copied().unwrap_or(0)
     } else {
-        // SAFETY: `VIM_REGISTER` is a valid index into the initialized main-thread `v:` table.
-        let val = unsafe { &(*eval_host::variable_slot(VIM_REGISTER)).value };
-        safe_tv::get_string_buf(val, &mut buf)
-            .and_then(|s| s.to_bytes().first().copied())
-            .unwrap_or(0)
+        vars::with_vim_value(VIM_REGISTER, |register| {
+            let text = safe_tv::get_string_buf(register, &mut buf)?;
+            text.to_bytes().first().copied()
+        })
+        .flatten()
+        .unwrap_or(0)
     };
     if byte == 0 {
         i32::from(b'"')

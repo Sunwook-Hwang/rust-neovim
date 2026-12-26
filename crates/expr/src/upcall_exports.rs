@@ -277,8 +277,8 @@ mod c6b {
     e!(reovim_upcall_l4e_e_init_var_dict, (a: *mut crate::value::Dict, b: *mut crate::value::DictItem, c: N), ee::reovim_init_var_dict(a, b, c));
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, ee::reovim_list2fpos(a, b.cast(), c, d, e));
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
-    e!(reovim_upcall_l4e_e_prepare_vimvar, (a: N, b: *mut Tv), ee::reovim_prepare_vimvar(a, &mut *b));
-    e!(reovim_upcall_l4e_e_restore_vimvar, (a: N, b: *const Tv), ee::reovim_restore_vimvar(a, &*b));
+    e!(safe reovim_upcall_l4e_e_prepare_vimvar, (a: N) -> Tv, ee::prepare_vim_variable(a));
+    e!(safe reovim_upcall_l4e_e_restore_vimvar, (a: N, b: Tv), ee::restore_vim_variable(a, b));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv) {
         ee::set_vim_var(index, value);

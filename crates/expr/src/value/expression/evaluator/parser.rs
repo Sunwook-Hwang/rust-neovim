@@ -4,7 +4,6 @@ use super::option_value::OptionRef;
 use super::scope::{ScopeDict, scope_of};
 use super::userfunc::{OwnedXString, empty_value};
 use super::vars::LetMode;
-use super::vars::retired::var_host_fns as var_host;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 pub use crate::value::expr_types::{
@@ -1922,27 +1921,21 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
 }
 #[derive(Clone, Copy)]
 enum VimVarSlot {
-    Register = 0,
-    Exception = 1,
-    Throwpoint = 2,
-    PrevCount = 3,
-    Count = 4,
-    Count1 = 5,
+    Count = 0,
+    Count1 = 1,
+    PrevCount = 2,
+    Exception = 30,
+    Throwpoint = 31,
+    Register = 32,
 }
 
 #[inline]
-fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(i32, &mut Value) -> R) -> R {
-    // SAFETY: `slot` indexes the static 6-element `var_host::indices()` table of live `v:` slots.
-    let (index, value) = unsafe {
-        let index = *var_host::indices().add(slot as usize);
-        let item = eval_host::variable_slot(index);
-        (index, &mut (*item).value)
-    };
-    f(index, value)
+fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(&mut Value) -> R) -> R {
+    vars::with_vim_value_mut(slot as i32, f).expect("the table has these variables")
 }
 
 pub(super) fn set_reg_var(register: i32) {
-    with_vim_var(VimVarSlot::Register, |_, value| {
+    with_vim_var(VimVarSlot::Register, |value| {
         let matches = TypvalRef::from_ref(value)
             .as_nonnull_str_bytes()
             .is_some_and(|b| i32::from(b.first().copied().unwrap_or(0) as i8) == register);
@@ -1968,21 +1961,19 @@ fn swap_string_value_slot(value: &mut Value, old: *mut u8) -> *mut u8 {
 
 #[inline]
 fn swap_vim_var_string(slot: VimVarSlot, old: *mut u8) -> *mut u8 {
-    with_vim_var(slot, |_, value| swap_string_value_slot(value, old))
+    with_vim_var(slot, |value| swap_string_value_slot(value, old))
 }
 fn set_vcount(count: i64, count1: i64, previous: bool) {
     if previous {
-        let cur = with_vim_var(VimVarSlot::Count, |_, value| {
-            TypvalRef::from_ref(value).as_number().unwrap_or(0)
-        });
-        with_vim_var(VimVarSlot::PrevCount, |_, value| {
+        let cur = vars::vim_var_number(VimVarSlot::Count as i32);
+        with_vim_var(VimVarSlot::PrevCount, |value| {
             ValueMut::from_value(value).set_number(cur);
         });
     }
-    with_vim_var(VimVarSlot::Count, |_, value| {
+    with_vim_var(VimVarSlot::Count, |value| {
         ValueMut::from_value(value).set_number(count);
     });
-    with_vim_var(VimVarSlot::Count1, |_, value| {
+    with_vim_var(VimVarSlot::Count1, |value| {
         ValueMut::from_value(value).set_number(count1);
     });
 }

@@ -1,7 +1,7 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
 use super::lvalue::{LValue, LvalueError};
 use super::option_value::OptionRef;
-use super::scope::{ScopeDict, VarScope, scope_of};
+use super::scope::{ScopeDict, VarScope, Variable, scope_of};
 use super::*;
 use crate::value::list_walk::ListWalk;
 use crate::value::owned::{OwnedDict, OwnedList};
@@ -494,7 +494,7 @@ pub extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
 }
 /// Runs `f` on the value of the `v:` variable at `index`; `None` when the table has no such index.
 #[inline]
-fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
+pub(super) fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
     usize::try_from(index)
         .ok()
         .filter(|&index| index < retired::VIMVAR_COUNT)?;
@@ -504,13 +504,8 @@ fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
 /// Runs `f`, which runs no script code, on the `v:` variable at `index` to change it; `None` when
 /// the table has no such index.
 #[inline]
-fn with_vim_value_mut<R>(index: i32, f: impl FnOnce(&mut Value) -> R) -> Option<R> {
-    let index = usize::try_from(index)
-        .ok()
-        .filter(|&index| index < retired::VIMVAR_COUNT)?;
-    // SAFETY: the table has this index. The callers are the functions of this module that store one
-    // value; none of them reaches the table again while `f` runs.
-    Some(f(unsafe { &mut *slot(index as i32) }))
+pub(super) fn with_vim_value_mut<R>(index: i32, f: impl FnOnce(&mut Value) -> R) -> Option<R> {
+    Some(Variable::vim(index)?.with(|item| f(&mut item.value)))
 }
 /// The number that a `v:` variable holds, 0 when it holds none.
 #[inline]
@@ -1647,8 +1642,7 @@ pub fn file_expression(
 pub fn spell_expr(word: &CStr, expression: &CStr) -> *mut List {
     let _sctx_guard = ScriptContextGuard::save();
     let index = retired::EXPR_VARIABLES[6];
-    let mut old = Value::unknown();
-    reovim_prepare_vimvar(index, &mut old);
+    let old = prepare_vim_variable(index);
     set_vim_string(index, Some(word.to_bytes()));
     let mut result = Value::unknown();
     let evaluated = {
@@ -1671,7 +1665,7 @@ pub fn spell_expr(word: &CStr, expression: &CStr) -> *mut List {
         }
     };
     set_vim_string(index, None);
-    reovim_restore_vimvar(index, &old);
+    restore_vim_variable(index, old);
     list
 }
 
