@@ -19,7 +19,6 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var as find_cmdli
 pub(super) use crate::value::control::reovim_value_bool_checked as tv_get_bool_chk;
 pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
 pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
-pub(super) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
 use crate::value::expression::evaluator::retired::hosts::xmalloc;
 pub(super) use crate::value::mbyte::retired::mb_islower;
 pub(super) use crate::value::mbyte::retired::mb_isupper;

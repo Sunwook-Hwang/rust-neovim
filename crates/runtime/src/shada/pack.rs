@@ -6,7 +6,7 @@ use crate::{
     maps::{self, Set},
 };
 use core::mem;
-use reovim_expr::value::expression::evaluator::parser::encoding::retired::retired_encode_vim_to_msgpack;
+use reovim_expr::value::expression::evaluator::encode;
 
 #[repr(C)]
 struct Additional {
@@ -393,23 +393,16 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                 out.write_array(2 + u32::from(blob) + extra_count);
                 out.write_bin(name_cstr.to_bytes());
                 let description = format_var_description(name_cstr.to_bytes_with_nul());
-                let mut tmp = packer::reovim_rpc_packer_string_buffer();
-                let ok = retired_encode_vim_to_msgpack(
-                    (&raw mut tmp).cast(),
-                    &raw mut var.value,
-                    description.as_ptr(),
-                ) != 0;
-                let encoded = packer::reovim_rpc_packer_take_string(&mut tmp);
-                if !ok {
-                    xfree(encoded.data.cast());
+                let mut packed = Vec::new();
+                let label = CStr::from_bytes_until_nul(&description).unwrap_or_default();
+                if !encode::msgpack(&var.value, label, &mut packed) {
                     report_semsg(
                         (retired::io().message)(Message::FailedVariable as i32),
                         &[FormatArg::Str(name_cstr)],
                     );
                     return false;
                 }
-                out.write_raw(api_bytes(encoded));
-                xfree(encoded.data.cast());
+                out.write_raw(&packed);
                 if blob {
                     out.write_int(10);
                 }

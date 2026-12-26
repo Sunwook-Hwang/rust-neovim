@@ -11,9 +11,6 @@ pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::expression::evaluator::gc::collect as garbage_collect;
-pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
-    retired_encode_tv2echo as encode_tv2echo, retired_encode_tv2string as encode_tv2string,
-};
 pub(super) use crate::value::expression::evaluator::vars::assert_error;
 pub(super) use crate::value::expression::evaluator::vars::get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::reovim_vars_get_number as get_vim_var_nr;

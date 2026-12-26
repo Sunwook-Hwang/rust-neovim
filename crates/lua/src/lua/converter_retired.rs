@@ -4,8 +4,6 @@
 use super::encode::push_value;
 use super::*;
 
-pub(super) use crate::message::internal_error;
-
 // `static` C callbacks of the retired file, ported one to one.
 fn report_stack_error(fmt: &core::ffi::CStr, size: i32) {
     crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(i64::from(size))]);
@@ -55,7 +53,7 @@ macro_rules! entry_conv {
     };
 }
 entry_lua!("nlua_pop_typval", entry_nlua_pop_typval, (output: &mut Value) -> bool, pop_value);
-entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: *mut Value, flags: i32) -> bool, push_value);
+entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: &Value, flags: i32) -> bool, push_value);
 entry_lua!("nlua_push_String", entry_nlua_push_string, (text: ApiString, flags: i32) -> (), push_string);
 entry_safe!("nlua_push_Integer", entry_nlua_push_integer, (number: i64, flags: i32) -> (), push_integer);
 entry_safe!("nlua_push_Float", entry_nlua_push_float, (number: f64, flags: i32) -> (), push_float);

@@ -1,9 +1,11 @@
 //! Recursive value locks share Native depth state across reentrant diagnostics.
 use super::expr_types::Partial;
 use super::*;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_string_of as string_of;
 use crate::value::TypedPayload;
 use crate::value::list_items::Held;
 use crate::value::list_walk::ListWalk;
+use std::borrow::Cow;
 /// Pure Safe Rust lock mutation preserving `VAR_FIXED` (2) immutability.
 fn change_lock(value: &mut i32, lock: bool) {
     if *value != 2 {
@@ -248,100 +250,69 @@ fn compare_values(info: &SortInfo, first: &Value, second: &Value) -> i32 {
     // SAFETY: both are live values, which the conversions only read; a text they allocate is
     // released here.
     unsafe {
-        let result;
         if info.numbers {
             let mut error = false;
             let first = reovim_tv_get_number_chk(av, &mut error);
             error = false;
             let second = reovim_tv_get_number_chk(bv, &mut error);
-            result = if first == second {
+            if first == second {
                 0
             } else if first > second {
                 1
             } else {
                 -1
-            };
+            }
         } else if info.floating {
             let first = reovim_tv_get_float(av);
             let second = reovim_tv_get_float(bv);
-            result = if first == second {
+            if first == second {
                 0
             } else if first > second {
                 1
             } else {
                 -1
-            };
+            }
         } else if info.numeric {
             let rank = |value: *mut Value| {
                 if !(*value).is_leaf() {
                     // The text starts with no digit, but the attempt can raise an error.
-                    crate::allocation::xfree(
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
-                            value,
-                            ptr::null_mut(),
-                        )
-                        .cast(),
-                    );
+                    string_of(&*value);
                 }
                 numeric_rank(&*value)
             };
             let (first, second) = (rank(av), rank(bv));
-            result = if first == second {
+            if first == second {
                 0
             } else if first > second {
                 1
             } else {
                 -1
-            };
+            }
         } else {
-            let mut owned_a = ptr::null_mut();
-            let mut owned_b = ptr::null_mut();
-            let mut first;
-            if (*av).kind == STRING {
-                first = if (*bv).kind != STRING {
-                    c"'".as_ptr().cast()
+            // A String next to another kind of value is less than all of them but a quoted one.
+            let text = |value: *const Value, other: *const Value| -> Cow<'_, [u8]> {
+                let value = &*value;
+                if value.kind != STRING {
+                    let mut text = string_of(value);
+                    text.push(0);
+                    Cow::Owned(text)
+                } else if (*other).kind != STRING {
+                    Cow::Borrowed(b"'\0")
                 } else {
-                    (*av).text_ptr().cast_const()
-                };
-            } else {
-                owned_a = crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
-                    av,
-                    ptr::null_mut(),
-                );
-                first = owned_a;
-            }
-            let mut second;
-            if (*bv).kind == STRING {
-                second = if (*av).kind != STRING {
-                    c"'".as_ptr().cast()
-                } else {
-                    (*bv).text_ptr().cast_const()
-                };
-            } else {
-                owned_b = crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
-                    bv,
-                    ptr::null_mut(),
-                );
-                second = owned_b;
-            }
-            if first.is_null() {
-                first = c"".as_ptr().cast();
-            }
-            if second.is_null() {
-                second = c"".as_ptr().cast();
-            }
-            result = if info.locale {
+                    Cow::Borrowed(value.as_text().unwrap_or(c"").to_bytes_with_nul())
+                }
+            };
+            let (first, second) = (text(av, bv), text(bv, av));
+            let (first, second) = (first.as_ptr().cast(), second.as_ptr().cast());
+            if info.locale {
                 strcoll(first, second)
             } else if info.ignorecase != 0 {
                 // C uses STRICMP here, not the UTF-8 aware mb_strcmp_ic.
                 crate::text::case_compare::strcasecmp(first, second)
             } else {
                 (crate::value::host::compare_string())(false, first, second)
-            };
-            crate::allocation::xfree(owned_a.cast());
-            crate::allocation::xfree(owned_b.cast());
+            }
         }
-        result
     }
 }
 /// What the function of the script says about the two values that `fill` puts into its arguments,

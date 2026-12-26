@@ -482,7 +482,7 @@ stdlib!(reovim_lua_std_getvar,(state:*mut State)->i32,{
     let Some(value) = found else {
         return 0;
     };
-    encode::push_value(lua, ptr::from_ref(value).cast_mut(), 0);
+    encode::push_value(lua, value, 0);
     1
 });
 stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{

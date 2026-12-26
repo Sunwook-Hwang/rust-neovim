@@ -9,10 +9,13 @@ use crate::{
     event_args::{self, ApiValue, ContentMut},
     value::{
         self, TypedPayload, Value,
-        expression::evaluator::{parser::encoding, userfunc},
+        expression::evaluator::{
+            encode::{self, Fault, Items, Shape, Sink, Written},
+            userfunc,
+        },
     },
 };
-use core::{ffi::CStr, ptr};
+use core::{ffi::CStr, iter::Peekable};
 
 pub(crate) struct Context<'a> {
     stack: NodeStack,
@@ -28,6 +31,16 @@ impl Context<'_> {
     fn push_text(&mut self, bytes: &[u8]) {
         let object = bytes_to_object(self.arena.as_deref_mut(), self.reuse, bytes);
         self.push(object);
+    }
+
+    fn end_element(&mut self, expect_full: bool) {
+        let element = self.stack.pop().finish();
+        self.stack.last_mut().push_element(element, expect_full);
+    }
+
+    fn end_pair(&mut self, expect_full: bool) {
+        let value = self.stack.pop().finish();
+        self.stack.last_mut().set_value(value, expect_full);
     }
 }
 
@@ -54,125 +67,154 @@ const fn api_string(literal: &'static CStr) -> String {
         size: literal.count_bytes(),
     }
 }
-fn list_between(ctx: &mut Context, expect_full: bool) {
-    let child = ctx.stack.pop();
-    ctx.stack
-        .last_mut()
-        .push_element(child.finish(), expect_full);
-}
-fn after_key(ctx: &mut Context) {
-    let key = match ApiValue::decode(&ctx.stack.pop().finish()) {
-        Some(ApiValue::String(key)) => *key,
-        _ => api_string(c"__INVALID_KEY__"),
-    };
-    ctx.stack.last_mut().push_key(key);
-}
-fn dict_between(ctx: &mut Context, expect_full: bool) {
-    let child = ctx.stack.pop();
-    ctx.stack.last_mut().set_value(child.finish(), expect_full);
-}
-// Container control events carry no value payload or ownership callback.
-#[inline]
-pub(crate) fn output_control(ctx: &mut Context, kind: i32) -> bool {
-    match kind {
-        16 => list_between(ctx, false),
-        17 => list_between(ctx, true),
-        20 => dict_between(ctx, false),
-        21 => after_key(ctx),
-        22 => dict_between(ctx, true),
-        _ => std::process::abort(),
-    }
-    true
-}
-#[inline]
-pub(crate) fn output_numeric(ctx: &mut Context, kind: i32, number: i64) -> bool {
-    let object = if kind == 2 {
-        Object {
-            kind: 1,
-            data: ApiData {
-                boolean: number != 0,
-            },
-        }
-    } else {
-        Object {
-            kind: 2,
-            data: ApiData { integer: number },
-        }
-    };
-    ctx.push(object);
-    true
-}
-#[inline]
-pub(crate) fn output_text(ctx: &mut Context, bytes: &[u8]) -> bool {
-    ctx.push_text(bytes);
-    true
-}
-/// The bytes of a string or blob event.
-fn event_bytes(event: &encoding::Event) -> &[u8] {
-    if event.length == 0 {
-        return &[];
-    }
-    // SAFETY: a string or blob event names `length` readable bytes.
-    unsafe { core::slice::from_raw_parts(event.bytes, event.length) }
-}
-/// A new reference to the Lua or script function that a funcref event names; nil for any other.
-fn funcref_object(event: &encoding::Event) -> Object {
-    if event.bytes.is_null() {
+/// A new reference to the Lua or script function that is called `name`; nil for any other.
+fn funcref_object(name: &CStr) -> Object {
+    // SAFETY: the name ends with a NUL, and a function that is found stays live while its reference is
+    // copied on the main thread.
+    let function = unsafe { userfunc::reovim_user_find_func(name.as_ptr().cast()).as_ref() };
+    let Some(function) = function else {
         return helpers::nil();
-    }
-    // SAFETY: the event names a function by its NUL-terminated name, and a function that is found
-    // stays live while its reference is copied on the main thread.
-    unsafe {
-        let Some(function) = userfunc::reovim_user_find_func(event.bytes).as_ref() else {
-            return helpers::nil();
-        };
-        if function.flags & 0x800 != 0 {
-            Object {
-                kind: 7,
-                data: ApiData {
-                    lua_ref: crate::script::copy_ref(
-                        crate::script::ScriptEngine::Lua,
-                        function.lua_ref,
-                    ),
-                },
-            }
-        } else if let Some((engine, id)) = function.script_ref() {
-            crate::script::api_object::script_ref_object(
-                engine,
-                crate::script::copy_ref(engine, id),
-            )
-        } else {
-            helpers::nil()
+    };
+    if function.flags & 0x800 != 0 {
+        let engine = crate::script::ScriptEngine::Lua;
+        Object {
+            kind: 7,
+            data: ApiData {
+                lua_ref: crate::script::copy_ref(engine, function.lua_ref),
+            },
         }
+    } else if let Some((engine, id)) = function.script_ref() {
+        crate::script::api_object::script_ref_object(engine, crate::script::copy_ref(engine, id))
+    } else {
+        helpers::nil()
     }
 }
-pub(crate) fn output(ctx: &mut Context, event: &encoding::Event) -> bool {
-    match event.kind {
-        0 => return true,
-        1 | 8 | 23 => ctx.push(helpers::nil()),
-        2..=4 => return output_numeric(ctx, event.kind, event.number),
-        5 => ctx.push(Object {
-            kind: 3,
-            data: ApiData {
-                floating: event.floating,
-            },
-        }),
-        6 | 7 | 9 => ctx.push_text(event_bytes(event)),
-        10 => ctx.push(funcref_object(event)),
-        14 => ctx.stack.push(Node::EMPTY_ARRAY),
-        15 => {
-            let elements = Slots::objects(ctx.arena.as_deref_mut(), event.length);
-            ctx.stack.push(Node::Array(elements));
-        }
-        16 | 17 | 20..=22 => return output_control(ctx, event.kind),
-        18 => ctx.stack.push(Node::EMPTY_DICT),
-        19 => {
-            let pairs = Slots::pairs(ctx.arena.as_deref_mut(), event.length);
-            ctx.stack.push(Node::Dict(pairs));
-        }
-        _ => std::process::abort(),
+
+/// The API has ordinary dictionaries only and calls a function by its reference.
+impl Sink for Context<'_> {
+    const SPECIALS: bool = false;
+
+    fn nil(&mut self) {
+        self.push(helpers::nil());
     }
-    true
+
+    fn boolean(&mut self, boolean: bool) {
+        self.push(Object {
+            kind: 1,
+            data: ApiData { boolean },
+        });
+    }
+
+    fn number(&mut self, integer: i64) {
+        self.push(Object {
+            kind: 2,
+            data: ApiData { integer },
+        });
+    }
+
+    fn unsigned(&mut self, value: u64) {
+        self.number(value as i64);
+    }
+
+    fn float(&mut self, floating: f64) -> Written {
+        self.push(Object {
+            kind: 3,
+            data: ApiData { floating },
+        });
+        Ok(())
+    }
+
+    fn string(&mut self, bytes: &[u8]) -> Written {
+        self.push_text(bytes);
+        Ok(())
+    }
+
+    fn text(&mut self, bytes: &[u8]) -> Written {
+        self.string(bytes)
+    }
+
+    fn ext(&mut self, _kind: i8, _bytes: &[u8]) -> Written {
+        self.nil();
+        Ok(())
+    }
+
+    fn blob(&mut self, bytes: &[u8]) {
+        self.push_text(bytes);
+    }
+
+    fn function(&mut self, name: Option<&CStr>, _global: bool) -> Result<bool, Box<Fault>> {
+        self.push(name.map_or_else(helpers::nil, funcref_object));
+        Ok(false)
+    }
+
+    fn empty_list(&mut self) {
+        self.stack.push(Node::EMPTY_ARRAY);
+    }
+
+    fn list(&mut self, len: usize) -> Written {
+        let elements = Slots::objects(self.arena.as_deref_mut(), len);
+        self.stack.push(Node::Array(elements));
+        Ok(())
+    }
+
+    // The last one stays on the stack, as a value that was walked does.
+    fn leaves<'v>(&mut self, values: &mut Peekable<Items<'v>>) -> bool {
+        let mut last = None;
+        while let Some(value) = values.next_if(|&value| direct_leaf(value)) {
+            let object = leaf_object(value, self.arena.as_deref_mut(), self.reuse);
+            if let Some(before) = last.replace(object) {
+                self.stack.last_mut().push_element(before, false);
+            }
+        }
+        let Some(last) = last else {
+            return false;
+        };
+        self.push(last);
+        true
+    }
+
+    fn next_value(&mut self) {
+        self.end_element(false);
+    }
+
+    fn end_list(&mut self) {
+        self.end_element(true);
+    }
+
+    fn empty_dict(&mut self) {
+        self.stack.push(Node::EMPTY_DICT);
+    }
+
+    fn dict(&mut self, len: usize) -> Written {
+        let pairs = Slots::pairs(self.arena.as_deref_mut(), len);
+        self.stack.push(Node::Dict(pairs));
+        Ok(())
+    }
+
+    fn after_key(&mut self) {
+        let key = match ApiValue::decode(&self.stack.pop().finish()) {
+            Some(ApiValue::String(key)) => *key,
+            _ => api_string(c"__INVALID_KEY__"),
+        };
+        self.stack.last_mut().push_key(key);
+    }
+
+    fn next_pair(&mut self) {
+        self.end_pair(false);
+    }
+
+    fn end_dict(&mut self) {
+        self.end_pair(true);
+    }
+
+    fn inside_itself(&mut self, _shape: Shape, _depth: usize) -> Written {
+        self.nil();
+        Ok(())
+    }
+
+    fn unknown(&self) -> Fault {
+        std::process::abort()
+    }
 }
 #[inline]
 fn primitive_object(tv: &Value) -> Option<Object> {
@@ -196,7 +238,7 @@ fn primitive_object(tv: &Value) -> Option<Object> {
     }
 }
 #[inline]
-pub(crate) fn direct_leaf(tv: &Value) -> bool {
+fn direct_leaf(tv: &Value) -> bool {
     matches!(tv.kind, 2 | 10) || primitive_object(tv).is_some()
 }
 fn leaf_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
@@ -208,14 +250,6 @@ fn leaf_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
         None => tv.blob_bytes(),
     };
     bytes_to_object(arena, reuse, bytes)
-}
-pub(crate) fn output_leaf(ctx: &mut Context, tv: &Value) {
-    let o = leaf_object(tv, ctx.arena.as_deref_mut(), ctx.reuse);
-    ctx.push(o);
-}
-pub(crate) fn output_list_leaf(ctx: &mut Context, tv: &Value) {
-    let o = leaf_object(tv, ctx.arena.as_deref_mut(), ctx.reuse);
-    ctx.stack.last_mut().push_element(o, false);
 }
 pub fn vim_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     if direct_leaf(tv) {
@@ -232,9 +266,7 @@ fn container_to_object(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -
         arena,
         reuse,
     };
-    // SAFETY: `tv` is a valid `Value` and `context` lives for the entire synchronous encode call.
-    let result = unsafe { encoding::encode_api_objects(ptr::addr_of_mut!(context).cast(), tv) };
-    assert_eq!(result, 1);
+    assert!(encode::write_value(tv, &mut context).is_ok());
     assert_eq!(context.stack.len(), 1);
     context.stack.pop().finish()
 }
@@ -429,19 +461,19 @@ mod tests {
     }
 
     #[test]
-    fn output_numeric_and_bytes_to_object_reuse_build_objects_safely() {
+    fn a_sink_with_reuse_builds_objects_safely() {
         let mut ctx = Context {
             stack: NodeStack::new(),
             arena: None,
             reuse: true,
         };
-        assert!(output_numeric(&mut ctx, 2, 1));
+        ctx.boolean(true);
         assert_eq!(ctx.stack.pop().finish().kind, 1);
-        assert!(output_numeric(&mut ctx, 3, -7));
+        ctx.number(-7);
         assert_eq!(ctx.stack.pop().finish().kind, 2);
-        assert!(output_text(&mut ctx, b"abc"));
+        assert!(ctx.string(b"abc").is_ok());
         assert_eq!(ctx.stack.pop().finish().kind, 4);
-        assert!(output_text(&mut ctx, b""));
+        assert!(ctx.string(b"").is_ok());
         assert_eq!(ctx.stack.pop().finish().kind, 4);
     }
 }

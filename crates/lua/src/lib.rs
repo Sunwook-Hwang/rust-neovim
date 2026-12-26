@@ -8,7 +8,7 @@ pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::profile_retired;
 pub(crate) use reovim_state::{
     allocation, autocmd, builtin_definitions, codec, completion, decoration, environment, event,
-    ffi, filesystem, garray, hashtab, keycodes, linematch, message, os_time, paths, regex, runtime,
+    ffi, filesystem, garray, keycodes, linematch, message, os_time, paths, regex, runtime,
     runtime_rs, script, spell, startup, storage, text_unicode,
 };
 pub(crate) use reovim_ui::{api, screen, ui};

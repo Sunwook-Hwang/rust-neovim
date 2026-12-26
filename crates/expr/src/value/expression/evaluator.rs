@@ -26,6 +26,7 @@ pub mod context_builtins;
 pub mod cursor;
 pub mod datetime;
 pub mod debugger;
+pub mod encode;
 pub mod environment;
 pub mod features;
 pub mod funcs_retired;
@@ -1433,25 +1434,17 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
-                if with_encoded_echo(item, |encoded| {
-                    if i != 0 {
-                        out.push(b'\n');
-                    }
-                    out.extend_from_slice(encoded.to_bytes());
-                })
-                .is_none()
-                {
-                    out.clear();
-                    break;
+                if i != 0 {
+                    out.push(b'\n');
                 }
+                encode::append_echo(item, &mut out);
                 safe_tv::fast_breakcheck();
             }
             out.push(b'\n');
         }
         duplicate_bytes(&out)
     } else if matches!(tv.kind, LIST | DICT) {
-        // SAFETY: `tv` is a live `Value` on the editor main thread.
-        unsafe { eval_host::encode_string(tv, ptr::null_mut()) }
+        duplicate_bytes(&encode::string(tv))
     } else {
         let mut buf = [0u8; 65];
         let s = safe_tv::get_string_buf(tv, &mut buf).unwrap_or(c"");
@@ -3689,8 +3682,8 @@ pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let owned_list_bytes: Vec<u8>;
     let text_bytes: &[u8] = if args[0].kind == LIST {
-        if let Some(list_ref) = as_list_ref(&args[0]) {
-            let Some(encoded) = parser::encode_vim_list_ref_to_vec(list_ref) else {
+        if let Some(list_ref) = args[0].as_list() {
+            let Some(encoded) = encode::lines_to_bytes(list_ref) else {
                 safe_tv::emit_error(c"E474: Failed to convert list to string");
                 return;
             };
@@ -3723,66 +3716,32 @@ pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
     }
     debug_assert_ne!(ret.kind, UNKNOWN);
 }
-#[repr(C)]
-pub struct PackerBuffer {
-    pub(crate) start: *mut u8,
-    pub(crate) position: *mut u8,
-    pub(crate) end: *mut u8,
-    pub(crate) data: *mut c_void,
-    pub(crate) number: i64,
-    pub(crate) flush: unsafe extern "C" fn(*mut PackerBuffer),
-}
+/// `msgpackdump()`.
 pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
     if args[0].kind != LIST {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"msgpackdump()");
         return;
     }
-    let frame = EvaluatorFrame::new();
-    // SAFETY: packer buffer ownership transfers to blob or is freed after list encoding.
-    unsafe {
-        let mut packer = core::mem::transmute::<crate::event::packer::Buffer, PackerBuffer>(
-            crate::event::packer::reovim_rpc_packer_string_buffer(),
-        );
-        let msg = crate::value::typval_retired::reovim_value_translate(
-            c"msgpackdump() argument, index %i".as_ptr().cast(),
-        );
-        let mut buf = [0u8; 1025];
-        let tmpl = CStr::from_ptr(msg.cast()).to_bytes();
-        for (index, item) in safe_tv::list_values(&args[0]).enumerate() {
-            let label = safe_tv::format_number(&mut buf, tmpl, index as i64);
-            if parser::encoding::encode(
-                &frame,
-                ptr::addr_of_mut!(packer).cast(),
-                ptr::from_ref(item).cast_mut(),
-                label.as_ptr().cast(),
-                3,
-            ) == 0
-            {
-                break;
-            }
+    let mut packed = Vec::new();
+    let mut buf = [0u8; 1025];
+    for (index, item) in safe_tv::list_values(&args[0]).enumerate() {
+        let label =
+            safe_tv::format_number(&mut buf, b"msgpackdump() argument, index %i", index as i64);
+        if !encode::msgpack(item, label, &mut packed) {
+            break;
         }
-        let data = packer.start;
-        let len = packer.position.offset_from(data) as usize;
-        // Read after the list: its errors come first.
-        let mut namebuf = [0u8; 65];
-        let blob = args
-            .get(1)
-            .filter(|v| v.kind != UNKNOWN)
-            .and_then(|v| safe_tv::get_string_buf(v, &mut namebuf))
-            .is_some_and(|s| s.to_bytes() == b"B");
-        if blob {
-            ret.set_blob_bytes(core::slice::from_raw_parts(data, len).to_vec());
-            crate::allocation::xfree(data.cast());
-        } else if let Some(mut list) = ValueMut::from_value(ret).alloc_list(-3) {
-            crate::value::expression::evaluator::retired::hosts::encode_list_write(
-                list.as_ptr().cast(),
-                data,
-                len,
-            );
-            crate::allocation::xfree(data.cast());
-        } else {
-            crate::allocation::xfree(data.cast());
-        }
+    }
+    // Read after the list: its errors come first.
+    let mut namebuf = [0u8; 65];
+    let is_blob = args
+        .get(1)
+        .filter(|kind| kind.kind != UNKNOWN)
+        .and_then(|kind| safe_tv::get_string_buf(kind, &mut namebuf))
+        .is_some_and(|kind| kind == c"B");
+    if is_blob {
+        ret.set_blob_bytes(packed);
+    } else if let Some(mut list) = ret.alloc_list(-3) {
+        encode::append_lines(&mut list, &packed);
     }
 }
 #[repr(C)]
@@ -3879,7 +3838,7 @@ impl<'a, I: Iterator<Item = &'a Value>> ListReader<'a, I> {
     fn read(&mut self, out: &mut [u8]) -> Option<(usize, bool)> {
         let mut used = 0;
         loop {
-            let copied = parser::copy_vim_line_chunk(self.rest, &mut out[used..]);
+            let copied = encode::copy_line(self.rest, &mut out[used..]);
             self.rest = &self.rest[copied..];
             used += copied;
             if used == out.len() {
@@ -4079,12 +4038,10 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             }
         }
         DICT => {
-            if let Some(d) = as_dict_ref(&args[0]) {
+            if let Some(dict) = args[0].as_dict() {
                 let mut buf = [0u8; 65];
                 let name = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
-                if let Some(val) = d.find_value(name.to_bytes()) {
-                    source = Some(parser::value_ref_inner(val));
-                }
+                source = dict.find_item(name.to_bytes()).map(|item| &item.value);
             }
         }
         FUNC | PARTIAL => {
@@ -4589,22 +4546,6 @@ pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
         start = start.wrapping_add(1);
     }
 }
-fn with_encoded_echo<R>(v: &Value, f: impl FnOnce(&CStr) -> R) -> Option<R> {
-    // SAFETY: `v` is a live `Value`; `reovim_encode_tv2echo` returns a NUL-terminated `xmalloc` buffer owned by `OwnedXString`.
-    let (owned, text) = unsafe {
-        let ptr = parser::reovim_encode_tv2echo(ptr::from_ref(v).cast_mut(), ptr::null_mut());
-        let owned = userfunc::OwnedXString::from_raw(ptr);
-        if owned.is_null() {
-            return None;
-        }
-        let text = CStr::from_ptr(owned.as_ptr().cast());
-        (owned, text)
-    };
-    let result = f(text);
-    drop(owned);
-    Some(result)
-}
-
 enum MatchHit<'a> {
     ListItem {
         item: &'a Value,
@@ -4785,31 +4726,20 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
     let hit = if let Some(reg) = reg_opt.as_mut() {
         if is_nonnull_list {
             let mut matched_hit = None;
+            let mut encoded = Vec::new();
             if let Some(iter) = safe_tv::list_values_from(&args[0], index) {
                 for item in iter {
-                    let outcome = with_encoded_echo(item, |encoded| {
-                        let caps = reg.exec_captures_at(encoded.to_bytes_with_nul(), 0, column)?;
-                        let bytes = if matches!(
-                            match_kind,
-                            MatchKind::MatchList | MatchKind::MatchStrPos
-                        ) {
-                            encoded.to_bytes().to_vec()
-                        } else {
-                            Vec::new()
-                        };
-                        Some((caps, bytes))
-                    });
-                    let Some(res) = outcome else {
-                        break;
-                    };
-                    if let Some((caps, encoded_bytes)) = res {
+                    encoded.clear();
+                    encode::append_echo(item, &mut encoded);
+                    encoded.push(0);
+                    if let Some(caps) = reg.exec_captures_at(&encoded, 0, column) {
                         nth = nth.saturating_sub(1);
                         if nth <= 0 {
                             matched_hit = Some(MatchHit::ListItem {
                                 item,
                                 index,
                                 caps,
-                                encoded_bytes,
+                                encoded_bytes: core::mem::take(&mut encoded),
                             });
                             break;
                         }
@@ -4882,7 +4812,6 @@ pub mod eval_host {
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
     pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
-    pub(crate) use parser::reovim_encode_tv2string as encode_string;
     pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
     pub(crate) use userfunc::reovim_user_translated_function_exists as translated_exists;
 }

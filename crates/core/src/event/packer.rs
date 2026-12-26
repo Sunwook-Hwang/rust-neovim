@@ -1,9 +1,6 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
-use crate::{
-    allocation::{reovim_xmalloc, reovim_xrealloc},
-    script::api_object::{
-        ApiArray as Array, ApiObject as Object, ApiPair as KeyValuePair, ApiString as String,
-    },
+use crate::script::api_object::{
+    ApiArray as Array, ApiObject as Object, ApiPair as KeyValuePair, ApiString as String,
 };
 use core::{ffi::c_void, ptr};
 
@@ -19,26 +16,8 @@ pub struct Buffer {
 
 impl Buffer {
     #[inline]
-    fn len(&self) -> usize {
-        self.cursor.addr().saturating_sub(self.start.addr())
-    }
-
-    #[inline]
-    fn capacity(&self) -> usize {
-        self.end.addr().saturating_sub(self.start.addr())
-    }
-
-    #[inline]
     fn room(&self) -> usize {
         self.end.addr().saturating_sub(self.cursor.addr())
-    }
-
-    #[inline]
-    fn as_api_string(&self) -> String {
-        String {
-            data: self.start,
-            size: self.len(),
-        }
     }
 }
 
@@ -219,15 +198,6 @@ pub fn encode_container_header(len: u32, map: bool, buf: &mut [u8; 5]) -> usize 
         buf[1..5].copy_from_slice(&len.to_be_bytes());
         5
     }
-}
-
-/// Computes the next doubled capacity that is at least `required`.
-#[inline]
-fn next_doubled_capacity(mut current: usize, required: usize) -> usize {
-    while current < required {
-        current *= 2;
-    }
-    current
 }
 
 /// Safe Rust writer facade over a C-ABI `Buffer` (`start <= cursor <= end`, `flush` callback).
@@ -910,64 +880,6 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mu
     pack_object_array(items, &mut writer);
 }
 
-/// Allocates a 64-byte `xmalloc`-backed `Buffer` whose backing allocation is released via
-/// `reovim_rpc_packer_take_string`.
-pub extern "C" fn reovim_rpc_packer_string_buffer() -> Buffer {
-    // SAFETY: `reovim_xmalloc(64)` returns a 64-byte allocation owned by the returned `Buffer`.
-    unsafe {
-        let start = reovim_xmalloc(64).cast::<u8>();
-        Buffer {
-            start,
-            cursor: start,
-            end: start.add(64),
-            data: ptr::null_mut(),
-            integer: 0,
-            flush,
-        }
-    }
-}
-
-unsafe extern "C" fn flush(buffer: *mut Buffer) {
-    // SAFETY: Installed only by `reovim_rpc_packer_string_buffer` on an `xmalloc`-owned `Buffer`.
-    unsafe {
-        let capacity = (*buffer).capacity();
-        let len = (*buffer).len();
-        let start = reovim_xrealloc((*buffer).start.cast(), capacity * 2).cast::<u8>();
-        (*buffer).start = start;
-        (*buffer).cursor = start.add(len);
-        (*buffer).end = start.add(capacity * 2);
-    }
-}
-
-// Only the Rust string-buffer factory installs this flush callback. Streaming
-// buffers keep their refill ordering and are never resized by this helper.
-/// # Safety
-/// `buffer` is a live `Buffer`.
-pub unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
-    // SAFETY: Caller guarantees `buffer` is valid with `start <= cursor <= end`.
-    unsafe {
-        if !ptr::fn_addr_eq((*buffer).flush, flush as unsafe extern "C" fn(*mut Buffer)) {
-            return false;
-        }
-        let len = (*buffer).len();
-        let capacity = (*buffer).capacity();
-        let new_capacity = next_doubled_capacity(capacity, len + length + 18);
-        let start = reovim_xrealloc((*buffer).start.cast(), new_capacity).cast::<u8>();
-        (*buffer).start = start;
-        (*buffer).cursor = start.add(len);
-        (*buffer).end = start.add(new_capacity);
-        true
-    }
-}
-
-/// # Safety
-/// `buffer` was created by `reovim_rpc_packer_string_buffer`.
-pub unsafe extern "C" fn reovim_rpc_packer_take_string(buffer: *mut Buffer) -> String {
-    // SAFETY: Caller guarantees `buffer` is valid with `start <= cursor`.
-    let buf = unsafe { &*buffer };
-    buf.as_api_string()
-}
-
 /// # Safety
 /// Native object/buffer/host layouts and flush callback lifetime remain valid.
 pub unsafe extern "C" fn reovim_rpc_mpack_object(value: *mut Object, buffer: *mut Buffer) {
@@ -1093,7 +1005,7 @@ mod tests {
     }
 
     #[test]
-    fn leaf_fits_and_next_doubled_capacity_invariants() {
+    fn leaf_fits_leaves_room_for_the_next_header() {
         let nil = Object {
             kind: 0,
             data: crate::script::api_object::ApiData { integer: 0 },
@@ -1107,9 +1019,5 @@ mod tests {
         };
         assert!(!leaf_fits(&handle, 35));
         assert!(leaf_fits(&handle, 36));
-
-        assert_eq!(next_doubled_capacity(64, 64), 64);
-        assert_eq!(next_doubled_capacity(64, 65), 128);
-        assert_eq!(next_doubled_capacity(64, 260), 512);
     }
 }

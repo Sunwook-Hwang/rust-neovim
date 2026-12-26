@@ -2240,9 +2240,7 @@ pub fn reovim_user_do_return(stack: &mut ConditionalStack, from: Return) -> bool
 /// The `:return` command that gives `value`, shortened as in a message.
 pub fn reovim_user_get_return_cmd(value: Option<&Value>) -> Vec<u8> {
     let command = |text: Option<&[u8]>| format_return_cmd_bytes(text, retired::IOSIZE);
-    value
-        .and_then(|value| super::with_encoded_echo(value, |text| command(Some(text.to_bytes()))))
-        .unwrap_or_else(|| command(None))
+    command(value.map(encode::echo).as_deref())
 }
 function!(callback_call_retnr,reovim_user_callback_call_retnr,(callback:*mut Callback,count:i32,args:*mut Value)->i64,{
     let mut result = empty_value();
@@ -3518,20 +3516,15 @@ impl Default for BufferHeader {
 }
 fn verbose_value(value: &mut Value, returning: bool) {
     reovim_base::editor_globals::add_emsg_off(1);
-    // SAFETY: `value` is a live value; the encoder returns an owned C string or null.
-    let owned =
-        OwnedXString::from_raw(unsafe { parser::reovim_encode_tv2string(value, ptr::null_mut()) });
+    let text = encode::to_c_string(encode::string(value));
     reovim_base::editor_globals::add_emsg_off(-1);
-    let Some(text) = owned.as_cstr() else {
-        return;
-    };
     let mut buffer = [0u8; 480];
     // SAFETY: `text` is NUL-terminated.
     let shown = if unsafe { retired::vim_strsize(text.as_ptr().cast()) } > 80 {
         crate::message::trunc_string_into(text.to_bytes(), &mut buffer, 80);
         CStr::from_bytes_until_nul(&buffer).unwrap_or_default()
     } else {
-        text
+        text.as_c_str()
     };
     if returning {
         retired::print_message(3, Some(shown), 0);

@@ -20,7 +20,6 @@ use crate::value::Value;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
-use crate::value::expr_types::Event;
 use core::ffi::c_void;
 type V = *mut c_void;
 type E = *mut Error;
@@ -45,13 +44,7 @@ unsafe extern "C-unwind" {
         args: T,
         result: T,
     );
-    pub fn reovim_upcall_l6a_direct_leaf(tv: *const Value) -> bool;
     pub fn reovim_upcall_l6a_entry_object_to_vim(o: Object, tv: T, err: E);
-    pub fn reovim_upcall_l6a_output_control(context: V, kind: i32) -> bool;
-    pub fn reovim_upcall_l6a_output_leaf(context: V, tv: *const Value);
-    pub fn reovim_upcall_l6a_output_list_leaf(context: V, tv: *const Value);
-    pub fn reovim_upcall_l6a_output_numeric(context: V, kind: i32, number: i64) -> bool;
-    pub fn reovim_upcall_l6a_output_text(context: V, bytes: *const u8, length: usize) -> bool;
     pub fn reovim_upcall_l6a_reovim_api_object_to_vim_native(o: Object, tv: T, err: E);
     pub fn reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(
         o: *mut Object,
@@ -65,7 +58,6 @@ unsafe extern "C-unwind" {
         reuse: bool,
     ) -> Object;
     #[allow(improper_ctypes)]
-    pub fn reovim_upcall_l6a_output(context: V, event: *const Event) -> bool;
     pub fn reovim_upcall_l6a_reovim_api_dispatch_native(
         name: *const u8,
         n: usize,

@@ -28,7 +28,6 @@ macro_rules! c {
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
 c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
-c!(reovim_upcall_l4e_x_encode_tv2string, (*mut Tv, *mut usize) -> *mut u8);
 c!("Rust" reovim_upcall_l4e_x_free_function, (*mut Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!("Rust" reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
@@ -68,6 +67,11 @@ r!(reovim_upcall_l4e_e_eval_expr, (&core::ffi::CStr) -> Option<Tv>);
 r!(reovim_upcall_l4e_e_eval_argument, (&mut crate::value::ex_command::ExCommand<'_>) -> Option<Tv>);
 r!(reovim_upcall_l4e_e_eval_expr_tv, (&Tv, B, &mut [Tv], usize, &mut Tv) -> B);
 r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
+r!(reovim_upcall_l4e_x_string_of, (&Tv) -> Vec<u8>);
+r!(
+    reovim_upcall_l4e_x_append_lines,
+    (&mut crate::value::List, &[u8])
+);
 r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
 r!(reovim_upcall_l4e_x_get_user_var_name, (&reovim_base::expand::Expand, N) -> *mut u8);
@@ -129,7 +133,6 @@ c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N)
 r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
 c!(reovim_upcall_l4e_p_var_redir_str, (U, N));
 c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
-c!(reovim_upcall_l4e_p_encode_list_write, (V, U, usize));
 r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
 c!(reovim_upcall_l4e_p_var_item_copy, (CV, *const crate::value::Value, *mut crate::value::Value, B, N) -> N);
 c!(

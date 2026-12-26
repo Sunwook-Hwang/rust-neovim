@@ -42,10 +42,7 @@ impl Arguments for PrintfValues<'_> {
         if value.kind == STRING {
             return TypvalRef::from_ref(value).as_str_bytes().map(Cow::Borrowed);
         }
-        let echoed = parser::encode_owned(value, true);
-        echoed
-            .as_cstr()
-            .map(|text| Cow::Owned(text.to_bytes().to_vec()))
+        Some(Cow::Owned(encode::echo(value)))
     }
 }
 

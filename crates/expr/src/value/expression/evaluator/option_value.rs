@@ -62,15 +62,8 @@ impl<'n> OptionRef<'n> {
             && matches!(value.kind, FUNC | PARTIAL)
             && vars::retired::reovim_evaluator_option_func(self.index)
         {
-            // SAFETY: a live value; the text returned is allocated for the caller.
-            let text = OwnedXString::from_raw(unsafe {
-                eval_host::encode_string(ptr::from_ref(value).cast_mut(), ptr::null_mut())
-            });
-            return if text.is_null() {
-                Err(())
-            } else {
-                Ok(Some(OptionVal::Text(text)))
-            };
+            let text = OwnedXString::from_bytes(&encode::string(value));
+            return Ok(Some(OptionVal::Text(text)));
         }
         if !self.tty && has_type(1) {
             let (number, failed) = safe_tv::get_number_checked(value);

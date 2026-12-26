@@ -50,11 +50,18 @@ pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
 
 e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
-e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
 e!("Rust" reovim_upcall_l4e_x_free_function, (function: *mut Function), eu::free_function(function));
 e!("Rust" reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8> {
+    ee::encode::string(value)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_append_lines(list: &mut List, bytes: &[u8]) {
+    ee::encode::append_lines(list, bytes);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_eval_condition(command: &mut ExCommand<'_>, skip: B) -> Option<B> {
     ee::command_condition(command, skip)
@@ -266,7 +273,6 @@ mod c6b {
     }
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
     e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
-    e!(reovim_upcall_l4e_p_encode_list_write, (a: V, b: U, c: usize), ep2::reovim_encode_list_write(a, b, c));
     e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));
     e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(a, b));
     use crate::value::expression::{self as ex, evaluator as ee};

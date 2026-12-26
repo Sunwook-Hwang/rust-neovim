@@ -34,9 +34,7 @@ pub fn reovim_f_min(args: &mut [Value], ret: &mut Value) {
 }
 
 pub fn reovim_f_json_encode(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args[0]` is a valid `Value` reference on the editor main thread.
-    let encoded = unsafe { parser::reovim_encode_tv2json(&mut args[0], ptr::null_mut()) };
-    ValueMut::from_value(ret).set_owned_string(encoded);
+    ret.set_bytes(&encode::json(&args[0]));
 }
 
 pub fn reovim_f_match(args: &mut [Value], ret: &mut Value) {

@@ -34,16 +34,6 @@ impl<T: Copy> Stack<T> {
         }
     }
 
-    pub(super) fn set(&mut self, index: usize, value: T) {
-        match self {
-            Self::Inline { data, len } => {
-                debug_assert!(index < *len);
-                data[index] = Some(value);
-            }
-            Self::Heap(v) => v[index] = value,
-        }
-    }
-
     pub(super) fn push(&mut self, value: T) {
         match self {
             Self::Inline { data, len } => {
@@ -383,13 +373,17 @@ impl LuaStack {
         unsafe { luaL_unref(self.0, table_idx, r) };
     }
 
+    /// Pushes the value that `reference` of the registry stands for.
+    #[inline]
+    pub(crate) fn push_ref(self, reference: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`; it has nil for a reference that is not in use.
+        unsafe { nlua_pushref(self.0, reference) };
+    }
+
     #[inline]
     fn push_singleton_ref(self, getter: unsafe extern "C-unwind" fn(*mut State) -> i32) {
         // SAFETY: `self.0` is a live `lua_State*`.
-        unsafe {
-            let r = getter(self.0);
-            nlua_pushref(self.0, r);
-        }
+        self.push_ref(unsafe { getter(self.0) });
     }
 
     #[inline]
@@ -994,7 +988,7 @@ mod tests {
     }
 
     #[test]
-    fn small_stack_handles_inline_spill_set_and_pop() {
+    fn small_stack_handles_inline_spill_and_pop() {
         let mut s = Stack::<i32>::new();
         assert_eq!(s.len(), 0);
         for i in 0..8 {
@@ -1002,18 +996,15 @@ mod tests {
         }
         assert_eq!(s.len(), 8);
         assert_eq!(s.item(3), 30);
-        s.set(3, 333);
-        assert_eq!(s.item(3), 333);
         // 9th push spills to heap while preserving all 8 inline entries.
         s.push(80);
         s.push(90);
         assert_eq!(s.len(), 10);
-        assert_eq!(s.item(3), 333);
+        assert_eq!(s.item(3), 30);
         assert_eq!(s.pop(), 90);
         assert_eq!(s.pop(), 80);
         for i in (0..8).rev() {
-            let expected = if i == 3 { 333 } else { i * 10 };
-            assert_eq!(s.pop(), expected);
+            assert_eq!(s.pop(), i * 10);
         }
         assert_eq!(s.len(), 0);
     }

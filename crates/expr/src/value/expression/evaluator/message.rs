@@ -37,11 +37,11 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
         crate::message::msg_puts_hl_bytes(b" ", hosts::echo_hl_id_get(), false);
     }
     // After the message has begun: an error about the value comes on the line below.
-    let text = parser::encode_owned(value, true);
+    let text = encode::to_c_string(encode::echo(value));
     // SAFETY: `text` is NUL-terminated and `clear` is writable; runs on the editor main thread.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
-            text.as_ptr(),
+            text.as_ptr().cast(),
             hosts::echo_hl_id_get(),
             true,
             false,
@@ -149,9 +149,11 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand<'_>) {
                 let bytes = ValueRef::from_value(&ret).str_bytes(&mut buffer);
                 out.extend_from_slice(bytes.unwrap_or(b""));
             } else {
-                let echo = ret.kind == STRING;
-                let text = parser::encode_owned(&mut ret, echo);
-                out.extend_from_slice(text.as_cstr().map_or(b"", CStr::to_bytes));
+                out.extend_from_slice(&if ret.kind == STRING {
+                    encode::echo(&ret)
+                } else {
+                    encode::string(&ret)
+                });
             }
         }
         safe_tv::clear_val(&mut ret);

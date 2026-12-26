@@ -6,10 +6,6 @@ use super::userfunc::{OwnedXString, empty_value};
 use super::vars::LetMode;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
-pub use crate::value::expr_types::{
-    ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
-    ConversionValue,
-};
 use crate::value::owned::{OwnedDict, OwnedList, OwnedPartial};
 #[repr(C)]
 pub struct SavedCall {
@@ -126,59 +122,6 @@ impl Drop for OwnedValue {
         if self.0.kind != UNKNOWN {
             TypvalMut::from_mut(&mut self.0).clear();
         }
-    }
-}
-
-/// RAII byte-accumulating `GArray` (itemsize = 1).
-struct OwnedByteGArray(GArray);
-
-impl OwnedByteGArray {
-    #[inline]
-    const fn new(growsize: i32) -> Self {
-        Self(GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize,
-            data: ptr::null_mut(),
-        })
-    }
-
-    #[inline]
-    fn as_mut_ptr(&mut self) -> *mut GArray {
-        &mut self.0
-    }
-
-    #[inline]
-    fn append(&mut self, bytes: &[u8]) {
-        append_garray(&mut self.0, bytes);
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.0.len as usize
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        // SAFETY: `self.0` is an exclusively owned `GArray`.
-        unsafe { garray::clear(&mut self.0) };
-    }
-
-    #[inline]
-    fn into_raw(mut self) -> *mut u8 {
-        let ptr = self.0.data;
-        self.0.data = ptr::null_mut();
-        self.0.len = 0;
-        self.0.maxlen = 0;
-        ptr
-    }
-}
-
-impl Drop for OwnedByteGArray {
-    #[inline]
-    fn drop(&mut self) {
-        self.clear();
     }
 }
 
@@ -373,23 +316,6 @@ pub fn normalize_reg_var_byte(register: i32) -> u8 {
     } else {
         register as u8
     }
-}
-
-/// Pure Safe Rust copy that translates embedded NUL bytes to Vim's internal `\n` representation.
-#[inline]
-pub fn copy_replacing_nul_with_nl(src: &[u8], dst: &mut [u8]) {
-    debug_assert_eq!(src.len(), dst.len());
-    for (out, &b) in dst.iter_mut().zip(src) {
-        *out = if b == 0 { b'\n' } else { b };
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum EncodeKind {
-    String = 0,
-    Echo = 1,
-    Json = 2,
 }
 
 #[inline]
@@ -1518,7 +1444,7 @@ pub(super) fn typval_to_string_owned(tv: Option<&mut Value>, quotes: bool) -> *m
     if !quotes && let Some(bytes) = TypvalRef::from_ref(tv).as_str_bytes() {
         crate::value::duplicate_bytes(bytes)
     } else {
-        encode_result(tv, None, EncodeKind::String)
+        crate::value::duplicate_bytes(&encode::string(tv))
     }
 }
 
@@ -1534,22 +1460,6 @@ parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
     let name = unsafe { CStr::from_ptr(name.cast()) };
     with_saved_funccal(|| vars::set_variable(name, &mut value, false, false));
 });
-#[inline]
-pub(super) fn append_garray(array: &mut GArray, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    // SAFETY: `array` is a live byte `GArray` and `bytes` is a valid slice.
-    unsafe {
-        garray::grow(array, bytes.len());
-        ptr::copy_nonoverlapping(
-            bytes.as_ptr(),
-            array.data.add(array.len as usize),
-            bytes.len(),
-        );
-        array.len += bytes.len() as i32; // `grow` made room for them
-    }
-}
 #[inline]
 pub(super) fn watched(dict: Option<&Dict>) -> bool {
     let Some(dict) = dict else {
@@ -2327,546 +2237,9 @@ pub(super) fn get_func_tv(
     called
 }
 pub type CodecHost = u8;
-parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(), {
-    // SAFETY: `data` is a live `List*`; `source` is readable for `len` bytes.
-    unsafe {
-        if len == 0 {
-            return;
-        }
-        let list = data.cast::<List>();
-        let scan_for = |byte: u8, from: usize| {
-            let at = source.add(from);
-            crate::text::reovim_text_memscan(at, byte as _, len - from).offset_from(at) as usize
-        };
-        let scan = |from: usize| scan_for(b'\n', from);
-        // Command output rarely holds NUL: scan once instead of once per line.
-        let has_nul = scan_for(0, 0) < len;
-        let mut offset = 0usize;
-        let items = &mut (*list).items;
-        if let Some(last) = items.len().checked_sub(1).and_then(|at| items.get_mut(at)) {
-            let n = scan(0);
-            if n > 0 {
-                let old = last.text_ptr();
-                let old_len = if old.is_null() {
-                    0
-                } else {
-                    garray::string_len(old)
-                };
-                let out = crate::value::expression::evaluator::retired::hosts::xrealloc(
-                    old.cast(),
-                    old_len + n + 1,
-                )
-                .cast::<u8>();
-                last.set_owned_string(out);
-                let tail = out.add(old_len);
-                ptr::copy_nonoverlapping(source, tail, n);
-                *tail.add(n) = 0;
-                if has_nul {
-                    crate::text::reovim_text_memsub(tail, 0, b'\n' as _, n);
-                }
-            }
-            offset = n + 1;
-        }
-        while offset < len {
-            let start = offset;
-            let n = scan(start);
-            offset = start + n;
-            let out = if n == 0 {
-                ptr::null_mut()
-            } else {
-                let out = crate::value::duplicate_bytes(core::slice::from_raw_parts(
-                    source.add(start),
-                    n,
-                ));
-                if has_nul {
-                    crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
-                }
-                out
-            };
-            (*list).append_allocated_string(out);
-            offset += 1;
-        }
-        if offset == len {
-            (*list).append_allocated_string(ptr::null_mut());
-        }
-    }
-});
-/// Pure Safe Rust copy of up to `min(src.len(), dst.len())` bytes from `src` into `dst`,
-/// translating Vim's internal `\n` (`0x0a`) line-embedded NUL representation back to `0x00`.
-#[inline]
-pub fn copy_vim_line_chunk(src: &[u8], dst: &mut [u8]) -> usize {
-    let n = src.len().min(dst.len());
-    for (out, &b) in dst[..n].iter_mut().zip(&src[..n]) {
-        *out = if b == b'\n' { 0 } else { b };
-    }
-    n
-}
-
-/// Pure Safe Rust encoder for a list of Vimscript lines into `\n`-separated bytes
-/// (translating internal `\n` to `\0`). Returns `None` if any item is not a `STRING`.
-pub(super) fn encode_vim_list_ref_to_vec(list: ListRef<'_>) -> Option<Vec<u8>> {
-    let mut item_count = 0usize;
-    let mut total_bytes = 0usize;
-    for item in list.iter() {
-        let s = item.as_str_bytes()?;
-        item_count += 1;
-        total_bytes += s.len();
-    }
-    if item_count == 0 {
-        return Some(Vec::new());
-    }
-    let out_len = total_bytes + (item_count - 1);
-    if out_len == 0 {
-        return Some(Vec::new());
-    }
-    let mut out = vec![0u8; out_len];
-    let mut pos = 0usize;
-    for (i, item) in list.iter().enumerate() {
-        if i != 0 {
-            out[pos] = b'\n';
-            pos += 1;
-        }
-        let s = item.as_str_bytes()?;
-        pos += copy_vim_line_chunk(s, &mut out[pos..]);
-    }
-    debug_assert_eq!(pos, out_len);
-    Some(out)
-}
-
-/// # Safety
-/// `list` is a live `List`; `len_out` and `buffer` are writable output pointers.
-pub unsafe extern "C-unwind" fn reovim_encode_vim_list_to_buf(
-    list: *const List,
-    len_out: *mut usize,
-    buffer: *mut *mut u8,
-) -> bool {
-    // SAFETY: `list` is NULL or a live `List`; `len_out` and `buffer` are writable output pointers.
-    unsafe {
-        let Some(list_ref) = ListRef::from_ptr(list) else {
-            *len_out = 0;
-            *buffer = ptr::null_mut();
-            return true;
-        };
-        let Some(encoded) = encode_vim_list_ref_to_vec(list_ref) else {
-            return false;
-        };
-        *len_out = encoded.len();
-        if encoded.is_empty() {
-            *buffer = ptr::null_mut();
-            return true;
-        }
-        let out = crate::allocation::xmalloc(encoded.len()).cast::<u8>();
-        ptr::copy_nonoverlapping(encoded.as_ptr(), out, encoded.len());
-        *buffer = out;
-        true
-    }
-}
-
 #[inline]
 fn func_name_bytes(tv: &Value) -> Option<&[u8]> {
     TypvalRef::from_ref(tv).as_func_name().map(CStr::to_bytes)
-}
-
-#[inline]
-fn encode_result(tv: &mut Value, len: Option<&mut usize>, kind: EncodeKind) -> *mut u8 {
-    let mut array = OwnedByteGArray::new(80);
-    if kind == EncodeKind::Echo && matches!(tv.kind, STRING | FUNC) {
-        let bytes = if tv.kind == STRING {
-            TypvalRef::from_ref(tv).as_nonnull_str_bytes()
-        } else {
-            func_name_bytes(tv)
-        };
-        if let Some(bytes) = bytes {
-            array.append(bytes);
-        }
-    } else {
-        let label = match kind {
-            EncodeKind::String => c"encode_tv2string() argument",
-            EncodeKind::Echo => c":echo argument",
-            EncodeKind::Json => c"encode_tv2json() argument",
-        };
-        let result = encoding::encode_garray(&mut array.0, tv, label, kind as i32);
-        // A value that a failed call left has no text. Only json_encode() then gives up the rest too.
-        if kind == EncodeKind::Json && result == 0 {
-            array.clear();
-        }
-    }
-    if kind != EncodeKind::Echo {
-        encoding::retired::did_echo_string_emsg_set(false);
-    }
-    if let Some(out_len) = len {
-        *out_len = array.len();
-    }
-    array.append(b"\0");
-    array.into_raw()
-}
-/// `tv` as `:echo` shows it, or as `string()` gives it.
-pub(super) fn encode_owned(tv: &mut Value, echo: bool) -> userfunc::OwnedXString {
-    let kind = if echo {
-        EncodeKind::Echo
-    } else {
-        EncodeKind::String
-    };
-    userfunc::OwnedXString::from_raw(encode_result(tv, None, kind))
-}
-macro_rules! encode_export {
-    ($export:ident, $kind:expr) => {
-        /// # Safety
-        /// `tv` is a live `Value`; `len` is NULL or writable.
-        pub unsafe extern "C-unwind" fn $export(tv: *mut Value, len: *mut usize) -> *mut u8 {
-            // SAFETY: Caller upholds `encode_result` contract for `tv` and `len`.
-            unsafe { encode_result(&mut *tv, len.as_mut(), $kind) }
-        }
-    };
-}
-encode_export!(reovim_encode_tv2string, EncodeKind::String);
-encode_export!(reovim_encode_tv2echo, EncodeKind::Echo);
-encode_export!(reovim_encode_tv2json, EncodeKind::Json);
-
-/// Safe Rust check for whether `tv` is a valid JSON special-dictionary key.
-pub(super) fn encode_check_json_key_ref(tv: &Value, msgpack_str_list: *const List) -> bool {
-    let tv_ref = TypvalRef::from_ref(tv);
-    match tv_ref.kind() {
-        reovim_features::safe_facade::TypvalKind::String => return true,
-        reovim_features::safe_facade::TypvalKind::Dict => {}
-        _ => return false,
-    }
-    if safe_tv::value_len(tv) != Some(2) {
-        return false;
-    }
-    let Some(dict) = safe_tv::dict_ref(tv) else {
-        return false;
-    };
-    let dict_ref = reovim_features::safe_facade::DictRef::from_ref(dict);
-    let Some(tag) = dict_ref.find("_TYPE") else {
-        return false;
-    };
-    if tag.kind() != reovim_features::safe_facade::TypvalKind::List
-        || tag.as_list_ptr().map_or(ptr::null(), |p| p.cast_const()) != msgpack_str_list
-    {
-        return false;
-    }
-    let Some(value) = dict_ref.find("_VAL") else {
-        return false;
-    };
-    if value.kind() != reovim_features::safe_facade::TypvalKind::List {
-        return false;
-    }
-    let Some(list) = safe_tv::list_ref(value.as_raw()).map(ListRef::from_ref) else {
-        return true;
-    };
-    list.iter()
-        .all(|item| item.kind() == reovim_features::safe_facade::TypvalKind::String)
-}
-
-#[inline]
-pub(super) fn value_ref_inner<'a>(v: crate::value::ValueRef<'a>) -> &'a Value {
-    // SAFETY: `ValueRef<'a>` always wraps a valid `&'a Value`.
-    unsafe { &*v.as_ptr() }
-}
-
-/// # Safety
-/// `tv` is a live `Value`.
-pub unsafe extern "C-unwind" fn reovim_encode_check_json_key(tv: *const Value) -> bool {
-    // SAFETY: `tv` is a live `Value`.
-    let tv_ref = unsafe { &*tv };
-    encode_check_json_key_ref(tv_ref, crate::value::decode::msgpack_type_list(4))
-}
-#[inline]
-fn format_json_unicode_escape(c: i32) -> [u8; 6] {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    [
-        b'\\',
-        b'u',
-        HEX[((c >> 12) & 15) as usize],
-        HEX[((c >> 8) & 15) as usize],
-        HEX[((c >> 4) & 15) as usize],
-        HEX[(c & 15) as usize],
-    ]
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct JsonStringError {
-    pub(super) kind: i32,
-    pub(super) offset: usize,
-}
-
-/// Pure Safe Rust JSON string encoder (`convert_to_json_string`), validating UTF-8
-/// and surrogate bounds and escaping control/unprintable characters into a quoted `Vec<u8>`.
-fn encode_json_string_bytes(
-    source: &[u8],
-    decode_bounded: impl Fn(&[u8]) -> Option<(usize, i32)>,
-    is_printable: impl Fn(i32) -> bool,
-    charlen: impl Fn(i32) -> usize,
-) -> Result<Vec<u8>, JsonStringError> {
-    let len = source.len();
-    let decode_at = |i: usize| {
-        let byte = source[i];
-        if byte < 0x80 {
-            (1, i32::from(byte))
-        } else {
-            decode_bounded(&source[i..]).unwrap_or((1, i32::from(byte)))
-        }
-    };
-    let mut size = 0usize;
-    let mut i = 0usize;
-    while i < len {
-        let (width, c) = decode_at(i);
-        // An overlong NUL advances one byte, as in C.
-        let shift = if c == 0 { 1 } else { width };
-        let start = i;
-        i += shift;
-        match c {
-            8 | 9 | 10 | 12 | 13 | 34 | 92 => size += 2,
-            _ => {
-                if c > 127 && shift == 1 {
-                    return Err(JsonStringError {
-                        kind: 0,
-                        offset: start,
-                    });
-                }
-                if (0xd800..=0xdfff).contains(&c) {
-                    return Err(JsonStringError {
-                        kind: 1,
-                        offset: start,
-                    });
-                }
-                size += if c >= 32 && is_printable(c) {
-                    shift
-                } else {
-                    6 * (1 + usize::from(c >= 0x10000))
-                };
-            }
-        }
-    }
-    let mut out = Vec::with_capacity(size + 2);
-    out.push(b'"');
-    i = 0;
-    let mut span_start = 0usize;
-    while i < len {
-        let (_, c) = decode_at(i);
-        // Output copies source spans. As in C, it advances by the length of
-        // the decoded character, which is shorter than an overlong sequence.
-        let shift = if c < 0x80 { 1 } else { charlen(c) };
-        match c {
-            8 | 9 | 10 | 12 | 13 | 34 | 92 => {
-                out.extend_from_slice(&source[span_start..i]);
-                span_start = i + shift;
-                out.push(b'\\');
-                out.push(match c {
-                    8 => b'b',
-                    9 => b't',
-                    10 => b'n',
-                    12 => b'f',
-                    13 => b'r',
-                    34 => b'"',
-                    _ => b'\\',
-                });
-            }
-            _ => {
-                if c < 32 || !is_printable(c) {
-                    out.extend_from_slice(&source[span_start..i]);
-                    span_start = i + shift;
-                    if c < 0x10000 {
-                        out.extend_from_slice(&format_json_unicode_escape(c));
-                    } else {
-                        let tmp = c - 0x10000;
-                        out.extend_from_slice(&format_json_unicode_escape(
-                            0xd800 + ((tmp >> 10) & 1023),
-                        ));
-                        out.extend_from_slice(&format_json_unicode_escape(0xdfff + (tmp & 1023)));
-                    }
-                }
-            }
-        }
-        i += shift;
-    }
-    if span_start < len {
-        out.extend_from_slice(&source[span_start..len]);
-    }
-    if i > len && span_start <= len {
-        // C copies the terminating NUL with a trail byte left over at the end.
-        out.push(0);
-    }
-    out.push(b'"');
-    Ok(out)
-}
-
-/// Safe Rust JSON string encoder into `array`, returning `JsonStringError` on invalid UTF-8/surrogates.
-pub(super) fn append_json_string(array: &mut GArray, slice: &[u8]) -> Result<(), JsonStringError> {
-    let encoded = encode_json_string_bytes(
-        slice,
-        crate::render::decode_bounded_slice,
-        crate::unicode::reovim_utf_printable,
-        |c| crate::text_unicode::reovim_text_charlen(c) as usize,
-    )?;
-    append_garray(array, &encoded);
-    Ok(())
-}
-
-parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usize)->i32, {
-    let _ = e;
-    // SAFETY: `array` is a live `GArray`; `source` is NULL or valid for `len` bytes.
-    unsafe {
-        if source.is_null() {
-            append_garray(&mut *array, b"\"\"");
-            return 1;
-        }
-        let slice = core::slice::from_raw_parts(source, len);
-        match append_json_string(&mut *array, slice) {
-            Ok(()) => 1,
-            Err(err) => {
-                encoding::retired::reovim_codec_json_error(
-                    err.kind,
-                    &slice[err.offset..],
-                );
-                0
-            }
-        }
-    }
-});
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ConvPathSegment<'a> {
-    DictKey(&'a [u8]),
-    ListIndex(i32),
-    SpecialMapEntry { key: &'a [u8], index: i32 },
-    Raw(&'a [u8]),
-    Argument(i32),
-}
-
-/// Pure Safe Rust formatter for one conversion-error path segment.
-fn append_conv_path_segment(out: &mut Vec<u8>, seg: ConvPathSegment<'_>) {
-    use std::io::Write;
-    match seg {
-        ConvPathSegment::DictKey(key) => {
-            out.extend_from_slice(b"key ");
-            out.extend_from_slice(key);
-        }
-        ConvPathSegment::ListIndex(idx) => {
-            let _ = write!(out, "index {idx}");
-        }
-        ConvPathSegment::SpecialMapEntry { key, index } => {
-            out.extend_from_slice(b"key ");
-            out.extend_from_slice(key);
-            let _ = write!(out, " at index {index} from special map");
-        }
-        ConvPathSegment::Raw(bytes) => {
-            out.extend_from_slice(bytes);
-        }
-        ConvPathSegment::Argument(idx) => {
-            let _ = write!(out, "argument {idx}");
-        }
-    }
-}
-
-/// Pure Safe Rust label key for `PARTIAL` conversion errors (`None` signals `stage == 0` abort).
-#[inline]
-const fn partial_conv_label_key(stage: i32) -> Option<&'static CStr> {
-    match stage {
-        0 => None,
-        1 => Some(c"partial"),
-        _ => Some(c"partial self dictionary"),
-    }
-}
-
-pub(super) fn conv_error_entries(
-    message: &CStr,
-    entries: &[ConversionValue],
-    object: &CStr,
-) -> i32 {
-    // SAFETY: `entries` hold valid `ConversionValue` payloads and codec host callbacks are live.
-    unsafe {
-        let mut out = Vec::with_capacity(80);
-        for (i, &v) in entries.iter().enumerate() {
-            if i != 0 {
-                out.extend_from_slice(b", ");
-            }
-            match v.kind {
-                0 => {
-                    let dict = v.data.dict;
-                    let slot = if dict.slot.is_null() {
-                        (*dict.dict).table.array
-                    } else {
-                        dict.slot.sub(1)
-                    };
-                    let mut tv = Value::new(TypedPayload::Text((*slot).key.cast_mut()));
-                    let key =
-                        OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::String));
-                    let key_bytes = if key.is_null() {
-                        &b""[..]
-                    } else {
-                        CStr::from_ptr(key.as_ptr().cast()).to_bytes()
-                    };
-                    append_conv_path_segment(&mut out, ConvPathSegment::DictKey(key_bytes));
-                }
-                1 | 2 => {
-                    // The frame names the value that comes next.
-                    let at = v.data.list.at.saturating_sub(1);
-                    let idx = at as i32;
-                    let pair = (*v.data.list.list)
-                        .items
-                        .get(at)
-                        .filter(|_| v.kind == 2 && v.data.list.at > 0)
-                        .and_then(Value::as_list);
-                    if v.kind == 1 || v.data.list.at == 0 {
-                        append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(idx));
-                    } else {
-                        let first = pair.and_then(List::front);
-                        debug_assert!(first.is_some());
-                        let mut tv = first.copied().unwrap_or_default();
-                        let key =
-                            OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::Echo));
-                        let key_bytes = if key.is_null() {
-                            &b""[..]
-                        } else {
-                            CStr::from_ptr(key.as_ptr().cast()).to_bytes()
-                        };
-                        append_conv_path_segment(
-                            &mut out,
-                            ConvPathSegment::SpecialMapEntry {
-                                key: key_bytes,
-                                index: idx,
-                            },
-                        );
-                    }
-                }
-                3 => {
-                    let Some(label) = partial_conv_label_key(v.data.partial.stage) else {
-                        std::process::abort();
-                    };
-                    let translated =
-                        crate::value::typval_retired::reovim_value_translate(label.as_ptr().cast());
-                    if !translated.is_null() {
-                        append_conv_path_segment(
-                            &mut out,
-                            ConvPathSegment::Raw(CStr::from_ptr(translated.cast()).to_bytes()),
-                        );
-                    }
-                }
-                4 => {
-                    let args = v.data.arguments;
-                    let index = args.argument.offset_from(args.argv) as i32 - 1;
-                    append_conv_path_segment(&mut out, ConvPathSegment::Argument(index));
-                }
-                _ => {}
-            }
-        }
-        out.push(0);
-        let detail = if entries.is_empty() {
-            c"itself"
-        } else {
-            core::ffi::CStr::from_bytes_until_nul(&out).unwrap_or(c"")
-        };
-        crate::message::semsg_fmt(
-            message,
-            &[
-                crate::message::FormatArg::Str(object),
-                crate::message::FormatArg::Str(detail),
-            ],
-        );
-        0
-    }
 }
 
 pub use crate::value::abi_types::ScriptContext;
@@ -3013,14 +2386,13 @@ pub extern "C-unwind" fn reovim_var_redir_stop() {
 }
 parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
 parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
-parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());
 parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
 
 /// `string()`.
 pub fn reovim_f_string(args: &mut [Value], ret: &mut Value) {
-    ret.set_owned_string(encode_result(&mut args[0], None, EncodeKind::String));
+    ret.set_bytes(&encode::string(&args[0]));
 }
 
 /// Pure Safe Rust parser for `->v:lua.<name>` method targets.
@@ -3185,8 +2557,6 @@ pub fn reovim_f_slice(args: &[Value], ret: &mut Value) {
     eval_index_inner(ret, true, args.get(1), args.get(2), true, None, false);
 }
 
-pub mod encoding;
-
 pub mod direct {
     pub use super::{
         reovim_set_reg_var as set_reg_var, reovim_var_flavour as var_flavour,
@@ -3218,13 +2588,6 @@ mod fold_option_index_tests {
     }
 
     #[test]
-    fn format_json_unicode_escape_matches_uppercase_hex() {
-        assert_eq!(&super::format_json_unicode_escape(0x0000), b"\\u0000");
-        assert_eq!(&super::format_json_unicode_escape(0x001f), b"\\u001F");
-        assert_eq!(&super::format_json_unicode_escape(0x2028), b"\\u2028");
-    }
-
-    #[test]
     fn eval_fname_script_and_sid_prefix_match_vim_rules() {
         assert_eq!(super::eval_fname_script_bytes(b"s:foo"), 2);
         assert_eq!(super::eval_fname_script_bytes(b"<SID>foo"), 5);
@@ -3247,17 +2610,6 @@ mod fold_option_index_tests {
     }
 
     #[test]
-    fn copy_vim_line_chunk_translates_newlines_to_nul_and_respects_capacity() {
-        let mut dst = [0xffu8; 4];
-        assert_eq!(super::copy_vim_line_chunk(b"a\nb\nc", &mut dst), 4);
-        assert_eq!(&dst, b"a\0b\0");
-
-        let mut larger = [0xffu8; 6];
-        assert_eq!(super::copy_vim_line_chunk(b"xy", &mut larger), 2);
-        assert_eq!(&larger[..2], b"xy");
-    }
-
-    #[test]
     fn byteidx_and_charidx_bytes_roundtrip_utf8_lines() {
         let utf8_step = |s: &[u8]| {
             core::str::from_utf8(s)
@@ -3277,26 +2629,6 @@ mod fold_option_index_tests {
         assert_eq!(super::charidx_to_byteidx_bytes(line, 3, utf8_step), 3);
         assert_eq!(super::charidx_to_byteidx_bytes(line, 4, utf8_step), 7);
         assert_eq!(super::charidx_to_byteidx_bytes(line, 5, utf8_step), 8);
-    }
-
-    #[test]
-    fn encode_json_string_bytes_escapes_controls_and_rejects_invalid_utf8() {
-        let decode = |s: &[u8]| {
-            core::str::from_utf8(s)
-                .ok()
-                .and_then(|t| t.chars().next())
-                .map(|c| (c.len_utf8(), c as i32))
-        };
-        let printable = |c: i32| c >= 32;
-        let charlen = |c: i32| char::from_u32(c as u32).map_or(1, char::len_utf8);
-        assert_eq!(
-            super::encode_json_string_bytes(b"a\"b\\c\n\t\x01", decode, printable, charlen),
-            Ok(b"\"a\\\"b\\\\c\\n\\t\\u0001\"".to_vec())
-        );
-        assert_eq!(
-            super::encode_json_string_bytes(&[b'a', 0xff], decode, printable, charlen),
-            Err(super::JsonStringError { kind: 0, offset: 1 })
-        );
     }
 
     #[test]
@@ -3354,10 +2686,6 @@ mod fold_option_index_tests {
         assert_eq!(super::normalize_reg_var_byte(0), b'"');
         assert_eq!(super::normalize_reg_var_byte(i32::from(b' ')), b'"');
         assert_eq!(super::normalize_reg_var_byte(i32::from(b'+')), b'+');
-
-        let mut dst = [0u8; 5];
-        super::copy_replacing_nul_with_nl(b"a\0b\0c", &mut dst);
-        assert_eq!(&dst, b"a\nb\nc");
 
         assert!(super::is_allowed_let_endchar(None, b';'));
         assert!(super::is_allowed_let_endchar(Some(b"= \t"), b'='));
@@ -3483,31 +2811,6 @@ mod fold_option_index_tests {
     }
 
     #[test]
-    fn append_conv_path_segment_formats_all_variants() {
-        use super::ConvPathSegment;
-        let mut out = Vec::new();
-        super::append_conv_path_segment(&mut out, ConvPathSegment::DictKey(b"'foo'"));
-        out.extend_from_slice(b", ");
-        super::append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(3));
-        out.extend_from_slice(b", ");
-        super::append_conv_path_segment(
-            &mut out,
-            ConvPathSegment::SpecialMapEntry {
-                key: b"EXT",
-                index: 1,
-            },
-        );
-        out.extend_from_slice(b", ");
-        super::append_conv_path_segment(&mut out, ConvPathSegment::Raw(b"partial"));
-        out.extend_from_slice(b", ");
-        super::append_conv_path_segment(&mut out, ConvPathSegment::Argument(2));
-        assert_eq!(
-            String::from_utf8(out).expect("valid utf8"),
-            "key 'foo', index 3, key EXT at index 1 from special map, partial, argument 2"
-        );
-    }
-
-    #[test]
     fn unary_leader_string_flags_and_dot_key_parsers_match_vim_rules() {
         assert_eq!(super::skip_unary_leader_prefix(b"! - + x"), 6);
         assert_eq!(super::skip_unary_leader_prefix(b"!!foo"), 2);
@@ -3613,13 +2916,6 @@ mod fold_option_index_tests {
 
         assert_eq!(super::compute_func_arity(5, 2, 0), (3, 2, false));
         assert_eq!(super::compute_func_arity(3, 0, 1), (3, 0, true));
-
-        assert_eq!(super::partial_conv_label_key(0), None);
-        assert_eq!(super::partial_conv_label_key(1), Some(c"partial"));
-        assert_eq!(
-            super::partial_conv_label_key(2),
-            Some(c"partial self dictionary")
-        );
     }
 
     #[test]

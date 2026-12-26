@@ -264,9 +264,8 @@ pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) 
         if !result.is_null() {
             if retlist {
                 let keep = args.get(2).map_or(0, |a| safe_tv::number_or_zero(a) as i32);
-                let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
-                let list = OwnedList::share_raw(list).map_or(ptr::null_mut(), OwnedList::into_raw);
-                ret.set_payload(TypedPayload::List(list));
+                let output = core::slice::from_raw_parts(result, read);
+                *ret = crate::value::expression::bytes_to_lines(output, keep != 0).into();
                 crate::allocation::xfree(result.cast());
             } else {
                 crate::text::reovim_text_memsub(result, 0, 1, read);

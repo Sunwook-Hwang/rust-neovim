@@ -61,8 +61,6 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_pressedreturn as se
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_set_ref_in_opfunc as set_ref_in_opfunc;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
-pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_list_write as encode_list_write;
-pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_global_table;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_count;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_table;

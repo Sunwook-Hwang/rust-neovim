@@ -9,12 +9,13 @@ use crate::value::dict_walk::{self, DictWalk, ExtendAction};
 use crate::value::function::PartialFunction;
 use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::OwnedDict;
+use crate::value::owned::{OwnedDict, OwnedList};
 use crate::value::refusal::{lock_error, refuse_locked};
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 use core::ops::ControlFlow;
+use evaluator::encode;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
@@ -618,19 +619,12 @@ fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
         bytes.len()
     }
 }
-expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize, keep: bool) -> *mut List, {
-    let list = ptr::from_mut(List::alloc_new(-1));
-    // SAFETY: caller supplies a readable slice of `len` bytes.
-    unsafe {
-        let trimmed = if len == 0 {
-            0
-        } else {
-            trim_trailing_newline_len(core::slice::from_raw_parts(s, len), keep)
-        };
-        crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), s, trimmed);
-        list
-    }
-});
+/// The lines of `bytes`; `keep` also keeps the empty line after the last line feed.
+pub fn bytes_to_lines(bytes: &[u8], keep: bool) -> OwnedList {
+    let mut lines = OwnedList::share(List::alloc_new(-1));
+    encode::append_lines(&mut lines, &bytes[..trim_trailing_newline_len(bytes, keep)]);
+    lines
+}
 use crate::ffi::libc_ext::strtod;
 /// Pure Safe Rust prefix parser for Vim special float literals (`inf`, `-inf`, `nan`, case-insensitive).
 #[inline]
@@ -2053,7 +2047,7 @@ pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
         ),
     }
 }
-fn collect_join_parts(list_val: &Value, sep_len: usize) -> Option<(JoinParts, usize)> {
+fn collect_join_parts(list_val: &Value, sep_len: usize) -> (JoinParts, usize) {
     let cap = safe_tv::value_len(list_val).unwrap_or(0).max(0) as usize;
     let mut parts = JoinParts {
         buf: Vec::new(),
@@ -2075,37 +2069,17 @@ fn collect_join_parts(list_val: &Value, sep_len: usize) -> Option<(JoinParts, us
             safe_tv::fast_breakcheck();
             continue;
         }
-        let mut len = 0;
-        // SAFETY: `item_val` is a live `Value`; `encode_tv2echo` allocates `len` bytes freed immediately after copy.
-        let ok = unsafe {
-            let string = crate::value::expression::evaluator::retired::hosts::encode_tv2echo(
-                ptr::from_ref(item_val).cast_mut(),
-                &mut len,
-            );
-            if string.is_null() {
-                false
-            } else {
-                let start = parts.buf.len();
-                if len > 0 {
-                    parts
-                        .buf
-                        .extend_from_slice(core::slice::from_raw_parts(string, len));
-                }
-                crate::allocation::xfree(string.cast());
-                parts.spans.push((start, start + len));
-                true
-            }
-        };
-        if !ok {
-            return None;
-        }
-        sum = sum.wrapping_add(len);
+        let start = parts.buf.len();
+        encode::append_echo(item_val, &mut parts.buf);
+        let end = parts.buf.len();
+        parts.spans.push((start, end));
+        sum = sum.wrapping_add(end - start);
         safe_tv::fast_breakcheck();
     }
     if parts.spans.len() >= 2 {
         sum = sum.wrapping_add(sep_len.wrapping_mul(parts.spans.len() - 1));
     }
-    Some((parts, sum))
+    (parts, sum)
 }
 pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
     if args[0].kind != LIST {
@@ -2126,10 +2100,7 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let sep_bytes = sep.to_bytes();
-    let Some((parts, sum)) = collect_join_parts(&args[0], sep_bytes.len()) else {
-        safe_tv::set_string_bytes(ret, &[]);
-        return;
-    };
+    let (parts, sum) = collect_join_parts(&args[0], sep_bytes.len());
     let mut out = Vec::with_capacity(sum);
     for (i, &(start, end)) in parts.spans.iter().enumerate() {
         if reovim_base::editor_globals::got_int() {

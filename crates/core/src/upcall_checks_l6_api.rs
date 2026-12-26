@@ -16,7 +16,6 @@ use crate::value::Value;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
-use crate::value::expression::evaluator::parser::encoding::Event;
 use core::ffi::c_void;
 type V = *mut c_void;
 type E = *mut Error;
@@ -44,13 +43,7 @@ check_upcall_l6a!(
     reovim_upcall_l6a_call_script_ref,
     (ScriptEngine, i32, i32, T, T)
 );
-check_upcall_l6a!(reovim_upcall_l6a_direct_leaf, (*const Value) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_entry_object_to_vim, (Object, T, E));
-check_upcall_l6a!(reovim_upcall_l6a_output_control, (V, i32) -> bool);
-check_upcall_l6a!(reovim_upcall_l6a_output_leaf, (V, *const Value));
-check_upcall_l6a!(reovim_upcall_l6a_output_list_leaf, (V, *const Value));
-check_upcall_l6a!(reovim_upcall_l6a_output_numeric, (V, i32, i64) -> bool);
-check_upcall_l6a!(reovim_upcall_l6a_output_text, (V, *const u8, usize) -> bool);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_object_to_vim_native,
     (Object, T, E)
@@ -60,7 +53,6 @@ check_upcall_l6a!(
     (*mut Object, T, bool, E)
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_vim_to_object_native, (T, A, bool) -> Object);
-check_upcall_l6a!(reovim_upcall_l6a_output, (V, *const Event) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, (*const u8, usize, E) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);

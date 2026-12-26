@@ -3,7 +3,7 @@ use super::*;
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::options::{OptionData, OptionString, OptionValue};
-use crate::value::expression::evaluator::{parser, userfunc};
+use crate::value::expression::evaluator::{encode, parser, userfunc};
 use reovim_features::safe_facade::{TypvalMut, TypvalRef};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -207,13 +207,14 @@ fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
             error,
         );
     }
-    let list_ptr = TypvalRef::from_ref(&value).as_list_ptr();
-    // SAFETY: `list_ptr`, when `Some`, is a live `List` owned by `value`; `error` is writable.
-    unsafe {
-        let encoded = list_ptr.is_some_and(|list| {
-            parser::reovim_encode_vim_list_to_buf(list, &mut output.size, &mut output.data)
-        });
-        if !encoded {
+    if let Some(bytes) = value.as_list().and_then(encode::lines_to_bytes) {
+        if !bytes.is_empty() {
+            output.size = bytes.len();
+            output.data = crate::value::duplicate_bytes(&bytes);
+        }
+    } else {
+        // SAFETY: `error` is writable.
+        unsafe {
             ctx_error(
                 error,
                 EXCEPTION_ERROR,

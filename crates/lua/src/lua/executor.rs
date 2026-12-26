@@ -1948,7 +1948,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                 TypedPayload::Float(float) => lua.push_number(float),
                 TypedPayload::Bool(small @ (0 | 1)) => lua.push_bool(small == 1),
                 _ => {
-                    encode::push_value(lua, &mut result, 0);
+                    encode::push_value(lua, &result, 0);
                     crate::value::typval_retired::entry_tv_clear(&mut result);
                 }
             }

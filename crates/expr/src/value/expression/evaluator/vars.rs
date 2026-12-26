@@ -1190,11 +1190,8 @@ fn list_value(prefix: &CStr, name: &[u8], kind: i32, text: &CStr, first: &mut i3
     }
 }
 /// The text that `:echo` shows for `value`.
-fn echo_text(value: &Value) -> userfunc::OwnedXString {
-    // SAFETY: the encoder only reads the value and returns a text that the caller owns.
-    userfunc::OwnedXString::from_raw(unsafe {
-        parser::reovim_encode_tv2echo(ptr::from_ref(value).cast_mut(), ptr::null_mut())
-    })
+fn echo_text(value: &Value) -> CString {
+    encode::to_c_string(encode::echo(value))
 }
 /// The first used slot of `table` from `at` on, with its key and value.
 fn next_entry(table: &HashTable, at: usize) -> Option<(usize, &CStr, &Value)> {
@@ -1238,13 +1235,7 @@ pub(super) fn list_dict_vars(dict: &Dict, prefix: &CStr, unset: bool, first: &mu
             || value.scalar_snapshot() != Some(crate::value::ScalarSnapshot::NullContainer(STRING))
         {
             let text = echo_text(value);
-            list_value(
-                prefix,
-                key.to_bytes(),
-                value.kind,
-                text.as_cstr().unwrap_or(c""),
-                first,
-            );
+            list_value(prefix, key.to_bytes(), value.kind, &text, first);
         }
     }
 }
@@ -1527,13 +1518,7 @@ fn list_argument(
     };
     let value = value.as_ref();
     let echoed = echo_text(value);
-    list_value(
-        c"",
-        shown,
-        value.kind,
-        echoed.as_cstr().unwrap_or(c""),
-        first,
-    );
+    list_value(c"", shown, value.kind, &echoed, first);
     true
 }
 

@@ -8,56 +8,6 @@ use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::ffi::CString;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ConversionDict {
-    pub dict: *mut Dict,
-    pub location: *mut *mut Dict,
-    pub slot: *mut HashItem,
-    pub todo: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ConversionList {
-    pub list: *mut List,
-    /// The index of the next value.
-    pub at: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ConversionPartial {
-    pub stage: i32,
-    pub partial: *mut Partial,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ConversionArguments {
-    pub argument: *mut Value,
-    pub argv: *mut Value,
-    pub todo: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union ConversionPayload {
-    pub dict: ConversionDict,
-    pub list: ConversionList,
-    pub partial: ConversionPartial,
-    pub arguments: ConversionArguments,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ConversionValue {
-    pub kind: i32,
-    pub value: *mut Value,
-    pub copy_id: i32,
-    pub data: ConversionPayload,
-}
-
 /// How an expression is read. A command is complete when its expression is: nothing asks for more
 /// lines.
 #[repr(C)]
@@ -280,36 +230,6 @@ pub struct StackEntry {
     pub name: *mut u8,
     pub kind: i32,
     pub info: *mut c_void,
-}
-
-pub struct Event {
-    pub kind: i32,
-    pub value: *mut Value,
-    pub bytes: *const u8,
-    pub length: usize,
-    pub number: i64,
-    pub unsigned_number: u64,
-    pub floating: f64,
-    pub container: *const c_void,
-    pub container_kind: i32,
-    pub prefix: *const u8,
-}
-
-impl Event {
-    pub fn new(kind: i32, value: *mut Value) -> Self {
-        Self {
-            kind,
-            value,
-            bytes: ptr::null(),
-            length: 0,
-            number: 0,
-            unsigned_number: 0,
-            floating: 0.,
-            container: ptr::null(),
-            container_kind: 0,
-            prefix: c"".as_ptr().cast(),
-        }
-    }
 }
 
 #[repr(C)]

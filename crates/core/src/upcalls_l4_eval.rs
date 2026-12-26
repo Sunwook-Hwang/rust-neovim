@@ -145,7 +145,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_p_encode_list_write(a: V, b: U, c: usize);
     pub fn reovim_upcall_l4e_p_var_item_copy(
         a: CV,
         b: *const crate::value::Value,
@@ -234,7 +233,6 @@ unsafe extern "C-unwind" {
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub safe fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
     pub fn reovim_upcall_l4e_x_tv_dict2list(args: *mut Tv, ret: *mut Tv, what: N);
-    pub fn reovim_upcall_l4e_x_encode_tv2string(tv: *mut Tv, len: *mut usize) -> *mut u8;
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
@@ -342,6 +340,10 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
     pub safe fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&Tv>) -> Vec<u8>;
+    /// `value` as `string()` gives it.
+    pub safe fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8>;
+    /// Adds bytes to a List as lines of a file.
+    pub safe fn reovim_upcall_l4e_x_append_lines(list: &mut crate::value::List, bytes: &[u8]);
     pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr);
@@ -629,7 +631,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_tv_dict_watcher_free(V);
         reovim_upcall_l4e_e_tv_dict_watcher_notify(*mut crate::value::Dict, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
-        reovim_upcall_l4e_p_encode_list_write(V, U, usize);
         reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
@@ -661,7 +662,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_tv_dict2list(*mut Tv, *mut Tv, N);
-        reovim_upcall_l4e_x_encode_tv2string(*mut Tv, *mut usize) -> *mut u8;
         reovim_upcall_l4e_x_free_function(*mut Function);
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;

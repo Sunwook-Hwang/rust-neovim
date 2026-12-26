@@ -2,7 +2,7 @@
 use super::*;
 use crate::value::TypedPayload;
 use crate::value::arg_check::ArgType;
-use crate::value::expression::evaluator::pattern_match;
+use crate::value::expression::evaluator::{encode, pattern_match};
 use core::ffi::CStr;
 mod retired;
 
@@ -122,11 +122,7 @@ pub(super) unsafe fn reovim_testing_append(
     // SAFETY: Caller guarantees `args[..=2]` and `command` are valid.
     unsafe {
         if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
-            let text = retired::encode_tv2echo(args.add(2), ptr::null_mut());
-            if !text.is_null() {
-                out.extend_from_slice(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
-            }
-            crate::allocation::xfree(text.cast());
+            encode::append_echo(&*args.add(2), out);
         } else if !command.is_null() {
             out.extend_from_slice(core::ffi::CStr::from_ptr(command.cast()).to_bytes());
         }
@@ -414,11 +410,7 @@ pub(super) unsafe fn reovim_testing_fill(
             && !((*message).kind == STRING
                 && ((*message).text_ptr().is_null() || *(*message).text_ptr() == 0))
         {
-            let text = retired::encode_tv2echo(message, ptr::null_mut());
-            if !text.is_null() {
-                out.extend_from_slice(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
-            }
-            crate::allocation::xfree(text.cast());
+            encode::append_echo(&*message, out);
             out.extend_from_slice(b": ");
         }
         out.extend_from_slice(match kind {
@@ -462,12 +454,8 @@ pub(super) unsafe fn reovim_testing_fill(
                     }
                 }
             }
-            let text = retired::encode_tv2string(expected, ptr::null_mut());
-            let shortened = format_shortened_text(
-                (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes()),
-            );
-            out.extend_from_slice(&shortened);
-            crate::allocation::xfree(text.cast());
+            let text = encode::string(&*expected);
+            out.extend_from_slice(&format_shortened_text(Some(&text)));
         } else {
             if kind == 4 {
                 out.push(b'\'');
@@ -487,12 +475,8 @@ pub(super) unsafe fn reovim_testing_fill(
                 3 => b" does match ",
                 _ => b" but got ",
             });
-            let text = retired::encode_tv2string(actual, ptr::null_mut());
-            let shortened = format_shortened_text(
-                (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes()),
-            );
-            out.extend_from_slice(&shortened);
-            crate::allocation::xfree(text.cast());
+            let text = encode::string(&*actual);
+            out.extend_from_slice(&format_shortened_text(Some(&text)));
             if omitted != 0 {
                 let suffix = if omitted == 1 { "" } else { "s" };
                 out.extend_from_slice(
@@ -641,11 +625,7 @@ builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
         let mut msg = Vec::with_capacity(100);
         reovim_testing_prepare(&mut msg);
         if (*args.add(2)).kind != UNKNOWN {
-            let message = retired::encode_tv2echo(args.add(2), ptr::null_mut());
-            if !message.is_null() {
-                msg.extend_from_slice(core::ffi::CStr::from_ptr(message.cast()).to_bytes());
-            }
-            crate::allocation::xfree(message.cast());
+            encode::append_echo(&*args.add(2), &mut msg);
             msg.extend_from_slice(b": ");
         }
         format_equalfile_diff(&diff, &mut msg);
