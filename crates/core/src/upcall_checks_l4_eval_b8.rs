@@ -50,7 +50,11 @@ c!(reovim_upcall_l4e_check_arg_idx, (V));
 c!(reovim_upcall_l4e_expand_sfile, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_get_pressedreturn, () -> B);
 c!(reovim_upcall_l4e_set_pressedreturn, (B));
-c!(reovim_upcall_l4e_get_address, (*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N);
+r!(
+    reovim_upcall_l4e_get_address,
+    (&core::ffi::CStr, &crate::value::ex_command::AddressRequest)
+        -> Result<(i32, usize), Option<&'static core::ffi::CStr>>
+);
 c!(reovim_upcall_l4e_append_redir, (*mut u8, usize, U, U));
 r!(
     reovim_upcall_l4e_ex_file,
@@ -70,8 +74,15 @@ c!(reovim_upcall_l4e_cmd_check_nextcmd, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_set_no_hlsearch, (B));
 c!(reovim_upcall_l4e_cmd_sleep, (i64, B));
 c!(reovim_upcall_l4e_cmd_expr_locked, () -> B);
-c!(reovim_upcall_l4e_parse_modifiers, (V, *mut U, V, B) -> N);
-c!(reovim_upcall_l4e_parse_address, (V, *mut U, B) -> N);
+r!(
+    reovim_upcall_l4e_skip_modifiers,
+    (&mut crate::value::ex_command::ExCommand<'_>)
+);
+r!(
+    reovim_upcall_l4e_parse_address,
+    (&mut crate::value::ex_command::ExCommand<'_>, bool)
+        -> Result<(), Option<&'static core::ffi::CStr>>
+);
 c!(reovim_upcall_l4e_parse_cmdline, (*mut *mut u8, V, V, *mut U) -> B);
 c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
 c!(reovim_upcall_l4e_free_findfunc_opt, ());

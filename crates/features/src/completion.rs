@@ -3205,16 +3205,25 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
     reovim_base::editor_globals::set_search_first_line(0);
     reovim_base::editor_globals::set_search_last_line(i32::MAX);
     let mut ex = crate::value::abi_types::Exarg {
-        cmd: line.text_ptr().cast_mut(),
         line1: 1,
         line2: 1,
         addr_type: crate::completion::ex_getln_retired::ADDR_LINES,
         ..crate::value::abi_types::Exarg::new()
     };
-    let mut modifier_storage = [0usize; 32];
-    let mut error = ptr::null();
-    crate::options::host::search_parse_modifiers((&raw mut ex).cast(),&mut error,modifier_storage.as_mut_ptr().cast(),true);
-    let command = ex.cmd;
+    let typed = line.text().to_vec();
+    let mut parsed = typed.clone();
+    parsed.push(0);
+    let command_at = {
+        let mut command = crate::ex_command::ExCommand::with_line(&mut ex, &mut parsed, 0)
+            .expect("the text ends in a NUL");
+        crate::upcalls_l4_eval::reovim_upcall_l4e_skip_modifiers(&mut command);
+        typed.len() - command.cmd().len()
+    };
+    if parsed[..typed.len()] != typed[..] {
+        // A range before the modifiers has moved behind them.
+        line.replace_range(0..typed.len() as i32, &parsed[..typed.len()]);
+    }
+    let command = line.text_ptr().add(command_at).cast_mut();
     let command = command.add(reovim_base::ex_scan::skip_ex_range(bytes(command)).0);
     let Some((cmd_kind, arg_offset)) = parse_incsearch_cmd(bytes(command)) else {
         return false;
@@ -3258,7 +3267,11 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
         win.write(win::CURSOR, *start);
         saved
     };
-    crate::options::host::search_parse_address((&raw mut ex).cast(),&mut error,true);
+    // A wrong range counts as far as it is right.
+    if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut ex, &mut parsed, 0) {
+        command.advance_cmd(command_at, None);
+        let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address(&mut command, true);
+    }
     if ex.addr_count > 0 {
         reovim_base::editor_globals::set_search_first_line(ex.line1.min(ex.line2));
         reovim_base::editor_globals::set_search_last_line(ex.line1.max(ex.line2));

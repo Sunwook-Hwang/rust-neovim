@@ -159,7 +159,6 @@ struct ExDocmdRuntimeState {
     quitmore: Cell<i32>,
     ex_pressedreturn: Cell<bool>,
     dollar_command: UnsafeCell<[u8; 2]>,
-    exmode_plus: UnsafeCell<[u8; 2]>,
     ffu_cb: Cell<Callback>,
     filetype_detect: Cell<i32>,
     filetype_plugin: Cell<i32>,
@@ -173,7 +172,6 @@ impl ExDocmdRuntimeState {
             quitmore: Cell::new(0),
             ex_pressedreturn: Cell::new(false),
             dollar_command: UnsafeCell::new([b'$', 0]),
-            exmode_plus: UnsafeCell::new([b'+', 0]),
             ffu_cb: Cell::new(empty_callback()),
             filetype_detect: Cell::new(-1), // kNone
             filetype_plugin: Cell::new(-1), // kNone
@@ -213,11 +211,6 @@ pub(super) fn set_ex_pressedreturn(pressed: bool) {
 #[inline]
 pub(super) fn dollar_command_ptr() -> *mut u8 {
     EX_DOCMD_STATE.with(|s| s.dollar_command.get().cast())
-}
-
-#[inline]
-fn exmode_plus_ptr() -> *mut u8 {
-    EX_DOCMD_STATE.with(|s| s.exmode_plus.get().cast())
 }
 
 #[inline]
@@ -1507,10 +1500,6 @@ pub mod dispatch_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_dispatch_ids[i]
     }
-    #[inline]
-    pub(crate) fn exmode_plus() -> *mut u8 {
-        super::exmode_plus_ptr()
-    }
     pub(crate) use super::cmdpreview_get_bufnr as preview_buffer;
     pub(crate) use super::curbuf_locked as buffer_locked;
     pub(crate) use super::text_locked;
@@ -1528,7 +1517,6 @@ pub(crate) mod parser_native {
     pub(crate) use super::check_cursor;
     pub(crate) use super::mark_check;
     pub(crate) use super::mark_get;
-    pub(crate) use super::skip_regexp;
 }
 
 pub(crate) mod editing_native {
@@ -1570,7 +1558,6 @@ pub(crate) mod commandline_native {
 // ---------------------------------------------------------------------------
 
 use crate::command::arguments::reovim_cmd_check_nextcmd;
-use crate::command::arguments::reovim_cmd_checkforcmd;
 use crate::command::arguments::reovim_cmd_find_nextcmd;
 use crate::command::arguments::reovim_cmd_get_argopt_name;
 use crate::command::arguments::reovim_cmd_get_bad_name;
@@ -1611,9 +1598,6 @@ use crate::command::normal::reovim_ex_syncbind;
 use crate::command::normal::reovim_execute_normal;
 use crate::command::normal::reovim_execute_normal_command;
 use crate::command::normal::reovim_handle_did_throw;
-use crate::command::parser::reovim_get_address;
-use crate::command::parser::reovim_parse_address;
-use crate::command::parser::reovim_parse_modifiers;
 use crate::command::redirection::reovim_cmd_mkdir;
 use crate::command::redirection::reovim_cmd_open_output;
 use crate::command::reovim_ex_range;
@@ -1689,9 +1673,8 @@ pub(super) use crate::value::window::retired::win_new_tabpage;
 // ---------------------------------------------------------------------------
 
 pub use crate::command::arguments::{
-    reovim_cmd_check_nextcmd as check_nextcmd, reovim_cmd_checkforcmd as checkforcmd,
-    reovim_cmd_find_nextcmd as find_nextcmd, reovim_cmd_getargcmd as getargcmd,
-    reovim_cmd_skip_arg as skip_cmd_arg,
+    reovim_cmd_check_nextcmd as check_nextcmd, reovim_cmd_find_nextcmd as find_nextcmd,
+    reovim_cmd_getargcmd as getargcmd, reovim_cmd_skip_arg as skip_cmd_arg,
 };
 pub use crate::command::directories::{
     reovim_cmd_change_directory as changedir_func, reovim_cmd_free_directories as free_cd_dir,
@@ -1718,10 +1701,6 @@ pub use crate::command::lookup::{
 };
 pub use crate::command::normal::{
     reovim_execute_normal_command as exec_normal_cmd, reovim_handle_did_throw as handle_did_throw,
-};
-pub use crate::command::parser::{
-    reovim_get_address as get_address, reovim_parse_address as parse_cmd_address,
-    reovim_parse_modifiers as parse_command_modifiers,
 };
 pub use crate::command::redirection::{
     reovim_cmd_mkdir as vim_mkdir_emsg, reovim_cmd_open_output as open_exfile,

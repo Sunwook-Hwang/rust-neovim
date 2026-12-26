@@ -59,16 +59,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_expand_sfile(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_get_pressedreturn() -> B;
     pub safe fn reovim_upcall_l4e_set_pressedreturn(a: B);
-    pub fn reovim_upcall_l4e_get_address(
-        a: *mut Exarg,
-        b: *mut *mut u8,
-        c: N,
-        d: B,
-        e: B,
-        f: N,
-        g: N,
-        h: *mut U,
-    ) -> N;
     pub fn reovim_upcall_l4e_append_redir(a: *mut u8, b: usize, c: U, d: U);
     pub fn reovim_upcall_l4e_ex_errmsg(a: U, b: U) -> *mut u8;
     pub fn reovim_upcall_l4e_cmd_find_nextcmd(a: U) -> *mut u8;
@@ -76,8 +66,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_set_no_hlsearch(a: B);
     pub safe fn reovim_upcall_l4e_cmd_sleep(a: i64, b: B);
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
-    pub fn reovim_upcall_l4e_parse_modifiers(a: V, b: *mut U, c: V, d: B) -> N;
-    pub fn reovim_upcall_l4e_parse_address(a: V, b: *mut U, c: B) -> N;
     pub fn reovim_upcall_l4e_parse_cmdline(a: *mut *mut u8, b: V, c: V, d: *mut U) -> B;
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_free_findfunc_opt();
@@ -318,6 +306,20 @@ unsafe extern "Rust" {
     );
     pub safe fn reovim_upcall_l4e_ex_file(command: &mut crate::value::ex_command::ExCommand<'_>);
     pub safe fn reovim_upcall_l4e_ex_cd(command: &mut crate::value::ex_command::ExCommand<'_>);
+    /// The line of the address at the start of `text`, `i32::MAX` without one, and its length.
+    pub safe fn reovim_upcall_l4e_get_address(
+        text: &core::ffi::CStr,
+        request: &crate::value::ex_command::AddressRequest,
+    ) -> Result<(i32, usize), Option<&'static core::ffi::CStr>>;
+    /// Moves the command line past the modifiers in front of the command.
+    pub safe fn reovim_upcall_l4e_skip_modifiers(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    );
+    /// Moves the command line past the addresses, which become the range of the command.
+    pub safe fn reovim_upcall_l4e_parse_address(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+        silent: bool,
+    ) -> Result<(), Option<&'static core::ffi::CStr>>;
     pub safe fn reovim_upcall_l4e_x_ex_breakadd(
         command: &mut crate::value::ex_command::ExCommand<'_>,
     );
@@ -656,10 +658,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
-        reovim_upcall_l4e_get_address(*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N;
-        reovim_upcall_l4e_parse_address(V, *mut U, B) -> N;
         reovim_upcall_l4e_parse_cmdline(*mut *mut u8, V, V, *mut U) -> B;
-        reovim_upcall_l4e_parse_modifiers(V, *mut U, V, B) -> N;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
         reovim_upcall_l4e_skip_cmd_arg(*mut u8, B) -> *mut u8;
         reovim_upcall_l4e_sub_set_replacement(Replacement);

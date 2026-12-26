@@ -80,6 +80,11 @@ impl<'a> ExCommand<'a> {
         self.text(Text::Cmd, 0)
     }
 
+    /// The command line from the command name on, with its NUL.
+    pub fn cmd_cstr(&self) -> &CStr {
+        self.cstr(Text::Cmd, 0)
+    }
+
     /// The part of the command line before the command name: its range and modifiers. `None` when
     /// the command starts the line.
     pub fn text_before_cmd(&self) -> Option<&[u8]> {
@@ -181,6 +186,52 @@ impl<'a> ExCommand<'a> {
         self.raw.arg = self.raw.arg.wrapping_add(count);
     }
 
+    /// Drops the first `count` bytes of the command line, and ends the text at each of `ends`: two
+    /// places in the command line, the second not before the first.
+    ///
+    /// # Panics
+    /// When the command line is shorter than `count` or does not reach `ends`.
+    #[inline]
+    pub fn advance_cmd(&mut self, count: usize, ends: Option<(usize, usize)>) {
+        assert!(count <= self.cmd().len());
+        if let Some((first, last)) = ends {
+            let line_end = self.raw.line_end;
+            self.put(Text::Cmd, last, 0);
+            if first < last {
+                self.put(Text::Cmd, first, 0);
+            }
+            if last < count {
+                self.raw.line_end = line_end;
+            }
+        }
+        self.raw.cmd = self.raw.cmd.wrapping_add(count);
+    }
+
+    /// Writes `text`, which holds no NUL, over the start of the command line.
+    ///
+    /// # Panics
+    /// When the command line is shorter than `text`.
+    pub fn overwrite_cmd(&mut self, text: &[u8]) {
+        for (at, &byte) in text.iter().enumerate() {
+            self.put(Text::Cmd, at, byte);
+        }
+    }
+
+    /// Runs `text` instead of the rest of the line. Nothing can write into it: it must be a command
+    /// without argument whose name stays.
+    pub fn set_cmd_constant(&mut self, text: &'static CStr) {
+        self.raw.cmd = text.as_ptr().cast_mut().cast();
+        self.raw.line_end = ptr::null_mut();
+    }
+
+    /// Continues with the command `offset` bytes into the command line, or with none.
+    pub fn set_next_in_cmd(&mut self, offset: Option<usize>) {
+        self.raw.nextcmd = offset.map_or(ptr::null_mut(), |offset| {
+            assert!(offset <= self.cmd().len());
+            self.raw.cmd.wrapping_add(offset)
+        });
+    }
+
     /// Ends the argument before byte `at` and returns the text that followed that byte.
     ///
     /// # Panics
@@ -237,6 +288,10 @@ impl<'a> ExCommand<'a> {
         self.raw.line2 = line;
     }
 
+    pub fn set_addr_count(&mut self, count: i32) {
+        self.raw.addr_count = count;
+    }
+
     pub fn set_skip(&mut self, skip: i32) {
         self.raw.skip = skip;
     }
@@ -261,4 +316,19 @@ impl<'a> ExCommand<'a> {
     pub fn set_cmdidx(&mut self, cmdidx: i32) {
         self.raw.cmdidx = cmdidx;
     }
+}
+
+/// How the command parser reads one address.
+pub struct AddressRequest {
+    /// The command it is for; 'diffanchors' has addresses without a command.
+    pub command: Option<i32>,
+    pub domain: i32,
+    /// Only find its end.
+    pub skip: bool,
+    /// A search gives no messages.
+    pub silent: bool,
+    /// A mark that ends the text may be in another file.
+    pub to_other_file: bool,
+    /// Which address of the command it is, from 1.
+    pub count: i32,
 }

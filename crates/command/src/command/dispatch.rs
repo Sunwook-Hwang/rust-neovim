@@ -133,7 +133,7 @@ pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> *mut u8 {
     let mut error = ptr::null_mut();
     if e.cmd().first() == Some(&b'|')
         || (reovim_base::editor_globals::exmode_active()
-            && e.cmd != native::exmode_plus().wrapping_add(1))
+            && e.cmd.cast_const() != super::parser::EXMODE_PLUS.as_ptr().wrapping_add(1).cast())
     {
         e.set_cmdidx(id(5));
         e.set_argt(id(6) as u32);

@@ -664,31 +664,27 @@ pub(crate) fn reovim_ex_join(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_copymove(e: &mut ExCommand<'_>) {
-    let mut error = ptr::null();
-    let raw = e.as_mut_ptr();
-    // SAFETY: `raw` is the running command, whose argument the address parser moves along its text
-    // or sets to null.
-    let n = unsafe {
-        super::ex_docmd_retired::get_address(
-            raw,
-            &raw mut (*raw).arg,
-            (*raw).addr_type,
-            false,
-            false,
-            0,
-            1,
-            &raw mut error,
-        )
+    let request = crate::value::ex_command::AddressRequest {
+        command: Some(e.cmdidx),
+        domain: e.addr_type,
+        skip: false,
+        silent: false,
+        to_other_file: false,
+        count: 1,
     };
-    if e.arg.is_null() {
-        if !error.is_null() {
-            // SAFETY: The address parser reports NUL-terminated static text.
-            let error = unsafe { CStr::from_ptr(error.cast()) };
-            emit_operation_error(OperationError::Raw(error));
+    let n = match super::parser::reovim_get_address(e.arg_cstr(), &request) {
+        Ok((line, len)) => {
+            e.advance_arg(len);
+            line
         }
-        e.set_next_in_arg(None);
-        return;
-    }
+        Err(error) => {
+            if let Some(error) = error {
+                emit_operation_error(OperationError::Raw(error));
+            }
+            e.set_next_in_arg(None);
+            return;
+        }
+    };
     reovim_cmd_get_flags(e);
     let Ok(target) = validate_copy_move_target(n, lines()) else {
         emit_operation_error(OperationError::InvalidRange);

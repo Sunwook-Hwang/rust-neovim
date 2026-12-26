@@ -117,8 +117,16 @@ pub(super) unsafe fn reovim_do_one_cmd(
             e.line_kept = *cmdline;
             e.source = SourceSlot::lend(&source);
             e.cstack = stack.cast();
-            if reovim_parse_modifiers(&mut e, &mut error, dispatch_native::modifiers(), false) == 0
-            {
+            ptr::write_bytes(dispatch_native::modifiers(), 0, 1);
+            let mut mods = None;
+            let parsed = reovim_parse_modifiers(&mut ExCommand::new(&mut e), &mut mods, false);
+            if let Some(mods) = mods {
+                mods.store(&mut *dispatch_native::modifiers());
+            }
+            if parsed != Ok(true) {
+                if let Err(Some(text)) = parsed {
+                    error = text.as_ptr().cast();
+                }
                 break 'command;
             }
             reovim_apply_cmdmod(dispatch_native::modifiers());
@@ -138,7 +146,10 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 reovim_do_intthrow(&mut *stack);
             }
             reovim_cmd_set_address(&mut e, tail);
-            if reovim_parse_address(&mut e, &mut error, false) == 0 {
+            if let Err(text) = reovim_parse_address(&mut ExCommand::new(&mut e), false) {
+                if let Some(text) = text {
+                    error = text.as_ptr().cast();
+                }
                 break 'command;
             }
             e.cmd = super::colon_white(e.cmd, true);

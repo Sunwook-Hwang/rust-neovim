@@ -1,6 +1,12 @@
 //! Resolve each diff anchor against the buffer and window that own its address.
-use crate::{options::load, upcalls_l4_eval::reovim_upcall_l4e_get_address as reovim_get_address};
-use core::{ffi::c_void, ptr};
+use crate::{
+    options::load, upcalls_l4_eval::reovim_upcall_l4e_get_address as reovim_get_address,
+    value::ex_command::AddressRequest,
+};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::arena::TabpageId;
 use reovim_base::typed_refs::LiveBuffer;
 use reovim_state::typed_refs::win;
@@ -26,6 +32,7 @@ pub(super) fn reovim_parse_diffanchors(
         if *text == 0 {
             text = *h.global;
         }
+        let mut text = CStr::from_ptr(text.cast());
         let saved_win = *crate::value::window::host::current_win();
         let saved_buf = *crate::value::window::host::current_buf();
         let mut win = saved_win;
@@ -33,36 +40,41 @@ pub(super) fn reovim_parse_diffanchors(
             win = crate::value::window::host::windows_live_iter()
                 .find(|w| w.read(win::BUFFER) == buf && w.read(win::DIFF) != 0)
                 .map_or(ptr::null_mut(), |w| w.as_ptr());
-            if win.is_null() && *text != 0 {
+            if win.is_null() && !text.is_empty() {
                 (h.error)(0);
                 return None;
             }
         }
         let line_count = LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
         let mut n = 0usize;
-        while n < MAX_ANCHORS && *text != 0 {
-            if *text == b',' {
+        while n < MAX_ANCHORS && !text.is_empty() {
+            if text.to_bytes()[0] == b',' {
                 return None;
             }
             *crate::value::window::host::current_buf() = buf;
             *crate::value::window::host::current_win() = win;
-            let mut error = ptr::null();
-            let line = reovim_get_address(
-                ptr::null_mut(),
-                &mut text,
-                0,
-                check_only,
-                true,
-                0,
-                1,
-                &mut error,
-            );
+            let request = AddressRequest {
+                command: None,
+                domain: 0,
+                skip: check_only,
+                silent: true,
+                to_other_file: false,
+                count: 1,
+            };
+            let address = reovim_get_address(text, &request);
             *crate::value::window::host::current_buf() = saved_buf;
             *crate::value::window::host::current_win() = saved_win;
-            if !error.is_null() {
-                crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));
-            }
-            if text.is_null() || !matches!(*text, 0 | b',') {
+            let (line, len) = match address {
+                Ok(address) => address,
+                Err(error) => {
+                    if let Some(error) = error {
+                        crate::message::emsg_cstr(error);
+                    }
+                    return None;
+                }
+            };
+            text = &text[len..];
+            if !matches!(text.to_bytes().first(), None | Some(b',')) {
                 return None;
             }
             if !check_only
@@ -74,12 +86,12 @@ pub(super) fn reovim_parse_diffanchors(
             if let Some(out) = anchors.as_deref_mut() {
                 out[n] = line;
             }
-            if *text == b',' {
-                text = text.add(1);
+            if !text.is_empty() {
+                text = &text[1..];
             }
             n += 1;
         }
-        if *text != 0 {
+        if !text.is_empty() {
             (h.error)(2);
             return None;
         }

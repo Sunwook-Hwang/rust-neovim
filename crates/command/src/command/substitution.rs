@@ -464,53 +464,85 @@ pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
         1
     }
 }
+/// Where the pattern of a `:vimgrep` or `:filter` is in a text.
+pub(crate) struct VimgrepPattern {
+    pub start: usize,
+    pub end: usize,
+    /// The first byte after the pattern, its delimiter and its flags.
+    pub next: usize,
+    pub flags: i32,
+}
+
+/// Finds the pattern at the start of `text`; `None` when its delimiter is missing. A caller that
+/// ends the pattern with a NUL says so with `terminate`.
+pub(crate) fn find_vimgrep_pattern(text: &CStr, terminate: bool) -> Option<VimgrepPattern> {
+    let bytes = text.to_bytes();
+    let delimiter = *bytes.first()?;
+    if super::ex_cmds_retired::vim_isIDc(i32::from(delimiter)) {
+        let span = scan_vimgrep_ident_word(bytes, terminate);
+        return Some(VimgrepPattern {
+            start: 0,
+            end: span.word_end,
+            next: span.next_offset,
+            flags: 0,
+        });
+    }
+    let end = 1 + skip_pattern(&text[1..], delimiter, true);
+    // A byte above 0x7f never ends a pattern, as `char` is signed in nvim.
+    if !delimiter.is_ascii() || bytes.get(end) != Some(&delimiter) {
+        return None;
+    }
+    let (len, flags) = parse_vimgrep_flags(&bytes[end + 1..], id(1), id(2), id(3));
+    Some(VimgrepPattern {
+        start: 1,
+        end,
+        next: end + 1 + len,
+        flags,
+    })
+}
+
+/// The place in `text` of the `delimiter` that ends the pattern `text` starts with, or its end.
+pub(crate) fn skip_pattern(text: &CStr, delimiter: u8, magic: bool) -> usize {
+    let start = text.as_ptr().cast_mut().cast::<u8>();
+    let none = ptr::null_mut();
+    // SAFETY: `text` ends in a NUL. Without a place for a copy the scan only reads.
+    let end = unsafe {
+        crate::regex::reovim_skip_regexp_ex(
+            start,
+            i32::from(delimiter),
+            i32::from(magic),
+            ptr::null_mut(),
+            none,
+            none,
+        )
+    };
+    end.addr() - start.addr()
+}
+
 /// # Safety
 /// Pattern is writable and optional output/flags slots follow Native caller contracts.
 pub(crate) fn reovim_vimgrep_pattern(
-    mut p: *mut u8,
+    p: *mut u8,
     subject: *mut *mut u8,
     flags: *mut i32,
 ) -> *mut u8 {
     // SAFETY: `p` is a writable NUL-terminated C string; `subject`/`flags` are null or writable.
     unsafe {
-        if super::ex_cmds_retired::vim_isIDc(i32::from(*p)) {
-            let len = CStr::from_ptr(p.cast()).count_bytes();
-            let span = scan_vimgrep_ident_word(slice::from_raw_parts(p, len), !subject.is_null());
-            if !subject.is_null() {
-                *subject = p;
-                if span.has_trailing_space {
-                    *p.add(span.word_end) = 0;
-                }
+        let text = CStr::from_ptr(p.cast());
+        let len = text.count_bytes();
+        let Some(pattern) = find_vimgrep_pattern(text, !subject.is_null()) else {
+            return ptr::null_mut();
+        };
+        if !subject.is_null() {
+            *subject = p.add(pattern.start);
+            if pattern.end < len {
+                *p.add(pattern.end) = 0;
             }
-            p = p.add(span.next_offset);
-        } else {
-            if !subject.is_null() {
-                *subject = p.add(1);
-            }
-            let c = i32::from(*p);
-            p = crate::regex::reovim_skip_regexp_ex(
-                p.add(1),
-                c,
-                1,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-            if i32::from(*p as i8) != c {
-                return ptr::null_mut();
-            }
-            if !subject.is_null() {
-                *p = 0;
-            }
-            p = p.add(1);
-            let tail = CStr::from_ptr(p.cast()).to_bytes();
-            let (consumed, mask) = parse_vimgrep_flags(tail, id(1), id(2), id(3));
-            if !flags.is_null() {
-                *flags |= mask;
-            }
-            p = p.add(consumed);
         }
-        p
+        if !flags.is_null() {
+            *flags |= pattern.flags;
+        }
+        p.add(pattern.next)
     }
 }
 /// # Safety

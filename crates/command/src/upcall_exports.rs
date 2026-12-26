@@ -100,7 +100,13 @@ e!(reovim_upcall_l4e_check_arg_idx, (a: V), ar::check_arg_idx(a));
 e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
 e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
 e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
-e!(reovim_upcall_l4e_get_address, (a: *mut Exarg, b: *mut *mut u8, c: N, d: B, e: B, f: N, g: N, h: *mut U) -> N, cp::reovim_get_address(a, b, c, d, e, f, g, h));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_get_address(
+    text: &core::ffi::CStr,
+    request: &crate::value::ex_command::AddressRequest,
+) -> Result<(i32, usize), Option<&'static core::ffi::CStr>> {
+    cp::reovim_get_address(text, request)
+}
 e!(reovim_upcall_l4e_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::append_redir(a, b, c, d));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_ex_file(command: &mut ExCommand<'_>) {
@@ -134,8 +140,17 @@ e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_
 e_safe!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
 e_safe!(reovim_upcall_l4e_cmd_sleep, (a: i64, b: B), clc::reovim_cmd_sleep(a, b));
 e_safe!(reovim_upcall_l4e_cmd_expr_locked, () -> B, clc::reovim_cmd_expression_locked());
-e!(reovim_upcall_l4e_parse_modifiers, (a: V, b: *mut U, c: V, d: B) -> N, cp::reovim_parse_modifiers(a.cast(), b, c.cast(), d));
-e!(reovim_upcall_l4e_parse_address, (a: V, b: *mut U, c: B) -> N, cp::reovim_parse_address(a.cast(), b, c));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_skip_modifiers(command: &mut ExCommand<'_>) {
+    cp::skip_modifiers(command);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_parse_address(
+    command: &mut ExCommand<'_>,
+    silent: bool,
+) -> Result<(), Option<&'static core::ffi::CStr>> {
+    cp::reovim_parse_address(command, silent)
+}
 e!(reovim_upcall_l4e_parse_cmdline, (a: *mut *mut u8, b: V, c: V, d: *mut U) -> B, cp::reovim_parse_cmdline(a, b.cast(), c.cast(), d));
 e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(core::ffi::CStr::from_ptr(a.cast())));
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));

@@ -191,24 +191,6 @@ fn after_separator(p: *const u8) -> *mut u8 {
         _ => ptr::null_mut(),
     }
 }
-/// # Safety
-/// `pp` points to a NUL-terminated text; it is moved past the command `cmd` and the blanks after it.
-pub unsafe fn reovim_cmd_checkforcmd(pp: *mut *mut u8, cmd: &[u8], min: i32) -> bool {
-    // SAFETY: Caller guarantees `pp` and `*pp` are valid, and that `*pp` ends in a NUL.
-    unsafe {
-        // Most commands differ at the second letter: do not look at the rest of those.
-        if min > 1 && **pp != 0 && Some(&*(*pp).add(1)) != cmd.get(1) {
-            return false;
-        }
-        let input = first_bytes(*pp, cmd.len() + 1);
-        if let Some(matched) = checkforcmd_match(input, cmd, min) {
-            *pp = reovim_text_skipwhite((*pp).add(matched));
-            true
-        } else {
-            false
-        }
-    }
-}
 /// The command index when the text at `p` starts with one of the one-letter commands.
 pub(crate) fn reovim_cmd_one_letter(p: *const u8) -> Option<i32> {
     // They start with one of two letters: do not look at the rest of any other command.

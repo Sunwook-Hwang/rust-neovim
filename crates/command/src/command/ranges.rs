@@ -588,14 +588,13 @@ pub fn reovim_cmd_invalid_range(ex: &Exarg) -> *mut u8 {
     }
 }
 
-/// Returns the translated address error message for the given range domain.
-pub extern "C-unwind" fn reovim_cmd_addr_error(domain: i32) -> *const u8 {
-    let err = if AddrDomain::from_raw(domain) == Some(AddrDomain::None) {
-        RangeError::NoRange
+/// The error for an address that `domain` does not have.
+pub(super) fn reovim_cmd_addr_error(domain: Option<AddrDomain>) -> &'static CStr {
+    if domain == Some(AddrDomain::None) {
+        reovim_base::errors::E_NORANGE
     } else {
-        RangeError::InvalidRange
-    };
-    super::ex_docmd_retired::reovim_ex_range_error(err.as_raw())
+        reovim_base::errors::E_INVRANGE
+    }
 }
 
 #[cfg(test)]
