@@ -467,6 +467,17 @@ local diag_ns_keys = {} --- @type table<integer,table<integer,integer>>
 --- The lists that were set while their buffer was not loaded, bufnr -> ns -> list. The handlers wait with
 --- these diagnostics for the buffer to load, and must see the extmarks that they get then.
 local diag_unloaded_lists = {} --- @type table<integer,table<integer,vim.Diagnostic[]>>
+--- @class vim.diagnostic.Source
+--- @field list vim.Diagnostic[] The tables that `M.set()` got, which nvim itself keeps.
+--- @field n integer
+--- @field is_in_order boolean `pairs()` gave the items in the order of their indexes.
+--- @field vals any[] What underlines and signs show of them, `SOURCE_VALS` values for each.
+
+--- The lists that `M.set()` got, bufnr -> ns -> source. Their owner can change them at any time, and in nvim
+--- every later look at the diagnostics shows that. So they answer the queries themselves, and the copy in
+--- the native store only draws, as long as it has the same values (`is_source_changed()`).
+local diag_sources = {} --- @type table<integer,table<integer,vim.diagnostic.Source>>
+local SOURCE_VALS = 6
 local diag_wipeout_group = api.nvim_create_augroup('nvim.diagnostic.buf_wipeout', {})
 --- What nvim does to read `diagnostic_cache[bufnr]`: creates the entry of the buffer if it has none.
 --- Creating the autocommand is what raises for a buffer that does not exist.
@@ -482,6 +493,7 @@ local function visit_buffer(bufnr)
       callback = function()
         diag_templates[bufnr] = nil
         diag_unloaded_lists[bufnr] = nil
+        diag_sources[bufnr] = nil
         diag_ns_keys[bufnr] = nil
         if rvim_diag then
           rvim_diag.diag_clear(bufnr, nil)
@@ -507,7 +519,100 @@ local function is_native_buf(bufnr)
     and (diag_ns_keys[bufnr] ~= nil or (bufnr > 0 and bufnr < 2 ^ 31 and api.nvim_buf_is_valid(bufnr)))
 end
 
---- Whether the native store may answer a query for `bufnr` (nil: all buffers).
+--- @param tags any
+--- @return number : Which highlights an underline gets from them. Never equal if nvim raises for `tags`.
+local function tag_bits(tags)
+  if tags == nil then
+    return 0
+  elseif type(tags) ~= 'table' then
+    return 0 / 0
+  end
+  return (tags.unnecessary and 1 or 0) + (tags.deprecated and 2 or 0)
+end
+
+--- Remembers what the native store draws of `list`, which it has just copied.
+--- @param bufnr integer
+--- @param namespace integer
+--- @param list vim.Diagnostic[]
+local function add_source(bufnr, namespace, list)
+  local n = #list
+  local vals = table_new(n * SOURCE_VALS, 0)
+  local last = 0
+  for i in pairs(list) do
+    last = i == last + 1 and i or 0 / 0
+  end
+  for i = 1, n do
+    local d = list[i]
+    local at = (i - 1) * SOURCE_VALS
+    vals[at + 1] = d.severity
+    vals[at + 2] = d.lnum
+    vals[at + 3] = d.end_lnum
+    vals[at + 4] = d.col
+    vals[at + 5] = d.end_col
+    vals[at + 6] = tag_bits(d._tags)
+  end
+  diag_sources[bufnr] = diag_sources[bufnr] or {}
+  diag_sources[bufnr][namespace] = {
+    list = list,
+    n = n,
+    is_in_order = last == n and getmetatable(list) == nil,
+    vals = vals,
+  }
+end
+
+--- The number of items of a list of `M.set()`, if indexes give all items in the order that nvim has from
+--- `pairs()`. An index without an item can be among them. Nil if only `pairs()` gives this order.
+--- @param src vim.diagnostic.Source
+--- @return integer?
+local function indexed_len(src)
+  local list, n = src.list, src.n
+  if not src.is_in_order or #list ~= n or list[0] ~= nil or next(list, n) ~= nil then
+    return nil
+  end
+  -- An item beyond a hole can come before the last items: they are not always in the array of the table.
+  for i = n, math.max(n - 3, 1), -1 do
+    if list[i] ~= nil and (i == 1 or list[i - 1] ~= nil) and next(list, i > 1 and i - 1 or nil) ~= i then
+      return nil
+    end
+  end
+  return n
+end
+
+--- Whether the owner of the list changed what the native store draws of it.
+--- @param src vim.diagnostic.Source
+--- @return boolean
+local function is_source_changed(src)
+  local list, vals = src.list, src.vals
+  if not indexed_len(src) then
+    return true
+  end
+  for i = 1, src.n do
+    local d = list[i]
+    local at = (i - 1) * SOURCE_VALS
+    if
+      type(d) ~= 'table'
+      or d.severity ~= vals[at + 1]
+      or d.lnum ~= vals[at + 2]
+      or d.end_lnum ~= vals[at + 3]
+      or d.col ~= vals[at + 4]
+      or d.end_col ~= vals[at + 5]
+      or tag_bits(d._tags) ~= vals[at + 6]
+    then
+      return true
+    end
+  end
+  return false
+end
+
+--- @param bufnr integer
+--- @param namespace integer
+--- @return boolean
+local function is_list_changed(bufnr, namespace)
+  local src = diag_sources[bufnr] and diag_sources[bufnr][namespace]
+  return src ~= nil and is_source_changed(src)
+end
+
+--- Whether the native store may answer a query for `bufnr` (nil: all buffers), with the lists of `M.set()`.
 local function is_native_query(bufnr)
   return rvim_diag ~= nil
     and next(diagnostic_cache) == nil
@@ -534,6 +639,10 @@ local function buf_diagnostics(bufnr, namespace)
   if lists and lists[namespace] then
     return lists[namespace]
   end
+  local sources = diag_sources[bufnr]
+  if sources and sources[namespace] then
+    return sources[namespace].list
+  end
   if rvim_diag and bufnr % 1 == 0 and namespace % 1 == 0 and rvim_diag.diag_has(bufnr, namespace) then
     return rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
   end
@@ -552,6 +661,13 @@ local function mark_diag_ns(bufnr, namespace, is_empty)
   end
   if diag_unloaded_lists[bufnr] then
     diag_unloaded_lists[bufnr][namespace] = nil
+  end
+  local sources = diag_sources[bufnr]
+  if sources then
+    sources[namespace] = nil
+    if next(sources) == nil then
+      diag_sources[bufnr] = nil
+    end
   end
 end
 do
@@ -646,14 +762,14 @@ end
 --- @param bufnr integer
 --- @return integer
 local function count_sources(bufnr)
-  if rvim_diag then
-    visit_buffer(bufnr)
+  local namespaces = visit_buffer(bufnr)
+  if is_native_query(bufnr) and not diag_sources[bufnr] then
     return rvim_diag.diag_count_sources(bufnr)
   end
   local seen = {} --- @type table<string,true>
   local count = 0
-  for _, namespace_diagnostics in pairs(diagnostic_cache[bufnr]) do
-    for _, diagnostic in ipairs(namespace_diagnostics) do
+  for namespace in pairs(namespaces) do
+    for _, diagnostic in ipairs(buf_diagnostics(bufnr, namespace) or {}) do
       local source = diagnostic.source
       if source and not seen[source] then
         seen[source] = true
@@ -955,12 +1071,35 @@ local function is_enabled_pair(b, ns_id)
 end
 
 --- The parts of a query in the order nvim looks at the diagnostics: buffer 1, namespace 1, buffer 2, ...
---- (namespaces as in `opts` where false). Nil if the native store answers the query in this order.
+--- (namespaces as in `opts` where false). Nil if the native store answers the query in this order, without
+--- the lists of `M.set()`.
 --- @param resolved integer?
 --- @param opts vim.diagnostic.GetOpts?
 --- @return (integer|false)[]?
 local function diag_parts(resolved, opts)
   local by_namespace = opts == nil or opts.namespace == nil
+  if resolved and diag_sources[resolved] or not resolved and next(diag_sources) then
+    local parts = {}
+    local n = 0
+    local namespaces = opts and opts.namespace
+    if type(namespaces) == 'number' then
+      namespaces = { namespaces }
+    end
+    for bufnr, keys in pairs(resolved and { [resolved] = diag_ns_keys[resolved] } or diag_ns_keys) do
+      if namespaces then
+        for _, namespace in ipairs(namespaces) do
+          parts[n + 1], parts[n + 2] = bufnr, namespace
+          n = n + 2
+        end
+      else
+        for namespace in pairs(keys) do
+          parts[n + 1], parts[n + 2] = bufnr, namespace
+          n = n + 2
+        end
+      end
+    end
+    return parts
+  end
   if resolved ~= nil then
     local bt = by_namespace and diag_ns_keys[resolved]
     local first_ns = bt and next(bt)
@@ -1010,6 +1149,179 @@ local function part_options(parts, opts)
   return copy
 end
 
+--- @param value any
+--- @return any : As `vim.deepcopy(value, true)`
+local function copy_value(value)
+  local t = type(value)
+  if t == 'table' then
+    local copy = {}
+    for k, v in pairs(value) do
+      copy[copy_value(k)] = copy_value(v)
+    end
+    local mt = getmetatable(value)
+    return mt == nil and copy or setmetatable(copy, mt)
+  elseif (t == 'userdata' and value ~= vim.NIL) or t == 'thread' then
+    error('Cannot deepcopy object of type ' .. t)
+  end
+  return value
+end
+
+--- Copies as `vim.deepcopy(d, true)` does.
+--- @param d vim.Diagnostic
+--- @return vim.Diagnostic
+local function copy_diagnostic(d)
+  if type(d) ~= 'table' then
+    return copy_value(d)
+  end
+  local copy = table_new(0, 12)
+  for k, v in pairs(d) do
+    local vt = type(v)
+    if type(k) == 'string' and (vt == 'string' or vt == 'number') then
+      copy[k] = v
+    else
+      copy[copy_value(k)] = copy_value(v)
+    end
+  end
+  local mt = getmetatable(d)
+  return mt == nil and copy or setmetatable(copy, mt)
+end
+
+--- @param d vim.Diagnostic
+--- @param line_count integer
+--- @return vim.Diagnostic : `d`, or a copy of it with a position in the buffer
+local function clamp_diagnostic(d, line_count)
+  if
+    d.lnum > line_count
+    or d.end_lnum > line_count
+    or d.lnum < 0
+    or d.end_lnum < 0
+    or d.col < 0
+    or d.end_col < 0
+  then
+    d = vim.deepcopy(d, true)
+    d.lnum = math.max(math.min(d.lnum, line_count), 0)
+    d.end_lnum = math.max(math.min(d.end_lnum, line_count), 0)
+    d.col = math.max(d.col, 0)
+    d.end_col = math.max(d.end_col, 0)
+  end
+  return d
+end
+
+--- The items of a list of `M.set()` in the order of `pairs()`, only those in `lnum` if there is one.
+--- @param src vim.diagnostic.Source
+--- @param lnum integer?
+--- @return vim.Diagnostic[] items
+--- @return integer len
+local function listed_items(src, lnum)
+  local list, len = src.list, indexed_len(src)
+  if len and not lnum then
+    return list, len
+  end
+  local items, n = {}, 0
+  if len then
+    for i = 1, len do
+      local d = list[i]
+      if d ~= nil and lnum >= d.lnum and lnum <= (d.end_lnum or d.lnum) then
+        n = n + 1
+        items[n] = d
+      end
+    end
+  else
+    for _, d in pairs(list) do
+      if not lnum or (lnum >= d.lnum and lnum <= (d.end_lnum or d.lnum)) then
+        n = n + 1
+        items[n] = d
+      end
+    end
+  end
+  return items, n
+end
+
+--- Adds the diagnostics of a list of `M.set()` that match `opts` to `out`, which has `n` already.
+--- @return integer : The new number
+local function add_listed(out, n, src, bufnr, opts, match_severity, clamp, deep_copy)
+  local enabled --- @type boolean?
+  if opts then
+    enabled = opts.enabled
+  end
+  local line_count = clamp
+    and api.nvim_buf_is_loaded(bufnr)
+    and api.nvim_buf_line_count(bufnr) - 1
+  local lnum = opts and opts.lnum
+  -- The other filters come first, as in nvim: they can raise for a diagnostic in another line.
+  local only_lnum = not match_severity and enabled == nil
+  local items, len = listed_items(src, only_lnum and lnum or nil)
+  for i = 1, len do
+    local d = items[i]
+    if
+      d ~= nil
+      and (not match_severity or match_severity(d))
+      and (enabled == nil or not enabled == not is_enabled_pair(bufnr, d.namespace))
+      and (only_lnum or not lnum or (lnum >= d.lnum and lnum <= (d.end_lnum or d.lnum)))
+    then
+      n = n + 1
+      if line_count then
+        d = clamp_diagnostic(d, line_count)
+      end
+      out[n] = deep_copy and copy_diagnostic(d) or d
+    end
+  end
+  return n
+end
+
+--- Adds the numbers of diagnostics in a list to `count`, which gets its keys in the order of the list.
+--- @param count table<integer,integer>
+--- @param list vim.Diagnostic[]
+--- @param len integer? nil: `pairs()` gives the items
+local function count_listed(count, list, len)
+  if not len then
+    for _, d in pairs(list) do
+      count[d.severity] = (count[d.severity] or 0) + 1
+    end
+    return
+  end
+  local n1, n2, n3, n4 = 0, 0, 0, 0
+  for i = 1, len do
+    local d = list[i]
+    local severity = d ~= nil and d.severity
+    if severity == 1 and n1 > 0 then
+      n1 = n1 + 1
+    elseif severity == 2 and n2 > 0 then
+      n2 = n2 + 1
+    elseif severity == 3 and n3 > 0 then
+      n3 = n3 + 1
+    elseif severity == 4 and n4 > 0 then
+      n4 = n4 + 1
+    elseif d ~= nil then
+      count[severity] = (count[severity] or 0) + 1
+      n1 = severity == 1 and 1 or n1
+      n2 = severity == 2 and 1 or n2
+      n3 = severity == 3 and 1 or n3
+      n4 = severity == 4 and 1 or n4
+    end
+  end
+  if n1 > 1 then
+    count[1] = count[1] + n1 - 1
+  end
+  if n2 > 1 then
+    count[2] = count[2] + n2 - 1
+  end
+  if n3 > 1 then
+    count[3] = count[3] + n3 - 1
+  end
+  if n4 > 1 then
+    count[4] = count[4] + n4 - 1
+  end
+end
+
+--- @param bufnr integer
+--- @param namespace integer|false
+--- @return vim.diagnostic.Source?
+local function get_source(bufnr, namespace)
+  local sources = diag_sources[bufnr]
+  return sources and sources[namespace]
+end
+
 --- Returns nil if the native store declines the query, as it does with options that are not a table.
 local function diag_get_ordered(resolved, opts, clamp, deep_copy)
   if opts ~= nil and type(opts) ~= 'table' then
@@ -1019,20 +1331,27 @@ local function diag_get_ordered(resolved, opts, clamp, deep_copy)
   if not parts then
     return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
   end
-  local part_opts = part_options(parts, opts)
+  local part_opts --- @type vim.diagnostic.GetOpts?
+  local match_severity = opts and opts.severity and severity_predicate(opts.severity)
   local out = {}
   local n = 0
   for i = 1, #parts, 2 do
-    if parts[i + 1] then
-      part_opts.namespace = parts[i + 1]
-    end
-    local part = rvim_diag.diag_get(parts[i], part_opts, clamp, deep_copy, is_enabled_pair)
-    if not part then
-      return nil
-    end
-    for k = 1, #part do
-      n = n + 1
-      out[n] = part[k]
+    local src = get_source(parts[i], parts[i + 1])
+    if src then
+      n = add_listed(out, n, src, parts[i], opts, match_severity, clamp, deep_copy)
+    else
+      part_opts = part_opts or part_options(parts, opts)
+      if parts[i + 1] then
+        part_opts.namespace = parts[i + 1]
+      end
+      local part = rvim_diag.diag_get(parts[i], part_opts, clamp, deep_copy, is_enabled_pair)
+      if not part then
+        return nil
+      end
+      for k = 1, #part do
+        n = n + 1
+        out[n] = part[k]
+      end
     end
   end
   return out
@@ -1048,13 +1367,32 @@ local function diag_count_ordered(resolved, opts)
   if not parts then
     return rvim_diag.diag_count(resolved, opts, is_enabled_pair, count) and count or nil
   end
-  local part_opts = part_options(parts, opts)
-  for i = 1, #parts, 2 do
-    if parts[i + 1] then
-      part_opts.namespace = parts[i + 1]
+  local part_opts --- @type vim.diagnostic.GetOpts?
+  local match_severity = opts and opts.severity and severity_predicate(opts.severity)
+  local matching = {} --- @type table<integer,vim.Diagnostic[]>
+  if opts and (opts.severity or opts.lnum or opts.enabled ~= nil) then
+    for i = 1, #parts, 2 do
+      local src = get_source(parts[i], parts[i + 1])
+      if src then
+        matching[i] = {}
+        add_listed(matching[i], 0, src, parts[i], opts, match_severity, false, false)
+      end
     end
-    if not rvim_diag.diag_count(parts[i], part_opts, is_enabled_pair, count) then
-      return nil
+  end
+  for i = 1, #parts, 2 do
+    local src = get_source(parts[i], parts[i + 1])
+    if matching[i] then
+      count_listed(count, matching[i], #matching[i])
+    elseif src then
+      count_listed(count, src.list, indexed_len(src))
+    else
+      part_opts = part_opts or part_options(parts, opts)
+      if parts[i + 1] then
+        part_opts.namespace = parts[i + 1]
+      end
+      if not rvim_diag.diag_count(parts[i], part_opts, is_enabled_pair, count) then
+        return nil
+      end
     end
   end
   return count
@@ -1637,60 +1975,7 @@ local function set_diag_template(bufnr, namespace, tmpl)
   bt[namespace] = tmpl
 end
 
-local function clone_plain_template(tmpl)
-  local src = tmpl.src
-  local ids = tmpl.ids
-  local bufnr = tmpl.bufnr
-  local ns = tmpl.ns
-  local n = #src
-  local out = table_new(n, 0)
-  local NIL = vim.NIL
-  local sev_tbl = M.severity
-  for i = 1, n do
-    local d = src[i]
-    local c = table_new(0, 12)
-    local lnum = d.lnum
-    local col = d.col or 0
-    c.bufnr = bufnr
-    c.namespace = ns
-    c.lnum = lnum
-    c.col = col
-    c.end_lnum = d.end_lnum or lnum
-    c.end_col = d.end_col or col
-    local sev = d.severity
-    c.severity = type(sev) == 'string' and sev_tbl[sev:upper()] or sev or 1
-    c.message = d.message
-    c.source = d.source
-    c.code = d.code
-    local tags = d._tags
-    if tags ~= nil then
-      c._tags = { deprecated = tags.deprecated, unnecessary = tags.unnecessary }
-    end
-    local eid = ids[i]
-    if eid ~= 0 then
-      c._extmark_id = eid
-    end
-    local ud = d.user_data
-    if ud ~= nil then
-      local udt = type(ud)
-      if udt == 'table' then
-        c.user_data = vim.deepcopy(ud, true)
-      elseif udt == 'userdata' or udt == 'thread' then
-        if ud == NIL then
-          c.user_data = NIL
-        else
-          error('Cannot deepcopy object of type ' .. udt)
-        end
-      else
-        c.user_data = ud
-      end
-    end
-    out[i] = c
-  end
-  return out
-end
-
-local function clone_lsp_template(tmpl)
+local function clone_template(tmpl)
   local src = tmpl.src
   local meta = tmpl.meta
   local bufnr = tmpl.bufnr
@@ -1753,14 +2038,7 @@ local function clone_lsp_template(tmpl)
   return out
 end
 
-local function clone_template(tmpl)
-  if tmpl.kind == 'lsp' then
-    return clone_lsp_template(tmpl)
-  end
-  return clone_plain_template(tmpl)
-end
-
-local function fire_diag_changed(bufnr, namespace, fallback_diagnostics, force_convert)
+local function fire_diag_changed(bufnr, namespace, fallback_diagnostics, force_convert, is_simple)
   if
     not force_convert
     and api.nvim_exec_autocmds == orig_exec_autocmds
@@ -1777,6 +2055,8 @@ local function fire_diag_changed(bufnr, namespace, fallback_diagnostics, force_c
     local tmpl = bt and bt[namespace] or nil
     local mat_fn = tmpl and function()
       return clone_template(tmpl)
+    end or is_simple and function()
+      return vim.tbl_map(copy_diagnostic, fallback_diagnostics)
     end or nil
     if
       rvim_diag
@@ -1826,7 +2106,6 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
     place_stored_extmarks(bufnr, namespace, ns.user_data.location_ns, diags)
   elseif is_simple_lsp and meta then
     set_diag_template(bufnr, namespace, {
-      kind = 'lsp',
       src = lsp_diagnostics,
       meta = meta,
       bufnr = bufnr,
@@ -1898,7 +2177,7 @@ local function set_native(namespace, bufnr, diagnostics, opts)
     end
     location_ns = unpatched and ns.user_data.location_ns or nil
   end
-  local ok, extmarks_placed, is_simple, ids, needs_convert = rvim_diag.diag_set(
+  local ok, extmarks_placed, is_simple, _, needs_convert = rvim_diag.diag_set(
     bufnr,
     namespace,
     location_ns,
@@ -1910,6 +2189,9 @@ local function set_native(namespace, bufnr, diagnostics, opts)
   end
   drop_lua_list(bufnr, namespace)
   mark_diag_ns(bufnr, namespace, next(diagnostics) == nil)
+  if next(diagnostics) ~= nil then
+    add_source(bufnr, namespace, diagnostics)
+  end
 
   if not location_ns then
     local lists = diag_unloaded_lists[bufnr] or {}
@@ -1927,19 +2209,13 @@ local function set_native(namespace, bufnr, diagnostics, opts)
     end)
   elseif not extmarks_placed then
     place_stored_extmarks(bufnr, namespace, location_ns, diagnostics)
-  elseif is_simple and ids then
-    set_diag_template(
-      bufnr,
-      namespace,
-      { kind = 'plain', src = diagnostics, ids = ids, bufnr = bufnr, ns = namespace }
-    )
   end
 
   M.show(namespace, bufnr, nil, opts)
 
   -- Lua-owned values may not convert to API objects; convert like upstream so the
   -- same `Invalid 'data'` error surfaces.
-  fire_diag_changed(bufnr, namespace, diagnostics, needs_convert)
+  fire_diag_changed(bufnr, namespace, diagnostics, needs_convert, extmarks_placed and is_simple)
   return true
 end
 
@@ -2115,6 +2391,7 @@ function M.get(bufnr, opts)
     local resolved = bufnr and vim._resolve_bufnr(bufnr)
     if
       resolved
+      and not diag_sources[resolved]
       and (
         opts == nil
         or (opts.lnum == nil and opts.severity == nil and opts.enabled == nil)
@@ -2154,31 +2431,8 @@ function M.get(bufnr, opts)
   end
 
   local diags = get_diagnostics(bufnr, opts, false)
-  local NIL = vim.NIL
   for i = 1, #diags do
-    local d = diags[i]
-    local copy = table_new(0, 12)
-    for k, v in pairs(d) do
-      local kt = type(k)
-      local nk = (kt == 'table' or kt == 'userdata' or kt == 'thread') and vim.deepcopy(k, true) or k
-      local vt = type(v)
-      if vt == 'table' then
-        copy[nk] = vim.deepcopy(v, true)
-      elseif vt == 'userdata' or vt == 'thread' then
-        if v == NIL then
-          copy[nk] = NIL
-        else
-          error('Cannot deepcopy object of type ' .. vt)
-        end
-      else
-        copy[nk] = v
-      end
-    end
-    local mt = getmetatable(d)
-    if mt ~= nil then
-      setmetatable(copy, mt)
-    end
-    diags[i] = copy
+    diags[i] = copy_diagnostic(diags[i])
   end
   return diags
 end
@@ -3321,6 +3575,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
     and api.nvim_buf_set_extmark == orig_set_extmark
     and api.nvim_buf_get_lines == orig_get_lines
     and is_orig_hl_range()
+    and not is_list_changed(resolved_bufnr, namespace)
 
   local list = diagnostics and sort_for_show(diagnostics, opts_res.severity_sort)
   for handler_name, handler in pairs(M.handlers) do
@@ -3639,6 +3894,7 @@ function M.reset(namespace, bufnr)
       })
     else
       diag_templates[iter_bufnr] = nil
+      diag_sources[iter_bufnr] = nil
       diag_ns_keys[iter_bufnr] = nil
       if rvim_diag and iter_bufnr % 1 == 0 then
         rvim_diag.diag_clear(iter_bufnr, nil)
