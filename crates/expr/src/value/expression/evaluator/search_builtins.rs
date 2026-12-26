@@ -71,11 +71,9 @@ fn set_curswant_flag() {
 fn eval_skip_at(skip: &Value, pos: Position) -> Result<bool, ()> {
     let saved = read_cursor();
     write_cursor(pos);
-    let mut error = false;
-    // SAFETY: `skip` is a live `Value` reference and `error` is a valid mutable `bool`.
-    let skipped = unsafe { reovim_eval_expr_to_bool(skip, &mut error) };
+    let skipped = expression_condition(skip);
     write_cursor(saved);
-    if error { Err(()) } else { Ok(skipped) }
+    skipped.ok_or(())
 }
 
 fn equal(a: Position, b: Position) -> bool {

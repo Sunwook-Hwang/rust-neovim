@@ -219,16 +219,7 @@ pub(crate) fn eval_expr(
     argv: &mut [Value; 3],
     ret: &mut Value,
 ) -> bool {
-    // SAFETY: `expr`, `argv` (2 active args + sentinel), and `ret` are live on the main thread.
-    unsafe {
-        crate::value::expression::evaluator::reovim_eval_expr_typval(
-            expr,
-            is_reduce,
-            argv.as_mut_ptr(),
-            2,
-            ret,
-        ) != 0
-    }
+    evaluator::eval_expr_value(expr, is_reduce, argv, 2, ret)
 }
 
 /// Emits `E475: Invalid argument: %s` for `v`.

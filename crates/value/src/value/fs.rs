@@ -1168,12 +1168,12 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
     ];
     let mut output = Value::new(TypedPayload::Unknown);
     let mut number = 0;
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr_tv(expr,
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr_tv(&*expr,
         false,
-        args.as_mut_ptr(),
+        &mut args,
         1,
         &mut output,
-    ) != 0
+    )
     {
         let mut error = false;
         number = reovim_tv_get_number_chk(&output, &mut error);

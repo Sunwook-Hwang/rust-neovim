@@ -303,11 +303,11 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
         super::reovim_qf_decrement_busy();
     }
 }
-fn expr_core(e: &ExCommand<'_>, tv: *mut Value) -> i32 {
-    // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
+fn expr_core(e: &ExCommand<'_>, tv: &mut Value) -> i32 {
+    // SAFETY: the stack of the command and `tv` are live.
     unsafe {
         let (s, win) = command::allocated_stack(e.cmdidx);
-        if !is_valid_expr_value((*tv).kind, !(*tv).text_ptr().is_null()) {
+        if !is_valid_expr_value(tv.kind, !tv.text_ptr().is_null()) {
             intake_error(3);
             return 0;
         }
@@ -349,21 +349,12 @@ fn expr_core(e: &ExCommand<'_>, tv: *mut Value) -> i32 {
 }
 /// `:cexpr`, `:cgetexpr`, `:caddexpr` and their `:l...` forms.
 pub fn reovim_qf_intake_expr(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        if !pre(e.cmdidx, 2, true) {
-            return;
-        }
-        let tv = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(
-            e.arg.cast(),
-            e.as_mut_ptr().cast(),
-        )
-        .cast::<Value>();
-        if tv.is_null() {
-            return;
-        }
-        expr_core(e, tv);
-        value::reovim_tv_free(tv);
+    if !pre(e.cmdidx, 2, true) {
+        return;
+    }
+    if let Some(mut value) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_argument(e) {
+        expr_core(e, &mut value);
+        value.clear();
     }
 }
 

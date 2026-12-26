@@ -1397,24 +1397,6 @@ pub unsafe extern "C-unwind" fn classify_variable(source: *const u8) -> i32 {
     classify_variable_bytes(bytes)
 }
 pub use classify_variable as reovim_var_flavour;
-parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value, {
-    // SAFETY: `source` is a NUL-terminated expression and `command` is NULL or a live `Exarg`.
-    unsafe {
-        let tv = crate::allocation::xmalloc(size_of::<Value>()).cast();
-        let mut context = EvalArg::for_command(!command.is_null() && (*command.cast::<userfunc::Exarg>()).skip != 0);
-        let result = if simple {
-            eval0_simple_funccal(e, source, tv, command, &mut context)
-        } else {
-            eval0(e, source, tv, command, &mut context)
-        };
-        if result == 0 {
-            crate::allocation::xfree(tv.cast());
-            ptr::null_mut()
-        } else {
-            tv
-        }
-    }
-});
 /// Calls a Vimscript function into an owned `Value`, returning `None` on failure.
 #[inline]
 fn call_vim_func_owned(name: *const u8, argc: i32, args: *mut Value) -> Option<OwnedValue> {
@@ -1526,7 +1508,7 @@ pub unsafe extern "C-unwind" fn reovim_buf_charidx_to_byteidx(
 }
 /// Pure Safe Rust formatter for `typval_tostring` when `tv` is already borrowed.
 #[inline]
-fn typval_to_string_owned(tv: Option<&mut Value>, quotes: bool) -> *mut u8 {
+pub(super) fn typval_to_string_owned(tv: Option<&mut Value>, quotes: bool) -> *mut u8 {
     let Some(tv) = tv else {
         return crate::value::duplicate_bytes(b"(does not exist)");
     };
@@ -2993,7 +2975,6 @@ macro_rules! parser_export {
 }
 parser_export!(set_selfdict, reovim_set_selfdict, (ret: *mut Value, dict: *mut Dict) -> ());
 parser_export!(var_item_copy, reovim_var_item_copy, (conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32);
-parser_export!(eval_expr_ext, reovim_eval_expr_ext, (source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value);
 parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
 /// [`unlet_variable`] for the command crate.
 ///

@@ -1113,7 +1113,10 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         if use_sandbox {
             reovim_base::editor_globals::adjust_sandbox(1);
         }
-        let r = retired::eval_to_number(fex.as_ptr().cast_mut().cast(), true) as i32;
+        let r = retired::eval_to_number(
+            core::ffi::CStr::from_bytes_until_nul(&fex).unwrap_or(c""),
+            true,
+        ) as i32;
         if use_sandbox {
             reovim_base::editor_globals::adjust_sandbox(-1);
         }

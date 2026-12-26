@@ -699,7 +699,18 @@ fn eval_argument(
     start: usize,
     ret: &mut Value,
 ) -> bool {
-    let mut context = EvalArg::for_command(command.skip != 0);
+    let skip = command.skip != 0;
+    read_argument(e, command, start, skip, ret)
+}
+/// [`eval_argument`], which only parses when `skip` says so.
+fn read_argument(
+    e: &EvaluatorFrame,
+    command: &mut ExCommand<'_>,
+    start: usize,
+    skip: bool,
+    ret: &mut Value,
+) -> bool {
+    let mut context = EvalArg::for_command(skip);
     let text = &command_argument(command)[start..];
     let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
     if let Some(next) = next {
@@ -708,18 +719,72 @@ fn eval_argument(
     }
     complete
 }
-evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
-    // SAFETY: `arg` is NUL-terminated, `ret` live, `command` and `context` NULL or live.
-    unsafe {
-        let text = command_text(command.cast::<userfunc::Exarg>().as_ref(), arg)
-            .unwrap_or_else(|| CStr::from_ptr(arg.cast()));
-        let (complete, next) = eval0_of_command(e, text, &mut *ret, context.as_mut());
-        if let (Some(next), Some(command)) = (next, command.cast::<userfunc::Exarg>().as_mut()) {
-            command.nextcmd = next_pointer(next);
-        }
-        i32::from(complete)
+/// The value of the argument of `command`, `None` when that is no expression. A skipped command gives
+/// a value without a type.
+pub fn command_value(command: &mut ExCommand<'_>) -> Option<Value> {
+    let mut ret = empty_value();
+    eval_argument(&EvaluatorFrame::new(), command, 0, &mut ret).then_some(ret)
+}
+/// Whether the argument of `command` is true. `None` when `skip` only parses it, or it failed.
+pub fn command_condition(command: &mut ExCommand<'_>, skip: bool) -> Option<bool> {
+    let _emsg_skip = EmsgSkipGuard::enter(skip);
+    let mut ret = empty_value();
+    let evaluated = read_argument(&EvaluatorFrame::new(), command, 0, skip, &mut ret);
+    if evaluated && !skip {
+        take_condition(ret)
+    } else {
+        None
     }
-});
+}
+/// The argument of `command` as an owned string, NULL when the command is skipped or it failed.
+pub fn command_string(command: &mut ExCommand<'_>) -> *mut u8 {
+    let skip = command.skip != 0;
+    let _emsg_skip = EmsgSkipGuard::enter(skip);
+    let mut ret = empty_value();
+    if !eval_argument(&EvaluatorFrame::new(), command, 0, &mut ret) || skip {
+        return ptr::null_mut();
+    }
+    let mut buf = [0u8; 65];
+    let text = safe_tv::get_string_buf(&ret, &mut buf).unwrap_or(c"");
+    let string = duplicate_bytes(text.to_bytes());
+    safe_tv::clear_val(&mut ret);
+    string
+}
+/// Whether `value`, which is released, is true; `None` after an error.
+fn take_condition(mut value: Value) -> Option<bool> {
+    let (number, failed) = safe_tv::get_number_checked(&value);
+    safe_tv::clear_val(&mut value);
+    (!failed).then_some(number != 0)
+}
+/// The value of `text`, which must be one expression; `None` after an error.
+pub fn text_value(text: &CStr) -> Option<Value> {
+    let mut ret = empty_value();
+    let mut context = EvalArg::for_command(false);
+    eval0_text(&EvaluatorFrame::new(), text, &mut ret, Some(&mut context))
+        .0
+        .then_some(ret)
+}
+/// `eval_to_bool()`: whether `text` is true; `None` after an error.
+fn text_condition(text: &CStr) -> Option<bool> {
+    text_value(text).and_then(take_condition)
+}
+/// [`text_value`] for the ui crate.
+///
+/// # Safety
+/// `arg` is a C string and `ret` a value without a payload.
+pub unsafe extern "C-unwind" fn reovim_eval0(
+    arg: *mut u8,
+    ret: *mut Value,
+    _command: *mut c_void,
+    _context: *mut EvalArg,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let (text, ret) = unsafe { (CStr::from_ptr(arg.cast()), &mut *ret) };
+    text_value(text).map_or(0, |value| {
+        *ret = value;
+        1
+    })
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SimpleFuncCallKind {
     Lua {
@@ -792,21 +857,6 @@ fn simple_func_call(e: &EvaluatorFrame, text: &CStr, ret: &mut Value) -> Option<
         }
     };
     (status != 2).then_some(status != 0)
-}
-unsafe fn eval0_simple_funccal(
-    e: &EvaluatorFrame,
-    arg: *mut u8,
-    ret: *mut Value,
-    command: *mut c_void,
-    context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: as for `eval0`.
-    unsafe {
-        match simple_func_call(e, CStr::from_ptr(arg.cast()), &mut *ret) {
-            Some(called) => i32::from(called),
-            None => eval0(e, arg, ret, command, context),
-        }
-    }
 }
 /// `cond ? a : b` or `value ?? default`, and everything that binds tighter.
 fn eval1(
@@ -1785,95 +1835,86 @@ fn eval_interp_string(
         ValueMut::from_value(ret).set_owned_string(ptr::null_mut());
     }
 }
-fn eval_expr_callable(expr: &Value, argv: *mut Value, argc: i32, ret: &mut Value) -> i32 {
+/// Calls the function that `expr` is or names with the first `argc` of `args`. A builtin may use the
+/// slot after those.
+fn eval_expr_callable(expr: &Value, args: &mut [Value], argc: usize, ret: &mut Value) -> bool {
+    assert!(argc < args.len());
     let mut buf = [0u8; 65];
-    let mut partial = ptr::null_mut();
-    // SAFETY: `expr` discriminates `PARTIAL`/`FUNC`; `name` stays live through `call_func`.
-    unsafe {
-        let name = if expr.kind == PARTIAL {
-            partial = expr.partial_ptr();
-            let Some(bound) = expr.as_partial() else {
-                return 0;
-            };
-            bound.name().as_ptr().cast()
-        } else if expr.kind == FUNC {
-            expr.text_ptr().cast_const()
-        } else {
-            safe_tv::get_string_buf(expr, &mut buf).map_or(ptr::null(), |s| s.as_ptr().cast())
-        };
-        if name.is_null() || *name == 0 {
-            return 0;
-        }
-        let mut call = FuncExec {
-            partial,
-            ..FuncExec::evaluated()
-        };
-        i32::from(eval_host::call_func(name, -1, ret, argc, argv, &mut call) != 0)
-    }
+    let name = match expr.kind {
+        PARTIAL => expr.as_partial().map(|bound| bound.name()),
+        FUNC => expr.as_text(),
+        _ => safe_tv::get_string_buf(expr, &mut buf),
+    };
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return false;
+    };
+    let mut call = FuncExec {
+        partial: expr.partial_ptr(),
+        ..FuncExec::evaluated()
+    };
+    let (name, args) = (name.as_ptr().cast(), args.as_mut_ptr());
+    // SAFETY: `expr` holds the name and the partial during the call, and there are `argc` arguments
+    // and one more slot.
+    unsafe { eval_host::call_func(name, -1, ret, argc as i32, args, &mut call) != 0 }
 }
 /// Evaluates the text of `expr`, which is no function, as an expression.
 pub(crate) fn eval_text_of(expr: &Value, ret: &mut Value) -> bool {
-    eval_expr_string(&EvaluatorFrame::new(), expr, ret) != 0
+    eval_expr_string(&EvaluatorFrame::new(), expr, ret)
 }
 #[inline]
-fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> i32 {
+fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> bool {
     let mut buf;
     let text = if let Some(text) = expr.as_text() {
         text
     } else {
         buf = [0u8; 65];
         let Some(text) = safe_tv::get_string_buf(expr, &mut buf) else {
-            return 0;
+            return false;
         };
         text
     };
     let mut cursor = Cursor::new(text);
     cursor.skip_white();
     if !eval1_reporting(e, &mut cursor, ret, true, ReportedErrors::now()) {
-        return 0;
+        return false;
     }
     if cursor.peek_after_white() != 0 {
         safe_tv::clear_val(ret);
         safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
-        return 0;
+        return false;
     }
-    1
+    true
 }
-evaluation!(eval_expr_typval, reovim_eval_expr_typval, (e, expr: *const Value, want_func: bool, argv: *mut Value, argc: i32, ret: *mut Value) -> i32, {
-    // SAFETY: `expr` and `ret` are live `Value` pointers supplied by the caller.
-    unsafe {
-        let expr_ref = &*expr;
-        let ret_ref = &mut *ret;
-        if expr_ref.kind == PARTIAL || expr_ref.kind == FUNC || want_func {
-            eval_expr_callable(expr_ref, argv, argc, ret_ref)
-        } else {
-            eval_expr_string(e, expr_ref, ret_ref)
-        }
+/// `eval_expr_typval()`: calls `expr` with the first `argc` of `args` when it is a function, or its
+/// text names one and `want_func` says so; evaluates its text otherwise.
+pub fn eval_expr_value(
+    expr: &Value,
+    want_func: bool,
+    args: &mut [Value],
+    argc: usize,
+    ret: &mut Value,
+) -> bool {
+    if want_func || matches!(expr.kind, PARTIAL | FUNC) {
+        eval_expr_callable(expr, args, argc, ret)
+    } else {
+        eval_text_of(expr, ret)
     }
-});
+}
 #[inline]
 fn eval_expr_valid_arg_val(tv: &Value) -> bool {
     let r = TypvalRef::from_ref(tv);
     !r.is_unknown() && r.as_str_bytes() != Some(b"")
 }
-evaluation!(eval_expr_to_bool, reovim_eval_expr_to_bool, (e, expr: *const Value, error: *mut bool) -> bool, {
-    let mut argv = empty_value();
+/// `eval_expr_to_bool()`: whether `expr` gives a true value; `None` after an error.
+fn expression_condition(expr: &Value) -> Option<bool> {
     let mut ret = empty_value();
-    // SAFETY: `expr` and `error` are live pointers; `ret` is cleared after conversion.
-    unsafe {
-        if eval_expr_typval(e, expr, false, &mut argv, 0, &mut ret) == 0 {
-            *error = true;
-            return false;
-        }
-        let (n, err) = safe_tv::get_number_checked(&ret);
-        *error = err;
-        TypvalMut::from_mut(&mut ret).clear();
-        n != 0
-    }
-});
-evaluation!(eval_to_number, reovim_eval_to_number, (e, expr: *mut u8, simple: bool) -> i64, {
-    // SAFETY: `expr` is NUL-terminated.
-    let text = unsafe { CStr::from_ptr(expr.cast()) };
+    eval_expr_value(expr, false, &mut [empty_value()], 0, &mut ret)
+        .then(|| take_condition(ret))
+        .flatten()
+}
+/// `eval_to_number()`: the number that `text` gives, -1 after an error, which is not shown.
+pub fn eval_to_number(text: &CStr, simple: bool) -> i64 {
+    let e = &EvaluatorFrame::new();
     let mut ret = empty_value();
     let _emsg_off = EmsgOffGuard::enter();
     let called = if simple {
@@ -1892,29 +1933,7 @@ evaluation!(eval_to_number, reovim_eval_to_number, (e, expr: *mut u8, simple: bo
     let number = safe_tv::number_or_minus_one(&ret);
     safe_tv::clear_val(&mut ret);
     number
-});
-evaluation!(eval_to_bool, reovim_eval_to_bool, (e, arg: *mut u8, error: *mut bool, command: *mut c_void, skip: bool, simple: bool) -> bool, {
-    // SAFETY: skip suppresses evaluation while retaining syntax diagnostics and next-command handling.
-    unsafe {
-        let mut ret = empty_value();
-        let mut context = EvalArg::for_command(skip);
-        let _emsg_skip = EmsgSkipGuard::enter(skip);
-        let result = if simple {
-            eval0_simple_funccal(e, arg, &mut ret, command, &mut context)
-        } else {
-            eval0(e, arg, &mut ret, command, &mut context)
-        };
-        let mut boolean = false;
-        *error = result == 0;
-        if result != 0 && !skip {
-            let (n, err) = safe_tv::get_number_checked(&ret);
-            *error = err;
-            boolean = n != 0;
-            TypvalMut::from_mut(&mut ret).clear();
-        }
-        boolean
-    }
-});
+}
 /// Evaluates `text` as one expression and returns its value as an owned string, NULL on failure.
 fn eval_to_owned_string(e: &EvaluatorFrame, text: &CStr, join: bool, simple: bool) -> *mut u8 {
     let mut ret = empty_value();
@@ -1936,24 +1955,6 @@ fn eval_to_string(e: &EvaluatorFrame, text: &CStr) -> Option<userfunc::OwnedXStr
     let string = eval_to_owned_string(e, text, false, false);
     (!string.is_null()).then(|| userfunc::OwnedXString::from_raw(string))
 }
-evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, command: *mut c_void, skip: bool) -> *mut u8, {
-    // SAFETY: suppressed parse never reads an unevaluated value; live values are duplicated before release.
-    unsafe {
-        let mut ret = empty_value();
-        let mut context = EvalArg::for_command(skip);
-        let _emsg_skip = EmsgSkipGuard::enter(skip);
-        let result = eval0(e, arg, &mut ret, command, &mut context);
-        if result == 0 || skip {
-            ptr::null_mut()
-        } else {
-            let mut buf = [0u8; 65];
-            let p = safe_tv::get_string_buf(&ret, &mut buf).unwrap_or(c"");
-            let s = duplicate_bytes(p.to_bytes());
-            TypvalMut::from_mut(&mut ret).clear();
-            s
-        }
-    }
-});
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ContainerKind {
     Blob,

@@ -4,7 +4,7 @@ type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
 type HashTable = crate::hashtab::HashTable;
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Function};
+use crate::value::expr_types::{Call, FuncExec, Function};
 use core::ffi::c_void;
 use reovim_base::line_source::LineSource;
 use reovim_base::typed_refs::LiveBufferMut;
@@ -172,7 +172,6 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l4e_e_tv_get_lnum(a: *const Tv) -> N;
     pub fn reovim_upcall_l4e_e_tv_get_lnum_buf(a: *const Tv, b: CV) -> N;
-    pub fn reovim_upcall_l4e_e_eval_expr_tv(a: *const Tv, b: B, c: *mut Tv, d: N, e: *mut Tv) -> N;
     pub fn reovim_upcall_l4e_e_func_equal(a: *mut Tv, b: *mut Tv, c: B) -> B;
     pub fn reovim_upcall_l4e_e_init_var_dict(
         a: *mut crate::value::Dict,
@@ -192,7 +191,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
     pub fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
     pub fn reovim_upcall_l4e_e_call_func_retstr(a: CV, b: N, c: V) -> V;
-    pub fn reovim_upcall_l4e_e_eval_expr(a: V, b: V) -> V;
     pub fn reovim_upcall_l4e_e_eval_foldexpr(a: CV, b: V) -> N;
     pub fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);
     pub fn reovim_upcall_l4e_e_eval_has_provider(a: U, b: B) -> B;
@@ -239,27 +237,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_tv_dict2list(args: *mut Tv, ret: *mut Tv, what: N);
     pub fn reovim_upcall_l4e_x_encode_tv2string(tv: *mut Tv, len: *mut usize) -> *mut u8;
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
-    pub fn reovim_upcall_l4e_x_eval_to_bool(
-        _h: CV,
-        arg: *mut u8,
-        error: *mut B,
-        cmd: V,
-        skip: B,
-        simple: B,
-    ) -> B;
-    pub fn reovim_upcall_l4e_x_eval0(
-        _h: CV,
-        arg: *mut u8,
-        ret: *mut Tv,
-        cmd: V,
-        ctx: *mut EvalArg,
-    ) -> N;
-    pub fn reovim_upcall_l4e_x_eval_to_string_skip(
-        _h: CV,
-        arg: *mut u8,
-        cmd: V,
-        skip: B,
-    ) -> *mut u8;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
@@ -381,6 +358,20 @@ unsafe extern "Rust" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// The value of `text`, which must be one expression; `None` after an error.
+    pub safe fn reovim_upcall_l4e_e_eval_expr(text: &core::ffi::CStr) -> Option<Tv>;
+    /// The value of the argument of `command`; `None` after an error.
+    pub safe fn reovim_upcall_l4e_e_eval_argument(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    ) -> Option<Tv>;
+    /// Calls `expr`, or evaluates its text, with the first `argc` of `args`, which has one more slot.
+    pub safe fn reovim_upcall_l4e_e_eval_expr_tv(
+        expr: &Tv,
+        want_func: B,
+        args: &mut [Tv],
+        argc: usize,
+        ret: &mut Tv,
+    ) -> B;
     /// Adds the file `name` of the command line to the global argument list.
     pub safe fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B);
     /// Lists `items` in columns, with `[]` around the one at `current`.
@@ -615,7 +606,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_call_func_retstr(CV, N, V) -> V;
         reovim_upcall_l4e_e_cb_call(*mut Cb, N, *mut Tv, *mut Tv) -> B;
         reovim_upcall_l4e_e_dump_userfunc_stats();
-        reovim_upcall_l4e_e_eval_expr(V, V) -> V;
         reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
         reovim_upcall_l4e_e_gc_collect(B) -> B;
@@ -663,9 +653,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_encode_tv2string(*mut Tv, *mut usize) -> *mut u8;
         reovim_upcall_l4e_x_free_function(*mut Function);
         reovim_upcall_l4e_x_get_copy_id() -> N;
-        reovim_upcall_l4e_x_eval_to_bool(CV, *mut u8, *mut B, V, B, B) -> B;
-        reovim_upcall_l4e_x_eval0(CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N;
-        reovim_upcall_l4e_x_eval_to_string_skip(CV, *mut u8, V, B) -> *mut u8;
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;
         reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;

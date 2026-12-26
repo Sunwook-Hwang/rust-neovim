@@ -763,12 +763,11 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                 set_source_line(*line_no);
                 let (mut err, mut truthy) = (false, false);
                 let stop = body.run(cmd, || match cond {
-                    expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                        // SAFETY: `p` is NUL-terminated and `err` is a valid stack `bool`.
-                        truthy = unsafe {
-                            reovim_eval_to_bool(p, &mut err, ptr::null_mut(), false, false)
-                        };
-                    }),
+                    expr::Expr::Raw(src) => {
+                        let text = CStr::from_bytes_until_nul(src).unwrap_or(c"");
+                        let condition = super::text_condition(text);
+                        (err, truthy) = (condition.is_none(), condition == Some(true));
+                    }
                     // eval_to_bool: a failed evaluation or conversion is an error.
                     _ => {
                         let mut tv = super::empty_value();

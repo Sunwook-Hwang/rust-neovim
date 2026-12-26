@@ -14,15 +14,6 @@ pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mu
     super::eval_to_owned_string(&super::EvaluatorFrame::new(), source, join, simple)
 }
 
-pub(crate) fn eval_expr(
-    source: &core::ffi::CStr,
-    command: Option<&mut crate::value::abi_types::Exarg>,
-) -> *mut Value {
-    let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
-    // SAFETY: `source` is a valid expression C string and `cmd_ptr` is null or a live `Exarg`.
-    unsafe { parser::reovim_eval_expr_ext(source.as_ptr().cast_mut().cast(), cmd_ptr, false) }
-}
-
 pub(crate) fn set_argv_var(argv: &[*mut u8]) {
     // SAFETY: `argv` contains valid NUL-terminated C strings on the editor main thread.
     unsafe {

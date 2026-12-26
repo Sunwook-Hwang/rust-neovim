@@ -7,51 +7,20 @@ use super::{
     missing_end,
     pending::{Held, reovim_report_make_pending},
     retired, rewind_conditionals,
-    upcalls::reovim_upcall_l4e_x_loop_items,
+    upcalls::{
+        reovim_upcall_l4e_x_eval_condition as condition, reovim_upcall_l4e_x_eval_string,
+        reovim_upcall_l4e_x_loop_items,
+    },
 };
 use crate::{
     ex_command::{ExCommand, InCommandLoop},
-    upcalls_l4_eval as l4e,
-    value::{TypedPayload, Value, expr_types::EvalArg},
+    upcalls_l4_eval::reovim_upcall_l4e_e_eval_argument,
 };
 use core::{ffi::c_void, ptr};
 
-/// Evaluates the argument as a condition. `None` when `skip` only parses it, or it failed.
-fn condition(command: &mut ExCommand<'_>, skip: bool) -> Option<bool> {
-    let mut failed = false;
-    let text = command.arg;
-    // SAFETY: `text` is the NUL-terminated argument of the live command record; the evaluator
-    // stores the command that follows the expression in that record.
-    let result = unsafe {
-        l4e::reovim_upcall_l4e_x_eval_to_bool(
-            ptr::null(),
-            text,
-            &mut failed,
-            command.as_mut_ptr().cast(),
-            skip,
-            false,
-        )
-    };
-    (!skip && !failed).then_some(result)
-}
-
 pub fn reovim_ex_eval(command: &mut ExCommand<'_>) {
-    let mut value = Value::new(TypedPayload::Unknown);
-    let mut context = EvalArg::for_command(command.skip != 0);
-    let text = command.arg;
-    // SAFETY: `text` is the NUL-terminated argument of the live command record, and `value` holds
-    // an initialized value for the evaluator to write and for the clear that follows.
-    unsafe {
-        if l4e::reovim_upcall_l4e_x_eval0(
-            ptr::null(),
-            text,
-            &mut value,
-            command.as_mut_ptr().cast(),
-            &mut context,
-        ) == 1
-        {
-            value.clear();
-        }
+    if let Some(mut value) = reovim_upcall_l4e_e_eval_argument(command) {
+        value.clear();
     }
 }
 
@@ -311,19 +280,8 @@ pub fn reovim_ex_throw(command: &mut ExCommand<'_>) {
         crate::message::emsg_cstr(c"E471: Argument required");
         return;
     }
-    let skip = command.skip != 0;
-    let text = command.arg;
-    // SAFETY: `text` is the NUL-terminated argument of the live command record; the evaluator
-    // returns null or a string that is the caller's.
-    let thrown = unsafe {
-        let value = l4e::reovim_upcall_l4e_x_eval_to_string_skip(
-            ptr::null(),
-            text,
-            command.as_mut_ptr().cast(),
-            skip,
-        );
-        !skip && !value.is_null() && throw_text(value)
-    };
+    let text = reovim_upcall_l4e_x_eval_string(command);
+    let thrown = !text.is_null() && throw_text(text);
     if thrown {
         reovim_do_throw(command.conditionals());
     }

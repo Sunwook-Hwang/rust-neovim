@@ -47,16 +47,7 @@ pub(crate) use crate::value::expression::tv_get_lnum;
 use crate::value::operators::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 
-#[inline]
-pub(super) fn eval_to_number(expr: &core::ffi::CStr, simple: bool) -> i64 {
-    // SAFETY: `expr` is a valid NUL-terminated expression string; editor evaluator is live.
-    unsafe {
-        crate::value::expression::evaluator::reovim_eval_to_number(
-            expr.as_ptr().cast_mut().cast(),
-            simple,
-        )
-    }
-}
+pub(super) use crate::value::expression::evaluator::eval_to_number;
 
 use crate::options::option_retired::c_set_option_direct as set_option_direct;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;

@@ -44,7 +44,7 @@ pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_get_c_indent as get_c_indent,
 };
-pub(super) use crate::value::expression::evaluator::reovim_eval_to_number as eval_to_number;
+pub(super) use crate::value::expression::evaluator::eval_to_number;
 pub(super) use crate::value::expression::evaluator::vars::retired::set_vim_var_string;
 pub(super) use crate::value::expression::evaluator::vars::set_vim_char as set_vim_var_char;
 pub(super) use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;

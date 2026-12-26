@@ -52,12 +52,35 @@ e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_o
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
 e!("Rust" reovim_upcall_l4e_x_free_function, (function: *mut Function), eu::free_function(function));
-e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
-e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
-e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
 e!("Rust" reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_eval_condition(command: &mut ExCommand<'_>, skip: B) -> Option<B> {
+    ee::command_condition(command, skip)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_eval_string(command: &mut ExCommand<'_>) -> *mut u8 {
+    ee::command_string(command)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_eval_expr(text: &core::ffi::CStr) -> Option<Tv> {
+    ee::text_value(text)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_eval_argument(command: &mut ExCommand<'_>) -> Option<Tv> {
+    ee::command_value(command)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_eval_expr_tv(
+    expr: &Tv,
+    want_func: B,
+    args: &mut [Tv],
+    argc: usize,
+    ret: &mut Tv,
+) -> B {
+    ee::eval_expr_value(expr, want_func, args, argc, ret)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_loop_items(
     command: &mut reovim_features::ex_command::ExCommand<'_>,
@@ -272,7 +295,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: *mut crate::value::Dict, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a, b, c, d));
     e!(reovim_upcall_l4e_e_tv_get_lnum, (a: *const Tv) -> N, ex::tv_get_lnum(&*a));
     e!(reovim_upcall_l4e_e_tv_get_lnum_buf, (a: *const Tv, b: CV) -> N, ex::tv_get_lnum_buf(&*a, reovim_state::typed_refs::LiveBuffer::from_raw(b.cast_mut())));
-    e!(reovim_upcall_l4e_e_eval_expr_tv, (a: *const Tv, b: B, c: *mut Tv, d: N, e: *mut Tv) -> N, ee::reovim_eval_expr_typval(a, b, c, d, e));
     e!(reovim_upcall_l4e_e_func_equal, (a: *mut Tv, b: *mut Tv, c: B) -> B, ee::reovim_func_equal(a, b, c));
     e!(reovim_upcall_l4e_e_init_var_dict, (a: *mut crate::value::Dict, b: *mut crate::value::DictItem, c: N), ee::reovim_init_var_dict(a, b, c));
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, ee::reovim_list2fpos(a, b.cast(), c, d, e));
@@ -286,7 +308,6 @@ mod c6b {
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
     e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retlist(a.cast(), b, c.cast()).cast());
     e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retstr(a.cast(), b, c.cast()).cast());
-    e!(reovim_upcall_l4e_e_eval_expr, (a: V, b: V) -> V, ee::lifecycle::eval_expr(core::ffi::CStr::from_ptr(a.cast()), b.cast::<crate::value::abi_types::Exarg>().as_mut()).cast());
     e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ep2::reovim_eval_foldexpr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
     e!(reovim_upcall_l4e_e_eval_has_provider, (a: U, b: B) -> B, ee::provider::direct::eval_has_provider(a, b));

@@ -1,7 +1,7 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
 use crate::hashtab::HashTable;
 use crate::value::abi_types::{OptionValue, ScriptContext};
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Function};
+use crate::value::expr_types::{Call, FuncExec, Function};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
 use core::ffi::c_void;
 type B = bool;
@@ -31,9 +31,6 @@ c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
 c!(reovim_upcall_l4e_x_encode_tv2string, (*mut Tv, *mut usize) -> *mut u8);
 c!("Rust" reovim_upcall_l4e_x_free_function, (*mut Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
-c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
-c!(reovim_upcall_l4e_x_eval0, (CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N);
-c!(reovim_upcall_l4e_x_eval_to_string_skip, (CV, *mut u8, V, B) -> *mut u8);
 c!("Rust" reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
 c!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable);
 c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
@@ -51,12 +48,25 @@ const _: () = {
         upcalls::reovim_upcall_l4e_x_loop_items,
         reovim_expr::upcall_exports::reovim_upcall_l4e_x_loop_items,
     ];
+    type Condition = fn(&mut ExCommand<'_>, B) -> Option<B>;
+    const _: [Condition; 2] = [
+        upcalls::reovim_upcall_l4e_x_eval_condition,
+        reovim_expr::upcall_exports::reovim_upcall_l4e_x_eval_condition,
+    ];
+    type Text = fn(&mut ExCommand<'_>) -> *mut u8;
+    const _: [Text; 2] = [
+        upcalls::reovim_upcall_l4e_x_eval_string,
+        reovim_expr::upcall_exports::reovim_upcall_l4e_x_eval_string,
+    ];
     type DoReturn = fn(&mut ConditionalStack, Return) -> B;
     const _: [DoReturn; 2] = [
         upcalls::reovim_upcall_l4e_x_do_return,
         reovim_expr::upcall_exports::reovim_upcall_l4e_x_do_return,
     ];
 };
+r!(reovim_upcall_l4e_e_eval_expr, (&core::ffi::CStr) -> Option<Tv>);
+r!(reovim_upcall_l4e_e_eval_argument, (&mut crate::value::ex_command::ExCommand<'_>) -> Option<Tv>);
+r!(reovim_upcall_l4e_e_eval_expr_tv, (&Tv, B, &mut [Tv], usize, &mut Tv) -> B);
 r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
 r!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
@@ -141,7 +151,6 @@ c!(
 );
 c!(reovim_upcall_l4e_e_tv_get_lnum, (*const Tv) -> N);
 c!(reovim_upcall_l4e_e_tv_get_lnum_buf, (*const Tv, CV) -> N);
-c!(reovim_upcall_l4e_e_eval_expr_tv, (*const Tv, B, *mut Tv, N, *mut Tv) -> N);
 c!(reovim_upcall_l4e_e_func_equal, (*mut Tv, *mut Tv, B) -> B);
 c!(
     reovim_upcall_l4e_e_init_var_dict,
@@ -155,7 +164,6 @@ r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);
 c!(reovim_upcall_l4e_e_call_func_retstr, (CV, N, V) -> V);
-c!(reovim_upcall_l4e_e_eval_expr, (V, V) -> V);
 c!(reovim_upcall_l4e_e_eval_foldexpr, (CV, V) -> N);
 c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));
 c!(reovim_upcall_l4e_e_eval_has_provider, (U, B) -> B);

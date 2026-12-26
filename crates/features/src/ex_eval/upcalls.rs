@@ -12,6 +12,13 @@ unsafe extern "Rust" {
         command: &mut ExCommand<'_>,
         skip: bool,
     ) -> Option<Box<dyn LoopItems>>;
+    /// Whether the argument of `command` is true. `None` when `skip` only parses it, or it failed.
+    pub safe fn reovim_upcall_l4e_x_eval_condition(
+        command: &mut ExCommand<'_>,
+        skip: bool,
+    ) -> Option<bool>;
+    /// The argument of `command` as an owned string, null when it is skipped or that failed.
+    pub safe fn reovim_upcall_l4e_x_eval_string(command: &mut ExCommand<'_>) -> *mut u8;
     /// Returns from the running function; false when a `:finally` clause must run first.
     pub safe fn reovim_upcall_l4e_x_do_return(stack: &mut ConditionalStack, from: Return) -> bool;
 }

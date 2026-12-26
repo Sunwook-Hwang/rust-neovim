@@ -3507,22 +3507,19 @@ option_cb!(reovim_did_set_xhistory, (args:&mut OptionSet<'_>) -> *const u8, {
 export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::value::Callback) -> i32, {
 
     if value.is_null() || *value == 0 { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *callback); return 1; }
-    let tv = if *value == b'{' || bytes(value).starts_with(b"function(") || bytes(value).starts_with(b"funcref(") {
-        let tv = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(value.cast(), ptr::null_mut()).cast::<crate::value::Value>();
-        if tv.is_null() { return 0; }
+    let mut tv = if *value == b'{' || bytes(value).starts_with(b"function(") || bytes(value).starts_with(b"funcref(") {
+        let Some(tv) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(core::ffi::CStr::from_ptr(value.cast())) else { return 0; };
         tv
     } else {
-        let tv = crate::allocation::xcalloc(1,size_of::<crate::value::Value>()).cast::<crate::value::Value>();
-        (*tv).set_payload(TypedPayload::Text(duplicate_option_text(bytes(value))));
-        tv
+        crate::value::Value::new(TypedPayload::Text(duplicate_option_text(bytes(value))))
     };
-    let Some(parsed) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&*tv).filter(|parsed| !parsed.is_none()) else {
-        crate::value::reovim_tv_free(tv);
+    let Some(parsed) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&tv).filter(|parsed| !parsed.is_none()) else {
+        tv.clear();
         return 0;
     };
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *callback);
     callback.write(parsed);
-    crate::value::reovim_tv_free(tv);
+    tv.clear();
     1
 });
 

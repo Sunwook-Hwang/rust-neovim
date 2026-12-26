@@ -39,10 +39,9 @@ fn reovim_load_pack_plugin(opt: bool, fname: &CStr) -> i32 {
         let absolute = crate::paths::native::fix_name(fname.as_ptr().cast_mut().cast());
         let dir = CStr::from_ptr(absolute.cast());
         source_files(dir, b"/plugin/**/*");
-        let mut expr = *b"g:did_load_filetypes\0";
         if opt
-            && reovim_expr::value::expression::evaluator::reovim_eval_to_number(
-                expr.as_mut_ptr(),
+            && reovim_expr::value::expression::evaluator::eval_to_number(
+                c"g:did_load_filetypes",
                 false,
             ) > 0
         {

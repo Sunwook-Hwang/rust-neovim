@@ -74,25 +74,11 @@ impl Drop for OwnedRegProg {
 }
 
 /// RAII owner of a heap-allocated Vimscript `Value`; frees via `reovim_tv_free` on drop.
-pub(super) struct OwnedTv(*mut Value);
-
-impl OwnedTv {
-    fn from_raw(ptr: *mut Value) -> Option<Self> {
-        (!ptr.is_null()).then_some(Self(ptr))
-    }
-
-    fn as_ptr(&self) -> *mut Value {
-        self.0
-    }
-}
+pub(super) struct OwnedTv(Value);
 
 impl Drop for OwnedTv {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was allocated by `reovim_eval_expr_ext` and is uniquely owned by `self`.
-            unsafe { crate::value::reovim_tv_free(self.0) };
-            self.0 = ptr::null_mut();
-        }
+        self.0.clear();
     }
 }
 
@@ -273,15 +259,14 @@ fn update_expr_breakpoint_flag() {
 
 fn eval_debug_expr(expr: &CStr) -> Option<OwnedTv> {
     reovim_base::editor_globals::add_emsg_off(1);
-    let raw = super::lifecycle::eval_expr(expr, None);
+    let value = super::text_value(expr);
     reovim_base::editor_globals::add_emsg_off(-1);
-    OwnedTv::from_raw(raw)
+    value.map(OwnedTv)
 }
 
-fn tv_to_owned_cstr(tv: Option<&OwnedTv>) -> Option<OwnedCStr> {
-    let ptr = tv.map_or(ptr::null_mut(), OwnedTv::as_ptr);
-    // SAFETY: `ptr` is null or a live `Value*`; `reovim_typval_tostring` returns an `xmalloc` string or null.
-    OwnedCStr::from_raw(unsafe { parser::reovim_typval_tostring(ptr, true) })
+fn tv_to_owned_cstr(tv: Option<&mut OwnedTv>) -> Option<OwnedCStr> {
+    let value = tv.map(|tv| &mut tv.0);
+    OwnedCStr::from_raw(parser::typval_to_string_owned(value, true))
 }
 
 pub(crate) fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
@@ -462,28 +447,24 @@ fn find_in_table(
                     let Some(entry) = find_entry_mut(entries, index, number) else {
                         return EvalOutcome::Unchanged;
                     };
-                    match (current, entry.value.as_ref()) {
-                        (Some(curr), None) => {
+                    match (current, entry.value.as_mut()) {
+                        (Some(mut curr), None) => {
                             retired::set_debug_oldval(tv_to_owned_cstr(None));
-                            retired::set_debug_newval(tv_to_owned_cstr(Some(&curr)));
+                            retired::set_debug_newval(tv_to_owned_cstr(Some(&mut curr)));
                             entry.value = Some(curr);
                             EvalOutcome::Changed
                         }
-                        (Some(curr), Some(prev)) => {
-                            // SAFETY: Both `curr` and `prev` are live owned `Value*`s.
-                            let differs = unsafe {
+                        (Some(mut curr), Some(prev)) => {
+                            // SAFETY: both are live values, and the comparison only reads `prev`.
+                            let compared = unsafe {
                                 reovim_typval_compare(
-                                    curr.as_ptr(),
-                                    prev.as_ptr(),
+                                    &mut curr.0,
+                                    &mut prev.0,
                                     CompareOp::Is as i32,
                                     false,
-                                ) == 1
-                                    && reovim_features::safe_facade::TypvalRef::from_ref(
-                                        &*curr.as_ptr(),
-                                    )
-                                    .as_number()
-                                        == Some(0)
+                                )
                             };
+                            let differs = compared == 1 && curr.0.as_number() == Some(0);
                             if differs {
                                 retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
                                 EvalOutcome::NeedsReeval
@@ -506,8 +487,8 @@ fn find_in_table(
                     EvalOutcome::Changed => true,
                     EvalOutcome::NeedsReeval => {
                         // Comparison consumed `curr`'s payload; re-evaluate outside table borrow.
-                        let replacement = eval_debug_expr(&expr);
-                        retired::set_debug_newval(tv_to_owned_cstr(replacement.as_ref()));
+                        let mut replacement = eval_debug_expr(&expr);
+                        retired::set_debug_newval(tv_to_owned_cstr(replacement.as_mut()));
                         retired::with_table_mut(table, |entries| {
                             if let Some(entry) = find_entry_mut(entries, index, number) {
                                 entry.value = replacement;
