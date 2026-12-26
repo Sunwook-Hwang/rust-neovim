@@ -1,5 +1,5 @@
 //! References to Lua functions, and calls of Lua code with API values.
-use super::OwnedObject;
+use super::{ApiOwned, OwnedObject};
 use crate::allocation::Arena;
 use crate::script::api_object::{ApiError, ApiObject};
 use crate::upcalls::{reovim_lua_call_ref, reovim_lua_exec};
@@ -54,7 +54,7 @@ impl<'a> Call<'a> {
     /// Calls the function `reference`; the result belongs to the caller. An error that has no
     /// `error` to go to is shown.
     pub fn function(&self, reference: i32, error: Option<&mut ApiError>) -> OwnedObject {
-        OwnedObject(reovim_lua_call_ref(reference, self, None, error))
+        ApiOwned(reovim_lua_call_ref(reference, self, None, error))
     }
 
     /// Calls the function `reference`; the result is in `arena`, or on the heap without one.
@@ -74,7 +74,7 @@ impl<'a> Call<'a> {
 
     /// Runs the text `code`; the result belongs to the caller.
     pub fn chunk(&self, code: &[u8], error: &mut ApiError) -> OwnedObject {
-        OwnedObject(reovim_lua_exec(code, self, None, error))
+        ApiOwned(reovim_lua_exec(code, self, None, error))
     }
 
     /// Runs the text `code`; the result is in `arena`, or on the heap without one.

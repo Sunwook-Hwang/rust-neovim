@@ -11,6 +11,7 @@ use reovim_base::buffer_store::BufferNumber;
 use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
+use super::helpers::ApiOwned;
 use super::{converter, helpers};
 use crate::{
     allocation::{self, Arena},
@@ -828,9 +829,14 @@ fn input_mouse(
     };
     os::reovim_input_enqueue_mouse(code, modmask, grid as i32, row as i32, col as i32);
 }
-fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) -> String {
+fn replace_termcodes(
+    text: String,
+    from_part: bool,
+    do_lt: bool,
+    special: bool,
+) -> ApiOwned<String> {
     if text.size == 0 {
-        return helpers::empty_string();
+        return ApiOwned::default();
     }
     // SAFETY: `text.data` is valid for `text.size` bytes; termcode replacement runs on main thread.
     unsafe {
@@ -850,7 +856,7 @@ fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) 
             ptr::null_mut(),
             reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
         );
-        borrowed(result)
+        ApiOwned::from_raw(borrowed(result))
     }
 }
 fn get_keymap(mode: String, arena: Option<&mut Arena>) -> Array {
@@ -1025,9 +1031,9 @@ pub unsafe fn for_each_runtime_path(
 fn runtime_inspect(arena: Option<&mut Arena>) -> Array {
     crate::runtime::named::reovim_runtime_inspect(arena)
 }
-fn lib_dir() -> String {
+fn lib_dir() -> ApiOwned<String> {
     // SAFETY: `reovim_get_lib_dir` returns a valid NUL-terminated path string.
-    unsafe { borrowed(crate::runtime::reovim_get_lib_dir()) }
+    unsafe { ApiOwned::from_raw(borrowed(crate::runtime::reovim_get_lib_dir())) }
 }
 fn runtime_named(
     patterns: Array,
@@ -2354,7 +2360,7 @@ api_entry!("nvim_set_hl_ns_fast",nvim_set_hl_ns_fast,(ns:i64,err:&mut Error)->()
 api_entry!("nvim_feedkeys",nvim_feedkeys,(keys:String,mode:String,escape:bool)->(),feedkeys(keys,mode,escape));
 api_entry_export!("nvim_input",nvim_input,(id:u64,keys:String)->i64,input(id,keys));
 api_entry!("nvim_input_mouse",nvim_input_mouse,(button:String,action:String,modifier:String,grid:i64,row:i64,col:i64,err:&mut Error)->(),input_mouse(button,action,modifier,grid,row,col,err));
-api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,(text:String,from_part:bool,do_lt:bool,special:bool)->String,replace_termcodes(text,from_part,do_lt,special));
+api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,(text:String,from_part:bool,do_lt:bool,special:bool)->ApiOwned<String>,replace_termcodes(text,from_part,do_lt,special));
 api_entry_export!("nvim_exec_lua",nvim_exec_lua,(code:String,args:Array,arena:Option<&mut Arena>,err:&mut Error)->Object,lua_exec(code,args,arena,err));
 api_entry!("nvim__exec_lua_fast",nvim__exec_lua_fast,(code:String,args:Array,arena:Option<&mut Arena>,err:&mut Error)->Object,lua_exec(code,args,arena,err));
 api_entry!("nvim_strwidth",nvim_strwidth,(text:String,err:&mut Error)->i64,{
@@ -2364,7 +2370,7 @@ api_entry!("nvim_strwidth",nvim_strwidth,(text:String,err:&mut Error)->i64,{
 api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,(arena:Option<&mut Arena>,err:&mut Error)->Array,runtime_paths(arena,err));
 api_entry!("nvim__runtime_inspect",nvim__runtime_inspect,(arena:Option<&mut Arena>)->Array,runtime_inspect(arena));
 api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,(name:String,all:bool,arena:Option<&mut Arena>,err:&mut Error)->Array,runtime_file(name,all,arena,err));
-api_entry!("nvim__get_lib_dir",nvim__get_lib_dir,()->String,lib_dir());
+api_entry!("nvim__get_lib_dir",nvim__get_lib_dir,()->ApiOwned<String>,lib_dir());
 api_entry!("nvim__get_runtime",nvim__get_runtime,(patterns:Array,all:bool,opts:&RuntimeOptions,arena:Option<&mut Arena>,err:&mut Error)->Array,runtime_named(patterns,all,opts,arena,err));
 api_entry!("nvim_get_current_line",nvim_get_current_line,(arena:Option<&mut Arena>,err:&mut Error)->String,get_current_line(arena,err));
 api_entry!("nvim_set_current_line",nvim_set_current_line,(line:String,arena:Option<&mut Arena>,err:&mut Error)->(),set_current_line(line,arena,err));

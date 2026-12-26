@@ -3,7 +3,7 @@ pub mod lua_call;
 
 use super::api_build::{Slots, alloc_nul_bytes, array, copy_string_in};
 use super::api_object::{
-    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, dictionary, string,
+    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString, dictionary, string,
 };
 use super::api_value::{ApiValue, array_items, dict_pairs, text_bytes};
 use crate::{
@@ -54,14 +54,29 @@ fn each_owned(o: &ApiObject, visit: &mut impl FnMut(Owned)) {
         None => std::process::abort(),
     }
 }
-/// An API value on the editor heap with one owner: its memory and references go when it drops.
-pub struct OwnedObject(ApiObject);
-impl OwnedObject {
+/// An API string, array, dict or object on the editor heap with one owner: its memory and
+/// references go when it drops.
+#[repr(transparent)]
+pub struct ApiOwned<T: Copy + Into<ApiObject>>(T);
+pub type OwnedObject = ApiOwned<ApiObject>;
+impl<T: Copy + Into<ApiObject>> ApiOwned<T> {
     /// # Safety
-    /// `o` and everything in it is on the editor heap, and nobody else frees it.
-    pub unsafe fn from_raw(o: ApiObject) -> Self {
-        Self(o)
+    /// `value` and everything in it is on the editor heap, and nobody else frees it.
+    pub unsafe fn from_raw(value: T) -> Self {
+        Self(value)
     }
+    pub fn get(&self) -> &T {
+        &self.0
+    }
+    pub fn get_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+    /// The value without its owner: who gets it frees it.
+    pub fn into_raw(self) -> T {
+        core::mem::ManuallyDrop::new(self).0
+    }
+}
+impl OwnedObject {
     /// The API form of `value`, copied to the editor heap.
     pub fn of(value: &mut Value) -> Self {
         Self(
@@ -70,17 +85,44 @@ impl OwnedObject {
             ),
         )
     }
-    pub fn get(&self) -> &ApiObject {
-        &self.0
-    }
     /// Whether this is the Boolean true.
     pub fn is_true(&self) -> bool {
         matches!(ApiValue::decode(&self.0), Some(ApiValue::Boolean(true)))
     }
 }
-impl Drop for OwnedObject {
+impl Default for OwnedObject {
+    fn default() -> Self {
+        Self(ApiObject::default())
+    }
+}
+impl Default for ApiOwned<ApiString> {
+    fn default() -> Self {
+        Self(super::api_object::empty_string())
+    }
+}
+impl Default for ApiOwned<ApiDict> {
+    fn default() -> Self {
+        Self(super::api_object::empty_dict())
+    }
+}
+impl ApiOwned<ApiDict> {
+    /// A dict with the one pair `key`: `value`.
+    pub fn pair(key: &[u8], value: impl Into<OwnedObject>) -> Self {
+        let pair = ApiPair {
+            key: super::api_build::arena_bytes(None, key),
+            value: value.into().into_raw(),
+        };
+        Self(super::api_build::arena_dict_of(None, 1, &[pair]))
+    }
+}
+impl From<ApiOwned<ApiString>> for OwnedObject {
+    fn from(text: ApiOwned<ApiString>) -> Self {
+        Self(text.into_raw().into())
+    }
+}
+impl<T: Copy + Into<ApiObject>> Drop for ApiOwned<T> {
     fn drop(&mut self) {
-        each_owned(&self.0, &mut |owned| match owned {
+        each_owned(&self.0.into(), &mut |owned| match owned {
             // SAFETY: `from_raw` was given the only owner of these heap blocks.
             Owned::Heap(block) => unsafe { allocation::reovim_xfree(block) },
             reference => release_reference(&reference),

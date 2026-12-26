@@ -1,6 +1,6 @@
 //! Public extmark APIs compose canonical Rust marktree, decoration and API owners.
 #![allow(clippy::too_many_arguments)]
-use super::helpers::OwnedError;
+use super::helpers::{ApiOwned, OwnedError};
 use super::{helpers, keydict_masks::set_extmark as set_bits};
 use crate::{
     allocation::{self, Arena},
@@ -978,13 +978,13 @@ pub(crate) fn border_text_to_array(chunks: &[BorderChunk], mut arena: Option<&mu
     helpers::arena_array_of(arena, &out)
 }
 
-fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> String {
+fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> ApiOwned<String> {
     let Some(b) = helpers::find_buffer_live(buf, err) else {
-        return helpers::empty_string();
+        return ApiOwned::default();
     };
     let tree = b.field_ptr(buf_fields::MARKTREE).cast::<marktree::Tree>();
     // SAFETY: `b` is a live buffer on the main thread and `tree` points to its `MarkTree`.
-    unsafe { marktree::inspection::mt_inspect(tree, keys, dot) }
+    unsafe { ApiOwned::from_raw(marktree::inspection::mt_inspect(tree, keys, dot)) }
 }
 
 fn each_window(mut visit: impl FnMut(LiveWindow<'_>)) {
@@ -1770,7 +1770,7 @@ entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,safe,(buf:i32,ns:i64,li
 entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,safe,(buf:i32,ns:i64,id:i64,err:&mut Error)->bool,del(buf,ns,id,err));
 entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,safe,(buf:i32,ns:i64,start:i64,end:i64,err:&mut Error)->(),clear(buf,ns,start,end,err));
 entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,safe,(ns:i64,opts:&mut ProviderOptions,err:&mut Error)->(),provider(ns,opts,err));
-entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,safe,(buf:i32,keys:bool,dot:bool,err:&mut Error)->String,debug(buf,keys,dot,err));
+entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,safe,(buf:i32,keys:bool,dot:bool,err:&mut Error)->ApiOwned<String>,debug(buf,keys,dot,err));
 entry!("nvim__ns_set",entry_nvim_ns_set,safe,(ns:i64,opts:&NamespaceOptions,err:&mut Error)->(),ns_set(ns,opts,err));
 entry!("nvim__ns_get",entry_nvim_ns_get,safe,(ns:i64,arena:Option<&mut Arena>,err:&mut Error)->NamespaceOptions,ns_get(ns,arena,err));
 

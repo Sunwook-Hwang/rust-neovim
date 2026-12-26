@@ -1132,6 +1132,9 @@ fn emit_handle_fn(code: &mut String, f: &ApiFunction, entry: &FnSymbol) {
         code.push_str("    if error.kind != -1 { return nil_object(); }\n");
     }
     let value = match returns.as_str() {
+        // The method is marked `allocated`: the channel frees the reply.
+        "Object" if f.ret_alloc => "result.into_raw()",
+        _ if f.ret_alloc => "result.into_raw().into()",
         "Object" => "result",
         "Boolean" => "helpers::boolean(result)",
         "Integer" | "HLGroupID" => "helpers::integer(result)",
@@ -1555,7 +1558,11 @@ fn emit_lua_api_fn(
     } else {
         writeln!(code, "                let mut ret = {call_expr};").unwrap();
         let ret_rt = real_type(&f.return_type, false);
-        let val_expr = if ret_rt == "Object" {
+        let val_expr = if f.ret_alloc && ret_rt == "Object" {
+            "ret.get_mut()"
+        } else if f.ret_alloc {
+            "*ret.get()"
+        } else if ret_rt == "Object" {
             "&mut ret"
         } else {
             "ret"
@@ -1580,14 +1587,6 @@ fn emit_lua_api_fn(
             writeln!(code, "                {}", push(flags)).unwrap();
         }
         code.push_str("                set_active(previous);\n");
-        if f.ret_alloc {
-            writeln!(
-                code,
-                "                // SAFETY: the entry gives its result, which is on the editor heap, to its caller.\n                unsafe {{ api_free_{}(ret) }};",
-                ret_rt.to_ascii_lowercase()
-            )
-            .unwrap();
-        }
     }
     code.push_str("            }\n");
 

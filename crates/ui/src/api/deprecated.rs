@@ -1,5 +1,6 @@
 //! Legacy API adapters retain old indexing, option scope and partial-result contracts.
 #![allow(clippy::too_many_arguments)]
+use super::helpers::{ApiOwned, OwnedObject};
 use super::{buffer, dispatch, extmark, helpers, vimscript};
 use crate::script::{
     Call, Keep,
@@ -77,10 +78,10 @@ fn expect(e: &mut Error, key: &CStr, want: &[u8], kind: i32) {
         .to_bytes();
     helpers::expect_cstr_bytes(e, key, want, Some(actual));
 }
-fn exec(id: u64, src: String, output: bool, e: &mut Error) -> String {
+fn exec(id: u64, src: String, output: bool, e: &mut Error) -> ApiOwned<String> {
     vimscript::exec_impl(id, src, &vimscript::ExecOptions { output }, e)
 }
-fn command_output(id: u64, src: String, e: &mut Error) -> String {
+fn command_output(id: u64, src: String, e: &mut Error) -> ApiOwned<String> {
     exec(id, src, true, e)
 }
 fn lua(code: String, args: Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -340,16 +341,16 @@ fn option_info(name: String, a: Option<&mut Arena>, e: &mut Error) -> Dict {
         )
     }
 }
-fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error) -> Object {
+fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error) -> OwnedObject {
     if name.size == 0 {
         invalid(e, c"option name", Some(b"<empty>"), 0, true);
-        return NIL;
+        return OwnedObject::default();
     }
     let name_bytes = helpers::text_bytes(&name);
     let idx = options::lookup::find(name_bytes);
     if idx == -1 {
         invalid(e, c"option name", Some(name_bytes), 0, true);
-        return NIL;
+        return OwnedObject::default();
     }
     // SAFETY: `idx` is a valid option index and `from` matches `scope` on the main thread.
     unsafe {
@@ -361,14 +362,14 @@ fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error
             value =
                 options::reovim_get_option_value_for(idx, scope.get_flags(), scope as i32, from, e);
             if e.kind != -1 {
-                return NIL;
+                return OwnedObject::default();
             }
         }
         if value.kind == -1 {
             invalid(e, c"option name", Some(name_bytes), 0, true);
-            return NIL;
+            return OwnedObject::default();
         }
-        options::reovim_optval_as_object(value)
+        OwnedObject::from_raw(options::reovim_optval_as_object(value))
     }
 }
 fn set_option(
@@ -403,7 +404,7 @@ fn set_option(
         *crate::api::helpers::helpers_hf::script() = context;
     }
 }
-fn global_get_option(name: String, e: &mut Error) -> Object {
+fn global_get_option(name: String, e: &mut Error) -> OwnedObject {
     get_option(ptr::null_mut(), OptionScope::Global, name, e)
 }
 fn global_set_option(id: u64, name: String, value: Object, e: &mut Error) {
@@ -411,10 +412,10 @@ fn global_set_option(id: u64, name: String, value: Object, e: &mut Error) {
 }
 macro_rules! local_options {
     ($get:ident,$set:ident,$find:path,$scope:expr) => {
-        fn $get(id: i32, name: String, e: &mut Error) -> Object {
+        fn $get(id: i32, name: String, e: &mut Error) -> OwnedObject {
             match $find(id, e) {
                 Some(p) => get_option(p.as_ptr(), $scope, name, e),
-                None => NIL,
+                None => OwnedObject::default(),
             }
         }
         fn $set(c: u64, id: i32, name: String, value: Object, e: &mut Error) {
@@ -654,8 +655,8 @@ macro_rules! entry_export {
         }
     };
 }
-entry!(entry_nvim_exec="nvim_exec",safe,(id:u64,src:String,output:bool,e:&mut Error)->String,exec(id,src,output,e));
-entry!(entry_nvim_command_output="nvim_command_output",safe,(id:u64,src:String,e:&mut Error)->String,command_output(id,src,e));
+entry!(entry_nvim_exec="nvim_exec",safe,(id:u64,src:String,output:bool,e:&mut Error)->ApiOwned<String>,exec(id,src,output,e));
+entry!(entry_nvim_command_output="nvim_command_output",safe,(id:u64,src:String,e:&mut Error)->ApiOwned<String>,command_output(id,src,e));
 entry_export!(entry_nvim_execute_lua="nvim_execute_lua",safe,(code:String,args:Array,a:Option<&mut Arena>,e:&mut Error)->Object,lua(code,args,a,e));
 entry!(entry_nvim_buf_get_number="nvim_buf_get_number",safe,(id:i32,e:&mut Error)->i64,number(id,e));
 entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",safe,(b:i32,ns:i64,start:i64,end:i64,e:&mut Error)->(),clear(b,ns,start,end,e));
@@ -676,10 +677,10 @@ entry_export!(entry_vim_set_var="vim_set_var",safe,(name:String,value:Object,a:O
 entry_export!(entry_vim_del_var="vim_del_var",safe,(name:String,a:Option<&mut Arena>,e:&mut Error)->Object,del_scope_var(Scope::Global,name,a,e));
 entry!(entry_nvim_get_option_info="nvim_get_option_info",safe,(name:String,a:Option<&mut Arena>,e:&mut Error)->Dict,option_info(name,a,e));
 entry!(entry_nvim_set_option="nvim_set_option",safe,(id:u64,name:String,value:Object,e:&mut Error)->(),global_set_option(id,name,value,e));
-entry!(entry_nvim_get_option="nvim_get_option",safe,(name:String,e:&mut Error)->Object,global_get_option(name,e));
-entry!(entry_nvim_buf_get_option="nvim_buf_get_option",safe,(b:i32,name:String,e:&mut Error)->Object,buffer_get_option(b,name,e));
+entry!(entry_nvim_get_option="nvim_get_option",safe,(name:String,e:&mut Error)->OwnedObject,global_get_option(name,e));
+entry!(entry_nvim_buf_get_option="nvim_buf_get_option",safe,(b:i32,name:String,e:&mut Error)->OwnedObject,buffer_get_option(b,name,e));
 entry!(entry_nvim_buf_set_option="nvim_buf_set_option",safe,(id:u64,b:i32,name:String,value:Object,e:&mut Error)->(),buffer_set_option(id,b,name,value,e));
-entry!(entry_nvim_win_get_option="nvim_win_get_option",safe,(w:i32,name:String,e:&mut Error)->Object,window_get_option(w,name,e));
+entry!(entry_nvim_win_get_option="nvim_win_get_option",safe,(w:i32,name:String,e:&mut Error)->OwnedObject,window_get_option(w,name,e));
 entry!(entry_nvim_win_set_option="nvim_win_set_option",safe,(id:u64,w:i32,name:String,value:Object,e:&mut Error)->(),window_set_option(id,w,name,value,e));
 entry_export!(entry_nvim_call_atomic="nvim_call_atomic",safe,(id:u64,calls:Array,a:Option<&mut Arena>,e:&mut Error)->Array,atomic(id,calls,a,e));
 entry_export!(entry_nvim_subscribe="nvim_subscribe",safe,(id:u64,event:String)->(),noop(id,event));

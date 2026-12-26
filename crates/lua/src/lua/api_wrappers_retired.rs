@@ -21,8 +21,7 @@ use crate::{
     allocation::Arena,
     api::{
         helpers::{
-            api_clear_error, api_free_dict, api_free_object, api_free_string, change_refusal,
-            entry_api_free_array as api_free_array,
+            api_clear_error, change_refusal, entry_api_free_array as api_free_array,
             entry_api_luarefs_free_dict as api_luarefs_free_dict,
             entry_api_luarefs_free_object as api_luarefs_free_object,
         },

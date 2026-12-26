@@ -1,4 +1,5 @@
 //! Option APIs own validation and temporary filetype-buffer restoration together.
+use super::helpers::OwnedObject;
 use super::keydict_masks::option;
 use super::{helpers, vim};
 use crate::{
@@ -218,9 +219,9 @@ fn wipe(b: BufferRef) {
         crate::value::window::eval_retired::reovim_window_block(false);
     }
 }
-fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
+fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> OwnedObject {
     let Some(mut v) = validate(o, &name, e) else {
-        return helpers::nil();
+        return OwnedObject::default();
     };
     let mut used = false;
     let b = ft_buffer(v.ft, aco, &mut used, e);
@@ -235,7 +236,7 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
             if let Some(b) = b {
                 wipe(b);
             }
-            return helpers::nil();
+            return OwnedObject::default();
         }
         if let Some(b) = b {
             debug_assert!(v.from.is_null());
@@ -255,9 +256,9 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
         }
         if e.kind != -1 {
             options::reovim_optval_free(value);
-            helpers::nil()
+            OwnedObject::default()
         } else {
-            options::reovim_optval_as_object(value)
+            OwnedObject::from_raw(options::reovim_optval_as_object(value))
         }
     }
 }
@@ -331,7 +332,7 @@ pub extern "C-unwind" fn entry_nvim_get_option_value(
     name: String,
     o: &Options,
     e: &mut Error,
-) -> Object {
+) -> OwnedObject {
     let mut aco = AcoSave([0u8; 56]);
     get(name, o, e, &mut aco)
 }

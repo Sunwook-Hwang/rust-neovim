@@ -138,7 +138,8 @@ pub(crate) use crate::script::api_object::{
     boolean, borrowed, dictionary, empty_dict, empty_string, integer, string,
 };
 pub(crate) use crate::script::api_own::{
-    OwnedError, OwnedObject, copy_items, copy_pairs, copy_value, set_error, take_error_message,
+    ApiOwned, OwnedError, OwnedObject, copy_items, copy_pairs, copy_value, set_error,
+    take_error_message,
 };
 pub use crate::script::api_own::{clear_error, free_value};
 pub(crate) use crate::script::api_value::{

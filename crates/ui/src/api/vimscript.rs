@@ -1,5 +1,5 @@
 //! Vimscript API execution and AST object conversion share canonical Rust owners.
-use super::helpers::{try_enter as begin, try_leave as end};
+use super::helpers::{ApiOwned, try_enter as begin, try_leave as end};
 use super::{
     converter, helpers,
     parsed_expression::{self, Content, Parsed},
@@ -106,7 +106,7 @@ struct ExecCaptureGuard<'a> {
     state: &'a helpers::TryState,
     err: &'a mut Error,
     local: *mut GArray,
-    result: &'a mut String,
+    result: &'a mut ApiOwned<String>,
     completed: bool,
 }
 
@@ -117,7 +117,7 @@ impl<'a> ExecCaptureGuard<'a> {
         local: *mut GArray,
         state: &'a helpers::TryState,
         err: &'a mut Error,
-        result: &'a mut String,
+        result: &'a mut ApiOwned<String>,
     ) -> Self {
         let silent = reovim_base::editor_globals::msg_silent();
         let column = reovim_base::editor_globals::msg_col();
@@ -179,10 +179,10 @@ impl Drop for ExecCaptureGuard<'_> {
                 let slice =
                     core::slice::from_raw_parts_mut((*self.local).data, (*self.local).len as usize);
                 let size = trim_leading_newline_cstr(slice);
-                *self.result = String {
+                *self.result = ApiOwned::from_raw(String {
                     data: (*self.local).data,
                     size,
-                };
+                });
             } else if self.output {
                 garray::reovim_ga_clear(self.local);
             }
@@ -190,7 +190,7 @@ impl Drop for ExecCaptureGuard<'_> {
     }
 }
 
-pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> String {
+pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<String> {
     let mut local = GArray {
         len: 0,
         maxlen: 0,
@@ -200,7 +200,7 @@ pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) ->
     };
     let mut state = helpers::TryState::default();
     begin(&mut state);
-    let mut result = helpers::empty_string();
+    let mut result = ApiOwned::default();
     {
         let mut guard = ExecCaptureGuard::enter(id, o.output, &mut local, &state, e, &mut result);
         // SAFETY: `src.data` is a NUL-terminated caller string on the main thread.
@@ -210,18 +210,12 @@ pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) ->
     result
 }
 
-fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
+fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<Dict> {
     let text = exec_impl(id, src, o, e);
     if e.kind == -1 && o.output {
-        // This result is heap-owned and `free_dict` frees its keys too;
-        // AST arena dictionaries below deliberately use borrowed static keys.
-        let output = Pair {
-            key: helpers::arena_bytes(None, b"output"),
-            value: string(text),
-        };
-        return helpers::arena_dict_of(None, 1, &[output]);
+        return ApiOwned::<Dict>::pair(b"output", text);
     }
-    helpers::empty_dict()
+    ApiOwned::default()
 }
 
 pub(crate) fn command(cmd: String, e: &mut Error) {
@@ -740,8 +734,8 @@ macro_rules! api_entry_export {
         }
     };
 }
-api_entry!("nvim_exec2",nvim_exec2,safe,(id:u64,src:String,o:&ExecOptions,e:&mut Error)->Dict,exec(id,src,o,e));
-api_entry!("exec_impl",entry_exec_impl,safe,(id:u64,src:String,o:&ExecOptions,e:&mut Error)->String,exec_impl(id,src,o,e));
+api_entry!("nvim_exec2",nvim_exec2,safe,(id:u64,src:String,o:&ExecOptions,e:&mut Error)->ApiOwned<Dict>,exec(id,src,o,e));
+api_entry!("exec_impl",entry_exec_impl,safe,(id:u64,src:String,o:&ExecOptions,e:&mut Error)->ApiOwned<String>,exec_impl(id,src,o,e));
 api_entry_export!("nvim_command",nvim_command,safe,(cmd:String,e:&mut Error)->(),command(cmd,e));
 api_entry_export!("nvim_eval",nvim_eval,safe,(expr:String,a:Option<&mut Arena>,e:&mut Error)->Object,eval(expr,a,e));
 api_entry!("nvim_call_function",nvim_call_function,safe,(name:String,args:Array,a:Option<&mut Arena>,e:&mut Error)->Object,call_function(&name,&args,a,e));
