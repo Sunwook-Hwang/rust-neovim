@@ -262,7 +262,8 @@ filesystem!(reovim_fs_pathshorten,(h,args:*mut Value,result:*mut Value)->(),{
     } else {
         let output = crate::allocation::reovim_xstrdup(text);
         let path = core::slice::from_raw_parts_mut(output, garray::string_len(output));
-        crate::paths::native::shorten_dir(path, trim);
+        let short = crate::paths::native::shorten_dir_name(path, trim);
+        *output.add(short) = 0;
         (*result).set_owned_string(output);
     }
 });

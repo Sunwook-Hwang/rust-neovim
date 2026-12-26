@@ -430,17 +430,22 @@ pub fn text_len(buf: &[u8]) -> usize {
     core::ffi::CStr::from_bytes_until_nul(buf).map_or(buf.len(), |text| text.count_bytes())
 }
 
-/// Shortens every directory of the NUL-terminated path in `path` to `trim` characters, in place.
-pub fn shorten_dir_text(path: &mut [u8], trim: i32, flags: u32, arabic: bool) {
-    let len = text_len(path);
-    let short = shorten_dir_bytes(
-        &mut path[..len],
+/// Shortens every directory of `path` to `trim` characters, in place, and gives the new length.
+pub fn shorten_dir_name(path: &mut [u8], trim: i32, flags: u32, arabic: bool) -> usize {
+    shorten_dir_bytes(
+        path,
         trim,
         flags,
         |b| b.is_ascii_alphabetic(),
         arabic,
         stateful_break,
-    );
+    )
+}
+
+/// `shorten_dir_name` for the NUL-terminated path in `path`.
+pub fn shorten_dir_text(path: &mut [u8], trim: i32, flags: u32, arabic: bool) {
+    let len = text_len(path);
+    let short = shorten_dir_name(&mut path[..len], trim, flags, arabic);
     if short < len {
         path[short] = 0;
     }

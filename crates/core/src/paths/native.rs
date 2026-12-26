@@ -51,6 +51,11 @@ pub fn shorten_dir(path: &mut [u8], trim: i32) {
     super::shorten_dir_text(path, trim, PLATFORM, crate::value::mbyte::arabic_shaping());
 }
 
+/// Shortens every directory of `path` to `trim` characters, in place, and gives the new length.
+pub fn shorten_dir_name(path: &mut [u8], trim: i32) -> usize {
+    super::shorten_dir_name(path, trim, PLATFORM, crate::value::mbyte::arabic_shaping())
+}
+
 /// The part of `full` after the directory `dir`; null when `full` is null or not in it.
 ///
 /// # Safety
