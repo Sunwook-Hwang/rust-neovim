@@ -2317,10 +2317,9 @@ pub fn restore_vim_variable(index: i32, saved: Value) {
         return;
     }
     let name = vars::retired::vim_name(index as usize).to_bytes();
-    let removed = VarScope::Vim
-        .dict()
-        .and_then(|scope| scope.with_mut(|dict| dict.remove(name)));
-    if removed.is_none() {
+    let unlink = |dict: &mut Dict| dict.unlink_at(dict.place_of(name)?).is_some().then_some(());
+    let scope = VarScope::Vim.dict();
+    if scope.and_then(|scope| scope.with_mut(unlink)).is_none() {
         safe_tv::emit_internal_error(c"restore_vimvar()");
     }
 }

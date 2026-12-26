@@ -237,6 +237,8 @@ pub(super) fn scope_of(name: &[u8]) -> Option<(ScopeDict, &[u8])> {
             Some((dict?, key))
         }
         VarName::Scoped(VarScope::Script, key) => Some((script_dict()?, key)),
+        // `map()` and `filter()` read `v:val` for each item. A scope that is known here needs no call.
+        VarName::Scoped(VarScope::Vim, key) => Some((VarScope::Vim.dict()?, key)),
         VarName::Scoped(scope, key) => Some((scope.dict()?, key)),
     }
 }

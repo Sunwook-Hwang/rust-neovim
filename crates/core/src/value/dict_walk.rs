@@ -194,16 +194,25 @@ impl Dict {
 
     /// Takes the item at `at` out and gives its value.
     pub fn take_at(&mut self, at: usize) -> Option<Value> {
-        let item = self.item_at_mut(at)?;
-        let value = std::mem::take(&mut item.value);
-        let item = ptr::from_mut(item);
-        // SAFETY: the slot is a live one of the table, and nothing else owns its item.
-        unsafe {
-            let slot = self.table.array.add(at);
-            crate::foundations::hashtab_retired::entry_hash_remove(&raw mut self.table, slot);
-            dict_item_free(item);
-        }
+        let item = ptr::from_mut(self.unlink_at(at)?);
+        // SAFETY: the item was in the table, and nothing else owns it.
+        let value = unsafe { std::mem::take(&mut (*item).value) };
+        // SAFETY: as above; it is not used after this.
+        unsafe { dict_item_free(item) };
         Some(value)
+    }
+
+    /// Takes the item at `at` out of the table. It lives on, which is right for the items of a table of
+    /// the editor, as that of `v:`.
+    #[inline]
+    pub fn unlink_at(&mut self, at: usize) -> Option<&mut DictItem> {
+        let slot = ptr::from_ref(self.live_slot(at)?).cast_mut();
+        // SAFETY: the slot is a live one of this table, which is borrowed for writing.
+        unsafe {
+            let item = super::dict_slot_item(slot);
+            crate::foundations::hashtab_retired::entry_hash_remove(&raw mut self.table, slot);
+            Some(&mut *item)
+        }
     }
 
     /// Takes the item with this name out and gives its value.
