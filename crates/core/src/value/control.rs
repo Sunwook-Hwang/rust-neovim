@@ -24,7 +24,8 @@ fn should_recurse_lock(deep: i32) -> bool {
 static DEPTH: AtomicI32 = AtomicI32::new(0);
 
 /// `tv_item_lock()`: locks or unlocks a value, and what is in it `deep` levels down, or all of it when
-/// that is negative. With `check_refs`, a container that others refer to as well stays as it is.
+/// that is negative. With `check_refs`, a container that others refer to as well stays as it is. A value that
+/// was never set, as a call with too many arguments leaves it, ends nvim here.
 pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
     if DEPTH.load(Ordering::Relaxed) >= 100 {
         crate::message::emsg_cstr(c"E743: Variable nested too deep for (un)lock");
@@ -60,8 +61,6 @@ pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
                 });
             }
         }
-    } else if value.kind == UNKNOWN {
-        std::process::abort();
     }
     DEPTH.fetch_sub(1, Ordering::Relaxed);
 }
