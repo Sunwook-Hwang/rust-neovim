@@ -2555,6 +2555,11 @@ pub fn ml_unloaded(buf: &mut LiveBufferMut<'_>) {
     lines_mut(buf).unload();
 }
 
+/// The buffer that was closed gets lines again soon: until then user code finds one empty line.
+pub fn ml_loads_again(buf: &mut LiveBufferMut<'_>) {
+    lines_mut(buf).load_again();
+}
+
 fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
     if !ensure_open(buf) {
         return 0;

@@ -108,6 +108,11 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBuff
     super::memline::ml_unloaded(buf);
 }
 
+#[unsafe(export_name = "reovim_upcall_l2s_ml_loads_again")]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_loads_again(buf: &mut LiveBufferMut<'_>) {
+    super::memline::ml_loads_again(buf);
+}
+
 upcall_export!(reovim_upcall_l2s_ml_open, (buf: *mut c_void) -> i32, super::memline::native::ml_open(buf));
 upcall_export!("Rust" reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
 #[unsafe(no_mangle)]

@@ -174,6 +174,10 @@ check_upcall_l2s!(
     extern "C-unwind" fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
+    reovim_upcall_l2s_ml_loads_again,
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+);
+check_upcall_l2s!(
     reovim_upcall_l2s_recover_names,
     unsafe fn(*mut u8, bool, *mut List, i32, *mut *mut u8) -> i32
 );

@@ -119,11 +119,18 @@ impl Lines {
         self.count = 0;
     }
 
-    /// The last line was deleted: the empty line that took its place stands in for no lines.
+    /// The buffer that is not loaded is about to be: it has one line meanwhile.
+    pub fn load_again(&mut self) {
+        self.count = 1;
+    }
+
+    /// The last line was deleted: the empty line that took its place stands in for no lines. A buffer
+    /// that was not loaded got its lines first, and only lost the text of line 1.
     #[inline]
     pub(super) fn lost_last_line(&mut self) {
-        debug_assert!(self.count <= 1);
-        self.flags |= NO_LINES;
+        if self.count <= 1 {
+            self.flags |= NO_LINES;
+        }
     }
 
     /// The line that is there is a line of the buffer: one was put in its place, or is about to

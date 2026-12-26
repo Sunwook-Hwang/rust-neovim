@@ -337,12 +337,14 @@ pub fn buf_hide(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bo
     )
 }
 export!(live_buf reovim_buf_hide,buf_hide,()->bool);
+/// Which percentage of `whole` `part` is; 0 for a buffer without lines, one that is not loaded.
 fn calc_percentage(part: i64, whole: i64) -> i32 {
-    (if part > 1_000_000 {
-        part / (whole / 100)
+    let percentage = if part > 1_000_000 {
+        part.checked_div(whole / 100)
     } else {
-        part.wrapping_mul(100) / whole
-    }) as i32
+        part.wrapping_mul(100).checked_div(whole)
+    };
+    percentage.unwrap_or(0) as i32
 }
 pub fn reovim_calc_percentage(part: i64, whole: i64) -> i32 {
     calc_percentage(part, whole)
@@ -862,6 +864,8 @@ fn buf_close_terminal(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_
 export!(live_buf_mut reovim_buf_close_terminal,buf_close_terminal,()->());
 fn buf_clear_file_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
     use reovim_base::typed_refs::buf;
+    // The watchers of b:changedtick run next.
+    crate::upcalls_l2_storage::reovim_upcall_l2s_ml_loads_again(live_buf);
     super::host::unchanged_buffer(live_buf.as_ref());
     live_buf.write(buf::EOF, 0);
     live_buf.write(buf::START_EOF, 0);
@@ -4861,6 +4865,8 @@ mod buffer_layout_tests {
 
         assert_eq!(calc_percentage(50, 100), 50);
         assert_eq!(calc_percentage(2_000_000, 4_000_000), 50);
+        assert_eq!(calc_percentage(1, 0), 0);
+        assert_eq!(calc_percentage(2_000_000, 0), 0);
 
         assert_eq!(super::special_buffer_label_id(true, b'p'), 2);
         assert_eq!(super::special_buffer_label_id(false, b'p'), 3);
