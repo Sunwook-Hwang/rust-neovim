@@ -17,7 +17,6 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::{
-    ex_scan::skip_colon_white,
     line_source::{LineSource, SourceKind},
     window_cursor,
 };
@@ -113,7 +112,9 @@ pub(super) unsafe fn reovim_do_one_cmd(
         super::lookup::commands()[at].name.as_ptr()
     });
     reovim_do_errthrow(Some(e.conditionals()), name.cast());
-    reovim_undo_cmdmod(&mut replace_modifiers(saved_mods));
+    if let Some(mut mods) = restore_modifiers(saved_mods) {
+        reovim_undo_cmdmod(&mut mods);
+    }
     if e.at_end_of_line() {
         e.set_next_in_cmd(None);
     }
@@ -150,7 +151,7 @@ fn run_command(
     source: Option<&dyn LineSource>,
     rest_end: &mut *mut u8,
 ) -> Result<Refused, Refused> {
-    if e.cmd().starts_with(b"#!") {
+    if e.first_of_cmd() == b'#' && e.cmd().starts_with(b"#!") {
         return Err(None);
     }
     let mut mods = None;
@@ -236,12 +237,11 @@ fn find_command(
         e.set_addr_type(domain);
     }
     reovim_parse_address(e, false).map_err(|text| text.map(Cow::Borrowed))?;
-    e.advance_cmd(skip_colon_white(e.cmd(), true), None);
-    let next = check_nextcmd_offset(e.cmd());
-    let no_command = matches!(e.cmd().first(), None | Some(b'"'));
-    if no_command || next.is_some() {
-        if !no_command {
-            e.set_next_in_cmd(next);
+    e.skip_in_cmd(|byte| matches!(byte, b' ' | b'\t' | b':'));
+    let first = e.first_of_cmd();
+    if matches!(first, 0 | b'"' | b'|' | b'\n') {
+        if matches!(first, b'|' | b'\n') {
+            e.set_next_in_cmd(Some(1));
         }
         let error = (e.skip == 0)
             .then(|| reovim_range_without_command(e))
@@ -251,7 +251,7 @@ fn find_command(
     if name_end.is_some()
         && e.cmdidx == super::lookup::count()
         && e.skip == 0
-        && e.cmd()[0].is_ascii_uppercase()
+        && first.is_ascii_uppercase()
         && crate::autocmd::dispatch::direct::has_event(id(15))
     {
         name_end = define_command(e);
@@ -378,11 +378,11 @@ pub(super) fn range_over_folds(e: &mut ExCommand<'_>) {
 /// Reads what the command takes in front of its argument and ends the argument before the next
 /// command.
 fn take_argument(e: &mut ExCommand<'_>, ni: bool, rest_end: &mut *mut u8) -> Result<(), Refused> {
-    if e.cmdidx == id(5) && !e.arg().is_empty() && dispatch_native::buffer_locked() {
+    if e.cmdidx == id(5) && e.first_of_arg() != 0 && dispatch_native::buffer_locked() {
         return Err(None);
     }
     if e.argt & 0x20000 != 0 {
-        while e.arg().starts_with(b"++") {
+        while e.first_of_arg() == b'+' && e.arg().starts_with(b"++") {
             if !reovim_cmd_getargopt(e) && !ni {
                 return Err(refused(c"E474: Invalid argument"));
             }
@@ -405,11 +405,11 @@ fn take_argument(e: &mut ExCommand<'_>, ni: bool, rest_end: &mut *mut u8) -> Res
     if e.argt & 0x200000 != 0 {
         reovim_cmd_get_flags(e);
     }
-    let first = e.arg().first();
+    let first = e.first_of_arg();
     let has_text = match first {
-        None | Some(b'"') => false,
-        Some(b'|') => e.argt & 0x100 == 0,
-        Some(_) => true,
+        0 | b'"' => false,
+        b'|' => e.argt & 0x100 == 0,
+        _ => true,
     };
     if !ni && e.argt & 4 == 0 && has_text {
         return Err(Some(super::services::error_with_arg(
@@ -417,7 +417,7 @@ fn take_argument(e: &mut ExCommand<'_>, ni: bool, rest_end: &mut *mut u8) -> Res
             e.arg(),
         )));
     }
-    if !ni && e.argt & 0x80 != 0 && first.is_none() {
+    if !ni && e.argt & 0x80 != 0 && first == 0 {
         return Err(refused(c"E471: Argument required"));
     }
     Ok(())
@@ -425,16 +425,16 @@ fn take_argument(e: &mut ExCommand<'_>, ni: bool, rest_end: &mut *mut u8) -> Res
 
 /// Reads the `>>` of `:write`, the `!` of `:write` and `:read`, and how many `>` or `<` there are.
 fn take_filter_or_amount(e: &mut ExCommand<'_>) -> Result<(), Refused> {
-    let first = e.arg().first().copied();
     if e.cmdidx == id(7) || e.cmdidx == id(8) {
-        if first == Some(b'>') {
+        let first = e.first_of_arg();
+        if first == b'>' {
             if !e.arg().starts_with(b">>") {
                 return Err(refused(c"E494: Use w or w>>"));
             }
             e.advance_arg(2);
             e.advance_arg(skipwhite_offset(e.arg()));
             e.set_append();
-        } else if first == Some(b'!') && e.cmdidx == id(7) {
+        } else if first == b'!' && e.cmdidx == id(7) {
             e.advance_arg(1);
             e.set_usefilter();
         }
@@ -442,7 +442,7 @@ fn take_filter_or_amount(e: &mut ExCommand<'_>) -> Result<(), Refused> {
         if e.forceit != 0 {
             e.set_usefilter();
             e.set_forceit(0);
-        } else if first == Some(b'!') {
+        } else if e.first_of_arg() == b'!' {
             e.advance_arg(1);
             e.set_usefilter();
         }

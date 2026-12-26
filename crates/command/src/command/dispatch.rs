@@ -53,6 +53,22 @@ pub(super) fn replace_modifiers(modifiers: NativeModifiers) -> NativeModifiers {
     // SAFETY: The running modifiers are only used on this thread and nobody keeps a borrow of them.
     unsafe { mem::replace(&mut *native::modifiers(), modifiers) }
 }
+/// Puts `saved` in the place of the running modifiers, and gives those when something they did is to
+/// be undone. Most commands have no modifiers, and then nothing is copied out.
+pub(super) fn restore_modifiers(saved: NativeModifiers) -> Option<NativeModifiers> {
+    // SAFETY: As for `replace_modifiers`.
+    let running = unsafe { &mut *native::modifiers() };
+    let nothing = running.saved_verbose == 0
+        && running.sandbox == 0
+        && running.saved_silent == 0
+        && running.saved_eventignore.is_null()
+        && running.filter_pattern.is_null();
+    if nothing {
+        *running = saved;
+        return None;
+    }
+    Some(mem::replace(running, saved))
+}
 /// Makes what `mods` asks for true until [`reovim_undo_cmdmod`].
 pub fn reovim_apply_cmdmod(mods: &mut NativeModifiers) {
     if mods.flags & id(0) != 0 && mods.sandbox == 0 {

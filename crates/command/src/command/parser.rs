@@ -714,7 +714,7 @@ fn parse_after_modifiers(
 /// Takes the `!` behind the command name and moves the argument to its first letter. The flags of
 /// a builtin command are known from here on.
 pub(super) fn take_bang(e: &mut ExCommand<'_>) {
-    let bang = should_parse_bang(e.cmdidx, e.arg().first().copied().unwrap_or(0));
+    let bang = should_parse_bang(e.cmdidx, e.first_of_arg());
     e.set_forceit(i32::from(bang));
     if bang {
         e.advance_arg(1);
@@ -723,7 +723,7 @@ pub(super) fn take_bang(e: &mut ExCommand<'_>) {
         e.set_argt(super::lookup::commands()[e.cmdidx as usize].flags);
     }
     if e.cmdidx != id(23) {
-        e.advance_arg(skipwhite_offset(e.arg()));
+        e.skip_in_arg(|byte| matches!(byte, b' ' | b'\t'));
     }
 }
 

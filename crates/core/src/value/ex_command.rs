@@ -136,6 +136,49 @@ impl<'a> ExCommand<'a> {
         }
     }
 
+    /// The first byte of the argument; 0 when it is empty. Finding the end of the argument for
+    /// [`ExCommand::arg`] costs more, and the parser looks at one byte many times per command.
+    #[inline]
+    pub fn first_of_arg(&self) -> u8 {
+        self.first(Text::Arg)
+    }
+
+    /// The first byte of the command line from the command name on; 0 when it is empty.
+    #[inline]
+    pub fn first_of_cmd(&self) -> u8 {
+        self.first(Text::Cmd)
+    }
+
+    #[inline]
+    fn first(&self, text: Text) -> u8 {
+        // SAFETY: As for `cstr`: the text is null or ends in a NUL, so that it has a first byte.
+        unsafe { self.raw.start(text).as_ref() }.map_or(0, |byte| *byte)
+    }
+
+    /// Drops the bytes in front of the argument that `skips` names.
+    #[inline]
+    pub fn skip_in_arg(&mut self, skips: impl Fn(u8) -> bool) {
+        loop {
+            let byte = self.first_of_arg();
+            if byte == 0 || !skips(byte) {
+                return;
+            }
+            self.raw.arg = self.raw.arg.wrapping_add(1);
+        }
+    }
+
+    /// Drops the bytes in front of the command name that `skips` names.
+    #[inline]
+    pub fn skip_in_cmd(&mut self, skips: impl Fn(u8) -> bool) {
+        loop {
+            let byte = self.first_of_cmd();
+            if byte == 0 || !skips(byte) {
+                return;
+            }
+            self.raw.cmd = self.raw.cmd.wrapping_add(1);
+        }
+    }
+
     /// Runs `run`, which may move along the argument, and puts the argument back where it was.
     pub fn restoring_arg<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
         let typed = self.raw.arg;
