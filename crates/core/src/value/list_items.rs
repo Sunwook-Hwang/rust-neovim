@@ -254,9 +254,7 @@ impl ListItems {
     #[inline(always)]
     pub fn push(&mut self, value: Value) -> &mut Value {
         self.join();
-        self.values.push_back(value);
-        let last = self.values.len() - 1;
-        &mut self.values[last]
+        self.values.push_back_mut(value)
     }
 
     /// Adds `values` behind the last one.
