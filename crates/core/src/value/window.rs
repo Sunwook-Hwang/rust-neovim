@@ -2637,7 +2637,7 @@ mod refs;
 pub use frame::{
     WriteName, reovim_buf_write, reovim_do_modelines, reovim_fileinfo,
     reovim_goto_tabpage_lastused, reovim_may_make_initial_scroll_size_snapshot,
-    reovim_scroll_to_fraction,
+    reovim_scroll_to_fraction, wipe_command_window_buffer,
 };
 pub(crate) use refs::*;
 pub mod control;

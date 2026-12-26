@@ -5927,7 +5927,7 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
         let window = curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);let scratch = BufferNumber::of_opt(curbuf_live());
         reovim_base::editor_globals::set_skip_win_fix_cursor(true);window::reovim_win_goto(old_window);
         if crate::options::host::cmdwin_valid_window(window) && window!= curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr) { window::reovim_win_close(window,true,false); }
-        if let Some(scratch) = scratch.get().filter(|&b| Some(b) != curbuf_live()) { window::reovim_close_buffer(ptr::null_mut(),scratch.as_ptr(),crate::value::window::WIPE_ACTION,false,false); }
+        if !scratch.names(curbuf_live()) { window::wipe_command_window_buffer(scratch); }
         window::reovim_win_size_restore(&mut sizes);reovim_base::editor_globals::set_skip_win_fix_cursor(false);
     }
     crate::allocation::xfree(sizes.data.cast());reovim_base::editor_globals::set_restart_edit(restart);reovim_base::editor_globals::set_cmdmsg_rl(previous_rtl);

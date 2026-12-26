@@ -3746,6 +3746,18 @@ fn win_unclose_buffer(
         Some(_) => {}
     }
 }
+/// Wipes out the buffer of the closed command-line window. When an autocommand of that buffer has
+/// closed all other windows, the last window still shows it and goes on with another buffer.
+pub fn wipe_command_window_buffer(scratch: BufferNumber) {
+    let last = super::host::curwin_live().filter(|window| scratch.names(window.buffer()));
+    close_buffer(last, scratch.get_mut(), super::WIPE_ACTION, false, false);
+    if last.is_some()
+        && let Some(window) = super::host::curwin_live_mut()
+        && window.as_ref().buffer().is_none()
+    {
+        win_unclose_buffer(Some(window), scratch, false);
+    }
+}
 fn trigger_winnewpre() {
     super::host::split_lock_inc(1);
     super::host::close_lock_inc(1);
