@@ -40,7 +40,6 @@ callback!(reovim_api_direct_api_set_sctx,safe,(id:u64)->ScriptContext,{helpers::
 callback!(reovim_api_direct_remote_ui_flush_pending_data,(remote:*mut ui::RemoteUi)->(),{ui::pending(&mut *remote)});
 callback!(reovim_api_direct_remote_ui_disconnect,(id:u64,error:*mut Error,error_exit:bool)->(),{ui::disconnect(id,error.as_mut(),error_exit)});
 callback!(reovim_api_direct_nvim_create_buf,(listed:bool,scratch:bool,error:*mut Error)->i32,{vim::create_buffer(listed,scratch,&mut *error)});
-callback!(reovim_api_direct_nvim_buf_set_lines,(id:u64,buf:i32,start:i64,end:i64,strict:bool,lines:Array,arena:*mut Arena,error:*mut Error)->(),{buffer::set_lines(id,buf,start,end,strict,lines,arena,&mut *error)});
 callback!(reovim_api_indirect_reovim_ctx_execute,(command:String,error:*mut Error)->String,{vimscript::exec_impl(crate::api::helpers::helpers_hf::internal_vim(),command,&vimscript::ExecOptions{output:true},&mut *error)});
 callback!(reovim_api_indirect_reovim_provider_bool,(ret:Object,default_true:bool,error:*mut Error)->bool,{helpers::bool_object(&ret,b"provider %s retval",default_true,&mut *error)});
 callback!(reovim_api_indirect_reovim_parser_list_object,(tv:*mut Value,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(converter::vim_to_object(&mut *tv,None,false))});

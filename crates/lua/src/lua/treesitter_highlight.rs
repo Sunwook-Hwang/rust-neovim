@@ -1910,9 +1910,7 @@ fn compute_range6_with_offset(
                     kind: -1,
                     message: ptr::null_mut(),
                 };
-                // SAFETY: `entry_nvim_buf_get_offset` and `api_clear_error` run on the main thread
-                // with a valid stack-allocated `ApiError`.
-                let (s_off, e_off, failed) = unsafe {
+                let (s_off, e_off, failed) = {
                     let s_off = if sr == 0 {
                         0
                     } else {

@@ -880,78 +880,59 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
 }
 macro_rules! entry_export {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains Neovim's C API entry point contract (`C-unwind` for LuaJIT/error unwinding).
+        /// Entry point of the retired `api/window.c`.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
             $body
         }
     };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains Neovim's C API entry point contract (`C-unwind` for LuaJIT/error unwinding).
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller upholds the Neovim C API entry point contract.
-            unsafe { $body }
-        }
-    };
 }
-entry_export!("nvim_tabpage_list_wins",entry_nvim_tabpage_list_wins,(tabpage:i32,arena:*mut Arena,err:*mut Error)->Array,list_wins(tabpage,arena.as_mut(),&mut *err));
-entry_export!("nvim_tabpage_get_var",entry_nvim_tabpage_get_var,(tabpage:i32,name:String,arena:*mut Arena,err:*mut Error)->Object,tab_get_var(tabpage,name,arena.as_mut(),&mut *err));
-entry_export!("nvim_tabpage_set_var",entry_nvim_tabpage_set_var,(tabpage:i32,name:String,value:Object,err:*mut Error)->(),tab_set_var(tabpage,name,value,&mut *err));
-entry_export!("nvim_tabpage_del_var",entry_nvim_tabpage_del_var,(tabpage:i32,name:String,err:*mut Error)->(),tab_del_var(tabpage,name,&mut *err));
-entry_export!("nvim_tabpage_get_win",entry_nvim_tabpage_get_win,(tabpage:i32,err:*mut Error)->i32,tab_get_win(tabpage,&mut *err));
-entry_export!("nvim_tabpage_set_win",entry_nvim_tabpage_set_win,(tabpage:i32,win:i32,err:*mut Error)->(),tab_set_win(tabpage,win,&mut *err));
-entry_export!("nvim_tabpage_get_number",entry_nvim_tabpage_get_number,(tabpage:i32,err:*mut Error)->i64,tab_number(tabpage,&mut *err));
+entry_export!("nvim_tabpage_list_wins",entry_nvim_tabpage_list_wins,safe,(tabpage:i32,arena:Option<&mut Arena>,err:&mut Error)->Array,list_wins(tabpage,arena,err));
+entry_export!("nvim_tabpage_get_var",entry_nvim_tabpage_get_var,safe,(tabpage:i32,name:String,arena:Option<&mut Arena>,err:&mut Error)->Object,tab_get_var(tabpage,name,arena,err));
+entry_export!("nvim_tabpage_set_var",entry_nvim_tabpage_set_var,safe,(tabpage:i32,name:String,value:Object,err:&mut Error)->(),tab_set_var(tabpage,name,value,err));
+entry_export!("nvim_tabpage_del_var",entry_nvim_tabpage_del_var,safe,(tabpage:i32,name:String,err:&mut Error)->(),tab_del_var(tabpage,name,err));
+entry_export!("nvim_tabpage_get_win",entry_nvim_tabpage_get_win,safe,(tabpage:i32,err:&mut Error)->i32,tab_get_win(tabpage,err));
+entry_export!("nvim_tabpage_set_win",entry_nvim_tabpage_set_win,safe,(tabpage:i32,win:i32,err:&mut Error)->(),tab_set_win(tabpage,win,err));
+entry_export!("nvim_tabpage_get_number",entry_nvim_tabpage_get_number,safe,(tabpage:i32,err:&mut Error)->i64,tab_number(tabpage,err));
 entry_export!("nvim_tabpage_is_valid",entry_nvim_tabpage_is_valid,safe,(tabpage:i32)->bool,tab_valid(tabpage));
-entry_export!("nvim_open_tabpage",entry_nvim_open_tabpage,(buf:i32,enter:bool,config:*const TabOptions,err:*mut Error)->i32,open_tab(buf,enter,&*config,&mut *err));
+entry_export!("nvim_open_tabpage",entry_nvim_open_tabpage,safe,(buf:i32,enter:bool,config:&TabOptions,err:&mut Error)->i32,open_tab(buf,enter,config,err));
 
 // Retired `api/window.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 macro_rules! entry {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/window.c`.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+        /// Entry point of the retired `api/window.c`.
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
             $body
         }
     };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/window.c`.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/window.c` entry-point contract.
-            unsafe { $body }
-        }
-    };
 }
-entry!("nvim_win_get_buf",entry_nvim_win_get_buf,(id:i32,e:*mut Error)->i32,get_buf(id,&mut *e));
-entry!("nvim_win_set_buf",entry_nvim_win_set_buf,(id:i32,bid:i32,e:*mut Error)->(),set_buf(id,bid,&mut *e));
-entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array,get_cursor(id,a.as_mut(),&mut *e));
-entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,(id:i32,pos:Array,e:*mut Error)->(),{
+entry!("nvim_win_get_buf",entry_nvim_win_get_buf,safe,(id:i32,e:&mut Error)->i32,get_buf(id,e));
+entry!("nvim_win_set_buf",entry_nvim_win_set_buf,safe,(id:i32,bid:i32,e:&mut Error)->(),set_buf(id,bid,e));
+entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,safe,(id:i32,a:Option<&mut Arena>,e:&mut Error)->Array,get_cursor(id,a,e));
+entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,safe,(id:i32,pos:Array,e:&mut Error)->(),{
     let coords = match leading(&pos) {
         Some([Arg::Int(row), Arg::Int(col)]) if pos.size == 2 => Some((row, col)),
         _ => None,
     };
-    set_cursor(id, coords, &mut *e)
+    set_cursor(id, coords, e)
 });
-entry!("nvim_win_get_height",entry_nvim_win_get_height,(id:i32,e:*mut Error)->i64,get_height(id,&mut *e));
-entry!("nvim_win_set_height",entry_nvim_win_set_height,(id:i32,n:i64,e:*mut Error)->(),set_height(id,n,&mut *e));
-entry!("nvim_win_get_width",entry_nvim_win_get_width,(id:i32,e:*mut Error)->i64,get_width(id,&mut *e));
-entry!("nvim_win_set_width",entry_nvim_win_set_width,(id:i32,n:i64,e:*mut Error)->(),set_width(id,n,&mut *e));
-entry!("nvim_win_get_var",entry_nvim_win_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object,win_get_var(id,n,a.as_mut(),&mut *e));
-entry!("nvim_win_set_var",entry_nvim_win_set_var,(id:i32,n:String,v:Object,e:*mut Error)->(),win_set_var(id,n,v,&mut *e));
-entry!("nvim_win_del_var",entry_nvim_win_del_var,(id:i32,n:String,e:*mut Error)->(),win_del_var(id,n,&mut *e));
-entry!("nvim_win_get_position",entry_nvim_win_get_position,(id:i32,a:*mut Arena,e:*mut Error)->Array,get_position(id,a.as_mut(),&mut *e));
-entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,(id:i32,e:*mut Error)->i32,get_tabpage(id,&mut *e));
-entry!("nvim_win_get_number",entry_nvim_win_get_number,(id:i32,e:*mut Error)->i64,get_number(id,&mut *e));
+entry!("nvim_win_get_height",entry_nvim_win_get_height,safe,(id:i32,e:&mut Error)->i64,get_height(id,e));
+entry!("nvim_win_set_height",entry_nvim_win_set_height,safe,(id:i32,n:i64,e:&mut Error)->(),set_height(id,n,e));
+entry!("nvim_win_get_width",entry_nvim_win_get_width,safe,(id:i32,e:&mut Error)->i64,get_width(id,e));
+entry!("nvim_win_set_width",entry_nvim_win_set_width,safe,(id:i32,n:i64,e:&mut Error)->(),set_width(id,n,e));
+entry!("nvim_win_get_var",entry_nvim_win_get_var,safe,(id:i32,n:String,a:Option<&mut Arena>,e:&mut Error)->Object,win_get_var(id,n,a,e));
+entry!("nvim_win_set_var",entry_nvim_win_set_var,safe,(id:i32,n:String,v:Object,e:&mut Error)->(),win_set_var(id,n,v,e));
+entry!("nvim_win_del_var",entry_nvim_win_del_var,safe,(id:i32,n:String,e:&mut Error)->(),win_del_var(id,n,e));
+entry!("nvim_win_get_position",entry_nvim_win_get_position,safe,(id:i32,a:Option<&mut Arena>,e:&mut Error)->Array,get_position(id,a,e));
+entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,safe,(id:i32,e:&mut Error)->i32,get_tabpage(id,e));
+entry!("nvim_win_get_number",entry_nvim_win_get_number,safe,(id:i32,e:&mut Error)->i64,get_number(id,e));
 entry!("nvim_win_is_valid",entry_nvim_win_is_valid,safe,(id:i32)->bool,is_valid(id));
-entry!("nvim_win_hide",entry_nvim_win_hide,(id:i32,e:*mut Error)->(),hide(id,&mut *e));
-entry!("nvim_win_close",entry_nvim_win_close,(id:i32,force:bool,e:*mut Error)->(),close(id,force,&mut *e));
-entry_export!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,(id:i32,ns:i64,e:*mut Error)->(),set_hl_ns(id,ns,&mut *e));
-entry!("nvim_win_text_height",entry_nvim_win_text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict,text_height(id,&*opts,a.as_mut(),&mut *e));
-entry!("nvim_win_call",entry_nvim_win_call,(id:i32,fun:i32,e:*mut Error)->Object,call(id,fun,&mut *e));
+entry!("nvim_win_hide",entry_nvim_win_hide,safe,(id:i32,e:&mut Error)->(),hide(id,e));
+entry!("nvim_win_close",entry_nvim_win_close,safe,(id:i32,force:bool,e:&mut Error)->(),close(id,force,e));
+entry_export!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,safe,(id:i32,ns:i64,e:&mut Error)->(),set_hl_ns(id,ns,e));
+entry!("nvim_win_text_height",entry_nvim_win_text_height,safe,(id:i32,opts:&HeightOptions,a:Option<&mut Arena>,e:&mut Error)->Dict,text_height(id,opts,a,e));
+entry!("nvim_win_call",entry_nvim_win_call,safe,(id:i32,fun:i32,e:&mut Error)->Object,call(id,fun,e));
 
 #[allow(dead_code)]
 fn api_error_message(err: &mut Error) -> std::string::String {

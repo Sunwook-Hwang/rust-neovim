@@ -1540,17 +1540,17 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// `reovim_api_win_config_host` from the retired `api/win_config.c`; every scalar is the
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `api/win_config.c`.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-     // SAFETY: C API caller satisfies Neovim's `api/win_config.c` entry-point contract.
-     unsafe{$body}
- }
-}}
-entry!("nvim_open_win",entry_nvim_open_win,(bid:i32,enter:bool,o:*const Options,e:*mut Error)->i32,open_window(bid,enter,&*o,&mut *e));
-entry!("nvim_win_set_config",entry_nvim_win_set_config,(id:i32,o:*const Options,e:*mut Error)->(),set_config(id,&*o,&mut *e));
-entry!("nvim_win_get_config",entry_nvim_win_get_config,(id:i32,a:*mut Arena,e:*mut Error)->Options,get_config(id,a.as_mut(),&mut *e));
+macro_rules! entry {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/win_config.c`.
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+}
+entry!("nvim_open_win",entry_nvim_open_win,safe,(bid:i32,enter:bool,o:&Options,e:&mut Error)->i32,open_window(bid,enter,o,e));
+entry!("nvim_win_set_config",entry_nvim_win_set_config,safe,(id:i32,o:&Options,e:&mut Error)->(),set_config(id,o,e));
+entry!("nvim_win_get_config",entry_nvim_win_get_config,safe,(id:i32,a:Option<&mut Arena>,e:&mut Error)->Options,get_config(id,a,e));
 
 #[allow(non_upper_case_globals)]
 pub static reovim_api_win_config_host: u8 = 0;

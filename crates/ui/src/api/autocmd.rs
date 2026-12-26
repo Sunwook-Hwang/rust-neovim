@@ -1060,30 +1060,31 @@ use crate::autocmd::retired::{
     augroup_exists, augroup_find, augroup_name, autocmd_delete_id, autocmd_register,
     do_autocmd_event, event_name2nr_str, event_nr2name,
 };
-macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr)=>{
- /// # Safety
- /// Retains Neovim's `api/autocmd.c` C entry point contract.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$result{
-  // SAFETY: C API caller satisfies Neovim's `api/autocmd.c` entry-point contract.
-  unsafe{$body}
- }
-};}
-macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr)=>{
- /// # Safety
- /// Retains Neovim's `api/autocmd.c` C entry point contract.
- #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$result{
-  // SAFETY: C API caller satisfies Neovim's `api/autocmd.c` entry-point contract.
-  unsafe{$body}
- }
-};}
-entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array,get(&*o,a.as_mut(),&mut *e));
-entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64,create(channel,ev,&mut *o,a.as_mut(),&mut *e));
-entry!("nvim_del_autocmd",entry_nvim_del_autocmd,(id:i64,e:*mut Error)->(),del(id,&mut *e));
-entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->(),clear(&*o,a.as_mut(),&mut *e));
-entry!("nvim_create_augroup",entry_nvim_create_augroup,(channel:u64,name:String,o:*const GroupOptions,e:*mut Error)->i64,group_create(channel,name,&*o,&mut *e));
-entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,(id:i64,e:*mut Error)->(),group_del_id(id,&mut *e));
-entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,(name:String,e:*mut Error)->(),group_del_name(name,&mut *e));
-entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->(),execute(ev,&mut *o,a.as_mut(),&mut *e));
+macro_rules! entry {
+    ($symbol:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr) => {
+        /// Entry point of the retired `api/autocmd.c`.
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $result {
+            $body
+        }
+    };
+}
+macro_rules! entry_export {
+    ($symbol:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr) => {
+        /// Entry point of the retired `api/autocmd.c`.
+        #[unsafe(export_name = $symbol)]
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $result {
+            $body
+        }
+    };
+}
+entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,safe,(o:&GetOptions,a:Option<&mut Arena>,e:&mut Error)->Array,get(o,a,e));
+entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,safe,(channel:u64,ev:Object,o:&mut CreateOptions,a:Option<&mut Arena>,e:&mut Error)->i64,create(channel,ev,o,a,e));
+entry!("nvim_del_autocmd",entry_nvim_del_autocmd,safe,(id:i64,e:&mut Error)->(),del(id,e));
+entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,safe,(o:&ClearOptions,a:Option<&mut Arena>,e:&mut Error)->(),clear(o,a,e));
+entry!("nvim_create_augroup",entry_nvim_create_augroup,safe,(channel:u64,name:String,o:&GroupOptions,e:&mut Error)->i64,group_create(channel,name,o,e));
+entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,safe,(id:i64,e:&mut Error)->(),group_del_id(id,e));
+entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,safe,(name:String,e:&mut Error)->(),group_del_name(name,e));
+entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,safe,(ev:Object,o:&mut ExecOptions,a:Option<&mut Arena>,e:&mut Error)->(),execute(ev,o,a,e));
 
 /// Dispatches `DiagnosticChanged` for `buf` with `modeline = false` and `data = NULL` ONLY when
 /// every registered `DiagnosticChanged` autocmd is a pure Lua callback (`command == NULL` and

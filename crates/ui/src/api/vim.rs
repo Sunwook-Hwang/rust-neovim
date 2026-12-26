@@ -1063,15 +1063,15 @@ fn current_line() -> (i32, i64) {
 }
 fn get_current_line(arena: Option<&mut Arena>, err: &mut Error) -> String {
     let (b, l) = current_line();
-    super::buffer::legacy_get(b, l, helpers::arena_ptr(arena), err)
+    super::buffer::legacy_get(b, l, arena, err)
 }
 fn set_current_line(line: String, arena: Option<&mut Arena>, err: &mut Error) {
     let (b, l) = current_line();
-    super::buffer::legacy_set(b, l, line, helpers::arena_ptr(arena), err);
+    super::buffer::legacy_set(b, l, line, arena, err);
 }
 fn del_current_line(arena: Option<&mut Arena>, err: &mut Error) {
     let (b, l) = current_line();
-    super::buffer::legacy_del(b, l, helpers::arena_ptr(arena), err);
+    super::buffer::legacy_del(b, l, arena, err);
 }
 struct RuntimeCollector<'a> {
     items: Vec<Object>,

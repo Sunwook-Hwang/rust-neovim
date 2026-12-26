@@ -312,7 +312,7 @@ fn push_line(
     len: usize,
     idx: i32,
     replace: bool,
-    arena: *mut Arena,
+    arena: Option<&mut Arena>,
 ) {
     // SAFETY: Caller supplies a live buffer line slice `(s, len)` and valid sink/arena.
     unsafe {
@@ -340,7 +340,7 @@ fn push_line(
             helpers::empty_string()
         } else {
             let copied = helpers::arena_string(
-                arena.as_mut(),
+                arena,
                 String {
                     data: s.cast_mut(),
                     size: len,
@@ -368,7 +368,7 @@ fn collect_into(
     idx: i32,
     replace: bool,
     sink: &mut LineSink<'_>,
-    arena: *mut Arena,
+    mut arena: Option<&mut Arena>,
 ) {
     let raw_b = b.as_ptr();
     // SAFETY: `b` is a live buffer on the main thread; `sink`/`arena` match caller's destination.
@@ -377,7 +377,7 @@ fn collect_into(
         if crate::storage::large_file::is_active(live) {
             memline::reovim_ml_flush(raw_b, false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
-                push_line(sink, s, len, idx + i as i32, replace, arena);
+                push_line(sink, s, len, idx + i as i32, replace, arena.as_deref_mut());
             }) {
                 return;
             }
@@ -385,7 +385,14 @@ fn collect_into(
         for i in 0..n {
             memline::with_buf_line_cstr(live, start + i as i32, |line| {
                 let len = line.len() - 1;
-                push_line(sink, line.as_ptr(), len, idx + i as i32, replace, arena);
+                push_line(
+                    sink,
+                    line.as_ptr(),
+                    len,
+                    idx + i as i32,
+                    replace,
+                    arena.as_deref_mut(),
+                );
             });
         }
     }
@@ -394,15 +401,7 @@ fn collect_into(
 /// `n` lines of `b` from line `start` on, as strings in `arena`; a line break in a line is a NUL.
 pub fn collect(b: LiveBuffer<'_>, n: usize, start: i32, mut arena: Option<&mut Arena>) -> Array {
     let mut sink = LineSink::with_room(ptr::null_mut(), n, arena.as_deref_mut());
-    collect_into(
-        b.raw(),
-        n,
-        start,
-        0,
-        true,
-        &mut sink,
-        helpers::arena_ptr(arena),
-    );
+    collect_into(b.raw(), n, start, 0, true, &mut sink, arena);
     sink.into_array()
 }
 #[inline]
@@ -435,15 +434,14 @@ pub(crate) fn get_lines(
     start: i64,
     end: i64,
     strict: bool,
-    arena: *mut Arena,
+    mut arena: Option<&mut Arena>,
     state: *mut c_void,
     e: &mut Error,
 ) -> Array {
     let Some((b, start, size)) = lines_range(id, start, end, strict, e) else {
         return helpers::empty_array();
     };
-    // SAFETY: `arena` is null or the live arena of the API call.
-    let mut sink = LineSink::with_room(state, size, unsafe { arena.as_mut() });
+    let mut sink = LineSink::with_room(state, size, arena.as_deref_mut());
     collect_into(b, size, start, 0, c != (1u64 << 63), &mut sink, arena);
     sink.into_array()
 }
@@ -456,7 +454,7 @@ fn get_text(
     er: i64,
     ec: i64,
     _opts: *const u8,
-    arena: *mut Arena,
+    mut arena: Option<&mut Arena>,
     state: *mut c_void,
     e: &mut Error,
 ) -> Array {
@@ -479,8 +477,7 @@ fn get_text(
     }
     let size = (er - sr + 1) as usize;
     let replace = c != (1u64 << 63);
-    // SAFETY: `arena` is null or the live arena of the API call.
-    let mut sink = LineSink::with_room(state, size, unsafe { arena.as_mut() });
+    let mut sink = LineSink::with_room(state, size, arena.as_deref_mut());
     if sr == er {
         let line = helpers::text(b.raw(), sr, sc, ec, e);
         if e.kind != -1 {
@@ -499,7 +496,14 @@ fn get_text(
     if e.kind != -1 {
         return helpers::empty_array();
     }
-    push_line(&mut sink, first.data, first.size, 0, replace, arena);
+    push_line(
+        &mut sink,
+        first.data,
+        first.size,
+        0,
+        replace,
+        arena.as_deref_mut(),
+    );
     if size > 2 {
         collect_into(
             b.raw(),
@@ -508,7 +512,7 @@ fn get_text(
             1,
             replace,
             &mut sink,
-            arena,
+            arena.as_deref_mut(),
         );
     }
     let last = helpers::text(b.raw(), er, 0, ec, e);
@@ -741,7 +745,7 @@ pub(crate) fn set_lines(
     end: i64,
     strict: bool,
     replacement: Array,
-    _arena: *mut Arena,
+    _arena: Option<&mut Arena>,
     e: &mut Error,
 ) {
     let Some(b) = ensure_loaded_live(id, e) else {
@@ -849,7 +853,7 @@ fn set_text(
     er: i64,
     ec: i64,
     replacement: Array,
-    _arena: *mut Arena,
+    _arena: Option<&mut Arena>,
     e: &mut Error,
 ) {
     let Some(b) = ensure_loaded_live(id, e) else {
@@ -1029,12 +1033,12 @@ fn mutate_var<const DELETE: bool>(id: i32, name: String, value: Object, e: &mut 
 fn tick(id: i32, e: &mut Error) -> i64 {
     helpers::find_buffer_live(id, e).map_or(-1, LiveBuffer::changedtick)
 }
-fn get_keymap(id: i32, mode: String, arena: *mut Arena, e: &mut Error) -> Array {
+fn get_keymap(id: i32, mode: String, arena: Option<&mut Arena>, e: &mut Error) -> Array {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_array();
     };
     // SAFETY: `b` is a live buffer and `arena` is null or valid writable on the main thread.
-    unsafe { mapping::reovim_keymap_array(mode, b.as_ptr(), arena.cast()) }
+    unsafe { mapping::reovim_keymap_array(mode, b.as_ptr(), helpers::arena_ptr(arena).cast()) }
 }
 fn modify_keymap<const DELETE: bool>(
     c: u64,
@@ -1308,7 +1312,7 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
 fn legacy_index(i: i64) -> i64 {
     if i < 0 { i.wrapping_sub(1) } else { i }
 }
-pub(crate) fn legacy_get(id: i32, index: i64, arena: *mut Arena, e: &mut Error) -> String {
+pub(crate) fn legacy_get(id: i32, index: i64, arena: Option<&mut Arena>, e: &mut Error) -> String {
     let index = legacy_index(index);
     let Some((b, start, size)) = lines_range(id, index, index.wrapping_add(1), true, e) else {
         return helpers::empty_string();
@@ -1318,7 +1322,13 @@ pub(crate) fn legacy_get(id: i32, index: i64, arena: *mut Arena, e: &mut Error) 
     collect_into(b, size, start, 0, true, &mut sink, arena);
     out
 }
-pub(crate) fn legacy_set(id: i32, index: i64, line: String, arena: *mut Arena, e: &mut Error) {
+pub(crate) fn legacy_set(
+    id: i32,
+    index: i64,
+    line: String,
+    arena: Option<&mut Arena>,
+    e: &mut Error,
+) {
     let mut object = helpers::string(line);
     let index = legacy_index(index);
     set_lines(
@@ -1336,7 +1346,7 @@ pub(crate) fn legacy_set(id: i32, index: i64, line: String, arena: *mut Arena, e
         e,
     )
 }
-pub(crate) fn legacy_del(id: i32, index: i64, arena: *mut Arena, e: &mut Error) {
+pub(crate) fn legacy_del(id: i32, index: i64, arena: Option<&mut Arena>, e: &mut Error) {
     let index = legacy_index(index);
     set_lines(
         0,
@@ -1364,67 +1374,56 @@ pub static RETIRED_SCRATCH_LAYOUT: [usize; 2] =
     [mem::size_of::<AcoSave>(), mem::align_of::<AcoSave>()];
 macro_rules! entry {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/buffer.c`.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+        /// Entry point of the retired `api/buffer.c`.
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
             $body
-        }
-    };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/buffer.c`.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/buffer.c` entry-point contract.
-            unsafe { $body }
         }
     };
 }
 macro_rules! entry_export {
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/buffer.c`.
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/buffer.c`.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/buffer.c` entry-point contract.
-            unsafe { $body }
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            $body
         }
     };
 }
-entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,(id:i32,e:*mut Error)->*mut c_void,ensure_loaded(id,&mut *e).map_or(ptr::null_mut(),BufferRef::as_ptr));
-entry!("nvim_buf_line_count",entry_nvim_buf_line_count,(id:i32,e:*mut Error)->i64,count(id,&mut *e));
-entry_export!("nvim_buf_attach",entry_nvim_buf_attach,(c:u64,id:i32,send:bool,opts:*mut AttachOptions,e:*mut Error)->bool,attach(c,id,send,opts.as_mut(),&mut *e));
-entry_export!("nvim_buf_detach",entry_nvim_buf_detach,(c:u64,id:i32,e:*mut Error)->bool,detach(c,id,&mut *e));
-entry_export!("nvim_buf_get_lines",entry_nvim_buf_get_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array,get_lines(c,id,start,end,strict,arena,state,&mut *e));
-entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:*mut Arena,e:*mut Error)->(),set_lines(c,id,start,end,strict,replacement,arena,&mut *e));
-entry!("nvim_buf_set_text",entry_nvim_buf_set_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:*mut Arena,e:*mut Error)->(),set_text(c,id,sr,sc,er,ec,replacement,arena,&mut *e));
-entry!("nvim_buf_get_text",entry_nvim_buf_get_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array,get_text(c,id,sr,sc,er,ec,opts,arena,state,&mut *e));
-entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,(id:i32,index:i64,e:*mut Error)->i64,offset(id,index,&mut *e));
-entry!("nvim_buf_get_var",entry_nvim_buf_get_var,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Object,get_var(id,name,arena.as_mut(),&mut *e));
-entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,(id:i32,e:*mut Error)->i64,tick(id,&mut *e));
-entry!("nvim_buf_get_keymap",entry_nvim_buf_get_keymap,(id:i32,mode:String,arena:*mut Arena,e:*mut Error)->Array,get_keymap(id,mode,arena,&mut *e));
-entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,e:*mut Error)->(),modify_keymap::<false>(c,id,mode,lhs,rhs,opts,&mut *e));
-entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,(c:u64,id:i32,mode:String,lhs:String,e:*mut Error)->(),modify_keymap::<true>(c,id,mode,lhs,String{data:c"".as_ptr().cast_mut().cast(),size:0},ptr::null_mut(),&mut *e));
-entry!("nvim_buf_set_var",entry_nvim_buf_set_var,(id:i32,name:String,value:Object,e:*mut Error)->(),mutate_var::<false>(id,name,value,&mut *e));
-entry!("nvim_buf_del_var",entry_nvim_buf_del_var,(id:i32,name:String,e:*mut Error)->(),mutate_var::<true>(id,name,helpers::nil(),&mut *e));
-entry!("nvim_buf_get_name",entry_nvim_buf_get_name,(id:i32,e:*mut Error)->String,name(id,&mut *e));
+entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,safe,(id:i32,e:&mut Error)->*mut c_void,ensure_loaded(id,e).map_or(ptr::null_mut(),BufferRef::as_ptr));
+entry!("nvim_buf_line_count",entry_nvim_buf_line_count,safe,(id:i32,e:&mut Error)->i64,count(id,e));
+entry_export!("nvim_buf_attach",entry_nvim_buf_attach,safe,(c:u64,id:i32,send:bool,opts:Option<&mut AttachOptions>,e:&mut Error)->bool,attach(c,id,send,opts,e));
+entry_export!("nvim_buf_detach",entry_nvim_buf_detach,safe,(c:u64,id:i32,e:&mut Error)->bool,detach(c,id,e));
+entry_export!("nvim_buf_get_lines",entry_nvim_buf_get_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:Option<&mut Arena>,state:*mut c_void,e:&mut Error)->Array,get_lines(c,id,start,end,strict,arena,state,e));
+entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_lines(c,id,start,end,strict,replacement,arena,e));
+entry!("nvim_buf_set_text",entry_nvim_buf_set_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_text(c,id,sr,sc,er,ec,replacement,arena,e));
+entry!("nvim_buf_get_text",entry_nvim_buf_get_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:Option<&mut Arena>,state:*mut c_void,e:&mut Error)->Array,get_text(c,id,sr,sc,er,ec,opts,arena,state,e));
+entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,safe,(id:i32,index:i64,e:&mut Error)->i64,offset(id,index,e));
+entry!("nvim_buf_get_var",entry_nvim_buf_get_var,safe,(id:i32,name:String,arena:Option<&mut Arena>,e:&mut Error)->Object,get_var(id,name,arena,e));
+entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,safe,(id:i32,e:&mut Error)->i64,tick(id,e));
+entry!("nvim_buf_get_keymap",entry_nvim_buf_get_keymap,safe,(id:i32,mode:String,arena:Option<&mut Arena>,e:&mut Error)->Array,get_keymap(id,mode,arena,e));
+entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,safe,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:&mut mapping::KeymapOptions,e:&mut Error)->(),modify_keymap::<false>(c,id,mode,lhs,rhs,opts,e));
+entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,safe,(c:u64,id:i32,mode:String,lhs:String,e:&mut Error)->(),modify_keymap::<true>(c,id,mode,lhs,String{data:c"".as_ptr().cast_mut().cast(),size:0},ptr::null_mut(),e));
+entry!("nvim_buf_set_var",entry_nvim_buf_set_var,safe,(id:i32,name:String,value:Object,e:&mut Error)->(),mutate_var::<false>(id,name,value,e));
+entry!("nvim_buf_del_var",entry_nvim_buf_del_var,safe,(id:i32,name:String,e:&mut Error)->(),mutate_var::<true>(id,name,helpers::nil(),e));
+entry!("nvim_buf_get_name",entry_nvim_buf_get_name,safe,(id:i32,e:&mut Error)->String,name(id,e));
 entry!("nvim_buf_is_loaded",entry_nvim_buf_is_loaded,safe,(id:i32)->bool,is_loaded(id));
-entry!("nvim_buf_delete",entry_nvim_buf_delete,(id:i32,opts:*const DeleteOptions,e:*mut Error)->(),delete(id,&*opts,&mut *e));
+entry!("nvim_buf_delete",entry_nvim_buf_delete,safe,(id:i32,opts:&DeleteOptions,e:&mut Error)->(),delete(id,opts,e));
 entry!("nvim_buf_is_valid",entry_nvim_buf_is_valid,safe,(id:i32)->bool,is_valid(id));
-entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,(id:i32,name:String,e:*mut Error)->bool,{
+entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,safe,(id:i32,name:String,e:&mut Error)->bool,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
-    del_mark(id,name,name_bytes,&mut *e)
+    del_mark(id,name,name_bytes,e)
 });
-entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool,{
+entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,safe,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:&mut Error)->bool,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
-    set_mark(id,name,name_bytes,line,col,opts,&mut *e)
+    set_mark(id,name,name_bytes,line,col,opts,e)
 });
-entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array,{
+entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,safe,(id:i32,name:String,arena:Option<&mut Arena>,e:&mut Error)->Array,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
-    get_mark(id,name_bytes,arena.as_mut(),&mut *e)
+    get_mark(id,name_bytes,arena,e)
 });
-entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena.as_mut(),&mut *e));
-entry!("nvim_buf_set_name",entry_nvim_buf_set_name,(id:i32,name:String,e:*mut Error)->(),set_name(id,name,&mut *e));
-entry!("nvim_buf_call",entry_nvim_buf_call,(id:i32,fun:i32,e:*mut Error)->Object,call(id,fun,&mut *e));
+entry!("nvim__buf_stats",entry_nvim_buf_stats,safe,(id:i32,arena:Option<&mut Arena>,e:&mut Error)->Dict,stats(id,arena,e));
+entry!("nvim_buf_set_name",entry_nvim_buf_set_name,safe,(id:i32,name:String,e:&mut Error)->(),set_name(id,name,e));
+entry!("nvim_buf_call",entry_nvim_buf_call,safe,(id:i32,fun:i32,e:&mut Error)->Object,call(id,fun,e));
 
 #[allow(dead_code)]
 fn api_error_message(err: &mut Error) -> std::string::String {

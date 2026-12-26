@@ -1841,17 +1841,16 @@ fn text_width(bytes: &[u8]) -> usize {
 /// `reovim_api_extmark_host` from the retired `api/extmark.c`; every scalar is the
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
 macro_rules! entry {
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/extmark.c`.
-        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/extmark.c` entry-point contract.
-            unsafe { $body }
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/extmark.c`.
+        pub extern "C" fn $name($($arg:$ty),*) -> $ret {
+            $body
         }
     };
 }
 macro_rules! entry_export {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/extmark.c`.
         #[unsafe(export_name = $c)]
         pub extern "C" fn $name($($arg:$ty),*) -> $ret {
             $body
@@ -1859,16 +1858,16 @@ macro_rules! entry_export {
     };
 }
 entry_export!("nvim_create_namespace",entry_nvim_create_namespace,safe,(name:String)->i64,create_namespace(name));
-entry!("nvim_get_namespaces",entry_nvim_get_namespaces,(arena:*mut Arena)->Dict,namespaces(arena.as_mut()));
-entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array,get_one(buf,ns,id,&*opts,arena.as_mut(),&mut *err));
-entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array,get_many(buf,ns,start,end,&*opts,arena.as_mut(),&mut *err));
-entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64,set_mark(buf,ns,line,col,&*opts,&mut *err));
-entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool,del(buf,ns,id,&mut *err));
-entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->(),clear(buf,ns,start,end,&mut *err));
-entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,(ns:i64,opts:*mut ProviderOptions,err:*mut Error)->(),provider(ns,&mut *opts,&mut *err));
-entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String,debug(buf,keys,dot,&mut *err));
-entry!("nvim__ns_set",entry_nvim_ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->(),ns_set(ns,&*opts,&mut *err));
-entry!("nvim__ns_get",entry_nvim_ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions,ns_get(ns,arena.as_mut(),&mut *err));
+entry!("nvim_get_namespaces",entry_nvim_get_namespaces,safe,(arena:Option<&mut Arena>)->Dict,namespaces(arena));
+entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,safe,(buf:i32,ns:i64,id:i64,opts:&GetOne,arena:Option<&mut Arena>,err:&mut Error)->Array,get_one(buf,ns,id,opts,arena,err));
+entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,safe,(buf:i32,ns:i64,start:Object,end:Object,opts:&GetMany,arena:Option<&mut Arena>,err:&mut Error)->Array,get_many(buf,ns,start,end,opts,arena,err));
+entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,safe,(buf:i32,ns:i64,line:i64,col:i64,opts:&SetOptions,err:&mut Error)->i64,set_mark(buf,ns,line,col,opts,err));
+entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,safe,(buf:i32,ns:i64,id:i64,err:&mut Error)->bool,del(buf,ns,id,err));
+entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,safe,(buf:i32,ns:i64,start:i64,end:i64,err:&mut Error)->(),clear(buf,ns,start,end,err));
+entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,safe,(ns:i64,opts:&mut ProviderOptions,err:&mut Error)->(),provider(ns,opts,err));
+entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,safe,(buf:i32,keys:bool,dot:bool,err:&mut Error)->String,debug(buf,keys,dot,err));
+entry!("nvim__ns_set",entry_nvim_ns_set,safe,(ns:i64,opts:&NamespaceOptions,err:&mut Error)->(),ns_set(ns,opts,err));
+entry!("nvim__ns_get",entry_nvim_ns_get,safe,(ns:i64,arena:Option<&mut Arena>,err:&mut Error)->NamespaceOptions,ns_get(ns,arena,err));
 
 fn resolve_diag_location_coords(
     items: &[(i32, i32, Option<i32>, Option<i32>)],

@@ -455,7 +455,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             let ret = reovim_ui::api::autocmd::entry_nvim_create_augroup(
                 LUA_INTERNAL_CALL,
                 arg1,
-                (&raw const arg2).cast(),
+                &*(&raw const arg2).cast(),
                 &mut err,
             );
             lua.push_number(ret as f64);

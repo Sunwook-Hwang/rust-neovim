@@ -726,29 +726,30 @@ fn cursor_line() -> i32 {
         .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
 }
 
-macro_rules! api_entry {($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-    /// # Safety
-    /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
-    pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{
-        // SAFETY: C API caller satisfies Neovim's `api/vimscript.c` entry-point contract.
-        unsafe{$body}
-    }
-};}
-macro_rules! api_entry_export {($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-    /// # Safety
-    /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
-    #[unsafe(export_name = $name)]pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{
-        // SAFETY: C API caller satisfies Neovim's `api/vimscript.c` entry-point contract.
-        unsafe{$body}
-    }
-};}
-api_entry!("nvim_exec2",nvim_exec2,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict,exec(id,src,&*o,&mut *e));
-api_entry!("exec_impl",entry_exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String,exec_impl(id,src,&*o,&mut *e));
-api_entry_export!("nvim_command",nvim_command,(cmd:String,e:*mut Error)->(),command(cmd,&mut *e));
-api_entry_export!("nvim_eval",nvim_eval,(expr:String,a:*mut Arena,e:*mut Error)->Object,eval(expr,a.as_mut(),&mut *e));
-api_entry!("nvim_call_function",nvim_call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_function(&name,&args,a.as_mut(),&mut *e));
-api_entry!("nvim_call_dict_function",nvim_call_dict_function,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_dict(input,name,&args,a.as_mut(),&mut *e));
-api_entry_export!("nvim_parse_expression",nvim_parse_expression,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict,parse(&expr,&flags,highlight,a.as_mut(),&mut *e));
+macro_rules! api_entry {
+    ($name:literal,$fn:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/vimscript.c`.
+        pub extern "C-unwind" fn $fn($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+}
+macro_rules! api_entry_export {
+    ($name:literal,$fn:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/vimscript.c`.
+        #[unsafe(export_name = $name)]
+        pub extern "C-unwind" fn $fn($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+}
+api_entry!("nvim_exec2",nvim_exec2,safe,(id:u64,src:String,o:&ExecOptions,e:&mut Error)->Dict,exec(id,src,o,e));
+api_entry!("exec_impl",entry_exec_impl,safe,(id:u64,src:String,o:&ExecOptions,e:&mut Error)->String,exec_impl(id,src,o,e));
+api_entry_export!("nvim_command",nvim_command,safe,(cmd:String,e:&mut Error)->(),command(cmd,e));
+api_entry_export!("nvim_eval",nvim_eval,safe,(expr:String,a:Option<&mut Arena>,e:&mut Error)->Object,eval(expr,a,e));
+api_entry!("nvim_call_function",nvim_call_function,safe,(name:String,args:Array,a:Option<&mut Arena>,e:&mut Error)->Object,call_function(&name,&args,a,e));
+api_entry!("nvim_call_dict_function",nvim_call_dict_function,safe,(input:Object,name:String,args:Array,a:Option<&mut Arena>,e:&mut Error)->Object,call_dict(input,name,&args,a,e));
+api_entry_export!("nvim_parse_expression",nvim_parse_expression,safe,(expr:String,flags:String,highlight:bool,a:Option<&mut Arena>,e:&mut Error)->Dict,parse(&expr,&flags,highlight,a,e));
 
 fn trim_leading_newline_cstr(buf: &mut [u8]) -> usize {
     if buf.first() == Some(&b'\n') {

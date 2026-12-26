@@ -1684,7 +1684,7 @@ fn preview_text(
             -1,
             false,
             replacement,
-            (&raw mut arena).cast(),
+            Some(&mut arena),
             &mut error,
         );
         *globals_retired::textlock.get().cast::<i32>() = saved_lock;

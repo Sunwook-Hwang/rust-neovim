@@ -78,9 +78,9 @@ fn exec(id: u64, src: String, output: bool, e: &mut Error) -> String {
 fn command_output(id: u64, src: String, e: &mut Error) -> String {
     exec(id, src, true, e)
 }
-fn lua(code: String, args: Array, a: *mut Arena, e: &mut Error) -> Object {
+fn lua(code: String, args: Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
     // SAFETY: Caller supplies valid `code`/`args` API values and `a` arena on the main thread.
-    unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, a, e) }
+    unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, helpers::arena_ptr(a), e) }
 }
 fn number(id: i32, e: &mut Error) -> i64 {
     helpers::find_buffer_live(id, e).map_or(0, |b| i64::from(b.number()))
@@ -229,23 +229,15 @@ fn virtual_text(
         source
     }
 }
-fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
-    // SAFETY: Highlight table lookup and attribute dict construction run on the main thread.
-    unsafe {
-        let empty = Dict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        if highlight_group::boundary::reovim_group_syn_get_final_id(id as i32) == 0 {
-            invalid(e, c"highlight id", None, id, false);
-            return empty;
-        }
-        let attr = highlight_group::boundary::reovim_group_syn_id2attr(id as i32);
-        crate::highlight::core::hl_get_attr_by_id_safe(attr as i64, rgb, a.as_mut(), e)
+fn hl_id(id: i64, rgb: bool, a: Option<&mut Arena>, e: &mut Error) -> Dict {
+    if highlight_group::boundary::reovim_group_syn_get_final_id(id as i32) == 0 {
+        invalid(e, c"highlight id", None, id, false);
+        return helpers::empty_dict();
     }
+    let attr = highlight_group::boundary::reovim_group_syn_id2attr(id as i32);
+    crate::highlight::core::hl_get_attr_by_id_safe(attr as i64, rgb, a, e)
 }
-fn hl_name(name: String, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
+fn hl_name(name: String, rgb: bool, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     let name_bytes = helpers::text_bytes(&name);
     let id = highlight_group::lookup_slice(name_bytes);
     if id == 0 {
@@ -265,7 +257,7 @@ fn index(index: i64) -> i64 {
         index
     }
 }
-fn insert(b: i32, line: i64, lines: Array, a: *mut Arena, e: &mut Error) {
+fn insert(b: i32, line: i64, lines: Array, a: Option<&mut Arena>, e: &mut Error) {
     buffer::set_lines(0, b, line, line, true, lines, a, e)
 }
 fn get_slice(
@@ -274,7 +266,7 @@ fn get_slice(
     end: i64,
     include_start: bool,
     include_end: bool,
-    a: *mut Arena,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Array {
     buffer::get_lines(
@@ -295,7 +287,7 @@ fn set_slice(
     include_start: bool,
     include_end: bool,
     lines: Array,
-    a: *mut Arena,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) {
     buffer::set_lines(
@@ -327,7 +319,7 @@ fn del_scope_var(scope: Scope, name: String, a: Option<&mut Arena>, e: &mut Erro
     };
     variables.remove(&name, true, a, e)
 }
-fn option_info(name: String, a: *mut Arena, e: &mut Error) -> Dict {
+fn option_info(name: String, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     let curbuf = crate::value::window::host::curbuf_live().map_or(
         ptr::null_mut(),
         reovim_state::typed_refs::LiveBuffer::as_ptr,
@@ -346,7 +338,7 @@ fn option_info(name: String, a: *mut Arena, e: &mut Error) -> Dict {
             1,
             curbuf,
             curwin,
-            a.cast(),
+            helpers::arena_ptr(a).cast(),
             e,
         )
     }
@@ -447,7 +439,7 @@ local_options!(
     helpers::find_window_live,
     OptionScope::Window
 );
-fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
+fn atomic(id: u64, calls: Array, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
     // SAFETY: Caller supplies valid `calls` array and `a` arena on the main thread.
     unsafe {
         let mut results = Vec::with_capacity(calls.size);
@@ -481,16 +473,20 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             if nested.kind != -1 {
                 break;
             }
-            let result = handler.function.expect("resolved API handler")(id, *args, a, &mut nested);
+            let result = handler.function.expect("resolved API handler")(
+                id,
+                *args,
+                helpers::arena_ptr(a.as_deref_mut()),
+                &mut nested,
+            );
             if nested.kind != -1 {
                 break;
             }
-            results.push(helpers::copy_value(&result, a.as_mut()));
+            results.push(helpers::copy_value(&result, a.as_deref_mut()));
             if handler.allocated {
                 drop(helpers::OwnedObject::from_raw(result));
             }
         }
-        let mut a = a.as_mut();
         let mut rv = Vec::with_capacity(2);
         if !malformed {
             rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &results)));
@@ -594,7 +590,7 @@ fn errln(s: String) {
     write(s, true, true)
 }
 /// Calls Lua `vim.notify`, which users may override.
-fn notify(msg: String, level: i64, opts: Dict, a: *mut Arena, e: &mut Error) -> Object {
+fn notify(msg: String, level: i64, opts: Dict, a: Option<&mut Arena>, e: &mut Error) -> Object {
     let mut items = [
         string(msg),
         integer(level),
@@ -625,9 +621,8 @@ const MT_FLAG_DECOR_HL: u16 = 1 << 8;
 // directly with the Rust-owned Host table.
 macro_rules! entry {
     ($rust:ident=$symbol:literal,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
-        pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
+        /// Entry point of the retired `api/deprecated.c`.
+        pub extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
             $body
         }
     };
@@ -658,44 +653,44 @@ macro_rules! entry_export {
         }
     };
 }
-entry!(entry_nvim_exec="nvim_exec",(id:u64,src:String,output:bool,e:*mut Error)->String,exec(id,src,output,&mut *e));
-entry!(entry_nvim_command_output="nvim_command_output",(id:u64,src:String,e:*mut Error)->String,command_output(id,src,&mut *e));
-entry_export!(entry_nvim_execute_lua="nvim_execute_lua",(code:String,args:Array,a:*mut Arena,e:*mut Error)->Object,lua(code,args,a,&mut *e));
-entry!(entry_nvim_buf_get_number="nvim_buf_get_number",(id:i32,e:*mut Error)->i64,number(id,&mut *e));
-entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",(b:i32,ns:i64,start:i64,end:i64,e:*mut Error)->(),clear(b,ns,start,end,&mut *e));
-entry!(entry_nvim_buf_add_highlight="nvim_buf_add_highlight",(b:i32,ns:i64,name:String,line:i64,start:i64,end:i64,e:*mut Error)->i64,highlight(b,ns,name,line,start,end,&mut *e));
-entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",(b:i32,source:i64,line:i64,chunks:Array,o:*const u8,e:*mut Error)->i64,virtual_text(b,source,line,chunks,o,&mut *e));
-entry!(entry_nvim_get_hl_by_id="nvim_get_hl_by_id",(id:i64,rgb:bool,a:*mut Arena,e:*mut Error)->Dict,hl_id(id,rgb,a,&mut *e));
-entry!(entry_nvim_get_hl_by_name="nvim_get_hl_by_name",(name:String,rgb:bool,a:*mut Arena,e:*mut Error)->Dict,hl_name(name,rgb,a,&mut *e));
-entry_export!(entry_buffer_insert="buffer_insert",(b:i32,line:i64,lines:Array,a:*mut Arena,e:*mut Error)->(),insert(b,line,lines,a,&mut *e));
-entry_export!(entry_buffer_get_line_slice="buffer_get_line_slice",(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,a:*mut Arena,e:*mut Error)->Array,get_slice(b,start,end,include_start,include_end,a,&mut *e));
-entry_export!(entry_buffer_set_line_slice="buffer_set_line_slice",(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,lines:Array,a:*mut Arena,e:*mut Error)->(),set_slice(b,start,end,include_start,include_end,lines,a,&mut *e));
-entry_export!(entry_buffer_set_var="buffer_set_var",(b:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Buffer(b),name,value,a.as_mut(),&mut *e));
-entry_export!(entry_buffer_del_var="buffer_del_var",(b:i32,name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Buffer(b),name,a.as_mut(),&mut *e));
-entry_export!(entry_window_set_var="window_set_var",(w:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Window(w),name,value,a.as_mut(),&mut *e));
-entry_export!(entry_window_del_var="window_del_var",(w:i32,name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Window(w),name,a.as_mut(),&mut *e));
-entry_export!(entry_tabpage_set_var="tabpage_set_var",(t:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Tabpage(t),name,value,a.as_mut(),&mut *e));
-entry_export!(entry_tabpage_del_var="tabpage_del_var",(t:i32,name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Tabpage(t),name,a.as_mut(),&mut *e));
-entry_export!(entry_vim_set_var="vim_set_var",(name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Global,name,value,a.as_mut(),&mut *e));
-entry_export!(entry_vim_del_var="vim_del_var",(name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Global,name,a.as_mut(),&mut *e));
-entry!(entry_nvim_get_option_info="nvim_get_option_info",(name:String,a:*mut Arena,e:*mut Error)->Dict,option_info(name,a,&mut *e));
-entry!(entry_nvim_set_option="nvim_set_option",(id:u64,name:String,value:Object,e:*mut Error)->(),global_set_option(id,name,value,&mut *e));
-entry!(entry_nvim_get_option="nvim_get_option",(name:String,e:*mut Error)->Object,global_get_option(name,&mut *e));
-entry!(entry_nvim_buf_get_option="nvim_buf_get_option",(b:i32,name:String,e:*mut Error)->Object,buffer_get_option(b,name,&mut *e));
-entry!(entry_nvim_buf_set_option="nvim_buf_set_option",(id:u64,b:i32,name:String,value:Object,e:*mut Error)->(),buffer_set_option(id,b,name,value,&mut *e));
-entry!(entry_nvim_win_get_option="nvim_win_get_option",(w:i32,name:String,e:*mut Error)->Object,window_get_option(w,name,&mut *e));
-entry!(entry_nvim_win_set_option="nvim_win_set_option",(id:u64,w:i32,name:String,value:Object,e:*mut Error)->(),window_set_option(id,w,name,value,&mut *e));
-entry_export!(entry_nvim_call_atomic="nvim_call_atomic",(id:u64,calls:Array,a:*mut Arena,e:*mut Error)->Array,atomic(id,calls,a,&mut *e));
+entry!(entry_nvim_exec="nvim_exec",safe,(id:u64,src:String,output:bool,e:&mut Error)->String,exec(id,src,output,e));
+entry!(entry_nvim_command_output="nvim_command_output",safe,(id:u64,src:String,e:&mut Error)->String,command_output(id,src,e));
+entry_export!(entry_nvim_execute_lua="nvim_execute_lua",safe,(code:String,args:Array,a:Option<&mut Arena>,e:&mut Error)->Object,lua(code,args,a,e));
+entry!(entry_nvim_buf_get_number="nvim_buf_get_number",safe,(id:i32,e:&mut Error)->i64,number(id,e));
+entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",safe,(b:i32,ns:i64,start:i64,end:i64,e:&mut Error)->(),clear(b,ns,start,end,e));
+entry!(entry_nvim_buf_add_highlight="nvim_buf_add_highlight",safe,(b:i32,ns:i64,name:String,line:i64,start:i64,end:i64,e:&mut Error)->i64,highlight(b,ns,name,line,start,end,e));
+entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",safe,(b:i32,source:i64,line:i64,chunks:Array,o:*const u8,e:&mut Error)->i64,virtual_text(b,source,line,chunks,o,e));
+entry!(entry_nvim_get_hl_by_id="nvim_get_hl_by_id",safe,(id:i64,rgb:bool,a:Option<&mut Arena>,e:&mut Error)->Dict,hl_id(id,rgb,a,e));
+entry!(entry_nvim_get_hl_by_name="nvim_get_hl_by_name",safe,(name:String,rgb:bool,a:Option<&mut Arena>,e:&mut Error)->Dict,hl_name(name,rgb,a,e));
+entry_export!(entry_buffer_insert="buffer_insert",safe,(b:i32,line:i64,lines:Array,a:Option<&mut Arena>,e:&mut Error)->(),insert(b,line,lines,a,e));
+entry_export!(entry_buffer_get_line_slice="buffer_get_line_slice",safe,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,a:Option<&mut Arena>,e:&mut Error)->Array,get_slice(b,start,end,include_start,include_end,a,e));
+entry_export!(entry_buffer_set_line_slice="buffer_set_line_slice",safe,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,lines:Array,a:Option<&mut Arena>,e:&mut Error)->(),set_slice(b,start,end,include_start,include_end,lines,a,e));
+entry_export!(entry_buffer_set_var="buffer_set_var",safe,(b:i32,name:String,value:Object,a:Option<&mut Arena>,e:&mut Error)->Object,set_scope_var(Scope::Buffer(b),name,value,a,e));
+entry_export!(entry_buffer_del_var="buffer_del_var",safe,(b:i32,name:String,a:Option<&mut Arena>,e:&mut Error)->Object,del_scope_var(Scope::Buffer(b),name,a,e));
+entry_export!(entry_window_set_var="window_set_var",safe,(w:i32,name:String,value:Object,a:Option<&mut Arena>,e:&mut Error)->Object,set_scope_var(Scope::Window(w),name,value,a,e));
+entry_export!(entry_window_del_var="window_del_var",safe,(w:i32,name:String,a:Option<&mut Arena>,e:&mut Error)->Object,del_scope_var(Scope::Window(w),name,a,e));
+entry_export!(entry_tabpage_set_var="tabpage_set_var",safe,(t:i32,name:String,value:Object,a:Option<&mut Arena>,e:&mut Error)->Object,set_scope_var(Scope::Tabpage(t),name,value,a,e));
+entry_export!(entry_tabpage_del_var="tabpage_del_var",safe,(t:i32,name:String,a:Option<&mut Arena>,e:&mut Error)->Object,del_scope_var(Scope::Tabpage(t),name,a,e));
+entry_export!(entry_vim_set_var="vim_set_var",safe,(name:String,value:Object,a:Option<&mut Arena>,e:&mut Error)->Object,set_scope_var(Scope::Global,name,value,a,e));
+entry_export!(entry_vim_del_var="vim_del_var",safe,(name:String,a:Option<&mut Arena>,e:&mut Error)->Object,del_scope_var(Scope::Global,name,a,e));
+entry!(entry_nvim_get_option_info="nvim_get_option_info",safe,(name:String,a:Option<&mut Arena>,e:&mut Error)->Dict,option_info(name,a,e));
+entry!(entry_nvim_set_option="nvim_set_option",safe,(id:u64,name:String,value:Object,e:&mut Error)->(),global_set_option(id,name,value,e));
+entry!(entry_nvim_get_option="nvim_get_option",safe,(name:String,e:&mut Error)->Object,global_get_option(name,e));
+entry!(entry_nvim_buf_get_option="nvim_buf_get_option",safe,(b:i32,name:String,e:&mut Error)->Object,buffer_get_option(b,name,e));
+entry!(entry_nvim_buf_set_option="nvim_buf_set_option",safe,(id:u64,b:i32,name:String,value:Object,e:&mut Error)->(),buffer_set_option(id,b,name,value,e));
+entry!(entry_nvim_win_get_option="nvim_win_get_option",safe,(w:i32,name:String,e:&mut Error)->Object,window_get_option(w,name,e));
+entry!(entry_nvim_win_set_option="nvim_win_set_option",safe,(id:u64,w:i32,name:String,value:Object,e:&mut Error)->(),window_set_option(id,w,name,value,e));
+entry_export!(entry_nvim_call_atomic="nvim_call_atomic",safe,(id:u64,calls:Array,a:Option<&mut Arena>,e:&mut Error)->Array,atomic(id,calls,a,e));
 entry_export!(entry_nvim_subscribe="nvim_subscribe",safe,(id:u64,event:String)->(),noop(id,event));
 entry_export!(entry_nvim_unsubscribe="nvim_unsubscribe",safe,(id:u64,event:String)->(),noop(id,event));
 entry!(entry_nvim_out_write="nvim_out_write",safe,(s:String)->(),out(s));
 entry!(entry_nvim_err_write="nvim_err_write",safe,(s:String)->(),err(s));
 entry!(entry_nvim_err_writeln="nvim_err_writeln",safe,(s:String)->(),errln(s));
-entry!(entry_nvim_notify="nvim_notify",(msg:String,level:i64,opts:Dict,a:*mut Arena,e:*mut Error)->Object,notify(msg,level,opts,a,&mut *e));
+entry!(entry_nvim_notify="nvim_notify",safe,(msg:String,level:i64,opts:Dict,a:Option<&mut Arena>,e:&mut Error)->Object,notify(msg,level,opts,a,e));
 // The three legacy line entries were thin relays into the buffer API's Rust kernels.
-entry_export!(entry_buffer_get_line="buffer_get_line",(b:i32,index:i64,a:*mut Arena,e:*mut Error)->String,buffer::legacy_get(b,index,a,&mut *e));
-entry_export!(entry_buffer_set_line="buffer_set_line",(b:i32,index:i64,line:String,a:*mut Arena,e:*mut Error)->(),buffer::legacy_set(b,index,line,a,&mut *e));
-entry_export!(entry_buffer_del_line="buffer_del_line",(b:i32,index:i64,a:*mut Arena,e:*mut Error)->(),buffer::legacy_del(b,index,a,&mut *e));
+entry_export!(entry_buffer_get_line="buffer_get_line",safe,(b:i32,index:i64,a:Option<&mut Arena>,e:&mut Error)->String,buffer::legacy_get(b,index,a,e));
+entry_export!(entry_buffer_set_line="buffer_set_line",safe,(b:i32,index:i64,line:String,a:Option<&mut Arena>,e:&mut Error)->(),buffer::legacy_set(b,index,line,a,e));
+entry_export!(entry_buffer_del_line="buffer_del_line",safe,(b:i32,index:i64,a:Option<&mut Arena>,e:&mut Error)->(),buffer::legacy_del(b,index,a,e));
 
 #[cfg(test)]
 mod deprecated_safe_tests {
