@@ -1,12 +1,12 @@
 //! List initialization, copying and navigation keep live Native state boundaries.
 use super::{
-    Entry, EntryKey, HeldValue, List, ListHandle, Stack,
+    Entry, EntryMark, HeldValue, List, Stack,
     adjacent::EntryNode,
     flow,
     flow::NextLine,
     input::State,
     parser::{self, Fields},
-    retired,
+    retired, stacks,
 };
 use crate::allocation::reovim_xstrdup as duplicate;
 use crate::value::TypedPayload;
@@ -15,13 +15,13 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_state::typed_refs::LiveWindow;
+use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, win};
 const BUFFER_FORMAT: usize = 10824;
-const WINDOW_HISTORY: usize = 1000;
+
 /// Initializes or appends quickfix/location-list entries from an input source.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reovim_qf_initialize(
-    stack: *mut Stack,
+    stack: &Stack,
     index: i32,
     file: *const u8,
     buffer: *mut c_void,
@@ -39,7 +39,7 @@ pub(crate) fn reovim_qf_initialize(
         let mut fields = Fields::new();
         let mut old = None;
         // Autocommands of a new buffer can change the stack: this stays the place of the list.
-        let mut list = (*stack).list_ptr_mut(index);
+        let mut list = stack.place(index);
         let mut result = -1;
         retired::clear_last_buffer();
         if state.setup(
@@ -51,15 +51,19 @@ pub(crate) fn reovim_qf_initialize(
             last,
         ) {
             let adding;
-            if new || index == (*stack).count {
-                super::reovim_qf_new_list(stack, title);
-                list = (*stack).current_list_ptr();
+            if new || index == stack.count.get() {
+                stack.new_list((!title.is_null()).then(|| CStr::from_ptr(title.cast())));
+                list = stack.current_place();
                 adding = false;
             } else {
                 adding = true;
-                if let Some(last) = (*list).entries().len().checked_sub(1) {
-                    old = Some(EntryKey::new(&mut *list, last));
-                }
+                old = list.as_ref().and_then(|place| {
+                    let last = place.with(|list| {
+                        let last = list.entries().len().checked_sub(1)?;
+                        Some(EntryMark::new(list, last))
+                    })?;
+                    Some(place.key(last))
+                });
             }
             let format = if ptr::eq(
                 format,
@@ -88,8 +92,9 @@ pub(crate) fn reovim_qf_initialize(
                 }
             }
             let mut failed = cached.is_none();
-            let place = ListHandle::new(&mut *list);
-            if let Some((_, formats)) = cached.as_mut() {
+            if let Some((_, formats)) = cached.as_mut()
+                && let Some(place) = &list
+            {
                 reovim_base::editor_globals::set_got_int(false);
                 while !reovim_base::editor_globals::got_int() {
                     match flow::reovim_qf_process_line(place, formats, &mut state, &mut fields) {
@@ -104,13 +109,13 @@ pub(crate) fn reovim_qf_initialize(
                 }
                 if !failed {
                     if !state.has_file_error() {
-                        if (*list).contents.index == 0 {
-                            (*list).select_first();
-                            (*list).contents.none_valid = true;
-                        } else {
-                            (*list).contents.none_valid = false;
-                        }
-                        result = (*list).count();
+                        result = place.with(|list| {
+                            list.none_valid = list.index == 0;
+                            if list.none_valid {
+                                list.select_first();
+                            }
+                            list.count()
+                        });
                     } else {
                         crate::message::emsg_cstr(c"E47: Error while reading errorfile");
                         failed = true;
@@ -119,15 +124,15 @@ pub(crate) fn reovim_qf_initialize(
             }
             retired::set_format_cache(cached);
             if failed && !adding {
-                super::reovim_qf_free_list(list);
-                (*stack).count = ((*stack).count - 1).max(0);
-                if (*stack).current > 0 {
-                    (*stack).current -= 1;
+                if let Some(place) = &list {
+                    place.with(|list| list.clear());
                 }
+                stack.count.set((stack.count.get() - 1).max(0));
+                stack.current.set((stack.current.get() - 1).max(0));
             }
         }
-        if list == (*stack).current_list_ptr() {
-            super::buffer::reovim_qf_buffer_update_native(stack, old);
+        if list.is_some_and(|place| stack.is_current(&place)) {
+            super::buffer::reovim_qf_buffer_update(stack, old);
         }
         // `state` closes its file/conversion on drop.
         result
@@ -184,32 +189,27 @@ pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) {
         to.select_first();
     }
 }
-/// # Safety
-/// Arguments satisfy the original Quickfix controller contract.
+/// Gives the window `to` a copy of the location stack of the window `from`.
 pub(crate) fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
-    // SAFETY: `from` and `to` are live `win_T*` on the editor main thread.
-    unsafe {
-        let source =
-            LiveWindow::from_raw(from).map_or(ptr::null_mut(), super::properties::window_stack);
-        if source.is_null() {
-            return;
-        }
-        let slot = to.add(crate::quickfix::OFF_WIN_LL).cast::<*mut Stack>();
-        let from_history = *from.add(WINDOW_HISTORY).cast::<i64>();
-        *slot = super::reovim_qf_alloc_stack(1, from_history as i32);
-        *to.add(WINDOW_HISTORY).cast::<i64>() = (**slot).capacity as i64;
-        (**slot).count = (*source).count;
-        let mut index = 0;
-        while index < (*source).count {
-            (**slot).current = index;
-            reovim_qf_copy_list(
-                &*(*source).list_ptr_mut(index),
-                &mut *(**slot).list_ptr_mut(index),
-            );
-            index += 1;
-        }
-        (**slot).current = (*source).current;
+    // SAFETY: the caller gives two windows, each null or not freed yet.
+    let (from, to) = unsafe { (LiveWindow::from_raw(from), LiveWindowMut::from_raw(to)) };
+    let (Some(from), Some(mut to)) = (from, to) else {
+        return;
+    };
+    let Some(source) = super::properties::window_stack(from) else {
+        return;
+    };
+    let stack = stacks::new_location(from.read(win::LHISTORY) as i32);
+    to.write(stacks::WIN_LLIST, stack.number);
+    to.write(win::LHISTORY, i64::from(stack.capacity.get()));
+    stack.count.set(source.count.get());
+    for index in 0..source.count.get() {
+        stack.current.set(index);
+        source.with_list(index, |from| {
+            stack.with_list(index, |to| reovim_qf_copy_list(from, to))
+        });
     }
+    stack.current.set(source.current.get());
 }
 
 fn next_safe<'a>(

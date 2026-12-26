@@ -3516,12 +3516,15 @@ export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), {
         }
     } else { crate::allocation::xfree(value.cast()); }
 });
-option_cb!(reovim_did_set_xhistory, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_xhistory(args: &mut OptionSet<'_>) -> *const u8 {
     let size = args.number().get() as i32;
-    if args.variable == OptionSlot::Number(&reovim_base::option_values::CHISTORY) { crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(size); }
-    else { crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack(args.window.as_ptr(),size); }
+    if args.variable == OptionSlot::Number(&reovim_base::option_values::CHISTORY) {
+        crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(size);
+    } else {
+        crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack(args.window.as_ref(), size);
+    }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_laststatus, (args:&mut OptionSet<'_>) -> *const u8, {
     let old = args.old.number();
     let new = args.number().get();

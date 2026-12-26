@@ -2061,27 +2061,6 @@ fn shift_win_pos<const NODEL: bool>(
     w.write(off, pos);
 }
 
-fn qf_mark_adjust(
-    b: BufferRef,
-    w: Option<WindowRef>,
-    first: i32,
-    last: i32,
-    amount: i32,
-    after: i32,
-) -> bool {
-    // SAFETY: `b` and optional `w` are live `buf_T`/`win_T` pointers on the main editor thread.
-    unsafe {
-        self::retired::reovim_mark_qf(
-            b.as_ptr(),
-            w.map_or(ptr::null_mut(), WindowRef::as_ptr),
-            first,
-            last,
-            amount,
-            after,
-        )
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MarkAdjustMode {
     Normal,
@@ -2134,7 +2113,6 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         mode,
         op,
     } = params;
-    let b_raw = live_b.raw();
     let b_ptr = live_b.as_ptr();
     let num = live_b.as_ref().number();
     if last < first && after == 0 {
@@ -2155,7 +2133,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         for off in [BUF_VISUAL_START, BUF_VISUAL_END] {
             visit_buf_pos(&mut live_b, off, &mut |pos| shift.shift(&mut pos.line));
         }
-        if !qf_mark_adjust(b_raw, None, first, last, amount, after) {
+        if !retired::reovim_mark_qf(live_b.as_ref(), None, first, last, amount, after) {
             let qf = live_b.as_ref().read(buf::HAS_QF_ENTRY) & !1;
             live_b.write(buf::HAS_QF_ENTRY, qf);
         }
@@ -2163,7 +2141,14 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         if live_b.as_ref().read(buf::HAS_QF_ENTRY) & 2 != 0 {
             let mut found = false;
             reovim_base::live_state::for_each_window_mut(|w| {
-                found |= qf_mark_adjust(b_raw, Some(w.raw()), first, last, amount, after);
+                found |= retired::reovim_mark_qf(
+                    live_b.as_ref(),
+                    Some(w.as_ref()),
+                    first,
+                    last,
+                    amount,
+                    after,
+                );
             });
             if !found {
                 let qf = live_b.as_ref().read(buf::HAS_QF_ENTRY) & !2;

@@ -1,4 +1,6 @@
 //! Help search keeps regex, option restoration and location-list ownership connected.
+use super::StackKind;
+use super::stacks;
 use super::{ListHandle, Stack, buffer, command, flow, intake, jump, open, properties, retired};
 use crate::{
     autocmd::dispatch,
@@ -15,6 +17,7 @@ use core::{
 use reovim_base::{help_subject::split_language, text::option_parts};
 use reovim_state::typed_refs::{BufferRef, BufferTypeKind, LiveBuffer, WindowRef, buf, win};
 use std::ffi::CString;
+use std::rc::Rc;
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
 const HELP_GLOB_SUFFIX: &[u8] = b"doc/*.\\(txt\\|??x\\)";
@@ -57,20 +60,18 @@ fn help_glob(dir: &[u8]) -> Option<CString> {
     }
     CString::new(glob).ok()
 }
-fn location(new: &mut bool) -> *mut Stack {
-    let window = crate::value::window::host::curwin_live()
+/// The location stack for `:lhelpgrep`: that of the help window, or else a new one.
+fn location(new: &mut bool) -> Rc<Stack> {
+    crate::value::window::host::curwin_live()
         .filter(open::shows_help)
-        .or_else(open::find_help_window);
-    let list: *mut Stack = window.map_or(ptr::null_mut(), |window| {
-        window.read(crate::quickfix::WIN_LLIST).cast()
-    });
-    if list.is_null() {
-        *new = true;
-        return super::reovim_qf_alloc_stack(1, 1);
-    }
-    list
+        .or_else(open::find_help_window)
+        .and_then(|window| stacks::location(stacks::of_window(window)))
+        .unwrap_or_else(|| {
+            *new = true;
+            stacks::new_location(1)
+        })
 }
-fn file(list: ListHandle, name: &CStr, m: &mut Match) {
+fn file(list: &ListHandle, name: &CStr, m: &mut Match) {
     // SAFETY: Caller supplies live `list` and NUL-terminated `name` on the editor main thread.
     unsafe {
         let fd = crate::filesystem::descriptors::reovim_os_fopen(
@@ -107,7 +108,7 @@ fn file(list: ListHandle, name: &CStr, m: &mut Match) {
         crate::ffi::libc_ext::fclose(fd);
     }
 }
-fn directory(list: ListHandle, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
+fn directory(list: &ListHandle, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
     let Some(glob) = help_glob(dir) else {
         return;
     };
@@ -123,7 +124,7 @@ fn directory(list: ListHandle, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
         }
     }
 }
-fn runtime(list: ListHandle, m: &mut Match, lang: Option<&[u8]>) {
+fn runtime(list: &ListHandle, m: &mut Match, lang: Option<&[u8]>) {
     let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
     for path in option_parts(runtimepath.to_bytes()).at_most(4095) {
         if reovim_base::editor_globals::got_int() {
@@ -136,8 +137,7 @@ fn runtime(list: ListHandle, m: &mut Match, lang: Option<&[u8]>) {
 pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
     // SAFETY: The stack, its lists and the option texts are live on the editor main thread.
     unsafe {
-        let mut s = *super::global();
-        assert!(!s.is_null());
+        let mut s = stacks::global();
         let name = if e.cmdidx == IDS[0] {
             Some(c"helpgrep")
         } else if e.cmdidx == IDS[1] {
@@ -164,7 +164,7 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
             s = location(&mut new);
         }
-        super::reovim_qf_increment_busy();
+        super::stacks::enter();
         let (pattern, language) = split_language(e.arg());
         let language = language.map(<[u8]>::to_vec);
         if language.is_some() {
@@ -175,46 +175,42 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
         m.prog = regex::reovim_vim_regcomp(e.arg, FLAGS[1]);
         let updated = !m.prog.is_null();
         if updated {
-            super::reovim_qf_new_list(s, command::title_of(e.line()).as_ptr().cast());
-            let list = (*s).current_list_ptr();
-            runtime(ListHandle::new(&mut *list), &mut m, language.as_deref());
+            s.new_list(Some(&command::title_of(e.line())));
+            let list = s.current_place().unwrap_or_default();
+            runtime(&list, &mut m, language.as_deref());
             regex::boundaries::reovim_regex_free_program(m.prog);
-            (*list).contents.none_valid = false;
-            (*list).select_first();
-            (*list).bump_changed();
+            list.with(|list| {
+                list.none_valid = false;
+                list.select_first();
+                list.bump_changed();
+            });
         }
         options::restore_cpoptions(blank_cpo);
         if updated {
-            buffer::reovim_qf_buffer_update(s, None);
+            buffer::reovim_qf_buffer_update(&s, None);
         }
         if name.is_some() {
             event(true);
-            if !new && (*s).kind == 1 && properties::reovim_qf_find_file_window(s).is_null() {
-                super::reovim_qf_decrement_busy();
+            if !new && s.kind == StackKind::Location && properties::find_file_window(&s).is_none() {
+                super::stacks::leave();
                 return;
             }
         }
-        if !(*s).current_list().is_none_or(|list| list.is_empty()) {
-            jump::reovim_qf_jump(s, 0, 0, 0);
+        if !s.has_no_entries() {
+            jump::reovim_qf_jump(&s, 0, 0, 0);
         } else {
             crate::message::semsg_fmt(
                 c"E480: No match: %s",
                 &[crate::message::FormatArg::from_ptr(e.arg)],
             );
         }
-        super::reovim_qf_decrement_busy();
-        if e.cmdidx == IDS[1] {
-            let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
-            let slot = field::<*mut Stack>(curwin.as_ptr(), crate::quickfix::OFF_WIN_LL);
-            if !LiveBuffer::from_raw(curwin.read(win::BUFFER).cast())
-                .is_some_and(|b| b.has_type(BufferTypeKind::Help))
-                || *slot == s
-            {
-                if new {
-                    super::reovim_qf_free_location(&mut s);
-                }
-            } else if (*slot).is_null() && new {
-                *slot = s;
+        super::stacks::leave();
+        if new && let Some(mut curwin) = crate::value::window::host::curwin_live_mut() {
+            let own = stacks::of_window(curwin.as_ref());
+            if !open::shows_help(&curwin.as_ref()) || own == s.number {
+                stacks::release(s.number);
+            } else if own == 0 {
+                curwin.write(stacks::WIN_LLIST, s.number);
             }
         }
     }

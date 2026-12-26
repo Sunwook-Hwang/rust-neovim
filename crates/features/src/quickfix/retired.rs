@@ -76,38 +76,10 @@ pub(super) fn current_win() -> *mut c_void {
     crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
-/// Safe read of the global `ql_info` quickfix stack pointer.
-#[inline]
-pub(super) fn global_stack_ptr() -> *mut Stack {
-    QF_STATE.with(|s| s.ql_info.get())
-}
-
-/// Safe shared borrow of a non-null main-thread `Stack*`.
-#[inline]
-pub(super) fn stack_ref(s: *const Stack) -> Option<&'static Stack> {
-    // SAFETY: Non-null `Stack*` values live on the editor main thread.
-    unsafe { s.as_ref() }
-}
-
-const WIN_LLIST: FieldOffset<WindowTag, *mut c_void> =
-    FieldOffset::new(crate::quickfix::OFF_WIN_LL);
-
 /// `w->w_buffer` of a live window (null when the window has no buffer).
 #[inline]
 pub(super) fn win_buffer(w: LiveWindow<'_>) -> *mut c_void {
     w.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
-}
-
-/// `w->w_llist` of a live window.
-#[inline]
-pub(super) fn win_ll(w: LiveWindow<'_>) -> *mut Stack {
-    w.read(WIN_LLIST).cast()
-}
-
-/// `w->w_llist_ref` of a live window.
-#[inline]
-pub(super) fn win_ll_ref(w: LiveWindow<'_>) -> *mut Stack {
-    w.read(win::LLIST_REF).cast()
 }
 
 /// `FOR_ALL_TAB_WINDOWS`: every window of every tab page, in tab order.
@@ -135,14 +107,10 @@ const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
 pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
-pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);
 
 /// Thread-local runtime state for the quickfix subsystem (replacing the retired C file-scope globals).
 struct QuickfixRuntimeState {
     /// Not dropped when the thread ends: the values in it need parts of the editor that can be gone.
-    ql_info_actual: UnsafeCell<ManuallyDrop<Stack>>,
-    ql_info: Cell<*mut Stack>,
-    qf_delq: RefCell<Vec<*mut Stack>>,
     fmt_start_idx: Cell<Option<usize>>,
     qf_last_buffer: RefCell<Option<LastBuffer>>,
     qf_format_cache: RefCell<Option<(Vec<u8>, Vec<Format>)>>,
@@ -160,9 +128,6 @@ struct QuickfixRuntimeState {
 impl QuickfixRuntimeState {
     const fn new() -> Self {
         Self {
-            ql_info_actual: UnsafeCell::new(ManuallyDrop::new(Stack::const_empty())),
-            ql_info: Cell::new(ptr::null_mut()),
-            qf_delq: RefCell::new(Vec::new()),
             fmt_start_idx: Cell::new(None),
             qf_last_buffer: RefCell::new(None),
             qf_format_cache: RefCell::new(None),
@@ -181,26 +146,6 @@ impl QuickfixRuntimeState {
 
 std::thread_local! {
     static QF_STATE: QuickfixRuntimeState = const { QuickfixRuntimeState::new() };
-}
-
-#[inline]
-pub(super) fn ql_info_actual_ptr() -> *mut Stack {
-    QF_STATE.with(|s| s.ql_info_actual.get().cast())
-}
-
-#[inline]
-pub(super) fn ql_info_ptr() -> *mut *mut Stack {
-    QF_STATE.with(|s| s.ql_info.as_ptr())
-}
-
-#[inline]
-pub(super) fn push_delete_queue(stack: *mut Stack) {
-    QF_STATE.with(|s| s.qf_delq.borrow_mut().push(stack));
-}
-
-#[inline]
-pub(super) fn pop_delete_queue() -> Option<*mut Stack> {
-    QF_STATE.with(|s| s.qf_delq.borrow_mut().pop())
 }
 
 #[inline]
@@ -569,18 +514,7 @@ mod runtime_state_tests {
     fn quickfix_null_boundaries_and_state_accessors_are_safe() {
         assert!(first_win().is_null());
         assert!(current_win().is_null());
-        assert!(global_stack_ptr().is_null());
-        assert!(stack_ref(ptr::null()).is_none());
         assert_eq!(all_tab_windows().count(), 0);
-
-        assert!(pop_delete_queue().is_none());
-        let p1 = ptr::without_provenance_mut::<Stack>(0x1000);
-        let p2 = ptr::without_provenance_mut::<Stack>(0x2000);
-        push_delete_queue(p1);
-        push_delete_queue(p2);
-        assert_eq!(pop_delete_queue(), Some(p2));
-        assert_eq!(pop_delete_queue(), Some(p1));
-        assert!(pop_delete_queue().is_none());
 
         assert!(take_format_cache().is_none());
         set_format_cache(Some((

@@ -1,7 +1,5 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
-use super::{
-    Entry, EntryKey, HeldValue, List, ListHandle, Stack, StackHandle, control, flow, retired,
-};
+use super::{Entry, EntryMark, HeldValue, List, ListHandle, Stack, control, flow, retired};
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
 use crate::value::list_walk::ListWalk;
@@ -135,7 +133,7 @@ fn set_callback(l: &mut List, given: &Value) -> i32 {
 }
 
 /// Adds the entry that `d` describes, and tells whether it is a valid one.
-fn add_dict(l: ListHandle, d: DictRef<'_>, first: bool) -> bool {
+fn add_dict(l: &ListHandle, d: DictRef<'_>, first: bool) -> bool {
     if first {
         retired::set_buffer_error_seen(false);
     }
@@ -189,7 +187,7 @@ fn add_dict(l: ListHandle, d: DictRef<'_>, first: bool) -> bool {
 
 /// Adds or replaces quickfix entries from a Vimscript `List` of entry dicts.
 pub(crate) fn reovim_qf_add_entries(
-    s: *mut Stack,
+    s: &Stack,
     mut index: i32,
     items: *mut Values,
     title: *mut u8,
@@ -198,38 +196,40 @@ pub(crate) fn reovim_qf_add_entries(
     // SAFETY: `s`, `items`, and `title` obey Neovim quickfix main-thread contracts.
     unsafe {
         let act = SetAction::from_raw(action);
-        let mut l = (*s).list_ptr_mut(index);
+        let title = (!title.is_null()).then(|| CStr::from_ptr(title.cast()));
+        let mut place = s.place(index).unwrap_or_default();
         let mut old_last = None;
         let mut valid = false;
-        let (file, line, col) = (*l)
-            .entries()
-            .get((*l).contents.current)
-            .map_or((0, 0, 0), |e| (e.buffer, e.line, e.column));
+        let (file, line, col) = place.with(|l| {
+            l.entries()
+                .get(l.current)
+                .map_or((0, 0, 0), |e| (e.buffer, e.line, e.column))
+        });
         let mut first = false;
         let mut nearest = false;
-        if act == SetAction::New || index == (*s).count {
+        if act == SetAction::New || index == s.count.get() {
             first = true;
-            super::reovim_qf_new_list(s, title);
-            index = (*s).current;
-            l = (*s).list_ptr_mut(index);
+            s.new_list(title);
+            index = s.current.get();
+            place = s.place(index).unwrap_or_default();
         } else if act == SetAction::Append {
-            match (*l).entries().len().checked_sub(1) {
+            let last = place.with(|l| {
+                let last = l.entries().len().checked_sub(1)?;
+                Some(EntryMark::new(l, last))
+            });
+            match last {
                 None => first = true,
-                Some(last) => old_last = Some(EntryKey::new(&mut *l, last)),
+                Some(last) => old_last = Some(place.key(last)),
             }
         } else if act.is_replace_or_update() {
             first = act == SetAction::Replace;
             nearest = act == SetAction::Update;
-            if let Some(list) = l.as_mut() {
-                let title_cstr =
-                    (!title.is_null()).then(|| core::ffi::CStr::from_ptr(title.cast()));
+            place.with(|list| {
                 list.free_items();
-                list.set_title(title_cstr);
-            }
+                list.set_title(title);
+            });
         }
-        let place = ListHandle::new(&mut *l);
-        // The entry to select. User code that runs for a new buffer can free it.
-        let mut select: Option<EntryKey> = None;
+        let mut select: Option<EntryMark> = None;
         let mut walk = ListWalk::new(&Value::new(TypedPayload::List(items)));
         while let Some(walk) = &mut walk
             && let Some(entry) = walk.step_to_new(Value::dict_ptr)
@@ -238,9 +238,13 @@ pub(crate) fn reovim_qf_add_entries(
             let Some(entry) = entry.as_mut().map(crate::value::owned::OwnedDict::share) else {
                 continue;
             };
-            valid |= add_dict(place, DictRef::from_ref(&entry), walk.position() == Some(0));
-            select = select.filter(|select| select.is_there());
+            valid |= add_dict(
+                &place,
+                DictRef::from_ref(&entry),
+                walk.position() == Some(0),
+            );
             select = place.with(|l| {
+                let select = select.filter(|select| select.is_in(l));
                 let last = l.entries.len().checked_sub(1)?;
                 let better = match select {
                     None => first || nearest,
@@ -256,7 +260,7 @@ pub(crate) fn reovim_qf_add_entries(
                     }
                 };
                 if better {
-                    Some(EntryKey::new(l, last))
+                    Some(EntryMark::new(l, last))
                 } else {
                     select
                 }
@@ -270,34 +274,34 @@ pub(crate) fn reovim_qf_add_entries(
             }
         });
         if let Some(select) = select {
-            select.make_current(select.at as i32 + 1);
+            place.key(select).make_current(select.at as i32 + 1);
         }
-        super::buffer::reovim_qf_buffer_update_native(s, old_last);
+        super::buffer::reovim_qf_buffer_update(s, old_last);
         1
     }
 }
 
-fn set_title(s: StackHandle, l: ListHandle, given: &Value) -> i32 {
+fn set_title(s: &Stack, l: &ListHandle, given: &Value) -> i32 {
     let given = TypvalRef::from_ref(given);
     if given.kind() != TypvalKind::String {
         return 0;
     }
     let title = CString::new(given.as_str_bytes().unwrap_or(b"")).unwrap_or_default();
     l.with(|l| l.set_title(Some(&title)));
-    if s.with(|s| s.current_list_ptr()) == l.as_ptr() {
-        super::buffer::reovim_qf_buffer_titles_native(s.as_ptr());
+    if s.is_current(l) {
+        super::buffer::reovim_qf_buffer_titles(s);
     }
     1
 }
 
-fn set_items(s: StackHandle, l: ListHandle, index: i32, given: &Value, action: i32) -> i32 {
+fn set_items(s: &Stack, l: &ListHandle, index: i32, given: &Value, action: i32) -> i32 {
     let tv = TypvalRef::from_ref(given);
     if tv.kind() != TypvalKind::List {
         return 0;
     }
     let title = l.with(|l| l.title().map(CStr::to_owned));
     reovim_qf_add_entries(
-        s.as_ptr(),
+        s,
         index,
         tv.as_list_ptr().unwrap_or(ptr::null_mut()),
         title
@@ -308,8 +312,8 @@ fn set_items(s: StackHandle, l: ListHandle, index: i32, given: &Value, action: i
 }
 
 fn set_lines(
-    s: StackHandle,
-    l: ListHandle,
+    s: &Stack,
+    l: &ListHandle,
     index: i32,
     what: DictRef<'_>,
     given: &Value,
@@ -331,7 +335,7 @@ fn set_lines(
     }
     i32::from(
         control::reovim_qf_initialize(
-            s.as_ptr(),
+            s,
             index,
             ptr::null(),
             ptr::null_mut(),
@@ -351,13 +355,11 @@ fn set_context(l: &mut List, given: &Value) -> i32 {
     1
 }
 
-fn set_current(s: &mut Stack, index_slot: i32, given: &Value) -> i32 {
+fn set_current(s: &Stack, index_slot: i32, given: &Value) -> i32 {
     let v = TypvalRef::from_ref(given);
-    let cur_id = s.current_slot().map_or(0, |list| list.id);
-    let Some(l) = usize::try_from(index_slot).ok().and_then(|i| s.slot_mut(i)) else {
+    let Some((list_count, l_id)) = s.with_list(index_slot, |l| (l.count(), l.id)) else {
         return 0;
     };
-    let list_count = l.count();
     let mut index = if v.is_dollar_string() {
         list_count
     } else {
@@ -370,22 +372,24 @@ fn set_current(s: &mut Stack, index_slot: i32, given: &Value) -> i32 {
         return 0;
     }
     index = index.min(list_count);
-    let old = l.index;
-    let l_id = l.id;
-    let Some(at) = control::reovim_qf_nth_entry(l, index, &mut index) else {
+    let old = s.with_list(index_slot, |l| {
+        let old = l.index;
+        l.current = control::reovim_qf_nth_entry(l, index, &mut index)?;
+        l.index = index;
+        Some(old)
+    });
+    let Some(old) = old.flatten() else {
         return 0;
     };
-    l.current = at;
-    l.index = index;
-    if cur_id == l_id {
-        super::buffer::reovim_qf_buffer_position_native(s, old);
+    if s.current_id() == l_id {
+        super::buffer::reovim_qf_buffer_position(s, old);
     }
     1
 }
 
 /// Applies `what` dictionary properties to the quickfix/location list stack `s`.
 pub(crate) fn reovim_qf_set_properties(
-    s: *mut Stack,
+    s: &Stack,
     what_ptr: *const Dict,
     action: i32,
     title_text: *mut u8,
@@ -393,20 +397,20 @@ pub(crate) fn reovim_qf_set_properties(
     // SAFETY: `s`, `what_ptr`, and `title_text` obey Neovim quickfix setter contracts.
     unsafe {
         let what = DictRef::from_ptr(what_ptr).expect("non-null what dict");
-        let mut new = action == 32 || (*s).count <= 0;
-        let mut idx = resolve_set_index((*s).current, (*s).count, what, action, &mut new, |id| {
-            (*s).id_index(id).map_or(-1, |i| i as i32)
+        let mut new = action == 32 || s.is_empty();
+        let (current, count) = (s.current.get(), s.count.get());
+        let mut idx = resolve_set_index(current, count, what, action, &mut new, |id| {
+            s.index_of_id(id).unwrap_or(-1)
         });
         if idx == -1 {
             return 0;
         }
         if new {
-            (*s).current = idx;
-            super::reovim_qf_new_list(s, title_text);
-            idx = (*s).current;
+            s.current.set(idx);
+            s.new_list((!title_text.is_null()).then(|| CStr::from_ptr(title_text.cast())));
+            idx = s.current.get();
         }
-        let stack = StackHandle::new(s).expect("a quickfix stack");
-        let l = ListHandle::new(&mut *(*s).list_ptr_mut(idx));
+        let l = s.place(idx).unwrap_or_default();
         let mut result = 0;
         for (key, kind) in [
             ("title", 0),
@@ -421,18 +425,18 @@ pub(crate) fn reovim_qf_set_properties(
             };
             // Autocommands of an earlier key may have made the stack smaller: the place of the list
             // is another one then, or the list is gone and there is nothing left to set.
-            let at = (*s).index_of(l).unwrap_or(idx);
-            if at != idx && at >= (*s).count {
+            let at = s.index_of(&l).unwrap_or(idx);
+            if at != idx && at >= s.count.get() {
                 result = 1;
                 break;
             }
             idx = at;
             result = match kind {
-                0 => set_title(stack, l, given),
-                1 => set_items(stack, l, idx, given, action),
-                2 => set_lines(stack, l, idx, what, given, action),
+                0 => set_title(s, &l, given),
+                1 => set_items(s, &l, idx, given, action),
+                2 => set_lines(s, &l, idx, what, given, action),
                 3 => l.with(|l| set_context(l, given)),
-                4 => set_current(&mut *s, idx, given),
+                4 => set_current(s, idx, given),
                 _ => l.with(|l| set_callback(l, given)),
             };
         }
@@ -440,7 +444,7 @@ pub(crate) fn reovim_qf_set_properties(
             l.with(|list| list.bump_changed());
         }
         if new {
-            super::buffer::reovim_qf_buffer_update_native(s, None);
+            super::buffer::reovim_qf_buffer_update(s, None);
         }
         result
     }

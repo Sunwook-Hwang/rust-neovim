@@ -482,7 +482,7 @@ fn get_win_info_live(
     d.add_number(b"quickfix", i64::from(quick));
     d.add_number(
         b"loclist",
-        i64::from(quick && !wp.read(reovim_base::typed_refs::win::LLIST_REF).is_null()),
+        i64::from(quick && wp.read(reovim_base::typed_refs::win::LLIST_REF) != 0),
     );
     d.add_vars(b"variables", wp);
     Some(d)
@@ -714,7 +714,7 @@ pub fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
             is_floating: win.is_floating(),
             is_command,
             is_quickfix_buf,
-            has_llist: !win.read(reovim_base::typed_refs::win::LLIST_REF).is_null(),
+            has_llist: win.read(reovim_base::typed_refs::win::LLIST_REF) != 0,
         }
     } else {
         WindowTypeFlags::default()

@@ -1,5 +1,5 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
-use super::{Entry, List, Stack, control, retired};
+use super::{Entry, List, Stack, StackKind, control, retired, stacks};
 use crate::safe_facade::{DictRef, TypvalRef};
 use crate::value::{self, Dict, List as Values, window};
 use core::{
@@ -8,73 +8,60 @@ use core::{
 };
 use reovim_base::buffer_store::BufferNumber;
 use reovim_state::typed_refs::LiveWindow;
+use std::rc::Rc;
 
 pub(super) fn ll_window(w: LiveWindow<'_>) -> bool {
-    retired::shows_qf_buf(w) && !retired::win_ll_ref(w).is_null()
+    retired::shows_qf_buf(w) && stacks::shown_in(w) != 0
 }
 
-/// The stack a window's list commands act on: its referenced location list when `w` is a
-/// location-list window, otherwise its own location list.
-pub(super) fn window_stack(w: LiveWindow<'_>) -> *mut Stack {
-    if ll_window(w) {
-        retired::win_ll_ref(w)
+/// The location stack that the window shows or has.
+pub(super) fn window_stack(w: LiveWindow<'_>) -> Option<Rc<Stack>> {
+    stacks::location(if ll_window(w) {
+        stacks::shown_in(w)
     } else {
-        retired::win_ll(w)
-    }
+        stacks::of_window(w)
+    })
 }
 
-pub(super) fn stack_for_window(w: Option<LiveWindow<'_>>) -> *mut Stack {
-    w.map_or_else(retired::global_stack_ptr, window_stack)
+pub(super) fn stack_for_window(w: Option<LiveWindow<'_>>) -> Option<Rc<Stack>> {
+    w.map_or_else(|| Some(stacks::global()), window_stack)
 }
 
-pub fn reovim_qf_is_window(w: LiveWindow<'_>, s: *const Stack) -> i32 {
-    let b = retired::win_buffer(w);
-    if window::reovim_buf_valid(b) && retired::shows_qf_buf(w) {
-        let r = retired::win_ll_ref(w) as *const Stack;
-        let kind = retired::stack_ref(s).map_or(-1, |st| st.kind);
-        if (kind == 0 && r.is_null()) || (kind == 1 && r == s) {
-            return 1;
-        }
-    }
-    0
+/// Whether `w` is the quickfix window of `s`.
+pub(super) fn reovim_qf_is_window(w: LiveWindow<'_>, s: &Stack) -> bool {
+    s.kind != StackKind::Scratch && retired::shows_qf_buf(w) && stacks::shown_in(w) == s.number
 }
 
-pub(super) fn find_window_live<'a>(s: *const Stack) -> Option<LiveWindow<'a>> {
-    window::host::windows_live_iter().find(|&w| reovim_qf_is_window(w, s) != 0)
+/// The quickfix window of `s` in the current tab page.
+pub(super) fn find_window<'a>(s: &Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter().find(|&w| reovim_qf_is_window(w, s))
 }
 
-pub(super) fn find_file_window_live<'a>(s: *const Stack) -> Option<LiveWindow<'a>> {
-    window::host::windows_live_iter()
-        .find(|&w| ptr::eq(retired::win_ll(w), s) && !retired::shows_qf_buf(w))
-}
-
-pub fn reovim_qf_find_window(s: *const Stack) -> *mut c_void {
-    find_window_live(s).map_or(ptr::null_mut(), LiveWindow::as_ptr)
-}
-
-pub(crate) fn reovim_qf_find_file_window(s: *const Stack) -> *mut c_void {
-    find_file_window_live(s).map_or(ptr::null_mut(), LiveWindow::as_ptr)
+/// The window in the current tab page that has the location stack `s` and shows a file.
+pub(super) fn find_file_window<'a>(s: &Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter().find(|&w| {
+        s.kind == StackKind::Location
+            && stacks::of_window(w) == s.number
+            && !retired::shows_qf_buf(w)
+    })
 }
 
 fn winid(s: Option<&Stack>) -> i32 {
-    s.and_then(|stack| find_window_live(stack))
-        .map_or(0, LiveWindow::handle)
+    s.and_then(find_window).map_or(0, LiveWindow::handle)
 }
 
 fn buffer_number_val(s: Option<&Stack>) -> i32 {
     let Some(stack) = s else {
         return 0;
     };
-    if !window::reovim_buflist_findnr(stack.buffer).is_null() {
-        stack.buffer
-    } else {
-        0
-    }
+    Some(stack.buffer.get())
+        .filter(|&buffer| BufferNumber::from(buffer).is_live())
+        .unwrap_or(0)
 }
 
 fn filewinid_val(w: Option<LiveWindow<'_>>, s: &Stack) -> i32 {
     if w.is_some_and(ll_window) {
-        find_file_window_live(s).map_or(0, LiveWindow::handle)
+        find_file_window(s).map_or(0, LiveWindow::handle)
     } else {
         0
     }
@@ -117,14 +104,18 @@ pub(crate) fn reovim_qf_export_errors(
         return 1;
     }
     if index == -1 {
-        index = stack.current;
+        index = stack.current.get();
     }
-    if index < 0 || index >= stack.count {
+    if index >= stack.count.get() {
         return 0;
     }
-    let Some(l) = stack.get(index as usize) else {
-        return 0;
-    };
+    stack
+        .with_list(index, |l| export_entries(l, selected, list))
+        .unwrap_or(0)
+}
+
+/// Adds entry `selected` of `l` to `list`, or with 0 all of them.
+fn export_entries(l: &List, selected: i32, list: &mut Values) -> i32 {
     if l.is_empty() {
         return 0;
     }
@@ -158,9 +149,9 @@ fn lines(what: DictRef<'_>, given: TypvalRef<'_>, out: &mut Dict) -> i32 {
         format = ptr.cast_mut();
     }
     let list = value::List::alloc_new(-3);
-    let mut s = Stack::new_scratch();
+    let s = Stack::new_scratch();
     if control::reovim_qf_initialize(
-        &mut s,
+        &s,
         0,
         ptr::null(),
         ptr::null_mut(),
@@ -320,79 +311,69 @@ pub(crate) fn reovim_qf_query_properties(
     what_ref: DictRef<'_>,
     out: &mut Dict,
 ) -> i32 {
-    // SAFETY: Global/window quickfix stacks and optional `w` are live on the editor main thread.
-    unsafe {
-        let mut s = *super::global();
-        assert!(!s.is_null());
-        if let Some(given) = what_ref.find("lines") {
-            return lines(what_ref, given, out);
-        }
-        if w.is_some() {
-            s = stack_for_window(w);
-        }
-        let local = w.is_some();
-        let mask = query_flags(what_ref, local);
-        let mut selected = -1;
-        if !s.is_null() && (*s).count > 0 {
-            selected = resolve_query_index((*s).current, (*s).count, what_ref, |id| {
-                (*s).id_index(id).map_or(-1, |i| i as i32)
-            });
-        }
-        if s.is_null() || (*s).count <= 0 || selected == -1 {
-            let s_ref = s.as_ref();
-            return write_defaults(
-                mask,
-                local,
-                out,
-                || winid(s_ref),
-                || buffer_number_val(s_ref),
-            );
-        }
-        let stack_mut = &mut *s;
-        let selected_idx = selected as usize;
-        let mut eidx = 0;
-        if let Some(idx_val) = what_ref.find("idx") {
-            let Some(n) = idx_val.as_number() else {
-                return 0;
-            };
-            eidx = n as i32;
-        }
-        let mut status = 1;
-        for bit in [1, 4, 8, 2, 16, 32, 64, 128, 256, 512, 1024, 2048] {
-            if status == 1 && (mask & bit) != 0 && (bit != 512 || local) {
-                status = match bit {
-                    4 => i32::from(out.add_number(b"nr", selected.wrapping_add(1) as i64)),
-                    8 => i32::from(out.add_number(b"winid", winid(Some(stack_mut)) as i64)),
-                    2 => {
-                        let list = value::List::alloc_new(-3);
-                        reovim_qf_export_errors(stack_mut, selected, eidx, list);
-                        out.add_list(b"items", list);
-                        1
-                    }
-                    512 => {
-                        i32::from(out.add_number(b"filewinid", filewinid_val(w, stack_mut) as i64))
-                    }
-                    1024 => i32::from(
-                        out.add_number(b"qfbufnr", buffer_number_val(Some(stack_mut)) as i64),
-                    ),
-                    _ => {
-                        let Some(l) = stack_mut.slot_mut(selected_idx) else {
-                            break;
-                        };
-                        match bit {
-                            1 => i32::from(out.add_text(b"title", l.title())),
-                            16 => write_context(l, out),
-                            32 => i32::from(out.add_number(b"id", l.id as i64)),
-                            64 => write_entry_index(l, eidx, out),
-                            128 => i32::from(out.add_number(b"size", i64::from(l.count()))),
-                            256 => i32::from(out.add_number(b"changedtick", l.changed as i64)),
-                            2048 => write_callback(l, out),
-                            _ => unreachable!(),
-                        }
-                    }
-                };
-            }
-        }
-        status
+    if let Some(given) = what_ref.find("lines") {
+        return lines(what_ref, given, out);
     }
+    let s = stack_for_window(w);
+    let local = w.is_some();
+    let mask = query_flags(what_ref, local);
+    let mut selected = -1;
+    let filled = s.as_deref().filter(|s| !s.is_empty());
+    if let Some(s) = filled {
+        selected = resolve_query_index(s.current.get(), s.count.get(), what_ref, |id| {
+            s.index_of_id(id).unwrap_or(-1)
+        });
+    }
+    let Some(stack) = filled.filter(|_| selected != -1) else {
+        return write_defaults(
+            mask,
+            local,
+            out,
+            || winid(s.as_deref()),
+            || buffer_number_val(s.as_deref()),
+        );
+    };
+    let mut eidx = 0;
+    if let Some(idx_val) = what_ref.find("idx") {
+        let Some(n) = idx_val.as_number() else {
+            return 0;
+        };
+        eidx = n as i32;
+    }
+    let mut status = 1;
+    for bit in [1, 4, 8, 2, 16, 32, 64, 128, 256, 512, 1024, 2048] {
+        if status == 1 && (mask & bit) != 0 && (bit != 512 || local) {
+            status = match bit {
+                4 => i32::from(out.add_number(b"nr", selected.wrapping_add(1) as i64)),
+                8 => i32::from(out.add_number(b"winid", winid(Some(stack)) as i64)),
+                2 => {
+                    let list = value::List::alloc_new(-3);
+                    reovim_qf_export_errors(stack, selected, eidx, list);
+                    out.add_list(b"items", list);
+                    1
+                }
+                512 => i32::from(out.add_number(b"filewinid", filewinid_val(w, stack) as i64)),
+                1024 => {
+                    i32::from(out.add_number(b"qfbufnr", buffer_number_val(Some(stack)) as i64))
+                }
+                _ => {
+                    let written = stack.with_list(selected, |l| match bit {
+                        1 => i32::from(out.add_text(b"title", l.title())),
+                        16 => write_context(l, out),
+                        32 => i32::from(out.add_number(b"id", l.id as i64)),
+                        64 => write_entry_index(l, eidx, out),
+                        128 => i32::from(out.add_number(b"size", i64::from(l.count()))),
+                        256 => i32::from(out.add_number(b"changedtick", l.changed as i64)),
+                        2048 => write_callback(l, out),
+                        _ => unreachable!(),
+                    });
+                    let Some(written) = written else {
+                        break;
+                    };
+                    written
+                }
+            };
+        }
+    }
+    status
 }

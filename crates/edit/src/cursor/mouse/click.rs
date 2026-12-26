@@ -580,10 +580,7 @@ pub unsafe fn reovim_do_mouse(
                 .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix))
         {
             crate::command::ex_docmd_retired::do_cmdline_cmd(
-                if crate::cursor::curwin()
-                    .read(reovim_state::typed_refs::win::LLIST_REF)
-                    .is_null()
-                {
+                if crate::cursor::curwin().read(reovim_state::typed_refs::win::LLIST_REF) == 0 {
                     c".cc"
                 } else {
                     c".ll"

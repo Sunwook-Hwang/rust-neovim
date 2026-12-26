@@ -155,11 +155,9 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
         {
             return;
         }
-        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
-            *crate::value::window::host::current_win()
-        } else {
-            ptr::null_mut()
-        };
+        let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
+            .then(crate::value::window::host::curwin_id)
+            .flatten();
         crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all();
         let Some(file) = errorfile() else {
             return;
@@ -167,7 +165,7 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
         crate::filesystem::operations::os_remove(&file);
         let mut cmd = full_command(e.arg(), &file);
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
-        super::reovim_qf_increment_busy();
+        super::stacks::enter();
         let errorformat = reovim_base::option_values::ERRORFORMAT.read();
         let grepformat = reovim_base::option_values::GREPFORMAT.read();
         let format = if IDS[..2].contains(&e.cmdidx) {
@@ -189,25 +187,19 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
             command::title_of(e.line()).as_ptr().cast(),
             encoding,
         );
-        let mut s = *super::global();
-        assert!(!s.is_null());
-        if let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) {
-            s = properties::window_stack(live_win);
-        }
-        if !s.is_null() {
-            let l = (*s).current_list_ptr();
+        if let Some(s) = command::filled_stack(win) {
             if result >= 0 {
-                (*l).bump_changed();
+                s.with_current(|l| l.bump_changed());
             }
-            let id = (*l).contents.id;
+            let id = s.current_id();
             if au.is_some() {
                 event(true);
             }
             if result > 0 && e.forceit == 0 && window_state::reovim_qf_valid_id(win, id) {
-                jump::reovim_qf_jump_first(s, id, 0);
+                jump::reovim_qf_jump_first(&s, id, 0);
             }
         }
-        super::reovim_qf_decrement_busy();
+        super::stacks::leave();
         crate::filesystem::operations::os_remove(&file);
     }
 }

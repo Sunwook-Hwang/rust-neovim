@@ -633,10 +633,7 @@ pub(super) fn entry_buf_enter() {
 }
 
 pub(super) fn entry_first_error() {
-    // SAFETY: Jumping to the first quickfix error with NULL `qi` uses the global quickfix list.
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_qf_jump(ptr::null_mut(), 0, 0, 0);
-    }
+    crate::upcalls_features::reovim_upcall_feat_qf_jump(0, 0, 0);
 }
 
 pub(super) fn entry_diff_first_window() {

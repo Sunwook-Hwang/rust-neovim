@@ -11,6 +11,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::LiveBuffer;
 pub(super) const FLAGS: [i32; 6] = [128, 16, 5, 17, 4, 2];
@@ -179,36 +180,24 @@ pub(super) fn swap(b: *const c_void) -> bool {
         .and_then(|file| file.name())
         .is_some_and(|name| swap_name_needs_unload(name.to_bytes()))
 }
-pub(crate) fn wipe_stack(s: *mut Stack) {
-    // SAFETY: `s` is a valid quickfix/loclist `Stack*` on the editor main thread.
-    unsafe {
-        if (*s).buffer == 0 {
-            return;
-        }
-        let b = window::reovim_buflist_findnr((*s).buffer);
-        if !b.is_null()
-            && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .field(reovim_state::typed_refs::buf::WINDOWS)
-                == 0
-        {
-            let bare =
-                window::host::curwin_live_mut().filter(|win| win.as_ref().buffer().is_none());
-            let null = bare.is_some();
-            if let Some(mut win) = bare {
-                win.set_buffer(window::host::curbuf_live().map(LiveBuffer::raw));
-            }
-            window::close_buffer(
-                None,
-                reovim_base::typed_refs::LiveBufferMut::from_raw(b),
-                FLAGS[4],
-                false,
-                false,
-            );
-            (*s).buffer = 0;
-            if null && let Some(mut win) = window::host::curwin_live_mut() {
-                win.set_buffer(None);
-            }
-        }
+/// Wipes out the buffer that shows the stack, unless a window has it.
+pub(super) fn wipe_stack(s: &Stack) {
+    let Some(b) = BufferNumber::from(s.buffer.get()).get_mut() else {
+        return;
+    };
+    if b.read(reovim_state::typed_refs::buf::WINDOWS) != 0 {
+        return;
+    }
+    let bare = window::host::curwin_live_mut().filter(|win| win.as_ref().buffer().is_none());
+    let null = bare.is_some();
+    // `close_buffer()` needs a buffer in the current window.
+    if let Some(mut win) = bare {
+        win.set_buffer(window::host::curbuf_live().map(LiveBuffer::raw));
+    }
+    window::close_buffer(None, Some(b), FLAGS[4], false, false);
+    s.buffer.set(0);
+    if null && let Some(mut win) = window::host::curwin_live_mut() {
+        win.set_buffer(None);
     }
 }
 /// # Safety
@@ -216,14 +205,12 @@ pub(crate) fn wipe_stack(s: *mut Stack) {
 pub unsafe extern "C-unwind" fn reovim_qf_dummy_free_all() {
     super::reovim_qf_free_all(ptr::null_mut());
     for w in super::retired::all_tab_windows() {
-        super::reovim_qf_free_all(w.as_ptr());
+        if let Some(mut w) = w.id().and_then(WindowId::live_mut) {
+            super::free_window(&mut w);
+        }
     }
     super::render::scratch_release();
 }
-/// # Safety
-/// Native Quickfix supplies the live stack and canonical host.
-pub(crate) use wipe_stack as reovim_qf_dummy_wipe_stack_native;
-
 #[cfg(test)]
 mod tests {
     use super::*;

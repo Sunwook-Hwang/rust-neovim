@@ -1,6 +1,7 @@
 //! Command selection and public value validation call canonical Quickfix owners.
+use super::stacks;
 use super::{
-    List, Stack, StackHandle,
+    List, Stack,
     adjacent::{EntryNode, count_valid_entries, count_valid_index},
     buffer, control, lifecycle, properties, retired,
 };
@@ -10,8 +11,10 @@ use crate::{
     value::{self, Value, window},
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
 use std::ffi::CString;
+use std::rc::Rc;
 const IDS: [i32; 4] = [62, 228, 66, 234];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,35 +59,42 @@ fn format_invalid_action_msg(act: &[u8]) -> Option<std::ffi::CString> {
     std::ffi::CString::new(msg).ok()
 }
 
-/// The stack an Ex command works on: the location stack of the current window for `:l...`, else the
-/// quickfix stack. `None` when the window has no location stack, which `report` tells the user.
-pub(super) fn selected_stack(cmdidx: i32, report: bool) -> Option<StackHandle> {
+/// The stack that a command works on; `report` says that there is none.
+pub(super) fn selected_stack(cmdidx: i32, report: bool) -> Option<Rc<Stack>> {
     if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx) {
-        return StackHandle::new(retired::global_stack_ptr());
+        return Some(stacks::global());
     }
-    let stack = window::host::curwin_live()
-        .map(properties::window_stack)
-        .and_then(StackHandle::new);
+    let stack = window::host::curwin_live().and_then(properties::window_stack);
     if stack.is_none() && report {
         emit_error(QfCommandError::NoLoclist);
     }
     stack
 }
 
-/// The stack an Ex command fills and, for `:l...`, the window that owns it. A window without a
-/// location stack gets one.
-pub(super) fn allocated_stack(cmdidx: i32) -> (*mut Stack, *mut c_void) {
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx) {
-        let window = retired::current_win();
-        (lifecycle::reovim_qf_location(window), window)
-    } else {
-        (retired::global_stack_ptr(), ptr::null_mut())
+/// The stack that a command fills, and the window that it belongs to if it is a location stack.
+pub(super) fn allocated_stack(cmdidx: i32) -> (Rc<Stack>, Option<WindowId>) {
+    let window = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx)
+        .then(window::host::curwin_id)
+        .flatten();
+    (stack_to_fill(window), window)
+}
+
+/// The stack that a command has filled: none when the window is gone or its stack was freed.
+pub(super) fn filled_stack(window: Option<WindowId>) -> Option<Rc<Stack>> {
+    match window {
+        Some(window) => window.live().and_then(properties::window_stack),
+        None => Some(stacks::global()),
     }
+}
+
+/// The location stack of `window`, made when it has none, or without a window the global stack.
+pub(super) fn stack_to_fill(window: Option<WindowId>) -> Rc<Stack> {
+    window.map_or_else(stacks::global, lifecycle::reovim_qf_location)
 }
 
 /// Reads the current list of the stack that command `cmdidx` works on.
 fn current_list<R>(cmdidx: i32, read: impl FnOnce(&List) -> R) -> Option<R> {
-    selected_stack(cmdidx, false)?.with(|stack| stack.current_slot().map(read))
+    selected_stack(cmdidx, false)?.with_current(|list| read(list))
 }
 
 pub(crate) fn reovim_qf_command_size(cmdidx: i32) -> usize {
@@ -127,11 +137,9 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Val
             let list = (*ret).alloc_list(-3);
             if (quick || w.is_some())
                 && let Some(mut list) = list
-                && let Some(handle) = StackHandle::new(properties::stack_for_window(w))
+                && let Some(stack) = properties::stack_for_window(w)
             {
-                handle.with(|stack| {
-                    properties::reovim_qf_export_errors(stack, -1, 0, &mut list);
-                });
+                properties::reovim_qf_export_errors(&stack, -1, 0, &mut list);
             }
         } else {
             let result = (*ret).alloc_dict();
@@ -151,7 +159,7 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Val
     }
 }
 
-fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
+fn set(w: Option<WindowId>, args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setqflist`/`setloclist` builtin ABI.
     unsafe {
         let mut ret_mut = TypvalMut::from_mut(&mut *ret);
@@ -195,7 +203,7 @@ fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
             }
         }
         if title.is_null() {
-            title = if w.is_null() {
+            title = if w.is_none() {
                 c":setqflist()".as_ptr().cast()
             } else {
                 c":setloclist()".as_ptr().cast()
@@ -238,9 +246,9 @@ pub(crate) fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) 
     // SAFETY: `args` and `ret` follow Neovim `setloclist` builtin ABI.
     unsafe {
         TypvalMut::from_mut(&mut *ret).set_number(-1);
-        let w = window::reovim_find_win_by_nr_or_id(args);
-        if !w.is_null() {
-            set(w, args.add(1), ret);
+        let w = LiveWindow::from_raw(window::reovim_find_win_by_nr_or_id(args));
+        if let Some(w) = w.and_then(LiveWindow::id) {
+            set(Some(w), args.add(1), ret);
         }
     }
 }
@@ -249,19 +257,16 @@ pub(crate) fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) 
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setqflist` builtin ABI.
-    set(ptr::null_mut(), args, ret)
+    set(None, args, ret)
 }
 
 /// Asserts that `quickfix_busy` returned to zero on exit.
 pub extern "C" fn reovim_qf_command_busy() {
-    let busy = super::busy_count();
+    let busy = stacks::busy();
     if busy != 0 {
         let n = i64::from(busy);
         if let Ok(msg) = std::ffi::CString::new(format!("quickfix_busy not zero on exit: {n}")) {
             crate::message::emsg_cstr(&msg);
-        }
-        if super::abort_on_internal() {
-            std::process::abort();
         }
     }
 }
@@ -282,25 +287,18 @@ pub(crate) fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reovim_qf_command_initialize(
-    w: *mut c_void,
+    w: Option<WindowId>,
     file: *const u8,
     format: *mut u8,
     new: i32,
     title: *const u8,
     encoding: *mut u8,
 ) -> i32 {
-    let s = if w.is_null() {
-        retired::global_stack_ptr()
-    } else {
-        lifecycle::reovim_qf_location(w)
-    };
-    let current = retired::stack_ref(s)
-        .expect("quickfix stack must be non-null")
-        .current;
+    let s = stack_to_fill(w);
     let curbuf = window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
     control::reovim_qf_initialize(
-        s,
-        current,
+        &s,
+        s.current.get(),
         file,
         curbuf,
         ptr::null_mut(),
@@ -315,6 +313,24 @@ pub(crate) fn reovim_qf_command_initialize(
 
 /// The title of a list made by the command line `line`: `:<line>`, at most `IOSIZE` with its NUL.
 /// `:helpgrep` cuts its line at the language, `pat@en`, with a NUL: the title ends there.
+/// Reads 'errorfile' into a new quickfix list at startup; negative after an error.
+pub(crate) fn read_errorfile() -> i32 {
+    let errorfile = reovim_base::option_values::ERRORFILE.read();
+    let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+    let makeencoding = reovim_base::option_values::MAKEENCODING.read();
+    let mut title = [0u8; retired::IOSIZE];
+    let message = [b"cfile ", errorfile.to_bytes()].concat();
+    crate::message::copy_fixed_message(&mut title, &message);
+    reovim_qf_command_initialize(
+        None,
+        errorfile.as_ptr().cast(),
+        errorformat.as_ptr().cast_mut().cast(),
+        1,
+        title.as_ptr(),
+        makeencoding.as_ptr().cast_mut().cast(),
+    )
+}
+
 pub(super) fn title_of(line: &[u8]) -> CString {
     let end = line
         .iter()
@@ -331,7 +347,7 @@ pub fn reovim_qf_command_bottom(e: &mut ExCommand<'_>) {
     let Some(s) = selected_stack(e.cmdidx, true) else {
         return;
     };
-    if let Some(w) = properties::find_window_live(s.as_ptr())
+    if let Some(w) = properties::find_window(&s)
         && let Some(b) = w.buffer()
     {
         let n = b.line_count();
@@ -345,7 +361,7 @@ pub fn reovim_qf_command_close(e: &mut ExCommand<'_>) {
     let Some(s) = selected_stack(e.cmdidx, false) else {
         return;
     };
-    if let Some(w) = properties::find_window_live(s.as_ptr()) {
+    if let Some(w) = properties::find_window(&s) {
         window::frame::win_close(Some(w), false, false);
     }
 }
@@ -354,9 +370,8 @@ pub fn reovim_qf_command_window(e: &mut ExCommand<'_>) {
     let Some(s) = selected_stack(e.cmdidx, true) else {
         return;
     };
-    let shown = properties::find_window_live(s.as_ptr()).is_some();
-    let nothing_to_show =
-        s.with(|s| s.is_empty() || !s.current_slot().is_some_and(|list| list.is_valid()));
+    let shown = properties::find_window(&s).is_some();
+    let nothing_to_show = s.is_empty() || !s.with_current(|list| list.is_valid()).unwrap_or(false);
     match (nothing_to_show, shown) {
         (true, true) => reovim_qf_command_close(e),
         (false, false) => super::open::reovim_qf_open(e),

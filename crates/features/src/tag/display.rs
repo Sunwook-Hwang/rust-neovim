@@ -463,7 +463,7 @@ pub(super) fn set_location_list(tag: &CStr, matches: &TagMatches) {
     });
     title.push(0);
     crate::quickfix::lifecycle::reovim_qf_set_errors(
-        crate::value::window::host::curwin().as_ptr(),
+        crate::value::window::host::curwin_id(),
         list.as_ptr(),
         i32::from(b' '),
         title.as_mut_ptr(),

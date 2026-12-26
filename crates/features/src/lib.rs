@@ -117,32 +117,23 @@ pub mod upcall_exports {
         qf::lifecycle::reovim_qf_mark(copy_id)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_init")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_init(
-        wp: *mut c_void,
-        efile: *const u8,
-        errorformat: *mut u8,
-        newlist: i32,
-        qf_title: *const u8,
-        enc: *mut u8,
-    ) -> i32 {
-        qf::command::reovim_qf_command_initialize(wp, efile, errorformat, newlist, qf_title, enc)
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_init() -> i32 {
+        qf::command::read_errorfile()
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_resize_stack")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_resize_stack(n: i32) {
         qf::reovim_qf_resize_global(n)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ll_resize_stack")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(wp: *mut c_void, n: i32) {
-        qf::window_state::reovim_qf_resize_location(wp, n);
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(
+        window: reovim_state::typed_refs::LiveWindow<'_>,
+        n: i32,
+    ) {
+        qf::window_state::reovim_qf_resize_location(window, n);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_jump")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_jump(
-        qi: *mut c_void,
-        dir: i32,
-        errornr: i32,
-        forceit: i32,
-    ) {
-        qf::jump::reovim_qf_jump(qi.cast(), dir, errornr, forceit);
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_jump(dir: i32, errornr: i32, forceit: i32) {
+        qf::jump::jump_quickfix(dir, errornr, forceit);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_stack_get_bufnr")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
@@ -189,14 +180,14 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_mark_adjust")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
-        buf: *mut c_void,
-        wp: *mut c_void,
+        buffer: reovim_state::typed_refs::LiveBuffer<'_>,
+        window: Option<reovim_state::typed_refs::LiveWindow<'_>>,
         line1: i32,
         line2: i32,
         amount: i32,
         amount_after: i32,
     ) -> bool {
-        qf::window_state::reovim_qf_adjust(buf, wp, line1, line2, amount, amount_after)
+        qf::window_state::reovim_qf_adjust(buffer, window, line1, line2, amount, amount_after)
     }
 
     // --- F5: completion ---

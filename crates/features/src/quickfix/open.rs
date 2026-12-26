@@ -1,5 +1,5 @@
 //! Quickfix window creation and file-window selection preserve live editor state.
-use super::{Stack, StackHandle, buffer, command, lifecycle, properties, retired, window_state};
+use super::{Stack, StackKind, buffer, command, properties, retired, stacks, window_state};
 use crate::{
     ex_command::ExCommand,
     options::{
@@ -13,7 +13,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::arena::TabpageId;
+use reovim_base::arena::{TabpageId, WindowId};
 use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveWindow, win};
 
 const USE_LAST: u32 = 32;
@@ -86,12 +86,8 @@ pub fn reovim_qf_open_find_normal() -> *mut c_void {
         .map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
-fn find_qf_window<'a>(s: &Stack) -> Option<LiveWindow<'a>> {
-    properties::find_window_live(s)
-}
-
 fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
-    let Some(win) = find_qf_window(s) else {
+    let Some(win) = properties::find_window(s) else {
         return 0;
     };
     let tabline_height = window::reovim_tabline_height();
@@ -163,13 +159,16 @@ fn find_location_target_win<'a>(number: i32) -> Option<LiveWindow<'a>> {
 pub(crate) fn reovim_qf_open_location_file(
     p: Option<LiveWindow<'_>>,
     number: i32,
-    reference: *mut Stack,
+    reference: Option<&Stack>,
 ) {
     let target = p.or_else(|| find_location_target_win(number));
-    let p = target.map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    let target_id = target.and_then(LiveWindow::id);
     window::frame::win_goto(target);
-    if target.is_none_or(|w| retired::win_ll(w).is_null()) && !reference.is_null() {
-        lifecycle::reovim_qf_set_location(p, reference);
+    if let Some(stack) = reference
+        && let Some(mut w) = target_id.and_then(WindowId::live_mut)
+        && stacks::of_window(w.as_ref()) == 0
+    {
+        stacks::keep(&mut w, stacks::WIN_LLIST, stack);
     }
 }
 
@@ -184,7 +183,7 @@ fn find_quick_file_target<'a>(number: i32) -> Option<LiveWindow<'a>> {
         w = w.prev().or_else(host::lastwin_live)?;
         if w.buffer()
             .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
-            && w.read(win::LLIST_REF).is_null()
+            && stacks::shown_in(w) == 0
         {
             if host::switchbuf_flags_val() & USE_LAST != 0
                 && let Some(prev) = host::prevwin_live()
@@ -216,19 +215,19 @@ pub fn reovim_qf_open_quick_file(number: i32) {
 /// Opens a split window for jumping to a quickfix/location-list entry.
 /// Returns the emptied 'switchbuf', or `None` when no window could be opened.
 pub(crate) fn reovim_qf_open_file(
-    reference: *mut Stack,
+    reference: Option<&Stack>,
 ) -> Option<reovim_base::option_text::OverriddenOption> {
-    let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
+    let flags = 0x80 | if reference.is_none() { 0 } else { 0x100 };
     if window::reovim_win_split(0, flags) == 0 {
         return None;
     }
     let blanked = reovim_base::option_values::SWITCHBUF.blank();
     reovim_base::editor_globals::SWB_FLAGS.set(0);
     reset();
-    if !reference.is_null()
-        && let Some(curwin) = host::curwin_live()
+    if let Some(stack) = reference
+        && let Some(mut curwin) = host::curwin_live_mut()
     {
-        lifecycle::reovim_qf_set_location(curwin.as_ptr(), reference);
+        stacks::keep(&mut curwin, stacks::WIN_LLIST, stack);
     }
     Some(blanked)
 }
@@ -270,23 +269,22 @@ fn set_options() {
     set_local_option(K_OPT_FOLDMETHOD, Some(c"manual"));
 }
 
-fn open_new(s: *mut Stack, height: i32) -> i32 {
+fn open_new(s: &Stack, height: i32) -> i32 {
     let old = host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
     let tab = reovim_base::live_state::current_tab();
     let previous = old;
     // SAFETY: Caller supplies a live `Stack*` and editor window/buffer/option globals are live on the main thread.
     unsafe {
         let b = window_state::reovim_qf_find_buffer(s);
-        let flags = qf_split_flags(*host::split_modifiers() != 0, (*s).kind == 0);
+        let flags = qf_split_flags(*host::split_modifiers() != 0, s.kind == StackKind::Global);
         if window::reovim_win_split(height, flags) == 0 {
             return 0;
         }
         reset();
-        if (*s).kind == 1
+        if s.kind == StackKind::Location
             && let Some(mut curwin) = host::curwin_live_mut()
         {
-            curwin.write(win::LLIST_REF, s.cast());
-            (*s).refs += 1;
+            stacks::keep(&mut curwin, win::LLIST_REF, s);
         }
         let ecmd_win = if old == host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr) {
             old
@@ -310,7 +308,7 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
         if b.is_null()
             && let Some(curbuf) = host::curbuf_live()
         {
-            (*s).buffer = curbuf.number();
+            s.buffer.set(curbuf.number());
         }
         if !host::curbuf_live().is_some_and(|cur| cur.has_type(BufferTypeKind::Quickfix)) {
             set_options();
@@ -333,10 +331,10 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
 
 /// `:copen` and `:lopen`.
 pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
-    let Some(s) = command::selected_stack(e.cmdidx, true).map(StackHandle::as_ptr) else {
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
         return;
     };
-    super::reovim_qf_increment_busy();
+    super::stacks::enter();
     // SAFETY: `s` is a live `Stack*` on the editor main thread.
     unsafe {
         let has_addr = e.addr_count != 0;
@@ -344,19 +342,19 @@ pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         let mut status = 0;
         if host::tab_modifier_val() == 0 {
-            status = goto_quickfix(&*s, has_addr, height, *host::split_modifiers() & 2 != 0);
+            status = goto_quickfix(&s, has_addr, height, *host::split_modifiers() & 2 != 0);
         }
-        if status == 0 && open_new(s, height) == 0 {
-            super::reovim_qf_decrement_busy();
+        if status == 0 && open_new(&s, height) == 0 {
+            super::stacks::leave();
             return;
         }
-        let l = (*s).current_list_ptr();
-        buffer::reovim_qf_buffer_title(l);
-        let line = (*l).contents.index;
+        let list = s.current_place();
+        buffer::reovim_qf_buffer_title(list.as_ref());
+        let line = s.with_current(|l| l.index).unwrap_or(0);
         let buf_ptr = host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
         let win_handle = host::curwin_live().map_or(0, LiveWindow::handle);
-        buffer::reovim_qf_buffer_fill(l, buf_ptr, None, win_handle);
-        super::reovim_qf_decrement_busy();
+        buffer::reovim_qf_buffer_fill(list.as_ref(), buf_ptr, None, win_handle);
+        super::stacks::leave();
         if let Some(mut curwin) = host::curwin_live_mut() {
             let mut pos = curwin.as_ref().read(win::CURSOR);
             pos.line = line;

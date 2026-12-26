@@ -3228,7 +3228,7 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
             new_win.write(pos_off, old_win.read(pos_off));
         }
         if flags & super::SPLIT_NEWLOC != 0 {
-            new_win.write(win::LLIST_REF, ptr::null_mut());
+            new_win.write(win::LLIST_REF, 0);
         } else {
             eval_retired::reovim_window_copy_loclist(old, new);
         }

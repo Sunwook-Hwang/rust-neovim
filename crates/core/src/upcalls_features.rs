@@ -141,20 +141,17 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_init(
-        wp: *mut c_void,
-        efile: *const u8,
-        errorformat: *mut u8,
-        newlist: i32,
-        qf_title: *const u8,
-        enc: *mut u8,
-    ) -> i32;
+    /// Reads 'errorfile' into a new quickfix list at startup (`-q`); negative after an error.
+    pub safe fn reovim_upcall_feat_qf_init() -> i32;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_resize_stack(n: i32);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ll_resize_stack(wp: *mut c_void, n: i32);
+    pub safe fn reovim_upcall_feat_qf_ll_resize_stack(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        n: i32,
+    );
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_jump(qi: *mut c_void, dir: i32, errornr: i32, forceit: i32);
+    pub safe fn reovim_upcall_feat_qf_jump(dir: i32, errornr: i32, forceit: i32);
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32;
     #[cfg(not(test))]
@@ -176,9 +173,9 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_init_stack();
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_mark_adjust(
-        buf: *mut c_void,
-        wp: *mut c_void,
+    pub safe fn reovim_upcall_feat_qf_mark_adjust(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
         line1: i32,
         line2: i32,
         amount: i32,
@@ -572,25 +569,16 @@ mod test_stubs {
     pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(_: i32) -> bool {
         false
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_init(
-        _: *mut c_void,
-        _: *const u8,
-        _: *mut u8,
-        _: i32,
-        _: *const u8,
-        _: *mut u8,
-    ) -> i32 {
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_init() -> i32 {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_resize_stack(_: i32) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(_: *mut c_void, _: i32) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_jump(
-        _: *mut c_void,
-        _: i32,
-        _: i32,
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
         _: i32,
     ) {
     }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_jump(_: i32, _: i32, _: i32) {}
     pub extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
         0
     }
@@ -617,9 +605,9 @@ mod test_stubs {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_init_stack() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
-        _: *mut c_void,
-        _: *mut c_void,
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
+        _: reovim_base::typed_refs::LiveBuffer<'_>,
+        _: Option<reovim_base::typed_refs::LiveWindow<'_>>,
         _: i32,
         _: i32,
         _: i32,

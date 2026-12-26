@@ -128,8 +128,6 @@ fn jumps(cmd: i32, group: usize) -> bool {
 pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
-        let mut s = *super::global();
-        assert!(!s.is_null());
         if !pre(e.cmdidx, 0, false) {
             return;
         }
@@ -159,12 +157,10 @@ pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
         } else {
             makeencoding.as_ptr().cast_mut().cast()
         };
-        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
-            *crate::value::window::host::current_win()
-        } else {
-            ptr::null_mut()
-        };
-        super::reovim_qf_increment_busy();
+        let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
+            .then(crate::value::window::host::curwin_id)
+            .flatten();
+        super::stacks::enter();
         let result = command::reovim_qf_command_initialize(
             win,
             reovim_base::option_values::ERRORFILE.read().as_ptr().cast(),
@@ -177,24 +173,19 @@ pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
             command::title_of(e.line()).as_ptr().cast(),
             encoding,
         );
-        if let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) {
-            s = properties::window_stack(live_win);
-            if s.is_null() {
-                super::reovim_qf_decrement_busy();
-                return;
-            }
+        let Some(s) = command::filled_stack(win) else {
+            super::stacks::leave();
+            return;
+        };
+        if result >= 0 {
+            s.with_current(|l| l.bump_changed());
         }
-        if result >= 0
-            && let Some(l) = (*s).current_slot_mut()
-        {
-            l.bump_changed();
-        }
-        let id = (*s).current_slot().map_or(0, |l| l.id);
+        let id = s.current_id();
         apply(e.cmdidx, 0, true, false);
         if result > 0 && jumps(e.cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, e.forceit);
+            jump::reovim_qf_jump_first(&s, id, e.forceit);
         }
-        super::reovim_qf_decrement_busy();
+        super::stacks::leave();
     }
 }
 fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::BufferRef> {
@@ -250,10 +241,10 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
             format_buffer_title(io_buf, typed.to_bytes(), short_bytes);
             title = io;
         }
-        super::reovim_qf_increment_busy();
+        super::stacks::enter();
         let mut result = control::reovim_qf_initialize(
-            s,
-            (*s).current,
+            &s,
+            s.current.get(),
             ptr::null(),
             b,
             ptr::null_mut(),
@@ -268,16 +259,14 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
             title,
             ptr::null_mut(),
         );
-        if (*s).count <= 0 {
-            super::reovim_qf_decrement_busy();
+        if s.is_empty() {
+            super::stacks::leave();
             return;
         }
-        if result >= 0
-            && let Some(l) = (*s).current_slot_mut()
-        {
-            l.bump_changed();
+        if result >= 0 {
+            s.with_current(|l| l.bump_changed());
         }
-        let id = (*s).current_slot().map_or(0, |l| l.id);
+        let id = s.current_id();
         let previous = *crate::value::window::host::current_buf();
         if name(e.cmdidx, 1).is_some() {
             apply(e.cmdidx, 1, true, true);
@@ -286,54 +275,49 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
             }
         }
         if result > 0 && jumps(e.cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, e.forceit);
+            jump::reovim_qf_jump_first(&s, id, e.forceit);
         }
-        super::reovim_qf_decrement_busy();
+        super::stacks::leave();
     }
 }
 fn expr_core(e: &ExCommand<'_>, tv: &mut Value) -> i32 {
-    // SAFETY: the stack of the command and `tv` are live.
-    unsafe {
-        let (s, win) = command::allocated_stack(e.cmdidx);
-        if !is_valid_expr_value(tv.kind, !tv.text_ptr().is_null()) {
-            intake_error(3);
-            return 0;
-        }
-        super::reovim_qf_increment_busy();
-        let result = control::reovim_qf_initialize(
-            s,
-            (*s).current,
-            ptr::null(),
-            ptr::null_mut(),
-            tv,
-            reovim_base::option_values::ERRORFORMAT
-                .read()
-                .as_ptr()
-                .cast_mut()
-                .cast(),
-            new_list(e.cmdidx, 2),
-            0,
-            0,
-            command::title_of(e.line()).as_ptr().cast(),
-            ptr::null_mut(),
-        );
-        if (*s).count <= 0 {
-            super::reovim_qf_decrement_busy();
-            return 0;
-        }
-        if result >= 0
-            && let Some(l) = (*s).current_slot_mut()
-        {
-            l.bump_changed();
-        }
-        let id = (*s).current_slot().map_or(0, |l| l.id);
-        apply(e.cmdidx, 2, true, true);
-        if result > 0 && jumps(e.cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, e.forceit);
-        }
-        super::reovim_qf_decrement_busy();
-        1
+    let (s, win) = command::allocated_stack(e.cmdidx);
+    if !is_valid_expr_value(tv.kind, !tv.text_ptr().is_null()) {
+        intake_error(3);
+        return 0;
     }
+    super::stacks::enter();
+    let result = control::reovim_qf_initialize(
+        &s,
+        s.current.get(),
+        ptr::null(),
+        ptr::null_mut(),
+        tv,
+        reovim_base::option_values::ERRORFORMAT
+            .read()
+            .as_ptr()
+            .cast_mut()
+            .cast(),
+        new_list(e.cmdidx, 2),
+        0,
+        0,
+        command::title_of(e.line()).as_ptr().cast(),
+        ptr::null_mut(),
+    );
+    if s.is_empty() {
+        super::stacks::leave();
+        return 0;
+    }
+    if result >= 0 {
+        s.with_current(|l| l.bump_changed());
+    }
+    let id = s.current_id();
+    apply(e.cmdidx, 2, true, true);
+    if result > 0 && jumps(e.cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
+        jump::reovim_qf_jump_first(&s, id, e.forceit);
+    }
+    super::stacks::leave();
+    1
 }
 /// `:cexpr`, `:cgetexpr`, `:caddexpr` and their `:l...` forms.
 pub fn reovim_qf_intake_expr(e: &mut ExCommand<'_>) {

@@ -1,5 +1,5 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
-use super::{Entry, EntryKey, ListHandle, StackHandle, command, render, retired};
+use super::{Entry, EntryKey, Stack, command, render, retired};
 use crate::{ex_command::ExCommand, message, text, value::window};
 use core::ffi::{CStr, c_void};
 use reovim_base::buffer_store::BufferNumber;
@@ -220,10 +220,10 @@ fn list_entry(shown: &ShownEntry, text: &[u8], selected: bool) {
 pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
     // SAFETY: The selected stack and the list it shows are live on the editor main thread.
     unsafe {
-        let Some(s) = command::selected_stack(e.cmdidx, true).map(StackHandle::as_ptr) else {
+        let Some(s) = command::selected_stack(e.cmdidx, true) else {
             return;
         };
-        if (&*s).current_list().is_none_or(|list| list.is_empty()) {
+        if s.has_no_entries() {
             crate::message::emsg_cstr(c"E42: No Errors");
             return;
         }
@@ -238,9 +238,9 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
             return;
         };
         let (first, last) = (range.first.unwrap_or(1), range.last.unwrap_or(-1));
-        let l = (*s).current_list_ptr();
-        let (first, last) =
-            resolve_list_range(plus, first, last, (*l).contents.index, (*l).count());
+        let l = s.current_place().unwrap_or_default();
+        let (index, count, none_valid) = l.with(|l| (l.index, l.count(), l.none_valid));
+        let (first, last) = resolve_list_range(plus, first, last, index, count);
         // The names of all buffers, but not those that are already short.
         crate::fileio::retired::c_shorten_fnames(0);
         let (file_hl, sep_hl, line_hl) = retired::hl_id_ptrs();
@@ -257,9 +257,8 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
                 id
             };
         }
-        let all = e.forceit != 0 || (*l).contents.none_valid;
+        let all = e.forceit != 0 || none_valid;
         message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        let l = ListHandle::new(&mut *l);
         let mut text = render::ScratchBuf::take();
         // A user interface in Lua sees the messages and can change the list.
         let start = l.with(|l| (l.id, l.freed));
@@ -287,9 +286,9 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
 }
 /// Prints the quickfix jump status line after jumping to entry `e` at 1-based `index`.
 pub(super) fn reovim_qf_display_jump(
-    s: StackHandle,
+    s: &Stack,
     index: i32,
-    e: EntryKey,
+    e: &EntryKey,
     old: *const c_void,
     line: i32,
 ) {
@@ -304,7 +303,7 @@ pub(super) fn reovim_qf_display_jump(
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }
         }
-        let count = s.with(|stack| stack.current_slot().map_or(0, |l| l.count()));
+        let count = s.with_current(|l| l.count()).unwrap_or(0);
         // The redraw evaluates expressions of the user, which can free the entry.
         let there = e.with(|e| {
             let mut header = [0u8; retired::IOSIZE];

@@ -1,21 +1,29 @@
 //! Buffer replacement/append and window state preserve live autocmd boundaries.
-use super::{EntryKey, List, ListHandle, Stack, properties, render, retired, window_state};
+use super::{
+    EntryKey, ListHandle, Stack, StackKind, properties, render, retired, stacks, window_state,
+};
 use crate::options::field;
 use crate::{
     storage::memline::Lines,
     value::{abi_types::AutoCommandSave, mbyte::Position},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow};
 fn lines(b: *mut c_void) -> *mut Lines {
     field(b, crate::storage::memline::LINES_OFFSET)
 }
-/// Updates `w:quickfix_title` from the active quickfix list title, if present.
-pub(crate) fn reovim_qf_buffer_title(l: *const List) {
-    // SAFETY: Caller passes null or a valid `List` on the editor main thread.
-    unsafe {
-        if let Some(title) = l.as_ref().and_then(|l| l.title()) {
+/// Tells the current window the title of the list in `w:quickfix_title`.
+pub(super) fn reovim_qf_buffer_title(list: Option<&ListHandle>) {
+    // A copy: somebody can watch the variable.
+    let title = list.and_then(|list| list.with(|l| l.title().map(CStr::to_owned)));
+    if let Some(title) = title {
+        // SAFETY: both texts end in a NUL and live until the call returns, which copies them.
+        unsafe {
             retired::set_internal_string_var(
                 c"w:quickfix_title".as_ptr().cast(),
                 title.as_ptr().cast_mut().cast(),
@@ -64,61 +72,54 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
             .cast();
     }
 }
-/// Updates the quickfix window cursor position when the active list entry changed.
-pub(crate) fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
-    let n = super::StackHandle::new(s)
-        .and_then(|h| h.with(|st| st.current_slot().map(|l| l.index)))
-        .unwrap_or(0);
-    let Some(live) = properties::find_window_live(s) else {
+/// Shows the current entry of `s` in its window; false without a window.
+pub(crate) fn reovim_qf_buffer_position(s: &Stack, old: i32) -> bool {
+    let n = s.with_current(|l| l.index).unwrap_or(0);
+    let Some(live) = properties::find_window(s) else {
         return false;
     };
     if live.buffer().is_some_and(|b| n <= b.line_count()) && old != n {
-        let w = live.as_ptr();
-        // SAFETY: `w` is the live window found above; no other borrow of its fields is held here.
-        if let Some(mut win) = unsafe { reovim_state::typed_refs::LiveWindowMut::from_raw(w) } {
+        if let Some(mut win) = live.id().and_then(WindowId::live_mut) {
             win.write(reovim_state::typed_refs::win::REDRAW_TOP, old.min(n));
             win.write(reovim_state::typed_refs::win::REDRAW_BOT, old.max(n));
         }
-        reovim_qf_buffer_goto(w, n);
+        reovim_qf_buffer_goto(live.as_ptr(), n);
     }
     true
 }
-/// Refreshes `w:quickfix_title` across all windows showing `s`.
-pub(crate) fn reovim_qf_buffer_titles(s: *mut Stack) {
-    // SAFETY: `s` is a valid `Stack` and tabpage/window chains are live on the editor thread.
-    unsafe {
-        let l = (*s).current_list_ptr();
-        // A watcher of `w:` can close windows.
-        let shown: Vec<i32> = retired::all_tab_windows()
-            .filter(|&w| properties::reovim_qf_is_window(w, s) != 0)
-            .map(LiveWindow::handle)
-            .collect();
-        for handle in shown {
-            let w = crate::value::window::reovim_win_id2wp(handle);
-            if w.is_null() {
-                continue;
-            }
-            let current = crate::value::window::host::current_win();
-            let saved = LiveWindow::from_raw(*current).map_or(0, LiveWindow::handle);
-            *current = w;
-            reovim_qf_buffer_title(l);
-            if *current != w {
-                continue;
-            }
-            // Without the window from before, this one stays the current one.
-            let saved = crate::value::window::reovim_win_id2wp(saved);
-            if saved.is_null() {
-                *crate::value::window::host::current_buf() = LiveWindow::from_raw(w)
-                    .and_then(LiveWindow::buffer)
-                    .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-            } else {
-                *current = saved;
-            }
+/// Gives each window that shows `s` the title of its current list.
+pub(crate) fn reovim_qf_buffer_titles(s: &Stack) {
+    use crate::value::window::host;
+    let list = s.current_place();
+    let shown: Vec<WindowId> = retired::all_tab_windows()
+        .filter(|&w| properties::reovim_qf_is_window(w, s))
+        .filter_map(LiveWindow::id)
+        .collect();
+    for window in shown {
+        let Some(w) = window.live() else {
+            continue;
+        };
+        let saved = host::curwin_id();
+        host::set_current_win(w.as_ptr());
+        reovim_qf_buffer_title(list.as_ref());
+        if host::curwin_id() != Some(window) {
+            continue;
+        }
+        if let Some(saved) = saved.and_then(WindowId::live) {
+            host::set_current_win(saved.as_ptr());
+        } else {
+            let buffer = window.live().and_then(LiveWindow::buffer);
+            host::set_current_buffer(buffer.map(LiveBuffer::raw));
         }
     }
 }
 /// Populates or appends rendered quickfix entries into buffer `b`.
-pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<EntryKey>, win: i32) {
+pub(super) fn reovim_qf_buffer_fill(
+    list: Option<&ListHandle>,
+    b: *mut c_void,
+    old: Option<EntryKey>,
+    win: i32,
+) {
     // SAFETY: Caller passes valid quickfix list and buffer pointers on the editor thread.
     unsafe {
         let key = reovim_base::editor_globals::key_typed();
@@ -149,10 +150,7 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
             }
             retired::u_clearallandblockfree(*crate::value::window::host::current_buf());
         }
-        if let Some(l) = l.as_mut()
-            && !l.is_empty()
-        {
-            let l = ListHandle::new(l);
+        if let Some(l) = list.filter(|list| list.with(|l| !l.is_empty())) {
             let mut directory = [0u8; 4096];
             let mut n = if old.is_none() {
                 0
@@ -161,11 +159,11 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
             };
             let custom = render::reovim_qf_render_callback(l, win, n + 1);
             // 'quickfixtextfunc' and messages can change the list: it is looked at again.
-            let mut at = match old {
+            let mut at = match &old {
                 None => Some(0),
-                Some(old) => old
-                    .is_there()
-                    .then(|| old.at + usize::from(l.with(|l| old.at + 1 < l.entries().len()))),
+                Some(old) => old.is_there().then(|| {
+                    old.mark.at + usize::from(l.with(|l| old.mark.at + 1 < l.entries().len()))
+                }),
             };
             let mut custom_texts = custom.as_ref().map(|list| list.iter());
             let mut previous = -1;
@@ -240,7 +238,7 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
 }
 /// Re-renders or incrementally updates the quickfix buffer associated with `s`.
 /// Only what comes after `old` is added, when that entry is still there.
-pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
+pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
     // SAFETY: Caller passes a valid `Stack` and optional previous tail `Entry` on the editor thread.
     unsafe {
         let b = window_state::reovim_qf_find_buffer(s);
@@ -252,18 +250,18 @@ pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
         let old_end = crate::storage::memline::buf_line_len(buffer, old_count);
         let old_bytes = retired::get_region_bytecount(buffer, 1, old_count, 0, old_end);
         let mut winid = 0;
-        if (*s).kind == 1 {
+        if s.kind == StackKind::Location {
             let w = crate::value::window::host::curwin_live()
-                .filter(|&cur| retired::win_ll(cur) == s)
-                .or_else(|| properties::find_file_window_live(s))
-                .or_else(|| properties::find_window_live(s));
+                .filter(|&cur| stacks::of_window(cur) == s.number)
+                .or_else(|| properties::find_file_window(s))
+                .or_else(|| properties::find_window(s));
             let Some(w) = w else {
                 return;
             };
             winid = w.handle();
         }
-        super::reovim_qf_increment_busy();
-        let old = old.filter(|old| old.is_there());
+        super::stacks::enter();
+        let old = old.filter(EntryKey::is_there);
         let mut save = AutoCommandSave::default();
         if old.is_none() {
             crate::autocmd::context::aucmd_prepbuf(&raw mut save, b);
@@ -271,13 +269,13 @@ pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
         let number = BufferNumber::of_opt(LiveBuffer::from_raw(b));
         reovim_qf_buffer_titles(s);
         if number.is_live() {
-            reovim_qf_buffer_fill((*s).current_list_ptr(), b, old, winid);
+            reovim_qf_buffer_fill(s.current_place().as_ref(), b, old.clone(), winid);
         }
         if !number.is_live() {
             if old.is_none() {
                 crate::autocmd::context::aucmd_restbuf(&raw mut save);
             }
-            super::reovim_qf_decrement_busy();
+            super::stacks::leave();
             return;
         }
         let new_count = (*lines(b)).count();
@@ -326,20 +324,15 @@ pub(super) fn reovim_qf_buffer_update(s: *mut Stack, old: Option<EntryKey>) {
             reovim_qf_buffer_position(s, 0);
             crate::autocmd::context::aucmd_restbuf(&raw mut save);
         }
-        let w = properties::reovim_qf_find_window(s);
-        if !w.is_null()
-            && old_count
-                < *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::BOTLINE)
+        if properties::find_window(s)
+            .is_some_and(|w| old_count < w.read(reovim_state::typed_refs::win::BOTLINE))
         {
             retired::redraw_buf_later(
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),
                 40,
             );
         }
-        super::reovim_qf_decrement_busy();
+        super::stacks::leave();
     }
 }
-pub(crate) use self::reovim_qf_buffer_position as reovim_qf_buffer_position_native;
-pub(crate) use self::reovim_qf_buffer_titles as reovim_qf_buffer_titles_native;
 pub(super) use self::reovim_qf_buffer_update as reovim_qf_buffer_update_native;

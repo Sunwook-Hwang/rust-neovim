@@ -1,6 +1,6 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
-    Entry, EntryKey, HeldValue, List, ListHandle,
+    Entry, EntryMark, HeldValue, List, ListHandle,
     input::{LineStatus, State},
     parser::{self, Fields, Format},
     retired,
@@ -195,7 +195,7 @@ fn name_in_list_directory(list: &mut List, name: &CStr) -> Option<CString> {
 /// The number of the buffer for the file `name`, made when there is none; 0 without a name.
 ///
 /// To make a buffer runs autocommands, which can change the list.
-fn file_number(list: ListHandle, in_directory: bool, name: Option<&CStr>) -> i32 {
+fn file_number(list: &ListHandle, in_directory: bool, name: Option<&CStr>) -> i32 {
     let Some(name) = name.filter(|name| !name.is_empty()) else {
         return 0;
     };
@@ -219,7 +219,7 @@ fn file_number(list: ListHandle, in_directory: bool, name: Option<&CStr>) -> i32
 }
 
 /// What a buffer with an entry in `list` notes: 1 for a quickfix list, 2 for a location list.
-fn entry_flag(list: ListHandle) -> i32 {
+fn entry_flag(list: &ListHandle) -> i32 {
     if list.with(|list| list.kind) == 0 {
         1
     } else {
@@ -272,7 +272,7 @@ fn filename<'a>(pushed: &'a Option<CString>, f: &'a Fields) -> Option<&'a CStr> 
 }
 
 /// Adds a `%C` or `%Z` line to the last entry of the list.
-fn multiline(code: i32, list: ListHandle, f: &Fields) -> ParsedLine {
+fn multiline(code: i32, list: &ListHandle, f: &Fields) -> ParsedLine {
     if !list.with(|list| list.ignore) {
         let merged = list.with(|list| {
             let last = list.entries.len().checked_sub(1)?;
@@ -284,7 +284,7 @@ fn multiline(code: i32, list: ListHandle, f: &Fields) -> ParsedLine {
                 e.text = CString::new(text).expect("two texts without a NUL");
             }
             merge_multiline_metadata(e, f, |ch| crate::unicode::CHARTAB.is_printable(ch));
-            Some((e.buffer, EntryKey::new(list, last)))
+            Some((e.buffer, EntryMark::new(list, last)))
         });
         let Some((buffer, e)) = merged else {
             return ParsedLine::Failed;
@@ -293,7 +293,11 @@ fn multiline(code: i32, list: ListHandle, f: &Fields) -> ParsedLine {
             // The autocommands of a new buffer can free the entry.
             let file = list.with(|list| pushed_file(list, f));
             let number = file_number(list, true, filename(&file, f));
-            e.with(|e| e.buffer = number);
+            list.with(|list| {
+                if e.is_in(list) {
+                    list.entries[e.at].buffer = number;
+                }
+            });
         }
     }
     if code == b'Z' as i32 {
@@ -306,7 +310,7 @@ fn multiline(code: i32, list: ListHandle, f: &Fields) -> ParsedLine {
     ParsedLine::Ignored
 }
 fn line(
-    list: ListHandle,
+    list: &ListHandle,
     mut text: *mut u8,
     mut len: usize,
     formats: &mut [Format],
@@ -425,7 +429,7 @@ pub(super) struct NewEntry<'a> {
 ///
 /// This can make a buffer, and its autocommands can change the list: the entry goes to what is in
 /// the place of the list then.
-pub(super) fn reovim_qf_add_entry(list: ListHandle, new: NewEntry<'_>) {
+pub(super) fn reovim_qf_add_entry(list: &ListHandle, new: NewEntry<'_>) {
     let (number, buffer) = if new.buffer != 0 {
         let mut buffer = BufferNumber::from(new.buffer).get_mut();
         if let Some(b) = &mut buffer {
@@ -476,7 +480,7 @@ pub(super) fn reovim_qf_add_entry(list: ListHandle, new: NewEntry<'_>) {
     });
 }
 pub(super) fn reovim_qf_process_line(
-    list: ListHandle,
+    list: &ListHandle,
     formats: &mut [Format],
     s: &mut State,
     f: &mut Fields,

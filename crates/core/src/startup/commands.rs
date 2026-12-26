@@ -10,7 +10,6 @@ use crate::{
     upcalls_runtime::reovim_upcall_rt_estack_pop as estack_pop, value::abi_types::ScriptContext,
 };
 use core::ffi::{CStr, c_int};
-use core::ptr;
 
 pub(super) fn execute_env(env: &CStr) -> c_int {
     // SAFETY: `env` is a valid NUL-terminated environment variable name on the main thread.
@@ -86,7 +85,7 @@ pub(super) fn exe_commands(params: &StartupParams) {
             reovim_base::editor_globals::set_msg_scroll(0);
         }
         if quickfix {
-            qf_jump(ptr::null_mut(), 0, 0, 0);
+            qf_jump(0, 0, 0);
         }
         host::startup_time_msg(c"executing command arguments");
     }

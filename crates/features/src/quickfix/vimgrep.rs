@@ -1,5 +1,7 @@
 //! Internal grep keeps file loading, matching, list invalidation and jump ownership connected.
-use super::{ListHandle, Stack, buffer, command, dummy, flow, intake, jump, retired, window_state};
+use super::{
+    ListHandle, Stack, buffer, command, dummy, flow, intake, jump, retired, stacks, window_state,
+};
 use crate::{
     autocmd::{context, dispatch},
     ex_command::ExCommand,
@@ -14,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::found_names::FoundNames;
+use reovim_base::{arena::WindowId, found_names::FoundNames};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, buf};
 use std::ffi::CString;
 
@@ -250,21 +252,18 @@ fn load(name: &CStr, start: &mut [u8], now: &mut [u8]) -> *mut c_void {
     }
 }
 
-fn valid(win: Option<LiveWindow<'_>>, s: &mut Stack, id: u32, title: Option<&CStr>) -> bool {
-    let win_ptr = win.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    if !window_state::reovim_qf_valid_id(win_ptr, id) {
-        if win.is_some() {
-            VimgrepError::LocationListChanged.emit();
-            return false;
-        }
-        let title_ptr = title.map_or(ptr::null(), CStr::as_ptr).cast();
-        // SAFETY: `s` is a valid quickfix `Stack` and `title_ptr` is null or NUL-terminated.
-        unsafe {
-            super::reovim_qf_new_list(s, title_ptr);
-        }
-        return true;
+/// Whether the list `id` is still there; makes it the current one, or a new quickfix list when an
+/// autocommand has freed it.
+fn valid(window: Option<WindowId>, s: &Stack, id: u32, title: Option<&CStr>) -> bool {
+    if window_state::reovim_qf_valid_id(window, id) {
+        return s.restore(id);
     }
-    s.restore(id)
+    if window.is_some() {
+        VimgrepError::LocationListChanged.emit();
+        return false;
+    }
+    s.new_list(title);
+    true
 }
 
 /// A copy of line `line`: the autocommands of a new buffer can change it.
@@ -273,7 +272,7 @@ fn line_text(b: LiveBuffer<'_>, line: i32) -> CString {
 }
 
 fn record_match_entry(
-    list: ListHandle,
+    list: &ListHandle,
     name: &CStr,
     buf_nr: i32,
     text: CString,
@@ -299,7 +298,7 @@ fn record_match_entry(
 
 #[allow(clippy::too_many_arguments)]
 fn match_line_regex(
-    list: ListHandle,
+    list: &ListHandle,
     name: &CStr,
     b: LiveBuffer<'_>,
     m: &mut MultiMatch,
@@ -358,7 +357,7 @@ fn match_line_regex(
 
 #[allow(clippy::too_many_arguments)]
 fn matches(
-    list: ListHandle,
+    list: &ListHandle,
     name: &CStr,
     b: &mut LiveBufferMut<'_>,
     pattern: &CStr,
@@ -471,7 +470,7 @@ fn matches(
 
 /// `s` stays a raw pointer: the jump runs autocommands that may change the stack.
 fn jump_match(
-    s: *mut Stack,
+    s: &Stack,
     force: i32,
     redraw: &mut bool,
     first: Option<BufferRef>,
@@ -527,8 +526,8 @@ fn arguments(e: &ExCommand<'_>, a: &mut Arguments) -> bool {
 }
 
 fn files(
-    win: Option<LiveWindow<'_>>,
-    s: *mut Stack,
+    window: Option<WindowId>,
+    s: &Stack,
     a: &mut Arguments,
     redraw: &mut bool,
     first: &mut Option<BufferRef>,
@@ -541,7 +540,7 @@ fn files(
     let mut status = true;
     // SAFETY: `s` and `win` are valid on the editor main thread.
     unsafe {
-        let mut id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
+        let mut id = s.current_id();
         dummy::current_directory(&mut start);
         for name in a.names.names() {
             if reovim_base::editor_globals::got_int() || a.maximum <= 0 {
@@ -561,28 +560,24 @@ fn files(
                 *redraw = true;
                 b = load(fname, &mut start, &mut now);
             }
-            let Some(stack) = s.as_mut() else {
-                status = false;
-                break;
-            };
-            if !valid(win, stack, id, a.title_cstr()) {
+            if !valid(window, s, id, a.title_cstr()) {
                 status = false;
                 break;
             }
-            id = stack.current_slot().map_or(0, |l| l.id);
+            id = s.current_id();
             let Some(mut buf_live) = LiveBufferMut::from_raw(b) else {
                 if !reovim_base::editor_globals::got_int() {
                     VimgrepError::CannotOpenFile(fname.to_bytes()).emit();
                 }
                 continue;
             };
-            let Some(list) = stack.current_slot_mut().map(ListHandle::new) else {
+            let Some(list) = s.current_place() else {
                 status = false;
                 break;
             };
             let pat_cstr = CStr::from_ptr(a.pattern.cast());
             let found = matches(
-                list,
+                &list,
                 fname,
                 &mut buf_live,
                 pat_cstr,
@@ -683,43 +678,35 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
         {
             return;
         }
-        let (s, win) = command::allocated_stack(e.cmdidx);
+        let (s, window) = command::allocated_stack(e.cmdidx);
         let mut target: Option<Vec<u8>> = None;
         let mut a = Arguments::new();
         if arguments(e, &mut a) {
-            if !is_add_command(e.cmdidx) || s.as_ref().is_none_or(Stack::is_empty) {
-                let title_ptr = a.title_cstr().map_or(ptr::null(), CStr::as_ptr).cast();
-                super::reovim_qf_new_list(s, title_ptr);
+            if !is_add_command(e.cmdidx) || s.is_empty() {
+                s.new_list(a.title_cstr());
             }
-            super::reovim_qf_increment_busy();
+            super::stacks::enter();
             let mut redraw = false;
             let mut first: Option<BufferRef> = None;
-            let win_live = LiveWindow::from_raw(win);
-            let status = files(win_live, s, &mut a, &mut redraw, &mut first, &mut target);
+            let status = files(window, &s, &mut a, &mut redraw, &mut first, &mut target);
             if !status {
-                super::reovim_qf_decrement_busy();
+                super::stacks::leave();
             } else {
-                if let Some(stack) = s.as_mut()
-                    && let Some(list) = stack.current_slot_mut()
-                {
+                s.with_current(|list| {
                     list.none_valid = false;
                     list.select_first();
                     list.bump_changed();
-                }
-                buffer::reovim_qf_buffer_update(s, None);
-                let id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
+                });
+                buffer::reovim_qf_buffer_update(&s, None);
+                let id = s.current_id();
                 if au_name.is_some() {
                     event(true);
                 }
-                let valid = window_state::reovim_qf_valid_id(win, id)
-                    && s.as_mut().is_some_and(|stack| stack.restore(id));
-                if valid && s.as_ref().is_some() {
-                    if !s
-                        .as_ref()
-                        .is_some_and(|st| st.current_list().is_none_or(|list| list.is_empty()))
-                    {
+                let valid = window_state::reovim_qf_valid_id(window, id) && s.restore(id);
+                if valid {
+                    if !s.has_no_entries() {
                         if !a.no_jump() {
-                            jump_match(s, e.forceit, &mut redraw, first, target.as_deref_mut());
+                            jump_match(&s, e.forceit, &mut redraw, first, target.as_deref_mut());
                         }
                     } else {
                         let pat_bytes = if a.pattern.is_null() {
@@ -730,7 +717,7 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                         VimgrepError::NoMatchPattern(pat_bytes).emit();
                     }
                 }
-                super::reovim_qf_decrement_busy();
+                super::stacks::leave();
                 if valid
                     && redraw
                     && let Some(mut curwin) = window::host::curwin_live_mut()

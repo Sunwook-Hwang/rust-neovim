@@ -1,5 +1,5 @@
 //! Ex navigation and history preserve range, message and buffer-update ordering.
-use super::{StackHandle, adjacent, buffer, command, jump, properties};
+use super::{Stack, adjacent, buffer, command, jump, properties, stacks};
 use crate::{ex_command::ExCommand, message, value::window::host};
 use core::{ffi::CStr, ptr};
 use reovim_state::typed_refs::{buf, win};
@@ -142,13 +142,18 @@ fn format_history_message(
 }
 
 #[inline(never)]
-fn history_message(s: StackHandle, index: i32, lead: &CStr) {
+fn history_message(s: &Stack, index: i32, lead: &CStr) {
     let mut text = [0u8; 1025];
-    let shown = s.with(|s| {
-        let l = s.slot(usize::try_from(index).ok()?)?;
+    let shown = s.with_list(index, |l| {
         let (at, title) = (index + 1, l.title().map(CStr::to_bytes));
-        format_history_message(&mut text, lead.to_bytes(), at, s.count, l.count(), title);
-        Some(())
+        format_history_message(
+            &mut text,
+            lead.to_bytes(),
+            at,
+            s.count.get(),
+            l.count(),
+            title,
+        );
     });
     if shown.is_none() {
         return;
@@ -162,23 +167,25 @@ fn history_message(s: StackHandle, index: i32, lead: &CStr) {
 }
 
 /// Tells which list is current and shows it in the quickfix window.
-fn show_current(s: StackHandle) {
-    history_message(s, s.with(|s| s.current), c"");
-    buffer::reovim_qf_buffer_update(s.as_ptr(), None);
+fn show_current(s: &Stack) {
+    history_message(s, s.current.get(), c"");
+    buffer::reovim_qf_buffer_update(s, None);
 }
 
 /// `:chistory` and `:lhistory`.
 pub fn reovim_qf_history(e: &mut ExCommand<'_>) {
     let s = command::selected_stack(e.cmdidx, false);
-    let (count, current) = s.map_or((0, 0), |s| s.with(|s| (s.count, s.current)));
+    let (count, current) = s
+        .as_ref()
+        .map_or((0, 0), |s| (s.count.get(), s.current.get()));
     if e.addr_count > 0 {
         let Some(s) = s else {
             NavigationError::NoLocationList.emit();
             return;
         };
         if e.line2 > 0 && e.line2 <= count {
-            s.with(|s| s.current = e.line2 - 1);
-            show_current(s);
+            s.current.set(e.line2 - 1);
+            show_current(&s);
         } else {
             NavigationError::InvalidRange.emit();
         }
@@ -189,7 +196,7 @@ pub fn reovim_qf_history(e: &mut ExCommand<'_>) {
         return;
     };
     for i in 0..count {
-        history_message(s, i, if i == current { c"> " } else { c"  " });
+        history_message(&s, i, if i == current { c"> " } else { c"  " });
     }
 }
 
@@ -199,13 +206,13 @@ pub fn reovim_qf_age(e: &mut ExCommand<'_>) {
         return;
     };
     let n = if e.addr_count != 0 { e.line2 } else { 1 };
-    let (current, count) = s.with(|s| (s.current, s.count));
+    let (current, count) = (s.current.get(), s.count.get());
     let (current, error) = step_history_age(current, count, n, command_in(e, 0..2));
-    s.with(|s| s.current = current);
+    s.current.set(current);
     if let Some(error) = error {
         error.emit();
     }
-    show_current(s);
+    show_current(&s);
 }
 
 /// `:cc`, `:cfirst`, `:clast`, `:cdo`, `:cfdo` and their `:l...` forms.
@@ -229,13 +236,12 @@ pub fn reovim_qf_select(e: &mut ExCommand<'_>) {
             1
         };
         let files = command_in(e, 10..12);
-        let valid = s.with(|s| {
-            s.current_slot()
-                .map_or(1, |l| adjacent::nth_file_or_entry(l, n, files))
-        });
+        let valid = s
+            .with_current(|l| adjacent::nth_file_or_entry(l, n, files))
+            .unwrap_or(1);
         index = i32::try_from(valid).expect("an entry number fits a line number");
     }
-    jump::reovim_qf_jump(s.as_ptr(), 0, index, e.forceit);
+    jump::reovim_qf_jump(&s, 0, index, e.forceit);
 }
 
 /// `:cnext`, `:cprevious`, `:cnfile`, `:cpfile` and their `:l...` forms.
@@ -248,7 +254,7 @@ pub fn reovim_qf_next(e: &mut ExCommand<'_>) {
     } else {
         1
     };
-    jump::reovim_qf_jump(s.as_ptr(), next_jump_direction(e.cmdidx), n, e.forceit);
+    jump::reovim_qf_jump(&s, next_jump_direction(e.cmdidx), n, e.forceit);
 }
 
 /// `:cabove`, `:cbelow`, `:cbefore`, `:cafter` and their `:l...` forms.
@@ -274,39 +280,33 @@ pub fn reovim_qf_nearby(e: &mut ExCommand<'_>) {
     let is_one_of = |ids: [usize; 4]| ids.iter().any(|&id| IDS[id] == e.cmdidx);
     let direction = if is_one_of([23, 25, 27, 29]) { 1 } else { -1 };
     let linewise = is_one_of([22, 23, 26, 27]);
-    let index = s.with(|s| {
-        let l = s.current_slot().filter(|l| l.is_valid())?;
-        Some(adjacent::from_position(
-            l, number, &position, n, direction, linewise,
-        ))
+    let index = s.with_current(|l| {
+        l.is_valid()
+            .then(|| adjacent::from_position(l, number, &position, n, direction, linewise))
     });
+    let index = index.flatten();
     match index {
         None => NavigationError::NoErrors.emit(),
-        Some(index) if index > 0 => jump::reovim_qf_jump(s.as_ptr(), 0, index, 0),
+        Some(index) if index > 0 => jump::reovim_qf_jump(&s, 0, index, 0),
         Some(_) => NavigationError::NoMoreItems.emit(),
     }
 }
 
 /// Opens the current quickfix/location-list entry in the current window or a split.
 pub extern "C-unwind" fn reovim_qf_view(split: bool) {
-    let mut s = super::retired::global_stack_ptr();
-    assert!(!s.is_null());
-    let curwin = crate::value::window::host::curwin_live();
-    let is_ll = curwin.is_some_and(properties::ll_window);
-    if let Some(curwin) = curwin.filter(|_| is_ll) {
-        s = super::retired::win_ll_ref(curwin);
-    }
-    let Some(stack) = StackHandle::new(s) else {
+    let shown = crate::value::window::host::curwin_live().filter(|&w| properties::ll_window(w));
+    let is_ll = shown.is_some();
+    let stack = match shown {
+        Some(window) => stacks::location(stacks::shown_in(window)),
+        None => Some(stacks::global()),
+    };
+    let Some(stack) = stack.filter(|stack| !stack.has_no_entries()) else {
         NavigationError::NoErrors.emit();
         return;
     };
-    if stack.with(|s| s.current_list().is_none_or(|list| list.is_empty())) {
-        NavigationError::NoErrors.emit();
-        return;
-    }
     let curwin_line = host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
     if split {
-        jump::reovim_qf_jump_new(stack.as_ptr(), 0, curwin_line, 0, true);
+        jump::reovim_qf_jump_new(&stack, 0, curwin_line, 0, true);
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps");
         return;
     }

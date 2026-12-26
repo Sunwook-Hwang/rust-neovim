@@ -52,13 +52,13 @@ check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));
 // --- F2: quickfix ---
 check_upcall_feat!(reovim_upcall_feat_qf_current_entry, (*mut c_void) -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_set_ref_in_quickfix, (i32) -> bool);
-check_upcall_feat!(
-    reovim_upcall_feat_qf_init,
-    (*mut c_void, *const u8, *mut u8, i32, *const u8, *mut u8) -> i32
-);
+check_upcall_feat!(reovim_upcall_feat_qf_init, () -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_resize_stack, (i32));
-check_upcall_feat!(reovim_upcall_feat_qf_ll_resize_stack, (*mut c_void, i32));
-check_upcall_feat!(reovim_upcall_feat_qf_jump, (*mut c_void, i32, i32, i32));
+check_upcall_feat!(
+    reovim_upcall_feat_qf_ll_resize_stack,
+    (reovim_state::typed_refs::LiveWindow<'_>, i32)
+);
+check_upcall_feat!(reovim_upcall_feat_qf_jump, (i32, i32, i32));
 check_upcall_feat!(reovim_upcall_feat_qf_stack_get_bufnr, () -> i32);
 check_upcall_feat!(
     reovim_upcall_feat_qf_copy_loclist_stack,
@@ -74,7 +74,14 @@ check_upcall_feat!(reovim_upcall_feat_qf_grep_internal, (i32) -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_init_stack, ());
 check_upcall_feat!(
     reovim_upcall_feat_qf_mark_adjust,
-    (*mut c_void, *mut c_void, i32, i32, i32, i32) -> bool
+    (
+        reovim_state::typed_refs::LiveBuffer<'_>,
+        Option<reovim_state::typed_refs::LiveWindow<'_>>,
+        i32,
+        i32,
+        i32,
+        i32
+    ) -> bool
 );
 
 /// Fold downcalls are defined at the `reovim-features` crate root.

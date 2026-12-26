@@ -32,34 +32,11 @@ pub(super) fn handle_quickfix(edit_type: c_int, file: Option<&CStr>) {
     if let Some(file) = file {
         host::startup_set_errorfile(file);
     }
-    // SAFETY: Main-thread startup quickfix initialization with valid option pointers.
-    unsafe {
-        let errorfile = reovim_base::option_values::ERRORFILE.read();
-
-        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
-
-        let makeencoding = reovim_base::option_values::MAKEENCODING.read();
-
-        let ef = errorfile.to_bytes();
-        let mut msg = Vec::with_capacity(6 + ef.len());
-        msg.extend_from_slice(b"cfile ");
-        msg.extend_from_slice(ef);
-        let mut title = [0u8; host::IOSIZE];
-        crate::message::copy_fixed_message(&mut title, &msg);
-        if qf_init(
-            ptr::null_mut(),
-            errorfile.as_ptr().cast_mut().cast(),
-            errorformat.as_ptr().cast_mut().cast(),
-            1,
-            title.as_ptr().cast(),
-            makeencoding.as_ptr().cast_mut().cast(),
-        ) < 0
-        {
-            crate::message::msg_putchar(i32::from(b'\n'));
-            host::os_exit(3);
-        }
-        host::startup_time_msg(c"reading errorfile");
+    if qf_init() < 0 {
+        crate::message::msg_putchar(i32::from(b'\n'));
+        host::os_exit(3);
     }
+    host::startup_time_msg(c"reading errorfile");
 }
 
 pub(super) fn handle_tag(tag: Option<&CStr>) {

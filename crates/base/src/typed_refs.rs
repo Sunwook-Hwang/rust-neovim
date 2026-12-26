@@ -1815,8 +1815,8 @@ pub mod win {
     pub const ARG_INDEX: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ARG_INDEX);
     pub const ARG_IDX_INVALID: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::ARGUMENT_INVALID);
-    pub const LLIST_REF: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::WIN_LLIST_REF);
+    /// The number of the location list that this quickfix window shows, 0 for none.
+    pub const LLIST_REF: FieldOffset<WindowTag, usize> = FieldOffset::new(window::WIN_LLIST_REF);
     pub const CURSORLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORLINE);
     pub const CURSORCOLUMN: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_CURSORCOLUMN);

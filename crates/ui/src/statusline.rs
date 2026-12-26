@@ -2469,8 +2469,7 @@ fn stl_basic_value(
             }
             b'q' => {
                 if buf_live.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix) {
-                    v.text =
-                        retired::reovim_status_quickfix_name(!win.read(win::LLIST_REF).is_null());
+                    v.text = retired::reovim_status_quickfix_name(win.read(win::LLIST_REF) != 0);
                 }
             }
             b'm' | b'M' => {

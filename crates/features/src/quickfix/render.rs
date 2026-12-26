@@ -260,7 +260,7 @@ pub(super) fn reovim_qf_render_line(
 
 /// The lines that 'quickfixtextfunc' gives for the entries from number `first` on.
 pub(super) fn reovim_qf_render_callback(
-    l: ListHandle,
+    l: &ListHandle,
     win: i32,
     first: i32,
 ) -> Option<value::owned::OwnedList> {
