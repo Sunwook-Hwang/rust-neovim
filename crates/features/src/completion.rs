@@ -3204,12 +3204,9 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
     *skip = 0; *length = line.length.get();
     reovim_base::editor_globals::set_search_first_line(0);
     reovim_base::editor_globals::set_search_last_line(i32::MAX);
-    let mut ex = crate::value::abi_types::Exarg {
-        line1: 1,
-        line2: 1,
-        addr_type: crate::completion::ex_getln_retired::ADDR_LINES,
-        ..crate::value::abi_types::Exarg::new()
-    };
+    let mut ex = crate::value::abi_types::Exarg::new();
+    (ex.line1, ex.line2) = (1, 1);
+    ex.addr_type = crate::completion::ex_getln_retired::ADDR_LINES;
     // This runs for every key: most lines have no pattern and are only read here.
     let found = line.with_command(&mut ex, |command| {
         let length = command.cmd().len();

@@ -198,12 +198,15 @@ impl SourceSlot {
     }
 }
 
+/// Where the words of an argument are in the line of their command; never empty.
+pub struct Words(Vec<core::ops::Range<usize>>);
+
 #[repr(C)]
 pub struct Exarg {
     pub arg: *mut u8,
-    pub args: *mut *mut u8,
-    pub arglens: *mut usize,
-    pub argc: usize,
+    /// Where the words of the argument are in the line, when the caller gave them one by one and
+    /// they are not to be split again.
+    words: Option<Box<Words>>,
     pub nextcmd: *mut u8,
     pub cmd: *mut u8,
     pub cmdlinep: *mut *mut u8,
@@ -252,15 +255,18 @@ pub(super) enum Text {
     Line,
 }
 
+/// The place `at` after `cut` bytes before it became `put` bytes.
+const fn moved(at: usize, cut: usize, put: usize) -> usize {
+    (at + put).saturating_sub(cut)
+}
+
 impl Exarg {
     /// A command without text, range, flags or source.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             arg: core::ptr::null_mut(),
-            args: core::ptr::null_mut(),
-            arglens: core::ptr::null_mut(),
-            argc: 0,
+            words: None,
             nextcmd: core::ptr::null_mut(),
             cmd: core::ptr::null_mut(),
             cmdlinep: core::ptr::null_mut(),
@@ -299,6 +305,69 @@ impl Exarg {
     #[must_use]
     pub fn argument(&self) -> &CStr {
         self.text(Text::Arg)
+    }
+
+    /// The words of the argument when the caller gave them one by one.
+    #[must_use]
+    pub fn words(&self) -> Option<impl ExactSizeIterator<Item = &[u8]>> {
+        let line = self.start(Text::Line).cast_const();
+        self.words.as_ref().map(|words| {
+            words.0.iter().map(move |word| {
+                // SAFETY: `set_words` and `move_words` keep every word inside the line that
+                // `cmdlinep` points to; cutting the line in pieces does not make it shorter.
+                unsafe { core::slice::from_raw_parts(line.add(word.start), word.len()) }
+            })
+        })
+    }
+
+    /// Says where the words of the argument are in `line`, the line of the command.
+    pub fn set_words(&mut self, line: &[u8], words: Option<Vec<core::ops::Range<usize>>>) {
+        if let Some(words) = &words {
+            assert!(core::ptr::eq(line.as_ptr(), self.start(Text::Line)));
+            assert!(words.iter().all(|word| line.get(word.clone()).is_some()));
+        }
+        self.words = words.map(|words| Box::new(Words(words)));
+    }
+
+    /// The `cut` bytes at `at` of the line became `put` bytes and `line` is the line now. Like in
+    /// Neovim a word keeps its length, also the one that holds the change.
+    pub fn move_words(&mut self, line: &[u8], at: usize, cut: usize, put: usize) {
+        for word in self.words.iter_mut().flat_map(|words| &mut words.0) {
+            if word.start > at {
+                *word = moved(word.start, cut, put)..moved(word.end, cut, put);
+            }
+            word.end = word.end.min(line.len());
+            word.start = word.start.min(word.end);
+        }
+    }
+
+    /// Drops the first word; the argument starts at the next one, or after the last.
+    fn drop_first_word(&mut self) {
+        let line = self.start(Text::Line);
+        if let Some(Words(words)) = self.words.as_deref_mut() {
+            let first = words.remove(0);
+            self.arg = line.wrapping_add(words.first().map_or(first.end, |next| next.start));
+            if words.is_empty() {
+                self.words = None;
+            }
+        }
+    }
+
+    /// The argument starts later now: a first word that ended before is dropped, else it loses
+    /// what is before the argument.
+    pub(super) fn words_follow_argument(&mut self) {
+        let at = self.arg.addr().wrapping_sub(self.start(Text::Line).addr());
+        match self.words.as_mut().and_then(|words| words.0.first_mut()) {
+            Some(first) if at < first.end => first.start = at,
+            Some(_) => self.drop_first_word(),
+            None => {}
+        }
+    }
+
+    /// Whether the caller gave the words of the argument one by one.
+    #[must_use]
+    pub const fn has_words(&self) -> bool {
+        self.words.is_some()
     }
 
     /// Whether the command is read from a script that is being sourced.

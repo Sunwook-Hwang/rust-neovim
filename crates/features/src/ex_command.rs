@@ -1,6 +1,9 @@
 //! What the command loop adds to the Ex command a handler runs for.
 use crate::ex_eval::conditionals::ConditionalStack;
-pub use crate::value::{abi_types::Exarg, ex_command::ExCommand};
+pub use crate::value::{
+    abi_types::Exarg,
+    ex_command::{ExCommand, FileOption},
+};
 
 /// The part of a running command that belongs to its command loop.
 pub trait InCommandLoop {

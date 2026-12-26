@@ -10,8 +10,7 @@ use crate::memline::{
 };
 use crate::undo::metadata::has_undofile;
 use crate::upcalls::{
-    reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_exarg_info,
-    reovim_upcall_l2_fileio_iconv_close,
+    reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
     reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
     reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
@@ -108,10 +107,20 @@ fn scaled_read_budget(capacity: isize, has_iconv: bool, fio: i32) -> isize {
         capacity
     }
 }
-#[repr(C)]
+/// What the `++opt` arguments of the command say about how to read the file.
+#[derive(Default)]
+pub struct ForcedReading {
+    /// `++bad`, or 0.
+    pub bad_char: i32,
+    /// `++ff`, or 0.
+    pub format: i32,
+    /// `++enc`
+    pub encoding: Option<std::ffi::CString>,
+}
 pub struct Input {
     pub name: *mut u8,
     pub cmd: *mut c_void,
+    pub forced: ForcedReading,
     pub from: i32,
     pub skip: i32,
     pub count: i32,
@@ -325,28 +334,19 @@ impl<'a> Stream<'a> {
                 bad: i32::from(b'?'),
                 ..Output::default()
             };
-            let mut bad_char = 0i32;
-            let mut _force_ff = 0i32;
-            let mut force_enc_ptr = ptr::null_mut();
-            reovim_upcall_l2_fileio_exarg_info(
-                input.cmd,
-                &mut bad_char,
-                &mut _force_ff,
-                &mut force_enc_ptr,
-            );
-            if bad_char != 0 {
-                state.bad = bad_char;
+            if input.forced.bad_char != 0 {
+                state.bad = input.forced.bad_char;
                 if input.set_options {
                     current.write(BAD_CHAR, state.bad);
                 }
             } else {
                 current.write(BAD_CHAR, 0);
             }
-            let forced = !force_enc_ptr.is_null();
             let fileencodings = reovim_base::option_values::FILEENCODINGS.read();
             let mut next = PendingEncodings::Empty;
-            if forced {
-                state.encoding = reovim_enc_canonize(force_enc_ptr);
+            let forced = input.forced.encoding.is_some();
+            if let Some(name) = &input.forced.encoding {
+                state.encoding = reovim_enc_canonize(name.as_ptr().cast_mut().cast());
                 state.owned = true;
             } else if current.read(buf::BINARY) != 0 {
                 state.encoding = c"".as_ptr().cast_mut().cast();
@@ -385,15 +385,6 @@ impl<'a> Stream<'a> {
         unsafe {
             let mut curbuf =
                 reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
-            let mut _bad_char = 0i32;
-            let mut force_ff = 0i32;
-            let mut _force_enc_ptr = ptr::null_mut();
-            reovim_upcall_l2_fileio_exarg_info(
-                self.input.cmd,
-                &mut _bad_char,
-                &mut force_ff,
-                &mut _force_enc_ptr,
-            );
             let s = &mut self.state;
             let i = &self.input;
             if self.rewind {
@@ -417,7 +408,7 @@ impl<'a> Stream<'a> {
             }
             if self.keep_format {
                 self.keep_format = false;
-            } else if force_ff != 0 {
+            } else if i.forced.format != 0 {
                 s.format = reovim_get_fileformat_force(curbuf.as_ptr(), i.cmd);
                 self.input.formats = Formats {
                     unix: 0,
@@ -1239,6 +1230,7 @@ mod tests {
         let input = Input {
             name: ptr::null_mut(),
             cmd: ptr::null_mut(),
+            forced: super::ForcedReading::default(),
             from: 0,
             skip: 0,
             count: 0,

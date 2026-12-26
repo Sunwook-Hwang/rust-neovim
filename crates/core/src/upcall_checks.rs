@@ -127,7 +127,7 @@ check_upcall!(
 check_upcall!(
     reovim_lua_do_ucmd,
     executor::reovim_lua_do_ucmd,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut Exarg, bool) -> i32
+    unsafe fn(*mut c_void, &Exarg, bool) -> i32
 );
 check_upcall!(
     api_free_luaref,
@@ -353,10 +353,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_fileio_convert;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_convert;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32, *mut *mut u8) =
-        reovim_storage::upcalls::reovim_upcall_l2_fileio_exarg_info;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32, *mut *mut u8) =
-        crate::upcall_exports_l2::reovim_upcall_l2_fileio_exarg_info;
     let _: unsafe extern "C-unwind" fn(*mut c_void) =
         reovim_storage::upcalls::reovim_upcall_l3_regex_free_program;
     // PR A4k (`paths` core 9 modules)

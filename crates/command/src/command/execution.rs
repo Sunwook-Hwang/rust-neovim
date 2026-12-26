@@ -336,7 +336,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
             }
             if e.argt & 0x20000 != 0 {
                 while *e.arg == b'+' && *e.arg.add(1) == b'+' {
-                    if reovim_cmd_getargopt((&mut e as *mut Exarg).cast()) == 0 && !ni {
+                    if !reovim_cmd_getargopt(&mut ExCommand::new(&mut e)) && !ni {
                         error = error_text(8);
                         break 'command;
                     }
@@ -372,10 +372,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 e.arg = reovim_text_skipwhite(e.arg);
             }
             if e.argt & 0x4000 != 0 && e.usefilter == 0 {
-                e.do_ecmd_cmd = reovim_cmd_getargcmd(&mut e.arg);
-                if !e.do_ecmd_cmd.is_null() {
-                    e.line_end = ptr::null_mut();
-                }
+                reovim_cmd_getargcmd(&mut ExCommand::new(&mut e));
             }
             if e.argt & 0x100 != 0 && e.usefilter == 0 {
                 rest_end = reovim_separate_nextcmd(&mut ExCommand::new(&mut e));

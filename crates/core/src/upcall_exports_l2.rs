@@ -185,33 +185,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_convert(
     unsafe { crate::fileio::read_support::convert(name, enc, fd) }
 }
 
-/// Extracts `bad_char`, `force_ff`, and forced encoding pointer from an `Exarg` pointer.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_exarg_info")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_exarg_info(
-    cmd: *mut c_void,
-    bad_char: *mut i32,
-    force_ff: *mut i32,
-    force_enc_ptr: *mut *mut u8,
-) {
-    // SAFETY: Caller passes valid out pointers and nullable `Exarg` pointer.
-    unsafe {
-        if cmd.is_null() {
-            *bad_char = 0;
-            *force_ff = 0;
-            *force_enc_ptr = core::ptr::null_mut();
-        } else {
-            let e = cmd.cast::<crate::value::abi_types::Exarg>();
-            *bad_char = (*e).bad_char;
-            *force_ff = (*e).force_ff;
-            *force_enc_ptr = if (*e).force_enc != 0 {
-                (*e).cmd.add((*e).force_enc as usize)
-            } else {
-                core::ptr::null_mut()
-            };
-        }
-    }
-}
-
 /// Whether the program `name` can be run, for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_can_exe")]
 pub fn reovim_upcall_l2_path_os_can_exe(name: &CStr, use_path: bool) -> bool {

@@ -43,18 +43,12 @@ fn expand_replacement(replacement: &[u8], state: &ExpansionState<'_>) -> Vec<u8>
 }
 
 fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
-    // SAFETY: The argument arrays of `command` hold `argc` entries, and `cmdmod` is initialized.
+    // SAFETY: `cmdmod` is initialized.
     unsafe {
         let modifiers: *mut c_void = globals_retired::cmdmod.get().cast();
         ExpansionState {
             argument: command.argument().to_bytes(),
-            arguments: (!command.args.is_null()).then(|| {
-                (0..command.argc)
-                    .map(|at| {
-                        core::slice::from_raw_parts(*command.args.add(at), *command.arglens.add(at))
-                    })
-                    .collect()
-            }),
+            arguments: command.words().map(Iterator::collect),
             line1: i64::from(command.line1),
             line2: i64::from(command.line2),
             default: cmd.default,
@@ -72,7 +66,7 @@ fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
     }
 }
 
-pub fn do_ucmd(record: &mut Exarg, preview: bool) -> i32 {
+pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
     // SAFETY: `useridx` is the index of a command in the table that `cmdidx` names.
     unsafe {
         let array = if record.cmdidx == retired::CMD_USER {

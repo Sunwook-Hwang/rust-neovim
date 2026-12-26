@@ -50,6 +50,7 @@ impl<'a> ExCommand<'a> {
             raw.do_ecmd_cmd = ptr::null_mut();
             raw.cmdlinep = ptr::null_mut();
             raw.cstack = ptr::null_mut();
+            raw.set_words(&[], None);
             Self {
                 raw,
                 text: PhantomData,
@@ -172,9 +173,20 @@ impl<'a> ExCommand<'a> {
             // The text ends here now.
             self.raw.line_end = ptr::null_mut();
         }
-        assert!(at < self.text(text, 0).len(), "byte {at} is past the text");
-        // SAFETY: `at` is before the terminating NUL of the writable text.
-        unsafe { self.raw.start(text).add(at).write(byte) };
+        let bytes = self.text_mut(text);
+        assert!(at + 1 < bytes.len(), "byte {at} is past the text");
+        bytes[at] = byte;
+    }
+
+    /// The text with its NUL; empty when there is none.
+    fn text_mut(&mut self, text: Text) -> &mut [u8] {
+        let len = self.text(text, 0).len() + 1;
+        let start = self.raw.start(text);
+        if start.is_null() {
+            return &mut [];
+        }
+        // SAFETY: Each text is writable up to and with its NUL, and only `self` refers to it.
+        unsafe { core::slice::from_raw_parts_mut(start, len) }
     }
 
     /// Drops the first `count` bytes of the argument.
@@ -186,6 +198,80 @@ impl<'a> ExCommand<'a> {
         self.raw.arg = self.raw.arg.wrapping_add(count);
     }
 
+    /// Lets `edit` change the bytes of the argument, with the NUL behind it. It may end the text
+    /// earlier with a NUL of its own. The argument then starts as many bytes later as it says.
+    ///
+    /// # Panics
+    /// When the last byte is no NUL any more or the argument would start after it.
+    pub fn edit_arg<R>(&mut self, edit: impl FnOnce(&mut [u8]) -> (R, usize)) -> R {
+        let text = self.text_mut(Text::Arg);
+        let len = text.len();
+        if len == 0 {
+            return edit(&mut [0]).0;
+        }
+        let (result, count) = edit(text);
+        assert!(text[len - 1] == 0 && count < len);
+        self.raw.line_end = ptr::null_mut();
+        self.raw.arg = self.raw.arg.wrapping_add(count);
+        result
+    }
+
+    /// Makes the text `back` bytes before the argument the `+cmd` of the command.
+    ///
+    /// # Panics
+    /// When that is before the command.
+    pub fn set_plus_cmd_before_arg(&mut self, back: usize) {
+        assert!(back <= self.arg_at());
+        self.raw.do_ecmd_cmd = self.raw.arg.wrapping_sub(back);
+    }
+
+    /// Makes a text that is not part of the line, or null for none, the `+cmd` of the command.
+    pub fn set_plus_cmd_constant(&mut self, text: Option<&'static CStr>) {
+        self.raw.do_ecmd_cmd = text.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast());
+    }
+
+    /// Where the argument starts, counted from the start of the command.
+    fn arg_at(&self) -> usize {
+        self.raw.arg.addr() - self.raw.cmd.addr()
+    }
+
+    /// Stores what the `++opt` just before the argument asks for.
+    pub fn set_file_option(&mut self, option: FileOption) {
+        match option {
+            FileOption::Binary(on) => self.raw.force_bin = if on { 1 } else { 2 },
+            FileOption::ReadEdit => self.raw.read_edit = 1,
+            FileOption::MakeParents => self.raw.mkdir_p = 1,
+            FileOption::Format(kind) => self.raw.force_ff = i32::from(kind),
+            FileOption::Encoding(back) => self.raw.force_enc = (self.arg_at() - back) as i32,
+            FileOption::Bad(kind) => self.raw.bad_char = kind,
+        }
+    }
+
+    /// Drops the first `count` bytes of the argument and the words that end in them.
+    ///
+    /// # Panics
+    /// When the argument is shorter than `count`.
+    pub fn advance_arg_words(&mut self, count: usize) {
+        self.advance_arg(count);
+        self.raw.words_follow_argument();
+    }
+
+    /// Puts the start of the argument back to its first word, which a `+cmd` before it moved.
+    pub fn restart_at_first_word(&mut self) {
+        let first = self.words().and_then(|mut words| words.next());
+        if let Some(start) = first.map(<[u8]>::as_ptr) {
+            self.raw.arg = start.cast_mut();
+        }
+    }
+
+    /// The line from word `at` of the argument on; empty when there is no such word.
+    pub fn text_from_word(&self, at: usize) -> &CStr {
+        let line = self.raw.start(Text::Line).cast_const();
+        let word = self.words().and_then(|mut words| words.nth(at));
+        word.map_or(c"", |word| {
+            self.cstr(Text::Line, word.as_ptr().addr() - line.addr())
+        })
+    }
     /// Drops the first `count` bytes of the command line, and ends the text at each of `ends`: two
     /// places in the command line, the second not before the first.
     ///
@@ -341,4 +427,21 @@ pub struct AddressRequest {
     pub to_other_file: bool,
     /// Which address of the command it is, from 1.
     pub count: i32,
+}
+
+/// What a `++opt` of a command asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOption {
+    /// `++bin` or `++nobin`.
+    Binary(bool),
+    /// `++edit`
+    ReadEdit,
+    /// `++p`
+    MakeParents,
+    /// `++ff`: the first letter of the name.
+    Format(u8),
+    /// `++enc`: how many bytes before the argument that follows the name starts.
+    Encoding(usize),
+    /// `++bad`: the replacement, or a negative number for "keep" and "drop".
+    Bad(i32),
 }

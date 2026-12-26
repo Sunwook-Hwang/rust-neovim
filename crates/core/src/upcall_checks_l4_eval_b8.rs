@@ -7,9 +7,12 @@ type V = *mut c_void;
 type U = *const u8;
 
 macro_rules! c {
-    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_command::upcall_exports::$n;
+    ($n:ident, $($rest:tt)*) => {
+        c!("C-unwind" $n, $($rest)*);
+    };
+    ($abi:literal $n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: unsafe extern $abi fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: unsafe extern $abi fn($($t),*) $(-> $r)? = reovim_command::upcall_exports::$n;
     };
 }
 /// A downcall both sides declare as a safe Rust function.
@@ -100,7 +103,7 @@ r!(
     (&mut reovim_state::value::ex_command::ExCommand<'_>)
 );
 c!(reovim_upcall_l4e_cmd_can_abandon, (V, B) -> B);
-c!(reovim_upcall_l4e_do_ecmd, (N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N);
+c!("Rust" reovim_upcall_l4e_do_ecmd, (N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N);
 c!(
     reovim_upcall_l4e_filter_append_redir,
     (*mut u8, usize, U, U)

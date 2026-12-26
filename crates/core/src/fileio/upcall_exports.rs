@@ -12,9 +12,12 @@ macro_rules! upcall_export {
         }
     };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        upcall_export!("C-unwind" $name, ($($arg: $ty),*) -> $ret, $body);
+    };
+    ($abi:literal $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub(crate) unsafe extern $abi fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller obeys target L2 ABI contract; static hosts are singletons.
             unsafe { $body }
         }
@@ -38,7 +41,7 @@ upcall_export!(
     super::patterns::matches_list(list, short, full, scratch, cap)
 );
 upcall_export!(safe reovim_upcall_l2_shorten_fnames, (force: i32), super::retired::c_shorten_fnames(force));
-upcall_export!(reovim_upcall_l2_readfile, (fname: *mut u8, sfname: *mut u8, from: i32, skip: i32, count: i32, eap: *mut Exarg, flags: i32, silent: bool) -> i32, super::read::readfile(fname, sfname, from, skip, count, eap, flags, silent));
+upcall_export!("Rust" reovim_upcall_l2_readfile, (fname: *mut u8, sfname: *mut u8, from: i32, skip: i32, count: i32, eap: *mut Exarg, flags: i32, silent: bool) -> i32, super::read::readfile(fname, sfname, from, skip, count, eap, flags, silent));
 upcall_export!(reovim_upcall_l2_time_differs, (file_info: *const c_void, mtime: i64, mtime_ns: i64) -> bool, super::retired::c_time_differs(file_info.cast(), mtime, mtime_ns));
 upcall_export!(reovim_upcall_l2_buf_check_timestamp, (buf: *mut c_void) -> i32, super::retired::c_buf_check_timestamp(buf));
 /// Fills `command` with the format, encoding and other ways to read a file again as `buffer`.

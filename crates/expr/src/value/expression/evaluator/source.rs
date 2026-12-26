@@ -182,11 +182,7 @@ pub(super) fn command_text(command: Option<&Exarg>, at: *const u8) -> Option<&CS
 
 /// The argument of `command`, up to the end of its line.
 pub(super) fn command_argument(command: &Exarg) -> &CStr {
-    command_text(Some(command), command.arg).unwrap_or_else(|| {
-        // SAFETY: the ex dispatcher passes a live command whose argument is NUL-terminated and
-        // stays in place while the command runs.
-        unsafe { CStr::from_ptr(command.arg.cast()) }
-    })
+    command_text(Some(command), command.arg).unwrap_or_else(|| command.argument())
 }
 
 /// Runs `parse` on the text at `*arg` and moves `*arg` to where it stopped. The text may belong to

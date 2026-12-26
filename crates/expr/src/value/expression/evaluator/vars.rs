@@ -831,10 +831,7 @@ fn replace_cmdarg(text: userfunc::OwnedXString) -> SavedCmdarg {
 }
 /// `set_cmdarg()`: `v:cmdarg` tells the `++opt` arguments of `command` from now on.
 pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
-    let encoding = (command.force_enc != 0).then(|| {
-        // SAFETY: the offset is that of a NUL-terminated name in the text of the live command.
-        unsafe { CStr::from_ptr(command.cmd.offset(command.force_enc as isize).cast()) }.to_bytes()
-    });
+    let encoding = command.forced_encoding().map(CStr::to_bytes);
     let text = format_cmdarg_bytes(CmdArgOpts {
         force_binary: command.force_bin,
         read_edit: command.read_edit != 0,

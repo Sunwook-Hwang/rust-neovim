@@ -32,7 +32,7 @@ check_upcall_l2!(
 );
 check_upcall_l2!(
     reovim_upcall_l2_readfile,
-    unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, i32, i32, *mut Exarg, i32, bool) -> i32
+    unsafe fn(*mut u8, *mut u8, i32, i32, i32, *mut Exarg, i32, bool) -> i32
 );
 check_upcall_l2!(
     reovim_upcall_l2_time_differs,

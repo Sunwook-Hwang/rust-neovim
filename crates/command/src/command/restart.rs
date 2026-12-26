@@ -16,6 +16,7 @@ use core::{
     ptr,
 };
 use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
 fn restart_error(kind: i32, text: FormatArg<'_>) {
     match kind {
         0 => {
@@ -102,40 +103,38 @@ fn restart_session(e: &ExCommand<'_>) {
 }
 /// The exit reason, the command that quits and the command to run afterwards of `:restart!`.
 /// `None` when the `+:::` form lacks its arguments, which is reported.
-fn restart_commands(e: &ExCommand<'_>) -> Option<(*const u8, *mut u8, *mut u8)> {
-    let empty = c"".as_ptr().cast_mut().cast();
-    if e.do_ecmd_cmd.is_null() {
-        return Some((
-            c"restart!".as_ptr().cast(),
-            c"qall".as_ptr().cast_mut().cast(),
-            e.arg,
-        ));
+fn restart_commands(e: &ExCommand<'_>) -> Option<(&'static CStr, CString, CString)> {
+    let Some(command) = e.plus_cmd() else {
+        return Some((c"restart!", c"qall".to_owned(), e.arg_cstr().to_owned()));
+    };
+    if command != c":::" {
+        return Some((c"restart!", command.to_owned(), e.arg_cstr().to_owned()));
     }
-    // SAFETY: `+cmd` is NUL-terminated. A split argument has `argc` writable words, each with a byte
-    // after its length.
-    unsafe {
-        if CStr::from_ptr(e.do_ecmd_cmd.cast()).to_bytes() != b":::" {
-            return Some((c"restart!".as_ptr().cast(), e.do_ecmd_cmd, e.arg));
-        }
-        if e.argc <= 1 {
-            restart_error(0, FormatArg::from_ptr(e.do_ecmd_cmd));
-            return None;
-        }
-        let quit = *e.args.add(1);
-        *quit.add(*e.arglens.add(1)) = 0;
-        let after = if e.argc > 2 { *e.args.add(2) } else { empty };
-        Some((c"restart".as_ptr().cast(), quit, after))
+    let words = e.words().map_or(0, |words| words.len());
+    if words <= 1 {
+        restart_error(0, FormatArg::Str(command));
+        return None;
     }
+    // The words after the first two are one command, up to the end of the line.
+    let after = (words > 2).then(|| e.text_from_word(2).to_owned());
+    let quit = e.text_from_word(1).to_bytes();
+    let len = e
+        .words()
+        .and_then(|mut words| words.nth(1))
+        .map_or(0, <[u8]>::len);
+    let quit = CString::new(&quit[..len.min(quit.len())]).unwrap_or_default();
+    Some((c"restart", quit, after.unwrap_or_default()))
 }
 pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
     if e.forceit == 0 {
         restart_session(e);
         return;
     }
-    let Some((reason, mut quit, after)) = restart_commands(e) else {
+    let Some((reason, quit, after)) = restart_commands(e) else {
         return;
     };
-    // SAFETY: `reason`, `quit` and `after` are NUL-terminated. The argument list, the UI channel
+    let mut quit = quit.as_ptr().cast::<u8>();
+    // SAFETY: `quit` is NUL-terminated. The argument list, the UI channel
     // and the RPC replies are live until this function releases them.
     unsafe {
         let mut err = error();
@@ -230,8 +229,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
         };
         let environment = super::ex_docmd_retired::reovim_command_restart_environment();
         let variables = &mut *environment.cast::<crate::value::Dict>();
-        let why = (!reason.is_null()).then(|| core::ffi::CStr::from_ptr(reason.cast()));
-        variables.add_text(b"__NVIM_STARTREASON", why);
+        variables.add_text(b"__NVIM_STARTREASON", Some(reason));
         if cfg!(windows) {
             variables.add_bytes(b"__NVIM_RESTART_ALLOC_CONSOLE", b"1");
         }
@@ -261,7 +259,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 }
                 super::ex_docmd_retired::arena_mem_free(arena);
                 arena = ptr::null_mut();
-                if *after != 0 {
+                if !after.is_empty() {
                     let mut options = [
                         ApiPair {
                             key: string_cstr(c"once"),
@@ -273,7 +271,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                         },
                         ApiPair {
                             key: string_cstr(c"command"),
-                            value: object_from_str(string_cstr(CStr::from_ptr(after.cast()))),
+                            value: object_from_str(string_cstr(&after)),
                         },
                     ];
                     let mut args = [
@@ -361,7 +359,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 )));
                 ui_flush();
                 reovim_xfree(address.cast());
-                set_vim_var_string(id(6), reason, -1);
+                set_vim_var_string(id(6), reason.as_ptr().cast(), -1);
                 let mut quit_copy = ptr::null_mut();
                 if (*super::ex_docmd_retired::ui_native::modifiers().cast::<NativeModifiers>())
                     .flags

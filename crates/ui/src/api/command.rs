@@ -907,8 +907,7 @@ fn decimal(value: i64, scratch: &mut [u8; 20]) -> &[u8] {
 struct BuiltCommandLine {
     bytes: Vec<u8>,
     name_index: usize,
-    arg_index: usize,
-    arg_lengths: Vec<usize>,
+    words: Vec<core::ops::Range<usize>>,
 }
 
 struct CommandLineSpec<'a> {
@@ -1010,21 +1009,19 @@ fn format_command_line(spec: CommandLineSpec<'_>, addr_count: &mut i32) -> Built
         text.push(b' ');
         text.push(regname as u8);
     }
-    let arg_index = text.len();
     let extra: usize = arg_slices.len() + 1 + arg_slices.iter().map(|s| s.len()).sum::<usize>();
     text.reserve(extra);
-    let mut arg_lengths = Vec::with_capacity(arg_slices.len());
+    let mut words = Vec::with_capacity(arg_slices.len());
     for &arg in arg_slices {
-        arg_lengths.push(arg.len());
         text.push(b' ');
+        words.push(text.len()..text.len() + arg.len());
         text.extend_from_slice(arg);
     }
     text.push(0);
     BuiltCommandLine {
         bytes: text,
         name_index,
-        arg_index,
-        arg_lengths,
+        words,
     }
 }
 
@@ -1050,40 +1047,16 @@ fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
         let storage = allocation::reovim_xmemdup(built.bytes.as_ptr().cast(), len).cast::<u8>();
         drop(built.bytes);
         e.cmd = storage.add(built.name_index);
-        e.argc = built.arg_lengths.len();
-        if !built.arg_lengths.is_empty() {
-            e.arglens =
-                allocation::reovim_xcalloc(built.arg_lengths.len(), mem::size_of::<usize>()).cast();
-            e.args = allocation::reovim_xcalloc(built.arg_lengths.len(), mem::size_of::<*mut u8>())
-                .cast();
-            let arglens = slice::from_raw_parts_mut(e.arglens, built.arg_lengths.len());
-            let arg_ptrs = slice::from_raw_parts_mut(e.args, built.arg_lengths.len());
-            let mut offset = built.arg_index;
-            for ((dst_len, dst_ptr), &arg_len) in arglens
-                .iter_mut()
-                .zip(arg_ptrs.iter_mut())
-                .zip(&built.arg_lengths)
-            {
-                *dst_len = arg_len;
-                offset += 1;
-                *dst_ptr = storage.add(offset);
-                offset += arg_len;
-            }
-            e.arg = *e.args;
-        } else {
-            e.arglens = ptr::null_mut();
-            e.args = ptr::null_mut();
-            e.arg = storage.add(len - 1);
-        }
         *line = storage;
+        e.cmdlinep = line;
+        let first = built.words.first().map_or(len - 1, |word| word.start);
+        e.arg = storage.add(first);
+        let words = (!built.words.is_empty()).then_some(built.words);
+        e.set_words(slice::from_raw_parts(storage, len), words);
         let p = crate::command::filename::reovim_replace_makeprg(e, e.arg, line);
         if p != e.arg {
             e.arg = p;
-            allocation::reovim_xfree(e.args.cast());
-            allocation::reovim_xfree(e.arglens.cast());
-            e.args = ptr::null_mut();
-            e.arglens = ptr::null_mut();
-            e.argc = 0;
+            e.set_words(&[], None);
         }
     }
 }
@@ -1553,19 +1526,18 @@ fn execute(
                 }
             }
             build(&mut line, &mut ea, &info, args);
-            ea.cmdlinep = &mut line;
             if ea.argt & EXTRA_FLAGS[1] != 0 {
                 while !ea.arg.is_null() && bytes(ea.arg).starts_with(b"++") {
                     let old = ea.arg;
-                    let status = arguments::reovim_cmd_getargopt((&mut ea as *mut Exarg).cast());
-                    if status == 0 && !lookup::reovim_cmd_is_ni(ea.cmdidx) {
+                    let known = arguments::reovim_cmd_getargopt(&mut ExCommand::new(&mut ea));
+                    if !known && !lookup::reovim_cmd_is_ni(ea.cmdidx) {
                         helpers::invalid_cstr(e, c"argument ", Some(bytes(old)), 0, true);
                         break 'command;
                     }
                 }
             }
             if ea.argt & EXTRA_FLAGS[2] != 0 && ea.usefilter == 0 {
-                ea.do_ecmd_cmd = arguments::reovim_cmd_getargcmd(&mut ea.arg);
+                arguments::reovim_cmd_getargcmd(&mut ExCommand::new(&mut ea));
             }
             let (mut capture, old_silent, old_redir, old_capture, old_col) = (
                 GArray {
@@ -1610,8 +1582,6 @@ fn execute(
             }
         }
         allocation::reovim_xfree(line.cast());
-        allocation::reovim_xfree(ea.args.cast());
-        allocation::reovim_xfree(ea.arglens.cast());
         ret
     }
 }
@@ -1766,7 +1736,7 @@ mod tests {
     fn safe_defaults_and_validators_without_unsafe() {
         let ea = super::Exarg::new();
         assert!(ea.cmd.is_null());
-        assert_eq!(ea.argc, 0);
+        assert!(!ea.has_words());
         let info = super::empty_parse_info();
         assert!(!info.file && !info.bar);
         assert!(info.modifiers.filter_pattern.is_null());
@@ -1899,7 +1869,14 @@ mod tests {
             &mut addr_count,
         );
         assert_eq!(addr_count, 2);
-        assert_eq!(built.arg_lengths, vec![5, 6]);
+        assert_eq!(
+            built
+                .words
+                .iter()
+                .map(ExactSizeIterator::len)
+                .collect::<Vec<_>>(),
+            [5, 6]
+        );
         assert_eq!(built.bytes, b"2tab 1verbose 1,10MyCmd! a first second\0");
         assert_eq!(
             &built.bytes[built.name_index..built.name_index + 5],

@@ -1882,7 +1882,7 @@ fn matched_buffer_name<'b>(
 export!(live_regmatch_buf reovim_buflist_match, buflist_match);
 /// Find the one buffer whose name matches the first `pat_len` bytes of `argument`. An error
 /// message names all of `argument`, like nvim: the rest of the command line is part of it.
-fn buflist_findpat(
+pub fn buflist_findpat(
     argument: &[u8],
     pat_len: usize,
     unlisted: bool,

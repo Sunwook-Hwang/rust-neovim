@@ -55,11 +55,14 @@ const TRACK_REFS: *mut bool = ptr::null_mut();
 /// `EXITFREE` is unset.
 const EXIT_FREE: bool = false;
 macro_rules! runtime {
-    ($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
+    ($name:ident,$($rest:tt)*)=>{
+        runtime!("C-unwind" $name,$($rest)*);
+    };
+    ($abi:literal $name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
         /// # Safety
         /// Native pointers, Lua state, host layouts and callbacks must remain valid.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+        pub unsafe extern $abi fn $name($($arg:$ty),*)->$ret{
             #[allow(unused_variables)]
             let $h: &u8 = &0;
             // SAFETY: Native pointers, Lua state, host layouts and callbacks are validated by caller.
@@ -2531,7 +2534,7 @@ fn modifier(index: usize) -> i32 {
     crate::startup::globals_retired::cmdmod
         .int(crate::lua::converter::executor::retired::CMDMOD_OFFSETS[index])
 }
-runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expression::evaluator::userfunc::Exarg,preview:bool)->i32,{
+runtime!("Rust" reovim_lua_do_ucmd,(h,user:*mut c_void,command:&crate::value::expression::evaluator::userfunc::Exarg,preview:bool)->i32,{
     entry_trace::record("nlua_do_ucmd", None);
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
@@ -2543,34 +2546,34 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
     let ucmd_name = *user.byte_add(crate::lua::converter::executor::retired::UCMD_OFFSETS[0]).cast::<*const u8>();
     lua.push_cstr(core::ffi::CStr::from_ptr(ucmd_name.cast()));
     lua.set_field(-2, c"name");
-    lua.push_bool((*command).forceit == 1);
+    lua.push_bool(command.forceit == 1);
     lua.set_field(-2, c"bang");
-    lua.push_integer((*command).line1 as isize);
+    lua.push_integer(command.line1 as isize);
     lua.set_field(-2, c"line1");
-    lua.push_integer((*command).line2 as isize);
+    lua.push_integer(command.line2 as isize);
     lua.set_field(-2, c"line2");
     lua.create_table(0, 0);
-    let text = core::ffi::CStr::from_ptr((*command).arg.cast());
+    let text = core::ffi::CStr::from_ptr(command.arg.cast());
     lua.set_up_call(|lua| lua.push_cstr(text));
     lua.push_value(-1);
     lua.set_field(-4, c"args");
     let flags = *user.byte_add(crate::lua::converter::executor::retired::UCMD_OFFSETS[1]).cast::<u32>();
     if flags & crate::lua::converter::executor::retired::ARGUMENT_FLAGS[0] != 0 {
-        if flags & crate::lua::converter::executor::retired::ARGUMENT_FLAGS[1] != 0 || crate::garray::string_len((*command).arg) != 0 {
+        if flags & crate::lua::converter::executor::retired::ARGUMENT_FLAGS[1] != 0 || crate::garray::string_len(command.arg) != 0 {
             lua.raw_seti(-2, 1);
         } else {
             lua.pop(1);
         }
-    } else if (*command).args.is_null() {
+    } else if !command.has_words() {
         lua.pop(1);
-        let length = crate::garray::string_len((*command).arg);
+        let length = crate::garray::string_len(command.arg);
         let mut end = 0;
         let mut size = 0;
         let mut buffer = vec![0u8; length];
         let mut done = false;
         let mut index = 1;
         while !done {
-            done = retired::uc_split_args_iter((*command).arg, length, &mut end, buffer.as_mut_ptr(), &mut size);
+            done = retired::uc_split_args_iter(command.arg, length, &mut end, buffer.as_mut_ptr(), &mut size);
             if size > 0 {
                 lua.set_up_call(|lua| lua.push_bytes(&buffer[..size]));
                 lua.raw_seti(-2, index);
@@ -2579,27 +2582,20 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
         }
     } else {
         lua.pop(1);
-        for index in 0..(*command).argc {
-            let arg_ptr = *(*command).args.add(index);
-            let arg_len = *(*command).arglens.add(index);
-            let slice = if arg_ptr.is_null() || arg_len == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(arg_ptr, arg_len)
-            };
-            lua.set_up_call(|lua| lua.push_bytes(slice));
-            lua.raw_seti(-2, index as i32 + 1);
+        for (word, index) in command.words().into_iter().flatten().zip(1..) {
+            lua.set_up_call(|lua| lua.push_bytes(word));
+            lua.raw_seti(-2, index);
         }
     }
     lua.set_field(-2, c"fargs");
-    let reg = [(*command).regname as u8];
+    let reg = [command.regname as u8];
     lua.push_bytes(if reg[0] == 0 { &[] } else { &reg });
     lua.set_field(-2, c"reg");
-    lua.push_integer((*command).addr_count as isize);
+    lua.push_integer(command.addr_count as isize);
     lua.set_field(-2, c"range");
     lua.push_integer(
-        if (*command).addr_count > 0 {
-            (*command).line2 as isize
+        if command.addr_count > 0 {
+            command.line2 as isize
         } else {
             *user.byte_add(crate::lua::converter::executor::retired::UCMD_OFFSETS[2]).cast::<i64>() as isize
         },

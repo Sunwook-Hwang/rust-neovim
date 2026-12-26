@@ -2,7 +2,7 @@
 use super::{
     encoding, messages as file_messages, names,
     read_lines::Formats,
-    read_stream::{Input, Stream},
+    read_stream::{ForcedReading, Input, Stream},
     read_support,
     retired::{self, FileInputKind, FileInputMsg, FileReadEvent},
 };
@@ -505,6 +505,13 @@ pub unsafe extern "C-unwind" fn reovim_fileio_read(
         let i = Input {
             name,
             cmd: cmd.cast(),
+            forced: cmd
+                .as_ref()
+                .map_or_else(ForcedReading::default, |cmd| ForcedReading {
+                    bad_char: cmd.bad_char,
+                    format: cmd.force_ff,
+                    encoding: cmd.forced_encoding().map(CStr::to_owned),
+                }),
             from,
             skip,
             count,

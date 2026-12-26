@@ -627,7 +627,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
         let saved_cursor = *cursor();
         super::ex_docmd_retired::save_last_search_pattern();
         ptr::write_bytes(info, 0, 1);
-        ptr::write_bytes(e, 0, 1);
+        *e = Exarg::new();
         (*e).line1 = 1;
         (*e).line2 = 1;
         (*e).cmd = *cmdline;

@@ -158,7 +158,6 @@ pub(super) use crate::ex_cmds_table::{CMDIDXS1, CMDIDXS2, CMDNAMES, COMMAND_COUN
 struct ExDocmdRuntimeState {
     quitmore: Cell<i32>,
     ex_pressedreturn: Cell<bool>,
-    dollar_command: UnsafeCell<[u8; 2]>,
     ffu_cb: Cell<Callback>,
     filetype_detect: Cell<i32>,
     filetype_plugin: Cell<i32>,
@@ -171,7 +170,6 @@ impl ExDocmdRuntimeState {
         Self {
             quitmore: Cell::new(0),
             ex_pressedreturn: Cell::new(false),
-            dollar_command: UnsafeCell::new([b'$', 0]),
             ffu_cb: Cell::new(empty_callback()),
             filetype_detect: Cell::new(-1), // kNone
             filetype_plugin: Cell::new(-1), // kNone
@@ -206,11 +204,6 @@ pub(super) fn ex_pressedreturn() -> bool {
 
 pub(super) fn set_ex_pressedreturn(pressed: bool) {
     EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.set(pressed));
-}
-
-#[inline]
-pub(super) fn dollar_command_ptr() -> *mut u8 {
-    EX_DOCMD_STATE.with(|s| s.dollar_command.get().cast())
 }
 
 #[inline]
@@ -1324,9 +1317,6 @@ pub mod filename_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_filename_ids[i]
     }
-    pub(crate) fn dollar_command() -> *mut u8 {
-        super::dollar_command_ptr()
-    }
     pub(crate) fn io() -> *mut u8 {
         crate::startup::globals_retired::IObuff.get().cast::<u8>()
     }
@@ -1607,7 +1597,6 @@ use crate::command::settings::reovim_set_no_hlsearch;
 use crate::command::ui::reovim_ex_tabs;
 use crate::ex_eval::reovim_modifier_len;
 
-use crate::command::arguments::reovim_cmd_get_bad_opt;
 use crate::command::parser::reovim_verify_command;
 use crate::command::ranges::{
     reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range, reovim_cmd_set_count,
@@ -1707,7 +1696,7 @@ pub use crate::command::settings::{
     reovim_set_no_hlsearch as set_no_hlsearch,
 };
 
-const _: () = assert!(core::mem::size_of::<Exarg>() == 200);
+const _: () = assert!(core::mem::size_of::<Exarg>() == 184);
 const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
 
 #[unsafe(no_mangle)]
@@ -1774,7 +1763,7 @@ mod tests {
         let ex = Exarg::new();
         assert!(ex.arg.is_null());
         assert_eq!(ex.cmdidx, 0);
-        assert_eq!(ex.argc, 0);
+        assert!(!ex.has_words());
 
         let mods = empty_native_modifiers();
         assert_eq!(mods.flags, 0);

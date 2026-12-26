@@ -28,9 +28,12 @@ macro_rules! e_safe {
 }
 
 macro_rules! e {
-    ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+    ($n:ident, $($rest:tt)*) => {
+        e!("C-unwind" $n, $($rest)*);
+    };
+    ($abi:literal $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+        pub unsafe extern $abi fn $n($($a: $t),*) $(-> $r)? {
             // SAFETY: L4 command link-time downcall shim; caller satisfies editor invariants.
             unsafe { $body }
         }
@@ -187,7 +190,7 @@ pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {
     crate::command::directories::reovim_ex_cd(command);
 }
 e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
-e!(reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
+e!("Rust" reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
 e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
 e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
 e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, csu::reovim_vimgrep_pattern(a, b, c));

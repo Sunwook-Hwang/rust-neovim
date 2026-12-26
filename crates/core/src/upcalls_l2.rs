@@ -28,16 +28,6 @@ unsafe extern "C-unwind" {
         cap: usize,
     ) -> bool;
     pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
-    pub fn reovim_upcall_l2_readfile(
-        fname: *mut u8,
-        sfname: *mut u8,
-        from: i32,
-        skip: i32,
-        count: i32,
-        eap: *mut Exarg,
-        flags: i32,
-        silent: bool,
-    ) -> i32;
     pub fn reovim_upcall_l2_time_differs(
         file_info: *const c_void,
         mtime: i64,
@@ -111,6 +101,16 @@ unsafe extern "C-unwind" {
 // A `List` is a Rust type without a fixed layout and the argument of `:sign` is lent, so the Rust
 // ABI is used.
 unsafe extern "Rust" {
+    pub fn reovim_upcall_l2_readfile(
+        fname: *mut u8,
+        sfname: *mut u8,
+        from: i32,
+        skip: i32,
+        count: i32,
+        eap: *mut Exarg,
+        flags: i32,
+        silent: bool,
+    ) -> i32;
     /// Fills `command` with the format, encoding and other ways to read a file again as `buffer`.
     pub safe fn reovim_upcall_l2_prep_exarg(
         command: &mut Exarg,

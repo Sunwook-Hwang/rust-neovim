@@ -291,20 +291,6 @@ pub unsafe extern "C" fn reovim_append_command(cmd: *const u8) {
         append_command_into(io_buf, cmd_bytes);
     }
 }
-#[inline]
-fn adjust_arg_offset(
-    old_offset: isize,
-    replace_offset: usize,
-    source_len: usize,
-    repl_len: usize,
-) -> isize {
-    if replace_offset >= old_offset as usize {
-        old_offset
-    } else {
-        old_offset + repl_len.wrapping_sub(source_len) as isize
-    }
-}
-
 /// # Safety
 /// src and all Exarg pointers refer to cmdline's allocation; replacement may be separately owned or borrowed.
 pub unsafe extern "C" fn reovim_replace_cmdline(
@@ -354,13 +340,13 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
         }
         e.cmd = new.offset(e.cmd.offset_from(old_cmdline));
         e.arg = new.offset(e.arg.offset_from(old_cmdline));
-        if e.argc > 0 && !e.args.is_null() {
-            for arg in slice::from_raw_parts_mut(e.args, e.argc) {
-                let old = (*arg).offset_from(old_cmdline);
-                *arg = new.offset(adjust_arg_offset(old, offset, source_len, len));
-            }
+        if e.has_words() {
+            let line = slice::from_raw_parts(new, offset + len + tail_bytes.len());
+            e.move_words(line, offset, source_len, len);
         }
-        if !e.do_ecmd_cmd.is_null() && e.do_ecmd_cmd != native::dollar_command() {
+        if !e.do_ecmd_cmd.is_null()
+            && e.do_ecmd_cmd.cast_const() != super::arguments::DOLLAR.as_ptr().cast()
+        {
             e.do_ecmd_cmd = new.offset(e.do_ecmd_cmd.offset_from(old_cmdline));
         }
         // `do_cmdline` frees the line it runs from when the command is done.
@@ -1222,14 +1208,6 @@ mod tests {
             classify_argopt(None, 3, b"enc"),
             ArgoptAction::DefaultArgopt
         );
-    }
-
-    #[test]
-    fn adjust_arg_offset_shifts_only_after_replacement_point() {
-        assert_eq!(adjust_arg_offset(4, 4, 2, 10), 4);
-        assert_eq!(adjust_arg_offset(2, 4, 2, 10), 2);
-        assert_eq!(adjust_arg_offset(10, 4, 2, 7), 15);
-        assert_eq!(adjust_arg_offset(10, 4, 6, 2), 6);
     }
 
     #[test]

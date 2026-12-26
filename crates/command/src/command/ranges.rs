@@ -450,40 +450,6 @@ pub fn reovim_cmd_set_count(e: &mut Exarg, count: i32, validate: bool) {
     (e.line1, e.line2, e.addr_count) = counted_range(e, count, validate);
 }
 
-/// # Safety
-/// Nonempty argument arrays belong to Native allocation services; strings are borrowed.
-pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg) {
-    // SAFETY: `e` is a valid `Exarg` with non-null `args`/`arglens` allocated via `xcalloc` and `argc > 0`.
-    unsafe {
-        let ex = &mut *e;
-        assert!(!ex.args.is_null() && !ex.arglens.is_null() && ex.argc > 0);
-        let old_count = ex.argc;
-        let oldargs = ex.args;
-        let oldlengths = ex.arglens;
-        let old_args_slice = slice::from_raw_parts(oldargs, old_count);
-        let old_lens_slice = slice::from_raw_parts(oldlengths, old_count);
-
-        let new_count = old_count - 1;
-        ex.argc = new_count;
-        if new_count > 0 {
-            let new_args: *mut *mut u8 =
-                reovim_xcalloc(new_count, mem::size_of::<*mut u8>()).cast();
-            let new_lens: *mut usize = reovim_xcalloc(new_count, mem::size_of::<usize>()).cast();
-            slice::from_raw_parts_mut(new_args, new_count).copy_from_slice(&old_args_slice[1..]);
-            slice::from_raw_parts_mut(new_lens, new_count).copy_from_slice(&old_lens_slice[1..]);
-            ex.args = new_args;
-            ex.arglens = new_lens;
-            ex.arg = old_args_slice[1];
-        } else {
-            ex.args = ptr::null_mut();
-            ex.arglens = ptr::null_mut();
-            ex.arg = old_args_slice[0].add(old_lens_slice[0]);
-        }
-        reovim_xfree(oldargs.cast());
-        reovim_xfree(oldlengths.cast());
-    }
-}
-
 /// Takes the count at the start of the argument, for a command that has one. The error is what the
 /// user is told.
 pub(crate) fn reovim_cmd_parse_count(
@@ -503,22 +469,7 @@ pub(crate) fn reovim_cmd_parse_count(
         .iter()
         .take_while(|byte| matches!(byte, b' ' | b'\t'))
         .count();
-    e.advance_arg(length + white);
-    if !e.args.is_null() {
-        // SAFETY: Whoever set `args` gave it `argc` pointers into the argument, and `arglens` as
-        // many lengths; the first is not after the argument.
-        unsafe {
-            let raw = &mut *e.as_mut_ptr();
-            assert!(raw.argc > 0 && raw.arg >= *raw.args);
-            let consumed = raw.arg.offset_from(*raw.args) as usize;
-            if consumed < *raw.arglens {
-                *raw.arglens -= consumed;
-                *raw.args = raw.arg;
-            } else {
-                reovim_cmd_shift_args(raw);
-            }
-        }
-    }
+    e.advance_arg_words(length + white);
     if should_reject_zero_count(e.argt, count) {
         return Err(super::ex_docmd_retired::reovim_ex_range_error(
             RangeError::ZeroCount.as_raw(),

@@ -5,10 +5,11 @@ use super::{
     operations::reovim_ex_print,
     ranges::{
         Exarg, correct_zero_range, lines, reovim_cmd_correct_range, reovim_cmd_invalid_range,
-        reovim_cmd_parse_count, reovim_cmd_shift_args,
+        reovim_cmd_parse_count,
     },
     services::{reovim_do_cmdline_end, reovim_do_cmdline_start},
 };
+use crate::value::window::frame::buflist_findpat;
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     ex_eval::conditionals::ConditionalStack,
@@ -19,6 +20,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::text::skip_escaped_offset;
 use reovim_features::ex_command::ExCommand;
 #[repr(C)]
 pub struct NativeModifiers {
@@ -163,76 +165,69 @@ pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> *mut u8 {
     }
     error
 }
+/// Takes the name of a buffer at the start of the argument; its number becomes the range of the
+/// command, negative when no buffer has that name.
+fn find_buffer_argument(e: &mut ExCommand<'_>) {
+    e.restart_at_first_word();
+    let arg = e.arg();
+    let first = e
+        .words()
+        .and_then(|mut words| words.next())
+        .map(<[u8]>::len);
+    let end = first.map(|len| len.min(arg.len())).unwrap_or_else(|| {
+        if (10..13).any(|i| e.cmdidx == id(i)) {
+            skip_escaped_offset(arg)
+        } else {
+            arg.iter()
+                .rposition(|byte| !matches!(byte, b' ' | b'\t'))
+                .map_or(0, |at| at + 1)
+        }
+    });
+    let unlisted = e.argt & id(13) as u32 != 0;
+    let number = buflist_findpat(arg, end, unlisted, false, false);
+    let white = arg[end..]
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    let count = end + white;
+    e.set_line2(number);
+    e.set_addr_count(1);
+    e.advance_arg_words(count);
+}
 /// # Safety
-/// `cmdlinep`, `args` and `arglens` of `e` follow the contract of the live command line.
+/// `cmdlinep` of `e` follows the contract of the live command line.
 pub(crate) unsafe fn reovim_execute_cmd_body(
     result: &mut i32,
     e: &mut ExCommand<'_>,
     error: &mut *const u8,
     preview: bool,
 ) -> i32 {
-    // SAFETY: `ExCommand` upholds the live `Exarg` contract for filename/buffer/command dispatch.
-    unsafe {
-        let raw = e.as_mut_ptr();
-        if (*raw).argt & id(8) as u32 != 0
-            && let Err(message) = reovim_expand_filename(e)
-        {
-            *error = message.map_or(ptr::null(), |message| message.as_ptr().cast());
+    if e.argt & id(8) as u32 != 0
+        && let Err(message) = reovim_expand_filename(e)
+    {
+        *error = message.map_or(ptr::null(), |message| message.as_ptr().cast());
+        return 0;
+    }
+    if e.argt & id(9) as u32 != 0 && !e.arg().is_empty() && e.addr_count == 0 && e.cmdidx >= 0 {
+        find_buffer_argument(e);
+        if e.line2 < 0 {
             return 0;
         }
-        let raw = e.as_mut_ptr();
-        if (*raw).argt & id(9) as u32 != 0
-            && *(*raw).arg != 0
-            && (*raw).addr_count == 0
-            && (*raw).cmdidx >= 0
-        {
-            if (*raw).args.is_null() {
-                let mut p;
-                if (10..13).any(|i| (*raw).cmdidx == id(i)) {
-                    p = crate::text::reovim_text_skip_escaped((*raw).arg);
-                } else {
-                    p = (*raw).arg.add(string_len((*raw).arg));
-                    while p > (*raw).arg && matches!(*p.sub(1), b' ' | b'\t') {
-                        p = p.sub(1);
-                    }
-                }
-                (*raw).line2 = super::ex_docmd_retired::buflist_findpat(
-                    (*raw).arg,
-                    p,
-                    (*raw).argt & id(13) as u32 != 0,
-                    false,
-                    false,
-                );
-                (*raw).addr_count = 1;
-                (*raw).arg = crate::text::reovim_text_skipwhite(p);
-            } else {
-                (*raw).line2 = super::ex_docmd_retired::buflist_findpat(
-                    *(*raw).args,
-                    (*(*raw).args).add(*(*raw).arglens),
-                    (*raw).argt & id(13) as u32 != 0,
-                    false,
-                    false,
-                );
-                (*raw).addr_count = 1;
-                reovim_cmd_shift_args(raw);
-            }
-            if (*raw).line2 < 0 {
-                return 0;
-            }
-        }
-        if (*raw).cmdidx == id(14) && (*native::modifiers()).error_silent > 0 {
-            reovim_base::editor_globals::set_emsg_silent(
-                (reovim_base::editor_globals::emsg_silent() - (*native::modifiers()).error_silent)
-                    .max(0),
-            );
-            (*native::modifiers()).error_silent = 0;
-        }
-        if (*raw).cmdidx < 0 {
-            *result = super::ex_docmd_retired::do_ucmd(&mut *raw, preview);
-            return 1;
-        }
-        (*raw).errmsg = ptr::null_mut();
     }
+    if e.cmdidx == id(14) {
+        // SAFETY: The modifiers of the running command are live and only used on this thread.
+        let modifiers = unsafe { &mut *native::modifiers() };
+        if modifiers.error_silent > 0 {
+            let silent = reovim_base::editor_globals::emsg_silent() - modifiers.error_silent;
+            reovim_base::editor_globals::set_emsg_silent(silent.max(0));
+            modifiers.error_silent = 0;
+        }
+    }
+    if e.cmdidx < 0 {
+        *result = super::ex_docmd_retired::do_ucmd(e, preview);
+        return 1;
+    }
+    e.set_error_ptr(ptr::null_mut());
     let definition = &super::lookup::commands()[e.cmdidx as usize];
     if !preview {
         super::handlers::run(definition.handler, e);

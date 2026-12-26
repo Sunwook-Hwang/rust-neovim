@@ -83,15 +83,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
     pub fn reovim_upcall_l4e_cmd_can_abandon(a: V, b: B) -> B;
-    pub fn reovim_upcall_l4e_do_ecmd(
-        a: N,
-        b: *mut u8,
-        c: *mut u8,
-        d: *mut Exarg,
-        e: N,
-        f: N,
-        g: V,
-    ) -> N;
     pub fn reovim_upcall_l4e_filter_append_redir(a: *mut u8, b: usize, c: U, d: U);
     pub fn reovim_upcall_l4e_do_shell(a: *mut u8, b: N);
     pub fn reovim_upcall_l4e_vimgrep_pattern(a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8;
@@ -286,6 +277,15 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    pub fn reovim_upcall_l4e_do_ecmd(
+        a: N,
+        b: *mut u8,
+        c: *mut u8,
+        d: *mut Exarg,
+        e: N,
+        f: N,
+        g: V,
+    ) -> N;
     /// Expands special names and wildcards in the argument of `command`, whose line is replaced.
     pub safe fn reovim_upcall_l4e_expand_filename(
         command: &mut crate::value::ex_command::ExCommand<'_>,
@@ -559,6 +559,18 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
+    unsafe fn reovim_upcall_l4e_do_ecmd(
+        _: N,
+        _: *mut u8,
+        _: *mut u8,
+        _: *mut Exarg,
+        _: N,
+        _: N,
+        _: V,
+    ) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_run_lines(
         _: Option<&core::ffi::CStr>,
         _: Option<&dyn LineSource>,
@@ -677,7 +689,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
-        reovim_upcall_l4e_do_ecmd(N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;

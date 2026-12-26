@@ -306,13 +306,9 @@ pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
         }
         return;
     }
-    // SAFETY: `name` (when non-null) and `command.command` are valid NUL-terminated C strings.
-    let (name_cstr, cmd_cstr) = unsafe {
-        (
-            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-            CStr::from_ptr(command.cmd.cast()),
-        )
-    };
+    // SAFETY: `name` is null or a valid NUL-terminated C string.
+    let name_cstr = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
+    let cmd_cstr = command.command_text();
     if let Some(name_cstr) = name_cstr {
         let (prefix, suffix) = if name_cstr.to_bytes().starts_with(&SNR) {
             let tail =

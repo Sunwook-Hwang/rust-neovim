@@ -163,12 +163,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
-    pub fn reovim_upcall_l2_fileio_exarg_info(
-        cmd: *mut c_void,
-        bad_char: *mut i32,
-        force_ff: *mut i32,
-        force_enc_ptr: *mut *mut u8,
-    );
     pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut c_void);
     // PR A4k (`paths` core 9 modules)
