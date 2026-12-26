@@ -686,21 +686,10 @@ pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
             crate::arglist::retired::rewind(e);
             return;
         }
-        #[repr(C)]
-        struct AlistEntry {
-            _name: *mut u8,
-            fnum: i32,
-        }
-        let alist = host::curwin_live()
-            .and_then(LiveWindow::alist)
-            .expect("drop curwin alist non-null");
-        let ga = &*alist.as_ptr().cast::<crate::garray::GArray>();
-        let entries = if ga.len > 0 && !ga.data.is_null() {
-            core::slice::from_raw_parts(ga.data.cast::<AlistEntry>(), ga.len as usize)
-        } else {
-            &[]
-        };
-        let fnum = entries.first().map_or(0, |entry| entry.fnum);
+        let fnum = host::curwin_live()
+            .and_then(LiveWindow::args)
+            .and_then(|list| list.at(0, |argument| argument.number()))
+            .unwrap_or(0);
         if let Some(target) =
             LiveBuffer::from_raw(crate::value::window::reovim_buflist_findnr(fnum))
             && let Some((t, w)) = find_buffer_tab_win(target)
