@@ -211,7 +211,8 @@ pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [
 pub(in crate::completion) const CMOD_FLAGS_AT: usize = 0;
 pub(in crate::completion) const CMOD_SPLIT_AT: usize = 4;
 pub(in crate::completion) const CMOD_TAB_AT: usize = 8;
-pub(in crate::completion) const CMOD_VERBOSE_AT: usize = 204;
+pub(in crate::completion) const CMOD_VERBOSE_AT: usize =
+    reovim_base::globals_retired::CMDMOD_VERBOSE;
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()

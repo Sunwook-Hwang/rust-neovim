@@ -1,6 +1,6 @@
 //! Searches in a string, and a compiled pattern with several owners.
 use super::{
-    Match, Matched, Program, Replacement, SubOptions, append_replacement, arabic_enabled,
+    Code, Match, Matched, Program, Replacement, SubOptions, append_replacement, arabic_enabled,
     cluster_slice, recursive_error, vim_regexec_string,
 };
 use core::{cell::RefCell, ffi::CStr};
@@ -36,12 +36,59 @@ impl Match {
         self.find_in(text, col, true)
     }
 
-    fn find_in(&mut self, text: &CStr, col: usize, newlines: bool) -> bool {
+    /// [`Self::is_match`] for a pattern that is kept elsewhere. `prog` is another program afterwards
+    /// when the match went over to the other engine, `None` if that can not compile the pattern.
+    #[inline]
+    pub fn is_match_with(&mut self, prog: &mut Option<Program>, line: &CStr) -> bool {
+        self.search(prog, line, 0, false)
+    }
+
+    #[inline]
+    fn search(
+        &mut self,
+        prog: &mut Option<Program>,
+        text: &CStr,
+        col: usize,
+        newlines: bool,
+    ) -> bool {
+        let line = text.as_ptr().cast();
         // SAFETY: the text ends with a NUL, and `col` is in it.
         col <= text.count_bytes()
-            && unsafe {
-                vim_regexec_string(self, text.as_ptr().cast(), super::int_length(col), newlines)
-            }
+            && unsafe { vim_regexec_string(self, prog, line, super::int_length(col), newlines) }
+    }
+
+    fn find_in(&mut self, text: &CStr, col: usize, newlines: bool) -> bool {
+        // The program is not in the match while the engine writes to that.
+        let mut prog = self.prog.take();
+        let found = self.search(&mut prog, text, col, newlines);
+        self.prog = prog;
+        found
+    }
+
+    /// Whether no text that begins with `byte` can match, which can be known when the pattern is
+    /// bound to the start of the text. It costs less than to look for the end of a text.
+    pub fn excludes_start(&self, byte: u8) -> bool {
+        let Some(compiled) = self.prog.as_ref().map(Program::compiled) else {
+            return false;
+        };
+        let Code::Nfa(nfa) = &compiled.code else {
+            return false;
+        };
+        // `\Z` and combining characters are left to the engine.
+        if !nfa.anchored || compiled.flags & 8 != 0 {
+            return false;
+        }
+        let ic = compiled.flags & 1 != 0 || self.ic && compiled.flags & 2 == 0;
+        if nfa.first == 0 {
+            nfa.first_bytes.known() && !nfa.first_bytes.contains(byte, ic)
+        } else {
+            u8::try_from(nfa.first).is_ok_and(|first| {
+                first.is_ascii()
+                    && byte.is_ascii()
+                    && byte != first
+                    && !(ic && byte.eq_ignore_ascii_case(&first))
+            })
+        }
     }
 
     /// [`Self::is_match`] in the text at `line` without measuring it first: a word condition reads
@@ -50,8 +97,11 @@ impl Match {
     /// # Safety
     /// `line` is NUL-terminated.
     pub(crate) unsafe fn is_match_at(&mut self, line: *const u8) -> bool {
+        let mut prog = self.prog.take();
         // SAFETY: the caller passes a NUL-terminated text.
-        unsafe { vim_regexec_string(self, line, 0, false) }
+        let found = unsafe { vim_regexec_string(self, &mut prog, line, 0, false) };
+        self.prog = prog;
+        found
     }
 
     /// Vim's `do_string_sub()`: `text` with the first match, or every match when `all`, replaced by

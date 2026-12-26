@@ -27,8 +27,6 @@ const MODE_CMDLINE: i32 = 8;
 pub(super) const MODE_SETWSIZE: i32 = 16384;
 pub(super) const MODE_EXTERNCMD: i32 = 20480;
 pub(super) const K_ZINDEX_MESSAGES: i32 = 200;
-const OFF_CMDMOD_FILTER_REGMATCH: usize = 24;
-const OFF_CMDMOD_FILTER_FORCE: usize = 200;
 pub(super) const K_OPT_RDB_FLAG_NOTHROTTLE: u32 = 2;
 const K_OPT_BO_FLAG_SHELL: u32 = 65536;
 pub(super) const K_OPT_BO_FLAG_MESS: u32 = 4096;
@@ -118,7 +116,9 @@ use crate::autocmd::dispatch::direct::has_event;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-use crate::startup::globals_retired::{IObuff, capture_ga, cmdmod, on_print, redir_fd};
+use crate::startup::globals_retired::{
+    CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, IObuff, capture_ga, cmdmod, on_print, redir_fd,
+};
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
@@ -404,25 +404,25 @@ pub mod host_fns {
         matched: Option<Box<crate::value::abi_types::Match>>,
     ) -> Option<Box<crate::value::abi_types::Match>> {
         // SAFETY: `cmdmod` always holds the modifiers of a command, which own this match at
-        // `OFF_CMDMOD_FILTER_REGMATCH`; nobody keeps a borrow of it.
+        // `CMDMOD_FILTER_MATCH`; nobody keeps a borrow of it.
         unsafe {
             super::cmdmod
                 .get()
                 .cast::<u8>()
-                .add(OFF_CMDMOD_FILTER_REGMATCH)
+                .add(CMDMOD_FILTER_MATCH)
                 .cast::<Option<Box<crate::value::abi_types::Match>>>()
                 .replace(matched)
         }
     }
     #[inline(always)]
     pub(crate) fn filter_force() -> *const bool {
-        // SAFETY: `cmdmod` is a static `cmdmod_T` global with `cmod_filter_force` at `OFF_CMDMOD_FILTER_FORCE`.
+        // SAFETY: `cmdmod` is a static `cmdmod_T` global with `cmod_filter_force` at `CMDMOD_FILTER_FORCE`.
         unsafe {
             super::cmdmod
                 .get()
                 .cast_const()
                 .cast::<u8>()
-                .add(OFF_CMDMOD_FILTER_FORCE)
+                .add(CMDMOD_FILTER_FORCE)
                 .cast()
         }
     }

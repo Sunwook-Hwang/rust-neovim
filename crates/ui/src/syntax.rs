@@ -55,14 +55,6 @@ pub(crate) mod syn_hf {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn syn_tm() -> Option<u64> {
-        SYN_TM.with(Cell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn set_syn_tm(value: Option<u64>) {
-        SYN_TM.with(|c| c.set(value));
-    }
-    #[inline(always)]
     pub(crate) fn current_syn_inc_tag() -> i32 {
         CURRENT_SYN_INC_TAG.with(Cell::get)
     }
@@ -861,7 +853,7 @@ const HL_TRANS_CONT: i32 = 0x10000;
 const HL_CONCEAL: i32 = 0x20000;
 /// Until when matching may take, for all lines of a redraw.
 pub fn reovim_syn_set_timeout(deadline: Option<u64>) {
-    syn_hf::set_syn_tm(deadline);
+    with_rt_mut(|rt| rt.deadline = deadline);
 }
 #[inline]
 fn syn_id_attr(id: i32) -> i32 {
@@ -969,6 +961,7 @@ impl SynRuntime {
             syn_win: ptr::null_mut(),
             syn_buf: ptr::null_mut(),
             syn_block: ptr::null_mut(),
+            deadline: None,
         }
     }
 
@@ -2177,14 +2170,12 @@ fn push_next_match() {
 }
 fn syn_regexec(
     m: &mut crate::regex::MultiMatch,
+    prog: &SynProg,
     line: i32,
     column: i32,
     time: &mut SynTime,
 ) -> bool {
-    if m.prog.is_none() {
-        return false;
-    }
-    let (syn_win, buf, deadline) = with_rt(|rt| (rt.window(), rt.buffer(), syn_hf::syn_tm()));
+    let (syn_win, buf, deadline) = with_rt(|rt| (rt.window(), rt.buffer(), rt.deadline));
     let enabled = syn_hf::syn_time_on();
     let started = if enabled { syn_hf::clock() } else { 0 };
     m.maxcol = active_synmaxcol() as i32;
@@ -2194,7 +2185,9 @@ fn syn_regexec(
         line,
         col: column,
     };
-    let found = m.find(place, deadline);
+    let mut running = prog.0.take();
+    let found = m.find_with(&mut running, place, deadline);
+    prog.0.set(running);
     if enabled {
         let elapsed = syn_hf::clock().wrapping_sub(started);
         time.total = time.total.wrapping_add(elapsed);
@@ -2230,10 +2223,8 @@ fn match_syn_pattern(
         return false;
     };
     m.ic = pat.ic;
-    m.prog = prog.0.take();
     let mut time = pat.time.get();
-    let matched = syn_regexec(m, line, (column - pat.offsets[6]).max(0), &mut time);
-    prog.0.set(m.prog.take());
+    let matched = syn_regexec(m, prog, line, (column - pat.offsets[6]).max(0), &mut time);
     pat.time.set(time);
     matched
 }
@@ -2246,9 +2237,7 @@ fn syn_match_linecont(line: i32) -> i32 {
     let mut m = crate::regex::MultiMatch::new(None, 0);
     let chartab_guard = ChartabGuard::install();
     m.ic = ic;
-    m.prog = prog.0.take();
-    let result = syn_regexec(&mut m, line, 0, &mut time);
-    prog.0.set(m.prog.take());
+    let result = syn_regexec(&mut m, &prog, line, 0, &mut time);
     with_active_block(|block| {
         block.linecont_time = time;
     });
@@ -3303,7 +3292,6 @@ fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) 
 use crate::startup::globals_retired;
 
 thread_local! {
-    static SYN_TM: Cell<Option<u64>> = const { Cell::new(None) };
     static CURRENT_SYN_INC_TAG: Cell<i32> = const { Cell::new(0) };
     static RUNNING_SYN_INC_TAG: Cell<i32> = const { Cell::new(0) };
     static SYN_TIME_ON: Cell<bool> = const { Cell::new(false) };
@@ -6584,6 +6572,8 @@ pub struct SynRuntime {
     pub syn_win: *mut c_void,
     pub syn_buf: *mut c_void,
     pub syn_block: *mut SynBlock,
+    /// Until when matching may take, for all lines of a redraw.
+    pub deadline: Option<u64>,
 }
 
 #[cfg(test)]
@@ -7267,6 +7257,7 @@ mod tests {
             syn_win: ptr::null_mut(),
             syn_buf: ptr::null_mut(),
             syn_block: ptr::null_mut(),
+            deadline: None,
         };
         rt.pop_state_bookkeeping();
         assert_eq!(rt.current_state.len(), 1);

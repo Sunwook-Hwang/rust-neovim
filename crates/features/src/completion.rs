@@ -2558,8 +2558,9 @@ safe_export!(expand_from_context, (xp:&Expand,pattern:&CStr,options:i32) -> Opti
     } else if let Some(entry) = crate::completion::retired::generic_completion(current) {
         if entry.ignore_case { expression.ic = true; }
         Some(named(pattern,xp,entry.callback,entry.escaped,|name,all| {
+            if *name == 0 || !all && expression.excludes_start(*name) { return None; }
             let name = CStr::from_ptr(name.cast());
-            (!name.is_empty() && (all || expression.is_match(name))).then_some(name)
+            (all || expression.is_match(name)).then_some(name)
         }))
     } else {
         let mut is_match = |name: &CStr| expression.is_match(name);

@@ -11,10 +11,8 @@ use super::{
 };
 use crate::value::window::frame::buflist_findpat;
 use crate::{
-    allocation::reovim_xfree,
-    ex_eval::conditionals::ConditionalStack,
-    garray::string_len,
-    regex::{Match, Program},
+    allocation::reovim_xfree, ex_eval::conditionals::ConditionalStack, garray::string_len,
+    regex::Match,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -23,27 +21,14 @@ use core::{
 use reovim_base::text::skip_escaped_offset;
 use reovim_features::ex_command::{ExCommand, InCommandLoop};
 use std::borrow::Cow;
-/// The match of `:filter`, `None` without one.
-///
-/// It is as large as nvim's: other crates read what follows it in [`NativeModifiers`] by offset.
-#[repr(C)]
-pub struct FilterMatch(Option<Box<Match>>, [usize; 21]);
-
-impl FilterMatch {
-    pub const NONE: Self = Self(None, [0; 21]);
-
-    pub fn new(prog: Option<Program>) -> Self {
-        Self(Some(Box::new(Match::new(prog, false))), [0; 21])
-    }
-}
-
 #[repr(C)]
 pub struct NativeModifiers {
     pub flags: i32,
     pub split: i32,
     pub tab: i32,
     pub filter_pattern: *mut u8,
-    pub filter_match: FilterMatch,
+    /// The match of `:filter`.
+    pub filter_match: Option<Box<Match>>,
     pub filter_force: bool,
     pub verbose: i32,
     pub saved_eventignore: *mut u8,
@@ -53,12 +38,15 @@ pub struct NativeModifiers {
     pub saved_scroll: i32,
     pub error_silent: i32,
 }
-/// Other crates read the modifiers of the running command at the places these fields have in nvim.
-const _: () = assert!(
-    mem::offset_of!(NativeModifiers, filter_match) == 24
-        && mem::offset_of!(NativeModifiers, filter_force) == 200
-        && mem::offset_of!(NativeModifiers, verbose) == 204
-);
+const _: () = {
+    use reovim_base::globals_retired::{
+        CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, CMDMOD_SIZE, CMDMOD_VERBOSE,
+    };
+    assert!(mem::size_of::<NativeModifiers>() == CMDMOD_SIZE);
+    assert!(mem::offset_of!(NativeModifiers, filter_match) == CMDMOD_FILTER_MATCH);
+    assert!(mem::offset_of!(NativeModifiers, filter_force) == CMDMOD_FILTER_FORCE);
+    assert!(mem::offset_of!(NativeModifiers, verbose) == CMDMOD_VERBOSE);
+};
 fn dispatch_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"E16: Invalid range",
@@ -143,7 +131,7 @@ pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
             mods.saved_eventignore = ptr::null_mut();
         }
         reovim_xfree(mods.filter_pattern.cast());
-        mods.filter_match = FilterMatch::NONE;
+        mods.filter_match = None;
         if mods.saved_silent > 0 {
             if reovim_base::editor_globals::did_emsg() == 0
                 || reovim_base::editor_globals::msg_silent() > mods.saved_silent - 1

@@ -137,8 +137,13 @@ pub(super) fn reovim_tag_parse_candidate(
 
 /// The first place where the regular expression matches the name of the line, which ends with a NUL.
 fn name_match(s: &mut State) -> Option<usize> {
-    let name = CStr::from_bytes_until_nul(&s.line).ok()?;
     let matched = &mut s.pattern.matched;
+    if matched.excludes_start(s.line[0]) {
+        return None;
+    }
+    let end = memchr::memchr(0, &s.line)?;
+    // SAFETY: `end` is the place of the first NUL.
+    let name = unsafe { CStr::from_bytes_with_nul_unchecked(&s.line[..=end]) };
     matched
         .is_match(name)
         .then(|| matched.range(0))?

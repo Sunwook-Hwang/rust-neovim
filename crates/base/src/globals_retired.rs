@@ -94,7 +94,12 @@ pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static capture_ga: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static cmdmod: SyncCell<Align8<248>> = SyncCell::new(Align8([0; 248]));
+/// Size of `NativeModifiers` in reovim-command, and where the crates that can not name it read it.
+pub const CMDMOD_SIZE: usize = 80;
+pub const CMDMOD_FILTER_MATCH: usize = 24;
+pub const CMDMOD_FILTER_FORCE: usize = 32;
+pub const CMDMOD_VERBOSE: usize = 36;
+pub static cmdmod: SyncCell<Align8<CMDMOD_SIZE>> = SyncCell::new(Align8([0; CMDMOD_SIZE]));
 #[unsafe(no_mangle)]
 pub static cmdpreview: AtomicBool = AtomicBool::new(false);
 pub static cmdwin_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

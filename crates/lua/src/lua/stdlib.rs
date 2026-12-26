@@ -8,7 +8,7 @@ use core::ffi::c_void;
 #[path = "stdlib_retired.rs"]
 pub(crate) mod retired;
 /// `sizeof(cmdmod)`, `offsetof(cmdmod_T, cmod_flags)`.
-const COMMAND_SIZE: usize = 248;
+const COMMAND_SIZE: usize = reovim_base::globals_retired::CMDMOD_SIZE;
 const FLAGS_OFFSET: usize = 0;
 
 #[inline(always)]
@@ -118,9 +118,8 @@ fn regex(lua: LuaStack) -> *mut Option<Program> {
     lua.check_udata(1, c"nvim_regex").cast()
 }
 fn match_text(lua: LuaStack, program: &mut Option<Program>, text: &core::ffi::CStr) -> i32 {
-    let mut matched = Match::new(program.take(), false);
-    let found = matched.is_match(text);
-    *program = matched.prog.take();
+    let mut matched = Match::new(None, false);
+    let found = matched.is_match_with(program, text);
     let Some((start, end)) = matched.range(0).filter(|_| found) else {
         return 0;
     };

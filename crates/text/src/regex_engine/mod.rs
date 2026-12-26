@@ -371,7 +371,22 @@ impl MultiMatch {
     /// lines of the result are relative to it. Matching ends when the clock passes `deadline`.
     #[inline]
     pub fn find(&mut self, place: Place<'_>, deadline: Option<u64>) -> Found {
-        vim_regexec_multi(self, place, deadline)
+        let mut prog = self.prog.take();
+        let found = vim_regexec_multi(self, &mut prog, place, deadline);
+        self.prog = prog;
+        found
+    }
+
+    /// [`Self::find`] for a pattern that is kept elsewhere. `prog` is another program afterwards
+    /// when the match went over to the other engine.
+    #[inline]
+    pub fn find_with(
+        &mut self,
+        prog: &mut Option<Program>,
+        place: Place<'_>,
+        deadline: Option<u64>,
+    ) -> Found {
+        vim_regexec_multi(self, prog, place, deadline)
     }
 }
 
@@ -442,7 +457,7 @@ pub struct Rex {
     pub zgroups: i32,
     /// The column up to which `line` is known to have no overlong encoding, in this execution.
     pub clean: usize,
-    /// The length of the first line of this execution; `UNMEASURED` before it is looked for and
+    /// The length of the first line of this execution; `UNMEASURED` before it is asked for and
     /// less for a long text without a known length.
     pub first_length: i32,
 }
@@ -2745,6 +2760,17 @@ fn line(n: i32) -> *mut u8 {
 fn line_len(n: i32) -> i32 {
     getline_len(n, false)
 }
+/// The length of the line of the buffer that is matched now.
+#[inline]
+fn current_line_len() -> i32 {
+    // SAFETY: `rex()` is the live match state of this thread.
+    let (line, first) = unsafe { ((*rex()).line_number, (*rex()).first_length) };
+    if line == 0 && first >= 0 {
+        first
+    } else {
+        line_len(line)
+    }
+}
 safe_kernel!(reg_prev_class,()->i32, {
     let r = &*rex();
     if r.input > r.line {
@@ -3142,6 +3168,7 @@ safe_kernel!(init_regexec_string,(program:&Compiled,m:&mut Match,linebreak:bool)
     let r = rex();
     (*r).single = m;
     (*r).multi = ptr::null_mut();
+    (*r).first_length = Rex::UNMEASURED;
     (*r).maxline = 0;
     (*r).linebreak = linebreak;
     (*r).buf = reovim_base::live_state::current_buffer_ptr();
@@ -3155,6 +3182,7 @@ safe_kernel!(init_regexec_multi,(program:&Compiled,m:&mut MultiMatch,place:Place
     let r = rex();
     (*r).single = ptr::null_mut();
     (*r).multi = m;
+    (*r).first_length = Rex::UNMEASURED;
     (*r).buf = place.buf.as_ptr();
     (*r).win = place.win.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     (*r).first = place.line;
@@ -4760,7 +4788,7 @@ mod layout_tests {
 safe_kernel!(skip_to_start,(c:i32,col:&mut i32)->i32, {
     let r = rex();
     let p = if (*r).single.is_null() {
-        let total_len = line_len((*r).line_number);
+        let total_len = current_line_len();
         if *col >= total_len {
             ptr::null_mut()
         } else {
@@ -4945,7 +4973,7 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
     let mut clean = (*r).clean.saturating_sub(from as usize);
     if (*r).first_length == Rex::UNMEASURED {
         (*r).first_length = if (*r).single.is_null() {
-            line_len((*r).line_number)
+            line_len(0)
         } else {
             // The length of a long text would take a walk to its end for every match in it.
             const MOST: usize = 256;
@@ -4996,7 +5024,7 @@ safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i
     let from = (*r).line.offset(*start as isize);
     let find = |line: &[u8]| find_literal(line, first, text.to_bytes(), ic, arabic);
     let found = if (*r).single.is_null() {
-        let len = line_len((*r).line_number) - *start;
+        let len = current_line_len() - *start;
         find(stored_text(core::slice::from_raw_parts(from, len as usize)))
     } else {
         terminated::settle(from, |line| find(line).map(|(start, end)| (end, (start, end))))
@@ -5059,7 +5087,6 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
     (*r).line = input;
     (*r).line_number = 0;
     (*r).clean = 0;
-    (*r).first_length = Rex::UNMEASURED;
     (*r).zend = p.zend;
     (*r).backref = p.backref;
     (*r).groups = p.groups;
@@ -5479,16 +5506,21 @@ fn pattern_to_retry(prog: &Compiled, result: i32) -> Option<&CString> {
         _ => None,
     }
 }
+/// `prog` is another program afterwards when the match went over to the other engine.
+///
 /// # Safety
 /// `line` is NUL-terminated and `col` is in it.
-unsafe fn vim_regexec_string(m: &mut Match, line: *const u8, col: i32, nl: bool) -> bool {
-    // The program is not in `m` during the match, which the engine writes to.
-    let Some(prog) = m.prog.take() else {
+unsafe fn vim_regexec_string(
+    m: &mut Match,
+    prog: &mut Option<Program>,
+    line: *const u8,
+    col: i32,
+    nl: bool,
+) -> bool {
+    let Some(compiled) = prog.as_ref().map(Program::compiled) else {
         return false;
     };
-    let compiled = prog.compiled();
     if compiled.in_use.replace(true) {
-        m.prog = Some(prog);
         recursive_error();
         return false;
     }
@@ -5496,21 +5528,19 @@ unsafe fn vim_regexec_string(m: &mut Match, line: *const u8, col: i32, nl: bool)
     m.text = line.addr();
     let mut result = execute_string(compiled, m, line, col, nl);
     compiled.in_use.set(false);
-    let Some(pattern) = pattern_to_retry(compiled, result) else {
-        m.prog = Some(prog);
-        return result > 0;
-    };
-    let option = reovim_base::option_values::REGEXPENGINE.get();
-    reovim_base::option_values::REGEXPENGINE.set(1);
-    report_re_switch(Some(pattern));
-    m.prog = vim_regcomp(pattern, compiled.re_flags);
-    if let Some(prog) = m.prog.take() {
-        prog.compiled().in_use.set(true);
-        result = execute_string(prog.compiled(), m, line, col, nl);
-        prog.compiled().in_use.set(false);
-        m.prog = Some(prog);
+    if let Some(pattern) = pattern_to_retry(compiled, result) {
+        let option = reovim_base::option_values::REGEXPENGINE.get();
+        reovim_base::option_values::REGEXPENGINE.set(1);
+        report_re_switch(Some(pattern));
+        let retry = vim_regcomp(pattern, compiled.re_flags);
+        if let Some(retry) = &retry {
+            retry.compiled().in_use.set(true);
+            result = execute_string(retry.compiled(), m, line, col, nl);
+            retry.compiled().in_use.set(false);
+        }
+        *prog = retry;
+        reovim_base::option_values::REGEXPENGINE.set(option);
     }
-    reovim_base::option_values::REGEXPENGINE.set(option);
     result > 0
 }
 #[inline]
@@ -5544,18 +5574,26 @@ fn execute_multi(
     deadline: Option<u64>,
 ) -> Found {
     init_regexec_multi(prog, m, place);
-    if place.col > 0 && place.col > line_len(0) {
-        return Found::default();
+    if place.col > 0 {
+        let len = line_len(0);
+        if place.col > len {
+            return Found::default();
+        }
+        // SAFETY: `rex()` is the live match state of this thread.
+        unsafe { (*rex()).first_length = len };
     }
     execute(prog, ptr::null_mut(), place.col.max(0), deadline)
 }
-fn vim_regexec_multi(m: &mut MultiMatch, place: Place<'_>, deadline: Option<u64>) -> Found {
-    let Some(prog) = m.prog.take() else {
+fn vim_regexec_multi(
+    m: &mut MultiMatch,
+    prog: &mut Option<Program>,
+    place: Place<'_>,
+    deadline: Option<u64>,
+) -> Found {
+    let Some(compiled) = prog.as_ref().map(Program::compiled) else {
         return Found::default();
     };
-    let compiled = prog.compiled();
     if compiled.in_use.replace(true) {
-        m.prog = Some(prog);
         recursive_error();
         return Found::default();
     }
@@ -5573,13 +5611,9 @@ fn vim_regexec_multi(m: &mut MultiMatch, place: Place<'_>, deadline: Option<u64>
             retry.compiled().in_use.set(true);
             result = execute_multi(retry.compiled(), m, place, deadline);
             retry.compiled().in_use.set(false);
-            m.prog = Some(retry);
-        } else {
-            m.prog = Some(prog);
+            *prog = Some(retry);
         }
         reovim_base::option_values::REGEXPENGINE.set(option);
-    } else {
-        m.prog = Some(prog);
     }
     result.lines = result.lines.max(0);
     result

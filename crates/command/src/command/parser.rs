@@ -5,7 +5,7 @@ use super::{
         checkforcmd_match, reovim_cmd_has_expr_args, reovim_cmd_parse_register, should_parse_bang,
         skipwhite_offset,
     },
-    dispatch::{FilterMatch, NativeModifiers, reovim_undo_cmdmod},
+    dispatch::{NativeModifiers, reovim_undo_cmdmod},
     filename::{append_command_into, reovim_separate_nextcmd},
     lookup::reovim_cmd_after_range,
     ranges::{
@@ -19,7 +19,7 @@ use super::{
 use crate::ex_eval::is_no_modifier;
 use crate::{
     allocation::reovim_xmemdupz,
-    regex::Program,
+    regex::{Match, Program},
     value::{ex_command::AddressRequest, mbyte::Position, window::host},
 };
 use core::{ffi::CStr, mem::MaybeUninit, ptr};
@@ -86,7 +86,7 @@ impl Modifiers {
         running.filter_force = self.filter_force;
         if let Some((pattern, prog)) = self.filter {
             running.filter_pattern = pattern;
-            running.filter_match = FilterMatch::new(prog);
+            running.filter_match = Some(Box::new(Match::new(prog, false)));
         }
     }
 }

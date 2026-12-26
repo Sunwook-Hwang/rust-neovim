@@ -243,7 +243,7 @@ pub(super) const fn empty_native_modifiers() -> NativeModifiers {
         split: 0,
         tab: 0,
         filter_pattern: ptr::null_mut(),
-        filter_match: crate::command::dispatch::FilterMatch::NONE,
+        filter_match: None,
         filter_force: false,
         verbose: 0,
         saved_eventignore: ptr::null_mut(),
