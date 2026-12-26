@@ -50,29 +50,6 @@ pub(super) enum BreakTable {
     Profiling,
 }
 
-/// RAII owner of a `vim_regcomp`-allocated regex program; frees via `vim_regfree` on drop.
-pub(super) struct OwnedRegProg(*mut u8);
-
-impl OwnedRegProg {
-    pub(super) fn from_raw(ptr: *mut u8) -> Option<Self> {
-        (!ptr.is_null()).then_some(Self(ptr))
-    }
-
-    fn as_ptr_mut(&mut self) -> *mut *mut u8 {
-        &raw mut self.0
-    }
-}
-
-impl Drop for OwnedRegProg {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was allocated by `vim_regcomp` and is uniquely owned by `self`.
-            unsafe { retired::vim_regfree(self.0.cast()) };
-            self.0 = ptr::null_mut();
-        }
-    }
-}
-
 /// RAII owner of a heap-allocated Vimscript `Value`; frees via `reovim_tv_free` on drop.
 pub(super) struct OwnedTv(Value);
 
@@ -115,7 +92,7 @@ pub(super) struct BreakKey {
 /// Owned breakpoint or profiling rule stored in `BREAKPOINTS` / `PROFILING`.
 pub(super) struct BreakpointEntry {
     pub(super) key: BreakKey,
-    pub(super) program: Option<OwnedRegProg>,
+    pub(super) program: Option<crate::regex::Match>,
     pub(super) force: bool,
     pub(super) value: Option<OwnedTv>,
 }
@@ -411,20 +388,12 @@ fn find_in_table(
                     let Some(entry) = entries.get_mut(index) else {
                         return;
                     };
-                    let Some(prog) = entry.program.as_mut() else {
+                    let Some(pattern) = entry.program.as_mut() else {
                         return;
                     };
                     let interrupted = reovim_base::editor_globals::got_int();
                     reovim_base::editor_globals::set_got_int(false);
-                    // SAFETY: `prog` is a live `vim_regcomp` program and `match_name` is NUL-terminated.
-                    let matched = unsafe {
-                        retired::vim_regexec_prog(
-                            prog.as_ptr_mut().cast(),
-                            false,
-                            match_name.as_ptr().cast_mut().cast(),
-                            0,
-                        )
-                    };
+                    let matched = pattern.is_match(&match_name);
                     if interrupted {
                         reovim_base::editor_globals::set_got_int(true);
                     }

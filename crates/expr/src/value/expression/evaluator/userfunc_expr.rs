@@ -108,7 +108,7 @@ const PURE_BUILTINS: &[&[u8]] = &[
 
 /// A regex program compiled on first use and owned by its `Expr::Regex` node.
 pub(super) struct CachedRegex {
-    program: Cell<*mut c_void>,
+    program: Cell<Option<crate::regex::Program>>,
     options: Cell<reovim_base::globals_retired::RegexCompileKey>,
     /// The program holds other editor state and serves one call only.
     embeds_state: Cell<bool>,
@@ -117,21 +117,9 @@ pub(super) struct CachedRegex {
 impl CachedRegex {
     fn new() -> Self {
         Self {
-            program: Cell::new(ptr::null_mut()),
+            program: Cell::new(None),
             options: Cell::default(),
             embeds_state: Cell::new(false),
-        }
-    }
-}
-
-impl Drop for CachedRegex {
-    fn drop(&mut self) {
-        let p = self.program.get();
-        if !p.is_null() {
-            // SAFETY: `p` came from `regex_compile` and only this node holds it.
-            unsafe {
-                crate::regex::boundaries::reovim_regex_free_program(p.cast());
-            }
         }
     }
 }
@@ -893,41 +881,27 @@ fn cmp_ic(ic: u8) -> bool {
 /// the first match in `text`.
 #[inline(never)]
 fn regex_find(pat: &CStr, prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i64> {
-    let text_ptr = text.as_ptr().cast::<u8>();
-    // SAFETY: 'cpoptions' is emptied around compile and exec, then restored; updated `program` is stored back.
-    unsafe {
-        let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-        let options = crate::regex::compile_options_key();
-        let mut program = prog.program.get();
-        if program.is_null() || prog.embeds_state.get() || prog.options.get() != options {
-            if !program.is_null() {
-                crate::regex::boundaries::reovim_regex_free_program(program.cast());
-            }
-            program = crate::regex::reovim_vim_regcomp(pat.as_ptr().cast(), 3).cast();
-            prog.options.set(options);
-            prog.embeds_state.set(regex_program_embeds_state());
-        }
-        let mut found = None;
-        if !program.is_null() {
-            let mut reg = RegMatch::new(program, ic);
-            if crate::regex::boundaries::reovim_regex_exec_newlines(
-                ptr::addr_of_mut!(reg).cast(),
-                text_ptr,
-                0,
-            ) {
-                found = Some(reg.start[0].offset_from(text_ptr) as i64);
-            }
-            if reg.program != program {
-                // Execution gave up with E363 and compiled the pattern for the other engine. nvim
-                // starts from the pattern on every use, so the error comes again next time.
-                program = reg.program;
-                prog.embeds_state.set(true);
-            }
-        }
-        prog.program.set(program);
-
-        found
+    let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+    let options = crate::regex::compile_options_key();
+    let mut kept = prog.program.take();
+    if kept.is_none() || prog.embeds_state.get() || prog.options.get() != options {
+        drop(kept);
+        kept = crate::regex::Program::compile(pat, 3);
+        prog.options.set(options);
+        prog.embeds_state.set(regex_program_embeds_state());
     }
+    let program = kept?;
+    let mut matched = crate::regex::Match::new(Some(program.clone()), ic);
+    let found = matched.find_newlines(text, 0);
+    if !matched.prog.as_ref().is_some_and(|now| now.is(&program)) {
+        // Execution gave up with E363 and compiled the pattern for the other engine. nvim
+        // starts from the pattern on every use, so the error comes again next time.
+        prog.embeds_state.set(true);
+    }
+    prog.program.set(matched.prog.take());
+    found
+        .then(|| matched.range(0))?
+        .map(|(start, _)| start as i64)
 }
 
 /// RAII guard pushing active call arguments onto `funcargs` under `v:testing` and popping on drop.

@@ -5,8 +5,8 @@
 //! working libintl (`ENABLE_LIBINTL=OFF`, so `_(x)` is `(char *)(x)`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    BreakKind, BreakTable, BreakpointEntry, OwnedCStr, OwnedRegProg, no_breakpoints,
-    reovim_debug_breakpoint, reovim_debug_find_breakpoint, reovim_debug_loop,
+    BreakKind, BreakTable, BreakpointEntry, OwnedCStr, no_breakpoints, reovim_debug_breakpoint,
+    reovim_debug_find_breakpoint, reovim_debug_loop,
 };
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
@@ -22,9 +22,6 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_l
 
 // RE_MAGIC + RE_STRING
 const REGEX_FLAGS: i32 = 3;
-
-pub(super) use crate::regex::entry_vim_regexec_prog as vim_regexec_prog;
-pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 
 #[allow(non_snake_case)]
 #[inline]
@@ -327,8 +324,8 @@ pub(super) fn expand_file_pattern(pattern: &CStr) -> Option<CString> {
     }
 }
 
-/// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` returning an RAII `OwnedRegProg`.
-pub(super) fn compile_file_pattern(name: &CStr) -> Option<OwnedRegProg> {
+/// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` giving the compiled pattern.
+pub(super) fn compile_file_pattern(name: &CStr) -> Option<crate::regex::Match> {
     // SAFETY: `name` is NUL-terminated; intermediate pattern string is freed via RAII `OwnedCStr`.
     unsafe {
         let pattern = OwnedCStr::from_raw(file_pat_to_reg_pat(
@@ -337,9 +334,7 @@ pub(super) fn compile_file_pattern(name: &CStr) -> Option<OwnedRegProg> {
             ptr::null_mut(),
             0,
         ))?;
-        OwnedRegProg::from_raw(
-            crate::regex::reovim_vim_regcomp(pattern.as_ptr(), REGEX_FLAGS).cast(),
-        )
+        crate::regex::Match::compile(CStr::from_ptr(pattern.as_ptr().cast()), REGEX_FLAGS)
     }
 }
 

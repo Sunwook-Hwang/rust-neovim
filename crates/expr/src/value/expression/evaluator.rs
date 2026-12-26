@@ -475,88 +475,44 @@ impl Drop for EmsgSkipGuard {
     }
 }
 
-/// RAII compiled Vim regex that holds empty `cpoptions` and frees the program on drop.
+/// A pattern as the `match()` functions use it: 'cpoptions' is empty while it lives.
 struct CompiledRegex {
     _cpo: reovim_base::option_values::OverriddenOption,
-    reg: RegMatch,
+    matched: crate::regex::Match,
 }
 
 impl CompiledRegex {
     #[inline]
     fn compile(pattern: &CStr, ignorecase: bool) -> Option<Self> {
         let cpo = reovim_base::option_values::CPOPTIONS.blank();
-        // SAFETY: `pattern` is a valid NUL-terminated CStr; non-null program is owned by `Self`.
-        let program = unsafe {
-            crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 3).cast::<c_void>()
-        };
-        if program.is_null() {
-            None
-        } else {
-            Some(Self {
-                _cpo: cpo,
-                reg: RegMatch::new(program, ignorecase),
-            })
-        }
+        let mut matched = crate::regex::Match::compile(pattern, 3)?;
+        matched.set_ignorecase(ignorecase);
+        Some(Self { _cpo: cpo, matched })
     }
 
-    /// The groups of a match in `base`, a text with its NUL, from `offset` on.
+    /// The groups of a match in what follows `offset` in `base`, searched from its byte `col` on.
     #[inline]
     fn exec_captures_at(
         &mut self,
-        base: &[u8],
+        base: &CStr,
         offset: usize,
         col: i32,
     ) -> Option<[Option<(usize, usize)>; 10]> {
-        let (0, text) = base.split_last()? else {
-            return None;
-        };
-        let bytes_len = text.len();
-        if offset > bytes_len {
+        let length = base.count_bytes();
+        if offset > length || !self.matched.find_newlines(&base[offset..], col as usize) {
             return None;
         }
-        // SAFETY: `base` ends with a NUL and `offset <= bytes_len`, so `base_ptr.add(offset)`
-        // stays within `base`; returned `start[i]`/`end[i]` pointers lie within the same string.
-        unsafe {
-            let base_ptr = base.as_ptr();
-            let line = base_ptr.add(offset);
-            if !crate::regex::boundaries::reovim_regex_exec_newlines(
-                ptr::addr_of_mut!(self.reg).cast(),
-                line,
-                col,
-            ) {
-                return None;
-            }
-            let mut caps = [None; 10];
-            for i in 0..10 {
-                let s = self.reg.start[i];
-                let e = self.reg.end[i];
-                if !s.is_null() && !e.is_null() {
-                    let start_off = s.cast_const().offset_from(base_ptr) as usize;
-                    let end_off = e.cast_const().offset_from(base_ptr) as usize;
-                    let len = reovim_text::regex_types::group_len(start_off, end_off, || {
-                        bytes_len - start_off
-                    });
-                    caps[i] = Some((start_off, start_off + len));
-                }
-            }
-            Some(caps)
-        }
+        Some(core::array::from_fn(|n| {
+            let (start, end) = self.matched.range(n)?;
+            let rest = || length - offset - start;
+            let len = reovim_text::regex_types::group_len(start, end, rest);
+            Some((offset + start, offset + start + len))
+        }))
     }
 
     #[inline]
     fn exec_at(&mut self, base: &CStr, offset: usize, col: i32) -> Option<(usize, usize)> {
-        self.exec_captures_at(base.to_bytes_with_nul(), offset, col)
-            .and_then(|c| c[0])
-    }
-}
-
-impl Drop for CompiledRegex {
-    #[inline]
-    fn drop(&mut self) {
-        // SAFETY: `self.reg.program` was allocated by `reovim_vim_regcomp` and is freed once here.
-        unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(self.reg.program.cast());
-        }
+        self.exec_captures_at(base, offset, col).and_then(|c| c[0])
     }
 }
 
@@ -1451,33 +1407,6 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
         let mut buf = [0u8; 65];
         let s = safe_tv::get_string_buf(tv, &mut buf).unwrap_or(c"");
         duplicate_bytes(s.to_bytes())
-    }
-}
-#[repr(C)]
-pub struct RegMatch {
-    program: *mut c_void,
-    start: [*mut u8; 10],
-    end: [*mut u8; 10],
-    column: i32,
-    ignorecase: bool,
-}
-
-impl RegMatch {
-    /// Creates a zeroed `RegMatch` bound to `program` with the given case-sensitivity.
-    pub const fn new(program: *mut c_void, ignorecase: bool) -> Self {
-        Self {
-            program,
-            start: [ptr::null_mut(); 10],
-            end: [ptr::null_mut(); 10],
-            column: 0,
-            ignorecase,
-        }
-    }
-}
-
-impl Default for RegMatch {
-    fn default() -> Self {
-        Self::new(ptr::null_mut(), false)
     }
 }
 /// The errors reported up to a point, to learn whether a failure after it has been reported.
@@ -2939,7 +2868,10 @@ pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut flagbuf));
     let new = sub_slice.first_mut().and_then(|v| match v.kind {
-        FUNC | PARTIAL => Some(crate::regex::Replacement::Callback(ptr::from_mut(v).cast())),
+        FUNC | PARTIAL => Some(crate::regex::Replacement::Callback(
+            // SAFETY: the argument lives as long as the call.
+            unsafe { crate::regex::Callback::new(ptr::from_mut(v).cast()) },
+        )),
         _ => safe_tv::get_string_buf(v, &mut subbuf).map(crate::regex::Replacement::Source),
     });
     let mut out = ValueMut::from_value(ret);
@@ -4257,16 +4189,16 @@ fn submatches(opt: Option<&Value>) -> Result<bool, ()> {
         Some(crate::value::ScalarSnapshot::Bool(1))
     ))
 }
-/// Appends the matches in `text`, which ends with its NUL.
+/// Appends the matches in `text`.
 fn get_matches_in_str(
-    text: &[u8],
+    text: &CStr,
     reg: &mut CompiledRegex,
     output: &mut ListMut<'_>,
     index: i32,
     submatches: bool,
     buffer: bool,
 ) {
-    let bytes = &text[..text.len() - 1];
+    let bytes = text.to_bytes();
     let mut start = 0i32;
     while let Some(caps) = reg.exec_captures_at(text, 0, start) {
         let Some((m_start, m_end)) = caps[0] else {
@@ -4324,7 +4256,7 @@ pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     let mut index = 0i32;
     for item in list.iter() {
         if item.as_str_ptr().is_some() {
-            let text = safe_tv::get_string(item.as_raw()).to_bytes_with_nul();
+            let text = safe_tv::get_string(item.as_raw());
             get_matches_in_str(text, &mut reg, &mut output, index, sub, false);
         }
         index = index.wrapping_add(1);
@@ -4390,8 +4322,8 @@ pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     };
     while start <= end {
         crate::storage::memline::with_buf_line_cstr(live_buf, start, |line| {
-            let stored = reovim_base::text::stored_text(&line[..line.len() - 1]).len();
-            get_matches_in_str(&line[..=stored], &mut reg, &mut output, start, sub, true);
+            let text = CStr::from_bytes_until_nul(line).unwrap_or(c"");
+            get_matches_in_str(text, &mut reg, &mut output, start, sub, true);
         });
         start = start.wrapping_add(1);
     }
@@ -4582,7 +4514,8 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
                     encoded.clear();
                     encode::append_echo(item, &mut encoded);
                     encoded.push(0);
-                    if let Some(caps) = reg.exec_captures_at(&encoded, 0, column) {
+                    let text = CStr::from_bytes_until_nul(&encoded).unwrap_or(c"");
+                    if let Some(caps) = reg.exec_captures_at(text, 0, column) {
                         nth = nth.saturating_sub(1);
                         if nth <= 0 {
                             matched_hit = Some(MatchHit::ListItem {
@@ -4600,9 +4533,7 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
             matched_hit
         } else {
             let mut matched_hit = None;
-            while let Some(caps) =
-                reg.exec_captures_at(text_cstr.to_bytes_with_nul(), start_offset, column)
-            {
+            while let Some(caps) = reg.exec_captures_at(text_cstr, start_offset, column) {
                 nth = nth.saturating_sub(1);
                 if nth <= 0 {
                     matched_hit = Some(MatchHit::Str {

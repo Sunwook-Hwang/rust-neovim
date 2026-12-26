@@ -3113,7 +3113,7 @@ fn list_func_head(fp: &Function, indent: bool, force: bool) -> bool {
     true
 }
 /// Lists the functions, or those with a name that matches `regexp`.
-fn list_functions(mut regexp: Option<&mut RegMatch>) {
+fn list_functions(mut regexp: Option<&mut crate::regex::Match>) {
     let changed = functions::changes();
     crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     for function in functions::all() {
@@ -3123,17 +3123,7 @@ fn list_functions(mut regexp: Option<&mut RegMatch>) {
         let key = function.name.as_c_str();
         let show = match regexp.as_deref_mut() {
             None => !crate::message::filtered_cstr(key) && !is_counted_name(key.to_bytes()),
-            Some(re) => {
-                !key.to_bytes().first().is_some_and(u8::is_ascii_digit)
-                    // SAFETY: the name is terminated, and the pattern is a compiled one.
-                    && unsafe {
-                        crate::regex::boundaries::reovim_regex_exec(
-                            core::ptr::from_mut(re).cast(),
-                            key.as_ptr().cast(),
-                            0,
-                        )
-                    }
-            }
+            Some(re) => !key.to_bytes().first().is_some_and(u8::is_ascii_digit) && re.is_match(key),
         };
         if show && (!list_func_head(&function, false, false) || function_list_modified(changed)) {
             break;
@@ -3350,14 +3340,12 @@ unsafe fn list_functions_matching_pat(command: &Exarg) -> *mut u8 {
         if command.skip == 0 {
             let len = cursor.offset_from(start) as usize;
             let pattern = &CStr::from_ptr(start.cast()).to_bytes()[..len];
-            let program = super::lvalue::with_terminated(pattern, |pattern| {
-                crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1)
-            })
-            .cast::<core::ffi::c_void>();
-            if !program.is_null() {
-                let mut regexp = RegMatch::new(program, host_ignorecase());
+            let regexp = super::lvalue::with_terminated(pattern, |pattern| {
+                crate::regex::Match::compile(pattern, 1)
+            });
+            if let Some(mut regexp) = regexp {
+                regexp.set_ignorecase(host_ignorecase());
                 list_functions(Some(&mut regexp));
-                crate::regex::boundaries::reovim_regex_free_program(regexp.program.cast());
             }
         }
         if *cursor == b'/' {
