@@ -121,11 +121,9 @@ pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
         reovim_base::editor_globals::set_secure(2);
         e.set_error(c"E12: Command not allowed in secure mode in current dir or tag search");
     } else if e.cmdidx == id(0) {
-        // SAFETY: `arg` is the NUL-terminated argument of the live command.
-        unsafe { super::ex_docmd_retired::do_autocmd(&mut *e.as_mut_ptr(), e.arg, e.forceit) };
+        super::ex_docmd_retired::do_autocmd(e);
     } else {
-        // SAFETY: `arg` is the NUL-terminated argument of the live command.
-        unsafe { super::ex_docmd_retired::do_augroup(e.arg, e.forceit != 0) };
+        super::ex_docmd_retired::do_augroup(e.arg_cstr(), e.forceit != 0);
     }
 }
 

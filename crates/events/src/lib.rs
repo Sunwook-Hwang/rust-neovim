@@ -49,7 +49,10 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_augroup_find, ar::augroup_find, (name: *const u8) -> i32);
     ac_export!(safe reovim_upcall_ev_ac_augroup_name, ar::augroup_name, (group: i32) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_augroup_exists, ar::augroup_exists, (name: *const u8) -> bool);
-    ac_export!(reovim_upcall_ev_ac_do_augroup, ar::do_augroup, (arg: *mut u8, del_group: bool));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_augroup(name: &core::ffi::CStr, delete: bool) {
+        crate::autocmd::commands::group(name, delete);
+    }
     ac_export!(
         safe reovim_upcall_ev_ac_free_all_autocmds,
         ar::free_all_autocmds,
@@ -66,7 +69,10 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_check_ei, ar::check_ei, (ei: *mut u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_au_event_disable, ar::au_event_disable, (what: *mut u8) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_au_event_restore, ar::au_event_restore, (old_ei: *mut u8));
-    ac_export!(reovim_upcall_ev_ac_do_autocmd, ar::do_autocmd, (eap: &mut crate::value::abi_types::Exarg, arg_in: *mut u8, forceit: i32));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_autocmd(command: &mut crate::value::ex_command::ExCommand<'_>) {
+        crate::autocmd::commands::reovim_autocmd_command(command);
+    }
     ac_export!(reovim_upcall_ev_ac_do_all_autocmd_events, ar::do_all_autocmd_events, (pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_event, ar::do_autocmd_event, (event: i32, pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_autocmd_register, ar::autocmd_register, (id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool, desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32);

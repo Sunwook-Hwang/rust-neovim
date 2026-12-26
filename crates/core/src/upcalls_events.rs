@@ -24,7 +24,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_augroup_find(name: *const u8) -> i32;
     pub safe fn reovim_upcall_ev_ac_augroup_name(group: i32) -> *mut u8;
     pub fn reovim_upcall_ev_ac_augroup_exists(name: *const u8) -> bool;
-    pub fn reovim_upcall_ev_ac_do_augroup(arg: *mut u8, del_group: bool);
     pub safe fn reovim_upcall_ev_ac_free_all_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
     pub fn reovim_upcall_ev_ac_event_name2nr(start: *const u8, end: *mut *mut u8) -> i32;
@@ -34,11 +33,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_check_ei(ei: *mut u8) -> i32;
     pub fn reovim_upcall_ev_ac_au_event_disable(what: *mut u8) -> *mut u8;
     pub fn reovim_upcall_ev_ac_au_event_restore(old_ei: *mut u8);
-    pub fn reovim_upcall_ev_ac_do_autocmd(
-        eap: &mut crate::value::abi_types::Exarg,
-        arg_in: *mut u8,
-        forceit: i32,
-    );
     pub fn reovim_upcall_ev_ac_do_all_autocmd_events(
         pat: *const u8,
         once: bool,
@@ -225,6 +219,12 @@ unsafe extern "C-unwind" {
 // The argument is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// `:augroup name`
+    pub safe fn reovim_upcall_ev_ac_do_augroup(name: &core::ffi::CStr, delete: bool);
+    /// `:autocmd`
+    pub safe fn reovim_upcall_ev_ac_do_autocmd(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    );
     /// Sets what the argument of `:autocmd` or `:doautocmd` completes to. The result is the offset
     /// in `argument` of the command to run on the event.
     pub safe fn reovim_upcall_ev_ac_set_context_in_autocmd(
@@ -260,6 +260,12 @@ unsafe extern "Rust" {
 mod test_stubs {
     use super::*;
     use core::ptr;
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_augroup(_: &core::ffi::CStr, _: bool) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_do_autocmd(_: &mut crate::value::ex_command::ExCommand<'_>) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_expand_get_augroup_name(
@@ -312,14 +318,12 @@ mod test_stubs {
         reovim_upcall_ev_ac_augroup_del(*const u8, bool);
         reovim_upcall_ev_ac_augroup_find(*const u8) -> i32;
         reovim_upcall_ev_ac_augroup_exists(*const u8) -> bool;
-        reovim_upcall_ev_ac_do_augroup(*mut u8, bool);
         reovim_upcall_ev_ac_event_name2nr(*const u8, *mut *mut u8) -> i32;
         reovim_upcall_ev_ac_event_name2nr_str(ApiString) -> i32;
         reovim_upcall_ev_ac_event_ignored(i32, *mut u8) -> bool;
         reovim_upcall_ev_ac_check_ei(*mut u8) -> i32;
         reovim_upcall_ev_ac_au_event_disable(*mut u8) -> *mut u8;
         reovim_upcall_ev_ac_au_event_restore(*mut u8);
-        reovim_upcall_ev_ac_do_autocmd(&mut crate::value::abi_types::Exarg, *mut u8, i32);
         reovim_upcall_ev_ac_do_all_autocmd_events(*const u8, bool, i32, *const u8, bool, i32);
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;

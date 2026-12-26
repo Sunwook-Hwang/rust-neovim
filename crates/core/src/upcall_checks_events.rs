@@ -9,7 +9,7 @@ use reovim_state::script::api_object::{
 };
 use reovim_state::value::{
     Callback, Dict,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
+    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
 };
 
 macro_rules! check_upcall_ev {
@@ -32,7 +32,6 @@ check_upcall_ev!(reovim_upcall_ev_ac_augroup_del, (*const u8, bool));
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_find, (*const u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_name, (i32) -> *mut u8);
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_exists, (*const u8) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_do_augroup, (*mut u8, bool));
 check_upcall_ev!(reovim_upcall_ev_ac_free_all_autocmds, ());
 check_upcall_ev!(reovim_upcall_ev_ac_is_aucmd_win, (*mut c_void) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_event_name2nr, (*const u8, *mut *mut u8) -> i32);
@@ -42,7 +41,6 @@ check_upcall_ev!(reovim_upcall_ev_ac_event_ignored, (i32, *mut u8) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_check_ei, (*mut u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_au_event_disable, (*mut u8) -> *mut u8);
 check_upcall_ev!(reovim_upcall_ev_ac_au_event_restore, (*mut u8));
-check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd, (&mut Exarg, *mut u8, i32));
 check_upcall_ev!(
     reovim_upcall_ev_ac_do_all_autocmd_events,
     (*const u8, bool, i32, *const u8, bool, i32)
@@ -139,3 +137,7 @@ check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, *mut *m
 check_upcall_ev!(reovim_upcall_ev_rpc_write_raw, (u64, *mut reovim_state::event::wstream::Buffer) -> bool);
 check_upcall_ev!(reovim_upcall_ev_rpc_set_client_info, (u64, ApiDict));
 check_upcall_ev!(reovim_upcall_ev_rpc_get_client_info, (*mut c_void, *const u8) -> *const u8);
+
+const _: fn(&core::ffi::CStr, bool) = reovim_state::upcalls_events::reovim_upcall_ev_ac_do_augroup;
+const _: fn(&mut reovim_state::value::ex_command::ExCommand<'_>) =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_do_autocmd;

@@ -624,10 +624,6 @@ entry_fn!(
     registry::reovim_autocmd_delete_id(id, NO_HOST)
 );
 entry_fn!(
-    do_autocmd(eap: &mut crate::value::abi_types::Exarg, arg_in: *mut u8, forceit: i32) -> (),
-    commands::reovim_autocmd_command(eap, arg_in, forceit, NO_HOST)
-);
-entry_fn!(
     do_all_autocmd_events(
         pat: *const u8,
         once: bool,
@@ -741,7 +737,6 @@ entry_fn!(
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
     autocmd_free_all_mem() -> () = commands::reovim_autocmd_queue_free[NO_HOST];
-    do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
     event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
