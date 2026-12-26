@@ -134,7 +134,7 @@ std::thread_local! {
     static COMPARED: RefCell<[Vec<u8>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
 }
 
-use super::ex_cmds_retired::{fast_breakcheck, mark_adjust, strtod, vim_regfree};
+use super::ex_cmds_retired::{fast_breakcheck, mark_adjust, strtod};
 use crate::search::patterns::state::last_used_pattern;
 
 /// The compiled pattern of `:sort /pat/` or `:uniq /pat/`.
@@ -143,27 +143,17 @@ struct KeyPattern(Match);
 impl KeyPattern {
     /// Compiles `source`, or reports why it is not a pattern.
     fn compile(source: &CStr) -> Option<Self> {
-        // SAFETY: `source` is NUL-terminated and only read.
-        let prog =
-            unsafe { crate::regex::reovim_vim_regcomp(source.as_ptr().cast_mut().cast(), IDS[4]) };
-        let ignore_case = reovim_base::option_values::IGNORECASE.get();
-        (!prog.is_null()).then(|| Self(Match::for_prog(prog, ignore_case)))
+        let mut pattern = Match::compile(source, IDS[4])?;
+        pattern.set_ignorecase(reovim_base::option_values::IGNORECASE.get());
+        Some(Self(pattern))
     }
 
     /// The first match in `line`.
     fn find(&mut self, line: &CStr) -> Option<Range<usize>> {
-        let text = line.as_ptr().cast_mut().cast::<u8>();
-        // SAFETY: `self` owns the live program and `line` is NUL-terminated.
-        unsafe { crate::regex::reovim_vim_regexec_string(&raw mut self.0, text, 0, false) }.then(
-            || self.0.start[0] as usize - text as usize..self.0.end[0] as usize - text as usize,
-        )
-    }
-}
-
-impl Drop for KeyPattern {
-    fn drop(&mut self) {
-        // SAFETY: The program came from `reovim_vim_regcomp` and is freed only here.
-        unsafe { vim_regfree(self.0.prog.cast()) }
+        self.0
+            .is_match(line)
+            .then(|| self.0.range(0))?
+            .map(|(start, end)| start..end)
     }
 }
 

@@ -329,23 +329,19 @@ fn get_number_indent(line: i32) -> i32 {
             } else {
                 0
             };
-        let pat = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::FORMATLIST);
-        let prog = retired::vim_regcomp(pat, 1);
-        if !prog.is_null() {
-            let mut reg = crate::input::empty_regex_match(prog);
-            if retired::vim_regexec(
-                &mut reg,
+        let pattern = crate::cursor::curbuf()
+            .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
+            .unwrap_or_default();
+        if let Some(mut found) = crate::regex::Match::compile(pattern, 1) {
+            let text =
                 retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), line)
-                    .add(lead as usize),
-                0,
-            ) {
+                    .add(lead as usize);
+            if found.is_match(core::ffi::CStr::from_ptr(text.cast()))
+                && let Some((_, end)) = found.range(0)
+            {
                 pos.line = line;
-                pos.col = reg.end[0].offset_from(retired::native_edit_line(
-                    reovim_base::live_state::current_buffer_ptr(),
-                    line,
-                )) as i32;
+                pos.col = lead + end as i32;
             }
-            retired::vim_regfree(reg.prog);
         }
         if pos.line == 0
             || *retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), pos.line)
@@ -452,7 +448,7 @@ struct BreakindentPattern {
     options: reovim_base::globals_retired::RegexCompileKey,
     /// The program holds editor state besides `options` and serves one call only.
     embeds_state: bool,
-    prog: *mut crate::regex::Prog,
+    prog: Option<crate::regex::Program>,
 }
 
 thread_local! {
@@ -465,33 +461,26 @@ thread_local! {
                 arabic: false,
             },
             embeds_state: false,
-            prog: core::ptr::null_mut(),
+            prog: None,
         })
     };
 }
 
-fn breakindent_flp_prog(flp: &core::ffi::CStr) -> *mut crate::regex::Prog {
+fn breakindent_flp_prog(flp: &core::ffi::CStr) -> Option<crate::regex::Program> {
     let key = flp.to_bytes();
-    // SAFETY: redraw runs on the editor thread with initialized options; `flp` is NUL-terminated,
-    // and the cached program is owned here.
-    unsafe {
-        let options = crate::regex::compile_options_key();
-        BRI_FLP_PROG.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.prog.is_null() || c.bytes != key || c.options != options || c.embeds_state {
-                if !c.prog.is_null() {
-                    retired::vim_regfree(c.prog);
-                }
-                c.prog = retired::vim_regcomp(flp.as_ptr().cast_mut().cast(), 15);
-                c.embeds_state = reovim_base::globals_retired::regex_program_embeds_state();
-                BRI_FLP_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                c.bytes.clear();
-                c.bytes.extend_from_slice(key);
-                c.options = options;
-            }
-            c.prog
-        })
-    }
+    let options = crate::regex::compile_options_key();
+    BRI_FLP_PROG.with_borrow_mut(|c| {
+        if c.prog.is_none() || c.bytes != key || c.options != options || c.embeds_state {
+            c.prog = None;
+            c.prog = crate::regex::Program::compile(flp, 15);
+            c.embeds_state = reovim_base::globals_retired::regex_program_embeds_state();
+            BRI_FLP_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            c.bytes.clear();
+            c.bytes.extend_from_slice(key);
+            c.options = options;
+        }
+        c.prog.clone()
+    })
 }
 
 #[cfg(test)]
@@ -622,15 +611,14 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
 
                 if listopt != 0 && column == 0 {
                     drop(cache);
-                    let prog = breakindent_flp_prog(flp);
-                    if !prog.is_null() {
-                        let mut reg = crate::input::empty_regex_match(prog);
-                        let matched = retired::vim_regexec(&mut reg, line, 0);
-                        if reg.prog != prog {
-                            // The engine fallback freed `prog` and compiled another program. nvim
-                            // starts from the pattern on every use, so this one is not reused.
+                    if let Some(prog) = breakindent_flp_prog(flp) {
+                        let mut reg = crate::regex::Match::new(Some(prog.clone()), false);
+                        let matched = reg.is_match(line_cstr);
+                        if !reg.prog.as_ref().is_some_and(|now| now.is(&prog)) {
+                            // The engine fallback compiled another program. nvim starts from
+                            // the pattern on every use, so this one is not reused.
                             BRI_FLP_PROG.with_borrow_mut(|c| {
-                                c.prog = reg.prog;
+                                c.prog = reg.prog.take();
                                 c.embeds_state = true;
                             });
                         }
@@ -638,17 +626,17 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
                             if listopt > 0 {
                                 slot.borrow_mut().list = listopt;
                             } else {
-                                let mut p = reg.start[0];
+                                let (start, end) = reg.range(0).unwrap_or_default();
+                                let mut p = line.add(start);
+                                let end = line.add(end);
                                 let mut width = 0;
-                                while p < reg.end[0] {
+                                while p < end {
                                     width += host::chartabsize(win, p, width);
                                     p = p.add(crate::grapheme::reovim_utfc_ptr2len(p) as usize);
                                 }
                                 slot.borrow_mut().indent = width;
                             }
                         }
-                        // The engine may replace the compiled program.
-                        BRI_FLP_PROG.with(|c| c.borrow_mut().prog = reg.prog);
                     }
                     cache = slot.borrow_mut();
                 }

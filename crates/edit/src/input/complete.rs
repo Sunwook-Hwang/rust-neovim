@@ -1440,25 +1440,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn compile_regex(pattern: &mut [u8], magic: bool) -> *mut crate::regex::Prog {
-        let ptr = if pattern.is_empty() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            pattern.as_mut_ptr()
-        };
-        // SAFETY: `ptr` is NUL-terminated on the main editor thread.
-        unsafe { crate::input::compile(ptr, i32::from(magic)) }
-    }
-
-    #[inline]
-    pub(super) fn free_regex(prog: *mut crate::regex::Prog) {
-        if !prog.is_null() {
-            // SAFETY: `prog` was allocated by `compile_regex`.
-            unsafe { crate::regex::entry_vim_regfree(prog) }
-        }
-    }
-
-    #[inline]
     pub(super) fn validate_cursor(win: WindowRef) {
         crate::cursor::viewport::validate_cursor_win(live_ref(win));
     }
@@ -1663,19 +1644,6 @@ pub(crate) mod host {
             current.col = 0;
         }
         false
-    }
-
-    #[inline]
-    pub(super) fn regex_match_start_offset(
-        expr: &crate::regex::Match,
-        line_buf: &[u8],
-    ) -> Option<usize> {
-        let start = expr.start[0];
-        if start.is_null() {
-            return None;
-        }
-        let off = (start as usize).checked_sub(line_buf.as_ptr() as usize)?;
-        (off <= line_buf.len()).then_some(off)
     }
 
     #[inline]
@@ -4937,7 +4905,7 @@ fn ins_compl_files(
     files: &[&[u8]],
     thesaurus: bool,
     flags: i32,
-    expression: &mut Option<crate::regex::Match>,
+    expression: &mut crate::regex::Match,
     line_buf: &mut [u8],
     direction: &mut i32,
 ) {
@@ -5007,15 +4975,10 @@ fn ins_compl_files(
                         compl_state(|s| s.add_best_count(1));
                     }
                 }
-            } else if let Some(expr) = expression.as_mut()
-                && let Ok(line_cstr) = core::ffi::CStr::from_bytes_until_nul(line_buf)
-            {
-                while crate::input::execute(expr, line_cstr, offset as i32) {
-                    let Some(start_off) =
-                        host::regex_match_start_offset(expr, &line_buf[..nul_pos])
-                    else {
-                        break;
-                    };
+            } else if let Ok(line_cstr) = core::ffi::CStr::from_bytes_until_nul(line_buf) {
+                while expression.find(line_cstr, offset)
+                    && let Some((start_off, _)) = expression.range(0)
+                {
                     let tail = &line_buf[start_off..nul_pos];
                     let match_len = if matches!(mode, 3 | 16) {
                         trim_trailing_crlf_len(tail)
@@ -5086,23 +5049,16 @@ fn ins_compl_dictionaries(start: &[u8], pattern: &[u8], flags: i32, thesaurus: b
         reovim_base::option_values::SMARTCASE.set(false);
     }
     let mode = compl_state(|s| s.mode.get());
-    let prog = if matches!(mode, 3 | 16) {
+    let (pattern_text, magic) = if matches!(mode, 3 | 16) {
         let escaped = escape_backslashes(pattern);
-        let mut dict_pat = build_whole_line_dict_pattern(&escaped);
-        host::compile_regex(&mut dict_pat, true)
+        (build_whole_line_dict_pattern(&escaped), true)
     } else {
-        let mut pat_nul = [pattern, &[0]].concat();
-        host::compile_regex(&mut pat_nul, host::magic_isset())
+        ([pattern, &[0]].concat(), host::magic_isset())
     };
-    if !prog.is_null() {
+    let pattern_text = core::ffi::CStr::from_bytes_until_nul(&pattern_text).unwrap_or(c"");
+    if let Some(mut expression) = crate::regex::Match::compile(pattern_text, i32::from(magic)) {
         let ic = host::case_insensitive_bytes(pattern) != 0;
-        let mut expression = Some(crate::regex::Match {
-            prog,
-            start: [ptr::null_mut(); 10],
-            end: [ptr::null_mut(); 10],
-            col: 0,
-            ic,
-        });
+        expression.set_ignorecase(ic);
         let mut pos = 0usize;
         while pos < dict_bytes.len()
             && !host::ComplGlobals::read().interrupted
@@ -5148,8 +5104,6 @@ fn ins_compl_dictionaries(start: &[u8], pattern: &[u8], flags: i32, thesaurus: b
                 break;
             }
         }
-        // The scan may have replaced the program: free the one it left.
-        host::free_regex(expression.map_or(ptr::null_mut(), |m| m.prog));
     }
 }
 

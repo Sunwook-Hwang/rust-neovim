@@ -25,7 +25,6 @@ pub(super) use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     garray::GArray,
     options::{OptionData, OptionString, OptionValue},
-    regex::Prog,
     value::{
         Callback, List, Value, abi_types::CallbackReader,
         expression::evaluator::parser::ScriptContext, mbyte::Position,
@@ -238,37 +237,13 @@ pub(super) const fn empty_value() -> Value {
 }
 
 #[inline]
-pub(super) const fn empty_match() -> crate::regex::Match {
-    crate::regex::Match {
-        prog: ptr::null_mut(),
-        start: [ptr::null_mut(); 10],
-        end: [ptr::null_mut(); 10],
-        col: 0,
-        ic: false,
-    }
-}
-
-#[inline]
-pub(super) const fn empty_multi_match() -> crate::regex::MultiMatch {
-    const ZERO_POS: crate::regex::Pos = crate::regex::Pos { line: 0, col: 0 };
-    crate::regex::MultiMatch {
-        prog: ptr::null_mut(),
-        start: [ZERO_POS; 10],
-        end: [ZERO_POS; 10],
-        col: 0,
-        ic: 0,
-        maxcol: 0,
-    }
-}
-
-#[inline]
 pub(super) const fn empty_native_modifiers() -> NativeModifiers {
     NativeModifiers {
         flags: 0,
         split: 0,
         tab: 0,
         filter_pattern: ptr::null_mut(),
-        filter_match: core::mem::MaybeUninit::new(empty_match()),
+        filter_match: crate::command::dispatch::FilterMatch::NONE,
         filter_force: false,
         verbose: 0,
         saved_eventignore: ptr::null_mut(),
@@ -412,7 +387,6 @@ pub(super) use crate::autocmd::context::is_aucmd_win;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpreview_get_ns;
 pub(super) use crate::paths::file_search::vim_findfile_cleanup;
-pub(crate) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
@@ -1451,7 +1425,6 @@ pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::paths::file_search::find_file_in_path;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
-pub(super) use crate::regex::reovim_vim_regcomp as vim_regcomp;
 use crate::script::api_own::{OwnedError, OwnedObject};
 use crate::script::api_value::array_items;
 use crate::script::{Call, Keep};

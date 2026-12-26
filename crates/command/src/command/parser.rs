@@ -5,7 +5,7 @@ use super::{
         checkforcmd_match, reovim_cmd_has_expr_args, reovim_cmd_parse_register, should_parse_bang,
         skipwhite_offset,
     },
-    dispatch::{NativeModifiers, reovim_undo_cmdmod},
+    dispatch::{FilterMatch, NativeModifiers, reovim_undo_cmdmod},
     filename::{append_command_into, reovim_separate_nextcmd},
     lookup::reovim_cmd_after_range,
     ranges::{
@@ -19,7 +19,7 @@ use super::{
 use crate::ex_eval::is_no_modifier;
 use crate::{
     allocation::reovim_xmemdupz,
-    regex::{Match, Prog},
+    regex::Program,
     value::{ex_command::AddressRequest, mbyte::Position, window::host},
 };
 use core::{ffi::CStr, mem::MaybeUninit, ptr};
@@ -72,8 +72,8 @@ pub(super) struct Modifiers {
     tab: i32,
     verbose: i32,
     filter_force: bool,
-    /// The allocated pattern of `:filter` and its program, which is null for a wrong pattern.
-    filter: Option<(*mut u8, *mut Prog)>,
+    /// The allocated pattern of `:filter` and its program, which is absent for a wrong pattern.
+    filter: Option<(*mut u8, Option<Program>)>,
 }
 
 impl Modifiers {
@@ -86,7 +86,7 @@ impl Modifiers {
         running.filter_force = self.filter_force;
         if let Some((pattern, prog)) = self.filter {
             running.filter_pattern = pattern;
-            running.filter_match = MaybeUninit::new(Match::for_prog(prog, false));
+            running.filter_match = FilterMatch::new(prog);
         }
     }
 }
@@ -273,8 +273,9 @@ fn scan_modifiers(
                 if !skip_only {
                     let pattern = &bytes[from + pattern.start..from + pattern.end];
                     let filter = compile_filter(pattern);
+                    let wrong = filter.1.is_none();
                     mods.filter = Some(filter);
-                    if filter.1.is_null() {
+                    if wrong {
                         return AfterModifiers::Command;
                     }
                 }
@@ -352,11 +353,11 @@ fn after_command_name(text: &[u8], name: &[u8], min: i32) -> Option<usize> {
 
 /// The allocated pattern of `:filter` and its program.
 #[cold]
-fn compile_filter(pattern: &[u8]) -> (*mut u8, *mut Prog) {
+fn compile_filter(pattern: &[u8]) -> (*mut u8, Option<Program>) {
     // SAFETY: `pattern` is readable for its length, and the copy ends in a NUL.
     unsafe {
         let copy = reovim_xmemdupz(pattern.as_ptr().cast(), pattern.len()).cast::<u8>();
-        (copy, super::ex_docmd_retired::vim_regcomp(copy, id(20)))
+        (copy, Program::compile(CStr::from_ptr(copy.cast()), id(20)))
     }
 }
 

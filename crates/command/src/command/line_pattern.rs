@@ -1,13 +1,7 @@
 //! The compiled pattern of a command that works on whole lines: `:global` and `:substitute`.
-use super::{
-    ex_cmds_retired::{re_multiline, vim_regfree},
-    ranges::{cur_buffer, cur_window, live_buffer_mut},
-};
+use super::ranges::{live_buffer, live_buffer_mut, live_window};
 use crate::{
-    regex::{
-        Matched, MultiMatch, Pos, Replacement, SubOptions, append_replacement,
-        reovim_vim_regexec_multi,
-    },
+    regex::{Matched, MultiMatch, Place, Pos, Replacement, SubOptions, append_replacement},
     search::patterns::{SharedText, compile_line_pattern},
     storage::parallel_search::{ScanOutcome, parse_simple_pattern, scan_matching_lines},
 };
@@ -103,7 +97,7 @@ impl LinePattern {
     /// Compiles `pattern`, or `last` when it is empty, and remembers it as `purpose`
     /// says. `None` after the engine reported why it can not.
     pub(crate) fn compile(pattern: &CStr, last: LastPattern, purpose: Purpose) -> Option<Self> {
-        let mut state = super::ex_docmd_retired::empty_multi_match();
+        let mut state = MultiMatch::new(None, 0);
         let text = compile_line_pattern(
             pattern,
             purpose.saved_as(),
@@ -111,8 +105,7 @@ impl LinePattern {
             purpose.options(),
             &mut state,
         )?;
-        // SAFETY: Compiling succeeded, so `prog` is live.
-        let multiline = unsafe { re_multiline(state.prog.cast()) } != 0;
+        let multiline = state.is_multiline();
         Some(Self {
             state,
             text,
@@ -147,34 +140,29 @@ impl LinePattern {
     /// program up; it matches nothing from then on.
     pub(crate) fn matches(&mut self, line: i32) -> Option<bool> {
         let found = self.matches_at(line, 0, &mut Deadline::new(0));
-        (!self.state.prog.is_null()).then_some(found != 0)
+        self.state.prog.is_some().then_some(found != 0)
     }
 
     /// Searches from byte `column` of `line` of the current buffer. Returns the number of lines the
     /// match touches, 0 for none.
     pub(crate) fn matches_at(&mut self, line: i32, column: i32, deadline: &mut Deadline) -> i32 {
-        if self.state.prog.is_null() {
+        if self.state.prog.is_none() {
             return 0;
         }
-        let mut gave_up = 0;
-        // SAFETY: `state` owns the live program; the current window and buffer are live.
-        unsafe {
-            let touched = reovim_vim_regexec_multi(
-                &raw mut self.state,
-                cur_window(),
-                cur_buffer(),
-                line,
-                column,
-                &mut deadline.time,
-                &mut gave_up,
+        let place = Place {
+            win: Some(live_window()),
+            buf: live_buffer(),
+            line,
+            col: column,
+        };
+        let limit = (deadline.time != 0).then_some(deadline.time);
+        let found = self.state.find(place, limit);
+        deadline.passed |= found.timed_out
+            || crate::profile::reovim_profile_passed_limit(
+                deadline.time,
+                crate::os_time::reovim_os_hrtime,
             );
-            deadline.passed |= gave_up != 0
-                || crate::profile::reovim_profile_passed_limit(
-                    deadline.time,
-                    crate::os_time::reovim_os_hrtime,
-                );
-            touched
-        }
+        found.lines
     }
 
     /// Appends the replacement for the last match, which was searched from line `searched`, to
@@ -186,7 +174,7 @@ impl LinePattern {
         source: &CStr,
         out: &mut Vec<u8>,
     ) -> bool {
-        if self.state.prog.is_null() {
+        if self.state.prog.is_none() {
             return false;
         }
         let matched = Matched::Lines {
@@ -194,14 +182,11 @@ impl LinePattern {
             first: searched,
             count: super::ranges::lines(),
         };
-        // SAFETY: `state` owns the live program and holds its last match in the current buffer.
-        unsafe {
-            let options = SubOptions {
-                magic: crate::options::magic_isset(),
-                escape: true,
-            };
-            append_replacement(matched, Replacement::Source(source), options, out)
-        }
+        let options = SubOptions {
+            magic: crate::options::magic_isset(),
+            escape: true,
+        };
+        append_replacement(matched, Replacement::Source(source), options, out)
     }
 
     /// The lines from `first` to `last` of the current buffer that `wanted` accepts, in order.
@@ -265,14 +250,6 @@ impl LinePattern {
             crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
         }
         selected
-    }
-}
-
-impl Drop for LinePattern {
-    fn drop(&mut self) {
-        // SAFETY: The program came from `search_regcomp`, is null once the engine gave it up, and
-        // is freed only here.
-        unsafe { vim_regfree(self.state.prog.cast()) }
     }
 }
 

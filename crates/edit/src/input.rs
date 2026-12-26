@@ -11,7 +11,6 @@ pub mod os;
 pub mod reader;
 pub mod state;
 pub mod tui;
-use crate::regex::{Match, Prog};
 use crate::value::TypedPayload;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -25,17 +24,6 @@ pub union HistoryFunctionData {
     pub float_function: unsafe extern "C" fn(f64) -> f64,
     pub api_handler: *const c_void,
     pub null: *mut c_void,
-}
-
-/// Safe Rust constructor for a regex `Match` (`regmatch_T`) bound to `prog`, without `mem::zeroed()`.
-pub(crate) fn empty_regex_match(prog: *mut Prog) -> Match {
-    Match {
-        prog,
-        start: [ptr::null_mut(); 10],
-        end: [ptr::null_mut(); 10],
-        col: 0,
-        ic: false,
-    }
 }
 
 /// Safe Rust constructor for an empty `Callback` (`Callback`) without `mem::zeroed()`.
@@ -127,13 +115,6 @@ fn history_title(name: &CStr) {
     }
 }
 
-pub(crate) use crate::regex::reovim_vim_regcomp as compile;
-#[inline]
-pub(crate) fn execute(matched: &mut Match, text: &CStr, column: i32) -> bool {
-    // SAFETY: `matched` is a compiled `Match` and `text` is NUL-terminated on the main thread.
-    unsafe { crate::regex::reovim_vim_regexec_string(matched, text.as_ptr().cast(), column, false) }
-}
-
 pub(crate) use crate::text::entry_xstrlcpy as string_copy;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width as string_width;
 
@@ -155,14 +136,7 @@ pub mod prompt;
 #[cfg(test)]
 mod input_history_safe_tests {
     #[test]
-    fn safe_constructors_for_regex_match_callback_and_charsize_context() {
-        let m = super::empty_regex_match(core::ptr::null_mut());
-        assert!(m.prog.is_null());
-        assert!(!m.ic);
-        assert_eq!(m.col, 0);
-        assert!(m.start.iter().all(|p| p.is_null()));
-        assert!(m.end.iter().all(|p| p.is_null()));
-
+    fn safe_constructors_for_callback_and_charsize_context() {
         let cb = super::empty_callback();
         assert!(cb.is_none());
     }

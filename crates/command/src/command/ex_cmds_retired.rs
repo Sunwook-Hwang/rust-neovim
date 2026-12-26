@@ -42,8 +42,6 @@ pub(super) use crate::arglist::retired::editing_arg_idx;
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 pub(super) use crate::paths::retired::entry_invocation_path_tail as invocation_path_tail;
 use crate::paths::retired::entry_vim_full_name;
-pub(super) use crate::regex::entry_re_multiline as re_multiline;
-pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite_msg;
 pub(super) use crate::storage::buffer_retired::buf_clear_file;

@@ -11,8 +11,10 @@ use super::{
 };
 use crate::value::window::frame::buflist_findpat;
 use crate::{
-    allocation::reovim_xfree, ex_eval::conditionals::ConditionalStack, garray::string_len,
-    regex::Match,
+    allocation::reovim_xfree,
+    ex_eval::conditionals::ConditionalStack,
+    garray::string_len,
+    regex::{Match, Program},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -21,13 +23,27 @@ use core::{
 use reovim_base::text::skip_escaped_offset;
 use reovim_features::ex_command::{ExCommand, InCommandLoop};
 use std::borrow::Cow;
+/// The match of `:filter`, `None` without one.
+///
+/// It is as large as nvim's: other crates read what follows it in [`NativeModifiers`] by offset.
+#[repr(C)]
+pub struct FilterMatch(Option<Box<Match>>, [usize; 21]);
+
+impl FilterMatch {
+    pub const NONE: Self = Self(None, [0; 21]);
+
+    pub fn new(prog: Option<Program>) -> Self {
+        Self(Some(Box::new(Match::new(prog, false))), [0; 21])
+    }
+}
+
 #[repr(C)]
 pub struct NativeModifiers {
     pub flags: i32,
     pub split: i32,
     pub tab: i32,
     pub filter_pattern: *mut u8,
-    pub filter_match: mem::MaybeUninit<Match>,
+    pub filter_match: FilterMatch,
     pub filter_force: bool,
     pub verbose: i32,
     pub saved_eventignore: *mut u8,
@@ -103,8 +119,7 @@ pub fn reovim_apply_cmdmod(mods: &mut NativeModifiers) {
 }
 /// Undoes what [`reovim_apply_cmdmod`] did and frees what the modifiers own.
 pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
-    // SAFETY: The texts and the program are null or belong to `mods` alone; the match is always
-    // initialized. All that is freed is set to null.
+    // SAFETY: The texts are null or belong to `mods` alone. All that is freed is set to null.
     unsafe {
         if mods.saved_verbose > 0 {
             reovim_base::option_values::VERBOSE.set(mods.saved_verbose - 1);
@@ -122,11 +137,7 @@ pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
             mods.saved_eventignore = ptr::null_mut();
         }
         reovim_xfree(mods.filter_pattern.cast());
-        super::ex_docmd_retired::vim_regfree(
-            ptr::addr_of!((*mods.filter_match.as_ptr()).prog)
-                .read()
-                .cast(),
-        );
+        mods.filter_match = FilterMatch::NONE;
         if mods.saved_silent > 0 {
             if reovim_base::editor_globals::did_emsg() == 0
                 || reovim_base::editor_globals::msg_silent() > mods.saved_silent - 1
