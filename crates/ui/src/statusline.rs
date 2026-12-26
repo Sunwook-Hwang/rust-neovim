@@ -1623,6 +1623,16 @@ fn stl_postprocess(
     outcome.width
 }
 
+/// The cells and the bytes that go when the first character of `text` is cut off. A maximum width of
+/// 0 cuts once more at the end of the text: that takes the cells of a NUL away, and no byte.
+fn stl_cut_step(text: &[u8], table: &crate::unicode::WidthTable<'_>, arabic: bool) -> (i32, usize) {
+    if text.is_empty() {
+        return (slice_character_cells_with(&[0], table), 0);
+    }
+    let step = slice_cluster_len(text, arabic).max(1).min(text.len());
+    (slice_character_cells_with(text, table), step)
+}
+
 /// Pure Safe Rust `%(`...`%)` group closing: collapses empty groups, truncates over-width
 /// groups with `<`, and pads under-width groups with `fill`.
 fn stl_close_group_buf_with(
@@ -1645,10 +1655,10 @@ fn stl_close_group_buf_with(
     let maximum = items_slice[group_idx].maximum;
     if length > maximum as isize && items_slice[group_idx].kind != 7 {
         let mut removed = 0usize;
-        while length >= maximum as isize && removed < *out_pos {
-            let rest = &out_buf[removed..*out_pos];
-            length -= slice_character_cells_with(rest, table) as isize;
-            removed += slice_cluster_len(rest, arabic).max(1);
+        while length >= maximum as isize {
+            let (cells, step) = stl_cut_step(&out_buf[removed..*out_pos], table, arabic);
+            length -= cells as isize;
+            removed += step;
         }
         truncate_stl_slice_with_marker(&mut out_buf[..*out_pos], removed);
         *out_pos = *out_pos - removed + 1;
@@ -2036,10 +2046,10 @@ fn stl_output_item_buf_with(
             *previous_item = true;
         }
         if width > v.maximum {
-            while width >= v.maximum && !text_bytes.is_empty() {
-                width -= slice_character_cells_with(text_bytes, table);
-                let step = slice_cluster_len(text_bytes, arabic).max(1);
-                text_bytes = &text_bytes[step.min(text_bytes.len())..];
+            while width >= v.maximum {
+                let (cells, step) = stl_cut_step(text_bytes, table, arabic);
+                width -= cells;
+                text_bytes = &text_bytes[step..];
             }
             if *out_pos >= max_pos {
                 return false;
