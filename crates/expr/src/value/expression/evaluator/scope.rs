@@ -175,7 +175,6 @@ enum VarName<'a> {
 /// Splits the scope from `name`; `None` when no variable can have this name.
 fn split_name(name: &[u8]) -> Option<VarName<'_>> {
     match name {
-        [] | [b':' | b'#'] => None,
         [letter, b':', key @ ..] => {
             let scope = VarScope::from_byte(*letter)?;
             // Only `g:` has the names of autoload scripts and of dictionaries in names.
@@ -184,7 +183,7 @@ fn split_name(name: &[u8]) -> Option<VarName<'_>> {
             }
             Some(VarName::Scoped(scope, key))
         }
-        [b':' | b'#', ..] => None,
+        [] | [b':' | b'#', ..] => None,
         _ => Some(VarName::Bare(name)),
     }
 }
@@ -211,7 +210,12 @@ pub(super) fn scope_of(name: &[u8]) -> Option<(ScopeDict, &[u8])> {
     match split_name(name)? {
         VarName::Bare(NAME_WITHOUT_SCOPE) => Some((VarScope::Vim.dict()?, name)),
         VarName::Bare(key) => {
-            let dict = VarScope::Local.dict().or_else(|| VarScope::Global.dict());
+            let dict = VarScope::Local.dict().or_else(|| {
+                // Without this the compiler works out the address of `g:`, a thread local, for the
+                // names in a function too and then picks one of the two.
+                core::hint::cold_path();
+                VarScope::Global.dict()
+            });
             Some((dict?, key))
         }
         VarName::Scoped(VarScope::Script, key) => Some((script_dict()?, key)),
@@ -265,7 +269,16 @@ mod tests {
         assert_eq!(split_name(b"foo"), Some(VarName::Bare(b"foo")));
         assert_eq!(split_name(b"a"), Some(VarName::Bare(b"a")));
         assert_eq!(split_name(b"fo:o"), Some(VarName::Bare(b"fo:o")));
-        for illegal in [b"".as_slice(), b":", b"#", b":foo", b"#foo", b"x:foo"] {
+        for illegal in [
+            b"".as_slice(),
+            b":",
+            b"#",
+            b":foo",
+            b"#foo",
+            b"#:foo",
+            b"::",
+            b"x:foo",
+        ] {
             assert_eq!(split_name(illegal), None);
         }
         let global = VarName::Scoped(VarScope::Global, b"auto#fn");
