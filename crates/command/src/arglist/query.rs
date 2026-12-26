@@ -89,8 +89,10 @@ pub fn f_argv(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     match which.number_or_minus_one() as i32 {
         -1 => return_names(list.as_deref(), ret),
         index => {
-            if let Some(name) = list.and_then(|list| list.shown_name(index)) {
-                ret.set_bytes(name.to_bytes());
+            if let Some(list) = list {
+                list.at(index, |argument| {
+                    ret.set_bytes(argument.shown_name().to_bytes());
+                });
             }
         }
     }
