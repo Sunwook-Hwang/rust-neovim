@@ -127,8 +127,8 @@ pub(super) fn release<T: Chained>(container: &'static mut T) {
 /// Frees the containers whose copy ID is not one that the last search gave to what it reached. Tells
 /// whether there were any. All of them are emptied first, since they may refer to each other.
 pub fn free_unreachable(is_unreachable: impl Fn(i32) -> bool) -> bool {
-    let dict_is_gone = |dict: &Dict| is_unreachable(dict.copy_id);
-    let list_is_gone = |list: &List| is_unreachable(list.copy_id) && !list.items.is_watched();
+    let dict_is_gone = |dict: &Dict| is_unreachable(dict.copy_id.get());
+    let list_is_gone = |list: &List| is_unreachable(list.copy_id.get()) && !list.items.is_watched();
     let mut any = false;
     COLLECTING.store(true, Ordering::Relaxed);
     for dict in DICTS.iter().filter(|dict| dict_is_gone(dict)) {

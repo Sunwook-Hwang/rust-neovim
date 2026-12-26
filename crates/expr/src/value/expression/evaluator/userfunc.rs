@@ -816,7 +816,10 @@ fn register_closure(fp: &mut Function) {
     }
 }
 fn can_free_funccal(fc: &Call, id: i32) -> bool {
-    fc.varargs.copy_id != id && fc.locals.copy_id != id && fc.args.copy_id != id && fc.copy_id != id
+    fc.varargs.copy_id.get() != id
+        && fc.locals.copy_id.get() != id
+        && fc.args.copy_id.get() != id
+        && fc.copy_id != id
 }
 function!(safe free_unref_funccal,reovim_user_free_unref_funccal,(id:i32,testing:i32)->bool,{
     let freed = unlink_previous_calls(|fc| can_free_funccal(fc, id));

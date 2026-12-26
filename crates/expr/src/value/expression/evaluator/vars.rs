@@ -1971,7 +1971,7 @@ mod vars_safe_tests {
 
     #[test]
     fn dict_helpers_inspect_watchers_and_table_offset() {
-        let mut dict = super::Dict::EMPTY;
+        let mut dict = super::Dict::empty();
         dict.watchers.next = &raw mut dict.watchers;
         dict.watchers.prev = &raw mut dict.watchers;
         assert!(!super::dict_is_watched(&dict));

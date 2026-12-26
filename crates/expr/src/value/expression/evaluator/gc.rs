@@ -108,10 +108,9 @@ fn set_ref_in_item_dict(
     let Some(dict) = dict else {
         return false;
     };
-    if dict.copy_id == id {
+    if dict.copy_id.replace(id) == id {
         return false;
     }
-    dict.copy_id = id;
     let Some(head) = hash else {
         let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
         // SAFETY: `dict.table` is live and `list_ptr` is null or a valid GC list stack.
@@ -143,10 +142,9 @@ fn set_ref_in_item_list(
     let Some(value) = value else {
         return false;
     };
-    if value.copy_id == id {
+    if value.copy_id.replace(id) == id {
         return false;
     }
-    value.copy_id = id;
     let value_ptr = core::ptr::from_mut(value);
     if let Some(head) = list {
         ListStack::push(head, value_ptr);

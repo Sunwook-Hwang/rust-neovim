@@ -139,7 +139,7 @@ mod tests {
         let list = List::alloc_new(0);
         list.refs = 1;
         // Copy IDs are 0 in this test binary, and a list with the current ID counts as visited.
-        list.copy_id = -1;
+        list.copy_id.set(-1);
         for &n in numbers {
             list.append_number(n);
         }

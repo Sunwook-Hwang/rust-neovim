@@ -2230,7 +2230,7 @@ evaluation!(init_var_dict, reovim_init_var_dict, (e, dict: *mut Dict, item: *mut
         (*dict).lock = 0;
         (*dict).scope = scope;
         (*dict).refs = i32::MAX / 2;
-        (*dict).copy_id = 0;
+        (*dict).copy_id.set(0);
         (*item).value.set_payload(TypedPayload::Dict(dict)); (*item).value.lock = 2;
         (*item).flags = 5;
         *ptr::addr_of_mut!((*item).key).cast::<u8>() = 0;

@@ -84,12 +84,11 @@ unsafe fn start_container(
     length: usize,
 ) -> bool {
     // SAFETY: Caller guarantees `dict`/`list` in `frame_state` is non-null and live.
-    let (id_ptr, saved_id, is_array) = unsafe {
-        let (id_ptr, is_array) = match frame_state {
-            FrameState::Dict { dict, .. } => (ptr::addr_of_mut!((*dict).copy_id), false),
-            FrameState::List { list, pairs, .. } => (ptr::addr_of_mut!((*list).copy_id), !pairs),
-        };
-        (id_ptr, *id_ptr, is_array)
+    let (saved_id, is_array) = unsafe {
+        match frame_state {
+            FrameState::Dict { dict, .. } => ((*dict).copy_id.replace(copy_id), false),
+            FrameState::List { list, pairs, .. } => ((*list).copy_id.replace(copy_id), !pairs),
+        }
     };
     if saved_id == copy_id {
         for backref in (0..frames.len()).rev() {
@@ -101,8 +100,6 @@ unsafe fn start_container(
         }
         return true;
     }
-    // SAFETY: `id_ptr` points to the live container's `copy_id` field; restored on frame pop.
-    unsafe { *id_ptr = copy_id };
     let top = lua.get_top();
     if !lua.check_stack(top + 3) {
         super::converter_retired::reovim_lua_container_stack_error(top + 3);
@@ -368,7 +365,7 @@ unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
                     let dict_ptr = *dict;
                     if *remaining == 0 {
                         frames.pop();
-                        (*dict_ptr).copy_id = frame.saved_id;
+                        (*dict_ptr).copy_id.set(frame.saved_id);
                         lua.raw_set(-3);
                         continue;
                     }
@@ -392,7 +389,7 @@ unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
                     let list_ptr = *list;
                     let Some(&current) = (*list_ptr).items.get(*at) else {
                         frames.pop();
-                        (*list_ptr).copy_id = frame.saved_id;
+                        (*list_ptr).copy_id.set(frame.saved_id);
                         lua.raw_set(-3);
                         continue;
                     };

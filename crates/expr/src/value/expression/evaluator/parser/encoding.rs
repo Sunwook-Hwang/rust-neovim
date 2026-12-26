@@ -133,8 +133,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
             let Some(list_ref) = list.as_mut() else {
                 return self.simple(if kind == 2 { 18 } else { 14 }, value);
             };
-            let saved = list_ref.copy_id;
-            match self.reference(list.cast(), &mut list_ref.copy_id, kind) {
+            let saved = list_ref.copy_id.get();
+            match self.reference(list.cast(), list_ref.copy_id.get_mut(), kind) {
                 0 => return false,
                 1 => return true,
                 _ => {}
@@ -163,7 +163,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     }
                     crate::upcalls_l6_api::reovim_upcall_l6a_output_leaf(output, item);
                     if at == len {
-                        list_ref.copy_id = saved;
+                        list_ref.copy_id.set(saved);
                         return self.simple(17, value);
                     }
                     break;
@@ -181,7 +181,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     at += 1;
                 }
                 if at == len {
-                    list_ref.copy_id = saved;
+                    list_ref.copy_id.set(saved);
                     return true;
                 }
             }
@@ -198,8 +198,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
     }
     fn dict(&mut self, value: *mut Value, dict: &mut Dict) -> bool {
         let dict_ptr = ptr::from_mut(dict);
-        let saved = dict.copy_id;
-        match self.reference(dict_ptr.cast(), &mut dict.copy_id, 0) {
+        let saved = dict.copy_id.get();
+        match self.reference(dict_ptr.cast(), dict.copy_id.get_mut(), 0) {
             0 => return false,
             1 => return true,
             _ => {}
@@ -412,7 +412,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         let data = frame.data.dict;
                         if data.todo == 0 {
                             self.stack.pop();
-                            (*data.dict).copy_id = frame.copy_id;
+                            (*data.dict).copy_id.set(frame.copy_id);
                             if !self.simple(22, value) {
                                 return false;
                             }
@@ -440,7 +440,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         let pairs = frame.kind == 2;
                         let Some(item) = (*data.list).items.get_mut(data.at) else {
                             self.stack.pop();
-                            (*data.list).copy_id = frame.copy_id;
+                            (*data.list).copy_id.set(frame.copy_id);
                             if !self.simple(if pairs { 22 } else { 17 }, value) {
                                 return false;
                             }

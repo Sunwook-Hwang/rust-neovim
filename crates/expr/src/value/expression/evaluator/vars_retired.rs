@@ -59,11 +59,11 @@ thread_local! {
     static GLOBVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
         const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
-        const { core::cell::UnsafeCell::new(Dict::EMPTY) };
+        const { core::cell::UnsafeCell::new(Dict::empty()) };
     static VIMVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
         const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static VIMVARDICT: core::cell::UnsafeCell<Dict> =
-        const { core::cell::UnsafeCell::new(Dict::EMPTY) };
+        const { core::cell::UnsafeCell::new(Dict::empty()) };
     static REOVIM_RANDOM_STATE: core::cell::UnsafeCell<RandomState> = const {
         core::cell::UnsafeCell::new(RandomState {
             words: [0; 4],

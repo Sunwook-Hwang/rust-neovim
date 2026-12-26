@@ -1088,7 +1088,7 @@ pub struct List {
     pub copy_list: *mut List,
     pub links: chain::Links<List>,
     pub refs: i32,
-    pub copy_id: i32,
+    pub copy_id: Cell<i32>,
     pub lock: i32,
     pub lua_ref: i32,
 }
@@ -1099,7 +1099,7 @@ impl Default for List {
             copy_list: ptr::null_mut(),
             links: chain::Links::NONE,
             refs: 0,
-            copy_id: 0,
+            copy_id: Cell::new(0),
             lock: 0,
             lua_ref: 0,
         }
@@ -1115,7 +1115,7 @@ pub struct Dict {
     pub lock: i32,
     pub scope: i32,
     pub refs: i32,
-    pub copy_id: i32,
+    pub copy_id: Cell<i32>,
     pub table: HashTable,
     pub copy_dict: *mut Dict,
     pub links: chain::Links<Dict>,
@@ -1274,7 +1274,7 @@ impl List {
         let mut handle = owned::OwnedList::share(Self::alloc_new(self.items.len() as isize));
         let copy = &mut *handle;
         if copy_id != 0 {
-            self.copy_id = copy_id;
+            self.copy_id.set(copy_id);
             self.copy_list = copy;
         }
         // SAFETY: GC/copy identity is published before recursive callbacks; failed node ownership is cleaned up.
@@ -1326,20 +1326,22 @@ impl List {
 
 impl Dict {
     /// A dictionary that is not ready for use: its table and its watchers refer to their own place.
-    pub const EMPTY: Self = Self {
-        lock: 0,
-        scope: 0,
-        refs: 0,
-        copy_id: 0,
-        table: HashTable::EMPTY,
-        copy_dict: ptr::null_mut(),
-        links: chain::Links::NONE,
-        watchers: Queue {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-        },
-        lua_ref: 0,
-    };
+    pub const fn empty() -> Self {
+        Self {
+            lock: 0,
+            scope: 0,
+            refs: 0,
+            copy_id: Cell::new(0),
+            table: HashTable::EMPTY,
+            copy_dict: ptr::null_mut(),
+            links: chain::Links::NONE,
+            watchers: Queue {
+                next: ptr::null_mut(),
+                prev: ptr::null_mut(),
+            },
+            lua_ref: 0,
+        }
+    }
 
     /// Returns the number of entries in this dictionary.
     #[inline]
@@ -1365,7 +1367,7 @@ impl Dict {
         let dict = chain::DICTS.add(Self {
             refs,
             lua_ref: crate::value::typval_retired::LUA_NOREF,
-            ..Self::EMPTY
+            ..Self::empty()
         });
         dict.table.use_own_slots();
         let watchers = &raw mut dict.watchers;
@@ -1522,7 +1524,7 @@ impl Dict {
         let handle = owned::OwnedDict::new();
         let copy = handle.as_ptr();
         if copy_id != 0 {
-            self.copy_id = copy_id;
+            self.copy_id.set(copy_id);
             self.copy_dict = copy;
         }
         // SAFETY: copy identity is published before deep recursion; partial-copy and interrupt semantics match C.

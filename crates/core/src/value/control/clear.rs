@@ -77,11 +77,11 @@ fn give_back(refs: &mut i32, empty: bool, being_released: bool) -> bool {
 
 /// Releases the reference to `dict` that the caller took out of a value or partial: at once when
 /// the dictionary is empty, else after its items.
-fn release_dict(stack: &mut Vec<ClearFrame>, mut dict: OwnedDict, copy_id: i32) {
+fn release_dict(stack: &mut Vec<ClearFrame>, dict: OwnedDict, copy_id: i32) {
     if dict.table.used == 0 {
         return;
     }
-    let saved_copy_id = core::mem::replace(&mut dict.copy_id, copy_id);
+    let saved_copy_id = dict.copy_id.replace(copy_id);
     stack.push(ClearFrame::Dict {
         slot: dict.table.array,
         todo: dict.table.used,
@@ -121,7 +121,7 @@ fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
             TypedPayload::Blob(blob) => drop(OwnedBlob::from_raw(blob)),
             TypedPayload::List(list) => match list.as_mut() {
                 Some(list) if !list.items.is_empty() => {
-                    if !give_back(&mut list.refs, false, walk == Some(list.copy_id))
+                    if !give_back(&mut list.refs, false, walk == Some(list.copy_id.get()))
                         && !release_leaves(list)
                     {
                         return false;
@@ -131,7 +131,7 @@ fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
             },
             TypedPayload::Dict(dict) => match dict.as_mut() {
                 Some(dict) if dict.table.used != 0 => {
-                    if !give_back(&mut dict.refs, false, walk == Some(dict.copy_id)) {
+                    if !give_back(&mut dict.refs, false, walk == Some(dict.copy_id.get())) {
                         return false;
                     }
                 }
@@ -168,11 +168,11 @@ fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
                 }
             }
             TypedPayload::List(list) => {
-                if (*list).copy_id == copy_id {
+                if (*list).copy_id.get() == copy_id {
                     // A cycle: the frame further up releases the list.
                     return;
                 }
-                let saved_copy_id = core::mem::replace(&mut (*list).copy_id, copy_id);
+                let saved_copy_id = (*list).copy_id.replace(copy_id);
                 stack.extend(OwnedList::from_raw(list).map(|list| ClearFrame::List {
                     list,
                     at: 0,
@@ -180,7 +180,7 @@ fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
                 }));
             }
             TypedPayload::Dict(dict) => {
-                if (*dict).copy_id == copy_id {
+                if (*dict).copy_id.get() == copy_id {
                     return;
                 }
                 if let Some(dict) = OwnedDict::from_raw(dict) {
@@ -224,7 +224,7 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                     saved_copy_id,
                 } => {
                     if *todo == 0 {
-                        dict.copy_id = *saved_copy_id;
+                        dict.copy_id.set(*saved_copy_id);
                         stack.pop();
                         continue;
                     }
@@ -252,7 +252,7 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                     let place = skip.map(|skip| *at + skip);
                     let Some((place, cur)) = place.and_then(|at| Some((at, items.get_mut(at)?)))
                     else {
-                        list.copy_id = *saved_copy_id;
+                        list.copy_id.set(*saved_copy_id);
                         stack.pop();
                         continue;
                     };
@@ -274,7 +274,7 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                         PartialClearStage::Dict => {
                             if let Some(mut dict) = partial.dict.take() {
                                 let empty = dict.table.used == 0;
-                                let being_released = dict.copy_id == copy_id;
+                                let being_released = dict.copy_id.get() == copy_id;
                                 // Of a cycle, the frame further up releases the dictionary.
                                 let cycle = !empty && being_released;
                                 if cycle || give_back(&mut dict.refs, empty, being_released) {

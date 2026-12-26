@@ -1309,7 +1309,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                 let list = TypvalRef::from_ref(&*source).as_list_ptr();
                 let out = match list {
                     None => ptr::null_mut(),
-                    Some(l) if copy_id != 0 && (*l).copy_id == copy_id => {
+                    Some(l) if copy_id != 0 && (*l).copy_id.get() == copy_id => {
                         let copy = (*l).copy_list;
                         OwnedList::share_raw(copy).map_or(ptr::null_mut(), OwnedList::into_raw)
                     }
@@ -1325,7 +1325,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                 let dict = TypvalRef::from_ref(&*source).as_dict_ptr();
                 let out = match dict {
                     None => ptr::null_mut(),
-                    Some(d) if copy_id != 0 && (*d).copy_id == copy_id => {
+                    Some(d) if copy_id != 0 && (*d).copy_id.get() == copy_id => {
                         let copy = (*d).copy_dict;
                         OwnedDict::share_raw(copy).map_or(ptr::null_mut(), OwnedDict::into_raw)
                     }
