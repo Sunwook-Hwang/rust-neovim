@@ -2326,13 +2326,25 @@ fn filter_map_dict_mode<const MODE: i32>(
     let Some(mut walk) = DictWalk::new_locked(dict_val) else {
         return;
     };
-    while let Some(Some(value)) = walk.step(|item| {
-        if MODE == 1 && item.refuses_change(message) {
-            return None;
-        }
-        e.set_var_string_bytes(0, item.name().to_bytes());
-        Some(item.value)
-    }) {
+    loop {
+        let next = walk.step(|item| {
+            if MODE == 1 && item.refuses_change(message) {
+                return None;
+            }
+            e.set_var_string_bytes(0, item.name().to_bytes());
+            Some(item.value)
+        });
+        let value = match next {
+            Some(Some(value)) => value,
+            Some(None) => break,
+            None => {
+                // The callback closed the window, tab or buffer that had these variables.
+                if walk.lost_items() {
+                    crate::message::internal_error(c"tv_copy(UNKNOWN)");
+                }
+                break;
+            }
+        };
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_one_mode::<MODE>(e, &value, expr, &mut newtv, &mut remove)
@@ -2351,10 +2363,11 @@ fn filter_map_dict_mode<const MODE: i32>(
                 break;
             }
         } else if MODE == 0 && remove {
-            if walk.current(|item| item.refuses_removal(message)) == Some(true) {
-                break;
+            match walk.current(|item| item.refuses_removal(message)) {
+                Some(true) => break,
+                Some(false) => walk.remove(),
+                None => crate::message::internal_error(c"tv_dict_item_remove()"),
             }
-            walk.remove();
         }
     }
     e.clear_var(0);

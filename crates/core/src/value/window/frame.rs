@@ -4156,7 +4156,6 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         }
         let variables = live_win.read(win::VARS).cast::<Dict>();
         super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
-        crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
         drop((*variables).leave_scope());
         if live_state::previous_window_id() == id {
             live_state::set_previous_window(None);

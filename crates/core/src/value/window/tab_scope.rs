@@ -26,7 +26,6 @@ impl Drop for TabScope {
         // given back last. A partial or a lambda can still hold the emptied dictionary.
         unsafe {
             super::host::vars_clear(&raw mut (*dict).table);
-            crate::hashtab::reovim_hash_init(&raw mut (*dict).table);
             drop((*dict).leave_scope());
         }
     }

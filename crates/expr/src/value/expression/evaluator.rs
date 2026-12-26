@@ -2580,7 +2580,8 @@ evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e, table: *mut HashTable, fr
             }
         }
         (crate::foundations::hashtab_retired::entry_hash_clear)(table);
-        crate::hashtab::reovim_hash_init(table);
+        (*table).unlock();
+        (*table).start_again();
     }
 });
 /// Removes the values from `first` to `last`, or to the end.

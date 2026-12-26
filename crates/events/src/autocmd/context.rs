@@ -2,7 +2,6 @@
 use super::{dispatch, engine, execution, field};
 use crate::{
     event::multiqueue::{self, Event},
-    hashtab,
     script::api_object::{ApiError, ApiObject},
     value::{Dict, TypedPayload, Value, abi_types::AutoCommandSave, event::EventScope},
 };
@@ -255,8 +254,6 @@ fn restore(save: &mut AutoCommandSave) {
             );
             let dict = *field::<*mut Dict>(temporary, WINDOW[6]);
             super::retired::vars_clear(ptr::addr_of_mut!((*dict).table));
-            let dict = *field::<*mut Dict>(temporary, WINDOW[6]);
-            hashtab::reovim_hash_init(ptr::addr_of_mut!((*dict).table));
             if !(*field::<*mut u8>(temporary, WINDOW[2])).is_null() {
                 super::retired::win_fix_current_dir();
             }

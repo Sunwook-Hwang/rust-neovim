@@ -1349,7 +1349,6 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         debug_assert!(!tick.is_null());
         crate::foundations::hashtab_retired::entry_hash_remove(table, tick);
         super::host::vars_clear(table);
-        crate::hashtab::reovim_hash_init(table);
         if flags & 2 != 0 {
             super::host::init_changedtick(b.as_ptr());
         }

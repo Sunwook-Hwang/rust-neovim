@@ -239,6 +239,19 @@ impl HashTable {
         self.locked -= 1;
     }
 
+    /// Starts again without entries, once the entries and an array on the heap are released. Whoever
+    /// walks over the table still has the lock and sees that the table changed.
+    #[inline]
+    pub fn start_again(&mut self) {
+        if self.filled == 0 && self.is_small() {
+            return;
+        }
+        self.smallarray.fill(HashItem::EMPTY);
+        self.used = 0;
+        let small_ptr = self.smallarray.as_mut_ptr();
+        self.finish_resize(small_ptr, 16);
+    }
+
     /// Update counters after writing a key into an empty (`was_empty`) or tombstone slot.
     #[inline]
     pub fn record_add(&mut self, was_empty: bool) {

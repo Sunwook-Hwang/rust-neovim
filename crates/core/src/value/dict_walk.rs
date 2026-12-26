@@ -436,6 +436,12 @@ impl DictWalk {
         self.step_with_hash(|item, _| read(item))
     }
 
+    /// Whether the walk has gone to all items that are left and there were less than it began with.
+    #[inline]
+    pub fn lost_items(&self) -> bool {
+        self.left > 0
+    }
+
     /// The item that the walk stands on and its slot, while the dictionary has it.
     #[inline]
     fn stands_on(&self) -> Option<(&DictItem, &HashItem)> {
