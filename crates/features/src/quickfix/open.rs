@@ -115,24 +115,21 @@ fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
         return 0;
     };
     let tabline_height = window::reovim_tabline_height();
-    // SAFETY: `win` is a live `win_T*`, and `current_win` is live on the editor main thread.
-    unsafe {
-        window::reovim_win_goto(win.as_ptr());
-        if resize && host::curwin_live().is_some() {
-            if vertical {
-                if size != win.width() {
-                    window::win_setwidth_win(size, host::curwin_live_mut());
-                }
-            } else if qf_should_resize_height(
-                size,
-                win.height(),
-                win.hsep(),
-                win.status_height(),
-                tabline_height,
-                reovim_base::editor_globals::cmdline_row(),
-            ) {
-                window::win_setheight_win(size, host::curwin_live_mut());
+    window::frame::win_goto(Some(win));
+    if resize && host::curwin_live().is_some() {
+        if vertical {
+            if size != win.width() {
+                window::win_setwidth_win(size, host::curwin_live_mut());
             }
+        } else if qf_should_resize_height(
+            size,
+            win.height(),
+            win.hsep(),
+            win.status_height(),
+            tabline_height,
+            reovim_base::editor_globals::cmdline_row(),
+        ) {
+            window::win_setheight_win(size, host::curwin_live_mut());
         }
     }
     1
@@ -187,10 +184,7 @@ pub(crate) fn reovim_qf_open_location_file(
 ) {
     let target = p.or_else(|| find_location_target_win(number));
     let p = target.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    // SAFETY: `p` is a live `win_T*` on the editor main thread.
-    unsafe {
-        window::reovim_win_goto(p);
-    }
+    window::frame::win_goto(target);
     if target.is_none_or(|w| retired::win_ll(w).is_null()) && !reference.is_null() {
         lifecycle::reovim_qf_set_location(p, reference);
     }
@@ -230,14 +224,8 @@ fn find_quick_file_target<'a>(number: i32) -> Option<LiveWindow<'a>> {
     }
 }
 
-/// # Safety
-/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
 pub fn reovim_qf_open_quick_file(number: i32) {
-    let target = find_quick_file_target(number).map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    // SAFETY: `target` is null or a live `win_T*` on the editor main thread.
-    unsafe {
-        window::reovim_win_goto(target);
-    }
+    window::frame::win_goto(find_quick_file_target(number));
 }
 
 /// Opens a split window for jumping to a quickfix/location-list entry.

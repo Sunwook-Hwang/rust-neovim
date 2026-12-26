@@ -360,8 +360,7 @@ pub fn reovim_qf_command_close(e: &mut ExCommand<'_>) {
         return;
     };
     if let Some(w) = properties::find_window_live(s.as_ptr()) {
-        // SAFETY: `w` is a live main-thread `win_T*`.
-        unsafe { window::reovim_win_close(w.as_ptr(), false, false) };
+        window::frame::win_close(Some(w), false, false);
     }
 }
 

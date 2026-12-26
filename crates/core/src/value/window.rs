@@ -140,20 +140,6 @@ macro_rules! export {
             $kernel(live_buf, live_win, $($arg),*)
         }
     };
-    (live_wininfo_buf $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `info` and `buffer` are null or live pointers on the editor main thread.
-        pub unsafe extern "C" fn $symbol(info: *mut c_void, buffer: *mut c_void) {
-            // SAFETY: Caller guarantees `info` and `buffer` are null or live pointers.
-            let (live_info, live_buf) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveWinInfoMut::from_raw(info),
-                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
-                )
-            };
-            $kernel(live_info, live_buf);
-        }
-    };
     (live_win_buf_api_err $symbol:ident, $kernel:ident) => {
         /// # Safety
         /// `window`, `buffer`, and `error` are null or live pointers on the editor main thread.
@@ -167,29 +153,6 @@ macro_rules! export {
                 )
             };
             $kernel(live_win, live_buf, err_ref);
-        }
-    };
-    (scroll_resize $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// Out-pointers, `windows`, and `event` are null or valid writable pointers on the main thread.
-        pub unsafe extern "C" fn $symbol(
-            size_count: *mut i32,
-            first_scroll: *mut *mut c_void,
-            first_size: *mut *mut c_void,
-            windows: *mut List,
-            event: *mut Dict,
-        ) {
-            // SAFETY: Caller guarantees optional out-pointers and container pointers are null or valid on the main thread.
-            let (count_ref, scroll_ref, size_ref, windows_mut, event_mut) = unsafe {
-                (
-                    size_count.as_mut(),
-                    first_scroll.as_mut(),
-                    first_size.as_mut(),
-                    crate::value::ListMut::from_raw(windows),
-                    event.as_mut().map(crate::value::DictMut::from),
-                )
-            };
-            $kernel(count_ref, scroll_ref, size_ref, windows_mut, event_mut);
         }
     };
     (otherfile_buf $symbol:ident, $kernel:ident) => {
@@ -210,47 +173,6 @@ macro_rules! export {
                 )
             };
             $kernel(live_buf, name_cstr, file_id, valid)
-        }
-    };
-    (findname_file_id $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `filename` is null or NUL-terminated and `id` is null or a valid `BufferFileId*`.
-        pub unsafe extern "C" fn $symbol(
-            filename: *mut u8,
-            id: *mut c_void,
-            valid: bool,
-        ) -> *mut c_void {
-            // SAFETY: Caller guarantees `filename`/`id` are null or valid on the main thread.
-            let (name_cstr, file_id) = unsafe {
-                (
-                    (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast())),
-                    id.cast::<BufferFileId>().as_ref(),
-                )
-            };
-            $kernel(name_cstr, file_id, valid)
-        }
-    };
-    (buflist_name_nr $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `name` and `line` are null or writable out-pointers on the editor main thread.
-        pub unsafe extern "C" fn $symbol(number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
-            // SAFETY: Caller guarantees `name` and `line` are null or writable.
-            let (name_ref, line_ref) = unsafe { (name.as_mut(), line.as_mut()) };
-            $kernel(number, name_ref, line_ref)
-        }
-    };
-    (cstr_opt_out_ptr $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `text` is null or NUL-terminated and `last` is null or writable on the main thread.
-        pub unsafe extern "C" fn $symbol(text: *mut u8, last: *mut *mut u8) -> bool {
-            // SAFETY: Caller guarantees `text` is null or NUL-terminated and `last` is null or writable.
-            let (text_cstr, last_ref) = unsafe {
-                (
-                    (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast())),
-                    last.as_mut(),
-                )
-            };
-            $kernel(text_cstr, last_ref)
         }
     };
     (live_buf_ptr_pair $symbol:ident, $kernel:ident) => {
@@ -280,34 +202,6 @@ macro_rules! export {
                 )
             };
             $kernel(live_buf, start, end, builder_ref);
-        }
-    };
-    (live_regmatch_cstr $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `regex` is null or a live writable `regmatch_T*` and `name` is null or NUL-terminated.
-        pub unsafe extern "C" fn $symbol(regex: *mut c_void, name: *mut u8, ignore_case: bool) -> *mut u8 {
-            // SAFETY: Caller guarantees `regex` is null or live and `name` is null or NUL-terminated.
-            let (mut rm, name_cstr) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveRegMatchMut::from_raw(regex),
-                    (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast())),
-                )
-            };
-            $kernel(rm.as_mut(), name_cstr, ignore_case)
-        }
-    };
-    (live_regmatch_buf $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `regex` is null or a live writable `regmatch_T*` and `buffer` is null or live `buf_T*`.
-        pub unsafe extern "C" fn $symbol(regex: *mut c_void, buffer: *mut c_void, ignore_case: bool) -> *mut u8 {
-            // SAFETY: Caller guarantees `regex` and `buffer` are null or live on the main thread.
-            let (mut rm, live_buf) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveRegMatchMut::from_raw(regex),
-                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
-                )
-            };
-            $kernel(rm.as_mut(), live_buf, ignore_case)
         }
     };
     (byte_range_pat $symbol:ident, $kernel:ident) => {
@@ -860,15 +754,6 @@ fn get_win_info_live(
     Some(d)
 }
 
-fn get_win_info_ptr(
-    wp: Option<reovim_base::typed_refs::LiveWindow<'_>>,
-    tab: i16,
-    win: i16,
-) -> *mut Dict {
-    wp.and_then(|live_wp| get_win_info_live(live_wp, tab, win))
-        .map_or(ptr::null_mut(), |mut info| info.as_ptr())
-}
-export!(live_win reovim_get_win_info, get_win_info_ptr, (tab: i16, win: i16) -> *mut Dict);
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.
 fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<DictMut<'static>> {
     let mut d = DictMut::alloc()?;
@@ -2097,26 +1982,12 @@ pub(super) fn win_new_height_live(win: &mut LiveWindowMut<'_>, height: i32) {
     host::win_set_inner_size_live(win, true);
 }
 
-fn win_new_height_opt(win: Option<LiveWindowMut<'_>>, height: i32) {
-    if let Some(mut win) = win {
-        win_new_height_live(&mut win, height);
-    }
-}
-export!(live_win_mut reovim_win_new_height, win_new_height_opt, (height: i32) -> ());
-
 /// Safe kernel updating a window's width and notifying its inner size layout.
 pub(super) fn win_new_width_live(win: &mut LiveWindowMut<'_>, width: i32) {
     win.set_width(width.max(0));
     win.write(win::POS_CHANGED, true);
     host::win_set_inner_size_live(win, true);
 }
-
-fn win_new_width_opt(win: Option<LiveWindowMut<'_>>, width: i32) {
-    if let Some(mut win) = win {
-        win_new_width_live(&mut win, width);
-    }
-}
-export!(live_win_mut reovim_win_new_width, win_new_width_opt, (width: i32) -> ());
 
 /// Pure Safe Rust recursive frame width distributor.
 pub(super) fn frame_new_width_live(fr: FrameId, mut width: i32, leftfirst: bool, fixed: bool) {
@@ -2659,12 +2530,11 @@ pub use frame::reovim_buf_valid;
 
 pub use frame::{
     reovim_buf_clear, reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr,
-    reovim_buflist_findpat, reovim_buflist_name_nr, reovim_do_buffer_ext, reovim_getaltfname,
+    reovim_buflist_findpat, reovim_do_buffer_ext, reovim_getaltfname,
 };
 pub use frame::{
-    reovim_close_windows, reovim_tabpage_move, reovim_win_drag_status_line,
-    reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split, win_drag_status_line,
-    win_drag_vsep_line, win_fdccol_count,
+    reovim_close_windows, reovim_tabpage_move, reovim_win_enter_ext, reovim_win_split,
+    win_drag_status_line, win_drag_vsep_line, win_fdccol_count,
 };
 
 pub use frame::reovim_buf_set_changedtick;

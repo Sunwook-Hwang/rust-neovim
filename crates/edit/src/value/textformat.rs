@@ -957,8 +957,7 @@ fn comp_textwidth(ff: bool) -> i32 {
         if b.as_ptr() == crate::value::window::host::cmdwin_buffer_ptr() {
             textwidth -= 1;
         }
-        // SAFETY: `w` is a live `LiveWindow` reference.
-        textwidth -= unsafe { crate::value::window::reovim_win_fdccol_count(w.as_ptr()) };
+        textwidth -= crate::value::window::frame::win_fdccol_count(Some(w));
         textwidth -= w.read(reovim_state::typed_refs::win::SIGN_WIDTH);
 
         if w.read(reovim_state::typed_refs::win::NUMBER) != 0

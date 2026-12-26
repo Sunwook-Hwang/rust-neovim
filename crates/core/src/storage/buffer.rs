@@ -2,12 +2,12 @@
 use crate::value::{
     Dict, DictItem, TypedPayload, Value, reovim_tv_dict_add,
     window::{
-        reovim_buf_set_changedtick, reovim_buflist_findfmark, reovim_buflist_setfpos,
-        reovim_do_buffer_ext, reovim_otherfile_buf,
+        reovim_buf_set_changedtick, reovim_buflist_setfpos, reovim_do_buffer_ext,
+        reovim_otherfile_buf,
     },
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, fmark, win};
 
 #[repr(C)]
 pub struct Changedtick {
@@ -165,12 +165,11 @@ pub unsafe extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
 /// # Safety
 /// Buffer is live and its selected fmark points to initialized Native position storage.
 pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` and `reovim_buflist_findfmark` returns a valid fmark.
-    let fmark = unsafe {
-        let mark = reovim_buflist_findfmark(b);
-        LiveFMark::from_raw(mark)
-    };
-    fmark.map_or(0, |mark| mark.read(fmark::POSITION).line)
+    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
+    let buffer = unsafe { LiveBuffer::from_raw(b) };
+    crate::value::window::frame::buflist_findfmark_live(buffer)
+        .read(fmark::POSITION)
+        .line
 }
 
 /// Dispatches buffer switching/wiping/unloading per `do_buffer_ext`.

@@ -428,7 +428,6 @@ pub fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     redraw_level_live(None, super::UPDATE_SOME);
     super::host::showmode();
 }
-export!(live_win reovim_win_drag_status_line,win_drag_status_line,(offset:i32)->());
 pub fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     let Some(drag) = dragwin else {
         return;
@@ -511,7 +510,6 @@ pub fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     win_comp_pos();
     super::host::redraw_live(None);
 }
-export!(live_win reovim_win_drag_vsep_line,win_drag_vsep_line,(offset:i32)->());
 fn clear_clicks_live(live_wp: &LiveWindowMut<'_>, area: ClickArea) {
     if let Some(window) = WindowId::from_ptr(live_wp.as_ptr()) {
         drop(window.take_clicks(area));
@@ -1565,7 +1563,6 @@ fn check_window_scroll_resize(
         let _ = ev.insert(b"all", all.into());
     }
 }
-export!(scroll_resize reovim_check_window_scroll_resize, check_window_scroll_resize);
 
 fn win_size_save(array: Option<&mut GArray>) {
     let Some(array) = array else {
@@ -2359,7 +2356,6 @@ fn leaving_window(live_win: Option<LiveWindowMut<'_>>) {
         }
     }
 }
-export!(live_win_mut reovim_leaving_window,leaving_window,()->());
 fn entering_window(live_win: Option<LiveWindow<'_>>) {
     use reovim_base::typed_refs::buf;
     let Some(live_win) = live_win else {
@@ -2423,7 +2419,6 @@ fn leave_tabpage(
     live_state::set_window_ends(live_state::WindowEnds::default());
     1
 }
-export!(live_buf reovim_leave_tabpage,leave_tabpage,(trigger:bool)->i32);
 fn enter_tabpage(
     live_tab: Option<TabpageId>,
     old_buffer_ref: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
@@ -2540,12 +2535,6 @@ fn win_init_some_live(live_new: &mut LiveWindowMut<'_>, live_old: LiveWindow<'_>
         super::host::copy_win_options(old, new);
     }
 }
-fn win_init_some(live_new: Option<LiveWindowMut<'_>>, live_old: Option<LiveWindow<'_>>) {
-    if let (Some(mut live_new), Some(live_old)) = (live_new, live_old) {
-        win_init_some_live(&mut live_new, live_old);
-    }
-}
-export!(live_win_mut_win reovim_win_init_some, win_init_some, () -> ());
 pub fn free_tabpage(tab: TabpageId) {
     for index in 0..super::SNAPSHOT_COUNT {
         clear_snapshot_live(tab, index);
@@ -2621,7 +2610,6 @@ fn free_wininfo(
         crate::allocation::xfree(info);
     }
 }
-export!(live_wininfo_buf reovim_free_wininfo, free_wininfo);
 fn win_free_grid_live(live_win: &mut LiveWindowMut<'_>, reinit: bool) {
     use reovim_base::typed_refs::win;
     // SAFETY: `live_win` is a live writable `win_T` on the editor main thread.
@@ -2639,12 +2627,6 @@ fn win_free_grid_live(live_win: &mut LiveWindowMut<'_>, reinit: bool) {
         }
     }
 }
-fn win_free_grid(live_win: Option<LiveWindowMut<'_>>, reinit: bool) {
-    if let Some(mut live_win) = live_win {
-        win_free_grid_live(&mut live_win, reinit);
-    }
-}
-export!(live_win_mut reovim_win_free_grid,win_free_grid,(reinit:bool)->());
 
 /// Pure Safe Rust parser, sorter, and deduplicator for `'colorcolumn'`.
 /// Writes sorted unique 0-based column indices into `out[..used]` followed by `-1` at `out[used]`.
@@ -3143,7 +3125,6 @@ pub(super) fn win_splitmove(live_win: Option<LiveWindowMut<'_>>, size: i32, flag
     }
     1
 }
-export!(live_win_mut reovim_win_splitmove,win_splitmove,(size:i32,flags:i32)->i32);
 pub fn win_split(size: i32, mut flags: i32) -> i32 {
     if check_split_disallowed_live(super::host::curwin_live()) == 0 {
         return 0;
@@ -3291,7 +3272,6 @@ fn win_init(new_win: Option<LiveWindowMut<'_>>, old_win: Option<LiveWindow<'_>>,
         win_init_live(&mut new_win, old_win, flags);
     }
 }
-export!(live_win_mut_win reovim_win_init, win_init, (flags: i32) -> ());
 
 fn window_layout_locked_err_live(command: i32, error: &mut ApiError) -> bool {
     if retired::reovim_window_split_lock().load(core::sync::atomic::Ordering::Relaxed) > 0
@@ -3715,7 +3695,6 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
         result
     }
 }
-export!(live_win_mut reovim_win_close_buffer,win_close_buffer,(action:i32,abort_if_last:bool)->bool);
 fn win_unclose_buffer(
     live_win: Option<LiveWindowMut<'_>>,
     closed: BufferNumber,
@@ -3783,7 +3762,6 @@ fn do_autocmd_winclosed(live_win: Option<LiveWindow<'_>>) {
     );
     RECURSIVE.store(false, Ordering::Relaxed);
 }
-export!(live_win reovim_do_autocmd_winclosed,do_autocmd_winclosed,()->());
 pub fn trigger_tabclosedpre(live_tab: Option<TabpageId>) {
     static RECURSIVE: AtomicBool = AtomicBool::new(false);
     let previous = reovim_base::live_state::current_tab();
@@ -4066,7 +4044,6 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
         w.as_ptr()
     }
 }
-export!(live_win reovim_win_alloc,win_alloc,(hidden:bool)->*mut c_void);
 fn new_frame_live(w: &mut LiveWindowMut<'_>) {
     let frame = FrameId::alloc(Frame {
         win: WindowId::from_ptr(w.as_ptr()),
@@ -4116,7 +4093,6 @@ fn win_alloc_firstwin(old: Option<LiveWindow<'_>>) -> i32 {
     }
     1
 }
-export!(live_win reovim_win_alloc_firstwin,win_alloc_firstwin,()->i32);
 fn win_alloc_first() {
     if win_alloc_firstwin(None) == 0 {
         std::process::abort();
@@ -4870,12 +4846,6 @@ fn ui_ext_win_viewport_live(live_win: &mut LiveWindowMut<'_>) {
     live_win.write(win::VIEWPORT_TOPFILL, fill);
     live_win.write(win::VIEWPORT_SKIPCOL, skip as i32);
 }
-fn ui_ext_win_viewport(live_win: Option<LiveWindowMut<'_>>) {
-    if let Some(mut live_win) = live_win {
-        ui_ext_win_viewport_live(&mut live_win);
-    }
-}
-export!(live_win_mut reovim_ui_ext_win_viewport,ui_ext_win_viewport,()->());
 
 fn may_trigger_win_scrolled_resized() {
     static RECURSIVE: AtomicBool = AtomicBool::new(false);
@@ -5685,7 +5655,6 @@ fn ui_ext_win_position(live_win: Option<LiveWindowMut<'_>>, validate: bool) {
         ui_ext_win_position_live(&mut live_win, validate);
     }
 }
-export!(live_win_mut reovim_ui_ext_win_position,ui_ext_win_position,(validate:bool)->());
 
 /// Makes `window`, or a new window, a float. `last` puts a new one behind all other windows.
 pub fn win_new_float<'a>(

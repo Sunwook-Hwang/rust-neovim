@@ -207,7 +207,7 @@ fn help_window(stack: StackHandle, new: bool, opened: &mut bool) -> bool {
     // window split/resize FFI operate on live main-thread editor state.
     let split_win = unsafe {
         if let Some(help_win) = existing_help {
-            window::reovim_win_enter_ext(help_win.as_ptr(), 1 | 8 | 16);
+            window::frame::win_enter_ext(Some(help_win), 1 | 8 | 16);
             None
         } else {
             let flags = help_split_flags(
@@ -629,8 +629,7 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
     if resolution.close_opened
         && let Some(curwin) = window::host::curwin_live()
     {
-        // SAFETY: `curwin` is a live window opened during this jump on the editor main thread.
-        unsafe { window::reovim_win_close(curwin.as_ptr(), true, false) };
+        window::frame::win_close(Some(curwin), true, false);
     }
     if resolution.update_list {
         let (key, index) = if resolution.restore_old_entry {

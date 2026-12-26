@@ -56,11 +56,11 @@ pub(crate) use crate::message::msg_puts_hl_bytes as put_highlight;
 pub(crate) use crate::message::reovim_msg_putchar as put_character;
 #[inline]
 pub(crate) fn alternate_name(name: &mut *mut u8) -> bool {
-    // SAFETY: `name` is a valid mutable pointer slot; buffer list is live on the main thread.
-    unsafe {
-        let mut line = 0;
-        crate::value::window::reovim_buflist_name_nr(0, name, &mut line) != 0
+    let found = crate::value::window::frame::buflist_name(0);
+    if let Some(found) = found {
+        *name = found;
     }
+    found.is_some()
 }
 fn current_buffer() -> *mut u8 {
     crate::cursor::curbuf().as_ptr().cast::<u8>()
