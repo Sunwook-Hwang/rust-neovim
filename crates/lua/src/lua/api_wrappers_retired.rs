@@ -400,47 +400,44 @@ extern "C-unwind" fn nlua_api_nvim_list_bufs(lua: LuaStack) -> i32 {
 }
 
 extern "C-unwind" fn nlua_api_nvim_buf_add_highlight(lua: LuaStack) -> i32 {
-    // SAFETY: Direct Lua C API wrapper for `nvim_buf_add_highlight` (zero Arena).
-    unsafe {
-        let mut err = NO_ERROR;
-        if !nlua_api_prologue(lua, 6, c"nvim_buf_add_highlight", 1, &mut err) {
-            return nlua_api_error_cold(lua, &mut err, None);
-        }
-        let col_end = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 6));
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, Some(b"col_end"));
-        }
-        let col_start = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 5));
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, Some(b"col_start"));
-        }
-        let line = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 4));
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, Some(b"line"));
-        }
-        let hl_group = run_conv(lua, &mut err, EMPTY_API_STRING, |lua| {
-            read_string_at(lua, 3)
-        });
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, Some(b"hl_group"));
-        }
-        let ns = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 2));
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, Some(b"ns_id"));
-        }
-        let buf = run_conv(lua, &mut err, -1, |lua| read_handle_at(lua, 1));
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, Some(b"buffer"));
-        }
-        let ret = reovim_ui::api::deprecated::entry_nvim_buf_add_highlight(
-            buf, ns, hl_group, line, col_start, col_end, &mut err,
-        );
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, None);
-        }
-        lua.push_number(ret as f64);
-        1
+    let mut err = NO_ERROR;
+    if !nlua_api_prologue(lua, 6, c"nvim_buf_add_highlight", 1, &mut err) {
+        return nlua_api_error_cold(lua, &mut err, None);
     }
+    let col_end = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 6));
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, Some(b"col_end"));
+    }
+    let col_start = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 5));
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, Some(b"col_start"));
+    }
+    let line = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 4));
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, Some(b"line"));
+    }
+    let hl_group = run_conv(lua, &mut err, EMPTY_API_STRING, |lua| {
+        read_string_at(lua, 3)
+    });
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, Some(b"hl_group"));
+    }
+    let ns = run_conv(lua, &mut err, 0, |lua| read_integer_at(lua, 2));
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, Some(b"ns_id"));
+    }
+    let buf = run_conv(lua, &mut err, -1, |lua| read_handle_at(lua, 1));
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, Some(b"buffer"));
+    }
+    let ret = reovim_ui::api::deprecated::entry_nvim_buf_add_highlight(
+        buf, ns, hl_group, line, col_start, col_end, &mut err,
+    );
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, None);
+    }
+    lua.push_number(ret as f64);
+    1
 }
 
 fn try_parse_echo_opts(
