@@ -375,7 +375,7 @@ pub(super) fn source_message(kind: i32, name: Option<&CStr>) {
                 }
             }
             4 => {
-                emsg_cstr(reovim_base::errors::E_INTERR);
+                crate::message::emsg_interrupted();
             }
             _ => {}
         }

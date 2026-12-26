@@ -226,7 +226,7 @@ pub(super) extern "C" fn native_edit_redraw_inverted() {
     schedule_curbuf_redraw(CurbufRedrawKind::Inverted);
 }
 pub(super) extern "C" fn native_edit_interrupted() {
-    emsg_cstr(reovim_base::errors::E_INTERR);
+    crate::message::emsg_interrupted();
 }
 pub(super) extern "C" fn native_edit_redraw_invalid() {
     schedule_curbuf_redraw(CurbufRedrawKind::NotValid);

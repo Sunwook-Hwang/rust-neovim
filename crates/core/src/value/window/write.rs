@@ -354,30 +354,40 @@ struct WriteError {
     number: Option<&'static str>,
     message: Option<std::borrow::Cow<'static, str>>,
     argument: i32,
+    /// The user interrupted the write: the message is `emsg_interrupted()`.
+    interrupted: bool,
 }
 
 impl WriteError {
     fn clear(&mut self) {
-        self.number = None;
-        self.message = None;
-        self.argument = 0;
+        *self = Self::default();
+    }
+
+    fn set_interrupted(&mut self) {
+        *self = Self {
+            interrupted: true,
+            ..Self::default()
+        };
     }
 
     #[inline]
     fn has_message(&self) -> bool {
-        self.message.is_some()
+        self.message.is_some() || self.interrupted
     }
 
     fn set_numbered(&mut self, number: &'static str, message: &'static str) {
-        self.number = Some(number);
-        self.message = Some(std::borrow::Cow::Borrowed(message));
-        self.argument = 0;
+        *self = Self {
+            number: Some(number),
+            message: Some(std::borrow::Cow::Borrowed(message)),
+            ..Self::default()
+        };
     }
 
     fn set_owned(&mut self, message: String) {
-        self.number = None;
-        self.message = Some(std::borrow::Cow::Owned(message));
-        self.argument = 0;
+        *self = Self {
+            message: Some(std::borrow::Cow::Owned(message)),
+            ..Self::default()
+        };
     }
 
     fn set_translated(&mut self, text: Option<&CStr>, argument: Option<i32>) {
@@ -385,13 +395,19 @@ impl WriteError {
             self.clear();
             return;
         };
-        self.number = None;
-        self.message = Some(std::borrow::Cow::Owned(text.to_string_lossy().into_owned()));
-        self.argument = argument.unwrap_or(0);
+        *self = Self {
+            message: Some(std::borrow::Cow::Owned(text.to_string_lossy().into_owned())),
+            argument: argument.unwrap_or(0),
+            ..Self::default()
+        };
     }
 }
 
 fn emit_err(error: &WriteError) {
+    if error.interrupted {
+        crate::message::emsg_interrupted();
+        return;
+    }
     let kind = classify_write_error_kind(error.number.is_some(), error.argument);
     let num_str = error.number.unwrap_or("");
     let msg_str = error.message.as_deref().unwrap_or("");
@@ -1403,7 +1419,7 @@ pub fn buf_write(
                     } != 0,
                 );
                 if reovim_base::editor_globals::got_int() {
-                    error.set_translated(Some(super::host::write_error_text(0)), None);
+                    error.set_interrupted();
                     if restore_write_backup(
                         (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
                         backup_copy,
@@ -1892,17 +1908,10 @@ pub fn buf_write(
                                 state.error_line,
                             ));
                         }
+                    } else if reovim_base::editor_globals::got_int() {
+                        error.set_interrupted();
                     } else {
-                        error.set_translated(
-                            Some(super::host::write_error_text(
-                                if reovim_base::editor_globals::got_int() {
-                                    0
-                                } else {
-                                    3
-                                },
-                            )),
-                            None,
-                        );
+                        error.set_translated(Some(super::host::write_error_text(3)), None);
                     }
                 }
                 if !backup.is_null() {

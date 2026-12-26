@@ -120,7 +120,7 @@ pub static E_HIGHLIGHT_GROUP_NAME_INVALID_CHAR: &CStr = c"E5248: Invalid charact
 pub static E_HIGHLIGHT_GROUP_NAME_TOO_LONG: &CStr = c"E1249: Highlight group name too long";
 /// `e_intern2`
 pub static E_INTERN2: &CStr = c"E685: Internal error: %s";
-/// `e_interr`
+/// `e_interr`. Report it with `emsg_interrupted()` only: a copy of it is no interrupt for `:try`.
 pub static E_INTERR: &CStr = c"Interrupted";
 /// `e_menu_only_exists_in_another_mode`
 pub static E_MENU_ONLY_EXISTS_IN_ANOTHER_MODE: &CStr = c"E328: Menu only exists in another mode";

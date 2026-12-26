@@ -373,7 +373,7 @@ pub(crate) fn reovim_ex_sort(e: &mut ExCommand<'_>) {
     ExCmdsRuntimeState::reset_sort_mode();
     sort_range(e);
     if reovim_base::editor_globals::got_int() {
-        sort_error(reovim_base::errors::E_INTERR);
+        crate::message::emsg_interrupted();
     }
 }
 
@@ -517,7 +517,7 @@ pub(crate) fn reovim_ex_uniq(e: &mut ExCommand<'_>) {
     ExCmdsRuntimeState::reset_sort_mode();
     uniq_range(e);
     if reovim_base::editor_globals::got_int() {
-        sort_error(reovim_base::errors::E_INTERR);
+        crate::message::emsg_interrupted();
     }
 }
 

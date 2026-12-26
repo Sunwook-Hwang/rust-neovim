@@ -298,7 +298,7 @@ fn finish_unreplaced(found: bool, reports: bool) {
         return;
     }
     if editor_globals::got_int() {
-        SubError::Interrupted.report();
+        crate::message::emsg_interrupted();
     } else if found {
         // Every match was refused: the prompts are cleared.
         let drawn = crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES);

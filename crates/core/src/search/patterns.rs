@@ -4489,6 +4489,10 @@ enum SearchCmdUiStep<'a> {
 
 #[inline]
 pub(super) fn search_error(kind: SearchErrorKind<'_>) {
+    if matches!(kind, SearchErrorKind::Interrupted) {
+        crate::message::emsg_interrupted();
+        return;
+    }
     if kind.pattern_cstr().is_none() {
         crate::message::emsg_cstr(kind.message_cstr());
         return;

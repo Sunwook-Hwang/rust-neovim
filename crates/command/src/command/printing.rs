@@ -555,7 +555,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
         return true;
     }
     if interrupted {
-        crate::message::emsg_cstr(reovim_base::errors::E_INTERR);
+        crate::message::emsg_interrupted();
     }
     interrupted
 }

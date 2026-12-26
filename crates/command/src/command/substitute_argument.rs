@@ -18,7 +18,6 @@ pub(crate) enum SubError {
     Trailing(Vec<u8>),
     NotModifiable,
     InvalidPattern,
-    Interrupted,
     /// The pattern that matches nowhere.
     NotFound(Vec<u8>),
 }
@@ -34,7 +33,6 @@ impl SubError {
             Self::Trailing(text) => (c"E488: Trailing characters: ", text),
             Self::NotModifiable => (c"E21: Cannot make changes, 'modifiable' is off", b""),
             Self::InvalidPattern => (c"E476: Invalid command", b""),
-            Self::Interrupted => (reovim_base::errors::E_INTERR, b""),
             Self::NotFound(pattern) => (c"E486: Pattern not found: ", pattern),
         };
         emsg_with_arg(message.to_bytes(), text, b"");

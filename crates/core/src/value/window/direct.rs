@@ -1269,7 +1269,6 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn write_error_text(kind: i32) -> &'static CStr {
         match kind {
-            0 => c"Interrupted",
             1 => c"E667: Fsync failed: %s",
             2 => c"E513: Write error, conversion failed (make 'fenc' empty to override)",
             _ => c"E514: Write error (file system full?)",

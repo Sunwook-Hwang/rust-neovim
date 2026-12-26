@@ -3351,6 +3351,15 @@ pub fn emsg_cstr(text: &core::ffi::CStr) -> bool {
     )
 }
 
+/// Reports that the user interrupted the command.
+///
+/// This is the only way to do it: inside a `:try` the interrupt itself becomes the exception and
+/// the message is dropped, and `cause_errthrow` knows the message by the address of `E_INTERR`.
+/// A copy of the text would hide the interrupt from `:catch`.
+pub fn emsg_interrupted() -> bool {
+    emsg_cstr(reovim_base::errors::E_INTERR)
+}
+
 fn reset_source() {
     SOURCE_TRACKER.with(|s| s.borrow_mut().reset());
 }
