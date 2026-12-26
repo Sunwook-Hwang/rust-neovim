@@ -1,12 +1,13 @@
 //! Popup state is Native-owned; placement and lifecycle run in Rust.
-use crate::{compositor::Grid, input::complete::PopupItem, startup::globals_retired};
+use crate::{compositor::Grid, startup::globals_retired};
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
 use reovim_base::arena::WindowId;
 use reovim_base::float_config::{Anchor, BorderLook, FloatConfig};
+use reovim_base::menu_items::{MenuItem, MenuItems, Piece};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
@@ -34,7 +35,8 @@ const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
 /// Safe Rust thread-local popup menu runtime state, replacing the zeroed
 /// `SyncCell<PumState>` global in `popupmenu/retired.rs`.
 struct PumRuntimeState {
-    array: Cell<*mut PopupItem>,
+    /// What is shown, `None` while the menu is not displayed.
+    items: RefCell<Option<Rc<MenuItems>>>,
     size: Cell<i32>,
     selected: Cell<i32>,
     first: Cell<i32>,
@@ -62,7 +64,7 @@ struct PumRuntimeState {
 impl PumRuntimeState {
     const fn new() -> Self {
         Self {
-            array: Cell::new(ptr::null_mut()),
+            items: RefCell::new(None),
             size: Cell::new(0),
             selected: Cell::new(0),
             first: Cell::new(0),
@@ -210,6 +212,19 @@ struct PumItemView<'a> {
 
 impl<'a> PumItemView<'a> {
     #[inline]
+    fn new(item: &MenuItem, text: &'a [u8]) -> Self {
+        let shown = |piece: Option<Piece>| piece.map(|piece| piece.shown(text));
+        Self {
+            text: shown(item.text),
+            kind: shown(item.kind),
+            extra: shown(item.extra),
+            info: shown(item.info),
+            abbreviation_highlight: item.abbreviation_highlight,
+            kind_highlight: item.kind_highlight,
+        }
+    }
+
+    #[inline]
     fn field(self, field: PumItemField) -> Option<&'a CStr> {
         match field {
             PumItemField::Text => self.text,
@@ -346,7 +361,7 @@ fn compute_size_cached(changed: bool) {
         state.kind_width.set(0);
         state.extra_width.set(0);
         let size = state.size.get();
-        if size <= 0 || state.array.get().is_null() {
+        if size <= 0 || state.items.borrow().is_none() {
             return;
         }
         let widths = crate::value::mbyte::retired::reovim_width_options();
@@ -1115,29 +1130,27 @@ fn align_order() -> [i32; 3] {
 fn with_pum_item_views<R>(
     f: impl FnOnce(&mut dyn ExactSizeIterator<Item = PumItemView<'_>>) -> R,
 ) -> R {
-    let (ptr, len) = pum_state(|s| (s.array.get(), s.size.get().max(0) as usize));
-    if ptr.is_null() || len == 0 {
-        return f(&mut core::iter::empty());
-    }
-    // SAFETY: `state.array` is valid for `state.size` items and each non-null string pointer is a valid NUL-terminated C string.
-    unsafe {
-        let items = core::slice::from_raw_parts(ptr, len);
-        let mut iter = items.iter().map(|item| PumItemView {
-            text: (!item.text.is_null()).then(|| CStr::from_ptr(item.text.cast())),
-            kind: (!item.kind.is_null()).then(|| CStr::from_ptr(item.kind.cast())),
-            extra: (!item.extra.is_null()).then(|| CStr::from_ptr(item.extra.cast())),
-            info: (!item.info.is_null()).then(|| CStr::from_ptr(item.info.cast())),
-            abbreviation_highlight: item.abbreviation_highlight,
-            kind_highlight: item.kind_highlight,
-        });
-        f(&mut iter)
-    }
+    pum_state(|state| {
+        let items = state.items.borrow();
+        let Some(menu) = items.as_deref() else {
+            return f(&mut core::iter::empty());
+        };
+        let text = menu.text.read();
+        f(&mut menu.items.iter().map(|item| PumItemView::new(item, &text)))
+    })
 }
+/// Reads the item `index` of the menu. `f` must not change what the menu shows.
 fn with_pum_item<R>(index: i32, f: impl FnOnce(Option<PumItemView<'_>>) -> R) -> R {
-    let Ok(idx) = usize::try_from(index) else {
-        return f(None);
-    };
-    with_pum_item_views(|iter| f(iter.nth(idx)))
+    pum_state(|state| {
+        let items = state.items.borrow();
+        let found = items.as_deref().and_then(|menu| {
+            let item = menu.items.get(usize::try_from(index).ok()?)?;
+            Some((item, menu.text.read()))
+        });
+        f(found
+            .as_ref()
+            .map(|(item, text)| PumItemView::new(item, text)))
+    })
 }
 fn with_pum_item_field<R>(index: i32, kind: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
     let Some(field) = PumItemField::from_raw(kind) else {
@@ -1193,7 +1206,7 @@ fn undisplay(immediate: bool) {
     bump_pum_array_gen();
     PUM_SIZE_CACHE.with_borrow_mut(|cache| cache.clear_session());
     pum_state(|s| s.visible.set(false));
-    pum_state(|s| s.array.set(ptr::null_mut()));
+    pum_state(|s| s.items.take());
     reovim_base::editor_globals::set_must_redraw_pum(false);
     if immediate {
         check_clear();
@@ -1445,16 +1458,10 @@ fn preview_window_bounds(mut below: i32) -> (i32, i32) {
     (above, below)
 }
 
-/// # Safety
-/// `array` must point to `size` initialized `PopupItem`s (when `size > 0`) on the main editor thread.
-pub unsafe fn reovim_pum_display(
-    array: *mut PopupItem,
-    size: i32,
-    selected: i32,
-    changed: bool,
-    start: i32,
-) {
-    // SAFETY: Caller passes `array` valid for `size` `PopupItem`s on the main editor thread.
+/// Shows `items`, or another line of them when they did not change.
+pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, start: i32) {
+    let size = items.items.len() as i32;
+    // SAFETY: the grids and windows of the editor are read on its main thread.
     unsafe {
         pum_state(|state| {
             let default_grid = crate::grid::controller::GridCtl.default();
@@ -1549,20 +1556,9 @@ pub unsafe fn reovim_pum_display(
                 }
                 if state.external.get() {
                     if changed {
-                        let entries = if array.is_null() || size <= 0 {
-                            &[][..]
-                        } else {
-                            core::slice::from_raw_parts(array, size as usize)
-                        };
-                        let views = entries.iter().map(|item| PumItemView {
-                            text: (!item.text.is_null()).then(|| CStr::from_ptr(item.text.cast())),
-                            kind: (!item.kind.is_null()).then(|| CStr::from_ptr(item.kind.cast())),
-                            extra: (!item.extra.is_null())
-                                .then(|| CStr::from_ptr(item.extra.cast())),
-                            info: (!item.info.is_null()).then(|| CStr::from_ptr(item.info.cast())),
-                            abbreviation_highlight: item.abbreviation_highlight,
-                            kind_highlight: item.kind_highlight,
-                        });
+                        // A UI callback can add matches to the text: it is shown from a copy.
+                        let text = items.text.read().to_vec();
+                        let views = items.items.iter().map(|item| PumItemView::new(item, &text));
                         show_external(
                             views,
                             selected,
@@ -1583,7 +1579,7 @@ pub unsafe fn reovim_pum_display(
                 {
                     return;
                 }
-                state.array.set(array);
+                state.items.replace(Some(Rc::clone(&items)));
                 state.size.set(size);
                 if state.external.get() {
                     return;
@@ -1807,41 +1803,6 @@ fn mouse_event_option(enabled: bool) {
         },
     );
 }
-/// Owned popupmenu item buffer for `reovim_pum_show_popupmenu`.
-/// Field declaration order ensures `items` drops before `_texts`, preventing dangling pointers.
-struct PopupMenuEntries {
-    items: Vec<PopupItem>,
-    _texts: Vec<Box<[u8]>>,
-    is_non_empty: Vec<bool>,
-}
-
-impl PopupMenuEntries {
-    fn new() -> Self {
-        Self {
-            items: Vec::new(),
-            _texts: Vec::new(),
-            is_non_empty: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, bytes_with_nul: &[u8]) {
-        let non_empty = bytes_with_nul.first().copied().unwrap_or(0) != 0;
-        let mut owned: Box<[u8]> = bytes_with_nul.into();
-        let text_ptr = owned.as_mut_ptr();
-        self._texts.push(owned);
-        self.is_non_empty.push(non_empty);
-        self.items.push(PopupItem {
-            text: text_ptr,
-            kind: ptr::null_mut(),
-            extra: ptr::null_mut(),
-            info: ptr::null_mut(),
-            source_index: 0,
-            abbreviation_highlight: 0,
-            kind_highlight: 0,
-        });
-    }
-}
-
 pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
     // SAFETY: `menu` is a live `Menu` tree on the main editor thread.
     unsafe {
@@ -1854,23 +1815,25 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                 reovim_base::editor_globals::visual_select(),
                 reovim_base::editor_globals::finish_op(),
             );
-            let mut entries = PopupMenuEntries::new();
+            let mut names = Vec::new();
             for entry in menu.children() {
                 let displayed = entry.displayed_cstr();
                 if displayed.is_some_and(|d| crate::text::menu_is_separator_bytes(d.to_bytes())) {
-                    entries.push(c"".to_bytes_with_nul());
+                    names.push(&b""[..]);
                 } else if entry.modes & entry.enabled & mode != 0
                     && let Some(text) = displayed
                 {
-                    entries.push(text.to_bytes_with_nul());
+                    names.push(text.to_bytes());
                 }
             }
-            state.size.set(entries.items.len() as i32);
-            if entries.items.is_empty() {
+            state.size.set(names.len() as i32);
+            if names.is_empty() {
                 crate::menu::retired::MenuTreeError::OtherMode.report();
                 return;
             }
-            state.array.set(entries.items.as_mut_ptr());
+            let is_non_empty: Vec<bool> = names.iter().map(|name| !name.is_empty()).collect();
+            let items = Rc::new(MenuItems::plain(names.into_iter()));
+            state.items.replace(Some(items));
             compute_size_cached(true);
             state.scrollbar.set(0);
             state.height.set(state.size.get());
@@ -1895,7 +1858,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                     .map_or(ptr::null_mut(), LiveWindow::as_ptr);
                 crate::screen::reovim_setcursor_mayforce(cur_ptr, true);
                 let key = crate::input::buffer::reovim_vgetc();
-                if key == 27 || key == 3 || state.array.get().is_null() {
+                if key == 27 || key == 3 || state.items.borrow().is_none() {
                     break;
                 }
                 if key == 13 || key == 10 {
@@ -1905,15 +1868,13 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                 if key == b'k' as i32 || key == KEYS[0] || key == KEYS[1] {
                     state.selected.set(step_menu_selection(
                         state.selected.get(),
-                        &entries.is_non_empty,
+                        &is_non_empty,
                         -1,
                     ));
                 } else if key == b'j' as i32 || key == KEYS[2] || key == KEYS[3] {
-                    state.selected.set(step_menu_selection(
-                        state.selected.get(),
-                        &entries.is_non_empty,
-                        1,
-                    ));
+                    state
+                        .selected
+                        .set(step_menu_selection(state.selected.get(), &is_non_empty, 1));
                 } else if key == KEYS[4] {
                     crate::input::buffer::reovim_vungetc(key);
                     break;
@@ -1931,7 +1892,6 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                 }
             }
             undisplay(true);
-            drop(entries);
             if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
                 mouse_event_option(false);
             }
@@ -2274,10 +2234,11 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             let mut width = 0;
                             let mut preview_win =
                                 crate::value::window::host::curwin_live_mut().expect("live curwin");
-                            with_pum_item(s.selected.get(), |item| {
-                                let info_cstr = item.and_then(|it| it.info);
-                                preview_text(&mut preview_win, info_cstr, &mut line, &mut width);
+                            // Setting the text can run code that changes the menu: use a copy.
+                            let info = with_pum_item(s.selected.get(), |item| {
+                                item.and_then(|item| item.info).map(CStr::to_owned)
                             });
+                            preview_text(&mut preview_win, info.as_deref(), &mut line, &mut width);
                             if repeat == 0 && !floating {
                                 line = line.min(p_pvh as i32);
                                 let cur =
@@ -3441,7 +3402,7 @@ mod tests {
         assert!(!s.visible.get());
         assert!(!s.is_drawn_internal());
         assert!(!s.invalid.get());
-        assert!(s.array.get().is_null());
+        assert!(s.items.borrow().is_none());
 
         s.visible.set(true);
         assert!(s.is_drawn_internal());
@@ -3541,14 +3502,7 @@ mod tests {
     }
 
     #[test]
-    fn popup_menu_entries_and_float_anchor_coords() {
-        let mut entries = PopupMenuEntries::new();
-        entries.push(b"alpha\0");
-        entries.push(b"\0");
-        assert_eq!(entries.items.len(), 2);
-        assert_eq!(entries.is_non_empty, vec![true, false]);
-        assert!(!entries.items[0].text.is_null());
-
+    fn float_anchor_coords() {
         let state = PumRuntimeState::new();
         state.row.set(12);
         state.left_col.set(20);

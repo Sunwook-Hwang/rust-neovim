@@ -695,17 +695,6 @@ pub struct CommandExprAst {
 }
 
 #[repr(C)]
-pub struct PopupItem {
-    pub text: *mut u8,
-    pub kind: *mut u8,
-    pub extra: *mut u8,
-    pub info: *mut u8,
-    pub source: i32,
-    pub abbr_highlight: i32,
-    pub kind_highlight: i32,
-}
-
-#[repr(C)]
 pub struct ExCleanup {
     pub pending: i32,
     pub exception: *mut c_void,

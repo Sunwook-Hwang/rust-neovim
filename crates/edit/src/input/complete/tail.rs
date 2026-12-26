@@ -28,14 +28,23 @@ pub fn reovim_ins_compl_cancel() -> bool {
 pub fn reovim_ins_compl_enter_selects() -> bool {
     compl_state(|s| s.enter_selects.get())
 }
-export_c!(safe reovim_ins_compl_has_shown_match,()->bool,h,{compl_shown_match().is_null()||compl_shown_match()!=(*compl_shown_match()).next});
+pub fn reovim_ins_compl_has_shown_match() -> bool {
+    shown_match().is_none_or(|shown| shown.next() != Some(shown))
+}
 pub fn reovim_ins_compl_interrupted() -> bool {
     compl_state(|s| s.completion_interrupted.get() || s.time_expired.get())
 }
 pub fn reovim_ins_compl_is_match_selected() -> bool {
-    !compl_shown_match().is_null() && compl_shown_match() != compl_first_match()
+    shown_match().is_some() && shown_match() != first_match()
 }
-export_c!(safe reovim_ins_compl_long_shown_match,()->bool,h,{!compl_shown_match().is_null()&&!((*compl_shown_match()).text.data).is_null()&&((*compl_shown_match()).text.size as i32)>reovim_base::window_cursor::cursor().col-compl_state(|s| s.column.get())});
+pub fn reovim_ins_compl_long_shown_match() -> bool {
+    shown_match().is_some_and(|shown| {
+        let column = compl_state(|s| s.column.get());
+        shown.get().text.is_some()
+            && shown.with_text(<[u8]>::len) as i32
+                > reovim_base::window_cursor::cursor().col - column
+    })
+}
 pub fn reovim_ins_compl_preinsert_effect() -> bool {
     preinsert_effect()
 }
@@ -132,15 +141,7 @@ pub fn reovim_ins_compl_leader() -> *mut u8 {
 pub fn reovim_ins_compl_leader_len() -> usize {
     leader_text().size
 }
-export_c!(reovim_cp_get_next,(node:*mut c_void)->*mut c_void,h,{(*node.cast::<Match>()).next.cast()});
-export_c!(reovim_cp_set_next,(node:*mut c_void,next:*mut c_void)->(),h,{(*node.cast::<Match>()).next=next.cast()});
-export_c!(reovim_cp_get_prev,(node:*mut c_void)->*mut c_void,h,{(*node.cast::<Match>()).previous.cast()});
-export_c!(reovim_cp_set_prev,(node:*mut c_void,prev:*mut c_void)->(),h,{(*node.cast::<Match>()).previous=prev.cast()});
 export_c!(safe reovim_ins_compl_pum_key,(c:i32)->bool,h,{host::popup_visible()&&host::navigation_keys().contains(&c)});
-pub fn reovim_is_first_match(match_ptr: *const Match) -> bool {
-    match_ptr == compl_first_match()
-}
-export_c!(reovim_match_at_original_text,(match_ptr:*const Match)->bool,h,{(*match_ptr).flags&1!=0});
 export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,reovim_state::typed_refs::win::BUFFER.offset()) == s.curr_buf.get())});
 export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).set_number(reovim_ins_compl_add_tv(args,0,false) as i64)});
 export_c!(reovim_f_preinserted,(result:*mut Value)->(),h,{if preinsert_effect(){(*result).set_number(1);}});

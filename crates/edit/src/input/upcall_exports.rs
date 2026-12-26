@@ -169,7 +169,7 @@ e!(safe reovim_upcall_l5i_compl_ctrl_x_mode, () -> N, ic::current_ctrl_x_mode())
 e!(reovim_upcall_l5i_compl_find_line_end, (a: *mut u8) -> *mut u8, ic::reovim_find_line_end(a));
 e!(reovim_upcall_l5i_compl_find_word_start, (a: *mut u8) -> *mut u8, ic::reovim_find_word_start(a));
 e!(reovim_upcall_l5i_compl_find_word_end, (a: *mut u8) -> *mut u8, ic::reovim_find_word_end(a));
-e!(reovim_upcall_l5i_compl_set_cpt_callbacks, (flags: N) -> N, ic::reovim_set_cpt_callbacks(flags));
+e!(safe reovim_upcall_l5i_compl_set_cpt_callbacks, (flags: N) -> N, ic::reovim_set_cpt_callbacks(flags));
 e!(reovim_upcall_l5i_compl_set_buflocal_cpt, (a: V), icr::set_buflocal_cpt_callbacks(a));
 e!(reovim_upcall_l5i_compl_set_buflocal_cfu, (a: V), icr::set_buflocal_cfu_callback(a));
 e!(reovim_upcall_l5i_compl_set_buflocal_ofu, (a: V), icr::set_buflocal_ofu_callback(a));

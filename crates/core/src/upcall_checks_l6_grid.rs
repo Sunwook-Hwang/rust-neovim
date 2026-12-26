@@ -6,7 +6,8 @@ use crate::upcalls_l6_grid as decls;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveWindow;
+use reovim_base::{menu_items::MenuItems, typed_refs::LiveWindow};
+use std::rc::Rc;
 type V = *mut c_void;
 type G = *mut ScreenGrid;
 type W = *mut GridView;
@@ -82,7 +83,10 @@ check_upcall_l6g!(reovim_upcall_l6g_pum_check_clear, ());
 check_upcall_l6g!(reovim_upcall_l6g_pum_undisplay, (bool));
 check_upcall_l6g!(reovim_upcall_l6g_pum_ui_flush, ());
 check_upcall_l6g!(reovim_upcall_l6g_pum_redraw, ());
-check_upcall_l6g!(reovim_upcall_l6g_pum_display, (V, i32, i32, bool, i32));
+check_upcall_l6g!(
+    reovim_upcall_l6g_pum_display,
+    rust(Rc<MenuItems>, i32, bool, i32) -> ()
+);
 check_upcall_l6g!(reovim_upcall_l6g_pum_set_event_info, (*mut Dict));
 check_upcall_l6g!(reovim_upcall_l6g_pum_make_popup, (*const u8, i32));
 check_upcall_l6g!(reovim_upcall_l6g_dump_pum_width_stats, ());

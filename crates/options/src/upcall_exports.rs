@@ -9,7 +9,7 @@ use core::ffi::c_void;
 use reovim_base::option_table::VimOption;
 use reovim_base::options_consts::*;
 use reovim_state::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
-use reovim_state::value::abi_types::{CommandContextRule, CommandExprAst, PopupItem};
+use reovim_state::value::abi_types::{CommandContextRule, CommandExprAst};
 
 macro_rules! upcall_opt {
     ($name:ident, ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)?, $target:path) => {

@@ -8,7 +8,8 @@ use crate::script::api_object::ApiString;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveWindow;
+use reovim_base::{menu_items::MenuItems, typed_refs::LiveWindow};
+use std::rc::Rc;
 type V = *mut c_void;
 type G = *mut ScreenGrid;
 type W = *mut GridView;
@@ -21,6 +22,14 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6g_grid_line_cell(col: i32) -> (u32, i32);
     /// Puts `text` at column `col` of the line in work and returns its width.
     pub safe fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32;
+    /// Shows the menu `items` with line `selected` marked. `changed` says that they are not the
+    /// items shown before; a menu of the command line starts at column `start`.
+    pub safe fn reovim_upcall_l6g_pum_display(
+        items: Rc<MenuItems>,
+        selected: i32,
+        changed: bool,
+        start: i32,
+    );
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -85,13 +94,12 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub safe fn reovim_upcall_l6g_pum_visible() -> bool;
     pub safe fn reovim_upcall_l6g_pum_drawn() -> bool;
-    pub fn reovim_upcall_l6g_pum_get_height() -> i32;
-    pub fn reovim_upcall_l6g_pum_clear();
+    pub safe fn reovim_upcall_l6g_pum_get_height() -> i32;
+    pub safe fn reovim_upcall_l6g_pum_clear();
     pub safe fn reovim_upcall_l6g_pum_check_clear();
-    pub fn reovim_upcall_l6g_pum_undisplay(p0: bool);
+    pub safe fn reovim_upcall_l6g_pum_undisplay(p0: bool);
     pub safe fn reovim_upcall_l6g_pum_ui_flush();
     pub safe fn reovim_upcall_l6g_pum_redraw();
-    pub fn reovim_upcall_l6g_pum_display(p0: V, p1: i32, p2: i32, p3: bool, p4: i32);
     pub fn reovim_upcall_l6g_pum_set_event_info(p0: *mut Dict);
     pub fn reovim_upcall_l6g_pum_make_popup(p0: *const u8, p1: i32);
     pub safe fn reovim_upcall_l6g_dump_pum_width_stats();
@@ -139,6 +147,7 @@ pub use tui_test_stubs::*;
 mod tui_test_stubs {
     use super::*;
     pub fn reovim_upcall_l6g_window_line_start(_: LiveWindow<'_>, _: i32) {}
+    pub fn reovim_upcall_l6g_pum_display(_: Rc<MenuItems>, _: i32, _: bool, _: i32) {}
     pub fn reovim_upcall_l6g_grid_line_cell(_: i32) -> (u32, i32) {
         (0, 0)
     }
@@ -193,7 +202,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_on_scrollback_option_changed(V);
         reovim_upcall_l6g_pum_check_clear();
         reovim_upcall_l6g_pum_clear();
-        reovim_upcall_l6g_pum_display(V, i32, i32, bool, i32);
         reovim_upcall_l6g_pum_drawn() -> bool;
         reovim_upcall_l6g_pum_get_height() -> i32;
         reovim_upcall_l6g_pum_make_popup(*const u8, i32);

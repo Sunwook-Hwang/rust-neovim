@@ -18,8 +18,10 @@ use core::{
     hash::{BuildHasher, Hash, Hasher},
     ptr::{self, NonNull},
 };
+use matches::{MatchFile, MatchId, NewMatch, add_match, clear_matches, menu_of};
 use reovim_base::{
     expand::Expand,
+    menu_items::{MenuItem, MenuItems, Piece},
     registers::{self, Slot},
 };
 use reovim_state::typed_refs::{
@@ -29,6 +31,7 @@ use reovim_state::typed_refs::{
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
+    rc::Rc,
 };
 
 /// Safe interior-mutable cell exposing a stable `*mut T` slot for retired C/ABI bridges
@@ -110,17 +113,18 @@ pub(super) struct CompleteRuntimeState {
     pub(super) source_index: Cell<i32>,
     pub(super) best_count: Cell<i32>,
     pub(super) sources: RefCell<Vec<Source>>,
-    pub(super) popup_items: RefCell<Vec<PopupItem>>,
+    /// The menu that `show_pum()` gave to the popup menu, and still shares with it.
+    popup_items: RefCell<Option<Rc<MenuItems>>>,
     pub(super) popup_active: Cell<bool>,
     pub(super) orig_extmarks: RefCell<Vec<crate::storage::undo::UndoObject>>,
     pub(super) cached_cpt_callbacks: RefCell<Vec<Callback>>,
     pub(super) curr_win: Cell<*mut c_void>,
     pub(super) curr_buf: Cell<*mut c_void>,
     pub(super) scan_window: Cell<Option<WindowRef>>,
-    pub(super) first_match: Cell<*mut Match>,
-    pub(super) curr_match: Cell<*mut Match>,
-    pub(super) shown_match: Cell<*mut Match>,
-    pub(super) old_match: Cell<*mut Match>,
+    first_match: Cell<Option<MatchId>>,
+    curr_match: Cell<Option<MatchId>>,
+    shown_match: Cell<Option<MatchId>>,
+    old_match: Cell<Option<MatchId>>,
     pub(super) pattern: Cell<ApiString>,
     pub(super) source_pattern: Cell<ApiString>,
     pub(super) leader: StateCell<ApiString>,
@@ -178,17 +182,17 @@ impl CompleteRuntimeState {
             source_index: Cell::new(-1),
             best_count: Cell::new(0),
             sources: RefCell::new(Vec::new()),
-            popup_items: RefCell::new(Vec::new()),
+            popup_items: RefCell::new(None),
             popup_active: Cell::new(false),
             orig_extmarks: RefCell::new(Vec::new()),
             cached_cpt_callbacks: RefCell::new(Vec::new()),
             curr_win: Cell::new(ptr::null_mut()),
             curr_buf: Cell::new(ptr::null_mut()),
             scan_window: Cell::new(None),
-            first_match: Cell::new(ptr::null_mut()),
-            curr_match: Cell::new(ptr::null_mut()),
-            shown_match: Cell::new(ptr::null_mut()),
-            old_match: Cell::new(ptr::null_mut()),
+            first_match: Cell::new(None),
+            curr_match: Cell::new(None),
+            shown_match: Cell::new(None),
+            old_match: Cell::new(None),
             pattern: Cell::new(ApiString {
                 data: ptr::null_mut(),
                 size: 0,
@@ -240,15 +244,20 @@ impl CompleteRuntimeState {
         self.popup_active.get()
     }
 
-    fn find_popup_match_index(&self, text: *const u8, display0: *const u8) -> i32 {
-        let items = self.popup_items.borrow();
-        let limit = (self.popup_count.get().max(0) as usize).min(items.len());
-        find_popup_item_index(&items[..limit], text, display0)
+    /// The line of the menu that shows `text` or `display`, -1 when none does.
+    fn find_popup_match_index(&self, text: Option<Piece>, display: Option<Piece>) -> i32 {
+        let menu = self.popup_items.borrow();
+        let limit = self.popup_count.get().max(0) as usize;
+        menu.iter()
+            .flat_map(|menu| &menu.items)
+            .take(limit)
+            .position(|item| item.text == text || item.text == display)
+            .map_or(-1, |index| index as i32)
     }
 
     fn release_popup_items(&self) {
         self.popup_active.set(false);
-        *self.popup_items.borrow_mut() = Vec::new();
+        self.popup_items.take();
     }
 
     fn clear_sources(&self) {
@@ -382,32 +391,32 @@ pub(super) fn compl_state<R>(f: impl FnOnce(&CompleteRuntimeState) -> R) -> R {
 }
 
 #[inline(always)]
-pub(super) fn compl_first_match() -> *mut Match {
+fn first_match() -> Option<MatchId> {
     COMPL_STATE.with(|s| s.first_match.get())
 }
 
 #[inline(always)]
-pub(super) fn set_compl_first_match(m: *mut Match) {
+fn set_first_match(m: Option<MatchId>) {
     COMPL_STATE.with(|s| s.first_match.set(m));
 }
 
 #[inline(always)]
-pub(super) fn compl_curr_match() -> *mut Match {
+fn curr_match() -> Option<MatchId> {
     COMPL_STATE.with(|s| s.curr_match.get())
 }
 
 #[inline(always)]
-pub(super) fn set_compl_curr_match(m: *mut Match) {
+fn set_curr_match(m: Option<MatchId>) {
     COMPL_STATE.with(|s| s.curr_match.set(m));
 }
 
 #[inline(always)]
-pub(super) fn compl_shown_match() -> *mut Match {
+fn shown_match() -> Option<MatchId> {
     COMPL_STATE.with(|s| s.shown_match.get())
 }
 
 #[inline(always)]
-pub(super) fn set_compl_shown_match(m: *mut Match) {
+fn set_shown_match(m: Option<MatchId>) {
     COMPL_STATE.with(|s| s.shown_match.set(m));
 }
 
@@ -462,21 +471,6 @@ unsafe fn cstr_bytes_opt<'a>(ptr: *const u8) -> Option<&'a [u8]> {
         // SAFETY: Caller guarantees `ptr` points to a NUL-terminated C string valid for `'a`.
         Some(unsafe { CStr::from_ptr(ptr.cast()).to_bytes() })
     }
-}
-
-#[inline]
-fn first_match() -> Option<LiveMatch> {
-    LiveMatch::from_ptr(compl_first_match())
-}
-
-#[inline]
-fn curr_match() -> Option<LiveMatch> {
-    LiveMatch::from_ptr(compl_curr_match())
-}
-
-#[inline]
-fn shown_match() -> Option<LiveMatch> {
-    LiveMatch::from_ptr(compl_shown_match())
 }
 
 /// Pure Safe Rust encoder converting wide completion codepoints into UTF-8 bytes via `encode_char`.
@@ -569,8 +563,8 @@ fn nul_trimmed(bytes: &[u8]) -> &[u8] {
 
 #[derive(Default)]
 struct ComplIndex {
-    by_text: HashMap<Box<[u8]>, *mut Match, FnvBuildHasher>,
-    fuzzy_tails: BTreeMap<Reverse<i32>, *mut Match>,
+    by_text: HashMap<Box<[u8]>, MatchId, FnvBuildHasher>,
+    fuzzy_tails: BTreeMap<Reverse<i32>, MatchId>,
     fuzzy_valid: bool,
 }
 
@@ -601,7 +595,7 @@ fn compl_index_invalidate_fuzzy() {
     });
 }
 
-fn compl_index_rebuild(first: Option<LiveMatch>) {
+fn compl_index_rebuild(first: Option<MatchId>) {
     COMPL_INDEX.with_borrow_mut(|idx| {
         idx.by_text.clear();
         idx.fuzzy_tails.clear();
@@ -609,11 +603,12 @@ fn compl_index_rebuild(first: Option<LiveMatch>) {
         let mut cur = first;
         while let Some(node) = cur {
             if !node.is_original() {
-                let key = nul_trimmed(node.text_bytes());
-                if !idx.by_text.contains_key(key) {
-                    idx.by_text
-                        .insert(key.to_vec().into_boxed_slice(), node.as_ptr());
-                }
+                node.with_text(|text| {
+                    let key = nul_trimmed(text);
+                    if !idx.by_text.contains_key(key) {
+                        idx.by_text.insert(key.into(), node);
+                    }
+                });
             }
             cur = node.next();
             if cur == first {
@@ -624,20 +619,17 @@ fn compl_index_rebuild(first: Option<LiveMatch>) {
 }
 
 #[inline]
-fn compl_index_find(bytes: &[u8]) -> Option<LiveMatch> {
+fn compl_index_find(bytes: &[u8]) -> Option<MatchId> {
     let key = nul_trimmed(bytes);
-    COMPL_INDEX
-        .with_borrow(|idx| idx.by_text.get(key).copied())
-        .and_then(LiveMatch::from_ptr)
+    COMPL_INDEX.with_borrow(|idx| idx.by_text.get(key).copied())
 }
 
 #[inline]
-fn compl_index_insert_text(bytes: &[u8], entry: LiveMatch) {
+fn compl_index_insert_text(bytes: &[u8], entry: MatchId) {
     let key = nul_trimmed(bytes);
     COMPL_INDEX.with_borrow_mut(|idx| {
         if !idx.by_text.contains_key(key) {
-            idx.by_text
-                .insert(key.to_vec().into_boxed_slice(), entry.as_ptr());
+            idx.by_text.insert(key.into(), entry);
         }
     });
 }
@@ -645,7 +637,7 @@ fn compl_index_insert_text(bytes: &[u8], entry: LiveMatch) {
 /// Returns the node after which `entry` (with `score`) should be inserted to keep
 /// the list after `first` sorted in descending `score` order (ties in insertion order),
 /// and records `entry` as the new tail for `score`.
-fn compl_index_fuzzy_insert_after(first: LiveMatch, score: i32, entry: LiveMatch) -> LiveMatch {
+fn compl_index_fuzzy_insert_after(first: MatchId, score: i32, entry: MatchId) -> MatchId {
     COMPL_INDEX.with_borrow_mut(|idx| {
         if !idx.fuzzy_valid {
             idx.fuzzy_tails.clear();
@@ -653,8 +645,7 @@ fn compl_index_fuzzy_insert_after(first: LiveMatch, score: i32, entry: LiveMatch
             while let Some(node) = cur
                 && node != first
             {
-                idx.fuzzy_tails
-                    .insert(Reverse(node.get().score), node.as_ptr());
+                idx.fuzzy_tails.insert(Reverse(node.get().score), node);
                 cur = node.next();
             }
             idx.fuzzy_valid = true;
@@ -663,244 +654,20 @@ fn compl_index_fuzzy_insert_after(first: LiveMatch, score: i32, entry: LiveMatch
             .fuzzy_tails
             .range(..=Reverse(score))
             .next_back()
-            .and_then(|(_, &node)| LiveMatch::from_ptr(node))
-            .unwrap_or(first);
-        idx.fuzzy_tails.insert(Reverse(score), entry.as_ptr());
+            .map_or(first, |(_, &node)| node);
+        idx.fuzzy_tails.insert(Reverse(score), entry);
         after
     })
 }
 
-const INITIAL_BYTE_CHUNK: usize = 64 * 1024;
-const MAX_BYTE_CHUNK: usize = 1024 * 1024;
-const INITIAL_MATCH_CHUNK: usize = 256;
-const MAX_MATCH_CHUNK: usize = 4096;
-
-/// Pointer-stable chunked contiguous byte arena for insert-mode completion strings.
-///
-/// Each chunk is allocated once with a fixed capacity and never reallocated while live,
-/// so `*mut u8` pointers handed to `Match` and `PopupItem` remain valid until `clear()`.
-struct ByteArena {
-    chunks: Vec<Vec<u8>>,
-    active: usize,
-}
-
-impl ByteArena {
-    const fn new() -> Self {
-        Self {
-            chunks: Vec::new(),
-            active: 0,
-        }
-    }
-
-    #[inline]
-    fn alloc_cstr(&mut self, bytes: &[u8]) -> *mut u8 {
-        let need = bytes.len() + 1;
-        if let Some(chunk) = self.chunks.get_mut(self.active)
-            && chunk.capacity() - chunk.len() >= need
-        {
-            let start = chunk.len();
-            chunk.extend_from_slice(bytes);
-            chunk.push(0);
-            return chunk[start..].as_mut_ptr();
-        }
-        self.alloc_cstr_slow(bytes)
-    }
-
-    #[cold]
-    fn alloc_cstr_slow(&mut self, bytes: &[u8]) -> *mut u8 {
-        let need = bytes.len() + 1;
-        let next_cap = self
-            .chunks
-            .last()
-            .map_or(INITIAL_BYTE_CHUNK, |c| {
-                (c.capacity() * 2).min(MAX_BYTE_CHUNK)
-            })
-            .max(need);
-        let mut chunk = Vec::with_capacity(next_cap);
-        chunk.extend_from_slice(bytes);
-        chunk.push(0);
-        let ptr = chunk.as_mut_ptr();
-        self.chunks.push(chunk);
-        self.active = self.chunks.len() - 1;
-        ptr
-    }
-
-    fn owns_ptr(&self, ptr: *const u8) -> bool {
-        if ptr.is_null() {
-            return false;
-        }
-        let addr = ptr as usize;
-        self.chunks.iter().any(|chunk| {
-            let start = chunk.as_ptr() as usize;
-            let end = start + chunk.len();
-            addr >= start && addr < end
-        })
-    }
-
-    fn get_cstr(&self, ptr: *const u8) -> Option<&[u8]> {
-        if ptr.is_null() {
-            return None;
-        }
-        let addr = ptr as usize;
-        for chunk in &self.chunks {
-            let start = chunk.as_ptr() as usize;
-            let end = start + chunk.len();
-            if addr >= start && addr < end {
-                let tail = &chunk[addr - start..];
-                let nul = tail.iter().position(|&b| b == 0)?;
-                return Some(&tail[..nul]);
-            }
-        }
-        None
-    }
-
-    fn clear(&mut self) {
-        if self
-            .chunks
-            .first()
-            .is_some_and(|first| first.capacity() > INITIAL_BYTE_CHUNK)
-        {
-            self.chunks.clear();
-        } else {
-            if let Some(first) = self.chunks.first_mut() {
-                first.clear();
-            }
-            if self.chunks.len() > 1 {
-                self.chunks.truncate(1);
-            }
-        }
-        self.active = 0;
-    }
-}
-
-/// Pointer-stable chunked slab of `Match` items paired with `ByteArena`.
-struct MatchArena {
-    bytes: ByteArena,
-    chunks: Vec<Vec<Match>>,
-    active: usize,
-    has_user_data: bool,
-}
-
-impl MatchArena {
-    const fn new() -> Self {
-        Self {
-            bytes: ByteArena::new(),
-            chunks: Vec::new(),
-            active: 0,
-            has_user_data: false,
-        }
-    }
-
-    #[inline]
-    fn alloc_cstr(&mut self, bytes: &[u8]) -> *mut u8 {
-        self.bytes.alloc_cstr(bytes)
-    }
-
-    #[inline]
-    fn alloc_match(&mut self, item: Match) -> *mut Match {
-        if item.user_data.kind != 0 {
-            self.has_user_data = true;
-        }
-        if let Some(chunk) = self.chunks.get_mut(self.active)
-            && chunk.len() < chunk.capacity()
-        {
-            let idx = chunk.len();
-            chunk.push(item);
-            return core::ptr::from_mut(&mut chunk[idx]);
-        }
-        self.alloc_match_slow(item)
-    }
-
-    #[cold]
-    fn alloc_match_slow(&mut self, item: Match) -> *mut Match {
-        let next_cap = self.chunks.last().map_or(INITIAL_MATCH_CHUNK, |c| {
-            (c.capacity() * 2).min(MAX_MATCH_CHUNK)
-        });
-        let mut chunk = Vec::with_capacity(next_cap);
-        chunk.push(item);
-        let ptr = chunk.as_mut_ptr();
-        self.chunks.push(chunk);
-        self.active = self.chunks.len() - 1;
-        ptr
-    }
-
-    fn owns_bytes(&self, ptr: *const u8) -> bool {
-        self.bytes.owns_ptr(ptr)
-    }
-
-    fn locate(&self, ptr: *const Match) -> Option<(usize, usize)> {
-        if ptr.is_null() {
-            return None;
-        }
-        let addr = ptr as usize;
-        let stride = core::mem::size_of::<Match>();
-        for (chunk_idx, chunk) in self.chunks.iter().enumerate() {
-            let start = chunk.as_ptr() as usize;
-            let end = start + chunk.len() * stride;
-            if addr >= start && addr < end && (addr - start).is_multiple_of(stride) {
-                return Some((chunk_idx, (addr - start) / stride));
-            }
-        }
-        None
-    }
-
-    fn get_match(&self, ptr: *const Match) -> Option<&Match> {
-        let (chunk_idx, slot_idx) = self.locate(ptr)?;
-        self.chunks.get(chunk_idx)?.get(slot_idx)
-    }
-
-    fn get_match_mut(&mut self, ptr: *const Match) -> Option<&mut Match> {
-        let (chunk_idx, slot_idx) = self.locate(ptr)?;
-        self.chunks.get_mut(chunk_idx)?.get_mut(slot_idx)
-    }
-
-    fn owns_match(&self, ptr: *const Match) -> bool {
-        self.locate(ptr).is_some()
-    }
-
-    fn clear(&mut self) {
-        self.clear_with(host::clear_tv);
-    }
-
-    fn clear_with(&mut self, mut clear_value: impl FnMut(&mut Value)) {
-        if self.has_user_data {
-            for chunk in &mut self.chunks {
-                for item in chunk.iter_mut() {
-                    if item.user_data.kind != 0 {
-                        clear_value(&mut item.user_data);
-                    }
-                }
-            }
-            self.has_user_data = false;
-        }
-        if self
-            .chunks
-            .first()
-            .is_some_and(|first| first.capacity() > INITIAL_MATCH_CHUNK)
-        {
-            self.chunks.clear();
-        } else {
-            if let Some(first) = self.chunks.first_mut() {
-                first.clear();
-            }
-            if self.chunks.len() > 1 {
-                self.chunks.truncate(1);
-            }
-        }
-        self.active = 0;
-        self.bytes.clear();
-    }
-}
-
 #[derive(Clone, Copy)]
 struct MatchSortItem {
-    entry: LiveMatch,
+    entry: MatchId,
     score: i32,
     orig_idx: u32,
 }
 
 thread_local! {
-    static MATCH_ARENA: RefCell<MatchArena> = const { RefCell::new(MatchArena::new()) };
     static MATCH_SORT_BUF: RefCell<Vec<MatchSortItem>> = const { RefCell::new(Vec::new()) };
     static MATCH_SORT_SCRATCH: RefCell<Vec<MatchSortItem>> = const { RefCell::new(Vec::new()) };
     static ADD_TV_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -919,65 +686,14 @@ fn clear_scratch_vec<T>(cell: &'static std::thread::LocalKey<RefCell<Vec<T>>>) {
     });
 }
 
-#[inline]
-fn match_arena_clear() {
-    MATCH_ARENA.with_borrow_mut(MatchArena::clear);
+/// Forgets every match, and the room that adding them took.
+fn forget_matches() {
+    clear_matches();
     clear_scratch_vec(&MATCH_SORT_BUF);
     clear_scratch_vec(&MATCH_SORT_SCRATCH);
     clear_scratch_vec(&ADD_TV_SCRATCH);
     clear_scratch_vec(&INFERCASE_SCRATCH);
     clear_scratch_vec(&NEXT_WORD_SCRATCH);
-}
-
-#[inline]
-fn match_arena_owns(ptr: *const Match) -> bool {
-    MATCH_ARENA.with_borrow(|arena| arena.owns_match(ptr))
-}
-
-#[inline]
-fn match_arena_owns_bytes(ptr: *const u8) -> bool {
-    MATCH_ARENA.with_borrow(|arena| arena.owns_bytes(ptr))
-}
-
-#[inline]
-fn match_arena_alloc_cstr(bytes: &[u8]) -> *mut u8 {
-    MATCH_ARENA.with_borrow_mut(|arena| arena.alloc_cstr(bytes))
-}
-
-#[inline]
-fn match_arena_alloc_match(item: Match) -> LiveMatch {
-    let ptr = MATCH_ARENA.with_borrow_mut(|arena| arena.alloc_match(item));
-    LiveMatch::from_ptr(ptr).expect("arena-allocated Match is non-null")
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Match {
-    pub next: *mut Match,
-    pub previous: *mut Match,
-    pub matched_next: *mut Match,
-    pub text: ApiString,
-    pub display: [*mut u8; 4],
-    pub user_data: Value,
-    pub filename: *mut u8,
-    pub flags: i32,
-    pub number: i32,
-    pub score: i32,
-    pub in_array: bool,
-    pub abbreviation_highlight: i32,
-    pub kind_highlight: i32,
-    pub source_index: i32,
-}
-
-#[repr(C)]
-pub struct PopupItem {
-    pub text: *mut u8,
-    pub kind: *mut u8,
-    pub extra: *mut u8,
-    pub info: *mut u8,
-    pub source_index: i32,
-    pub abbreviation_highlight: i32,
-    pub kind_highlight: i32,
 }
 
 #[repr(C)]
@@ -1013,109 +729,6 @@ impl NextState {
             dictionary_flags: 0,
             callback: ptr::null_mut(),
         }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct LiveMatch(NonNull<Match>);
-
-enum MatchCstrSlot {
-    Filename,
-    Display(usize),
-}
-
-impl LiveMatch {
-    #[inline]
-    fn from_ptr(ptr: *mut Match) -> Option<Self> {
-        NonNull::new(ptr).map(Self)
-    }
-
-    #[inline]
-    fn as_ptr(self) -> *mut Match {
-        self.0.as_ptr()
-    }
-
-    #[inline]
-    fn get(self) -> Match {
-        MATCH_ARENA.with_borrow(|arena| {
-            *arena
-                .get_match(self.0.as_ptr())
-                .expect("LiveMatch must belong to MATCH_ARENA")
-        })
-    }
-
-    #[inline]
-    fn update(self, f: impl FnOnce(&mut Match)) {
-        MATCH_ARENA.with_borrow_mut(|arena| {
-            let slot = arena
-                .get_match_mut(self.0.as_ptr())
-                .expect("LiveMatch must belong to MATCH_ARENA");
-            f(slot);
-        });
-    }
-
-    #[inline]
-    fn next(self) -> Option<Self> {
-        Self::from_ptr(self.get().next)
-    }
-
-    #[inline]
-    fn previous(self) -> Option<Self> {
-        Self::from_ptr(self.get().previous)
-    }
-
-    #[inline]
-    fn matched_next(self) -> Option<Self> {
-        Self::from_ptr(self.get().matched_next)
-    }
-
-    #[inline]
-    fn is_original(self) -> bool {
-        self.get().flags & 1 != 0
-    }
-
-    #[inline]
-    fn text_bytes<'a>(self) -> &'a [u8] {
-        api_bytes(self.get().text)
-    }
-
-    #[inline]
-    fn with_cstr_slot<R>(self, slot: MatchCstrSlot, f: impl FnOnce(&[u8]) -> R) -> R {
-        MATCH_ARENA.with_borrow(|arena| {
-            let m = arena
-                .get_match(self.0.as_ptr())
-                .expect("LiveMatch must belong to MATCH_ARENA");
-            let ptr = match slot {
-                MatchCstrSlot::Filename => m.filename,
-                MatchCstrSlot::Display(idx) => m.display[idx],
-            };
-            f(arena.bytes.get_cstr(ptr).unwrap_or(&[]))
-        })
-    }
-
-    #[inline]
-    fn with_filename_bytes<R>(self, f: impl FnOnce(&[u8]) -> R) -> R {
-        self.with_cstr_slot(MatchCstrSlot::Filename, f)
-    }
-
-    #[inline]
-    fn with_display_bytes<R>(self, idx: usize, f: impl FnOnce(&[u8]) -> R) -> R {
-        self.with_cstr_slot(MatchCstrSlot::Display(idx), f)
-    }
-
-    #[inline]
-    fn set_next(self, next: Option<Self>) {
-        self.update(|m| m.next = next.map_or(ptr::null_mut(), Self::as_ptr));
-    }
-
-    #[inline]
-    fn set_previous(self, previous: Option<Self>) {
-        self.update(|m| m.previous = previous.map_or(ptr::null_mut(), Self::as_ptr));
-    }
-
-    #[inline]
-    fn set_matched_next(self, next: Option<Self>) {
-        self.update(|m| m.matched_next = next.map_or(ptr::null_mut(), Self::as_ptr));
     }
 }
 
@@ -1432,25 +1045,6 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn has_changed_event() -> bool {
         crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0])
-    }
-
-    #[inline]
-    pub(crate) fn display_popup(items: &[PopupItem], selected: i32, changed: bool, cmdline: i32) {
-        let ptr = if items.is_empty() {
-            ptr::null_mut()
-        } else {
-            items.as_ptr().cast_mut().cast()
-        };
-        // SAFETY: `ptr` is either null (when `items` is empty) or valid for `items.len()` items.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(
-                ptr,
-                items.len() as i32,
-                selected,
-                changed,
-                cmdline,
-            );
-        }
     }
 
     #[inline]
@@ -1900,23 +1494,11 @@ pub(crate) mod host {
         crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible()
     }
 
-    #[inline]
-    pub(super) fn popup_height() -> i32 {
-        // SAFETY: Main-thread popup menu state is live.
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height() }
-    }
-
-    #[inline]
-    pub(super) fn clear_popup() {
-        // SAFETY: Main-thread popup menu state is live.
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear() }
-    }
-
-    #[inline]
-    pub(super) fn undisplay(force: bool) {
-        // SAFETY: Main-thread popup menu state is live.
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay(force) }
-    }
+    pub(super) use crate::upcalls_l6_grid::{
+        reovim_upcall_l6g_pum_clear as clear_popup,
+        reovim_upcall_l6g_pum_get_height as popup_height,
+        reovim_upcall_l6g_pum_undisplay as undisplay,
+    };
 
     #[inline]
     pub(super) fn popup_event_info(dict: *mut Dict) {
@@ -3035,20 +2617,18 @@ pub fn reovim_ins_compl_accept_char(character: i32) -> bool {
     }
 }
 
-fn ins_compl_equal(entry: LiveMatch, text: &[u8]) -> bool {
+fn ins_compl_equal(entry: MatchId, text: &[u8]) -> bool {
     let m = entry.get();
     if m.flags & 8 != 0 || text.is_empty() {
         return true;
     }
-    let entry_bytes = entry.text_bytes();
-    if entry_bytes.as_ptr() == text.as_ptr() {
-        return true;
-    }
-    if m.flags & 16 != 0 {
-        crate::text::case_compare::strncasecmp_bytes(entry_bytes, text, text.len()) == 0
-    } else {
-        prefix_eq_n(entry_bytes, text, text.len())
-    }
+    entry.with_text(|entry_text| {
+        if m.flags & 16 != 0 {
+            crate::text::case_compare::strncasecmp_bytes(entry_text, text, text.len()) == 0
+        } else {
+            prefix_eq_n(entry_text, text, text.len())
+        }
+    })
 }
 
 fn prepend_startcol_text(source: &[u8], start: i32) -> ApiString {
@@ -3124,18 +2704,6 @@ fn ins_compl_key2count(key: i32) -> i32 {
     }
 }
 
-fn ins_compl_item_free(entry: LiveMatch) {
-    let mut m = entry.get();
-    if m.user_data.kind != 0 {
-        host::clear_tv(&mut m.user_data);
-    }
-    m.user_data.kind = 0;
-    m.text = retired::EMPTY_STRING;
-    m.filename = ptr::null_mut();
-    m.display = [ptr::null_mut(); 4];
-    entry.update(|slot| *slot = m);
-}
-
 fn ins_compl_make_cyclic() -> i32 {
     let Some(first) = first_match() else {
         return 0;
@@ -3162,9 +2730,8 @@ fn get_cpt_sources_count() -> i32 {
     count_cpt_sources_bytes(source)
 }
 
-fn populate_match_dict(dict: &mut Dict, entry: LiveMatch, include_match: Option<bool>) {
-    let m = entry.get();
-    dict.add_bytes(b"word", api_bytes(m.text));
+fn populate_match_dict(dict: &mut Dict, entry: MatchId, include_match: Option<bool>) {
+    entry.with_text(|text| dict.add_bytes(b"word", text));
     entry.with_display_bytes(0, |text| dict.add_bytes(b"abbr", text));
     entry.with_display_bytes(2, |text| dict.add_bytes(b"menu", text));
     entry.with_display_bytes(1, |text| dict.add_bytes(b"kind", text));
@@ -3172,14 +2739,13 @@ fn populate_match_dict(dict: &mut Dict, entry: LiveMatch, include_match: Option<
     if let Some(in_array) = include_match {
         dict.add_bool(b"match", in_array);
     }
-    if m.user_data.kind == 0 {
-        dict.add_bytes(b"user_data", &[]);
-    } else {
-        dict.add_copy(b"user_data", &m.user_data);
-    }
+    entry.with_user_data(|value| match value {
+        Some(value) => dict.add_copy(b"user_data", value),
+        None => dict.add_bytes(b"user_data", &[]),
+    });
 }
 
-fn ins_compl_dict_alloc(entry: LiveMatch) -> &'static mut Dict {
+fn ins_compl_dict_alloc(entry: MatchId) -> &'static mut Dict {
     let dict = Dict::alloc_with_lock(2);
     populate_match_dict(dict, entry, None);
     dict
@@ -3187,13 +2753,7 @@ fn ins_compl_dict_alloc(entry: LiveMatch) -> &'static mut Dict {
 
 fn clear_string(string: &mut ApiString) {
     let data = string.data;
-    debug_assert!(
-        !match_arena_owns_bytes(data),
-        "clear_string must not heap-free a ByteArena-owned pointer"
-    );
-    if !data.is_null() && !match_arena_owns_bytes(data) {
-        host::xfree(data.cast());
-    }
+    host::xfree(data.cast());
     string.data = ptr::null_mut();
     string.size = 0;
 }
@@ -3202,19 +2762,18 @@ fn ins_compl_free() {
     compl_state(|s| clear_cell_api_string(&s.pattern));
     host::clear_leader_api();
     compl_index_clear();
-    let Some(first) = first_match() else {
-        match_arena_clear();
+    if first_match().is_none() {
+        forget_matches();
         return;
-    };
+    }
     ins_compl_del_pum();
     compl_state(CompleteRuntimeState::release_popup_items);
     host::clear_popup();
-    debug_assert!(match_arena_owns(first.as_ptr()));
-    match_arena_clear();
-    set_compl_first_match(ptr::null_mut());
-    set_compl_curr_match(ptr::null_mut());
-    set_compl_shown_match(ptr::null_mut());
-    compl_state(|s| s.old_match.set(ptr::null_mut()));
+    forget_matches();
+    set_first_match(None);
+    set_curr_match(None);
+    set_shown_match(None);
+    compl_state(|s| s.old_match.set(None));
 }
 
 pub(super) fn reovim_ins_compl_has_preinsert() -> bool {
@@ -3291,13 +2850,7 @@ fn ins_compl_set_original_text(bytes: &[u8]) {
     } else {
         return;
     };
-    let copy = match_arena_alloc_cstr(bytes);
-    entry.update(|m| {
-        m.text = ApiString {
-            data: copy,
-            size: bytes.len(),
-        }
-    });
+    entry.set_text(bytes);
 }
 
 fn ins_compl_update_sequence_numbers() {
@@ -3515,9 +3068,8 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: &mut crate::options::OptionSet<
     }
 }
 
-/// # Safety
-/// Runs on the main thread; the current buffer is live.
-pub unsafe fn reovim_set_cpt_callbacks(opt_flags: i32) -> i32 {
+/// Finds the functions of the current buffer's 'complete' again. 0 when one has no name.
+pub fn reovim_set_cpt_callbacks(opt_flags: i32) -> i32 {
     let Some(mut lb) = crate::value::window::host::curbuf_live_mut() else {
         return 0;
     };
@@ -3669,36 +3221,39 @@ fn ins_compl_make_linear() {
 pub fn reovim_ins_compl_addfrommatch() {
     let length = cursor_pos(curwin()).col - compl_state(|s| s.column.get());
     let shown = shown_match().expect("shown_match is non-null in ins_compl_addfrommatch");
-    let mut text_bytes = shown.text_bytes();
-    if text_bytes.len() as i32 <= length {
+    let mut from = shown;
+    if shown.with_text(<[u8]>::len) as i32 <= length {
         if !shown.is_original() {
             return;
         }
         let leader = api_bytes(host::leader_api());
-        let mut found: Option<&[u8]> = None;
+        let mut found = None;
         let mut entry = shown.next();
         while let Some(node) = entry {
             if Some(node) == first_match() {
                 break;
             }
             if leader.is_empty() || ins_compl_equal(node, leader) {
-                found = Some(node.text_bytes());
+                found = Some(node);
                 break;
             }
             entry = node.next();
         }
-        let Some(next_bytes) = found else {
+        let Some(node) = found else {
             return;
         };
-        if next_bytes.len() as i32 <= length {
+        if node.with_text(<[u8]>::len) as i32 <= length {
             return;
         }
-        text_bytes = next_bytes;
+        from = node;
     }
     let start = length.max(0) as usize;
-    if let Some(rest) = text_bytes.get(start..) {
-        let (_, ch) = crate::utf8::decode_with_length_slice(rest);
-        reovim_ins_compl_addleader(ch);
+    let character = from.with_text(|text| {
+        text.get(start..)
+            .map(|rest| crate::utf8::decode_with_length_slice(rest).1)
+    });
+    if let Some(character) = character {
+        reovim_ins_compl_addleader(character);
     }
 }
 
@@ -3730,7 +3285,7 @@ fn ins_compl_fix_redo_buf_for_leader(arg: Option<&[u8]>) {
     }
 }
 
-fn get_leader_for_startcol(entry: Option<LiveMatch>, cached: bool) -> ApiString {
+fn get_leader_for_startcol(entry: Option<MatchId>, cached: bool) -> ApiString {
     let Some(entry) = entry else {
         host::clear_adjusted_leader_api();
         return retired::EMPTY_STRING;
@@ -3766,6 +3321,14 @@ fn get_leader_for_startcol(entry: Option<LiveMatch>, cached: bool) -> ApiString 
         return next_adj;
     }
     leader
+}
+
+/// How well the text of `entry` matches `pattern`, `i32::MIN` when it was removed or does not.
+fn fuzzy_score_of(entry: MatchId, pattern: &[u8]) -> i32 {
+    if entry.get().text.is_none() {
+        return i32::MIN;
+    }
+    entry.with_text_cstr(|text| host::fuzzy_string_bytes(text.as_ptr().cast(), pattern))
 }
 
 fn set_fuzzy_score() {
@@ -3804,7 +3367,7 @@ fn set_fuzzy_score() {
         let m = node.get();
         if !(skip_missed && m.score == i32::MIN) {
             let pat_bytes = api_bytes(pattern_api);
-            let score = host::fuzzy_string_bytes(m.text.data, pat_bytes);
+            let score = fuzzy_score_of(node, pat_bytes);
             node.update(|slot| slot.score = score);
         }
         let next = node.next();
@@ -3837,7 +3400,7 @@ fn ins_compl_update_shown_match() {
             break;
         }
         shown = next;
-        set_compl_shown_match(shown.as_ptr());
+        set_shown_match(Some(shown));
         leader = get_leader_for_startcol(Some(shown), true);
     }
     let at_end = shown.next().is_none() || shown.next() == first_match();
@@ -3853,7 +3416,7 @@ fn ins_compl_update_shown_match() {
                 break;
             }
             shown = prev;
-            set_compl_shown_match(shown.as_ptr());
+            set_shown_match(Some(shown));
             leader = get_leader_for_startcol(Some(shown), true);
         }
     }
@@ -3936,15 +3499,14 @@ fn advance_cluster_unbounded(text: &[u8]) -> usize {
     .min(text.len())
 }
 
-fn ins_compl_longest_match(entry: LiveMatch) {
+fn ins_compl_longest_match(entry: MatchId) {
     let cur_col = cursor_pos(curwin()).col;
-    let entry_text = entry.get().text;
     let leader_api = host::leader_api();
     if leader_api.data.is_null() {
-        let new_leader = if !entry_text.data.is_null() {
-            alloc_api_string(api_bytes(entry_text))
+        let new_leader = if entry.get().text.is_some() {
+            entry.with_text(alloc_api_string)
         } else {
-            entry_text
+            retired::EMPTY_STRING
         };
         host::set_leader_api(new_leader);
         let had_match = cur_col > compl_state(|s| s.column.get());
@@ -3956,15 +3518,17 @@ fn ins_compl_longest_match(entry: LiveMatch) {
         return;
     }
     let leader_slice = api_bytes(leader_api);
-    let text_slice = api_bytes(entry_text);
-    let new_len = longest_common_prefix_len(
-        leader_slice,
-        text_slice,
-        entry.get().flags & 16 != 0,
-        |s| crate::utf8::decode_with_length_slice(s).1,
-        |c| crate::value::mbyte::reovim_mb_tolower(c),
-        advance_cluster,
-    );
+    let ignore_case = entry.get().flags & 16 != 0;
+    let new_len = entry.with_text(|text| {
+        longest_common_prefix_len(
+            leader_slice,
+            text,
+            ignore_case,
+            |s| crate::utf8::decode_with_length_slice(s).1,
+            |c| crate::value::mbyte::reovim_mb_tolower(c),
+            advance_cluster,
+        )
+    });
     if new_len < leader_slice.len() {
         let updated = leader_slice[..new_len].to_vec();
         host::clear_leader_api();
@@ -4038,7 +3602,7 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     }
     if first_match().is_none() {
         compl_index_clear();
-        match_arena_clear();
+        forget_matches();
     } else if !allow_duplicate && let Some(entry) = compl_index_find(text) {
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
             && !fuzzy()
@@ -4051,53 +3615,34 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     }
     ins_compl_del_pum();
     LAST_PUM_FILTER.with_borrow_mut(|last| *last = None);
-    let text_ptr = match_arena_alloc_cstr(text);
     let current = curr_match();
-    let filename_ptr = if let Some(fname) = filename {
-        let reused = current.and_then(|cur| {
-            let cur_fn = cur.get().filename;
-            (!cur_fn.is_null() && cur.with_filename_bytes(|b| b == fname)).then_some(cur_fn)
+    let filename = filename.map_or(MatchFile::None, |name| {
+        let same = current.and_then(|cur| {
+            let piece = cur.get().filename?;
+            cur.with_filename_bytes(|other| other == name)
+                .then_some(piece)
         });
-        match reused {
-            Some(ptr) => ptr,
-            None => {
+        same.map_or_else(
+            || {
                 flags |= 2;
-                match_arena_alloc_cstr(fname)
-            }
-        }
-    } else {
-        ptr::null_mut()
-    };
-    let mut display_ptrs = [ptr::null_mut(); 4];
-    for (slot, maybe_bytes) in display_ptrs.iter_mut().zip(display) {
-        if let Some(bytes) = maybe_bytes
-            && !bytes.is_empty()
-        {
-            *slot = match_arena_alloc_cstr(bytes);
-        }
-    }
-    let entry = match_arena_alloc_match(Match {
-        next: ptr::null_mut(),
-        previous: ptr::null_mut(),
-        matched_next: ptr::null_mut(),
-        text: ApiString {
-            data: text_ptr,
-            size: text.len(),
-        },
-        display: display_ptrs,
+                MatchFile::New(name)
+            },
+            MatchFile::Shared,
+        )
+    });
+    let entry = add_match(NewMatch {
+        text,
+        display,
+        filename,
         user_data,
-        filename: filename_ptr,
         flags,
-        number: if flags & 1 != 0 { 0 } else { -1 },
         score,
-        in_array: false,
-        abbreviation_highlight: highlight[0],
-        kind_highlight: highlight[1],
+        highlight,
         source_index: compl_state(|s| s.source_index.get()),
     });
     LAST_FUZZY_SCORE.with_borrow_mut(|last| *last = None);
     if flags & 1 == 0 {
-        compl_index_insert_text(entry.text_bytes(), entry);
+        compl_index_insert_text(text, entry);
     }
     if let Some(first) = first_match() {
         if fuzzy() && score != i32::MIN && compl_state(|s| s.get_longest.get()) {
@@ -4126,9 +3671,9 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     if let Some(prev) = entry.previous() {
         prev.set_next(Some(entry));
     } else {
-        set_compl_first_match(entry.as_ptr());
+        set_first_match(Some(entry));
     }
-    set_compl_curr_match(entry.as_ptr());
+    set_curr_match(Some(entry));
     if compl_state(|s| s.get_longest.get())
         && flags & 1 == 0
         && !fuzzy()
@@ -4215,7 +3760,9 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
             host::clear_tv(&mut user_data);
             return 0;
         }
-        let result = ADD_TV_SCRATCH.with_borrow(|scratch| {
+        // Adding a match can redraw, and with it run code that adds another one.
+        let scratch = ADD_TV_SCRATCH.take();
+        let result = {
             let word_slice = &scratch[word_range.0..word_range.1];
             let display = [
                 disp_ranges[0].map(|(a, b)| &scratch[a..b]),
@@ -4231,7 +3778,8 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
                 highlight,
                 ..ComplAdd::new(word_slice, flags)
             })
-        });
+        };
+        ADD_TV_SCRATCH.set(scratch);
         if result != 1 {
             host::clear_tv(&mut user_data);
         }
@@ -4652,7 +4200,7 @@ pub fn reovim_ins_compl_col_range_attr(line: i32, column: i32) -> i32 {
     let Some(shown) = shown_match() else {
         return -1;
     };
-    if !shown.text_bytes().contains(&b'\n') {
+    if !shown.with_text(|text| text.contains(&b'\n')) {
         return if column >= start && column < compl_state(|s| s.insertion_end.get()) {
             attribute
         } else {
@@ -4908,7 +4456,7 @@ enum MatchSortOrder {
     Nearest,
 }
 
-fn compare_match_nodes(order: MatchSortOrder, a: LiveMatch, b: LiveMatch) -> i32 {
+fn compare_match_nodes(order: MatchSortOrder, a: MatchId, b: MatchId) -> i32 {
     let sa = a.get().score;
     let sb = b.get().score;
     match order {
@@ -5044,7 +4592,7 @@ fn sort_compl_match_list(order: MatchSortOrder) {
         if forward {
             first.set_next(Some(buf[0].entry));
         } else {
-            set_compl_first_match(buf[0].entry.as_ptr());
+            set_first_match(Some(buf[0].entry));
             last.set_previous(Some(buf[buf.len() - 1].entry));
         }
     });
@@ -5104,13 +4652,13 @@ fn ins_compl_build_pum() -> i32 {
     let mut truncated = false;
     let no_select = completion_flags() & host::popup_flags()[0] != 0
         || (compl_state(|s| s.autocomplete.get()) && !reovim_ins_compl_has_preinsert());
-    let mut head: Option<LiveMatch> = None;
-    let mut tail: Option<LiveMatch> = None;
+    let mut head: Option<MatchId> = None;
+    let mut tail: Option<MatchId> = None;
     let forward = compl_state(|s| s.shown_direction.get()) == 1;
     let source_completion = compl_state(CompleteRuntimeState::has_sources);
     let first = first_match().expect("first_match is non-null in ins_compl_build_pum");
     let mut shown_node = shown_match();
-    let mut shown_ok = shown_node.is_some_and(LiveMatch::is_original);
+    let mut shown_ok = shown_node.is_some_and(MatchId::is_original);
     let orig_api = host::original_api();
     let orig_opt = (!orig_api.data.is_null()).then(|| api_bytes(orig_api));
     if leader_opt == orig_opt && !shown_ok {
@@ -5119,11 +4667,11 @@ fn ins_compl_build_pum() -> i32 {
         } else {
             first.next().unwrap_or(first)
         };
-        set_compl_shown_match(target.as_ptr());
+        set_shown_match(Some(target));
         shown_node = Some(target);
     }
     let mut found_shown = false;
-    let mut shown: Option<LiveMatch> = None;
+    let mut shown: Option<MatchId> = None;
     let mut index = 0;
     let mut current = -1;
     let mut counts = if source_completion {
@@ -5174,7 +4722,7 @@ fn ins_compl_build_pum() -> i32 {
                 tail = Some(node);
                 if !shown_ok && !fuzzy() {
                     if Some(node) == shown_node || found_shown {
-                        set_compl_shown_match(node.as_ptr());
+                        set_shown_match(Some(node));
                         shown_node = Some(node);
                         found_shown = true;
                         shown_ok = true;
@@ -5200,7 +4748,7 @@ fn ins_compl_build_pum() -> i32 {
                 shown_ok = true;
             }
             if !shown_ok && let Some(s_node) = shown {
-                set_compl_shown_match(s_node.as_ptr());
+                set_shown_match(Some(s_node));
                 shown_node = Some(s_node);
                 shown_ok = true;
             }
@@ -5223,40 +4771,35 @@ fn ins_compl_build_pum() -> i32 {
     }
     if fuzzy() && !no_select && !shown_ok {
         if let Some(s_node) = shown {
-            set_compl_shown_match(s_node.as_ptr());
+            set_shown_match(Some(s_node));
         }
         shown_ok = true;
         current = 0;
     }
+    // The popup menu gave the last items back when it was removed: use their room again.
+    let last = compl_state(|s| s.popup_items.take());
+    let mut items = last
+        .and_then(Rc::into_inner)
+        .map_or_else(Vec::new, |menu| menu.items);
+    items.clear();
+    items.reserve(compl_state(|s| s.popup_count.get()) as usize);
+    let mut cur = head;
+    while let Some(node) = cur {
+        let m = node.get();
+        items.push(MenuItem {
+            text: m.display[0].or(m.text),
+            kind: m.display[1],
+            extra: m.display[2].or(m.filename),
+            info: m.display[3],
+            abbreviation_highlight: m.abbreviation_highlight,
+            kind_highlight: m.kind_highlight,
+        });
+        node.set_matched_next(None);
+        cur = m.matched_next;
+    }
     compl_state(|s| {
-        let mut items = s.popup_items.borrow_mut();
-        items.clear();
-        items.reserve(s.popup_count.get() as usize);
-        let mut cur = head;
-        while let Some(node) = cur {
-            let m = node.get();
-            items.push(PopupItem {
-                text: if !m.display[0].is_null() {
-                    m.display[0]
-                } else {
-                    m.text.data
-                },
-                kind: m.display[1],
-                extra: if !m.display[2].is_null() {
-                    m.display[2]
-                } else {
-                    m.filename
-                },
-                info: m.display[3],
-                source_index: m.source_index,
-                abbreviation_highlight: m.abbreviation_highlight,
-                kind_highlight: m.kind_highlight,
-            });
-            let next = node.matched_next();
-            node.set_matched_next(None);
-            cur = next;
-        }
         s.popup_active.set(!items.is_empty());
+        s.popup_items.replace(Some(menu_of(items)));
     });
     if shown_ok { current } else { -1 }
 }
@@ -5271,7 +4814,7 @@ pub fn reovim_ins_compl_show_pum() {
         ins_compl_build_pum()
     } else if let Some(shown) = shown_match() {
         let m = shown.get();
-        compl_state(|s| s.find_popup_match_index(m.text.data, m.display[0]))
+        compl_state(|s| s.find_popup_match_index(m.text, m.display[0]))
     } else {
         -1
     };
@@ -5287,15 +4830,12 @@ pub fn reovim_ins_compl_show_pum() {
     let compl_col = compl_state(|s| s.column.get());
     with_cursor_mut(win, |c| c.col = compl_col);
     compl_state(|s| s.selected.set(current));
-    compl_state(|s| {
-        let items = s.popup_items.borrow();
-        let count = s.popup_count.get().max(0) as usize;
-        let slice = &items[..count.min(items.len())];
-        host::display_popup(slice, current, changed, 0);
-    });
+    if let Some(menu) = compl_state(|s| s.popup_items.borrow().clone()) {
+        crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(menu, current, changed, 0);
+    }
     with_cursor_mut(curwin(), |c| c.col = column);
-    if compl_state(|s| s.started.get()) && compl_curr_match() != compl_shown_match() {
-        set_compl_curr_match(compl_shown_match());
+    if compl_state(|s| s.started.get()) && curr_match() != shown_match() {
+        set_curr_match(shown_match());
     }
     if host::has_changed_event() {
         trigger_complete_changed_event(current);
@@ -5323,7 +4863,7 @@ fn ins_compl_fuzzy_sort() {
                 } else {
                     first
                 };
-                set_compl_shown_match(target.as_ptr());
+                set_shown_match(Some(target));
             }
         }
     }
@@ -5371,7 +4911,7 @@ pub fn reovim_ins_compl_has_autocomplete() -> bool {
 }
 
 fn ins_compl_has_multiple() -> bool {
-    shown_match().is_some_and(|m| m.text_bytes().contains(&b'\n'))
+    shown_match().is_some_and(|m| m.with_text(|text| text.contains(&b'\n')))
 }
 
 pub fn reovim_ins_compl_lnum_in_range(line: i32) -> bool {
@@ -5425,7 +4965,7 @@ fn remove_old_matches() {
                 removed = true;
             }
             if Some(node) == first_match() {
-                set_compl_first_match(next.map_or(ptr::null_mut(), LiveMatch::as_ptr));
+                set_first_match(next);
                 if let Some(n) = next {
                     n.set_previous(None);
                 }
@@ -5435,21 +4975,21 @@ fn remove_old_matches() {
                     n.set_previous(Some(prev));
                 }
             }
-            ins_compl_item_free(node);
+            node.empty();
         }
         current = next;
     }
     if removed {
         if forward {
-            set_compl_shown_match(compl_first_match());
+            set_shown_match(first_match());
         } else if let Some(mut last) = first_match() {
             while let Some(n) = last.next() {
                 last = n;
             }
-            set_compl_shown_match(last.as_ptr());
+            set_shown_match(Some(last));
         }
     }
-    set_compl_curr_match(compl_first_match());
+    set_curr_match(first_match());
     let mut cur = first_match();
     while let Some(node) = cur {
         let sidx = node.get().source_index;
@@ -5462,7 +5002,7 @@ fn remove_old_matches() {
             break;
         }
         let target = if forward { Some(node) } else { node.next() };
-        set_compl_curr_match(target.map_or(ptr::null_mut(), LiveMatch::as_ptr));
+        set_curr_match(target);
         cur = node.next();
     }
     compl_index_rebuild(first_match());
@@ -5484,7 +5024,25 @@ fn common_char_bytes(a: &[u8], b: &[u8], size: usize) -> Option<usize> {
     Some(size)
 }
 
-fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<&'static [u8]> {
+/// How many bytes `text` and `other` share, in whole characters, up to a bit over `limit`.
+fn shared_text_len(text: &[u8], other: &[u8], limit: usize) -> usize {
+    let (mut count, mut at, mut other_at) = (0, 0, 0);
+    while count < limit && at < text.len() && other_at < other.len() {
+        let size = crate::utf8::lead_length(text[at]);
+        if size != crate::utf8::lead_length(other[other_at]) {
+            break;
+        }
+        let Some(used) = common_char_bytes(&text[at..], &other[other_at..], size) else {
+            break;
+        };
+        count += used;
+        at += advance_cluster_unbounded(&text[at..]).max(1);
+        other_at += advance_cluster_unbounded(&other[other_at..]).max(1);
+    }
+    count
+}
+
+fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<Vec<u8>> {
     if !compl_state(CompleteRuntimeState::has_sources) {
         return None;
     }
@@ -5493,7 +5051,7 @@ fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<&'static [u8]> 
     get_leader_for_startcol(None, true);
     let infer_case = host::ComplGlobals::read().infer_case;
     let mode = compl_state(|s| s.mode.get());
-    let mut first_slice: Option<&'static [u8]> = None;
+    let mut first_entry: Option<MatchId> = None;
     let mut first_length = 0usize;
     let mut length: Option<usize> = None;
     let mut entry = Some(head);
@@ -5524,29 +5082,17 @@ fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<&'static [u8]> 
             {
                 let original = leader_text();
                 let orig_bytes = api_bytes(original);
-                let entry_bytes = node.text_bytes();
-                if first_slice.is_none() && prefix_eq_n(orig_bytes, entry_bytes, orig_bytes.len()) {
-                    first_slice = Some(entry_bytes);
-                    first_length = entry_bytes.len();
-                    length = Some(first_length);
-                } else if let (Some(fb), Some(cur_len)) = (first_slice, length) {
-                    let mut count = 0usize;
-                    let mut a_off = 0usize;
-                    let mut b_off = 0usize;
-                    while count < cur_len && a_off < fb.len() && b_off < entry_bytes.len() {
-                        let size = crate::utf8::lead_length(fb[a_off]);
-                        if size != crate::utf8::lead_length(entry_bytes[b_off]) {
-                            break;
-                        }
-                        let Some(used) =
-                            common_char_bytes(&fb[a_off..], &entry_bytes[b_off..], size)
-                        else {
-                            break;
-                        };
-                        count += used;
-                        a_off += advance_cluster_unbounded(&fb[a_off..]).max(1);
-                        b_off += advance_cluster_unbounded(&entry_bytes[b_off..]).max(1);
-                    }
+                if first_entry.is_none()
+                    && let Some(size) = node.with_text(|text| {
+                        prefix_eq_n(orig_bytes, text, orig_bytes.len()).then_some(text.len())
+                    })
+                {
+                    first_entry = Some(node);
+                    first_length = size;
+                    length = Some(size);
+                } else if let (Some(first), Some(limit)) = (first_entry, length) {
+                    let count = first
+                        .with_both_texts(node, |text, other| shared_text_len(text, other, limit));
                     length = Some(count);
                     if count == 0 {
                         break;
@@ -5561,7 +5107,7 @@ fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<&'static [u8]> 
         entry = next;
     }
     let leader = leader_text();
-    let fb = first_slice?;
+    let mut fb = first_entry?.text();
     let mut len = length?;
     if len > leader.size {
         if len == first_length {
@@ -5579,7 +5125,8 @@ fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<&'static [u8]> 
                 }
             });
         }
-        return Some(&fb[..len]);
+        fb.truncate(len);
+        return Some(fb);
     }
     None
 }
@@ -5656,12 +5203,13 @@ fn ins_compl_insert(move_cursor: bool, insert_prefix: bool) {
     };
     let leader_length = leader_text().size;
     let multiple = ins_compl_has_multiple();
-    let mut text_slice = shown.text_bytes();
+    // The insertion can run user code that ends the completion: work on a copy.
+    let mut text = shown.text();
     if insert_prefix {
         if let Some(prefix) =
             find_common_prefix_bytes(false).or_else(|| find_common_prefix_bytes(true))
         {
-            text_slice = prefix;
+            text = prefix;
         }
     } else {
         let index = shown.get().source_index;
@@ -5673,20 +5221,20 @@ fn ins_compl_insert(move_cursor: bool, insert_prefix: bool) {
             let start = src.start_column;
             if start >= 0 && start < col {
                 let skip = (col - start) as usize;
-                if skip <= text_slice.len() {
-                    text_slice = &text_slice[skip..];
+                if skip <= text.len() {
+                    text.drain(..skip);
                 }
             }
         }
     }
-    if length < (text_slice.len() as i32) {
-        let tail = &text_slice[length.max(0) as usize..];
+    if length < (text.len() as i32) {
+        let tail = &text[length.max(0) as usize..];
         if multiple {
             ins_compl_expand_multiple(tail);
         } else {
             ins_compl_insert_bytes(tail);
             if (preinsert || insert_prefix) && move_cursor {
-                let back = text_slice.len().wrapping_sub(leader_length) as i32;
+                let back = text.len().wrapping_sub(leader_length) as i32;
                 with_cursor_mut(curwin(), |c| c.col -= back);
             }
         }
@@ -5741,11 +5289,11 @@ pub fn reovim_ins_compl_bs() -> i32 {
         && !reovim_ins_compl_has_preinsert()
         && let Some(first) = first_match()
     {
-        set_compl_shown_match(first.as_ptr());
+        set_shown_match(Some(first));
     }
     ins_compl_new_leader();
     if let Some(shown) = shown_match() {
-        set_compl_curr_match(shown.as_ptr());
+        set_curr_match(Some(shown));
     }
     0
 }
@@ -6025,7 +5573,7 @@ fn set_completion(start: i32, list: *mut List) {
     let lw = host::live_curwin();
     let row = lw.read(host::win_row_scan());
     let left = lw.read(host::win_col_scan());
-    set_compl_curr_match(compl_first_match());
+    set_curr_match(first_match());
     let none = no_select || longest;
     if no_insert || none {
         reovim_ins_complete(host::vertical_keys()[1], false);
@@ -6202,7 +5750,7 @@ fn ins_compl_files(
                     offset += len.max(1);
                     if compl_state(|s| s.get_longest.get())
                         && mode == 0
-                        && let Some(second) = first_match().and_then(LiveMatch::next)
+                        && let Some(second) = first_match().and_then(MatchId::next)
                         && score == second.get().score
                     {
                         compl_state(|s| s.add_best_count(1));
@@ -6612,7 +6160,7 @@ fn cpt_compl_refresh() {
     compl_state(|s| s.matches.set(cyc));
 }
 
-fn find_next_match_in_menu() -> Option<LiveMatch> {
+fn find_next_match_in_menu() -> Option<MatchId> {
     let forward = compl_state(|s| s.shown_direction.get()) == 1;
     let mut entry = shown_match()?;
     loop {
@@ -6622,14 +6170,14 @@ fn find_next_match_in_menu() -> Option<LiveMatch> {
             entry.previous()
         }?;
         let m = entry.get();
-        if m.next.is_null() || m.in_array || m.flags & 1 != 0 {
+        if m.next.is_none() || m.in_array || m.flags & 1 != 0 {
             return Some(entry);
         }
     }
 }
 
 fn find_next_completion_match(allow_expansion: bool, mut todo: i32, advance: bool) -> Option<i32> {
-    let mut found: Option<LiveMatch> = None;
+    let mut found: Option<MatchId> = None;
     let no_select = completion_flags() & host::popup_flags()[0] != 0
         || (compl_state(|s| s.autocomplete.get()) && !reovim_ins_compl_has_preinsert());
     let mut matches_out = -1;
@@ -6646,7 +6194,7 @@ fn find_next_completion_match(allow_expansion: bool, mut todo: i32, advance: boo
             } else {
                 shown.next().unwrap_or(shown)
             };
-            set_compl_shown_match(next.as_ptr());
+            set_shown_match(Some(next));
             first_match().is_some() && (next.next() == first_match() || Some(next) == first_match())
         } else if dir == -1 && shown.previous().is_some() {
             let mut fe = Some(shown) == first_match();
@@ -6655,7 +6203,7 @@ fn find_next_completion_match(allow_expansion: bool, mut todo: i32, advance: boo
             } else {
                 shown.previous().unwrap_or(shown)
             };
-            set_compl_shown_match(prev.as_ptr());
+            set_shown_match(Some(prev));
             fe |= Some(prev) == first_match();
             fe
         } else {
@@ -6688,12 +6236,12 @@ fn find_next_completion_match(allow_expansion: bool, mut todo: i32, advance: boo
                 if pending > 0
                     && let Some(next) = cur_shown.next()
                 {
-                    set_compl_shown_match(next.as_ptr());
+                    set_shown_match(Some(next));
                     compl_state(|s| s.pending.set(pending - 1));
                 } else if pending < 0
                     && let Some(prev) = cur_shown.previous()
                 {
-                    set_compl_shown_match(prev.as_ptr());
+                    set_shown_match(Some(prev));
                     compl_state(|s| s.pending.set(pending + 1));
                 } else {
                     break;
@@ -6715,7 +6263,7 @@ fn find_next_completion_match(allow_expansion: bool, mut todo: i32, advance: boo
         }
         if found_end {
             if let Some(f) = found {
-                set_compl_shown_match(f.as_ptr());
+                set_shown_match(Some(f));
                 break;
             }
             todo = 1;
@@ -6782,9 +6330,9 @@ fn ins_compl_next(allow_expansion: bool, count: i32, insert_match: bool) -> i32 
             }
         }
         let orig = host::original_api();
-        if !cur_shown.get().text.data.is_null()
+        if cur_shown.get().text.is_some()
             && !orig.data.is_null()
-            && cur_shown.text_bytes() == api_bytes(orig)
+            && cur_shown.with_text(|text| text == api_bytes(orig))
         {
             tail::reovim_restore_orig_extmarks();
         }
@@ -6808,7 +6356,7 @@ fn ins_compl_next(allow_expansion: bool, count: i32, insert_match: bool) -> i32 
             },
         )
     });
-    if post_shown.is_some_and(|m| !m.get().filename.is_null()) {
+    if post_shown.is_some_and(|m| !m.get().filename.is_none()) {
         ins_compl_show_filename();
     }
     matches
@@ -6939,20 +6487,20 @@ fn ins_compl_show_filename() {
     let Some(shown) = shown_match() else {
         return;
     };
-    shown.with_filename_bytes(|filename| {
-        let start = truncate_filename_start(
-            filename,
-            space,
-            host::ptr2cells_slice,
-            advance_cluster_unbounded,
-        );
-        if !compl_state(|s| s.autocomplete.get()) {
-            let _guard = MsgHistOffGuard::enter();
-            host::show_filename_message(lead.to_bytes(), start > 0, &filename[start..]);
-            drop(_guard);
-            reovim_base::editor_globals::set_redraw_cmdline(false);
-        }
-    });
+    // The message can run user code that changes the list: show a copy.
+    let filename = shown.with_filename_bytes(<[u8]>::to_vec);
+    let start = truncate_filename_start(
+        &filename,
+        space,
+        host::ptr2cells_slice,
+        advance_cluster_unbounded,
+    );
+    if !compl_state(|s| s.autocomplete.get()) {
+        let _guard = MsgHistOffGuard::enter();
+        host::show_filename_message(lead.to_bytes(), start > 0, &filename[start..]);
+        drop(_guard);
+        reovim_base::editor_globals::set_redraw_cmdline(false);
+    }
 }
 
 fn spell_back_to_badword() {
@@ -7350,11 +6898,11 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
             && compl_state(|s| s.used_match.get())
             && character != 5
         {
-            Some(curr.text_bytes())
+            Some(curr.text())
         } else {
             None
         };
-        ins_compl_fix_redo_buf_for_leader(text);
+        ins_compl_fix_redo_buf_for_leader(text.as_deref());
     }
     let mut cindent =
         crate::input::edit::reovim_get_can_cindent() && crate::input::edit::controller::indent_on();
@@ -7388,7 +6936,7 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
         && host::popup_visible()
         && let Some(shown) = shown_match()
     {
-        word = Some(shown.text_bytes().to_vec());
+        word = Some(shown.text());
         result = true;
         crate::input::edit::arrow::redraw_line(cursor_pos(curwin()).line);
     }
@@ -7397,9 +6945,9 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
         && compl_state(|s| s.used_match.get())
         && !compl_state(CompleteRuntimeState::has_popup_array)
         && let Some(curr) = curr_match()
-        && !curr.get().text.data.is_null()
+        && curr.get().text.is_some()
     {
-        word = Some(curr.text_bytes().to_vec());
+        word = Some(curr.text());
     }
     if character == 5 {
         let leader_api = host::leader_api();
@@ -7770,7 +7318,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
         s.shown_direction.set(s.direction.get());
         s.best_count.set(0);
     });
-    set_compl_shown_match(compl_curr_match());
+    set_shown_match(curr_match());
     let count = ins_compl_next(true, ins_compl_key2count(character), insert);
     if compl_state(|s| s.autocomplete.get()) {
         compl_state(|s| s.time_expired.set(false));
@@ -7778,7 +7326,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
     if count > 1 {
         compl_state(|s| s.matches.set(count));
     }
-    set_compl_curr_match(compl_shown_match());
+    set_curr_match(shown_match());
     compl_state(|s| s.direction.set(s.shown_direction.get()));
     if host::ComplGlobals::read().interrupted && reovim_base::editor_globals::global_busy() == 0 {
         super::buffer::reovim_vgetc();
@@ -7846,7 +7394,7 @@ fn fuzzy_longest_match() {
     let Some(first) = first_match() else {
         return;
     };
-    let next = first.next().and_then(LiveMatch::next);
+    let next = first.next().and_then(MatchId::next);
     let more = next.is_some_and(|n| n != first);
     let mut entry = if compl_state(|s| s.mode.get()) == 3 {
         Some(first)
@@ -7855,15 +7403,12 @@ fn fuzzy_longest_match() {
     };
     if best_count == 1 {
         if !more && let Some(e) = entry {
-            ins_compl_longest_insert(e.text_bytes());
+            ins_compl_longest_insert(&e.text());
         }
         compl_state(|s| s.best_count.set(0));
         return;
     }
     let count = best_count as usize;
-    if count > usize::MAX / core::mem::size_of::<*mut Match>() {
-        return;
-    }
     let mut matches = Vec::with_capacity(count);
     for _ in 0..count {
         let Some(node) = entry else {
@@ -7876,22 +7421,25 @@ fn fuzzy_longest_match() {
         compl_state(|s| s.best_count.set(0));
         return;
     }
-    let prefix_bytes = matches[0].text_bytes();
+    let prefix = matches[0].text();
+    let prefix_bytes = prefix.as_slice();
     let mut length = prefix_bytes.len();
     for &item in &matches[1..] {
-        let item_bytes = item.text_bytes();
-        let mut p_off = 0usize;
-        let mut m_off = 0usize;
-        let mut matched = 0usize;
-        while matched < length && m_off < item_bytes.len() && p_off < prefix_bytes.len() {
-            let clen = advance_cluster_unbounded(&prefix_bytes[p_off..]).max(1);
-            if !prefix_eq_n(&prefix_bytes[p_off..], &item_bytes[m_off..], clen) {
-                break;
+        let matched = item.with_text(|item_bytes| {
+            let mut p_off = 0usize;
+            let mut m_off = 0usize;
+            let mut matched = 0usize;
+            while matched < length && m_off < item_bytes.len() && p_off < prefix_bytes.len() {
+                let clen = advance_cluster_unbounded(&prefix_bytes[p_off..]).max(1);
+                if !prefix_eq_n(&prefix_bytes[p_off..], &item_bytes[m_off..], clen) {
+                    break;
+                }
+                p_off += advance_cluster(&prefix_bytes[p_off..]).max(1);
+                m_off += advance_cluster(&item_bytes[m_off..]).max(1);
+                matched += 1;
             }
-            p_off += advance_cluster(&prefix_bytes[p_off..]).max(1);
-            m_off += advance_cluster(&item_bytes[m_off..]).max(1);
-            matched += 1;
-        }
+            matched
+        });
         if matched > 0 {
             length = matched;
         }
@@ -8436,7 +7984,7 @@ fn get_next_default_completion(
         };
         if added != 2 {
             if fuzzy_collect
-                && let Some(second) = first_match().and_then(LiveMatch::next)
+                && let Some(second) = first_match().and_then(MatchId::next)
                 && score == second.get().score
             {
                 compl_state(|s| s.add_best_count(1));
@@ -8501,7 +8049,7 @@ fn get_next_completion_match(
             }
         }
     }
-    if kind != 0 && compl_curr_match() != compl_state(|s| s.old_match.get()) {
+    if kind != 0 && curr_match() != compl_state(|s| s.old_match.get()) {
         found = 1;
     }
     found != 0
@@ -8549,7 +8097,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
     {
         state.update(|ns| ns.buffer = curbuf().as_ptr());
     }
-    compl_state(|s| s.old_match.set(compl_curr_match()));
+    compl_state(|s| s.old_match.set(curr_match()));
     let normal =
         compl_state(|s| s.mode.get() == 0 && s.continuation.get() & 32 == 0 && s.has_sources());
     if normal {
@@ -8641,7 +8189,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
                 && let Some(prev) = curr.previous()
                 && !prev.is_original()
             {
-                set_compl_curr_match(prev.as_ptr());
+                set_curr_match(Some(prev));
             }
         }
     }
@@ -8662,13 +8210,13 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
     if fuzzy() && compl_state(|s| s.get_longest.get()) && compl_state(|s| s.best_count.get()) > 0 {
         fuzzy_longest_match();
     }
-    if let Some(old) = LiveMatch::from_ptr(compl_state(|s| s.old_match.get())) {
+    if let Some(old) = compl_state(|s| s.old_match.get()) {
         let next = if compl_state(|s| s.direction.get()) == 1 {
             old.next()
         } else {
             old.previous()
         };
-        set_compl_curr_match(next.unwrap_or(old).as_ptr());
+        set_curr_match(Some(next.unwrap_or(old)));
     }
     super::state::reovim_may_trigger_modechanged();
     if count > 0 && cmode_final != 14 {
@@ -8799,18 +8347,12 @@ fn completion_flags() -> u32 {
         host::ComplGlobals::read().global_flags
     }
 }
+mod matches;
 pub mod retired;
 pub mod tail;
 
 fn clear_extmarks() {
     compl_state(CompleteRuntimeState::clear_orig_extmarks);
-}
-
-fn find_popup_item_index(items: &[PopupItem], text: *const u8, display0: *const u8) -> i32 {
-    items
-        .iter()
-        .position(|item| item.text.cast_const() == text || item.text.cast_const() == display0)
-        .map_or(-1, |idx| idx as i32)
 }
 
 fn build_fuzzy_file_glob_pattern(prefix: &[u8]) -> Vec<u8> {
@@ -9209,125 +8751,6 @@ fn format_match_reference_into<const N: usize>(
 #[cfg(test)]
 mod arena_tests {
     use super::*;
-
-    fn dummy_match(text_ptr: *mut u8, len: usize, score: i32) -> Match {
-        Match {
-            next: ptr::null_mut(),
-            previous: ptr::null_mut(),
-            matched_next: ptr::null_mut(),
-            text: ApiString {
-                data: text_ptr,
-                size: len,
-            },
-            display: [ptr::null_mut(); 4],
-            user_data: Value::new(TypedPayload::Unknown),
-            filename: ptr::null_mut(),
-            flags: 0,
-            number: -1,
-            score,
-            in_array: false,
-            abbreviation_highlight: -1,
-            kind_highlight: -1,
-            source_index: 0,
-        }
-    }
-
-    #[test]
-    fn byte_arena_preserves_pointers_across_chunk_growth() {
-        let mut arena = ByteArena::new();
-        let mut ptrs = Vec::new();
-        // Exceed INITIAL_BYTE_CHUNK (64 KiB) to force multiple chunks.
-        for i in 0..2000 {
-            let s = format!("completion_candidate_word_{i:06}_padding_payload");
-            let p = arena.alloc_cstr(s.as_bytes());
-            ptrs.push((p, s));
-        }
-        assert!(arena.chunks.len() >= 2, "expected multiple byte chunks");
-        for (p, expected) in &ptrs {
-            assert!(arena.owns_ptr(*p));
-            let got = arena.get_cstr(*p).unwrap();
-            assert_eq!(got, expected.as_bytes());
-        }
-        assert!(!arena.owns_ptr(ptr::null()));
-        let stack_byte = b'z';
-        assert!(!arena.owns_ptr(&raw const stack_byte));
-        arena.clear();
-        assert!(!arena.owns_ptr(ptrs[0].0));
-        assert_eq!(arena.chunks.len(), 1);
-        assert_eq!(arena.chunks[0].len(), 0);
-        assert!(arena.chunks[0].capacity() <= INITIAL_BYTE_CHUNK);
-    }
-
-    #[test]
-    fn byte_arena_releases_oversized_first_chunk_on_clear() {
-        let mut arena = ByteArena::new();
-        let huge = vec![b'x'; MAX_BYTE_CHUNK + 4096];
-        let p = arena.alloc_cstr(&huge);
-        assert_eq!(arena.chunks.len(), 1);
-        assert!(arena.chunks[0].capacity() > MAX_BYTE_CHUNK);
-        let got = arena.get_cstr(p).unwrap();
-        assert_eq!(got.len(), huge.len());
-        assert_eq!(got[0], b'x');
-        assert_eq!(got[got.len() - 1], b'x');
-
-        arena.clear();
-        // Oversized first chunk must be dropped to avoid pinning RSS permanently.
-        assert!(arena.chunks.is_empty());
-        assert_eq!(arena.active, 0);
-    }
-
-    #[test]
-    fn match_arena_pointer_stability_and_owns_match() {
-        let mut arena = MatchArena::new();
-        let mut ptrs = Vec::new();
-        // Exceed INITIAL_MATCH_CHUNK (256) to force slab growth.
-        for i in 0..600 {
-            let s = format!("match_{i:04}");
-            let text_ptr = arena.alloc_cstr(s.as_bytes());
-            let m = arena.alloc_match(dummy_match(text_ptr, s.len(), i));
-            ptrs.push((m, i));
-        }
-        assert!(arena.chunks.len() >= 2, "expected multiple match chunks");
-
-        // Positive owns_match / get_match / get_match_mut across chunks + intact contents.
-        for &(m, expected_score) in &ptrs {
-            assert!(arena.owns_match(m));
-            assert_eq!(arena.get_match(m).unwrap().score, expected_score);
-            arena.get_match_mut(m).unwrap().score = expected_score + 1;
-            assert_eq!(arena.get_match(m).unwrap().score, expected_score + 1);
-        }
-
-        // Negative owns_match / get_match_mut cases: null and stack-allocated Match.
-        assert!(!arena.owns_match(ptr::null()));
-        assert!(arena.get_match_mut(ptr::null()).is_none());
-        let stack_match = dummy_match(ptr::null_mut(), 0, 99);
-        assert!(!arena.owns_match(&raw const stack_match));
-        assert!(arena.get_match_mut(&raw const stack_match).is_none());
-
-        arena.clear_with(|_| {});
-        assert_eq!(arena.chunks.len(), 1);
-        assert_eq!(arena.chunks[0].len(), 0);
-        // Previously owned pointers are no longer owned after clear().
-        assert!(!arena.owns_match(ptrs[0].0));
-    }
-
-    #[test]
-    fn live_match_reads_and_mutates_arena_entries_without_unsafe() {
-        match_arena_clear();
-        let fname = match_arena_alloc_cstr(b"src/lib.rs");
-        let abbr = match_arena_alloc_cstr(b"foo()");
-        let mut item = dummy_match(match_arena_alloc_cstr(b"foo"), 3, 7);
-        item.filename = fname;
-        item.display[0] = abbr;
-        let lm = match_arena_alloc_match(item);
-        assert_eq!(lm.get().score, 7);
-        lm.update(|m| m.score = 42);
-        assert_eq!(lm.get().score, 42);
-        lm.with_filename_bytes(|b| assert_eq!(b, b"src/lib.rs"));
-        lm.with_display_bytes(0, |b| assert_eq!(b, b"foo()"));
-        lm.with_display_bytes(1, |b| assert!(b.is_empty()));
-        match_arena_clear();
-    }
 
     #[test]
     fn prefix_eq_n_matches_strncmp_semantics() {
@@ -9742,44 +9165,30 @@ mod arena_tests {
         let state = CompleteRuntimeState::new();
         assert!(!state.has_popup_array());
 
-        let mut a = b"alpha\0".to_vec();
-        let mut b = b"beta\0".to_vec();
-        let mut c = b"gamma\0".to_vec();
-        let mk = |p: *mut u8| PopupItem {
-            text: p,
-            kind: ptr::null_mut(),
-            extra: ptr::null_mut(),
-            info: ptr::null_mut(),
-            source_index: 0,
-            abbreviation_highlight: 0,
-            kind_highlight: 0,
-        };
-        state.popup_items.borrow_mut().extend([
-            mk(a.as_mut_ptr()),
-            mk(b.as_mut_ptr()),
-            mk(c.as_mut_ptr()),
-        ]);
+        let menu = MenuItems::plain([&b"alpha"[..], b"beta", b"gamma"].into_iter());
+        let [alpha, beta, gamma] = [0, 1, 2].map(|index: usize| menu.items[index].text);
+        state.popup_items.replace(Some(Rc::new(menu)));
         state.popup_count.set(2);
         state.popup_active.set(true);
 
         assert!(state.has_popup_array());
-        assert_eq!(state.find_popup_match_index(b.as_ptr(), ptr::null()), 1);
-        assert_eq!(state.find_popup_match_index(ptr::null(), a.as_ptr()), 0);
-        // Respects `popup_count` bound (2), so index 2 is not matched.
-        assert_eq!(state.find_popup_match_index(c.as_ptr(), ptr::null()), -1);
+        assert_eq!(state.find_popup_match_index(beta, None), 1);
+        assert_eq!(state.find_popup_match_index(None, alpha), 0);
+        // Only the first `popup_count` lines count.
+        assert_eq!(state.find_popup_match_index(gamma, None), -1);
 
         state.release_popup_items();
         assert!(!state.has_popup_array());
-        assert!(state.popup_items.borrow().is_empty());
+        assert!(state.popup_items.borrow().is_none());
     }
 
     #[test]
     fn complete_runtime_state_match_and_window_cells_default_null() {
         let state = CompleteRuntimeState::new();
-        assert!(state.first_match.get().is_null());
-        assert!(state.curr_match.get().is_null());
-        assert!(state.shown_match.get().is_null());
-        assert!(state.old_match.get().is_null());
+        assert!(state.first_match.get().is_none());
+        assert!(state.curr_match.get().is_none());
+        assert!(state.shown_match.get().is_none());
+        assert!(state.old_match.get().is_none());
         assert!(state.curr_win.get().is_null());
         assert!(state.curr_buf.get().is_null());
         assert!(state.scan_window.get().is_none());

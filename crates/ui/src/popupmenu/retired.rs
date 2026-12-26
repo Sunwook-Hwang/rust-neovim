@@ -1,6 +1,6 @@
 //! Retired `popupmenu.c` (REOVIM_RUST_CORE): its C entry points live here.
 #![allow(non_upper_case_globals)]
-use crate::{input::complete::PopupItem, menu::ownership::Menu};
+use crate::menu::ownership::Menu;
 use core::ffi::c_void;
 
 // C entry points of the retired `popupmenu.c`, calling the Rust controllers directly.
@@ -21,13 +21,6 @@ macro_rules! entry {
         }
     };
 }
-entry!(
-    "pum_display",
-    pum_display,
-    (array: *mut PopupItem, size: i32, selected: i32, array_changed: bool, cmd_startcol: i32),
-    // SAFETY: C caller guarantees `array` holds `size` valid `PopupItem`s on the main thread.
-    unsafe { super::reovim_pum_display(array, size, selected, array_changed, cmd_startcol) }
-);
 entry!(safe "pum_redraw", pum_redraw, (), super::reovim_pum_redraw());
 entry!(
     "pum_set_info",

@@ -7,7 +7,6 @@ use crate::typed_refs::{
     WindowRef, WindowTag, buf, synblock, win,
 };
 use crate::value::TypedPayload;
-use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::sync::atomic::Ordering::Relaxed;
@@ -1392,7 +1391,7 @@ pub extern "C" fn reovim_did_set_mousescroll(args: &mut OptionSet<'_>) -> *const
         Err(parse::MousescrollError::DigitExpected) => c"E5080: Digit expected".as_ptr().cast(),
     }
 }
-option_cb!(reovim_did_set_complete, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_complete(args: &mut OptionSet<'_>) -> *const u8 {
     match parse::validate_complete(args.text().read().to_bytes()) {
         Ok(()) => {}
         Err(parse::CompleteError::IllegalChar(ch)) => {
@@ -1410,7 +1409,7 @@ option_cb!(reovim_did_set_complete, (args:&mut OptionSet<'_>) -> *const u8, {
         return illegal_char_after_error(args.error, b'F');
     }
     ptr::null()
-});
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ShadaError {
     IllegalChar(u8),

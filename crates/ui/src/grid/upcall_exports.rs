@@ -9,7 +9,9 @@ use crate::terminal as term;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
+use reovim_base::menu_items::MenuItems;
 use reovim_state::typed_refs::LiveWindow;
+use std::rc::Rc;
 macro_rules! upcall_export {
     // Scalar arguments and safe `$body` returning a raw pointer (returning a pointer without
     // dereferencing it is safe; `assert_scalar` excludes raw pointer return types).
@@ -131,7 +133,6 @@ upcall_export!(
     (),
     pum::reovim_pum_redraw()
 );
-upcall_export!(reovim_upcall_l6g_pum_display, (array: *mut c_void, size: i32, selected: i32, changed: bool, start: i32), pum::retired::pum_display(array.cast(), size, selected, changed, start));
 upcall_export!(reovim_upcall_l6g_pum_set_event_info, (dict: *mut Dict), pum::reovim_pum_set_event_info(dict.as_mut()));
 upcall_export!(reovim_upcall_l6g_pum_make_popup, (path: *const u8, use_mouse_pos: i32), pum::retired::pum_make_popup(path, use_mouse_pos));
 upcall_export!(
@@ -172,6 +173,15 @@ upcall_export!(
     term::retired::c_terminal_check_refresh()
 );
 
+#[unsafe(export_name = "reovim_upcall_l6g_pum_display")]
+pub fn reovim_upcall_l6g_pum_display(
+    items: Rc<MenuItems>,
+    selected: i32,
+    changed: bool,
+    start: i32,
+) {
+    pum::reovim_pum_display(items, selected, changed, start);
+}
 #[unsafe(export_name = "reovim_upcall_l6g_window_line_start")]
 pub fn reovim_upcall_l6g_window_line_start(win: LiveWindow<'_>, row: i32) {
     crate::screen::start_window_grid_line(win, row);

@@ -125,10 +125,10 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as all_redraw;
     host_forward!(completion_grid_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts);
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear as cmdline_popup_check_clear;
-    host_forward!(popup_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear);
-    host_forward!(popup_height() -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height);
-    host_forward!(popup_undisplay(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
-    host_forward!(cmdwin_hide_popup(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
+    pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear as popup_clear;
+    pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height as popup_height;
+    pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as popup_undisplay;
+    pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as cmdwin_hide_popup;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
     host_forward!(fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str);
     host_forward!(call fuzzy_string_convert(fuzzy: *mut crate::value::abi_types::FuzzyString, matches: *mut *mut *mut u8, count: i32, functions: bool) => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches( fuzzy.cast(), matches, count, functions, ));

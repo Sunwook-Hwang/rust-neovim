@@ -21,6 +21,7 @@ use core::{
 use reovim_base::command_text::EnteredText;
 use reovim_base::expand::{self, Expand};
 use reovim_base::found_names::{FoundNames, NameMatches};
+use reovim_base::menu_items::MenuItems;
 use reovim_base::paths;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 use std::borrow::Cow;
@@ -1255,7 +1256,7 @@ impl LuaNameCache {
 thread_local! {
     /// The popup menu of command-line completion, `None` while there is none. A menu can have
     /// no entries: an external UI is shown an empty one, which must be removed like any other.
-    static CMDLINE_PUM: RefCell<Option<(Rc<FoundNames>, Vec<PopupItem>)>> = const { RefCell::new(None) };
+    static CMDLINE_PUM: RefCell<Option<Rc<MenuItems>>> = const { RefCell::new(None) };
     static LUA_NAME_CACHE: RefCell<LuaNameCache> = const { RefCell::new(LuaNameCache::new()) };
 }
 
@@ -1430,7 +1431,6 @@ fn named<'n>(
     found
 }
 
-pub use crate::value::abi_types::PopupItem;
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct CompletionRuntime {
@@ -1441,13 +1441,8 @@ pub struct CompletionRuntime {
 }
 safe_export!(reovim_cmdline_pum_create, (line:&CommandLine,xp:&Expand,found:Rc<FoundNames>,show_tail:bool,no_select:bool) -> (), {
     let state = crate::completion::retired::reovim_completion_runtime();
-    let items = found.names().map(|name| PopupItem{
-        text:shown_name(name,show_tail).as_ptr().cast_mut().cast(),
-        kind:ptr::null_mut(),extra:ptr::null_mut(),info:ptr::null_mut(),
-        source:0,abbr_highlight:-1,kind_highlight:-1,
-    }).collect();
-    // The items point into the names, which the menu keeps.
-    CMDLINE_PUM.set(Some((found,items)));
+    let names = found.names().map(|name| shown_name(name,show_tail).to_bytes());
+    CMDLINE_PUM.set(Some(Rc::new(MenuItems::plain(names))));
     let mut position = xp.start().unwrap_or(0);
     if show_tail { position += tail_start(line.text().get(position..).unwrap_or_default(),no_select); }
     let position = position as i32;
@@ -1460,10 +1455,8 @@ fn cmdline_pum_exists() -> bool {
 safe_export!(reovim_cmdline_pum_display, (changed:bool) -> (), {
     let state = crate::completion::retired::reovim_completion_runtime();
     // The borrow ends before the call: a UI callback may come back here.
-    let (items,size) = CMDLINE_PUM.with_borrow(|menu| {
-        menu.as_ref().map_or((ptr::null(),0), |(_,items)| (items.as_ptr(),items.len() as i32))
-    });
-    crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(items.cast_mut().cast(),size,*state.selected,changed,*state.column);
+    let items = CMDLINE_PUM.with_borrow(|menu| menu.clone().unwrap_or_default());
+    crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(items,*state.selected,changed,*state.column);
 });
 safe_export!(reovim_cmdline_pum_active, () -> bool, {
     crate::options::host::popup_visible() && cmdline_pum_exists()

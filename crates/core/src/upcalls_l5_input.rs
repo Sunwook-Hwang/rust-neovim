@@ -86,7 +86,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_compl_find_line_end(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l5i_compl_find_word_start(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l5i_compl_find_word_end(a: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l5i_compl_set_cpt_callbacks(flags: N) -> N;
+    pub safe fn reovim_upcall_l5i_compl_set_cpt_callbacks(flags: N) -> N;
     pub fn reovim_upcall_l5i_compl_set_buflocal_cpt(a: V);
     pub fn reovim_upcall_l5i_compl_set_buflocal_cfu(a: V);
     pub fn reovim_upcall_l5i_compl_set_buflocal_ofu(a: V);
