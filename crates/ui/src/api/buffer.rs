@@ -1337,7 +1337,7 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
         let (bytes, uncounted) = memline::deleted_bytes(b, text);
         bytes + large_file::old_sizes(b, uncounted)
     });
-    let virt_blocks = b.read(buf_fields::MARKTREE_META_ROOT)[0];
+    let virt_blocks = b.extmark_meta()[0];
     let old = b.read(buf_fields::U_CURHEAD);
     let u = if old.is_null() {
         b.read(buf_fields::U_NEWHEAD)

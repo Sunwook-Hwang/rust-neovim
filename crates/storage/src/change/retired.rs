@@ -1,6 +1,6 @@
 //! L2 upcall bridge and typed host-global keys for `reovim_storage::change`.
 #![allow(non_upper_case_globals, non_snake_case)]
-use reovim_base::typed_refs::{LiveBuffer, buf};
+use reovim_base::typed_refs::LiveBuffer;
 
 pub(super) use crate::upcalls::{
     reovim_autocmd_fire, reovim_upcall_feat_fold_has_any_folding as has_folding,
@@ -71,12 +71,7 @@ const K_MT_META_INLINE: usize = 0;
 const K_MT_META_LINES: usize = 1;
 
 pub(super) fn metadata(buffer: LiveBuffer<'_>, kind: i32) -> u32 {
-    let tree_ptr = buffer
-        .field_ptr(buf::MARKTREE)
-        .cast::<crate::marktree::Tree>();
-    // SAFETY: `LiveBuffer` guarantees `buffer` is a live `buf_T` with an initialized `marktree::Tree`.
-    let tree = unsafe { &*tree_ptr };
-    tree.meta[if kind == 0 {
+    buffer.extmark_meta()[if kind == 0 {
         K_MT_META_LINES
     } else {
         K_MT_META_INLINE

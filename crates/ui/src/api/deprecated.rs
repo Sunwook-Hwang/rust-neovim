@@ -142,17 +142,12 @@ fn highlight(
             end = 0;
             end_line += 1;
         }
-        let decor = decoration::InlineDecoration {
-            ext: false,
-            data: decoration::InlineData {
-                highlight: decoration::InlineHighlight {
-                    flags: 0,
-                    priority: 0x1000,
-                    highlight: group,
-                    conceal_char: 0,
-                },
-            },
-        };
+        let decor = decoration::InlineDecoration::Highlight(decoration::InlineHighlight {
+            flags: 0,
+            priority: 0x1000,
+            highlight: group,
+            conceal_char: 0,
+        });
         let mark = crate::extmark::NewMark {
             start: (line as i32, start as i32),
             end: Some((end_line, end as i32)),
@@ -190,7 +185,7 @@ fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error
     // SAFETY: `buf` is a live `buf_T`, virt-text allocation and `extmark_set` run on the main thread.
     unsafe {
         let buf_ptr = buf.as_ptr();
-        let existing = decoration::reovim_decor_find_virttext(buf_ptr, line as i32, ns as u64);
+        let existing = decoration::decor_find_virttext(buf, line as i32, ns as u64);
         if !existing.is_null() {
             decoration::reovim_clear_virttext(ptr::addr_of_mut!((*existing).data.text));
             (*existing).data.text = text;
@@ -200,14 +195,9 @@ fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error
         let vt = allocation::reovim_xcalloc(1, mem::size_of::<VirtText>()).cast::<VirtText>();
         (*vt).data.text = text;
         (*vt).width = width;
-        let decor = decoration::InlineDecoration {
-            ext: true,
-            data: decoration::InlineData {
-                ext: decoration::ExtDecoration {
-                    sign_index: u32::MAX,
-                    virtual_text: vt,
-                },
-            },
+        let decor = decoration::InlineDecoration::Ext {
+            sign_index: u32::MAX,
+            virtual_text: vt,
         };
         let mark = crate::extmark::NewMark {
             start: (line as i32, 0),

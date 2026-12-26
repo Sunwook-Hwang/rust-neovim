@@ -13,12 +13,14 @@ use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use crate::arena::{self, BufferId, SlotArena, report_stale};
 use crate::buffer_marks::{BufferMark, BufferMarks};
 use crate::change_list::{ChangeList, ExtraFields, Newest};
 use crate::handle_index::HandleIndex;
 use crate::line_shift::LineShift;
+use crate::marktree::{META_COUNT, Tree};
 use crate::typed_refs::{
     self, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     WindowRef, WindowTag, buf, win,
@@ -57,6 +59,7 @@ struct BufferState {
     owner: Cell<Option<BufferId>>,
     changes: RefCell<ChangeList>,
     marks: RefCell<BufferMarks>,
+    extmarks: RefCell<Extmarks>,
     /// The windows that show this buffer and are in the window list of a tab page. `b_nwindows` counts
     /// less while a window closes.
     windows: RefCell<WindowList>,
@@ -74,6 +77,7 @@ impl BufferState {
             owner,
             changes,
             marks,
+            extmarks,
             windows,
         } = self;
         for window in windows.borrow_mut().windows.drain(..) {
@@ -82,7 +86,16 @@ impl BufferState {
         owner.take();
         changes.take();
         marks.borrow_mut().clear();
+        extmarks.take();
     }
+}
+
+/// The extended marks of a buffer.
+#[derive(Default)]
+pub struct Extmarks {
+    pub tree: Tree,
+    /// The namespaces that have set marks in the buffer, each with the highest mark id it was given.
+    pub namespaces: BTreeMap<u32, u32>,
 }
 
 std::thread_local! {
@@ -172,6 +185,26 @@ impl LiveBuffer<'_> {
             report_stale("buffer state used", id);
         }
         access(&BufferState::default())
+    }
+
+    /// Runs `access` on the extended marks; it must not call anything that looks at them.
+    #[inline]
+    #[track_caller]
+    pub fn with_extmarks<R>(self, access: impl FnOnce(&Extmarks) -> R) -> R {
+        self.with_state(|state| access(&state.extmarks.borrow()))
+    }
+
+    /// How many extended marks of each kind of `marktree::META_FLAGS` the buffer has.
+    #[inline]
+    #[track_caller]
+    pub fn extmark_meta(self) -> [u32; META_COUNT] {
+        self.with_extmarks(|marks| marks.tree.meta())
+    }
+
+    #[inline]
+    #[track_caller]
+    pub fn has_extmarks(self) -> bool {
+        self.with_extmarks(|marks| !marks.tree.is_empty())
     }
 
     /// The change list, oldest entry first. The marks still belong to the buffer.
@@ -359,6 +392,14 @@ impl LiveWindowMut<'_> {
 }
 
 impl LiveBufferMut<'_> {
+    /// Runs `change` on the extended marks; it must not call anything that looks at them.
+    #[inline]
+    #[track_caller]
+    pub fn with_extmarks_mut<R>(&mut self, change: impl FnOnce(&mut Extmarks) -> R) -> R {
+        self.as_ref()
+            .with_state(|state| change(&mut state.extmarks.borrow_mut()))
+    }
+
     #[track_caller]
     fn with_changes<R>(&mut self, access: impl FnOnce(&mut ChangeList) -> R) -> R {
         self.as_ref()

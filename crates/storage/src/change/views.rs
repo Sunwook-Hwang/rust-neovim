@@ -4,7 +4,6 @@ use super::*;
 use reovim_base::typed_refs::LiveWindow;
 
 // `buf_T` / `MarkTree` field offsets and `UPD_VALID`.
-pub const B_MARKTREE: usize = buf::MARKTREE.offset();
 pub(super) const UPD_VALID: i32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +49,7 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
     // SAFETY: Caller guarantees `b` is a live `buf_T` with initialized modification region and marktree.
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(b).as_live();
-        if extra != 0
-            && (*buf_ref
-                .field_ptr(buf::MARKTREE)
-                .cast::<crate::marktree::Tree>())
-            .key_count
-                > 0
-        {
+        if extra != 0 && buf_ref.has_extmarks() {
             end += 1 + i32::from(extra < 0 && retired::metadata(buf_ref, 0) != 0);
         }
         let next = update_mod_region(

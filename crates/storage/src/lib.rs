@@ -2,9 +2,6 @@
 #![allow(clippy::missing_safety_doc, clippy::new_without_default)]
 
 pub(crate) use reovim_base::allocation;
-pub(crate) mod decoration {
-    pub(crate) use reovim_base::api_string::ApiString;
-}
 pub(crate) mod ffi {
     pub(crate) use reovim_base::libc_ext;
 }
@@ -15,13 +12,8 @@ pub(crate) mod foundations {
 pub(crate) mod startup {
     pub(crate) use reovim_base::globals_retired;
 }
-pub(crate) mod garray {
-    pub(crate) use reovim_base::array_host::GArray;
-    pub(crate) use reovim_base::garray::ga_free;
-
-    pub(crate) use crate::upcalls::ga_concat_len as reovim_ga_concat_len;
-}
-pub(crate) use reovim_base::{maps, unicode, utf8};
+pub use reovim_base::marktree;
+pub(crate) use reovim_base::{unicode, utf8};
 
 pub mod change;
 pub mod chunk_index;
@@ -38,7 +30,6 @@ pub mod filesystem_descriptors;
 pub mod highlight_init_tables;
 pub mod large_file;
 pub mod linematch;
-pub mod marktree;
 pub mod memfile;
 pub mod memline;
 pub mod parallel_search;

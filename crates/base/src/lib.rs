@@ -81,6 +81,7 @@ pub mod live_state;
 pub mod logging_records;
 pub mod main_stack;
 pub mod maps;
+pub mod marktree;
 pub mod memory_retired;
 pub mod menu_items;
 pub mod message_kind;

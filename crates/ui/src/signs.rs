@@ -305,11 +305,11 @@ pub(crate) fn sign_display_name(sign: &SignHighlight) -> Option<&[u8]> {
 }
 
 fn tree_has_signs(tree: &crate::marktree::Tree) -> bool {
-    tree.meta[2].wrapping_add(tree.meta[3]) != 0
+    tree.meta()[2].wrapping_add(tree.meta()[3]) != 0
 }
 
 pub(crate) fn buf_has_signs(buffer: BufferRef) -> bool {
-    with_buf_tree(buffer, |t| tree_has_signs(t))
+    with_buf_tree(buffer, tree_has_signs)
 }
 
 pub(crate) fn sign_cmd_idx_bytes(word: &[u8]) -> i32 {
@@ -725,14 +725,10 @@ pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut value::ListM
         out.append_number(result);
     }
 }
-fn with_buf_tree<R>(buffer: BufferRef, f: impl FnOnce(&mut crate::marktree::Tree) -> R) -> R {
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized inline `MARKTREE` on the main editor thread.
-    let tree_ref = unsafe {
-        &mut *buffer
-            .field(reovim_state::typed_refs::buf::MARKTREE)
-            .cast::<crate::marktree::Tree>()
-    };
-    f(tree_ref)
+fn with_buf_tree<R>(buffer: BufferRef, f: impl FnOnce(&crate::marktree::Tree) -> R) -> R {
+    // SAFETY: `buffer` is a live `BufferRef` on the main editor thread.
+    let buffer = unsafe { buffer.as_live() };
+    buffer.with_extmarks(|marks| f(&marks.tree))
 }
 
 fn lookup_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> crate::marktree::Key {
@@ -744,8 +740,7 @@ fn lookup_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> crate::marktree::Key
 
 /// The sign item of a placed sign mark (`is_sign(mark)`).
 pub(crate) fn placed_sign(mark: crate::marktree::Key) -> SignHighlight {
-    crate::decoration::decor_sign(crate::extmark::decor(mark))
-        .expect("sign mark names a live sign item")
+    crate::decoration::decor_sign(mark.decor).expect("sign mark names a live sign item")
 }
 
 pub(crate) fn is_sign(mark: crate::marktree::Key) -> bool {
@@ -789,14 +784,9 @@ pub(crate) fn buf_set_sign(
             url: ptr::null(),
         };
         let index = crate::decoration::reovim_decor_put_sh(sign);
-        let decor = crate::decoration::InlineDecoration {
-            ext: true,
-            data: crate::decoration::InlineData {
-                ext: crate::decoration::ExtDecoration {
-                    sign_index: index,
-                    virtual_text: ptr::null_mut(),
-                },
-            },
+        let decor = crate::decoration::InlineDecoration::Ext {
+            sign_index: index,
+            virtual_text: ptr::null_mut(),
         };
         let flags = if sp.text[0] != 0 { 1 << 9 } else { 0 }
             | if sp.line != 0 || sp.number != 0 || sp.cursorline != 0 {
@@ -916,7 +906,7 @@ pub(crate) fn buf_delete_signs(
 /// `:sign unplace` may delete: every one when `atline` is 0, else those covering line `atline`
 /// (marks overlapping it plus marks starting on it). `None` when the overlap walk finds no tree.
 fn deletable_sign_marks(
-    t: &mut crate::marktree::Tree,
+    t: &crate::marktree::Tree,
     ns: i64,
     id: i32,
     atline: i32,
@@ -938,7 +928,7 @@ fn deletable_sign_marks(
     } else {
         itr_get(t, 0, 0, &mut itr);
     }
-    while !itr.node.is_null() {
+    while !itr.is_end(t) {
         let mark = itr_current(t, &itr);
         if row != 0 && mark.pos.row > row {
             break;
@@ -1065,7 +1055,7 @@ fn buffer_sign_marks(buffer: BufferRef, line: i32, id: i32, ns: i64) -> Vec<crat
         let mut itr = crate::marktree::Iter::default();
         if crate::marktree::has_invalidated_mark() {
             itr_get(t, start_row, 0, &mut itr);
-            while !itr.node.is_null() {
+            while !itr.is_end(t) {
                 let mark = itr_current(t, &itr);
                 if line != 0 && mark.pos.row >= line {
                     break;

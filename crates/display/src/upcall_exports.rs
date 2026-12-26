@@ -169,15 +169,15 @@ e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -
     crate::decoration::with_decor_state(|state| state.spell)
 });
 e!(reovim_upcall_l3_decor_state_push, () -> V, {
-    let state = crate::startup::globals_retired::decor_state.get().cast::<crate::decoration::DecorState>();
-    let saved = Box::new(core::mem::take(&mut *state));
-    Box::into_raw(saved).cast()
+    let saved = crate::decoration::with_decor_state(core::mem::take);
+    Box::into_raw(Box::new(saved)).cast()
 });
 e!(reovim_upcall_l3_decor_state_pop, (saved: V), {
-    let state = crate::startup::globals_retired::decor_state.get().cast::<crate::decoration::DecorState>();
-    crate::decoration_lifecycle::reovim_decor_state_free(&mut *state);
-    let boxed = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
-    *state = *boxed;
+    let saved = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
+    crate::decoration::with_decor_state(|state| {
+        crate::decoration_lifecycle::reovim_decor_state_free(state);
+        *state = *saved;
+    });
 });
 
 // L4 display (`decoration`) upcall exports.

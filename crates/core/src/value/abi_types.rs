@@ -484,22 +484,7 @@ pub struct UiClientHandler {
     pub function: Option<unsafe extern "C" fn(crate::script::api_object::ApiArray)>,
 }
 
-// --- decoration (`NativeVec`, `VirtChunk`) ---
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NativeVec<T> {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut T,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VirtChunk {
-    pub text: *mut u8,
-    pub highlight: i32,
-}
+pub use reovim_base::marktree::decor::{NativeVec, VirtChunk};
 
 // --- L6 `api::autocmd` (`Pattern`, `Command`, `Commands`) ---
 

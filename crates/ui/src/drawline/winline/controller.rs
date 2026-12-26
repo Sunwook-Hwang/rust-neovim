@@ -329,13 +329,10 @@ pub(crate) fn reovim_win_line(
             .as_ref()
             .map_or(&ZERO_TERMINAL_ATTRS[..], WinlineTerminalScratch::as_slice);
         let terminal_attrs_ptr = terminal_attrs_slice.as_ptr();
-        let tree = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-            w,
-            crate::value::window::WIN_BUFFER,
-        ))
-        .field(reovim_state::typed_refs::buf::MARKTREE)
-        .cast::<crate::marktree::Tree>();
-        let inline = !foldtext && (*tree).meta[INLINE_META] > 0;
+        let inline = !foldtext
+            && LiveWindow::from_raw(w)
+                .and_then(LiveWindow::buffer)
+                .is_some_and(|buffer| buffer.extmark_meta()[INLINE_META] > 0);
         let mut virtual_index = -1;
         let mut virtual_flags = 0;
         let mut previous_column = -1;

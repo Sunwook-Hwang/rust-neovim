@@ -182,7 +182,7 @@ pub(crate) fn line_above(
         if line <= 1 {
             break;
         }
-        left += i32::from(skip_conceal && conceal_line(&Decorations, window, line - 1, true));
+        left += i32::from(skip_conceal && conceal_line(window, line - 1, true));
         if left > 0 || !opens {
             line = fold_start(line);
         }
@@ -211,7 +211,7 @@ pub(crate) fn line_below(
         if line >= line_count {
             break;
         }
-        left += i32::from(skip_conceal && conceal_line(&Decorations, window, line - 1, true));
+        left += i32::from(skip_conceal && conceal_line(window, line - 1, true));
     }
     line.min(line_count)
 }
@@ -265,5 +265,5 @@ pub fn reovim_cursor_down(count: i32, update_topline: bool) -> bool {
 }
 
 pub(crate) use crate::cursor::viewport::reovim_adjust_skipcol as adjust_skip;
-use reovim_display::decoration::{Decorations, conceal_line};
+use reovim_display::decoration::conceal_line;
 use reovim_display::decoration_lifecycle::lines_concealed;

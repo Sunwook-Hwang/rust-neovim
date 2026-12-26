@@ -1,5 +1,8 @@
-//! Mark-tree positions, metadata and intersection storage retain the Native ABI.
-//! Production entry points share direct Rust traversal, mutation and intersection helpers.
+//! The extended marks of a buffer, in a B-tree whose keys are relative to the key before their node.
+//!
+//! The tree owns its nodes in an arena and names them by [`NodeId`]; [`Iter`] names a place in it. A
+//! tree has a new stamp after every change, and an iterator is only used with the stamp it was made
+//! for: one from before a change stands nowhere, and the caller looks the mark up again.
 // The tree algorithm derives from the kbtree/Neovim implementation; see
 // neovim/src/nvim/marktree.c for its BSD and Apache copyright notices.
 /*
@@ -34,19 +37,15 @@ Changes done by by the neovim project follow the Apache v2 license available
 at the repo root.
 
 */
-pub mod abi;
+pub mod decor;
 pub mod inspection;
 pub mod iterator;
 pub mod mutation;
-pub mod retired;
-use crate::{
-    allocation::{self},
-    maps::{self, Map},
-};
-use core::{
-    mem, ptr,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::hash::{BuildHasherDefault, Hasher};
+use core::ops::{Index, IndexMut};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use decor::InlineDecoration;
+use std::collections::HashMap;
 static HAS_INVALIDATED_MARK: AtomicBool = AtomicBool::new(false);
 
 #[inline]
@@ -67,42 +66,19 @@ pub const PAIRED: u16 = 4;
 pub const INVALID: u16 = 64;
 pub const RIGHT: u16 = 1 << 14;
 pub const LAST: u16 = 1 << 15;
-#[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pos {
     pub row: i32,
     pub col: i32,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InlineHighlight {
-    pub flags: u16,
-    pub priority: u16,
-    pub id: i32,
-    pub conceal: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union DecorData {
-    pub highlight: InlineHighlight,
-    pub words: [u64; 2],
-}
-impl Default for DecorData {
-    #[inline]
-    fn default() -> Self {
-        Self { words: [0, 0] }
-    }
-}
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Key {
     pub pos: Pos,
     pub namespace: u32,
     pub id: u32,
     pub flags: u16,
-    pub decor: DecorData,
+    pub decor: InlineDecoration,
 }
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Pair {
     pub start: Key,
@@ -333,61 +309,314 @@ impl Intersection {
         d.extend_from_slice(&d_out);
     }
 }
-#[repr(C)]
-pub struct Inner {
-    pub children: [*mut Node; 20],
-    pub meta: [[u32; META_COUNT]; 20],
+/// Names a node of the tree it was taken from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NodeId(u32);
+
+impl NodeId {
+    /// No node: no arena has a slot for it.
+    const NONE: Self = Self(u32::MAX);
+
+    #[inline(always)]
+    fn is_none(self) -> bool {
+        self == Self::NONE
+    }
 }
-#[repr(C)]
-pub struct Node {
-    pub count: i32,
-    pub level: i16,
-    pub parent_index: i16,
-    pub intersect: Intersection,
-    pub parent: *mut Node,
-    pub keys: [Key; 19],
-    pub inner: [Inner; 0],
+
+/// The most levels a tree has.
+const MAX_DEPTH: usize = 20;
+/// The most keys a node has.
+const MAX_KEYS: usize = 2 * BRANCH - 1;
+
+/// What only a node with children has.
+struct Inner {
+    children: [NodeId; MAX_KEYS + 1],
+    /// The metadata of each child with everything below it.
+    meta: [[u32; META_COUNT]; MAX_KEYS + 1],
 }
-#[repr(C)]
+
+pub(crate) struct Node {
+    count: i32,
+    /// 0 for a leaf.
+    level: i16,
+    parent_index: i16,
+    parent: NodeId,
+    intersect: Intersection,
+    /// `Some` when `level` is not 0.
+    inner: Option<Box<Inner>>,
+    keys: [Key; MAX_KEYS],
+}
+
+impl Node {
+    fn new(level: i16) -> Self {
+        Self {
+            count: 0,
+            level,
+            parent_index: 0,
+            parent: NodeId::NONE,
+            intersect: Intersection::new(),
+            inner: (level != 0).then(|| {
+                Box::new(Inner {
+                    children: [NodeId::NONE; MAX_KEYS + 1],
+                    meta: [[0; META_COUNT]; MAX_KEYS + 1],
+                })
+            }),
+            keys: [Key::default(); MAX_KEYS],
+        }
+    }
+
+    #[inline(always)]
+    fn keys(&self) -> &[Key] {
+        &self.keys[..self.count as usize]
+    }
+
+    #[inline(always)]
+    fn inner(&self) -> &Inner {
+        self.inner.as_ref().expect("a leaf has no children")
+    }
+
+    #[inline(always)]
+    fn inner_mut(&mut self) -> &mut Inner {
+        self.inner.as_mut().expect("a leaf has no children")
+    }
+
+    #[inline(always)]
+    fn child(&self, index: usize) -> NodeId {
+        self.inner().children[index]
+    }
+
+    /// The metadata of the keys of the node and of everything below it.
+    fn describe_meta(&self) -> [u32; META_COUNT] {
+        let children = match &self.inner {
+            Some(inner) => &inner.meta[..=self.count as usize],
+            None => &[],
+        };
+        meta_accumulate_node(self.keys(), children)
+    }
+}
+
+/// Spreads the bits of the one `u64` that names a mark: nothing outside chooses the ids to collide.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    #[inline]
+    fn write_u64(&mut self, id: u64) {
+        let product = id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = product ^ (product >> 32);
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(self.0 ^ u64::from(byte));
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The nodes of a tree, and in which of them each key is.
+pub(crate) struct Nodes {
+    root: NodeId,
+    nodes: Vec<Node>,
+    /// The slots of `nodes` that are not in the tree.
+    free: Vec<NodeId>,
+    places: HashMap<u64, NodeId, BuildHasherDefault<IdHasher>>,
+}
+
+impl Default for Nodes {
+    /// The nodes of a tree without keys: an empty root.
+    fn default() -> Self {
+        let mut nodes = Self {
+            root: NodeId::NONE,
+            nodes: Vec::new(),
+            free: Vec::new(),
+            places: HashMap::default(),
+        };
+        nodes.root = nodes.alloc(0);
+        nodes
+    }
+}
+
+impl Index<NodeId> for Nodes {
+    type Output = Node;
+
+    #[inline(always)]
+    fn index(&self, id: NodeId) -> &Node {
+        &self.nodes[id.0 as usize]
+    }
+}
+
+impl IndexMut<NodeId> for Nodes {
+    #[inline(always)]
+    fn index_mut(&mut self, id: NodeId) -> &mut Node {
+        &mut self.nodes[id.0 as usize]
+    }
+}
+
+impl Nodes {
+    fn alloc(&mut self, level: i16) -> NodeId {
+        if let Some(id) = self.free.pop() {
+            self[id] = Node::new(level);
+            return id;
+        }
+        let id = NodeId(self.nodes.len() as u32);
+        self.nodes.push(Node::new(level));
+        id
+    }
+
+    /// Takes `id`, which nothing links to any more, out of the tree.
+    fn free(&mut self, id: NodeId) {
+        let node = &mut self[id];
+        node.count = 0;
+        node.intersect = Intersection::new();
+        node.inner = None;
+        self.free.push(id);
+    }
+
+    #[inline]
+    fn two(&mut self, a: NodeId, b: NodeId) -> (&mut Node, &mut Node) {
+        let [a, b] = self
+            .nodes
+            .get_disjoint_mut([a.0 as usize, b.0 as usize])
+            .expect("two different nodes of the tree");
+        (a, b)
+    }
+
+    /// Notes that `key` is in `node`.
+    #[inline]
+    fn place(&mut self, key: &Key, node: NodeId) {
+        self.places.insert(lookup_key(key), node);
+    }
+
+    /// The node with the key named `id`.
+    #[inline]
+    fn find(&self, id: u64) -> Option<NodeId> {
+        self.places.get(&id).copied()
+    }
+
+    /// Makes `child` the child of `parent` at `index`.
+    #[inline]
+    fn link(&mut self, parent: NodeId, index: usize, child: NodeId) {
+        self[parent].inner_mut().children[index] = child;
+        self.set_parent(child, parent, index);
+    }
+
+    #[inline]
+    fn set_parent(&mut self, child: NodeId, parent: NodeId, index: usize) {
+        let child = &mut self[child];
+        child.parent = parent;
+        child.parent_index = index as i16;
+    }
+}
+
+/// The marks of one buffer.
+#[derive(Default)]
 pub struct Tree {
-    pub root: *mut Node,
-    pub meta: [u32; META_COUNT],
-    pub key_count: usize,
-    pub node_count: usize,
-    pub index: Map,
+    /// `None` while there never was a mark, which is most buffers.
+    nodes: Option<Box<Nodes>>,
+    meta: [u32; META_COUNT],
+    key_count: usize,
+    /// See [`Self::changed`].
+    stamp: u64,
 }
-#[repr(C)]
+
+impl Tree {
+    /// How many marks of each kind of [`META_FLAGS`] there are.
+    #[inline]
+    pub fn meta(&self) -> [u32; META_COUNT] {
+        self.meta
+    }
+
+    /// How many keys there are: one for a mark, two for a mark with an end.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.key_count
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.key_count == 0
+    }
+
+    /// Ends every iterator there is: no tree has or had the stamp that this one gets.
+    #[inline]
+    fn changed(&mut self) {
+        static STAMPS: AtomicU64 = AtomicU64::new(1);
+        self.stamp = STAMPS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The nodes for a change at `itr`, `None` when it stands nowhere.
+    #[inline]
+    fn nodes_at(&mut self, itr: &Iter) -> Option<&mut Nodes> {
+        if itr.is_end(self) {
+            return None;
+        }
+        self.nodes.as_deref_mut()
+    }
+}
+
 #[derive(Clone, Copy, Default)]
-pub struct Step {
-    pub old_col: i32,
-    pub index: i32,
+struct Step {
+    old_col: i32,
+    index: i32,
 }
-#[repr(C)]
+
+/// A place in a [`Tree`]. It stands nowhere once the tree has changed in any other way than by the
+/// call that was given this iterator.
 #[derive(Clone, Copy)]
 pub struct Iter {
-    pub pos: Pos,
-    pub level: i32,
-    pub node: *mut Node,
-    pub index: i32,
-    pub steps: [Step; 20],
-    pub intersect_index: usize,
-    pub intersect_pos: Pos,
-    pub intersect_node_pos: Pos,
+    pos: Pos,
+    level: i32,
+    node: NodeId,
+    index: i32,
+    steps: [Step; MAX_DEPTH],
+    intersect_index: usize,
+    intersect_pos: Pos,
+    intersect_node_pos: Pos,
+    /// The stamp of the tree that the iterator belongs to.
+    stamp: u64,
+}
+
+impl Iter {
+    /// Stands nowhere, in no tree.
+    pub const END: Self = Self {
+        pos: Pos { row: 0, col: 0 },
+        level: 0,
+        node: NodeId::NONE,
+        index: 0,
+        steps: [Step {
+            old_col: 0,
+            index: 0,
+        }; MAX_DEPTH],
+        intersect_index: 0,
+        intersect_pos: Pos { row: 0, col: 0 },
+        intersect_node_pos: Pos { row: 0, col: 0 },
+        stamp: 0,
+    };
 }
 
 impl Default for Iter {
     #[inline]
     fn default() -> Self {
-        Self {
-            pos: Pos::default(),
-            level: 0,
-            node: ptr::null_mut(),
-            index: 0,
-            steps: [Step::default(); 20],
-            intersect_index: 0,
-            intersect_pos: Pos::default(),
-            intersect_node_pos: Pos::default(),
-        }
+        Self::END
+    }
+}
+
+impl Iter {
+    /// Whether the iterator is past the last mark, or from before a change of `tree`.
+    #[inline(always)]
+    pub fn is_end(&self, tree: &Tree) -> bool {
+        self.node.is_none() || self.stamp != tree.stamp
+    }
+
+    /// Whether `tree` has not changed since the iterator was set to a place in it.
+    #[inline]
+    pub fn is_current(&self, tree: &Tree) -> bool {
+        self.stamp == tree.stamp
     }
 }
 
@@ -398,20 +627,13 @@ pub fn invalid_key() -> Key {
         namespace: 0,
         id: 0,
         flags: 0,
-        decor: DecorData {
-            highlight: InlineHighlight {
-                flags: 0,
-                priority: 0x1000,
-                id: 0,
-                conceal: 0,
-            },
-        },
+        decor: InlineDecoration::Highlight(decor::InlineHighlight::NONE),
     }
 }
 pub fn lookup_id(namespace: u32, id: u32, end: bool) -> u64 {
     (namespace as u64) << 33 | (id << 1) as u64 | u64::from(end)
 }
-pub fn lookup_key(key: Key) -> u64 {
+pub fn lookup_key(key: &Key) -> u64 {
     lookup_id(key.namespace, key.id, key.flags & END != 0)
 }
 pub fn pos_leq(a: Pos, b: Pos) -> bool {
@@ -749,126 +971,29 @@ pub fn meta_apply_delta(
     }
 }
 
-#[inline]
-pub(crate) fn marktree_getp_aux_ref(node: &Node, key: &Key) -> i32 {
-    search_keys(&node.keys[..node.count as usize], key).0
-}
-
-/// Returns the trailing `Inner` pointer of an internal node.
-pub(crate) fn inner(node: *mut Node) -> *mut Inner {
-    // SAFETY: Caller guarantees `node` is an internal node allocated with trailing `Inner`.
-    unsafe { ptr::addr_of_mut!((*node).inner).cast() }
-}
-
-pub(crate) fn id2node(tree: &mut Tree, id: u64) -> *mut Node {
-    // SAFETY: `tree` is a valid mutable `Tree` whose `index` map stores `*mut Node` values keyed by `u64`.
-    unsafe {
-        let value = maps::reovim_map_ref(
-            &mut tree.index,
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<*mut Node>(),
-            ptr::null_mut(),
-        );
-        if value.is_null() {
-            ptr::null_mut()
-        } else {
-            *value.cast::<*mut Node>()
-        }
-    }
-}
-
-pub(crate) fn refkey(tree: &mut Tree, key: Key, node: *mut Node) {
-    let id = lookup_key(key);
-    let initial = ptr::null_mut::<Node>();
-    // SAFETY: `tree.index` is a live `u64 -> *mut Node` map; storing the pointer value does not dereference `node`.
-    unsafe {
-        let slot = maps::reovim_map_put_ref(
-            &mut tree.index,
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<*mut Node>(),
-            ptr::addr_of!(initial).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        *slot.cast::<*mut Node>() = node;
-    }
-}
-
-pub(crate) fn marktree_alloc_node(tree: &mut Tree, internal: bool) -> *mut Node {
-    let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
-    // SAFETY: `reovim_xcalloc` returns zeroed storage for `Node` (+ `Inner` if `internal`); `intersect` is initialized in place.
-    let node = unsafe {
-        let node = allocation::reovim_xcalloc(1, size).cast::<Node>();
-        ptr::addr_of_mut!((*node).intersect).write(Intersection::new());
-        node
-    };
-    tree.node_count += 1;
-    node
-}
-/// Summarizes the metadata counts of `node` and its children.
-pub(crate) fn meta_describe_node(node: iterator::NodeRef<'_>) -> [u32; META_COUNT] {
-    meta_accumulate_node(node.keys(), node.child_metas())
-}
 /// Promotes intersections shared by all children of `node` up to `node`.
-pub(crate) fn bubble_up(node: *mut Node) {
-    // SAFETY: Caller guarantees `node` is an internal node owning its child intersections.
-    unsafe {
-        let first = (*inner(node)).children[0];
-        let last = (*inner(node)).children[(*node).count as usize];
-        if (*first).intersect.is_empty() || (*last).intersect.is_empty() {
-            return;
-        }
-        let mut common = Intersection::new();
-        Intersection::collect_common(&mut common, &(*first).intersect, &(*last).intersect);
-        if !common.is_empty() {
-            for i in 0..=(*node).count {
-                (*(*inner(node)).children[i as usize])
-                    .intersect
-                    .subtract(&common);
-            }
-            (*node).intersect.union_with(&common);
-        }
+fn bubble_up(nodes: &mut Nodes, node: NodeId) {
+    let count = nodes[node].count as usize;
+    let first = &nodes[nodes[node].child(0)].intersect;
+    let last = &nodes[nodes[node].child(count)].intersect;
+    if first.is_empty() || last.is_empty() {
+        return;
     }
-}
-/// Releases an unlinked node and its intersection buffer.
-pub(crate) fn marktree_free_node(tree: &mut Tree, node: *mut Node) {
-    // SAFETY: Caller guarantees `node` is unlinked and exclusively owned by `tree`.
-    unsafe {
-        ptr::drop_in_place(ptr::addr_of_mut!((*node).intersect));
-        crate::garray::ga_free(node.cast());
+    let mut common = Intersection::new();
+    Intersection::collect_common(&mut common, first, last);
+    if common.is_empty() {
+        return;
     }
-    tree.node_count -= 1;
-}
-/// Recursively frees `node` and all of its descendants.
-pub(crate) fn marktree_free_subtree(tree: &mut Tree, node: *mut Node) {
-    // SAFETY: Caller guarantees `node` subtree is exclusively owned and acyclic.
-    unsafe {
-        if (*node).level != 0 {
-            for i in 0..=(*node).count {
-                marktree_free_subtree(tree, (*inner(node)).children[i as usize]);
-            }
-        }
-        marktree_free_node(tree, node);
+    for i in 0..=count {
+        let child = nodes[node].child(i);
+        nodes[child].intersect.subtract(&common);
     }
+    nodes[node].intersect.union_with(&common);
 }
 
+/// Takes all marks out of `tree`.
 pub fn marktree_clear(tree: &mut Tree) {
-    // SAFETY: `tree` exclusively owns its root subtree and `index` map.
-    unsafe {
-        if !tree.root.is_null() {
-            let root = tree.root;
-            marktree_free_subtree(tree, root);
-            tree.root = ptr::null_mut();
-        }
-        maps::reovim_map_destroy(&mut tree.index);
-    }
-    tree.key_count = 0;
-    tree.meta = [0; META_COUNT];
-    debug_assert!(tree.node_count == 0);
+    *tree = Tree::default();
 }
 
 #[cfg(test)]
@@ -1045,36 +1170,6 @@ mod tests {
         assert_eq!(
             inspection::format_dot_node_name(Some("MTNode"), 1, 2),
             "MTNode_b2"
-        );
-    }
-
-    #[test]
-    fn safe_iterator_and_node_lookup_helpers() {
-        let mut a = Iter::default();
-        let mut b = Iter::default();
-        assert!(iterator::itr_eq(&a, &b));
-        a.index = 2;
-        assert!(!iterator::itr_eq(&a, &b));
-        b.index = 2;
-        assert!(iterator::itr_eq(&a, &b));
-
-        let mut node = Node {
-            count: 2,
-            level: 0,
-            parent_index: 0,
-            intersect: Intersection::new(),
-            parent: ptr::null_mut(),
-            keys: [invalid_key(); 19],
-            inner: [],
-        };
-        node.keys[0] = test_key(1, 3, 10, 0);
-        node.keys[1] = test_key(2, 5, 20, RIGHT);
-        assert_eq!(marktree_getp_aux_ref(&node, &test_key(1, 0, 0, 0)), -1);
-        assert_eq!(marktree_getp_aux_ref(&node, &test_key(1, 3, 0, 0)), 0);
-        assert_eq!(marktree_getp_aux_ref(&node, &test_key(2, 5, 0, RIGHT)), 1);
-        assert_eq!(
-            iterator::find_key_index_by_id(&node.keys[..2], lookup_key(node.keys[1])),
-            Some(1)
         );
     }
 }

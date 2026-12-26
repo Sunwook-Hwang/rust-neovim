@@ -1,21 +1,21 @@
-//! Extended-mark controllers retain Native buffer, decoration and undo ownership.
-//! Tree operations call the Rust marktree implementation directly.
+//! Extended marks: they are set, moved with the text and deleted here, with their decorations and undo.
 #![allow(clippy::too_many_arguments)] // Original Native entry-point contracts.
 use crate::{
     decoration::{self, InlineDecoration, SignRecount},
     decoration_lifecycle::reovim_decor_state_invalidate as decor_state_invalidate,
     marktree::{
-        self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, iterator::*, mutation::*,
+        self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, invalid_key, iterator::*,
+        mutation::*,
     },
     storage::{large_file::Replacements, memline, undo, updates::send_splice},
 };
 use core::{mem, ops::RangeInclusive};
+use reovim_base::buffer_store::Extmarks;
 use reovim_base::deleted_text::DeletedText;
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
 };
 pub use reovim_storage::undo::extmark::{Extent, Move, SavePos, Splice, UndoObject};
-use std::collections::BTreeMap;
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
 const NO_UNDO: u16 = 1 << 4;
@@ -23,19 +23,6 @@ const INVALIDATE: u16 = 1 << 5;
 const DECOR_EXT: u16 = 1 << 7;
 const DECOR_MASK: u16 = 0x1f80;
 const EXTERNAL_MASK: u16 = DECOR_MASK | NO_UNDO | INVALIDATE | INVALID | (1 << 13);
-/// The namespaces that have set marks in a buffer, each with the highest mark id it was given.
-/// `None` is what the zeroed bytes of a new buffer read as.
-type Namespaces = Option<Box<BTreeMap<u32, u32>>>;
-/// `offsetof(buf_T, b_extmark_ns)`
-const BUF_NAMESPACES: FieldOffset<BufferTag, Namespaces> = FieldOffset::new(12600);
-#[inline]
-fn buf_marktree_offset() -> FieldOffset<BufferTag, Tree> {
-    FieldOffset::new(decoration::Decorations.buf_marktree())
-}
-#[inline]
-fn buf_mark_count_offset() -> FieldOffset<BufferTag, usize> {
-    FieldOffset::new(decoration::Decorations.buf_marktree() + mem::offset_of!(Tree, key_count))
-}
 #[inline]
 fn buf_sign_max_offset() -> FieldOffset<BufferTag, i32> {
     FieldOffset::new(decoration::Decorations.buf_sign_max())
@@ -48,29 +35,14 @@ fn buf_sign_count_offset() -> FieldOffset<BufferTag, [i32; SIGN_COUNT_LEN]> {
 fn buf_sign_auto_offset() -> FieldOffset<BufferTag, bool> {
     FieldOffset::new(decoration::Decorations.buf_sign_auto())
 }
-fn tree<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Tree {
-    buf.field_mut(buf_marktree_offset())
-}
-fn has_marks(buf: LiveBuffer<'_>) -> bool {
-    buf.read(buf_mark_count_offset()) != 0
+/// Runs `access` on the mark tree of `buf`; it must not call anything that looks at the marks.
+#[inline]
+fn with_tree<R>(buf: &mut LiveBufferMut<'_>, access: impl FnOnce(&mut Tree) -> R) -> R {
+    buf.with_extmarks_mut(|marks| access(&mut marks.tree))
 }
 /// Whether marks of namespace `ns` were set in `buf` since the namespace was cleared there.
-pub fn has_namespace(buf: &mut LiveBufferMut<'_>, ns: u32) -> bool {
-    let namespaces = buf.field_mut(BUF_NAMESPACES).as_ref();
-    namespaces.is_some_and(|namespaces| namespaces.contains_key(&ns))
-}
-/// The decoration of marktree `key`: the one bridge from storage's `DecorData` to `InlineData`.
-pub fn decor(key: Key) -> InlineDecoration {
-    // SAFETY: `marktree::DecorData` and `decoration::InlineData` have identical repr(C) layout.
-    let data = unsafe { mem::transmute::<marktree::DecorData, decoration::InlineData>(key.decor) };
-    InlineDecoration {
-        ext: key.flags & DECOR_EXT != 0,
-        data,
-    }
-}
-fn decor_data(data: decoration::InlineData) -> marktree::DecorData {
-    // SAFETY: `marktree::DecorData` and `decoration::InlineData` have identical repr(C) layout.
-    unsafe { mem::transmute::<decoration::InlineData, marktree::DecorData>(data) }
+pub fn has_namespace(buf: LiveBuffer<'_>, ns: u32) -> bool {
+    buf.with_extmarks(|marks| marks.namespaces.contains_key(&ns))
 }
 fn pair(start: Key, end: Key) -> Pair {
     Pair {
@@ -89,7 +61,7 @@ fn move_signs(
 ) {
     let (first, last) = before.into_inner();
     decoration::buf_signcols_count_range(buf, first, last, SignRecount::Leave);
-    splice(tree(buf));
+    with_tree(buf, splice);
     let (first, last) = after.into_inner();
     decoration::buf_signcols_count_range(buf, first, last, SignRecount::Enter);
 }
@@ -123,51 +95,51 @@ pub struct NewMark {
 pub fn extmark_set(buf: &mut LiveBufferMut<'_>, ns_id: u32, mut id: u32, mark: &NewMark) -> u32 {
     let (row, col) = mark.start;
     let d = mark.decor;
-    let highest = buf
-        .field_mut(BUF_NAMESPACES)
-        .get_or_insert_default()
-        .entry(ns_id)
-        .or_insert(0);
     let flags = build_extmark_flags(
         mark.decor_flags,
         mark.right,
         mark.no_undo,
         mark.invalidate,
-        d.ext,
+        d.is_ext(),
     );
     let mut revised = false;
-    if id == 0 {
-        *highest = highest.wrapping_add(1);
-        id = *highest;
-    } else {
-        let highest = *highest;
-        let mut itr = Iter::default();
-        let old = lookup_ns(tree(buf), ns_id, id, false, Some(&mut itr));
-        if old.id != 0 {
-            if old.flags & PAIRED != 0 || mark.end.is_some() {
-                extmark_del_id(buf, ns_id, id);
-            } else if old.pos == (Pos { row, col }) {
-                if old.flags & INVALID == 0 && old.flags & DECOR_MASK != 0 {
-                    key_mut(tree(buf), &itr).flags &= !EXTERNAL_MASK;
-                    decoration::buf_decor_remove(buf, row, row, col, decor(old), true);
-                }
-                let tree = tree(buf);
-                let key = key_mut(tree, &itr);
-                key.flags |= flags;
-                key.decor = decor_data(d.data);
-                marktree_revise_meta(tree, &itr, old);
-                revised = true;
-            } else {
-                marktree_del_itr(tree(buf), &mut itr, false);
-                if old.flags & INVALID == 0 {
-                    let Pos { row, col } = old.pos;
-                    decoration::buf_decor_remove(buf, row, row, col, decor(old), true);
-                }
+    let mut itr = Iter::default();
+    let old = buf.with_extmarks_mut(|marks| {
+        let highest = marks.namespaces.entry(ns_id).or_insert(0);
+        if id == 0 {
+            *highest = highest.wrapping_add(1);
+            id = *highest;
+            return invalid_key();
+        }
+        let old = lookup_ns(&marks.tree, ns_id, id, false, Some(&mut itr));
+        if old.id == 0 {
+            *highest = id.max(*highest);
+        }
+        old
+    });
+    if old.id != 0 {
+        let valid = old.flags & INVALID == 0;
+        if old.flags & PAIRED != 0 || mark.end.is_some() {
+            extmark_del_id(buf, ns_id, id);
+        } else if old.pos == (Pos { row, col }) {
+            if valid && old.flags & DECOR_MASK != 0 {
+                with_tree(buf, |tree| {
+                    change_flags(tree, &itr, |flags| flags & !EXTERNAL_MASK);
+                });
+                decoration::buf_decor_remove(buf, row, row, col, old.decor, true);
             }
-        } else if id > highest
-            && let Some(namespaces) = buf.field_mut(BUF_NAMESPACES)
-        {
-            namespaces.insert(ns_id, id);
+            with_tree(buf, |tree| {
+                change_flags(tree, &itr, |old| old | flags);
+                set_decor(tree, &itr, d);
+                marktree_revise_meta(tree, &itr, &old);
+            });
+            revised = true;
+        } else {
+            with_tree(buf, |tree| marktree_del_itr(tree, &mut itr));
+            if valid {
+                let Pos { row, col } = old.pos;
+                decoration::buf_decor_remove(buf, row, row, col, old.decor, true);
+            }
         }
     }
     if !revised {
@@ -176,15 +148,17 @@ pub fn extmark_set(buf: &mut LiveBufferMut<'_>, ns_id: u32, mut id: u32, mark: &
             namespace: ns_id,
             id,
             flags,
-            decor: decor_data(d.data),
+            decor: d,
         };
         let (end_row, end_col) = mark.end.unwrap_or((-1, -1));
-        marktree_put(tree(buf), key, end_row, end_col, mark.end_right);
+        with_tree(buf, |tree| {
+            marktree_put(tree, key, end_row, end_col, mark.end_right);
+        });
         decor_state_invalidate(buf.as_ptr());
     }
-    if mark.decor_flags != 0 || d.ext {
+    if mark.decor_flags != 0 || d.is_ext() {
         let end = mark.end.map_or(row, |(end_row, _)| end_row);
-        if d.ext {
+        if d.is_ext() {
             decoration::buf_put_decor(buf, d, row, end);
         }
         decoration::decor_redraw(buf.as_ref(), row, end, col, d);
@@ -193,30 +167,31 @@ pub fn extmark_set(buf: &mut LiveBufferMut<'_>, ns_id: u32, mut id: u32, mark: &
 }
 fn extmark_setraw(buf: &mut LiveBufferMut<'_>, id: u64, row: i32, col: i32, invalid: bool) {
     let mut itr = Iter::default();
-    let key = marktree_lookup(tree(buf), id, Some(&mut itr));
+    let key = with_tree(buf, |tree| marktree_lookup(tree, id, Some(&mut itr)));
     let moving = key.pos != (Pos { row, col });
     if key.pos.row < 0 || (!moving && !invalid) {
         return;
     }
     if !invalid && key.flags & DECOR_MASK != 0 && key.pos.row != row {
         let Pos { row, col } = key.pos;
-        decoration::decor_redraw(buf.as_ref(), row, row, col, decor(key));
+        decoration::decor_redraw(buf.as_ref(), row, row, col, key.decor);
     }
     let mut altitr = itr;
-    let alt = marktree_get_alt(tree(buf), key, Some(&mut altitr));
+    let alt = with_tree(buf, |tree| marktree_get_alt(tree, &key, Some(&mut altitr)));
     let count_signs =
         !invalid && key.flags & (1 << 9) != 0 && buf.as_ref().read(buf_sign_auto_offset());
     if invalid {
-        let tree = tree(buf);
-        key_mut(tree, &itr).flags &= !INVALID;
-        key_mut(tree, &altitr).flags &= !INVALID;
-        if key.flags & END != 0 {
-            marktree_revise_meta(tree, &altitr, alt);
-        } else {
-            marktree_revise_meta(tree, &itr, key);
-        }
+        with_tree(buf, |tree| {
+            change_flags(tree, &itr, |flags| flags & !INVALID);
+            change_flags(tree, &altitr, |flags| flags & !INVALID);
+            if key.flags & END != 0 {
+                marktree_revise_meta(tree, &altitr, &alt);
+            } else {
+                marktree_revise_meta(tree, &itr, &key);
+            }
+        });
     }
-    let mut move_mark = |tree: &mut Tree| {
+    let move_mark = |tree: &mut Tree| {
         if moving {
             marktree_move(tree, &mut itr, row, col);
         }
@@ -227,17 +202,17 @@ fn extmark_setraw(buf: &mut LiveBufferMut<'_>, id: u64, row: i32, col: i32, inva
         let last = alt.pos.row.max(key.pos.row.max(row)).min(last_line);
         move_signs(buf, first..=last, first..=last, move_mark);
     } else {
-        move_mark(tree(buf));
+        with_tree(buf, move_mark);
     }
     if invalid {
         let (first, last) = (row.min(alt.pos.row), row.max(alt.pos.row));
-        decoration::buf_put_decor(buf, decor(key), first, last);
+        decoration::buf_put_decor(buf, key.decor, first, last);
     }
 }
 /// Deletes mark `id` of namespace `ns` with its decoration; false when there is none.
 pub fn extmark_del_id(buf: &mut LiveBufferMut<'_>, ns: u32, id: u32) -> bool {
     let mut itr = Iter::default();
-    let key = lookup_ns(tree(buf), ns, id, false, Some(&mut itr));
+    let key = with_tree(buf, |tree| lookup_ns(tree, ns, id, false, Some(&mut itr)));
     if key.id != 0 {
         extmark_del(buf, &mut itr, key, false);
     }
@@ -246,26 +221,27 @@ pub fn extmark_del_id(buf: &mut LiveBufferMut<'_>, ns: u32, id: u32) -> bool {
 /// Deletes the mark `key`, at which `itr` stands in the tree of `buf`.
 fn extmark_del(buf: &mut LiveBufferMut<'_>, itr: &mut Iter, mut key: Key, restore: bool) {
     debug_assert!(key.pos.row >= 0);
-    let tree = tree(buf);
     let mut otherkey = key;
-    let other = marktree_del_itr(tree, itr, false);
-    if other != 0 {
-        otherkey = marktree_lookup(tree, other, Some(itr));
-        debug_assert!(otherkey.pos.row >= 0);
-        marktree_del_itr(tree, itr, false);
-        if restore {
-            itr_get(tree, key.pos.row, key.pos.col, itr);
+    with_tree(buf, |tree| {
+        let other = marktree_del_itr(tree, itr);
+        if other != 0 {
+            otherkey = marktree_lookup(tree, other, Some(itr));
+            debug_assert!(otherkey.pos.row >= 0);
+            marktree_del_itr(tree, itr);
+            if restore {
+                itr_get(tree, key.pos.row, key.pos.col, itr);
+            }
         }
-    }
+    });
     if key.flags & DECOR_MASK != 0 {
         if key.flags & INVALID != 0 {
-            decoration::decor_free(decor(key));
+            decoration::decor_free(key.decor);
         } else {
             if key.flags & END != 0 {
                 mem::swap(&mut key, &mut otherkey);
             }
             let Pos { row, col } = key.pos;
-            decoration::buf_decor_remove(buf, row, otherkey.pos.row, col, decor(key), true);
+            decoration::buf_decor_remove(buf, row, otherkey.pos.row, col, key.decor, true);
         }
     }
     decor_state_invalidate(buf.as_ptr());
@@ -310,62 +286,75 @@ pub fn extmark_clear(
     ucol: i32,
 ) -> bool {
     let all = ns == 0;
-    let only_namespace = match buf.field_mut(BUF_NAMESPACES) {
-        Some(namespaces) if all || namespaces.contains_key(&ns) => namespaces.len() == 1,
-        _ => return false,
+    let only_namespace = buf.as_ref().with_extmarks(|marks| {
+        (all && !marks.namespaces.is_empty() || marks.namespaces.contains_key(&ns))
+            .then_some(marks.namespaces.len() == 1)
+    });
+    let Some(only_namespace) = only_namespace else {
+        return false;
     };
     let mut any = false;
     let mut cleared_all = lrow == 0 && lcol == 0;
     let mut itr = Iter::default();
     if cleared_all && (all || only_namespace) {
-        let tree = tree(buf);
-        itr_get(tree, 0, 0, &mut itr);
-        let mut can_bulk_clear = true;
-        let mut saw_any = false;
-        loop {
-            let key = itr_current(tree, &itr);
-            if key.pos.row < 0 {
-                break;
+        // Whether there was a mark, if none stands in the way of dropping all of them at once.
+        let saw_any = buf.with_extmarks_mut(|marks| {
+            let mut saw_any = false;
+            itr_get(&marks.tree, 0, 0, &mut itr);
+            loop {
+                let key = itr_current(&marks.tree, &itr);
+                if key.pos.row < 0 {
+                    break;
+                }
+                if !can_bulk_clear_key(MarkKeyMeta::from_key(&key), ns, all, urow, ucol) {
+                    return None;
+                }
+                saw_any = true;
+                itr_next(&marks.tree, &mut itr);
             }
-            if !can_bulk_clear_key(MarkKeyMeta::from_key(&key), ns, all, urow, ucol) {
-                can_bulk_clear = false;
-                break;
-            }
-            saw_any = true;
-            itr_next(tree, &mut itr);
-        }
-        if can_bulk_clear {
-            marktree::marktree_clear(tree);
-            drop(buf.replace(BUF_NAMESPACES, None));
+            *marks = Extmarks::default();
+            Some(saw_any)
+        });
+        if let Some(saw_any) = saw_any {
             if saw_any {
                 decor_state_invalidate(buf.as_ptr());
             }
             return saw_any;
         }
     }
-    itr_get(tree(buf), lrow, lcol, &mut itr);
+    with_tree(buf, |tree| itr_get(tree, lrow, lcol, &mut itr));
     loop {
-        let tree = tree(buf);
-        let key = itr_current(tree, &itr);
+        // The next mark to delete, or the first one behind the text.
+        let key = with_tree(buf, |tree| {
+            loop {
+                let key = itr_current(tree, &itr);
+                if all
+                    || key.namespace == ns
+                    || key.pos.row < 0
+                    || pos_past_upper(key.pos.row, key.pos.col, urow, ucol)
+                {
+                    break key;
+                }
+                itr_next(tree, &mut itr);
+            }
+        });
         if key.pos.row < 0 || pos_past_upper(key.pos.row, key.pos.col, urow, ucol) {
             if key.pos.row >= 0 {
                 cleared_all = false;
             }
             break;
         }
-        if key.namespace == ns || all {
-            any = true;
-            extmark_del(buf, &mut itr, key, true);
-        } else {
-            itr_next(tree, &mut itr);
-        }
+        any = true;
+        extmark_del(buf, &mut itr, key, true);
     }
     if cleared_all {
-        if all {
-            drop(buf.replace(BUF_NAMESPACES, None));
-        } else if let Some(namespaces) = buf.field_mut(BUF_NAMESPACES) {
-            namespaces.remove(&ns);
-        }
+        buf.with_extmarks_mut(|marks| {
+            if all {
+                marks.namespaces.clear();
+            } else {
+                marks.namespaces.remove(&ns);
+            }
+        });
     }
     if any {
         decor_state_invalidate(buf.as_ptr());
@@ -388,10 +377,9 @@ fn mark_matches_filter(
     mark_flags & DECOR_MASK != 0 && decor_type_flags() & filter as u16 != 0
 }
 
-fn selected(mark: Key, ns: u32, filter: i32) -> bool {
+fn selected(mark: &Key, ns: u32, filter: i32) -> bool {
     mark_matches_filter(mark.namespace, mark.flags, ns, filter, || {
-        // SAFETY: `mark` carries a valid decoration payload when `DECOR_MASK` bits are set.
-        unsafe { decoration::reovim_decor_type_flags(decor(mark)) }
+        decoration::decor_type_flags(mark.decor)
     })
 }
 
@@ -415,7 +403,7 @@ fn extmark_past_bound(pos: (i32, i32), last: (i32, i32), reverse: bool) -> bool 
 
 /// The marks between two positions, at most `amount` of them, from the last one when `reverse` is set.
 pub fn extmark_get(
-    buf: &mut LiveBufferMut<'_>,
+    buf: LiveBuffer<'_>,
     ns: u32,
     lrow: i32,
     lcol: i32,
@@ -426,12 +414,32 @@ pub fn extmark_get(
     overlap: bool,
     reverse: bool,
 ) -> Vec<Pair> {
-    let tree = tree(buf);
+    buf.with_extmarks(|marks| {
+        marks_between(
+            &marks.tree,
+            ns,
+            extmark_get_bounds(lrow, lcol, urow, ucol, reverse),
+            amount,
+            filter,
+            overlap,
+            reverse,
+        )
+    })
+}
+fn marks_between(
+    tree: &Tree,
+    ns: u32,
+    (first, last): ((i32, i32), (i32, i32)),
+    amount: i64,
+    filter: i32,
+    overlap: bool,
+    reverse: bool,
+) -> Vec<Pair> {
     let mut found = Vec::new();
     let mut itr = Iter::default();
-    let (first, last) = extmark_get_bounds(lrow, lcol, urow, ucol, reverse);
     if overlap {
-        if !itr_get_overlap(tree, lrow, lcol, &mut itr) {
+        let (row, col) = if reverse { last } else { first };
+        if !itr_get_overlap(tree, row, col, &mut itr) {
             return found;
         }
         while (found.len() as i64) < amount {
@@ -439,7 +447,7 @@ pub fn extmark_get(
             if !itr_step_overlap(tree, &mut itr, &mut mark) {
                 break;
             }
-            if selected(mark.start, ns, filter) {
+            if selected(&mark.start, ns, filter) {
                 found.push(mark);
             }
         }
@@ -455,12 +463,12 @@ pub fn extmark_get(
         if extmark_past_bound((mark.pos.row, mark.pos.col), last, reverse) {
             break;
         }
-        if mark.flags & END == 0 && selected(mark, ns, filter) {
-            let end = marktree_get_alt(tree, mark, None);
+        if mark.flags & END == 0 && selected(&mark, ns, filter) {
+            let end = marktree_get_alt(tree, &mark, None);
             found.push(pair(mark, end));
         }
         if reverse {
-            marktree_itr_prev(&mut itr);
+            marktree_itr_prev(tree, &mut itr);
         } else {
             itr_next(tree, &mut itr);
         }
@@ -468,34 +476,34 @@ pub fn extmark_get(
     found
 }
 /// Mark `id` of namespace `ns`; its row is -1 when there is none.
-pub fn extmark_from_id(buf: &mut LiveBufferMut<'_>, ns: u32, id: u32) -> Pair {
-    let tree = tree(buf);
-    let mark = lookup_ns(tree, ns, id, false, None);
-    if mark.id == 0 {
-        return pair(mark, mark);
-    }
-    debug_assert!(mark.pos.row >= 0);
-    pair(mark, marktree_get_alt(tree, mark, None))
+pub fn extmark_from_id(buf: LiveBuffer<'_>, ns: u32, id: u32) -> Pair {
+    buf.with_extmarks(|marks| {
+        let mark = lookup_ns(&marks.tree, ns, id, false, None);
+        if mark.id == 0 {
+            return pair(mark, mark);
+        }
+        debug_assert!(mark.pos.row >= 0);
+        pair(mark, marktree_get_alt(&marks.tree, &mark, None))
+    })
 }
 /// Drops all marks of `buf` with their decorations and its namespaces.
 pub fn extmark_free_all(buf: &mut LiveBufferMut<'_>) {
-    let tree = tree(buf);
+    // Out of the buffer first: a decoration that goes looks at nothing in it.
+    let Extmarks { tree, .. } = buf.with_extmarks_mut(core::mem::take);
     let mut itr = Iter::default();
-    itr_get(tree, 0, 0, &mut itr);
+    itr_get(&tree, 0, 0, &mut itr);
     loop {
-        let key = itr_current(tree, &itr);
+        let key = itr_current(&tree, &itr);
         if key.pos.row < 0 {
             break;
         }
         if key.flags & (PAIRED | END) != (PAIRED | END) {
-            decoration::decor_free(decor(key));
+            decoration::decor_free(key.decor);
         }
-        itr_next(tree, &mut itr);
+        itr_next(&tree, &mut itr);
     }
-    marktree::marktree_clear(tree);
     buf.write(buf_sign_max_offset(), 0);
     buf.write(buf_sign_count_offset(), [0; SIGN_COUNT_LEN]);
-    drop(buf.replace(BUF_NAMESPACES, None));
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpliceDeleteAction {
@@ -561,10 +569,21 @@ pub fn extmark_splice_delete(
     op: i32,
 ) {
     let mut itr = Iter::default();
-    itr_get(tree(buf), lrow, lcol, &mut itr);
+    with_tree(buf, |tree| itr_get(tree, lrow, lcol, &mut itr));
     loop {
-        let tree = tree(buf);
-        let mark = itr_current(tree, &itr);
+        let mut enditr = Iter::default();
+        let (mark, end) = with_tree(buf, |tree| {
+            let mark = itr_current(tree, &itr);
+            let end = if !only_copy
+                && mark.flags & (INVALIDATE | INVALID | PAIRED | END) == INVALIDATE | PAIRED
+            {
+                marktree_get_altpos(tree, &mark, Some(&mut enditr))
+            } else {
+                enditr = itr;
+                mark.pos
+            };
+            (mark, end)
+        });
         let Pos { row, col } = mark.pos;
         let right = mark.flags & RIGHT != 0;
         let mut copy = match classify_splice_delete_mark(row, col, right, lrow, lcol, urow, ucol) {
@@ -578,8 +597,6 @@ pub fn extmark_splice_delete(
             && mark.flags & INVALIDATE != 0
             && mark.flags & END == 0
         {
-            let mut enditr = itr;
-            let end = marktree_get_altpos(tree, mark, Some(&mut enditr));
             let paired = mark.flags & PAIRED != 0;
             if should_invalidate_on_splice_delete(
                 row, col, end.row, end.col, paired, lrow, lcol, urow, ucol,
@@ -590,22 +607,24 @@ pub fn extmark_splice_delete(
                 }
                 copy = true;
                 invalidated = true;
-                key_mut(tree, &itr).flags |= INVALID;
-                key_mut(tree, &enditr).flags |= INVALID;
                 marktree::note_invalidated_mark();
-                marktree_revise_meta(tree, &itr, mark);
-                decoration::buf_decor_remove(buf, row, end.row, col, decor(mark), false);
+                with_tree(buf, |tree| {
+                    change_flags(tree, &itr, |flags| flags | INVALID);
+                    change_flags(tree, &enditr, |flags| flags | INVALID);
+                    marktree_revise_meta(tree, &itr, &mark);
+                });
+                decoration::buf_decor_remove(buf, row, end.row, col, mark.decor, false);
             }
         }
         if copy && (only_copy || (op == 1 && mark.flags & NO_UNDO == 0)) {
             kept.push(UndoObject::SavePos(SavePos {
-                mark: marktree::lookup_key(mark),
+                mark: marktree::lookup_key(&mark),
                 old_row: row,
                 old_col: col,
                 invalidated,
             }));
         }
-        itr_next(self::tree(buf), &mut itr);
+        with_tree(buf, |tree| itr_next(tree, &mut itr));
     }
 }
 fn resolve_undo_splice(s: Splice, undoing: bool) -> (i32, i32, isize, i32, i32, isize) {
@@ -833,17 +852,12 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
     if deletes {
         undo::extmark_records(buf);
     }
-    if has_marks(buf.as_ref()) {
+    let mut kept = Vec::new();
+    if buf.as_ref().has_extmarks() {
         if deletes {
             let end_row = row + old_row;
             let end_col = if old_row != 0 { 0 } else { col } + old_col;
-            let mut kept = Vec::new();
             extmark_splice_delete(buf, row, col, end_row, end_col, &mut kept, false, op);
-            if !kept.is_empty()
-                && let Some(records) = undo::extmark_records(buf)
-            {
-                records.append(&mut kept);
-            }
         }
         let do_splice = |tree: &mut Tree| {
             marktree_splice(tree, row, col, old_row, old_col, new_row, new_col);
@@ -859,7 +873,7 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
             let after = row..=(count - 1).min(row + new_row);
             move_signs(buf, before, after, do_splice);
         } else {
-            do_splice(tree(buf));
+            with_tree(buf, do_splice);
         }
     } else if old_row > 0 || new_row > 0 {
         buf.write(buf_fields::PREV_LINE_COUNT, 0);
@@ -870,6 +884,7 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
     let Some(records) = undo::extmark_records(buf) else {
         return;
     };
+    records.append(&mut kept);
     if old_row == 0
         && new_row == 0
         && let Some(UndoObject::Splice(last)) = records.last_mut()
@@ -913,7 +928,7 @@ pub fn extmark_replace_bytes(row: i32, col: i32, count: i32) {
         old_byte: 1,
         new_byte: 1,
     });
-    if buf.as_ref().updates_active() || has_marks(buf.as_ref()) {
+    if buf.as_ref().updates_active() || buf.as_ref().has_extmarks() {
         splices.for_each(|splice| extmark_splice_impl(&mut buf, splice, 1));
         return;
     }

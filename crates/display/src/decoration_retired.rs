@@ -90,9 +90,9 @@ fn push_value<T>(v: &mut NativeVec<T>, value: T) {
         slot.write(value);
     }
 }
-/// `buf_meta_total(buf, index)`: `b_marktree` is an inline `MarkTree[1]`.
+/// `buf_meta_total(buf, index)`.
 fn meta(buffer: LiveBuffer<'_>, index: usize) -> u32 {
-    buffer.read(crate::decoration::BUF_MARKTREE_META)[index]
+    buffer.extmark_meta()[index]
 }
 
 // `static` callbacks of the retired file, ported one to one.
@@ -118,7 +118,7 @@ pub(crate) fn meta_total(buffer: LiveBuffer<'_>, index: usize) -> u32 {
     meta(buffer, index)
 }
 /// Safe Rust check for whether `namespace` is visible in `window` (`ns_in_win`).
-pub(crate) fn is_namespace_visible(namespace: u32, window: LiveWindow<'_>) -> bool {
+pub fn is_namespace_visible(namespace: u32, window: LiveWindow<'_>) -> bool {
     // SAFETY: `namespace_localscope` and `window.NS_SET` are live `Set(uint32_t)` headers.
     unsafe {
         let has = |set: *mut c_void| {
@@ -220,16 +220,11 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
  /// Retains the C entry point of the retired `decoration.c`; Native editor state is live.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
 }}
-entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration),decoration::decor_redraw(LiveBuffer::from_raw(buf).expect("non-null buffer"),row1,row2,col1,decor));
 entry!("decor_redraw_sh",decor_redraw_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:SignHighlight),decoration::redraw_sign(&decoration::Decorations,LiveBuffer::from_raw(buf).expect("non-null buffer"),row1,row2,sh));
 safe_entry!("decor_put_sh",decor_put_sh,(item:SignHighlight)->u32,decoration::decor_put_sh(item));
 safe_entry!("decor_put_vt",decor_put_vt,(vt:VirtText,next:*mut VirtText)->*mut VirtText,lifecycle::put_vt(vt,next));
-safe_entry!("decor_sh_from_inline",decor_sh_from_inline,(item: InlineHighlight)->SignHighlight,decoration::reovim_decor_sh_from_inline(item));
-entry!("buf_put_decor",buf_put_decor,(buf:*mut c_void,decor:InlineDecoration,row:i32,row2:i32),decoration::buf_put_decor(&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),decor,row,row2));
 entry!("buf_put_decor_sh",buf_put_decor_sh,(buf:*mut c_void,sh:*mut SignHighlight,row1:i32,row2:i32),decoration::put_sign(&decoration::Decorations,&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),&mut *sh,row1,row2));
-entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::buf_decor_remove(&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),row1,row2,col1,decor,free));
 entry!("buf_remove_decor_sh",buf_remove_decor_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:*mut SignHighlight),decoration::remove_sign(&decoration::Decorations,&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),row1,row2,&*sh));
-safe_entry!("decor_free",decor_free,(decor:InlineDecoration)->(),decoration::decor_free(decor));
 safe_entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void)->(),lifecycle::reovim_decor_state_invalidate(buf));
 safe_entry!("decor_check_to_be_deleted",decor_check_to_be_deleted,()->(),decoration::reovim_decor_check_to_be_deleted());
 entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(&mut *state));
@@ -242,7 +237,6 @@ safe_entry!(
     decoration::reovim_decor_check_invalid_glyphs()
 );
 entry!("next_virt_text_chunk",next_virt_text_chunk,(vt:NativeVec<VirtChunk>,pos:*mut usize,attr:*mut i32)->*mut u8,decoration::next_virt_chunk(&vt,&mut *pos,&mut *attr).map_or(ptr::null_mut(),|text|text.as_ptr().cast_mut().cast()));
-entry!("decor_find_virttext",decor_find_virttext,(buf:*mut c_void,row:i32,ns_id:u64)->*mut VirtText,decoration::reovim_decor_find_virttext(buf,row,ns_id));
 entry!("decor_redraw_reset",decor_redraw_reset,(wp:*mut c_void,state:*mut DecorState)->bool,decoration::redraw_reset_in(LiveWindow::from_raw(wp).expect("non-null window"),&mut *state));
 entry!("decor_virt_pos",decor_virt_pos,(decor:*const DecorRange)->bool,lifecycle::virt_pos(&*decor));
 entry!("decor_virt_pos_kind",decor_virt_pos_kind,(decor:*const DecorRange)->i32,lifecycle::virt_pos_kind(&*decor));
@@ -263,7 +257,6 @@ entry!("sign_item_cmp",sign_item_cmp,(p1:*const c_void,p2:*const c_void)->i32,{
     decoration::compare_sign_keys(sa.priority, a.id, sa.sign_add_id, sb.priority, b.id, sb.sign_add_id)
 });
 entry!("decor_redraw_signs",decor_redraw_signs,(wp:*mut c_void,buf:*mut c_void,row:i32,sattrs:*mut SignTextAttrs,line_id:*mut i32,cul_id:*mut i32,num_id:*mut i32),decoration::reovim_decor_redraw_signs(wp,buf,row,sattrs,line_id,cul_id,num_id));
-safe_entry!("decor_find_sign",decor_find_sign,(decor:InlineDecoration)->*mut SignHighlight,decoration::decor_find_sign(decor));
 entry!("buf_signcols_count_range",buf_signcols_count_range,(buf:*mut c_void,row1:i32,row2:i32,add:i32,clear:i32),{
     let mut b = LiveBufferMut::from_raw(buf).expect("non-null buffer");
     let recount = match clear {
@@ -276,8 +269,6 @@ entry!("buf_signcols_count_range",buf_signcols_count_range,(buf:*mut c_void,row1
 entry!("decor_redraw_end",decor_redraw_end,(state:*mut DecorState),lifecycle::redraw_end(&mut *state));
 entry!("decor_redraw_eol",decor_redraw_eol,(wp:*mut c_void,state:*mut DecorState,eol_attr:*mut i32,eol_col:i32)->bool,decoration::redraw_eol_in(LiveWindow::from_raw(wp).expect("non-null window"),&mut *state,&mut *eol_attr,eol_col));
 entry!("decor_virt_lines",decor_virt_lines,(wp:*mut c_void,start_row:i32,end_row:i32,num_below:*mut i32,lines:*mut NativeVec<VirtLine>,apply_folds:bool)->i32,decoration::decor_virt_lines(LiveWindow::from_raw(wp).expect("live window"),start_row,end_row,num_below.as_mut(),lines.as_mut(),apply_folds));
-entry!("decor_to_dict_legacy",decor_to_dict_legacy,(dict:*mut ApiDict,decor:InlineDecoration,hl_name:bool,arena:*mut c_void),decoration::decor_to_dict_legacy(&mut *dict,decor,hl_name,arena.cast::<reovim_base::allocation::Arena>().as_mut()));
-entry!("decor_type_flags",decor_type_flags,(decor:InlineDecoration)->u16,decoration::reovim_decor_type_flags(decor));
 safe_entry!("hl_group_name",hl_group_name,(hl_id:i32,hl_name:bool)->ApiObject,lifecycle::hl_group_name(hl_id,hl_name));
 
 #[cfg(test)]

@@ -1,11 +1,12 @@
 //! Decoration callbacks retain native allocation and reacquire providers after Lua calls.
+use crate::marktree::{Iter, Key, Pair, Tree, iterator::*};
 use crate::script::{
     Call, Keep,
     api_own::{OwnedError, OwnedObject},
     api_value::{ApiValue, array_items},
 };
-use core::ffi::c_void;
 use core::ptr;
+use core::{cell::RefCell, ffi::c_void};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win,
 };
@@ -14,11 +15,6 @@ const BUF_SIGN_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12432);
 const BUF_SIGN_COUNT: FieldOffset<BufferTag, [i32; 9]> = FieldOffset::new(12440);
 const BUF_SIGN_COUNT_0: FieldOffset<BufferTag, i32> = FieldOffset::new(12440);
 const BUF_SIGN_AUTO: FieldOffset<BufferTag, bool> = FieldOffset::new(12476);
-const BUF_MARKTREE: FieldOffset<BufferTag, crate::marktree::Tree> = FieldOffset::new(12504);
-pub(crate) const BUF_MARKTREE_META: FieldOffset<BufferTag, [u32; crate::marktree::META_COUNT]> =
-    FieldOffset::new(12504 + core::mem::offset_of!(crate::marktree::Tree, meta));
-const BUF_MARKTREE_KEY_COUNT: FieldOffset<BufferTag, usize> =
-    FieldOffset::new(12504 + core::mem::offset_of!(crate::marktree::Tree, key_count));
 
 pub use crate::script::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString,
@@ -189,9 +185,8 @@ fn clear_native_vec<T>(vec: &mut NativeVec<T>, mut drop_item: impl FnMut(&mut T)
 
 /// `LUA_NOREF`
 pub use reovim_state::decoration::{
-    CharacterSizeContext, ExtDecoration, InlineData, InlineDecoration, InlineHighlight,
-    InlineMarks, MarkIter, MarkPos, MarkStack, NO_REF, SignHighlight, VirtData, VirtLine, VirtText,
-    clear_api_error,
+    CharacterSizeContext, InlineDecoration, InlineHighlight, InlineMarks, MarkPos, NO_REF,
+    SignHighlight, VirtData, VirtLine, VirtText, clear_api_error,
 };
 pub struct DecorProviders;
 
@@ -314,19 +309,18 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
     let win = unsafe { LiveWindow::from_raw(window) }.expect("non-null window");
     providers_invoke_spell(win, start_row, start_col, end_row, end_col);
 }
-fn key_count(_h: &DecorProviders, window: LiveWindow<'_>) -> usize {
+fn key_count(window: LiveWindow<'_>) -> usize {
     let buffer = window.buffer().expect("non-null window buffer");
-    buffer.read(BUF_MARKTREE_KEY_COUNT)
+    buffer.with_extmarks(|marks| marks.tree.len())
 }
 fn providers_invoke_conceal_line(win: LiveWindow<'_>, row: i32) -> bool {
-    let h = &DecorProviders;
     let buffer = win.buffer().expect("non-null window buffer");
     let native = crate::decoration_provider::invoke_native_on_conceal_line(
         win.handle(),
         buffer.number(),
         row,
     );
-    let keys = key_count(h, win);
+    let keys = key_count(win);
     let mut i = 0;
     while i < crate::decoration_provider::provider_count() {
         let conceal_ref = crate::decoration_provider::with_provider(i, |p| {
@@ -348,7 +342,7 @@ fn providers_invoke_conceal_line(win: LiveWindow<'_>, row: i32) -> bool {
         }
         i += 1;
     }
-    native || key_count(h, win) > keys
+    native || key_count(win) > keys
 }
 fn providers_start() {
     let h = &DecorProviders;
@@ -716,10 +710,6 @@ impl Decorations {
         12432
     }
     #[inline(always)]
-    pub fn buf_marktree(&self) -> usize {
-        12504
-    }
-    #[inline(always)]
     pub fn buf_sign_auto(&self) -> usize {
         12476
     }
@@ -750,18 +740,6 @@ fn decor_items_slice_mut<'a>() -> &'a mut [SignHighlight] {
     // SAFETY: `Decorations.items()` points to the live `decor_items` `NativeVec` on the main thread.
     let vec: &'a mut NativeVec<SignHighlight> = unsafe { &mut *Decorations.items() };
     native_vec_slice_mut(vec)
-}
-
-#[inline]
-fn decode_inline_decoration(decor: InlineDecoration) -> Result<ExtDecoration, InlineHighlight> {
-    // SAFETY: `decor.ext` tags the active variant of `decor.data` (`ext` vs `highlight`).
-    unsafe {
-        if decor.ext {
-            Ok(decor.data.ext)
-        } else {
-            Err(decor.data.highlight)
-        }
-    }
 }
 
 struct VirtTextIter<'a> {
@@ -886,39 +864,43 @@ unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
     }
 }
 pub fn decor_free(decor: InlineDecoration) {
-    let Ok(ext) = decode_inline_decoration(decor) else {
+    let InlineDecoration::Ext {
+        sign_index,
+        virtual_text,
+    } = decor
+    else {
         return;
     };
     let h = &Decorations;
     if with_decor_state(|s| s.running_provider) {
         // SAFETY: `decor.ext == true` tags `ext`, and its `VirtText` nodes remain live on the main thread.
         unsafe {
-            let mut vt = ext.virtual_text;
+            let mut vt = virtual_text;
             while !vt.is_null() {
                 if (*vt).next.is_null() {
                     (*vt).next = h.pending_virtual();
-                    h.set_pending_virtual(ext.virtual_text);
+                    h.set_pending_virtual(virtual_text);
                     break;
                 }
                 vt = (*vt).next;
             }
         }
         let items = decor_items_slice_mut();
-        let mut index = ext.sign_index;
+        let mut index = sign_index;
         while index != INVALID_DECOR {
             let Some(sh) = items.get_mut(index as usize) else {
                 break;
             };
             if sh.next == INVALID_DECOR {
                 sh.next = h.pending_sign();
-                h.set_pending_sign(ext.sign_index);
+                h.set_pending_sign(sign_index);
                 break;
             }
             index = sh.next;
         }
     } else {
         // SAFETY: `ext` owns `virtual_text` and `sign_index` on the main editor thread.
-        unsafe { free_inner(h, ext.virtual_text, ext.sign_index) };
+        unsafe { free_inner(h, virtual_text, sign_index) };
     }
 }
 fn decor_check_to_be_deleted() {
@@ -1013,15 +995,17 @@ fn decor_type_flags_inline(highlight: &InlineHighlight) -> u16 {
     if highlight.flags & 1 != 0 { 2 } else { 32 }
 }
 
-/// # Safety
-/// Decoration references and host point to live native decoration chains.
-pub unsafe extern "C" fn reovim_decor_type_flags(decor: InlineDecoration) -> u16 {
-    match decode_inline_decoration(decor) {
-        Err(hl) => decor_type_flags_inline(&hl),
-        Ok(ext) => {
-            let vt_flags = virt_text_iter(ext.virtual_text)
+/// The kinds of `nvim_buf_get_extmarks()` that `decor` has.
+pub fn decor_type_flags(decor: InlineDecoration) -> u16 {
+    match decor {
+        InlineDecoration::Highlight(hl) => decor_type_flags_inline(&hl),
+        InlineDecoration::Ext {
+            sign_index,
+            virtual_text,
+        } => {
+            let vt_flags = virt_text_iter(virtual_text)
                 .fold(1u16, |acc, vt| acc | if vt.flags & 1 != 0 { 16 } else { 8 });
-            vt_flags | sign_chain_type_flags(decor_items_slice(), ext.sign_index)
+            vt_flags | sign_chain_type_flags(decor_items_slice(), sign_index)
         }
     }
 }
@@ -1040,9 +1024,6 @@ fn inline_sign(item: InlineHighlight) -> SignHighlight {
         next: INVALID_DECOR,
         url: ptr::null(),
     }
-}
-pub extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> SignHighlight {
-    inline_sign(item)
 }
 pub(crate) fn redraw_sign(
     _h: &Decorations,
@@ -1095,9 +1076,12 @@ fn redraw(
 ) {
     // SAFETY: `buffer` is a live `buf_T` and `decor` references live decoration nodes.
     unsafe {
-        match decode_inline_decoration(decor) {
-            Ok(ext) => {
-                for vt in virt_text_iter(ext.virtual_text) {
+        match decor {
+            InlineDecoration::Ext {
+                sign_index,
+                virtual_text,
+            } => {
+                for vt in virt_text_iter(virtual_text) {
                     let (lines, lnum) = redraw_virt_target_line(row1, vt.flags);
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
                         buffer.as_ptr(),
@@ -1115,7 +1099,7 @@ fn redraw(
                     }
                 }
                 let items = decor_items_slice();
-                let mut index = ext.sign_index;
+                let mut index = sign_index;
                 while index != INVALID_DECOR {
                     let Some(&sh) = items.get(index as usize) else {
                         break;
@@ -1124,7 +1108,7 @@ fn redraw(
                     index = sh.next;
                 }
             }
-            Err(hl) if hl.flags == 0 => {
+            InlineDecoration::Highlight(hl) if hl.flags == 0 => {
                 if hl.highlight != 0 && row2 >= row1 {
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
                         buffer.as_ptr(),
@@ -1133,7 +1117,7 @@ fn redraw(
                     );
                 }
             }
-            Err(hl) => {
+            InlineDecoration::Highlight(hl) => {
                 redraw_sign(h, buffer, row1, row2, inline_sign(hl));
             }
         }
@@ -1182,11 +1166,11 @@ pub(crate) fn buf_put_decor(
     row2: i32,
 ) {
     let lines = buf.as_ref().line_count();
-    if let Ok(ext) = decode_inline_decoration(decor)
+    if let InlineDecoration::Ext { sign_index, .. } = decor
         && row1 < lines
     {
         let items = decor_items_slice_mut();
-        let mut index = ext.sign_index;
+        let mut index = sign_index;
         let end = (lines - 1).min(row2);
         while index != INVALID_DECOR {
             let Some(sh) = items.get_mut(index as usize) else {
@@ -1226,11 +1210,11 @@ pub(crate) fn buf_decor_remove(
     let h = &Decorations;
     redraw(h, buf.as_ref(), row1, row2, col1, decor);
     let lines = buf.as_ref().line_count();
-    if let Ok(ext) = decode_inline_decoration(decor)
+    if let InlineDecoration::Ext { sign_index, .. } = decor
         && row1 < lines
     {
         let items = decor_items_slice();
-        let mut index = ext.sign_index;
+        let mut index = sign_index;
         let end = (lines - 1).min(row2);
         while index != INVALID_DECOR {
             let Some(sh) = items.get(index as usize) else {
@@ -1245,113 +1229,6 @@ pub(crate) fn buf_decor_remove(
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MarkKey {
-    pub position: MarkPos,
-    pub namespace: u32,
-    pub id: u32,
-    pub flags: u16,
-    pub decoration: InlineData,
-}
-impl Default for MarkKey {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            position: MarkPos { row: 0, col: 0 },
-            namespace: 0,
-            id: 0,
-            flags: 0,
-            decoration: InlineData {
-                ext: ExtDecoration {
-                    sign_index: 0,
-                    virtual_text: ptr::null_mut(),
-                },
-            },
-        }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MarkPair {
-    pub start: MarkKey,
-    pub end: MarkPos,
-    pub end_right_gravity: bool,
-}
-impl Default for MarkPair {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            start: MarkKey::default(),
-            end: MarkPos { row: 0, col: 0 },
-            end_right_gravity: false,
-        }
-    }
-}
-#[inline]
-pub const fn empty_mark_iter() -> MarkIter {
-    MarkIter {
-        position: MarkPos { row: 0, col: 0 },
-        level: 0,
-        node: ptr::null_mut(),
-        index: 0,
-        stack: [const {
-            MarkStack {
-                oldcol: 0,
-                index: 0,
-            }
-        }; 20],
-        intersection_index: 0,
-        intersection_position: MarkPos { row: 0, col: 0 },
-        intersection_position_x: MarkPos { row: 0, col: 0 },
-    }
-}
-// Both views are checked against Native MTKey/MTPair/MarkTreeIter in marktree_layout.py.
-const _: () = {
-    assert!(core::mem::size_of::<MarkKey>() == core::mem::size_of::<crate::marktree::Key>());
-    assert!(core::mem::align_of::<MarkKey>() == core::mem::align_of::<crate::marktree::Key>());
-    assert!(core::mem::size_of::<MarkIter>() == core::mem::size_of::<crate::marktree::Iter>());
-    assert!(core::mem::align_of::<MarkIter>() == core::mem::align_of::<crate::marktree::Iter>());
-    assert!(core::mem::size_of::<MarkPair>() == core::mem::size_of::<crate::marktree::Pair>());
-    assert!(core::mem::align_of::<MarkPair>() == core::mem::align_of::<crate::marktree::Pair>());
-};
-#[inline]
-fn mark_iter(iterator: *mut MarkIter) -> *mut crate::marktree::Iter {
-    iterator.cast()
-}
-#[inline]
-fn mark_pair(pair: *mut MarkPair) -> *mut crate::marktree::Pair {
-    pair.cast()
-}
-#[inline]
-fn mark_current(iterator: &MarkIter) -> MarkKey {
-    // SAFETY: `MarkIter` and `marktree::Iter` have identical repr(C) layouts, and `MarkKey` matches `marktree::Key`.
-    unsafe {
-        core::mem::transmute::<crate::marktree::Key, MarkKey>(
-            crate::marktree::abi::reovim_mt_marktree_itr_current(
-                (iterator as *const MarkIter).cast(),
-            ),
-        )
-    }
-}
-#[inline]
-fn mark_end(tree: &mut crate::marktree::Tree, key: MarkKey) -> MarkPos {
-    let mt_key = crate::marktree::Key {
-        pos: crate::marktree::Pos {
-            row: key.position.row,
-            col: key.position.col,
-        },
-        namespace: key.namespace,
-        id: key.id,
-        flags: key.flags,
-        decor: crate::marktree::DecorData::default(),
-    };
-    let pos = crate::marktree::abi::reovim_mt_marktree_get_altpos(tree, mt_key, None);
-    MarkPos {
-        row: pos.row,
-        col: pos.col,
-    }
-}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Watched {
@@ -1405,7 +1282,9 @@ impl RangeSlot {
 }
 #[repr(C)]
 pub struct DecorState {
-    pub iterator: MarkIter,
+    pub iterator: Iter,
+    /// The row of the mark at `iterator`, -1 at the end.
+    pub next_row: i32,
     pub slots: NativeVec<RangeSlot>,
     pub indices: NativeVec<i32>,
     pub current_end: i32,
@@ -1427,38 +1306,41 @@ pub struct DecorState {
 }
 impl Default for DecorState {
     fn default() -> Self {
-        Self {
-            iterator: empty_mark_iter(),
-            slots: NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-            indices: NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-            current_end: 0,
-            future_begin: 0,
-            free_slot: 0,
-            new_ordering: 0,
-            window: ptr::null_mut(),
-            top_row: 0,
-            row: 0,
-            col_last: 0,
-            current: 0,
-            eol_col: 0,
-            conceal: 0,
-            conceal_char: 0,
-            conceal_attr: 0,
-            spell: 0,
-            running_provider: false,
-            iterator_valid: false,
-        }
+        Self::EMPTY
     }
 }
 impl DecorState {
+    const EMPTY: Self = Self {
+        iterator: Iter::END,
+        next_row: -1,
+        slots: NativeVec {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        },
+        indices: NativeVec {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        },
+        current_end: 0,
+        future_begin: 0,
+        free_slot: 0,
+        new_ordering: 0,
+        window: ptr::null_mut(),
+        top_row: 0,
+        row: 0,
+        col_last: 0,
+        current: 0,
+        eol_col: 0,
+        conceal: 0,
+        conceal_char: 0,
+        conceal_attr: 0,
+        spell: 0,
+        running_provider: false,
+        iterator_valid: false,
+    };
+
     #[inline]
     fn indices_mut(&mut self) -> &mut [i32] {
         native_vec_slice_mut(&mut self.indices)
@@ -1495,15 +1377,6 @@ const MARK_INVALID: u16 = 1 << 6;
 const MARK_END: u16 = 1 << 1;
 const MARK_EXT: u16 = 1 << 7;
 const MARK_DECOR: u16 = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12);
-fn inline_mark(mark: MarkKey) -> InlineDecoration {
-    InlineDecoration {
-        ext: mark.flags & MARK_EXT != 0,
-        data: mark.decoration,
-    }
-}
-fn tree(_h: &Decorations, buffer: LiveBuffer<'_>) -> *mut crate::marktree::Tree {
-    buffer.field_ptr(BUF_MARKTREE)
-}
 enum DecodedRange<'a> {
     Sign(SignHighlight),
     VirtText(Option<&'a VirtText>),
@@ -1780,9 +1653,12 @@ fn add_inline(
     namespace: u32,
     mark: u32,
 ) {
-    match decode_inline_decoration(decor) {
-        Ok(ext) => {
-            for vt in virt_text_iter(ext.virtual_text) {
+    match decor {
+        InlineDecoration::Ext {
+            sign_index,
+            virtual_text,
+        } => {
+            for vt in virt_text_iter(virtual_text) {
                 add_virtual_ptr(
                     h,
                     state,
@@ -1795,7 +1671,7 @@ fn add_inline(
                 );
             }
             let items = decor_items_slice();
-            let mut index = ext.sign_index;
+            let mut index = sign_index;
             while index != INVALID_DECOR {
                 let Some(sh) = items.get(index as usize) else {
                     break;
@@ -1804,7 +1680,7 @@ fn add_inline(
                 index = sh.next;
             }
         }
-        Err(hl) => {
+        InlineDecoration::Highlight(hl) => {
             let sh = inline_sign(hl);
             add_sign(h, state, start, end, &sh, owned, namespace, mark, 0);
         }
@@ -1834,7 +1710,7 @@ pub(crate) fn redraw_reset_in(window: LiveWindow<'_>, state: &mut DecorState) ->
     state.future_begin = 0;
     state.new_ordering = 0;
     let buffer = window.buffer().expect("non-null window buffer");
-    buffer.read(BUF_MARKTREE_KEY_COUNT) != 0
+    buffer.has_extmarks()
 }
 
 /// [`redraw_reset_in`] on the editor's decoration redraw state.
@@ -1873,42 +1749,31 @@ pub(crate) fn redraw_start(
     state: &mut DecorState,
 ) -> bool {
     let buffer = window.buffer().expect("non-null window buffer");
-    let marks = tree(h, buffer);
     state.top_row = top;
     state.iterator_valid = true;
-    // SAFETY: `marks` is a live `MarkTree` and `state.iterator` is a valid `MarkIter`.
-    unsafe {
-        if !crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            marks.cast(),
-            top,
-            0,
-            mark_iter(&mut state.iterator),
-        ) {
+    buffer.with_extmarks(|marks| {
+        let tree = &marks.tree;
+        if !itr_get_overlap(tree, top, 0, &mut state.iterator) {
+            state.next_row = -1;
             return false;
         }
-        let mut pair = MarkPair::default();
-        while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            marks.cast(),
-            mark_iter(&mut state.iterator),
-            mark_pair(&mut pair),
-        ) {
-            let mark = pair.start;
+        let mut pair = Pair::default();
+        while itr_step_overlap(tree, &mut state.iterator, &mut pair) {
+            let mark = &pair.start;
             if mark.flags & MARK_INVALID != 0 || mark.flags & MARK_DECOR == 0 {
                 continue;
             }
+            let (namespace, id) = (mark.namespace, mark.id);
             add_inline(
-                h,
-                state,
-                mark.position,
-                pair.end,
-                inline_mark(mark),
-                false,
-                mark.namespace,
-                mark.id,
+                h, state, mark.pos, pair.end, mark.decor, false, namespace, id,
             );
         }
-    }
-    true
+        state.next_row = next_row(tree, &state.iterator);
+        true
+    })
+}
+fn next_row(tree: &Tree, iterator: &Iter) -> i32 {
+    itr_pos(tree, iterator).map_or(-1, |pos| pos.row)
 }
 /// `decor_redraw_line`: moves `state` to `row`, (re)starting the mark iterator when needed.
 pub(crate) fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut DecorState) {
@@ -1918,15 +1783,10 @@ pub(crate) fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut Decor
         redraw_start(h, window, row, state);
     } else if !state.iterator_valid {
         let buffer = window.buffer().expect("non-null window buffer");
-        // SAFETY: `tree` is the live `MarkTree` of `buffer` and `MarkIter` has `Iter`'s layout.
-        unsafe {
-            crate::marktree::abi::reovim_mt_marktree_itr_get(
-                tree(h, buffer).cast(),
-                row,
-                0,
-                mark_iter(&mut state.iterator),
-            );
-        }
+        buffer.with_extmarks(|marks| {
+            itr_get(&marks.tree, row, 0, &mut state.iterator);
+            state.next_row = next_row(&marks.tree, &state.iterator);
+        });
         state.iterator_valid = true;
     }
     state.row = row;
@@ -1944,8 +1804,7 @@ pub(crate) fn has_more_decorations_in(state: &DecorState, row: i32) -> bool {
     if state.current_end != 0 || state.future_begin != state.indices.size as i32 {
         return true;
     }
-    let mark = mark_current(&state.iterator);
-    mark.position.row >= 0 && mark.position.row <= row
+    state.next_row >= 0 && state.next_row <= row
 }
 
 /// [`has_more_decorations_in`] on the editor's decoration redraw state.
@@ -1988,16 +1847,15 @@ pub fn recheck_draw_col(win_col: i32, hidden: bool) {
     with_decor_state(|state| recheck_draw_col_in(state, win_col, hidden));
 }
 
+thread_local! {
+    static DECOR_STATE: RefCell<DecorState> = const { RefCell::new(DecorState::EMPTY) };
+}
+
 /// Runs `f` on the editor's decoration redraw state. `f` must not reach code that takes the
-/// state again (Lua callbacks, redraw entry points): keep borrows short and call out between them.
+/// state again (Lua callbacks, redraw entry points), which would panic: keep borrows short and
+/// call out between them.
 pub fn with_decor_state<R>(f: impl FnOnce(&mut DecorState) -> R) -> R {
-    // SAFETY: `decor_state` is the process-lifetime `DecorState` of the main editor thread and
-    // no other reference to it is live while a line is being drawn.
-    f(unsafe {
-        &mut *crate::startup::globals_retired::decor_state
-            .get()
-            .cast::<DecorState>()
-    })
+    DECOR_STATE.with_borrow_mut(f)
 }
 
 /// Inline (`virt_text_pos = "inline"`) text of `range` when it starts on `row` and has width.
@@ -2095,43 +1953,26 @@ pub fn next_virt_chunk<'a>(
     // SAFETY: Non-null virtual text chunk texts are NUL-terminated strings owned by `text`.
     Some(unsafe { core::ffi::CStr::from_ptr(chunk.cast()) })
 }
-/// # Safety
-/// Buffer and host reference live native marktree and decoration data.
-pub unsafe extern "C" fn reovim_decor_find_virttext(
-    buffer: *mut c_void,
-    row: i32,
-    namespace: u64,
-) -> *mut VirtText {
-    // SAFETY: Caller passes a live `buf_T` with initialized `MarkTree` and `VirtText` nodes.
-    unsafe {
-        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
-        let marks = tree(&Decorations, buf);
-        let mut iterator = empty_mark_iter();
-        crate::marktree::abi::reovim_mt_marktree_itr_get(
-            marks.cast(),
-            row,
-            0,
-            mark_iter(&mut iterator),
-        );
+/// The virtual text of the first mark of `namespace` (0: of any) in line `row` that has one.
+pub fn decor_find_virttext(buffer: LiveBuffer<'_>, row: i32, namespace: u64) -> *mut VirtText {
+    buffer.with_extmarks(|marks| {
+        let mut iterator = Iter::default();
+        itr_get(&marks.tree, row, 0, &mut iterator);
         loop {
-            let mark = mark_current(&iterator);
-            if mark.position.row < 0 || mark.position.row > row {
-                break;
+            let mark = itr_current(&marks.tree, &iterator);
+            if mark.pos.row < 0 || mark.pos.row > row {
+                return ptr::null_mut();
             }
             if mark.flags & MARK_INVALID == 0
-                && (namespace == 0 || namespace == mark.namespace as u64)
-                && let Ok(ext) = decode_inline_decoration(inline_mark(mark))
-                && let Some(vt) = virt_text_iter(ext.virtual_text).find(|vt| vt.flags & 1 == 0)
+                && (namespace == 0 || namespace == u64::from(mark.namespace))
+                && let InlineDecoration::Ext { virtual_text, .. } = mark.decor
+                && let Some(vt) = virt_text_iter(virtual_text).find(|vt| vt.flags & 1 == 0)
             {
                 return ptr::from_ref(vt).cast_mut();
             }
-            crate::marktree::abi::reovim_mt_marktree_itr_next(
-                marks.cast(),
-                mark_iter(&mut iterator),
-            );
+            itr_next(&marks.tree, &mut iterator);
         }
-        ptr::null_mut()
-    }
+    })
 }
 pub(crate) fn redraw_col(
     h: &Decorations,
@@ -2143,40 +1984,41 @@ pub(crate) fn redraw_col(
     max_col_last: i32,
 ) -> i32 {
     let buffer = window.buffer().expect("non-null window buffer");
-    let marks = tree(h, buffer);
     let row = state.row;
     let mut col_last = max_col_last;
-    // SAFETY: `window`, `marks`, and `state` hold live marktree/range slots on the main thread.
-    unsafe {
-        loop {
-            let mark = mark_current(&state.iterator);
-            if mark.position.row < 0 || mark.position.row > row {
+    buffer.with_extmarks(|marks| {
+        let tree = &marks.tree;
+        if !state.iterator.is_current(tree) {
+            // The marks changed in the middle of the line: go on behind what is done.
+            itr_get(
+                tree,
+                row,
+                state.col_last.saturating_add(1),
+                &mut state.iterator,
+            );
+        }
+        while let Some(pos) = itr_pos(tree, &state.iterator) {
+            if pos.row > row {
                 break;
-            } else if mark.position.row == row && mark.position.col > col {
-                col_last = col_last.min(mark.position.col - 1);
+            } else if pos.row == row && pos.col > col {
+                col_last = col_last.min(pos.col - 1);
                 break;
             }
+            let mark = itr_current(tree, &state.iterator);
             if mark.flags & (MARK_INVALID | MARK_END) == 0
                 && mark.flags & MARK_DECOR != 0
                 && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
             {
-                let end = mark_end(&mut *marks, mark);
-                add_inline(
-                    h,
-                    state,
-                    mark.position,
-                    end,
-                    inline_mark(mark),
-                    false,
-                    mark.namespace,
-                    mark.id,
-                );
+                let end = marktree_get_altpos(tree, &mark, None);
+                let (namespace, id) = (mark.namespace, mark.id);
+                add_inline(h, state, pos, end, mark.decor, false, namespace, id);
             }
-            crate::marktree::abi::reovim_mt_marktree_itr_next(
-                marks.cast(),
-                mark_iter(&mut state.iterator),
-            );
+            itr_next(tree, &mut state.iterator);
         }
+        state.next_row = next_row(tree, &state.iterator);
+    });
+    // SAFETY: `window` and `state` hold live range slots on the main thread.
+    unsafe {
         let mut count = state.indices.size as i32;
         let mut current = state.current_end;
         let mut future = state.future_begin;
@@ -2366,17 +2208,12 @@ const LINES_FILTER: [u32; 5] = [0, u32::MAX, 0, 0, 0];
 /// Whether an extmark or a provider conceals line `row` (from 0) of `window`. Without
 /// `check_cursor` the cursor line of the current window counts as shown when 'concealcursor' says so.
 #[inline]
-pub fn conceal_line(h: &Decorations, window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
+pub fn conceal_line(window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
     // Asked for every line of a window: without 'conceallevel' the walk over the marks is not entered.
-    window.read(win::CONCEAL) >= 2 && row >= 0 && conceal_line_marks(h, window, row, check_cursor)
+    window.read(win::CONCEAL) >= 2 && row >= 0 && conceal_line_marks(window, row, check_cursor)
 }
 #[inline(never)]
-fn conceal_line_marks(
-    h: &Decorations,
-    window: LiveWindow<'_>,
-    row: i32,
-    check_cursor: bool,
-) -> bool {
+fn conceal_line_marks(window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
     if !check_cursor
         && window == crate::value::window::host::curwin()
         && row + 1 == window.read(win::CURSOR).line
@@ -2384,62 +2221,41 @@ fn conceal_line_marks(
     {
         return false;
     }
-    // SAFETY: `window` is a live `win_T` and its buffer/marktree remain valid during conceal inspection.
-    unsafe {
-        let buffer = window.buffer().expect("non-null window buffer");
-        if buffer.read(BUF_MARKTREE_META)[4] == 0 {
-            return providers_invoke_conceal_line(window, row);
-        }
-        let marks = tree(h, buffer);
-        let mut iterator = empty_mark_iter();
-        crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            marks.cast(),
-            row,
-            0,
-            mark_iter(&mut iterator),
-        );
-        let mut pair = MarkPair::default();
-        while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            marks.cast(),
-            mark_iter(&mut iterator),
-            mark_pair(&mut pair),
-        ) {
-            let mark = pair.start;
-            if mark.flags & (1 << 13) != 0
-                && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
-            {
-                return true;
+    let buffer = window.buffer().expect("non-null window buffer");
+    let concealed = buffer.extmark_meta()[4] != 0
+        && buffer.with_extmarks(|marks| {
+            let hides = |mark: &Key| {
+                mark.flags & (1 << 13) != 0
+                    && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
+            };
+            let tree = &marks.tree;
+            let mut iterator = Iter::default();
+            itr_get_overlap(tree, row, 0, &mut iterator);
+            let mut pair = Pair::default();
+            while itr_step_overlap(tree, &mut iterator, &mut pair) {
+                if hides(&pair.start) {
+                    return true;
+                }
             }
-        }
-        crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            &*marks,
-            &mut *mark_iter(&mut iterator),
-            &CONCEAL_FILTER,
-        );
-        while !iterator.node.is_null() {
-            let mark = mark_current(&iterator);
-            if mark.position.row > row {
-                break;
+            marktree_itr_step_out_filter(tree, &mut iterator, &CONCEAL_FILTER);
+            while !iterator.is_end(tree) {
+                let mark = itr_current(tree, &iterator);
+                if mark.pos.row > row {
+                    break;
+                }
+                if hides(&mark) {
+                    return true;
+                }
+                itr_next_filter(tree, &mut iterator, row + 1, 0, &CONCEAL_FILTER);
             }
-            if mark.flags & (1 << 13) != 0
-                && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
-            {
-                return true;
-            }
-            crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                marks.cast(),
-                mark_iter(&mut iterator),
-                row + 1,
-                0,
-                CONCEAL_FILTER.as_ptr(),
-            );
-        }
-        providers_invoke_conceal_line(window, row)
-    }
+            false
+        });
+    // The providers run code that can change the marks.
+    concealed || providers_invoke_conceal_line(window, row)
 }
 #[inline]
 pub fn reovim_decor_conceal_line(window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
-    conceal_line(&Decorations, window, row, check_cursor)
+    conceal_line(window, row, check_cursor)
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2488,19 +2304,11 @@ pub fn with_decor_items_mut<R>(f: impl FnOnce(&mut [SignHighlight]) -> R) -> R {
 /// The sign item `decor` points at, copied out of the decoration table; `None` when `decor`
 /// carries no sign.
 pub fn decor_sign(decor: InlineDecoration) -> Option<SignHighlight> {
-    let ext = decode_inline_decoration(decor).ok()?;
-    let items = decor_items_slice();
-    find_sign_index(items, ext.sign_index).map(|idx| items[idx])
-}
-
-pub(crate) fn decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {
-    let Ok(ext) = decode_inline_decoration(decor) else {
-        return ptr::null_mut();
+    let InlineDecoration::Ext { sign_index, .. } = decor else {
+        return None;
     };
-    let items = decor_items_slice_mut();
-    find_sign_index(items, ext.sign_index)
-        .and_then(|idx| items.get_mut(idx))
-        .map_or(ptr::null_mut(), ptr::from_mut)
+    let items = decor_items_slice();
+    find_sign_index(items, sign_index).map(|idx| items[idx])
 }
 fn apply_row_signs(
     signs: &[(SignHighlight, u32)],
@@ -2534,7 +2342,7 @@ fn apply_row_signs(
     }
 }
 #[inline]
-fn is_visible_row_sign_mark(mark: MarkKey, win: LiveWindow<'_>, skip_end: bool) -> bool {
+fn is_visible_row_sign_mark(mark: &Key, win: LiveWindow<'_>, skip_end: bool) -> bool {
     let invalid_mask = if skip_end {
         MARK_INVALID | MARK_END
     } else {
@@ -2575,58 +2383,38 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
     unsafe {
         let win = LiveWindow::from_raw(window).expect("non-null window");
         let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
-        let meta = buf.read(BUF_MARKTREE_META);
+        let meta = buf.extmark_meta();
         if meta[2].wrapping_add(meta[3]) == 0 {
             return;
         }
-        let h = &Decorations;
-        let marks = tree(h, buf);
         let items = decor_items_slice();
-        let mut iterator = empty_mark_iter();
-        let mut pair = MarkPair::default();
         let mut signs = Vec::<(SignHighlight, u32)>::new();
         let mut num_text = 0;
-        crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            marks.cast(),
-            row,
-            0,
-            mark_iter(&mut iterator),
-        );
-        while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            marks.cast(),
-            mark_iter(&mut iterator),
-            mark_pair(&mut pair),
-        ) {
-            let mark = pair.start;
-            if is_visible_row_sign_mark(mark, win, false)
-                && let Ok(ext) = decode_inline_decoration(inline_mark(mark))
-            {
-                collect_row_sign(mark.id, ext.sign_index, items, &mut signs, &mut num_text);
+        buf.with_extmarks(|marks| {
+            let mut take = |mark: &Key, skip_end: bool| {
+                if is_visible_row_sign_mark(mark, win, skip_end)
+                    && let InlineDecoration::Ext { sign_index, .. } = mark.decor
+                {
+                    collect_row_sign(mark.id, sign_index, items, &mut signs, &mut num_text);
+                }
+            };
+            let tree = &marks.tree;
+            let mut iterator = Iter::default();
+            itr_get_overlap(tree, row, 0, &mut iterator);
+            let mut pair = Pair::default();
+            while itr_step_overlap(tree, &mut iterator, &mut pair) {
+                take(&pair.start, false);
             }
-        }
-        crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            &*marks,
-            &mut *mark_iter(&mut iterator),
-            &SIGN_FILTER,
-        );
-        while !iterator.node.is_null() {
-            let mark = mark_current(&iterator);
-            if mark.position.row != row {
-                break;
+            marktree_itr_step_out_filter(tree, &mut iterator, &SIGN_FILTER);
+            while !iterator.is_end(tree) {
+                let mark = itr_current(tree, &iterator);
+                if mark.pos.row != row {
+                    break;
+                }
+                take(&mark, true);
+                itr_next_filter(tree, &mut iterator, row + 1, 0, &SIGN_FILTER);
             }
-            if is_visible_row_sign_mark(mark, win, true)
-                && let Ok(ext) = decode_inline_decoration(inline_mark(mark))
-            {
-                collect_row_sign(mark.id, ext.sign_index, items, &mut signs, &mut num_text);
-            }
-            crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                marks.cast(),
-                mark_iter(&mut iterator),
-                row + 1,
-                0,
-                SIGN_FILTER.as_ptr(),
-            );
-        }
+        });
         if !signs.is_empty() {
             let width = if win.read(win::MIN_SIGN_WIDTH) == -2 {
                 1
@@ -2705,58 +2493,37 @@ pub fn buf_signcols_count_range(
     recount: SignRecount,
 ) {
     let buf_ref = buffer.as_ref();
-    if !buf_ref.read(BUF_SIGN_AUTO) || row2 < row1 || buf_ref.read(BUF_MARKTREE_META)[3] == 0 {
+    if !buf_ref.read(BUF_SIGN_AUTO) || row2 < row1 || buf_ref.extmark_meta()[3] == 0 {
         return;
     }
-    let h = &Decorations;
     let mut counts = vec![0i32; (row2 + 1 - row1) as usize];
-    let marks = tree(h, buf_ref);
-    let mut iterator = empty_mark_iter();
-    let mut pair = MarkPair::default();
-    // SAFETY: `marks` is a live `MarkTree` and `iterator` is a local `MarkIter`.
-    unsafe {
-        crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            marks.cast(),
-            row1,
-            0,
-            mark_iter(&mut iterator),
-        );
-        while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            marks.cast(),
-            mark_iter(&mut iterator),
-            mark_pair(&mut pair),
-        ) {
+    buf_ref.with_extmarks(|marks| {
+        let tree = &marks.tree;
+        let mut iterator = Iter::default();
+        itr_get_overlap(tree, row1, 0, &mut iterator);
+        let mut pair = Pair::default();
+        while itr_step_overlap(tree, &mut iterator, &mut pair) {
             if pair.start.flags & (1 << 9) != 0 && pair.start.flags & MARK_INVALID == 0 {
                 for i in row1..=row2.min(pair.end.row) {
                     counts[(i - row1) as usize] += 1;
                 }
             }
         }
-        crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            &*marks,
-            &mut *mark_iter(&mut iterator),
-            &SIGN_TEXT_FILTER,
-        );
-        while !iterator.node.is_null() {
-            let mark = mark_current(&iterator);
-            if mark.position.row > row2 {
+        marktree_itr_step_out_filter(tree, &mut iterator, &SIGN_TEXT_FILTER);
+        while !iterator.is_end(tree) {
+            let mark = itr_current(tree, &iterator);
+            if mark.pos.row > row2 {
                 break;
             }
             if mark.flags & (1 << 9) != 0 && mark.flags & (MARK_INVALID | MARK_END) == 0 {
-                let end = mark_end(&mut *marks, mark);
-                for i in mark.position.row..=row2.min(end.row) {
+                let end = marktree_get_altpos(tree, &mark, None);
+                for i in mark.pos.row..=row2.min(end.row) {
                     counts[(i - row1) as usize] += 1;
                 }
             }
-            crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                marks.cast(),
-                mark_iter(&mut iterator),
-                row2 + 1,
-                0,
-                SIGN_TEXT_FILTER.as_ptr(),
-            );
+            itr_next_filter(tree, &mut iterator, row2 + 1, 0, &SIGN_TEXT_FILTER);
         }
-    }
+    });
     let mut histogram = buffer.read(BUF_SIGN_COUNT);
     let mut maximum = buffer.read(BUF_SIGN_MAX);
     update_signcol_histogram(&mut histogram, &mut maximum, &counts, recount);
@@ -2776,7 +2543,7 @@ pub fn decor_virt_lines(
 ) -> i32 {
     let buffer = win.buffer().expect("non-null window buffer");
     // Asked for every line of a window: a buffer without virtual lines does not enter the walk.
-    if buffer.read(BUF_MARKTREE_META)[1] == 0 {
+    if buffer.extmark_meta()[1] == 0 {
         return 0;
     }
     virt_lines_of_marks(win, buffer, start, end, below, lines, apply_folds)
@@ -2791,62 +2558,56 @@ fn virt_lines_of_marks(
     mut lines: Option<&mut NativeVec<VirtLine>>,
     apply_folds: bool,
 ) -> i32 {
-    let h = &Decorations;
-    // SAFETY: The marks belong to the live buffer of `win`, and nothing changes them meanwhile.
-    unsafe {
-        let marks = tree(h, buffer);
-        let mut iterator = empty_mark_iter();
-        if !crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
-            marks.cast(),
-            (start - 1).max(0),
-            0,
-            end,
-            0,
-            LINES_FILTER.as_ptr(),
-            mark_iter(&mut iterator),
-        ) {
-            return 0;
-        }
-        debug_assert!(start >= 0);
-        let mut count = 0;
-        loop {
-            let mark = mark_current(&iterator);
-            if mark.flags & MARK_INVALID == 0
-                && crate::decoration_retired::is_namespace_visible(mark.namespace, win)
-                && let Ok(ext) = decode_inline_decoration(inline_mark(mark))
-            {
-                for vt in virt_text_iter(ext.virtual_text).filter(|vt| vt.flags & 1 != 0) {
-                    let above = vt.flags & 4 != 0;
-                    let row = mark.position.row;
-                    let draw_row = row + i32::from(!above);
-                    if draw_row >= start
-                        && draw_row < end
-                        && (!apply_folds
-                            || !(crate::decoration_retired::has_folding(win, row + 1)
-                                || conceal_line(h, win, row, false)))
-                    {
-                        count += vt.data.lines.size as i32;
-                        if let Some(lines) = lines.as_deref_mut() {
-                            crate::decoration_retired::splice_lines(lines, vt.data.lines);
-                        }
-                        if !above && let Some(below) = below.as_deref_mut() {
-                            *below += vt.data.lines.size as i32;
-                        }
+    let mut iterator = Iter::default();
+    let first = buffer.with_extmarks(|marks| {
+        let first = (start - 1).max(0);
+        itr_get_filter(&marks.tree, first, 0, end, 0, &LINES_FILTER, &mut iterator)
+            .then(|| itr_current(&marks.tree, &iterator))
+    });
+    debug_assert!(start >= 0);
+    let mut count = 0;
+    let mut next = first;
+    while let Some(mark) = next {
+        if mark.flags & MARK_INVALID == 0
+            && crate::decoration_retired::is_namespace_visible(mark.namespace, win)
+            && let InlineDecoration::Ext { virtual_text, .. } = mark.decor
+        {
+            for vt in virt_text_iter(virtual_text).filter(|vt| vt.flags & 1 != 0) {
+                let above = vt.flags & 4 != 0;
+                let row = mark.pos.row;
+                let draw_row = row + i32::from(!above);
+                // SAFETY: flag 1 tags the lines of `VirtData`.
+                let virt_lines = unsafe { vt.data.lines };
+                if draw_row >= start
+                    && draw_row < end
+                    && (!apply_folds
+                        || !(crate::decoration_retired::has_folding(win, row + 1)
+                            || conceal_line(win, row, false)))
+                {
+                    count += virt_lines.size as i32;
+                    if let Some(lines) = lines.as_deref_mut() {
+                        crate::decoration_retired::splice_lines(lines, virt_lines);
+                    }
+                    if !above && let Some(below) = below.as_deref_mut() {
+                        *below += virt_lines.size as i32;
                     }
                 }
             }
-            if !crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                marks.cast(),
-                mark_iter(&mut iterator),
-                end,
-                0,
-                LINES_FILTER.as_ptr(),
-            ) {
-                break;
-            }
         }
-        count
+        // 'foldexpr' and the providers can have changed the marks.
+        next = buffer.with_extmarks(|marks| {
+            let tree = &marks.tree;
+            let found = if itr_find_again(tree, &mut iterator, &mark) {
+                itr_next_filter(tree, &mut iterator, end, 0, &LINES_FILTER)
+            } else {
+                let MarkPos { row, col } = mark.pos;
+                let from = col.saturating_add(1);
+                itr_get_filter(tree, row, from, end, 0, &LINES_FILTER, &mut iterator)
+            };
+            found.then(|| itr_current(tree, &iterator))
+        });
     }
+    count
 }
 #[inline]
 fn string_object_cstr(text: &core::ffi::CStr) -> ApiObject {
@@ -2907,17 +2668,12 @@ pub fn highlight_text(
     };
     for line in start.row..=end.row {
         let (hl_start, end_offset, hl_end) = compute_bufhl_line_span(start, end, line, offset);
-        let decor = InlineDecoration {
-            ext: false,
-            data: InlineData {
-                highlight: InlineHighlight {
-                    flags: 0,
-                    priority: 0x1000,
-                    highlight,
-                    conceal_char: 0,
-                },
-            },
-        };
+        let decor = InlineDecoration::Highlight(InlineHighlight {
+            flags: 0,
+            priority: 0x1000,
+            highlight,
+            conceal_char: 0,
+        });
         let mark = crate::extmark::NewMark {
             start: (line - 1, hl_start),
             end: Some((line - 1 + end_offset, hl_end)),
@@ -2961,9 +2717,12 @@ pub fn decor_to_dict_legacy(
     let mut text: Option<&VirtText> = None;
     let mut lines: Option<&VirtText> = None;
     let mut priority = -1;
-    match decode_inline_decoration(decor) {
-        Ok(ext) => {
-            for vt in virt_text_iter(ext.virtual_text) {
+    match decor {
+        InlineDecoration::Ext {
+            sign_index,
+            virtual_text,
+        } => {
+            for vt in virt_text_iter(virtual_text) {
                 if vt.flags & 1 != 0 {
                     lines = Some(vt);
                 } else {
@@ -2971,7 +2730,7 @@ pub fn decor_to_dict_legacy(
                 }
             }
             let items = decor_items_slice();
-            let mut index = ext.sign_index;
+            let mut index = sign_index;
             while index != INVALID_DECOR {
                 let Some(&sh) = items.get(index as usize) else {
                     break;
@@ -2984,7 +2743,7 @@ pub fn decor_to_dict_legacy(
                 index = sh.next;
             }
         }
-        Err(inline_hl) => {
+        InlineDecoration::Highlight(inline_hl) => {
             hl = inline_sign(inline_hl);
         }
     }
@@ -3182,41 +2941,6 @@ fn layout_decorstate(out: &mut [usize]) -> usize {
 }
 
 #[cfg(test)]
-fn layout_markiter(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<MarkIter>(),
-            core::mem::align_of::<MarkIter>(),
-            core::mem::offset_of!(MarkIter, position),
-            core::mem::offset_of!(MarkIter, level),
-            core::mem::offset_of!(MarkIter, node),
-            core::mem::offset_of!(MarkIter, index),
-            core::mem::offset_of!(MarkIter, stack),
-            core::mem::offset_of!(MarkIter, intersection_index),
-            core::mem::offset_of!(MarkIter, intersection_position),
-            core::mem::offset_of!(MarkIter, intersection_position_x),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_markkey(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<MarkKey>(),
-            core::mem::align_of::<MarkKey>(),
-            core::mem::offset_of!(MarkKey, position),
-            core::mem::offset_of!(MarkKey, namespace),
-            core::mem::offset_of!(MarkKey, id),
-            core::mem::offset_of!(MarkKey, flags),
-            core::mem::offset_of!(MarkKey, decoration),
-        ],
-    )
-}
-
-#[cfg(test)]
 fn layout_markpos(out: &mut [usize]) -> usize {
     copy_layout(
         out,
@@ -3225,20 +2949,6 @@ fn layout_markpos(out: &mut [usize]) -> usize {
             core::mem::align_of::<MarkPos>(),
             core::mem::offset_of!(MarkPos, row),
             core::mem::offset_of!(MarkPos, col),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_markpair(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<MarkPair>(),
-            core::mem::align_of::<MarkPair>(),
-            core::mem::offset_of!(MarkPair, start),
-            core::mem::offset_of!(MarkPair, end),
-            core::mem::offset_of!(MarkPair, end_right_gravity),
         ],
     )
 }
@@ -3333,19 +3043,6 @@ fn layout_provider(out: &mut [usize]) -> usize {
     )
 }
 
-#[cfg(test)]
-fn layout_inlinedecoration(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<InlineDecoration>(),
-            core::mem::align_of::<InlineDecoration>(),
-            core::mem::offset_of!(InlineDecoration, ext),
-            core::mem::offset_of!(InlineDecoration, data),
-        ],
-    )
-}
-
 // `clear_api_error` is re-exported from `reovim_state::decoration`.
 
 #[cfg(test)]
@@ -3355,15 +3052,11 @@ mod layout_tests {
     fn decoration_struct_invariants() {
         let mut buf = [0usize; 32];
         assert!(layout_decorstate(&mut buf) >= 2);
-        assert!(layout_markiter(&mut buf) >= 2);
-        assert!(layout_markkey(&mut buf) >= 2);
         assert!(layout_markpos(&mut buf) >= 2);
-        assert!(layout_markpair(&mut buf) >= 2);
         assert!(layout_decorrange(&mut buf) >= 2);
         assert!(layout_virttext(&mut buf) >= 2);
         assert!(layout_signhighlight(&mut buf) >= 2);
         assert!(layout_provider(&mut buf) >= 2);
-        assert!(layout_inlinedecoration(&mut buf) >= 2);
     }
 
     #[test]

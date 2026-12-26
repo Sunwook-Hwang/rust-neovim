@@ -3,8 +3,11 @@ pub use crate::script::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString,
 };
 pub use crate::value::abi_types::{NativeVec, VirtChunk};
+pub use reovim_base::marktree::Pos as MarkPos;
+pub use reovim_base::marktree::decor::{
+    InlineDecoration, InlineHighlight, VirtData, VirtLine, VirtText,
+};
 pub const NO_REF: i32 = -2;
-pub const BUF_MARKTREE: usize = 12504;
 
 pub unsafe fn clear_api_error(error: *mut ApiError) {
     unsafe {
@@ -16,33 +19,6 @@ pub unsafe fn clear_api_error(error: *mut ApiError) {
         (*error).kind = -1;
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VirtLine {
-    pub line: NativeVec<VirtChunk>,
-    pub flags: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union VirtData {
-    pub text: NativeVec<VirtChunk>,
-    pub lines: NativeVec<VirtLine>,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VirtText {
-    pub flags: u8,
-    pub hl_mode: u8,
-    pub priority: u16,
-    pub width: i32,
-    pub col: i32,
-    pub position: i32,
-    pub data: VirtData,
-    pub next: *mut VirtText,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SignHighlight {
@@ -59,65 +35,10 @@ pub struct SignHighlight {
     pub url: *const u8,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InlineHighlight {
-    pub flags: u16,
-    pub priority: u16,
-    pub highlight: i32,
-    pub conceal_char: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ExtDecoration {
-    pub sign_index: u32,
-    pub virtual_text: *mut VirtText,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union InlineData {
-    pub highlight: InlineHighlight,
-    pub ext: ExtDecoration,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InlineDecoration {
-    pub ext: bool,
-    pub data: InlineData,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MarkPos {
-    pub row: i32,
-    pub col: i32,
-}
-
-#[repr(C)]
-pub struct MarkStack {
-    pub oldcol: i32,
-    pub index: i32,
-}
-
-#[repr(C)]
-pub struct MarkIter {
-    pub position: MarkPos,
-    pub level: i32,
-    pub node: *mut core::ffi::c_void,
-    pub index: i32,
-    pub stack: [MarkStack; 20],
-    pub intersection_index: usize,
-    pub intersection_position: MarkPos,
-    pub intersection_position_x: MarkPos,
-}
-
 /// The marks with inline virtual text of a line, from the next one on.
 pub struct InlineMarks {
     pub row: i32,
-    pub iterator: MarkIter,
+    pub iterator: reovim_base::marktree::Iter,
 }
 
 pub struct CharacterSizeContext<'w> {

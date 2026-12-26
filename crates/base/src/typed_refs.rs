@@ -783,15 +783,8 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     /// Stores `value` and hands the previous one, with what it owns, to the caller.
     #[inline(always)]
     pub fn replace<T>(&mut self, offset: FieldOffset<Tag, T>, value: T) -> T {
-        core::mem::replace(self.field_mut(offset), value)
-    }
-
-    /// Borrows the field described by `offset` together with this handle.
-    #[inline(always)]
-    pub fn field_mut<T>(&mut self, offset: FieldOffset<Tag, T>) -> &mut T {
-        // SAFETY: `self.raw` points to a live `Tag` with a `T` at `offset`; this handle is the way to
-        // change it and stays borrowed.
-        unsafe { &mut *self.field_ptr(offset) }
+        // SAFETY: `LiveRefMut<'a, Tag>` guarantees `self.raw` points to a live writable `Tag`.
+        unsafe { self.field_ptr(offset).replace(value) }
     }
 
     /// Changes a copy of the `Copy` field described by `offset` with `change`, then stores it.
@@ -1689,11 +1682,6 @@ pub mod buf {
     pub const SIGNCOLS_LAST_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12436);
     /// `offsetof(buf_T, b_mapped_ctrl_c)` (`int`)
     pub const MAPPED_CTRL_C: FieldOffset<BufferTag, i32> = FieldOffset::new(12496);
-    /// `offsetof(buf_T, b_marktree)` (`MarkTree[1]`)
-    pub const MARKTREE: FieldOffset<BufferTag, c_void> = FieldOffset::new(12504);
-    /// `offsetof(buf_T, b_marktree[0].meta_root)` (`[u32; 2]`)
-    pub const MARKTREE_META_ROOT: FieldOffset<BufferTag, [u32; 2]> =
-        FieldOffset::new(12504 + core::mem::size_of::<*const c_void>());
     /// `offsetof(buf_T, b_prev_line_count)` (`int`)
     pub const PREV_LINE_COUNT: FieldOffset<BufferTag, i32> = FieldOffset::new(12648);
     /// `offsetof(buf_T, update_need_codepoints)`, up to and with `deleted_codeunits`
@@ -2861,7 +2849,6 @@ mod tests {
         assert_aligned(buf::BUFTYPE);
         assert_aligned(buf::INFERCASE);
         assert_aligned(buf::MATCHPAIRS);
-        assert_aligned(buf::MARKTREE_META_ROOT);
         assert_aligned(win::RLCMD);
         assert_aligned(win::SIDESCROLLOFF);
         assert_aligned(buf::CHANGED_INVALID);

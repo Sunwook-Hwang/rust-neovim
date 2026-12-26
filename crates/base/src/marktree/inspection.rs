@@ -1,9 +1,5 @@
-//! Mark-tree inspection formatting using safe Rust buffers with a single FFI handoff in `mt_inspect`.
+//! The mark tree as text, for `nvim__buf_debug_extmarks()`.
 use super::{iterator::NodeRef, *};
-use crate::{
-    decoration::ApiString,
-    garray::{self, GArray},
-};
 use std::io::Write as _;
 
 pub fn mt_dbg_id(id: u64) -> u64 {
@@ -132,7 +128,7 @@ fn inspect_dotfile_node_into(
 }
 
 /// Formats the marktree into a byte buffer as DOT graph source or compact bracket notation.
-pub(crate) fn inspect_tree(tree: &Tree, keys: bool, dot: bool) -> Vec<u8> {
+pub fn inspect_tree(tree: &Tree, keys: bool, dot: bool) -> Vec<u8> {
     let mut buf = Vec::with_capacity(80);
     if let Some(root) = NodeRef::root(tree) {
         if dot {
@@ -144,28 +140,4 @@ pub(crate) fn inspect_tree(tree: &Tree, keys: bool, dot: bool) -> Vec<u8> {
         }
     }
     buf
-}
-
-/// # Safety
-/// Tree and allocation host are live; caller takes ownership of the returned Native string.
-pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool) -> ApiString {
-    // SAFETY: Caller guarantees `tree` is live and its root subtree is valid; `ga` is initialized
-    // with `reovim_ga_concat_len` before concatenating the formatted bytes.
-    unsafe {
-        let buf = inspect_tree(&*tree, keys, dot);
-        let mut ga = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
-        };
-        if !buf.is_empty() {
-            garray::reovim_ga_concat_len(&mut ga, buf.as_ptr(), buf.len());
-        }
-        ApiString {
-            data: ga.data,
-            size: ga.len as usize,
-        }
-    }
 }

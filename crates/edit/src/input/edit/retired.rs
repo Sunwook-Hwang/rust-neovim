@@ -15,9 +15,6 @@ use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::LiveWindowMut;
 
-/// `offsetof(buf_T, b_marktree) + offsetof(MarkTree, meta_root) + kMTMetaInline * 4`.
-const B_META_INLINE: usize = 12504 + 8;
-
 // `static` C callbacks of the retired file, ported one to one.
 /// `RESET_FMARK(&curbuf->b_last_insert, curwin->w_cursor, curbuf->b_fnum,
 /// mark_view_make(curwin, curwin->w_cursor))`.
@@ -42,14 +39,7 @@ pub(super) extern "C" fn reovim_insert_exit_mark() {
 }
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.
 pub(super) extern "C" fn reovim_insert_inline_text() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `B_META_INLINE` is valid.
-    unsafe {
-        *(*crate::value::marks::host::current_buf())
-            .cast::<u8>()
-            .add(B_META_INLINE)
-            .cast::<u32>()
-            > 0
-    }
+    reovim_base::live_state::current_buffer().is_some_and(|buf| buf.extmark_meta()[0] > 0)
 }
 
 /// `linetabsize_str(s)`, the plines.h inline: `linetabsize_col(0, s)`.

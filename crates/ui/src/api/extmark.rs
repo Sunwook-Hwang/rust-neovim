@@ -6,7 +6,7 @@ use crate::{
     allocation::{self, Arena},
     decoration::{
         self, ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiString as String, InlineData, InlineDecoration, NativeVec, VirtChunk,
+        ApiString as String, InlineDecoration, NativeVec, VirtChunk,
     },
     decoration_lifecycle,
     event_args::ApiValue,
@@ -252,7 +252,7 @@ fn live_mut(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
 }
 
 fn buf_extmark_from_id(buf: LiveBuffer<'_>, ns: u32, id: u32) -> Pair {
-    marks::extmark_from_id(&mut live_mut(buf), ns, id)
+    marks::extmark_from_id(buf, ns, id)
 }
 
 fn buf_extmark_get(
@@ -267,9 +267,8 @@ fn buf_extmark_get(
     overlap: bool,
     reverse: bool,
 ) -> Vec<Pair> {
-    let mut buf = live_mut(buf);
     marks::extmark_get(
-        &mut buf, ns, lrow, lcol, urow, ucol, amount, filter, overlap, reverse,
+        buf, ns, lrow, lcol, urow, ucol, amount, filter, overlap, reverse,
     )
 }
 
@@ -556,7 +555,7 @@ fn mark_to_array(
             pairs.push(helpers::pair(c"invalid", boolean(true)));
         }
         let mut dict = helpers::arena_dict_of(arena.as_deref_mut(), 36usize, &pairs);
-        let decor = crate::extmark::decor(start);
+        let decor = start.decor;
         decoration::decor_to_dict_legacy(&mut dict, decor, hl_name, arena.as_deref_mut());
         out.push(dictionary(dict));
     }
@@ -960,9 +959,9 @@ fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> ApiOwned<String> {
     let Some(b) = helpers::find_buffer_live(buf, err) else {
         return ApiOwned::default();
     };
-    let tree = b.field_ptr(buf_fields::MARKTREE).cast::<marktree::Tree>();
-    // SAFETY: `b` is a live buffer on the main thread and `tree` points to its `MarkTree`.
-    unsafe { ApiOwned::from_raw(marktree::inspection::mt_inspect(tree, keys, dot)) }
+    let text = b.with_extmarks(|marks| marktree::inspection::inspect_tree(&marks.tree, keys, dot));
+    // SAFETY: without an arena the text is a copy on the editor heap that only this owner has.
+    unsafe { ApiOwned::from_raw(helpers::arena_bytes(None, &text)) }
 }
 
 fn each_window(mut visit: impl FnMut(LiveWindow<'_>)) {
@@ -986,7 +985,7 @@ fn notify_window_if_has_namespace(win: LiveWindow<'_>, ns: u32) {
     let Some(buf) = win.buffer() else {
         return;
     };
-    if marks::has_namespace(&mut live_mut(buf), ns) {
+    if marks::has_namespace(buf, ns) {
         changed_window(win);
     }
 }
@@ -1065,15 +1064,6 @@ fn ns_get(ns: i64, arena: Option<&mut Arena>, err: &mut Error) -> NamespaceOptio
 fn range(err: &mut Error, name: &CStr) -> bool {
     helpers::set_out_of_range(err, name);
     false
-}
-
-fn inline_highlight() -> decoration::InlineHighlight {
-    decoration::InlineHighlight {
-        flags: 0,
-        priority: 0x1000,
-        highlight: 0,
-        conceal_char: 0,
-    }
 }
 
 fn sign_highlight() -> decoration::SignHighlight {
@@ -1159,7 +1149,7 @@ impl ExtmarkDecorSpec {
         let mut vl = vt;
         vl.flags = VL_FLAG_LINES;
         Self {
-            hl: inline_highlight(),
+            hl: decoration::InlineHighlight::NONE,
             has_hl: false,
             extra_hl_ids: Vec::new(),
             sign: sign_highlight(),
@@ -1265,12 +1255,7 @@ fn commit_persistent_mark(
     if spec.hl.flags & HL_FLAG_CONCEAL_LINES != 0 {
         decor_flags |= DECOR_FLAG_CONCEAL_LINES;
     }
-    let mut decor = InlineDecoration {
-        ext: false,
-        data: InlineData {
-            highlight: inline_highlight(),
-        },
-    };
+    let mut decor = InlineDecoration::Highlight(spec.hl);
     if !allocated.is_null()
         || indexed != u32::MAX
         || !url.is_null()
@@ -1282,13 +1267,10 @@ fn commit_persistent_mark(
             sh.next = indexed;
             indexed = decoration::decor_put_sh(sh);
         }
-        decor.ext = true;
-        decor.data.ext = decoration::ExtDecoration {
+        decor = InlineDecoration::Ext {
             sign_index: indexed,
             virtual_text: allocated,
         };
-    } else {
-        decor.data.highlight = spec.hl;
     }
     if spec.has_hl {
         decor_flags |= DECOR_FLAG_HL;
@@ -1817,12 +1799,7 @@ pub fn set_diag_location_extmarks(
 
     // Pass 2: replace the extmarks with the validated ones.
     buf_extmark_clear(b, ns as u32, 0, 0, i32::MAX, i32::MAX);
-    let decor = InlineDecoration {
-        ext: false,
-        data: InlineData {
-            highlight: inline_highlight(),
-        },
-    };
+    let decor = InlineDecoration::Highlight(decoration::InlineHighlight::NONE);
     let mut err = OwnedError::default();
     out_ids.clear();
     out_ids.reserve(resolved.len());
@@ -1981,13 +1958,10 @@ fn set_inline_hl_extmark(
     decor_flags: u16,
     err: &mut Error,
 ) -> bool {
-    let mut hl = inline_highlight();
+    let mut hl = crate::decoration::InlineHighlight::NONE;
     hl.highlight = hl_id;
     hl.priority = priority;
-    let decor = InlineDecoration {
-        ext: false,
-        data: InlineData { highlight: hl },
-    };
+    let decor = InlineDecoration::Highlight(hl);
     let mut id = 0u32;
     if !buf_extmark_set(
         b,
@@ -2382,7 +2356,7 @@ pub fn add_ephemeral_ts_highlight(
     spell: i8,
     subpriority: u16,
 ) {
-    let mut hl = inline_highlight();
+    let mut hl = crate::decoration::InlineHighlight::NONE;
     hl.highlight = hl_id;
     hl.priority = priority;
     if spell > 0 {
@@ -2618,14 +2592,9 @@ pub fn apply_diag_show_batch(
             if sh.number_highlight != 0 || sh.line_highlight != 0 {
                 decor_flags |= DECOR_FLAG_SIGN_HL;
             }
-            let decor = InlineDecoration {
-                ext: true,
-                data: InlineData {
-                    ext: decoration::ExtDecoration {
-                        sign_index: indexed,
-                        virtual_text: ptr::null_mut(),
-                    },
-                },
+            let decor = InlineDecoration::Ext {
+                sign_index: indexed,
+                virtual_text: ptr::null_mut(),
             };
             let mut id = 0u32;
             if !buf_extmark_set(
@@ -2656,7 +2625,7 @@ mod tests {
     use super::{
         GetMany, GetOne, MANY_HL_NAME_BIT, NamespaceTable, ONE_HL_NAME_BIT, OffsetEncoding,
         OwnedError, clamp_semantic_token_coords, clamp_set_mark_coords, empty_virt_text, helpers,
-        inline_highlight, materialize_virt_decorations, parse_extmark_filter, parse_hl_mode,
+        materialize_virt_decorations, parse_extmark_filter, parse_hl_mode,
         parse_virt_lines_overflow, parse_virt_text_pos, resolve_diag_location_coords, set_bits,
         sign_from_inline, str_byteindex, str_utfindex, validate_underline_bounds,
     };
@@ -2777,7 +2746,7 @@ mod tests {
 
     #[test]
     fn sign_from_inline_preserves_attributes_and_sentinel() {
-        let mut hl = inline_highlight();
+        let mut hl = crate::decoration::InlineHighlight::NONE;
         hl.flags = 16;
         hl.priority = 250;
         hl.highlight = 42;

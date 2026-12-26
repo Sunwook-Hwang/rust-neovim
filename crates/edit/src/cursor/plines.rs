@@ -1,8 +1,12 @@
 //! Window text dimensions share cursor, storage, decoration and mark-tree owners.
 use super::{CharSize, buf_line_len, buf_line_ptr, with_buf_line_cstr};
+use crate::marktree::{
+    Iter,
+    iterator::{itr_current, itr_get_filter, itr_next_filter, itr_pos},
+};
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
 use core::{cmp::Ordering, ffi::c_void, num::Wrapping, ptr};
-use reovim_display::decoration::InlineMarks;
+use reovim_display::decoration::{InlineDecoration, InlineMarks};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf, win};
 #[inline]
 fn state_ptr() -> *const i32 {
@@ -196,20 +200,11 @@ impl<'a> LineCells<'a> {
 fn find_inline_marks(marks: &mut Option<InlineMarks>, buf: LiveBuffer<'_>, n: i32) {
     let found = marks.insert(InlineMarks {
         row: n - 1,
-        iterator: reovim_display::decoration::empty_mark_iter(),
+        iterator: Iter::default(),
     });
-    // SAFETY: the tree of a live buffer, and `MarkIter` has the layout of its iterator.
-    let any = unsafe {
-        crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
-            buf.field_ptr(buf::MARKTREE).cast(),
-            n - 1,
-            0,
-            n,
-            0,
-            FILTER.as_ptr(),
-            ptr::addr_of_mut!(found.iterator).cast(),
-        )
-    };
+    let any = buf.with_extmarks(|marks| {
+        itr_get_filter(&marks.tree, n - 1, 0, n, 0, &FILTER, &mut found.iterator)
+    });
     if !any {
         *marks = None;
     }
@@ -228,18 +223,14 @@ pub fn init(ctx: &mut Context<'_>, n: i32, text: *mut u8) -> bool {
     ctx.tabstop = win_use_tabstop(win);
     let buf = win_buffer(win);
     let wrap = win.read(win::WRAP) != 0;
-    // SAFETY: `ctx` is a valid mutable `Context`, `win` is a live window, and `buf` is its live buffer.
-    unsafe {
-        ctx.wrap_indent = wrap
-            && (win.read(win::BREAKINDENT) != 0 || reovim_base::option_values::has_showbreak(win));
-        let tree = buf.field_ptr(buf::MARKTREE).cast::<crate::marktree::Tree>();
-        // Most buffers have no inline text at all: `FILTER` looks at this count only.
-        ctx.inline_marks = None;
-        if n > 0 && (*tree).meta[0] != 0 {
-            find_inline_marks(&mut ctx.inline_marks, buf, n);
-        }
-        !(ctx.inline_marks.is_some() || ctx.wrap_indent || (wrap && win.read(win::LINEBREAK) != 0))
+    ctx.wrap_indent =
+        wrap && (win.read(win::BREAKINDENT) != 0 || reovim_base::option_values::has_showbreak(win));
+    // Most buffers have no inline text at all: `FILTER` looks at this count only.
+    ctx.inline_marks = None;
+    if n > 0 && buf.extmark_meta()[0] != 0 {
+        find_inline_marks(&mut ctx.inline_marks, buf, n);
     }
+    !(ctx.inline_marks.is_some() || ctx.wrap_indent || (wrap && win.read(win::LINEBREAK) != 0))
 }
 fn compute_wrap_widths(view_width: i32, col_off: i32, col_off2: i32) -> (i32, i32) {
     let first = view_width - col_off;
@@ -449,66 +440,46 @@ unsafe fn regular_impl(
             cells(cur)
         };
         let double = !use_tab && *cur != 0 && ch >= 128 && size == 2;
-        // Exhausted iterators have no remaining inline marks. Avoid returning a full
-        // invalid MarkKey for every subsequent character; the context is unchanged.
-        if let Some(marks) = &mut ctx.inline_marks
-            && !marks.iterator.node.is_null()
-        {
+        if let Some(marks) = &mut ctx.inline_marks {
             let mut tab_size = size;
             let col = cur.offset_from(ctx.line) as i32;
-            let it = ptr::addr_of_mut!(marks.iterator).cast::<crate::marktree::Iter>();
-            loop {
-                if (*it).node.is_null() {
-                    break;
-                }
-                // Most characters precede the next inline mark. Read its position
-                // before copying the decoration-bearing key.
-                let pos = crate::marktree::iterator::marktree_itr_pos(it);
-                if pos.row != marks.row || pos.col > col {
-                    break;
-                }
-                let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
-                if mark.pos.col == col
-                    && mark.flags & crate::marktree::INVALID == 0
-                    && reovim_display::decoration_retired::visible_namespace(
-                        mark.namespace,
-                        win.as_ptr(),
-                    )
-                {
-                    // Native MT_FLAG_DECOR_EXT is bit 7; the union layout is checked with MarkKey.
-                    let decor = ptr::read(
-                        ptr::addr_of!(mark.decor).cast::<crate::decoration::InlineData>(),
-                    );
-                    let mut vt = if mark.flags & 128 != 0 {
-                        decor.ext.virtual_text
-                    } else {
-                        ptr::null_mut()
-                    };
-                    while !vt.is_null() {
-                        if (*vt).flags & 1 == 0 && (*vt).position == 2 {
-                            if mark.flags & crate::marktree::RIGHT != 0 {
-                                ctx.right_width += (*vt).width;
-                            } else {
-                                ctx.left_width += (*vt).width;
-                            }
-                            size += (*vt).width;
-                            if use_tab {
-                                size -= tab_size;
-                                tab_size = b.tab_cells(vcol.wrapping_add(size));
-                                size += tab_size;
-                            }
-                        }
-                        vt = (*vt).next;
+            b.with_extmarks(|extmarks| {
+                let tree = &extmarks.tree;
+                // Most characters precede the next inline mark: look at its position only.
+                while let Some(pos) = itr_pos(tree, &marks.iterator) {
+                    if pos.row != marks.row || pos.col > col {
+                        break;
                     }
+                    let mark = itr_current(tree, &marks.iterator);
+                    if pos.col == col
+                        && mark.flags & crate::marktree::INVALID == 0
+                        && let InlineDecoration::Ext { virtual_text, .. } = mark.decor
+                        && reovim_display::decoration_retired::is_namespace_visible(
+                            mark.namespace,
+                            win,
+                        )
+                    {
+                        let mut vt = virtual_text;
+                        while !vt.is_null() {
+                            if (*vt).flags & 1 == 0 && (*vt).position == 2 {
+                                if mark.flags & crate::marktree::RIGHT != 0 {
+                                    ctx.right_width += (*vt).width;
+                                } else {
+                                    ctx.left_width += (*vt).width;
+                                }
+                                size += (*vt).width;
+                                if use_tab {
+                                    size -= tab_size;
+                                    tab_size = b.tab_cells(vcol.wrapping_add(size));
+                                    size += tab_size;
+                                }
+                            }
+                            vt = (*vt).next;
+                        }
+                    }
+                    itr_next_filter(tree, &mut marks.iterator, marks.row + 1, 0, &FILTER);
                 }
-                crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                    b.field_ptr(buf::MARKTREE).cast(),
-                    it,
-                    marks.row + 1,
-                    0,
-                    FILTER.as_ptr(),
-                );
-            }
+            });
         }
         let mut mb_added = 0;
         let win_wrap = win.read(win::WRAP) != 0;
@@ -1315,7 +1286,7 @@ pub fn vcols(win: LiveWindow<'_>, p1: &mut Position, p2: &mut Position) -> (i32,
 /// Whether a line of `win` can have filler lines above it.
 pub fn may_fill(win: LiveWindow<'_>) -> bool {
     (win.read(win::DIFF) != 0 && self::retired::diffopt_filler())
-        || win_buffer(win).read(buf::MARKTREE_META_ROOT)[1] != 0
+        || win_buffer(win).extmark_meta()[1] != 0
 }
 /// Screen lines of line `n` with the filler lines above it.
 pub fn plines_win(win: LiveWindow<'_>, n: i32, limit: bool) -> i32 {

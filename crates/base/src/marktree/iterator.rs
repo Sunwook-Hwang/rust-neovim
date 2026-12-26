@@ -3,7 +3,7 @@ use super::*;
 /// Finds the slot index of `id` in `keys`, returning `None` if absent.
 #[inline]
 pub(crate) fn find_key_index_by_id(keys: &[Key], id: u64) -> Option<usize> {
-    keys.iter().position(|&k| lookup_key(k) == id)
+    keys.iter().position(|key| lookup_key(key) == id)
 }
 
 /// Constructs the search key used by `marktree_itr_get_ext`.
@@ -21,221 +21,150 @@ pub(crate) fn search_key_for_pos(pos: Pos, last: bool, gravity: bool) -> Key {
     key
 }
 
-/// Borrowed, read-only view of a live marktree [`Node`] tied to `&'a Tree`.
+/// A node of a borrowed tree.
 #[derive(Clone, Copy)]
-pub(crate) struct NodeRef<'a>(&'a Node);
+pub(crate) struct NodeRef<'a> {
+    nodes: &'a Nodes,
+    id: NodeId,
+    node: &'a Node,
+}
 
 impl<'a> NodeRef<'a> {
-    /// Returns the root node of `tree`, if allocated.
+    #[inline]
+    pub(crate) fn new(nodes: &'a Nodes, id: NodeId) -> Self {
+        Self {
+            nodes,
+            id,
+            node: &nodes[id],
+        }
+    }
+
+    /// The root node of `tree`, `None` when there never was a mark.
     #[inline]
     pub(crate) fn root(tree: &'a Tree) -> Option<Self> {
-        if tree.root.is_null() {
-            None
-        } else {
-            // SAFETY: Non-null `tree.root` is owned by `tree` and immutable for `'a`.
-            Some(Self(unsafe { &*tree.root }))
-        }
+        let nodes = tree.nodes.as_deref()?;
+        Some(Self::new(nodes, nodes.root))
     }
 
-    /// Returns the node currently referenced by `itr`, if non-null.
+    /// The node at which `itr` stands, `None` at the end.
     #[inline]
     pub(crate) fn from_iter(tree: &'a Tree, itr: &Iter) -> Option<Self> {
-        let _ = tree;
-        if itr.node.is_null() {
-            None
-        } else {
-            // SAFETY: Caller guarantees `itr` belongs to `tree`; `'a` borrows `tree` immutably.
-            Some(Self(unsafe { &*itr.node }))
+        if itr.is_end(tree) {
+            return None;
         }
+        Some(Self::new(tree.nodes.as_deref()?, itr.node))
     }
 
     #[inline]
-    pub(crate) fn from_node(node: &'a Node) -> Self {
-        Self(node)
-    }
-
-    #[inline]
-    pub(crate) fn as_ptr(self) -> *mut Node {
-        ptr::from_ref(self.0).cast_mut()
+    pub(crate) fn id(self) -> NodeId {
+        self.id
     }
 
     #[inline]
     pub(crate) fn count(self) -> i32 {
-        self.0.count
+        self.node.count
     }
 
     #[inline]
     pub(crate) fn level(self) -> i16 {
-        self.0.level
+        self.node.level
     }
 
     #[inline]
     pub(crate) fn parent_index(self) -> i16 {
-        self.0.parent_index
+        self.node.parent_index
     }
 
     #[inline]
     pub(crate) fn keys(self) -> &'a [Key] {
-        &self.0.keys[..self.0.count as usize]
+        self.node.keys()
     }
 
     #[inline]
     pub(crate) fn intersect(self) -> &'a [u64] {
-        self.0.intersect.as_slice()
+        self.node.intersect.as_slice()
+    }
+
+    /// The metadata of the child at `index`, `None` in a leaf.
+    #[inline]
+    pub(crate) fn child_meta(self, index: usize) -> Option<&'a [u32; META_COUNT]> {
+        self.node.inner.as_ref()?.meta.get(index)
     }
 
     #[inline]
-    fn inner(self) -> Option<&'a Inner> {
-        if self.0.level == 0 {
-            None
-        } else {
-            // SAFETY: Internal nodes (`level != 0`) are allocated with trailing `Inner`.
-            Some(unsafe { &*inner(self.as_ptr()) })
-        }
-    }
-
-    #[inline]
-    pub(crate) fn child_meta(self, idx: usize) -> Option<&'a [u32; META_COUNT]> {
-        self.inner()?.meta[..=self.0.count as usize].get(idx)
-    }
-
-    #[inline]
-    pub(crate) fn child_metas(self) -> &'a [[u32; META_COUNT]] {
-        match self.inner() {
-            Some(inner_ref) => &inner_ref.meta[..=self.0.count as usize],
-            None => &[],
-        }
-    }
-
-    #[inline]
-    pub(crate) fn child(self, idx: usize) -> Self {
-        let inner_ref = self.inner().expect("leaf node has no children");
-        let child_ptr = inner_ref.children[..=self.0.count as usize][idx];
-        // SAFETY: `idx <= count` guarantees `child_ptr` is a live descendant owned by `tree`.
-        Self(unsafe { &*child_ptr })
+    pub(crate) fn child(self, index: usize) -> Self {
+        Self::new(self.nodes, self.node.child(index))
     }
 
     #[inline]
     pub(crate) fn parent(self) -> Option<Self> {
-        if self.0.parent.is_null() {
-            None
-        } else {
-            // SAFETY: Non-null `parent` is a live ancestor owned by `tree` for `'a`.
-            Some(Self(unsafe { &*self.0.parent }))
-        }
+        (!self.node.parent.is_none()).then(|| Self::new(self.nodes, self.node.parent))
     }
 
     #[inline]
     pub(crate) fn search(self, target: &Key) -> i32 {
-        marktree_getp_aux_ref(self.0, target)
+        search_keys(self.keys(), target).0
     }
 }
 
-/// Result of looking up a marktree key id in the tree index.
-pub(crate) struct NodeLookup<'a> {
-    pub(crate) node: NodeRef<'a>,
-    pub(crate) index: Option<usize>,
-    pub(crate) count: usize,
+/// Where the key named `id` is: its node and its index there.
+pub(crate) fn find_key(nodes: &Nodes, id: u64) -> Option<(NodeRef<'_>, usize)> {
+    let node = NodeRef::new(nodes, nodes.find(id)?);
+    Some((node, find_key_index_by_id(node.keys(), id)?))
 }
 
-/// Looks up `id` in `tree`, returning its node view and slot index if present.
-/// When `sloppy` is true on a leaf node, key scanning is skipped and `index` is `Some(0)`.
-pub(crate) fn lookup_node_slot<'a>(
-    tree: &'a mut Tree,
-    id: u64,
-    sloppy: bool,
-) -> Option<NodeLookup<'a>> {
-    let node_ptr = id2node(tree, id);
-    if node_ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `id2node` returned a live node owned by `tree` for `'a`.
-    let node = NodeRef(unsafe { &*node_ptr });
-    let count = node.count() as usize;
-    let index = if node.level() != 0 || !sloppy {
-        find_key_index_by_id(node.keys(), id)
-    } else {
-        Some(0)
-    };
-    Some(NodeLookup { node, index, count })
-}
-
-/// Returns the absolute position of the key at `itr`.
-pub(crate) fn itr_pos(tree: &Tree, itr: &Iter) -> Pos {
-    let node = NodeRef::from_iter(tree, itr).expect("iterator must point to a node");
-    let mut pos = node.keys()[itr.index as usize].pos;
-    unrelative(itr.pos, &mut pos);
-    pos
-}
-
-/// Returns the key at `itr` with its absolute position, or `invalid_key()` if exhausted.
+/// The key at `itr` with its absolute position, or `invalid_key()` if it stands nowhere.
+#[inline]
 pub fn itr_current(tree: &Tree, itr: &Iter) -> Key {
     let Some(node) = NodeRef::from_iter(tree, itr) else {
         return invalid_key();
     };
-    let mut key = node.keys()[itr.index as usize];
+    let Some(&(mut key)) = node.keys().get(itr.index as usize) else {
+        return invalid_key();
+    };
     unrelative(itr.pos, &mut key.pos);
     key
 }
 
-/// The key at `itr` as the tree stores it, with its position relative to its node.
-pub fn key_mut<'a>(tree: &'a mut Tree, itr: &Iter) -> &'a mut Key {
-    let _ = tree;
-    // SAFETY: `itr` stands at a key of a node that `tree` owns; `'a` borrows `tree` exclusively.
-    unsafe { &mut (&mut (*itr.node).keys)[itr.index as usize] }
+/// The absolute position of the key at `itr`, `None` if it stands nowhere.
+#[inline]
+pub fn itr_pos(tree: &Tree, itr: &Iter) -> Option<Pos> {
+    let node = NodeRef::from_iter(tree, itr)?;
+    let mut pos = node.keys().get(itr.index as usize)?.pos;
+    unrelative(itr.pos, &mut pos);
+    Some(pos)
 }
-/// # Safety
-/// Iterator points at a valid key.
-pub unsafe fn marktree_itr_pos(itr: *const Iter) -> Pos {
-    // SAFETY: Caller guarantees `itr` is a live iterator pointing at a valid key.
-    unsafe {
-        let itr_ref = &*itr;
-        let mut pos = (&(*itr_ref.node).keys)[itr_ref.index as usize].pos;
-        unrelative(itr_ref.pos, &mut pos);
-        pos
-    }
-}
-/// # Safety
-/// A non-null iterator node has a valid key index.
-pub unsafe fn marktree_itr_current(itr: *const Iter) -> Key {
-    // SAFETY: Caller guarantees `itr` is live and, if `node` is non-null, points at a valid key.
-    unsafe {
-        let itr_ref = &*itr;
-        if itr_ref.node.is_null() {
-            invalid_key()
-        } else {
-            let mut key = (&(*itr_ref.node).keys)[itr_ref.index as usize];
-            key.pos = marktree_itr_pos(itr);
-            key
-        }
-    }
+
+/// Whether `mark` is still where `itr` found it. `itr` stands at it then, also when the tree changed.
+pub fn itr_find_again(tree: &Tree, itr: &mut Iter, mark: &Key) -> bool {
+    itr.is_current(tree) || marktree_lookup(tree, lookup_key(mark), Some(itr)).pos == mark.pos
 }
 
 #[inline]
-pub fn itr_eq(a: &Iter, b: &Iter) -> bool {
+pub(crate) fn itr_eq(a: &Iter, b: &Iter) -> bool {
     a.node == b.node && a.index == b.index
 }
 
 pub fn marktree_itr_get_ext(
-    tree: &mut Tree,
+    tree: &Tree,
     pos: Pos,
     itr: &mut Iter,
     last: bool,
     gravity: bool,
-    mut old_base: Option<&mut [Pos; 20]>,
+    mut old_base: Option<&mut [Pos; MAX_DEPTH]>,
     filter: Option<&[u32; META_COUNT]>,
 ) -> bool {
+    itr.stamp = tree.stamp;
+    itr.node = NodeId::NONE;
     if tree.key_count == 0 {
-        itr.node = ptr::null_mut();
         return false;
     }
     let Some(mut node) = NodeRef::root(tree) else {
-        itr.node = ptr::null_mut();
         return false;
     };
     let mut key = search_key_for_pos(pos, last, gravity);
     itr.pos = Pos::default();
-    itr.node = node.as_ptr();
+    itr.node = node.id();
     itr.level = 0;
     if let Some(bases) = old_base.as_deref_mut() {
         bases[0] = itr.pos;
@@ -263,7 +192,7 @@ pub fn marktree_itr_get_ext(
             relative(pivot, &mut key.pos);
         }
         node = node.child(index);
-        itr.node = node.as_ptr();
+        itr.node = node.id();
         itr.level += 1;
         if let Some(bases) = old_base.as_deref_mut() {
             bases[itr.level as usize] = itr.pos;
@@ -271,7 +200,7 @@ pub fn marktree_itr_get_ext(
     }
     let node_count = node.count();
     if last {
-        marktree_itr_prev(itr)
+        marktree_itr_prev(tree, itr)
     } else if itr.index >= node_count {
         marktree_itr_next_skip(tree, itr, true, false, None, None)
     } else {
@@ -279,15 +208,8 @@ pub fn marktree_itr_get_ext(
     }
 }
 /// Positions `itr` at the first key at or after `(row, col)`.
-pub fn itr_get(tree: &mut Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
+pub fn itr_get(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
     marktree_itr_get_ext(tree, Pos { row, col }, itr, false, false, None, None)
-}
-/// # Safety
-/// Tree and iterator follow the Native iterator contract.
-pub unsafe fn marktree_itr_get(tree: *mut Tree, row: i32, col: i32, itr: *mut Iter) -> bool {
-    // SAFETY: Caller guarantees `tree` and `itr` are valid mutable pointers.
-    let (tree, itr) = unsafe { (&mut *tree, &mut *itr) };
-    itr_get(tree, row, col, itr)
 }
 /// Advances `itr` to the next key, optionally skipping subtrees or applying a metadata filter.
 pub(crate) fn marktree_itr_next_skip(
@@ -295,7 +217,7 @@ pub(crate) fn marktree_itr_next_skip(
     itr: &mut Iter,
     mut skip: bool,
     preload: bool,
-    mut old_base: Option<&mut [Pos; 20]>,
+    mut old_base: Option<&mut [Pos; MAX_DEPTH]>,
     filter: Option<&[u32; META_COUNT]>,
 ) -> bool {
     let Some(mut node) = NodeRef::from_iter(tree, itr) else {
@@ -316,11 +238,11 @@ pub(crate) fn marktree_itr_next_skip(
         }
         while itr.index >= node.count() {
             let Some(parent) = node.parent() else {
-                itr.node = ptr::null_mut();
+                itr.node = NodeId::NONE;
                 return false;
             };
             node = parent;
-            itr.node = node.as_ptr();
+            itr.node = node.id();
             itr.level -= 1;
             let step = itr.steps[itr.level as usize];
             itr.index = step.index;
@@ -344,10 +266,10 @@ pub(crate) fn marktree_itr_next_skip(
             }
             itr.steps[level].index = itr.index;
             let child = node.child(index);
-            debug_assert!(child.parent().map(NodeRef::as_ptr) == Some(node.as_ptr()));
+            debug_assert!(child.parent().map(NodeRef::id) == Some(node.id()));
             itr.level += 1;
             node = child;
-            itr.node = node.as_ptr();
+            itr.node = node.id();
             if preload && node.level() != 0 {
                 itr.index = -1;
                 break;
@@ -367,58 +289,51 @@ pub(crate) fn marktree_itr_next_skip(
 pub fn itr_next(tree: &Tree, itr: &mut Iter) -> bool {
     marktree_itr_next_skip(tree, itr, false, false, None, None)
 }
-/// # Safety
-/// Iterator is initialized for this live tree.
-pub unsafe fn marktree_itr_next(tree: *mut Tree, itr: *mut Iter) -> bool {
-    // SAFETY: Caller guarantees `tree` and `itr` are live and `itr` belongs to `tree`.
-    let (tree, itr) = unsafe { (&*tree, &mut *itr) };
-    itr_next(tree, itr)
+/// Steps `itr` back to the key before it.
+pub fn marktree_itr_prev(tree: &Tree, itr: &mut Iter) -> bool {
+    match tree.nodes.as_deref() {
+        Some(nodes) if !itr.is_end(tree) => iter_prev(nodes, itr),
+        _ => false,
+    }
 }
-/// Steps `itr` backward to the preceding key in the tree.
-pub fn marktree_itr_prev(itr: &mut Iter) -> bool {
-    if itr.node.is_null() {
-        return false;
-    }
-    // SAFETY: Caller guarantees `itr` describes a valid traversal through live marktree nodes.
-    unsafe {
-        if (*itr.node).level == 0 {
-            itr.index -= 1;
+
+/// [`marktree_itr_prev`] for `itr` at a key of `nodes`.
+pub(crate) fn iter_prev(nodes: &Nodes, itr: &mut Iter) -> bool {
+    let mut node = NodeRef::new(nodes, itr.node);
+    if node.level() == 0 {
+        itr.index -= 1;
+        while itr.index < 0 {
+            let Some(parent) = node.parent() else {
+                itr.node = NodeId::NONE;
+                return false;
+            };
+            node = parent;
+            itr.node = node.id();
+            itr.level -= 1;
+            let step = itr.steps[itr.level as usize];
+            itr.index = step.index - 1;
             if itr.index >= 0 {
-                return true;
+                itr.pos.row -= node.keys()[itr.index as usize].pos.row;
+                itr.pos.col = step.old_col;
             }
-            while itr.index < 0 {
-                itr.node = (*itr.node).parent;
-                if itr.node.is_null() {
-                    return false;
-                }
-                itr.level -= 1;
-                let step = itr.steps[itr.level as usize];
-                itr.index = step.index - 1;
-                if itr.index >= 0 {
-                    itr.pos.row -= (*itr.node).keys[itr.index as usize].pos.row;
-                    itr.pos.col = step.old_col;
-                }
-            }
-        } else {
-            while (*itr.node).level > 0 {
-                let node = itr.node;
-                let level = itr.level as usize;
-                let index = itr.index as usize;
-                if index > 0 {
-                    itr.steps[level].old_col = itr.pos.col;
-                    compose(&mut itr.pos, (*node).keys[index - 1].pos);
-                }
-                itr.steps[level].index = itr.index;
-                let child = (*inner(node)).children[index];
-                debug_assert!((*child).parent == node);
-                itr.node = child;
-                itr.index = (*child).count;
-                itr.level += 1;
-            }
-            itr.index -= 1;
         }
-        true
+    } else {
+        while node.level() > 0 {
+            let level = itr.level as usize;
+            let index = itr.index as usize;
+            if index > 0 {
+                itr.steps[level].old_col = itr.pos.col;
+                compose(&mut itr.pos, node.keys()[index - 1].pos);
+            }
+            itr.steps[level].index = itr.index;
+            node = node.child(index);
+            itr.node = node.id();
+            itr.index = node.count();
+            itr.level += 1;
+        }
+        itr.index -= 1;
     }
+    true
 }
 /// Advances `itr` until a non-end key matching `filter` is found before `(stop_row, stop_col)`.
 pub(crate) fn marktree_itr_check_filter(
@@ -441,7 +356,7 @@ pub(crate) fn marktree_itr_check_filter(
         let mut pos = key.pos;
         unrelative(itr.pos, &mut pos);
         if pos_leq(stop, pos) {
-            itr.node = ptr::null_mut();
+            itr.node = NodeId::NONE;
             return false;
         }
         if key.flags & END == 0 && key.flags as u32 & key_filter != 0 {
@@ -455,7 +370,7 @@ pub(crate) fn marktree_itr_check_filter(
 /// Positions `itr` at the first non-end key at or after `(row, col)` and before
 /// `(stop_row, stop_col)` whose flags match `filter`.
 pub fn itr_get_filter(
-    tree: &mut Tree,
+    tree: &Tree,
     row: i32,
     col: i32,
     stop_row: i32,
@@ -478,22 +393,6 @@ pub fn itr_get_filter(
     }
     marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
 }
-/// # Safety
-/// Tree metadata and five-element filter are live; iterator is writable.
-pub unsafe fn marktree_itr_get_filter(
-    tree: *mut Tree,
-    row: i32,
-    col: i32,
-    stop_row: i32,
-    stop_col: i32,
-    filter: *const u32,
-    itr: *mut Iter,
-) -> bool {
-    // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
-    let (tree, itr, filter) =
-        unsafe { (&mut *tree, &mut *itr, &*filter.cast::<[u32; META_COUNT]>()) };
-    itr_get_filter(tree, row, col, stop_row, stop_col, filter, itr)
-}
 /// Advances `itr` to the next non-end key before `(stop_row, stop_col)` matching `filter`.
 pub fn itr_next_filter(
     tree: &Tree,
@@ -505,19 +404,6 @@ pub fn itr_next_filter(
     marktree_itr_next_skip(tree, itr, false, false, None, Some(filter))
         && marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
 }
-/// # Safety
-/// Iterator is initialized for this tree and filter has five entries.
-pub unsafe fn marktree_itr_next_filter(
-    tree: *mut Tree,
-    itr: *mut Iter,
-    stop_row: i32,
-    stop_col: i32,
-    filter: *const u32,
-) -> bool {
-    // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
-    let (tree, itr, filter) = unsafe { (&*tree, &mut *itr, &*filter.cast::<[u32; META_COUNT]>()) };
-    itr_next_filter(tree, itr, stop_row, stop_col, filter)
-}
 /// Steps `itr` out of subtrees whose metadata does not match `filter`.
 pub fn marktree_itr_step_out_filter(
     tree: &Tree,
@@ -525,7 +411,7 @@ pub fn marktree_itr_step_out_filter(
     filter: &[u32; META_COUNT],
 ) -> bool {
     if !meta_matches_filter(&tree.meta, filter) {
-        itr.node = ptr::null_mut();
+        itr.node = NodeId::NONE;
         return false;
     }
     while let Some(node) = NodeRef::from_iter(tree, itr) {
@@ -540,7 +426,7 @@ pub fn marktree_itr_step_out_filter(
         itr.index = node.count();
         marktree_itr_next_skip(tree, itr, true, false, None, None);
     }
-    !itr.node.is_null()
+    !itr.is_end(tree)
 }
 /// Computes the order-preserving pseudo-index for a borrowed `(node, index)`.
 pub(crate) fn pseudo_index_ref(mut node: NodeRef<'_>, mut index: i32) -> u64 {
@@ -558,19 +444,21 @@ pub(crate) fn pseudo_index_ref(mut node: NodeRef<'_>, mut index: i32) -> u64 {
     result
 }
 
-pub(crate) fn pseudo_index_for_id(tree: &mut Tree, id: u64, sloppy: bool) -> u64 {
-    let Some(lookup) = lookup_node_slot(tree, id, sloppy) else {
+/// The pseudo-index of the key named `id`, 0 if there is none. `sloppy` takes that of its leaf.
+pub(crate) fn pseudo_index_for_id(nodes: &Nodes, id: u64, sloppy: bool) -> u64 {
+    let Some(node) = nodes.find(id) else {
         return 0;
     };
+    let node = NodeRef::new(nodes, node);
     let mut index = 0;
-    if lookup.node.level() != 0 || !sloppy {
-        index = lookup.index.unwrap_or(lookup.count) as i32;
-        debug_assert!(index < lookup.node.count());
-        if lookup.node.level() != 0 {
+    if node.level() != 0 || !sloppy {
+        index = find_key_index_by_id(node.keys(), id).map_or(node.count(), |index| index as i32);
+        debug_assert!(index < node.count());
+        if node.level() != 0 {
             index += 1;
         }
     }
-    pseudo_index_ref(lookup.node, index)
+    pseudo_index_ref(node, index)
 }
 /// Recomputes `itr.pos` and `old_col` along the iterator path from `tree.root`.
 pub(crate) fn marktree_itr_fix_pos(tree: &Tree, itr: &mut Iter) {
@@ -587,7 +475,7 @@ pub(crate) fn marktree_itr_fix_pos(tree: &Tree, itr: &mut Iter) {
         debug_assert!(node.level() != 0);
         node = node.child(index);
     }
-    debug_assert!(node.as_ptr() == itr.node);
+    debug_assert!(node.id() == itr.node);
 }
 /// Resolves the absolute key at `(node, index)` and optionally populates `itr` steps.
 fn resolve_node_key_and_steps(
@@ -598,13 +486,13 @@ fn resolve_node_key_and_steps(
     let mut key = node.keys()[index as usize];
     if let Some(it) = itr.as_deref_mut() {
         it.index = index;
-        it.node = node.as_ptr();
+        it.node = node.id();
     }
     let mut rev_steps = [0i32; 20];
     let mut depth = 0usize;
     while let Some(parent) = node.parent() {
         index = node.parent_index() as i32;
-        debug_assert!(parent.child(index as usize).as_ptr() == node.as_ptr());
+        debug_assert!(parent.child(index as usize).id() == node.id());
         rev_steps[depth] = index;
         depth += 1;
         if index > 0 {
@@ -624,34 +512,28 @@ fn resolve_node_key_and_steps(
     key
 }
 
-pub fn marktree_lookup(tree: &mut Tree, id: u64, mut itr: Option<&mut Iter>) -> Key {
-    let Some(lookup) = lookup_node_slot(tree, id, false) else {
-        if let Some(it) = itr {
-            it.node = ptr::null_mut();
-        }
+/// The key named `id` with its absolute position, `invalid_key()` if there is none. Sets `itr` to it.
+pub fn marktree_lookup(tree: &Tree, id: u64, mut itr: Option<&mut Iter>) -> Key {
+    let found = tree.nodes.as_deref().and_then(|nodes| find_key(nodes, id));
+    if let Some(it) = itr.as_deref_mut() {
+        it.stamp = tree.stamp;
+        it.node = NodeId::NONE;
+    }
+    let Some((node, index)) = found else {
         return invalid_key();
     };
-    let Some(index) = lookup.index else {
-        std::process::abort()
-    };
-    let key = resolve_node_key_and_steps(lookup.node, index as i32, itr.as_deref_mut());
+    let key = resolve_node_key_and_steps(node, index as i32, itr.as_deref_mut());
     if let Some(it) = itr {
         marktree_itr_fix_pos(tree, it);
     }
     key
 }
 /// Looks up the start, or the `end`, of mark `id` in `namespace` and puts `itr` there.
-pub fn lookup_ns(
-    tree: &mut Tree,
-    namespace: u32,
-    id: u32,
-    end: bool,
-    itr: Option<&mut Iter>,
-) -> Key {
+pub fn lookup_ns(tree: &Tree, namespace: u32, id: u32, end: bool, itr: Option<&mut Iter>) -> Key {
     marktree_lookup(tree, lookup_id(namespace, id, end), itr)
 }
 
-pub fn marktree_get_alt(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) -> Key {
+pub fn marktree_get_alt(tree: &Tree, key: &Key, itr: Option<&mut Iter>) -> Key {
     if key.flags & PAIRED != 0 {
         marktree_lookup(
             tree,
@@ -659,20 +541,24 @@ pub fn marktree_get_alt(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) -> Ke
             itr,
         )
     } else {
-        key
+        *key
     }
 }
 
-pub fn marktree_get_altpos(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) -> Pos {
+pub fn marktree_get_altpos(tree: &Tree, key: &Key, itr: Option<&mut Iter>) -> Pos {
     marktree_get_alt(tree, key, itr).pos
 }
 /// Initializes `itr` for overlap traversal starting at `(row, col)`.
 pub fn itr_get_overlap(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
+    itr.stamp = tree.stamp;
+    itr.node = NodeId::NONE;
     if tree.key_count == 0 {
-        itr.node = ptr::null_mut();
         return false;
     }
-    itr.node = tree.root;
+    let Some(root) = NodeRef::root(tree) else {
+        return false;
+    };
+    itr.node = root.id();
     itr.index = -1;
     itr.level = 0;
     itr.pos = Pos::default();
@@ -682,17 +568,6 @@ pub fn itr_get_overlap(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool 
     true
 }
 
-/// # Safety
-/// Tree and writable iterator are live.
-pub unsafe fn marktree_itr_get_overlap(
-    tree: *mut Tree,
-    row: i32,
-    col: i32,
-    itr: *mut Iter,
-) -> bool {
-    // SAFETY: Caller guarantees `tree` and `itr` are valid pointers.
-    unsafe { itr_get_overlap(&*tree, row, col, &mut *itr) }
-}
 fn pair_from(start: Key, end: Key) -> Pair {
     Pair {
         start,
@@ -702,9 +577,11 @@ fn pair_from(start: Key, end: Key) -> Pair {
 }
 
 /// Advances an overlap iterator and writes the next overlapping pair into `pair`.
-pub fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
+pub fn itr_step_overlap(tree: &Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
     while itr.index == -1 {
-        let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
+        let Some(node) = NodeRef::from_iter(tree, itr) else {
+            return false;
+        };
         if let Some(&id) = node.intersect().get(itr.intersect_index) {
             itr.intersect_index += 1;
             *pair = pair_from(
@@ -733,13 +610,15 @@ pub fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> boo
             compose(&mut itr.pos, pivot);
             relative(pivot, &mut itr.intersect_node_pos);
         }
-        itr.node = node.child(index).as_ptr();
+        itr.node = node.child(index).id();
         itr.level += 1;
         itr.index = -1;
         itr.intersect_index = 0;
     }
     loop {
-        let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
+        let Some(node) = NodeRef::from_iter(tree, itr) else {
+            return false;
+        };
         if itr.index >= node.count() {
             break;
         }
@@ -760,7 +639,9 @@ pub fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> boo
         }
     }
     loop {
-        let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
+        let Some(node) = NodeRef::from_iter(tree, itr) else {
+            return false;
+        };
         if itr.index >= node.count() {
             break;
         }
@@ -768,7 +649,7 @@ pub fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> boo
         itr.index += 1;
         if key.flags & END != 0 {
             let id = lookup_id(key.namespace, key.id, false);
-            if id2node(tree, id) == itr.node {
+            if node.nodes.find(id) == Some(itr.node) {
                 continue;
             }
             unrelative(itr.pos, &mut key.pos);
@@ -782,18 +663,8 @@ pub fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> boo
     }
     itr.index = itr.steps[itr.level as usize].index;
     debug_assert!(itr.index >= 0);
-    let node_count = NodeRef::from_iter(tree, itr)
-        .expect("overlap iterator must point to a node")
-        .count();
-    if itr.index >= node_count {
+    if NodeRef::from_iter(tree, itr).is_some_and(|node| itr.index >= node.count()) {
         marktree_itr_next_skip(tree, itr, false, false, None, None);
     }
     false
-}
-
-/// # Safety
-/// Iterator was initialized by overlap lookup; pair is writable.
-pub unsafe fn marktree_itr_step_overlap(tree: *mut Tree, itr: *mut Iter, pair: *mut Pair) -> bool {
-    // SAFETY: Caller guarantees `tree`, `itr`, and `pair` are live and `itr` was initialized by overlap lookup.
-    unsafe { itr_step_overlap(&mut *tree, &mut *itr, &mut *pair) }
 }

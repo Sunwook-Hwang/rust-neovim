@@ -7,7 +7,7 @@ use core::{
     ffi::{CStr, c_void},
     slice::from_raw_parts,
 };
-use reovim_base::typed_refs::{LiveBuffer, buf};
+use reovim_base::typed_refs::LiveBuffer;
 
 pub(super) use crate::message::{
     msg_delay, msg_puts_hl_bytes, reovim_msg_clr_eos as msg_clr_eos,
@@ -37,13 +37,11 @@ fn marktree_meta_slot(kind: i32) -> usize {
     }
 }
 
-/// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
-/// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
+/// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`.
 pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
-    // SAFETY: Caller passes a live `buf_T*` whose inline `b_marktree` stores `meta_root` after `root`.
-    unsafe { LiveBuffer::from_raw(buffer) }.map_or(0, |b| {
-        b.read(buf::MARKTREE_META_ROOT)[marktree_meta_slot(kind)]
-    })
+    // SAFETY: Caller passes a live `buf_T*`.
+    unsafe { LiveBuffer::from_raw(buffer) }
+        .map_or(0, |b| b.extmark_meta()[marktree_meta_slot(kind)])
 }
 #[inline]
 fn curbuf_ptr() -> *mut c_void {

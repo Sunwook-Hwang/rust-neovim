@@ -152,7 +152,7 @@ fn placed_sign_marks(buffer: BufferRef, ns: i64) -> Vec<crate::marktree::Key> {
     with_buf_tree(buffer, |t| {
         let mut itr = crate::marktree::Iter::default();
         itr_get(t, 0, 0, &mut itr);
-        while !itr.node.is_null() {
+        while !itr.is_end(t) {
             let mark = itr_current(t, &itr);
             if mark.flags & crate::marktree::END == 0
                 && is_sign(mark)
