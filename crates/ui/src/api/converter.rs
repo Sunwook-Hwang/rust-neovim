@@ -331,12 +331,9 @@ pub fn script_arg_with_strings(
     tv: &mut Value,
     decode: fn(&[u8]) -> std::string::String,
 ) -> crate::script::Object {
-    let object = vim_to_object(tv, None, false);
-    // SAFETY: `object` is an owned API value returned by `vim_to_object` with null arena and `!reuse`.
-    let argument = unsafe { crate::script::api_object::from_api_with_strings(&object, decode) };
-    // SAFETY: `object` is uniquely owned here and `from_api_with_strings` copied all needed data.
-    unsafe { helpers::free_object(object) };
-    argument
+    let object = helpers::OwnedObject::of(tv);
+    // SAFETY: `object` owns a well-formed API value.
+    unsafe { crate::script::api_object::from_api_with_strings(object.get(), decode) }
 }
 
 pub fn script_result(result: &crate::script::Object, tv: &mut Value) {

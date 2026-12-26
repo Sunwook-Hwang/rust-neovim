@@ -164,7 +164,7 @@ check_upcall_feat_root!(reovim_upcall_feat_os_proc_children, (i32, *mut *mut i32
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_running, (i32) -> bool);
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (i32, i32) -> bool);
 #[cfg(windows)]
-check_upcall_feat_root!(reovim_upcall_feat_os_proc_info, (i32, *mut reovim_state::allocation::Arena) -> reovim_state::script::api_object::ApiDict);
+check_upcall_feat_root!(reovim_upcall_feat_os_proc_info, (i32, Option<&mut reovim_state::allocation::Arena>) -> reovim_state::script::api_object::ApiDict);
 check_upcall_feat_root!(reovim_upcall_feat_os_libcall, (*const u8, *const u8, *const u8, i32, *mut *mut u8, *mut i32) -> bool);
 check_upcall_feat_root!(reovim_upcall_feat_os_get_total_mem_kib, () -> u64);
 check_upcall_feat_root!(reovim_upcall_feat_os_signal_init, ());

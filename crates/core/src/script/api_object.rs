@@ -62,12 +62,7 @@ pub struct HlAttrs {
     pub hl_blend: i32,
     pub url: i32,
 }
-#[repr(C)]
-pub struct UiArena {
-    pub current_block: *mut u8,
-    pub position: usize,
-    pub size: usize,
-}
+pub use crate::allocation::Arena as UiArena;
 
 const NIL: i32 = 0;
 const BOOLEAN: i32 = 1;
@@ -375,7 +370,7 @@ pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::Script
                     .to_string_lossy()
                     .into_owned()
             };
-            crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut err).cast());
+            crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error(&mut err);
             return Err(ScriptError::new(message));
         }
         Ok(from_api(&result))

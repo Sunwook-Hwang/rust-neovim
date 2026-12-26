@@ -51,6 +51,13 @@ impl Slots<ApiObject> {
             len: 0,
         }
     }
+    pub(super) fn into_array(self) -> ApiArray {
+        ApiArray {
+            size: self.len,
+            capacity: self.capacity,
+            items: self.items,
+        }
+    }
 }
 
 impl Slots<ApiPair> {

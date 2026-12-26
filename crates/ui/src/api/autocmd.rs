@@ -1009,7 +1009,7 @@ fn collect_autocmds(
                                 &mut info,
                                 c"callback",
                                 obj_string(helpers::arena_string(
-                                    helpers::arena_ptr(a.as_deref_mut()),
+                                    a.as_deref_mut(),
                                     borrowed(text.as_ptr().cast()),
                                 )),
                             );

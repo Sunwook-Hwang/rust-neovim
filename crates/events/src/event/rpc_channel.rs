@@ -609,7 +609,7 @@ fn parse(live: LiveChannel<'_>) {
         if (*p).state < 0 {
             let msg = opt_cstr((*p).unpack_error.message);
             close_error(live, msg, 2);
-            reovim_api_api_clear_error_native(ptr::addr_of_mut!((*p).unpack_error));
+            reovim_api_api_clear_error_native(&mut (*p).unpack_error);
         }
     }
 }
@@ -627,7 +627,7 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
         if p.handler.function.is_none() {
             let msg = opt_cstr(p.unpack_error.message);
             send_error(ch, p.handler, p.kind, p.request, msg);
-            reovim_api_api_clear_error_native(&raw mut p.unpack_error);
+            reovim_api_api_clear_error_native(&mut p.unpack_error);
             reovim_arena_mem_free(reovim_arena_finish(&raw mut p.arena));
             return;
         }
@@ -973,7 +973,7 @@ fn serialize_response(
                     c"paste: %s",
                     &[crate::message::FormatArg::from_ptr(err.message)],
                 );
-                reovim_api_api_clear_error_native(&raw mut *err);
+                reovim_api_api_clear_error_native(&mut *err);
                 true
             } else {
                 false

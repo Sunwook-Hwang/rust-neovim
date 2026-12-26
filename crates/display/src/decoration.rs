@@ -734,16 +734,13 @@ pub fn reset_decor_provider(namespace: i32, refs: &mut [i32; 9]) {
         p.hl_cached = false;
     });
     for &r in &old_refs[..old_len] {
-        // SAFETY: Freed Lua refs were previously owned by the provider on the main thread.
-        unsafe { crate::upcalls::reovim_lua_free_ref(r) };
+        crate::upcalls::reovim_lua_free_ref(r);
     }
 }
 pub extern "C" fn reovim_decor_free_all_mem() {
     for mut p in crate::decoration_provider::drain_all_providers() {
-        p.as_mut().clear_lua_refs(|r| {
-            // SAFETY: Editor teardown frees live Lua refs on the main thread.
-            unsafe { crate::upcalls::reovim_lua_free_ref(r) }
-        });
+        p.as_mut()
+            .clear_lua_refs(|r| crate::upcalls::reovim_lua_free_ref(r));
     }
 }
 
@@ -3038,7 +3035,7 @@ pub fn decor_to_dict_legacy(
     dict: &mut ApiDict,
     decor: InlineDecoration,
     highlight_name: bool,
-    arena: Option<&mut reovim_base::allocation::Arena>,
+    mut arena: Option<&mut reovim_base::allocation::Arena>,
 ) {
     let h = &Decorations;
     let default_sign = inline_sign(InlineHighlight {
@@ -3079,8 +3076,10 @@ pub fn decor_to_dict_legacy(
             hl = inline_sign(inline_hl);
         }
     }
-    let arena_ptr: *mut c_void = arena.map_or(ptr::null_mut(), |a| ptr::from_mut(a).cast());
-    // SAFETY: `arena_ptr` is null or exclusively borrowed for this call, and `text`/`lines` union tags match `flags`.
+    // The C form of a loan of the arena.
+    let lend =
+        |arena: Option<&mut crate::allocation::Arena>| arena.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: every callee borrows the arena only for its call, and `text`/`lines` union tags match `flags`.
     unsafe {
         if hl.highlight != 0 {
             put(
@@ -3099,7 +3098,10 @@ pub fn decor_to_dict_legacy(
                 h,
                 dict,
                 c"conceal",
-                crate::decoration_retired::arena_text(arena_ptr, buf.as_ptr()),
+                crate::decoration_retired::arena_text(
+                    lend(arena.as_deref_mut()).cast(),
+                    buf.as_ptr(),
+                ),
             );
         }
         if hl.flags & 128 != 0 {
@@ -3135,7 +3137,7 @@ pub fn decor_to_dict_legacy(
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
                         text.data.text,
                         highlight_name,
-                        arena_ptr.cast(),
+                        lend(arena.as_deref_mut()).cast(),
                     ),
                 ),
             );
@@ -3157,7 +3159,7 @@ pub fn decor_to_dict_legacy(
         if let Some(lines) = lines {
             let virt_lines = native_vec_slice(&lines.data.lines);
             let mut chunks = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-                arena_ptr.cast(),
+                arena.as_deref_mut(),
                 virt_lines.len(),
             );
             let mut flags = 0;
@@ -3169,7 +3171,7 @@ pub fn decor_to_dict_legacy(
                         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
                             line.line,
                             highlight_name,
-                            arena_ptr.cast(),
+                            lend(arena.as_deref_mut()).cast(),
                         );
                     *slot = array_object(value);
                     chunks.size += 1;
@@ -3197,7 +3199,7 @@ pub fn decor_to_dict_legacy(
                     h,
                     dict,
                     c"sign_text",
-                    crate::decoration_retired::arena_text(arena_ptr, buf.as_ptr()),
+                    crate::decoration_retired::arena_text(lend(arena).cast(), buf.as_ptr()),
                 );
             }
             if !sign.sign_name.is_null() {

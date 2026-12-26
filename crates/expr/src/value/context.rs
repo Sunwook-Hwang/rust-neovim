@@ -375,7 +375,7 @@ pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> Ap
                 value: ApiObject {
                     kind: 5,
                     data: ApiData {
-                        array: ctx_string_to_array(*text, false, arena),
+                        array: ctx_string_to_array(*text, false, arena.as_mut()),
                     },
                 },
             };
@@ -388,7 +388,7 @@ pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> Ap
             value: ApiObject {
                 kind: 5,
                 data: ApiData {
-                    array: ctx_copy_array(ctx_ref.funcs, arena),
+                    array: ctx_copy_array(ctx_ref.funcs, arena.as_mut()),
                 },
             },
         };
@@ -443,7 +443,7 @@ pub unsafe extern "C" fn ctx_from_dict(
                 }
                 b"funcs" => {
                     flags |= 32;
-                    ctx_ref.funcs = ctx_copy_object(item.value, ptr::null_mut()).data.array;
+                    ctx_ref.funcs = ctx_copy_object(item.value, None).data.array;
                 }
                 _ => {}
             }

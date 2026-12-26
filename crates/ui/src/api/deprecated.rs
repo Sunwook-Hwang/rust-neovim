@@ -485,9 +485,9 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             if nested.kind != -1 {
                 break;
             }
-            results.push(helpers::copy_object(result, a));
+            results.push(helpers::copy_value(&result, a.as_mut()));
             if handler.allocated {
-                helpers::free_object(result);
+                drop(helpers::OwnedObject::from_raw(result));
             }
         }
         let mut a = a.as_mut();
@@ -506,7 +506,7 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
                 rv.push(NIL);
             }
         }
-        helpers::reovim_api_api_clear_error_native(&mut nested);
+        helpers::clear_error_ref(&mut nested);
         helpers::arena_array_of(a, &rv)
     }
 }

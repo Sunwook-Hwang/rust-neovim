@@ -399,8 +399,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) fn clear_lua(reference: &mut i32) {
         if *reference != LUA_REF_NONE {
-            // SAFETY: Single-threaded editor runtime; `*reference` is a live Lua ref.
-            unsafe { free_lua(*reference) };
+            free_lua(*reference);
             *reference = LUA_REF_NONE;
         }
     }
@@ -1841,7 +1840,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
             (*result).set_owned_string(crate::input::save_string(text.as_ptr().cast(),text.count_bytes()));
         }
     } else if !entry.is_null() && (!right.is_null() || lua!= LUA_REF_NONE) {
-        let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
+        let mut arena=crate::script::api_object::UiArena{block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena);
         host::dict_to_value(dict,result);let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);
     } else {(*result).alloc_dict();}
@@ -1859,7 +1858,7 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
             while !entry.is_null() {
                 if (*entry).simplified==0 {
                     let mut allocation=ptr::null_mut();let mut simplified=false;
-                    let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
+                    let mut arena=crate::script::api_object::UiArena{block:ptr::null_mut(),position:0,size:0};
                     let left=host::special_arena(CStr::from_ptr((*entry).keys.cast()),true,false,Some(&mut arena));
                     crate::keycodes::reovim_replace_termcodes(left,CStr::from_ptr(left.cast()).count_bytes(),&mut allocation,0,3,&mut simplified,reovim_base::option_values::CPOPTIONS.read().as_ptr().cast());
                     let dict=reovim_mapblock_fill_dict(entry,if simplified {allocation} else {ptr::null_mut()},local,abbreviation,true,&mut arena);

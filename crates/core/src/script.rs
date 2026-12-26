@@ -248,9 +248,7 @@ mod lua_refs {
     use super::{Object, ScriptError, lua};
 
     pub fn copy(id: i32) -> i32 {
-        // SAFETY: Lua refs are registry indices of the editor's global state; copying
-        // pushes and re-references the same value.
-        unsafe { lua::api_new_luaref(id) }
+        lua::api_new_luaref(id)
     }
 
     pub fn free(id: i32) {

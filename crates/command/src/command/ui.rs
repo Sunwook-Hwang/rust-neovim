@@ -112,7 +112,7 @@ fn detach_current_ui() {
         let channel_id = *channel.cast::<u64>();
         let mut error = empty_error();
         native::detach(channel_id, true, &mut error);
-        api_clear_error((&mut error as *mut ApiError).cast());
+        api_clear_error(&mut error);
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
             channel_id, &mut error, true,
@@ -124,7 +124,7 @@ fn detach_current_ui() {
                 CStr::from_ptr(error.message.cast())
             };
             super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
-            api_clear_error((&mut error as *mut ApiError).cast());
+            api_clear_error(&mut error);
             return;
         }
         let mut message = ptr::null();
@@ -160,7 +160,7 @@ pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
                 CStr::from_ptr(error.message.cast())
             };
             super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
-            api_clear_error((&raw mut error).cast());
+            api_clear_error(&mut error);
         }
         failed
     };

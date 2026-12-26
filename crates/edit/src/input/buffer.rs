@@ -64,7 +64,7 @@ pub(crate) mod host {
             size: bytes.len(),
         };
         let mut arena = crate::script::api_object::UiArena {
-            current_block: ptr::null_mut(),
+            block: ptr::null_mut(),
             position: 0,
             size: 0,
         };

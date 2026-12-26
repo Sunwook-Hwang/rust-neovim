@@ -107,10 +107,8 @@ fn current() -> Option<*mut GArray> {
 }
 fn release_reference(reference: &mut i32) {
     if *reference != retired::LUA_NOREF {
-        // SAFETY: Editor-thread Lua reference release for a live ref.
-        unsafe {
-            retired::api_free_luaref(*reference);
-        }
+        retired::api_free_luaref(*reference);
+
         *reference = retired::LUA_NOREF;
     }
 }

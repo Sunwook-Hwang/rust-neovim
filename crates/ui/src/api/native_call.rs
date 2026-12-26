@@ -5,7 +5,7 @@
 #[cfg(not(test))]
 use crate::api::dispatch::reovim_api_dispatch_native;
 #[cfg(not(test))]
-use crate::api::helpers::{api_free_object, take_error_message};
+use crate::api::helpers::{OwnedObject, take_error_message};
 #[cfg(not(test))]
 use crate::decoration::ApiError;
 use crate::script::Object;
@@ -60,7 +60,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     };
     if handler.allocated {
         // SAFETY: the handler says the result is heap-owned by the caller.
-        unsafe { api_free_object(result) };
+        drop(unsafe { OwnedObject::from_raw(result) });
     }
     out
 }

@@ -184,12 +184,10 @@ pub use super::{
     reovim_lua_push_ref as nlua_pushref, reovim_lua_ref_global as nlua_ref_global,
 };
 
-/// # Safety
 /// As the C function.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn api_free_luaref(ref_: i32) {
-    // SAFETY: Caller passes a valid Lua registry ref (or LUA_NOREF).
-    unsafe { reovim_lua_free_ref(ref_) }
+pub extern "C-unwind" fn api_free_luaref(ref_: i32) {
+    reovim_lua_free_ref(ref_)
 }
 /// # Safety
 /// As the C function (`LuaRetMode` is an `int`-sized enum).

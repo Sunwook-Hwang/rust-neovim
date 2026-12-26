@@ -1716,7 +1716,7 @@ fn preview_text(
     *line += preview_buf.len() as i32;
     let replacement = preview_buf.as_api_array();
     let mut arena = crate::ui::Arena {
-        current_block: ptr::null_mut(),
+        block: ptr::null_mut(),
         position: 0,
         size: 0,
     };

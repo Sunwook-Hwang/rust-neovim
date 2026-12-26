@@ -298,7 +298,7 @@ pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
     // SAFETY: Caller supplies a valid `arena` pointer; `shape_table` is a live 18-entry static.
     unsafe {
         let mut all = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-            arena.cast(),
+            arena.cast::<crate::allocation::Arena>().as_mut(),
             18,
         );
         for i in 0..18 {

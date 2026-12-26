@@ -479,10 +479,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_mode(lstate: *mut State) -> i32 {
         if !nlua_api_prologue(lstate, 0, c"nvim_get_mode".as_ptr().cast(), 0, &mut err) {
             return nlua_api_error_cold(lua, &mut err, None);
         }
-        let mut text = [0u8; 8];
-        reovim_edit::input::state::reovim_get_mode(text.as_mut_ptr());
+        let (text, mode_len) = reovim_edit::input::state::current_mode_bytes();
         let blocking = reovim_edit::input::os::reovim_input_blocking();
-        let mode_len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
         lua.create_table(0, 2);
         lua.push_bytes(b"mode");
         lua.push_bytes(&text[..mode_len]);
@@ -770,7 +768,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
             }
             let _active = ActiveLstateGuard::enter(lstate);
             let mut ret =
-                reovim_ui::api::vim::nvim_echo(arg1, arg2, (&raw const arg3).cast(), &mut err);
+                reovim_ui::api::vim::nvim_echo(arg1, arg2, &*(&raw const arg3).cast(), &mut err);
             nlua_push_Object(lstate, &mut ret, 3);
             drop(_active);
         }

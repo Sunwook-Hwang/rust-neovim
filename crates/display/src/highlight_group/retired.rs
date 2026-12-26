@@ -3461,11 +3461,11 @@ pub(super) mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn make_dict(
-        a0: *mut crate::script::api_object::UiArena,
+        a0: Option<&mut crate::allocation::Arena>,
         a1: usize,
     ) -> crate::decoration::ApiDict {
-        // SAFETY: Caller passes a valid `UiArena` pointer and initial capacity.
-        unsafe { reovim_api_direct_arena_dict(a0.cast(), a1) }
+        // SAFETY: allocates `a1` empty pairs in the borrowed arena.
+        unsafe { reovim_api_direct_arena_dict(a0, a1) }
     }
     #[inline(always)]
     pub(crate) fn background_index() -> i32 {

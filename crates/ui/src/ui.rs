@@ -977,10 +977,8 @@ pub fn remove_callback(namespace: u32, check_error: bool) {
             reference,
             excessive_errors: too_many,
         } => {
-            // SAFETY: Main-thread Lua runtime is live for freeing the removed callback ref.
-            unsafe {
-                crate::upcalls::reovim_lua_free_ref(reference);
-            }
+            crate::upcalls::reovim_lua_free_ref(reference);
+
             refresh();
             if too_many {
                 excessive_errors(namespace);
@@ -1000,10 +998,7 @@ pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extens
     }
     let old_ref = with_ui_event_cbs(|reg| reg.add(namespace, reference, ext_flags));
     if let Some(old_ref) = old_ref {
-        // SAFETY: Caller guarantees Lua runtime is live on the main thread.
-        unsafe {
-            crate::upcalls::reovim_lua_free_ref(old_ref);
-        }
+        crate::upcalls::reovim_lua_free_ref(old_ref);
     }
     refresh();
 }
@@ -1198,7 +1193,7 @@ pub fn reovim_ui_flush() {
         }
         if with_ui_state(UiRuntimeState::take_pending_mode_info) {
             let mut arena = Arena {
-                current_block: core::ptr::null_mut(),
+                block: core::ptr::null_mut(),
                 position: 0,
                 size: 0,
             };
@@ -1438,11 +1433,8 @@ pub(crate) fn reovim_ui_log_cstr(name: &'static core::ffi::CStr) {
 /// Frees all UI event callback references during shutdown.
 pub fn reovim_ui_free_all_mem() {
     let refs = with_ui_event_cbs(UiEventCallbackRegistry::drain_refs);
-    // SAFETY: Invoked during main-thread shutdown while the Lua runtime is still valid for ref cleanup.
-    unsafe {
-        for reference in refs {
-            crate::upcalls::reovim_lua_free_ref(reference);
-        }
+    for reference in refs {
+        crate::upcalls::reovim_lua_free_ref(reference);
     }
 }
 

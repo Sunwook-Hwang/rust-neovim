@@ -191,7 +191,7 @@ pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiO
             kind: 4,
             data: ApiData {
                 string: crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
-                    arena.cast(),
+                    arena.cast::<crate::allocation::Arena>().as_mut(),
                     cstr_as_string(text_cstr),
                 ),
             },

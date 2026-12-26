@@ -575,8 +575,7 @@ fn func_clear_items(fp: &mut Function) {
     fp.lines = Vec::new();
     fp.line_profile = Vec::new();
     if fp.flags & FC_LUAREF != 0 {
-        // SAFETY: the function owns this reference, and gives it up here.
-        unsafe { retired::api_free_luaref(fp.lua_ref) };
+        retired::api_free_luaref(fp.lua_ref);
         fp.lua_ref = retired::LUA_NOREF;
     }
     if let Some((engine, id)) = fp.script_ref() {

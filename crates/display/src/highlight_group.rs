@@ -1949,7 +1949,7 @@ fn group_dict(
     id: i32,
     arena: Option<&mut crate::script::api_object::UiArena>,
 ) -> bool {
-    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a as *mut _);
+    let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
     // SAFETY: `arena_ptr` outlives the returned dictionary, and `id` names a valid group.
     unsafe {
         let g = host::get_group(id - 1);
@@ -1971,7 +1971,7 @@ fn group_dict(
         } else {
             crate::highlight::core::namespace::ns_get_hl(&mut ns, id, false, g.set != 0)
         });
-        *dict = host::make_dict(arena_ptr, host::attribute_dict_size() + 1);
+        *dict = host::make_dict(arena_ptr.as_mut(), host::attribute_dict_size() + 1);
         if attr.rgb_ae_attr & 0x2000 != 0 {
             put_dict(
                 dict,
@@ -1996,7 +1996,7 @@ fn group_dict(
                 },
             );
         }
-        let mut cterm = host::make_dict(arena_ptr, host::attribute_dict_size());
+        let mut cterm = host::make_dict(arena_ptr.as_mut(), host::attribute_dict_size());
         crate::highlight::core::dictionary::hlattrs2dict(dict, ptr::null_mut(), attr, true, true);
         crate::highlight::core::dictionary::hlattrs2dict(dict, &mut cterm, attr, false, true);
         if cterm.size != 0 {
@@ -2070,7 +2070,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
         if (*error).kind != -1 {
             return empty_dict();
         }
-        let mut result = host::make_dict(arena, host::groups_len() as usize);
+        let mut result = host::make_dict(arena.as_mut(), host::groups_len() as usize);
         let mut i = 1;
         while i <= host::groups_len() {
             let mut dict = empty_dict();

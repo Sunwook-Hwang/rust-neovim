@@ -59,14 +59,13 @@ pub(in crate::completion) use lua::{
 pub(in crate::completion) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary as reovim_api_indirect_reovim_metadata_dictionary;
 
 pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_string(
-    arena: *mut c_void,
+    arena: Option<&mut crate::allocation::Arena>,
     text: ApiString,
 ) -> ApiString {
-    // SAFETY: Caller passes a valid arena pointer and ApiString for metadata allocation.
+    // SAFETY: `text` is a readable string, copied into the arena.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
-            arena.cast(),
-            text,
+            arena, text,
         )
     }
 }

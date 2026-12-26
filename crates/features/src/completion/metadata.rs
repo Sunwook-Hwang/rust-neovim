@@ -62,13 +62,11 @@ fn function_reference(slot: i32) -> ApiObject {
     ApiObject {
         kind: retired::OBJECT_KINDS[5],
         data: ApiData {
-            // SAFETY: `slot` is a live Lua registry ref owned by the command; `api_new_luaref`
-            // only copies it on the main thread.
-            lua_ref: unsafe { retired::api_new_luaref(slot) },
+            lua_ref: retired::api_new_luaref(slot),
         },
     }
 }
-fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
+fn copy_number(arena: Option<&mut crate::allocation::Arena>, value: i64) -> ApiString {
     // Count/range calls reach here only for a nonnegative Native default.
     let mut buffer = [0u8; 20];
     let mut end = buffer.len();
@@ -89,16 +87,21 @@ fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
         },
     )
 }
-pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
+pub(crate) fn reovim_commands_array(
+    buffer: *mut c_void,
+    mut arena: Option<&mut crate::allocation::Arena>,
+) -> ApiDict {
     // SAFETY: Buffer/command storage, arena and Lua-ref services obey commands_array's Native contract.
     unsafe {
         let commands = commands_slice(command_array(LiveBuffer::from_raw(buffer)));
-        let mut result =
-            retired::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), commands.len());
+        let mut result = retired::reovim_api_indirect_reovim_metadata_dictionary(
+            arena.as_deref_mut(),
+            commands.len(),
+        );
         for cmd in commands {
             let cmd_name = cmd_name_bytes(cmd);
             let mut item =
-                retired::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), 16);
+                retired::reovim_api_indirect_reovim_metadata_dictionary(arena.as_deref_mut(), 16);
             put(&mut item, c"name", borrowed_bytes_object(cmd_name));
             put(
                 &mut item,
@@ -176,7 +179,7 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             };
             let mut arg = [nargs, 0];
             let copied = retired::reovim_api_indirect_reovim_metadata_string(
-                arena,
+                arena.as_deref_mut(),
                 ApiString {
                     data: arg.as_mut_ptr(),
                     size: usize::from(nargs != 0),
@@ -207,7 +210,7 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             let count = if flags & retired::ATTRIBUTE_MASKS[10] == 0 {
                 nil()
             } else if cmd.default >= 0 {
-                string(copy_number(arena, cmd.default))
+                string(copy_number(arena.as_deref_mut(), cmd.default))
             } else {
                 borrowed_cstr_object(c"0")
             };
@@ -217,7 +220,7 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
                 borrowed_cstr_object(c"%")
             } else if cmd.default >= 0 {
-                string(copy_number(arena, cmd.default))
+                string(copy_number(arena.as_deref_mut(), cmd.default))
             } else {
                 borrowed_cstr_object(c".")
             };

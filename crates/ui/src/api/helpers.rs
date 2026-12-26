@@ -666,21 +666,12 @@ impl Drop for OwnedError {
         clear_error_ref(&mut self.0);
     }
 }
-/// # Safety
-/// Retains Neovim's `arena_array` C entry point contract (`arena` is null or a valid writable `Arena`).
-pub unsafe extern "C" fn arena_array(arena: *mut Arena, n: usize) -> Array {
-    // SAFETY: Caller supplies null or a valid writable `Arena`.
-    unsafe {
-        let items = allocation::reovim_arena_alloc(arena, n * mem::size_of::<Object>(), true)
-            .cast::<Object>();
-        if n > 0 && !items.is_null() {
-            ptr::write_bytes(items, 0, n);
-        }
-        Array {
-            size: 0,
-            capacity: n,
-            items,
-        }
+/// Neovim's `arena_array` entry point: a null `arena` is `None`, the editor heap.
+pub extern "C" fn arena_array(arena: Option<&mut Arena>, n: usize) -> Array {
+    Array {
+        size: 0,
+        capacity: n,
+        items: arena_zeroed_objects(arena, n),
     }
 }
 /// The C ABI form of an optional arena borrow: null selects the editor heap.
@@ -774,17 +765,13 @@ pub(crate) fn arena_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> String {
         size: bytes.len(),
     }
 }
-/// # Safety
-/// Retains Neovim's `arena_dict` C entry point contract (`arena` is null or a valid writable `Arena`).
-pub unsafe extern "C" fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
-    // SAFETY: Caller supplies null or a valid writable `Arena`.
-    arena_dict_of(unsafe { arena.as_mut() }, n, &[])
+/// Neovim's `arena_dict` entry point.
+pub extern "C" fn arena_dict(arena: Option<&mut Arena>, n: usize) -> Dict {
+    arena_dict_of(arena, n, &[])
 }
-/// # Safety
-/// Retains Neovim's `arena_string` C entry point contract (`arena` is null or valid writable `Arena`, `s` is a valid `ApiString`).
-pub unsafe extern "C" fn arena_string(arena: *mut Arena, s: String) -> String {
-    // SAFETY: Caller supplies null or valid writable `Arena` and valid `ApiString`.
-    arena_bytes(unsafe { arena.as_mut() }, string_bytes(&s))
+/// Neovim's `arena_string` entry point.
+pub extern "C" fn arena_string(arena: Option<&mut Arena>, s: String) -> String {
+    arena_bytes(arena, string_bytes(&s))
 }
 fn copy_string_in(s: &String, arena: Option<&mut Arena>) -> String {
     if s.data.is_null() {
@@ -809,9 +796,9 @@ pub unsafe extern "C" fn cstr(p: *const u8) -> String {
         cbuf_slice(unsafe { bytes(p) })
     }
 }
-pub(crate) unsafe fn string_cstr(s: String) -> *mut u8 {
-    // SAFETY: Caller supplies a valid `ApiString` (`s.data` readable for `s.size` bytes).
-    unsafe { allocation::reovim_xstrndup(s.data, s.size) }
+/// A NUL-terminated heap copy of `s` up to its first NUL (`string_to_cstr`).
+pub(crate) fn string_cstr(s: &String) -> *mut u8 {
+    alloc_nul_bytes(text_bytes(s))
 }
 fn split_line_spans(bytes: &[u8], crlf: bool, mut push_span: impl FnMut((usize, usize))) {
     let mut i = 0;
@@ -920,13 +907,9 @@ fn replace_nul_with_newline(bytes: &mut [u8]) {
     }
 }
 
-/// # Safety
-/// Retains Neovim's `string_to_array` C entry point contract (`s` is valid for `s.size` bytes, `arena` is null or valid writable `Arena`).
-pub unsafe extern "C" fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
-    let input = string_bytes(&s);
-    // SAFETY: `arena` is null or an exclusively owned live `Arena`.
-    let arena = unsafe { arena.as_mut() };
-    lines_of(input, crlf, arena)
+/// Neovim's `string_to_array` entry point.
+pub extern "C" fn lines(s: String, crlf: bool, arena: Option<&mut Arena>) -> Array {
+    lines_of(string_bytes(&s), crlf, arena)
 }
 /// Splits `input` into lines (embedded NULs become `'\n'`) as an `Array` of strings in `arena`
 /// (the editor heap when `None`).
@@ -980,53 +963,101 @@ pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Er
         }
     }
 }
+/// Something an API value owns besides its plain data.
+enum Owned {
+    /// A block of the editor heap: the bytes of a string or key, or the items of a container.
+    Heap(*mut c_void),
+    LuaRef(i32),
+    ScriptRef(crate::script::ScriptEngine, i32),
+}
+/// Shows `visit` everything `o` owns; the children of a container come before its own items.
+fn each_owned(o: &Object, visit: &mut impl FnMut(Owned)) {
+    match ApiValue::decode(o) {
+        Some(ApiValue::String(s)) => visit(Owned::Heap(s.data.cast())),
+        Some(ApiValue::Array(a)) => {
+            for item in array_items(a) {
+                each_owned(item, visit);
+            }
+            visit(Owned::Heap(a.items.cast()));
+        }
+        Some(ApiValue::Dict(d)) => {
+            for pair in dict_pairs(d) {
+                visit(Owned::Heap(pair.key.data.cast()));
+                each_owned(&pair.value, visit);
+            }
+            visit(Owned::Heap(d.items.cast()));
+        }
+        Some(ApiValue::LuaRef(r)) => visit(Owned::LuaRef(r)),
+        Some(ApiValue::ScriptRef(Some((engine, id)))) => visit(Owned::ScriptRef(engine, id)),
+        Some(
+            ApiValue::Nil
+            | ApiValue::Boolean(_)
+            | ApiValue::Integer(_)
+            | ApiValue::Float(_)
+            | ApiValue::Buffer(_)
+            | ApiValue::Window(_)
+            | ApiValue::Tabpage(_)
+            | ApiValue::ScriptRef(None),
+        ) => {}
+        None => std::process::abort(),
+    }
+}
+/// An API value on the editor heap with one owner: its memory and references go when it drops.
+pub(crate) struct OwnedObject(Object);
+impl OwnedObject {
+    /// # Safety
+    /// `o` and everything in it is on the editor heap, and nobody else frees it.
+    pub(crate) unsafe fn from_raw(o: Object) -> Self {
+        Self(o)
+    }
+    /// The API form of `value`, copied to the editor heap.
+    pub(crate) fn of(value: &mut Value) -> Self {
+        Self(super::converter::vim_to_object(value, None, false))
+    }
+    pub(crate) fn get(&self) -> &Object {
+        &self.0
+    }
+}
+impl Drop for OwnedObject {
+    fn drop(&mut self) {
+        each_owned(&self.0, &mut |owned| match owned {
+            // SAFETY: `from_raw` was given the only owner of these heap blocks.
+            Owned::Heap(block) => unsafe { allocation::reovim_xfree(block) },
+            reference => release_reference(&reference),
+        });
+    }
+}
+/// Gives back a Lua or script reference; heap blocks stay.
+fn release_reference(owned: &Owned) {
+    match *owned {
+        Owned::Heap(_) => {}
+        Owned::LuaRef(r) => crate::upcalls::reovim_lua_free_ref(r),
+        Owned::ScriptRef(engine, id) => crate::script::free_ref(engine, id),
+    }
+}
+pub(crate) fn array(a: Array) -> Object {
+    Object {
+        kind: 5,
+        data: ApiData { array: a },
+    }
+}
 /// # Safety
 /// Retains Neovim's `api_free_object` C entry point contract (`o` and its nested heap allocations are caller-owned).
 pub unsafe extern "C" fn free_object(o: Object) {
-    // SAFETY: Caller transfers ownership of `o` and its nested heap allocations.
-    unsafe {
-        match ApiValue::decode(&o) {
-            Some(ApiValue::String(s)) => allocation::reovim_xfree(s.data.cast()),
-            Some(ApiValue::Array(a)) => free_array(*a),
-            Some(ApiValue::Dict(d)) => free_dict(*d),
-            Some(ApiValue::LuaRef(r)) => crate::upcalls::reovim_lua_free_ref(r),
-            Some(ApiValue::ScriptRef(Some((engine, id)))) => crate::script::free_ref(engine, id),
-            Some(
-                ApiValue::Nil
-                | ApiValue::Boolean(_)
-                | ApiValue::Integer(_)
-                | ApiValue::Float(_)
-                | ApiValue::Buffer(_)
-                | ApiValue::Window(_)
-                | ApiValue::Tabpage(_)
-                | ApiValue::ScriptRef(None),
-            ) => {}
-            None => std::process::abort(),
-        }
-    }
+    // SAFETY: the caller hands over the only owner of `o`.
+    drop(unsafe { OwnedObject::from_raw(o) });
 }
 /// # Safety
 /// Retains Neovim's `api_free_array` C entry point contract (`a.items` owns `a.size` initialized `Object`s).
 pub unsafe extern "C" fn free_array(a: Array) {
-    // SAFETY: `a.items` owns `a.size` initialized `Object`s allocated on the canonical heap.
-    unsafe {
-        for &item in array_items(&a) {
-            free_object(item);
-        }
-        allocation::reovim_xfree(a.items.cast());
-    }
+    // SAFETY: the caller hands over the only owner of `a`.
+    drop(unsafe { OwnedObject::from_raw(array(a)) });
 }
 /// # Safety
 /// Retains Neovim's `api_free_dict` C entry point contract (`d.items` owns `d.size` initialized `Pair`s).
 pub unsafe extern "C" fn free_dict(d: Dict) {
-    // SAFETY: `d.items` owns `d.size` initialized `Pair`s allocated on the canonical heap.
-    unsafe {
-        for &pair in dict_pairs(&d) {
-            allocation::reovim_xfree(pair.key.data.cast());
-            free_object(pair.value);
-        }
-        allocation::reovim_xfree(d.items.cast());
-    }
+    // SAFETY: the caller hands over the only owner of `d`.
+    drop(unsafe { OwnedObject::from_raw(dictionary(d)) });
 }
 pub(crate) fn clear_error_ref(e: &mut Error) {
     if e.kind != -1 {
@@ -1036,117 +1067,80 @@ pub(crate) fn clear_error_ref(e: &mut Error) {
         e.kind = -1;
     }
 }
-/// # Safety
-/// Retains Neovim's `api_clear_error` C entry point contract (`e` is a valid writable `Error` pointer).
-pub unsafe extern "C" fn clear_error(e: *mut Error) {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    clear_error_ref(unsafe { &mut *e });
+/// Neovim's `api_clear_error` entry point.
+pub extern "C" fn clear_error(e: &mut Error) {
+    clear_error_ref(e);
 }
-/// # Safety
-/// Retains Neovim's `copy_object` C entry point contract (`o` is a live `ApiObject` and `arena` is null or valid writable).
-pub unsafe extern "C" fn copy_object(o: Object, arena: *mut Arena) -> Object {
-    // SAFETY: `o` is a live `ApiObject` and `arena` is valid or null (heap allocation).
-    unsafe {
-        match ApiValue::decode(&o) {
-            Some(ApiValue::String(s)) => string(copy_string_in(s, arena.as_mut())),
-            Some(ApiValue::Array(a)) => Object {
-                kind: 5,
-                data: ApiData {
-                    array: copy_array(*a, arena),
-                },
+/// A copy of `o` in `arena` (the editor heap when `None`), with its own Lua and script references.
+pub(crate) fn copy_value(o: &Object, arena: Option<&mut Arena>) -> Object {
+    match ApiValue::decode(o) {
+        Some(ApiValue::String(s)) => string(copy_string_in(s, arena)),
+        Some(ApiValue::Array(a)) => array(copy_items(a, arena)),
+        Some(ApiValue::Dict(d)) => dictionary(copy_pairs(d, arena)),
+        Some(ApiValue::LuaRef(r)) => Object {
+            kind: 7,
+            data: ApiData {
+                lua_ref: crate::upcalls::reovim_lua_copy_ref(r),
             },
-            Some(ApiValue::Dict(d)) => dictionary(copy_dict(*d, arena)),
-            Some(ApiValue::LuaRef(r)) => Object {
-                kind: 7,
-                data: ApiData {
-                    lua_ref: crate::upcalls::reovim_lua_copy_ref(r),
-                },
-            },
-            Some(ApiValue::ScriptRef(Some((engine, id)))) => {
-                crate::script::api_object::script_ref_object(
-                    engine,
-                    crate::script::copy_ref(engine, id),
-                )
-            }
-            Some(
-                ApiValue::Nil
-                | ApiValue::Boolean(_)
-                | ApiValue::Integer(_)
-                | ApiValue::Float(_)
-                | ApiValue::Buffer(_)
-                | ApiValue::Window(_)
-                | ApiValue::Tabpage(_)
-                | ApiValue::ScriptRef(None),
-            ) => o,
-            None => std::process::abort(),
+        },
+        Some(ApiValue::ScriptRef(Some((engine, id)))) => {
+            crate::script::api_object::script_ref_object(
+                engine,
+                crate::script::copy_ref(engine, id),
+            )
         }
+        Some(
+            ApiValue::Nil
+            | ApiValue::Boolean(_)
+            | ApiValue::Integer(_)
+            | ApiValue::Float(_)
+            | ApiValue::Buffer(_)
+            | ApiValue::Window(_)
+            | ApiValue::Tabpage(_)
+            | ApiValue::ScriptRef(None),
+        ) => *o,
+        None => std::process::abort(),
     }
 }
-/// # Safety
-/// Retains Neovim's `copy_array` C entry point contract (`a.items` has `a.size` initialized `Object`s and `arena` is null or valid writable).
-pub unsafe extern "C" fn copy_array(a: Array, arena: *mut Arena) -> Array {
-    let src = array_items(&a);
-    // SAFETY: `src` has initialized `Object`s; `arena_array` zero-initializes `src.len()` slots.
-    unsafe {
-        let mut result = arena_array(arena, src.len());
-        if !src.is_empty() && !result.items.is_null() {
-            let dst = core::slice::from_raw_parts_mut(result.items, src.len());
-            for (slot, &item) in dst.iter_mut().zip(src.iter()) {
-                *slot = copy_object(item, arena);
-            }
-            result.size = src.len();
-        }
-        result
+pub(crate) fn copy_items(a: &Array, mut arena: Option<&mut Arena>) -> Array {
+    let mut copies = Slots::objects(arena.as_deref_mut(), a.size);
+    for item in array_items(a) {
+        copies.push(copy_value(item, arena.as_deref_mut()));
     }
+    copies.into_array()
 }
-/// # Safety
-/// Retains Neovim's `copy_dict` C entry point contract (`d.items` has `d.size` initialized `Pair`s and `arena` is null or valid writable).
-pub unsafe extern "C" fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
-    let src = dict_pairs(&d);
-    // SAFETY: `src` has initialized `Pair`s; `arena_dict` zero-initializes `src.len()` slots.
-    unsafe {
-        let mut result = arena_dict(arena, src.len());
-        if !src.is_empty() && !result.items.is_null() {
-            let dst = core::slice::from_raw_parts_mut(result.items, src.len());
-            for (slot, &pair) in dst.iter_mut().zip(src.iter()) {
-                let key = copy_string_in(&pair.key, arena.as_mut());
-                *slot = Pair {
-                    key: borrowed(key.data),
-                    value: copy_object(pair.value, arena),
-                };
-            }
-            result.size = src.len();
-        }
-        result
+pub(crate) fn copy_pairs(d: &Dict, mut arena: Option<&mut Arena>) -> Dict {
+    let mut copies = Slots::pairs(arena.as_deref_mut(), d.size);
+    for pair in dict_pairs(d) {
+        // nvim cuts the key of a copied pair at its first NUL (`cstr_as_string`).
+        let mut key = copy_string_in(&pair.key, arena.as_deref_mut());
+        key.size = text_bytes(&key).len();
+        copies.push(Pair {
+            key,
+            value: copy_value(&pair.value, arena.as_deref_mut()),
+        });
     }
+    copies.into_dict()
 }
-/// # Safety
-/// `o` is a live `ApiObject` whose Lua/script refs are caller-owned.
-pub unsafe extern "C" fn luarefs_object(o: Object) {
-    // SAFETY: `o` is a live `ApiObject` whose Lua/script refs are caller-owned.
-    unsafe {
-        match ApiValue::decode(&o) {
-            Some(ApiValue::LuaRef(r)) => crate::upcalls::reovim_lua_free_ref(r),
-            Some(ApiValue::ScriptRef(Some((engine, id)))) => crate::script::free_ref(engine, id),
-            Some(ApiValue::Array(a)) => {
-                for &item in array_items(a) {
-                    luarefs_object(item);
-                }
-            }
-            Some(ApiValue::Dict(d)) => luarefs_dict(*d),
-            _ => {}
-        }
-    }
+/// Neovim's `copy_object` entry point.
+pub extern "C" fn copy_object(o: Object, arena: Option<&mut Arena>) -> Object {
+    copy_value(&o, arena)
 }
-/// # Safety
-/// `d.items` has `d.size` initialized `Pair`s whose Lua/script refs are caller-owned.
-pub unsafe extern "C" fn luarefs_dict(d: Dict) {
-    // SAFETY: `d.items` has `d.size` initialized `Pair`s.
-    unsafe {
-        for &pair in dict_pairs(&d) {
-            luarefs_object(pair.value);
-        }
-    }
+/// Neovim's `copy_array` entry point.
+pub extern "C" fn copy_array(a: Array, arena: Option<&mut Arena>) -> Array {
+    copy_items(&a, arena)
+}
+/// Neovim's `copy_dict` entry point.
+pub extern "C" fn copy_dict(d: Dict, arena: Option<&mut Arena>) -> Dict {
+    copy_pairs(&d, arena)
+}
+/// Neovim's `api_luarefs_free_object` entry point: only the references in `o` are given back.
+pub extern "C" fn luarefs_object(o: Object) {
+    each_owned(&o, &mut |owned| release_reference(&owned));
+}
+/// Neovim's `api_luarefs_free_dict` entry point.
+pub extern "C" fn luarefs_dict(d: Dict) {
+    luarefs_object(dictionary(d));
 }
 pub(crate) fn bool_object(o: &Object, what: &[u8], nil_value: bool, err: &mut Error) -> bool {
     let decoded = ApiValue::decode(o);
@@ -1311,20 +1305,12 @@ pub(crate) fn key_to_dict(options: &dyn KeyDict, arena: Option<&mut Arena>) -> D
 }
 
 /// Releases the Lua references in `options`.
-///
-/// # Safety
-/// The containers in `options` are live and the caller owns the references in them.
-pub unsafe fn free_keydict_refs(options: &dyn KeyDict) {
-    options.visit_refs(&mut |_, value| {
-        // SAFETY: the caller owns the references and keeps the containers live.
-        unsafe {
-            match value {
-                KeyValue::Object(object) => luarefs_object(object),
-                KeyValue::LuaRef(id) => crate::upcalls::reovim_lua_free_ref(id),
-                KeyValue::Dict(dict) => luarefs_dict(dict),
-                _ => {}
-            }
-        }
+pub fn free_keydict_refs(options: &dyn KeyDict) {
+    options.visit_refs(&mut |_, value| match value {
+        KeyValue::Object(object) => luarefs_object(object),
+        KeyValue::LuaRef(id) => crate::upcalls::reovim_lua_free_ref(id),
+        KeyValue::Dict(dict) => luarefs_dict(dict),
+        _ => {}
     });
 }
 
@@ -1689,8 +1675,6 @@ unsafe fn set_formatted_error(err: &mut Error, kind: i32, fmt: *const u8, args: 
 /// # Safety
 /// Pointer is NULL or a readable NUL-terminated borrowed string.
 pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
-/// # Safety
-/// Host and arguments follow the original Native API's layout and ownership contract.
 pub use arena_dict as reovim_api_arena_dict;
 /// # Safety
 /// Host/current handle/error pointers follow the original Native API.
@@ -1707,8 +1691,6 @@ pub unsafe extern "C" fn reovim_api_api_free_string(s: String) {
     }
 }
 
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
 pub use lines as reovim_api_string_to_array_native;
 
 /// # Safety
@@ -1719,24 +1701,16 @@ pub use free_object as reovim_api_api_free_object_native;
 /// Arguments obey the original Native API layout and ownership.
 pub use free_dict as reovim_api_api_free_dict_native;
 
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
 pub use clear_error as reovim_api_api_clear_error_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
 pub use metadata as reovim_api_api_metadata_native;
 
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
 pub use copy_array as reovim_api_copy_array_native;
 
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
 pub use copy_dict as reovim_api_copy_dict_native;
 
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
 pub use copy_object as reovim_api_copy_object_native;
 
 // `api/private/helpers.c` is not compiled under REOVIM_RUST_CORE: its Host table, metadata

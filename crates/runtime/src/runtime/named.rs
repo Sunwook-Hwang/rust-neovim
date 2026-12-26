@@ -44,13 +44,13 @@ fn format_cpath_join(buf: &mut [u8], base: &[u8], rel: &[u8]) -> bool {
     true
 }
 
-pub(crate) fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
+pub(crate) fn reovim_runtime_inspect(mut arena: Option<&mut Arena>) -> Array {
     // SAFETY: Main-thread read of the cached runtime search path into `arena`.
     unsafe {
         let path = main_snapshot();
-        let mut result = arena_array(arena, path.len());
+        let mut result = arena_array(arena.as_deref_mut(), path.len());
         for item in path.iter() {
-            let mut info = arena_dict(arena, 5);
+            let mut info = arena_dict(arena.as_deref_mut(), 5);
             put(&mut info, c"path", string(borrowed(item.as_c_ptr())));
             if item.after {
                 put(&mut info, c"after", boolean(true));
@@ -74,7 +74,7 @@ fn reovim_runtime_get_named_common(
     patterns: Array,
     all: bool,
     path: &SearchPath,
-    arena: *mut Arena,
+    mut arena: Option<&mut Arena>,
 ) -> Array {
     let mut scratch = vec![0; path_limit()];
     // SAFETY: `patterns` holds `size` valid `ApiObject` values and `arena` is null or valid.
@@ -84,7 +84,7 @@ fn reovim_runtime_get_named_common(
         } else {
             slice::from_raw_parts(patterns.items, patterns.size)
         };
-        let mut found = arena_array(arena, path.len() * slice.len());
+        let mut found = arena_array(arena.as_deref_mut(), path.len() * slice.len());
         for item in path.iter() {
             let item_path = item.path_bytes();
             if lua && item.has_lua() == -1 {
@@ -106,7 +106,10 @@ fn reovim_runtime_get_named_common(
                 {
                     append(
                         &mut found,
-                        string(arena_string(arena, borrowed(scratch.as_ptr()))),
+                        string(arena_string(
+                            arena.as_deref_mut(),
+                            borrowed(scratch.as_ptr()),
+                        )),
                     );
                     if !all {
                         return found;
@@ -122,7 +125,7 @@ pub(crate) fn reovim_runtime_get_named(
     lua: bool,
     patterns: Array,
     all: bool,
-    arena: *mut Arena,
+    arena: Option<&mut Arena>,
 ) -> Array {
     let path = reovim_runtime_search_path_get_cached();
     reovim_runtime_get_named_common(lua, patterns, all, &path, arena)
@@ -130,7 +133,7 @@ pub(crate) fn reovim_runtime_get_named(
 
 pub(crate) fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
     let path = thread_snapshot();
-    reovim_runtime_get_named_common(lua, patterns, all, &path, ptr::null_mut())
+    reovim_runtime_get_named_common(lua, patterns, all, &path, None)
 }
 
 #[cfg(test)]

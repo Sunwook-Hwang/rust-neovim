@@ -3685,7 +3685,7 @@ fn command_content_item(
 }
 safe_export!(reovim_ui_ext_cmdline_show, (line:&CommandLine) -> (), {
     use crate::decoration::ApiString;
-    let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
+    let mut arena=crate::script::api_object::UiArena{block:ptr::null_mut(),position:0,size:0};
     let chunks=line.colored.borrow().chunks.clone();
     let mut content;
     if reovim_base::editor_globals::cmdline_star()!=0 {

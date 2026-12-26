@@ -233,7 +233,7 @@ fn init_lines(sink: &mut LineSink<'_>, size: usize, arena: *mut Arena) {
                 crate::ffi::luajit::lua_createtable(state.as_ptr().cast(), size as i32, 0);
             }
             LineSink::Array(a) => {
-                **a = helpers::arena_array(arena, size);
+                **a = helpers::arena_array(arena.as_mut(), size);
             }
             LineSink::Single(_) => {}
         }
@@ -345,7 +345,7 @@ fn push_line(
             helpers::empty_string()
         } else {
             let copied = helpers::arena_string(
-                arena,
+                arena.as_mut(),
                 String {
                     data: s.cast_mut(),
                     size: len,

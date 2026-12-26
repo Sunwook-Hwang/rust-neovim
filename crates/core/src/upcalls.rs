@@ -33,8 +33,8 @@ unsafe extern "Rust" {
 unsafe extern "C-unwind" {
     // L7 reovim-lua (`lua/executor.rs` via `runtime!` macro + `lua/executor_retired.rs`)
     pub fn reovim_lua_get_global() -> *mut State;
-    pub fn reovim_lua_free_ref(ref_: i32);
-    pub fn reovim_lua_copy_ref(original: i32) -> i32;
+    pub safe fn reovim_lua_free_ref(ref_: i32);
+    pub safe fn reovim_lua_copy_ref(original: i32) -> i32;
     pub fn reovim_lua_is_table(value: *const Value) -> bool;
     pub fn reovim_lua_table_callable(value: *const Value) -> *mut u8;
     pub fn reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);
@@ -123,6 +123,12 @@ mod test_stubs {
             )*
         };
     }
+    pub fn reovim_lua_free_ref(ref_: i32) {
+        unreachable!("reovim_lua_free_ref is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_copy_ref(original: i32) -> i32 {
+        unreachable!("reovim_lua_copy_ref is not linked in reovim-state --lib unit tests")
+    }
     pub fn reovim_lua_user_expand(xp: &reovim_base::expand::Expand, result: &mut Value) {
         unreachable!("reovim_lua_user_expand is not linked in reovim-state --lib unit tests")
     }
@@ -140,8 +146,6 @@ mod test_stubs {
     }
     stub! {
         reovim_lua_get_global() -> *mut State;
-        reovim_lua_free_ref(ref_: i32);
-        reovim_lua_copy_ref(original: i32) -> i32;
         reovim_lua_is_table(value: *const Value) -> bool;
         reovim_lua_table_callable(value: *const Value) -> *mut u8;
         reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);

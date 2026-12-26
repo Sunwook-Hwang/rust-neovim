@@ -523,10 +523,10 @@ mod win {
 
     pub use reovim_os_proc_info as os_proc_info;
 
-    pub(crate) fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
-        if arena.is_null() {
+    pub(crate) fn reovim_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict {
+        let Some(arena) = arena else {
             return vim::empty_dict();
-        }
+        };
         let Ok(target_pid) = u32::try_from(pid) else {
             return vim::empty_dict();
         };
@@ -534,11 +534,14 @@ mod win {
             return vim::empty_dict();
         };
         let name = entry.name_bytes();
-        // SAFETY: `arena` is a valid non-null arena pointer from the caller, `out` has
+        // SAFETY: `out` has
         // capacity 3 for the three `put` calls, and `name` points into `entry.name` which
         // outlives `reovim_upcall_l6a_arena_string` (which copies the bytes into `arena`).
         unsafe {
-            let mut out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(arena, 3);
+            let mut out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(
+                Some(&mut *arena),
+                3,
+            );
             vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
             vim::put(&mut out, c"ppid", vim::integer(i64::from(entry.ppid)));
             let api_name = vim::ApiString {
@@ -549,7 +552,8 @@ mod win {
                 &mut out,
                 c"name",
                 vim::string(crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
-                    arena, api_name,
+                    Some(arena),
+                    api_name,
                 )),
             );
             out

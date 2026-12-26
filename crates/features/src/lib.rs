@@ -428,7 +428,7 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_free_ucmd, (command: *mut c_void), crate::completion::registry::reovim_free_ucmd(command.cast()));
     cmp_e_safe!(reovim_upcall_feat_cmp_uc_add_command, (name: *const u8, name_length: usize, replacement: *const u8, flags: u32, default: i64, local_flags: i32, completion: i32, completion_argument: *mut u8, completion_reference: i32, preview_reference: i32, address: i32, lua_reference: i32, native_reference: i32, force: bool) -> i32, crate::completion::registry::reovim_uc_add_command(name, name_length, replacement, flags, default, local_flags, completion, completion_argument, completion_reference, preview_reference, address, lua_reference, native_reference, force));
     cmp_e_safe!(reovim_upcall_feat_cmp_parse_addr_type_arg, (value: *mut u8, length: i32, address: *mut i32) -> i32, crate::completion::attributes::reovim_parse_addr_type_arg(value, length, address));
-    cmp_e_safe!(reovim_upcall_feat_cmp_commands_array, (buffer: *mut c_void, arena: *mut c_void) -> crate::script::api_object::ApiDict, crate::completion::metadata::reovim_commands_array(buffer, arena));
+    cmp_e_safe!(reovim_upcall_feat_cmp_commands_array, (buffer: *mut c_void, arena: Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, crate::completion::metadata::reovim_commands_array(buffer, arena));
     cmp_e_safe!(reovim_upcall_feat_cmp_ucmds_ptr, () -> *mut crate::garray::GArray, couc::ucmds_ptr());
 }
 
@@ -811,7 +811,7 @@ pub extern "C-unwind" fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_info")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_info(
     pid: i32,
-    arena: *mut reovim_state::allocation::Arena,
+    arena: Option<&mut reovim_state::allocation::Arena>,
 ) -> reovim_state::script::api_object::ApiDict {
     crate::os_proc::os_proc_info(pid, arena)
 }

@@ -337,7 +337,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_commands_array(
         buffer: *mut c_void,
-        arena: *mut c_void,
+        arena: Option<&mut crate::allocation::Arena>,
     ) -> crate::script::api_object::ApiDict;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_ucmds_ptr() -> *mut crate::garray::GArray;
@@ -415,7 +415,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool;
     pub safe fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32) -> bool;
     #[cfg(windows)]
-    pub fn reovim_upcall_feat_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict;
+    pub fn reovim_upcall_feat_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict;
     pub fn reovim_upcall_feat_os_libcall(
         libname: *const u8,
         funcname: *const u8,
@@ -676,7 +676,7 @@ mod test_stubs {
         reovim_upcall_feat_cmp_free_ucmd(*mut c_void);
         reovim_upcall_feat_cmp_uc_add_command(*const u8, usize, *const u8, u32, i64, i32, i32, *mut u8, i32, i32, i32, i32, i32, bool) -> i32;
         reovim_upcall_feat_cmp_parse_addr_type_arg(*mut u8, i32, *mut i32) -> i32;
-        reovim_upcall_feat_cmp_commands_array(*mut c_void, *mut c_void) -> crate::script::api_object::ApiDict;
+        reovim_upcall_feat_cmp_commands_array(*mut c_void, Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict;
     }
 
     stub_zero! {

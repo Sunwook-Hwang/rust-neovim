@@ -322,7 +322,7 @@ fn format_mode_bytes(out: &mut [u8; 4], input: ModeFormatInput) -> usize {
     index
 }
 
-fn current_mode_bytes() -> ([u8; 4], usize) {
+pub fn current_mode_bytes() -> ([u8; 4], usize) {
     let mode = mode_state();
     let input = ModeFormatInput {
         mode,

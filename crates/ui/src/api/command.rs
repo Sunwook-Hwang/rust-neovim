@@ -233,7 +233,7 @@ fn get_buffer(id: i32, o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> 
     };
     // SAFETY: `a` is None (editor heap) or an exclusively borrowed live `Arena`, and `buf_ptr`
     // is null (global) or a live buffer pointer.
-    unsafe { metadata::reovim_commands_array(buf_ptr, helpers::arena_ptr(a).cast()) }
+    unsafe { metadata::reovim_commands_array(buf_ptr, a) }
 }
 fn get_global(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     get_buffer(-1, o, a, e)
@@ -867,7 +867,7 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
         out.nextcmd = helpers::borrowed(ea.nextcmd);
         out.present |= CMD_BITS[9] | CMD_BITS[10];
         let filter_pattern = helpers::arena_string(
-            helpers::arena_ptr(a.as_deref_mut()),
+            a.as_deref_mut(),
             helpers::borrowed(info.modifiers.filter_pattern),
         );
         let filter = [
@@ -1504,7 +1504,7 @@ fn execute(
                             .copied()
                             .unwrap_or(0);
                         if pat_first != 0 || filter.force {
-                            info.modifiers.filter_pattern = helpers::string_cstr(filter.pattern);
+                            info.modifiers.filter_pattern = helpers::string_cstr(&filter.pattern);
                             (*info.modifiers.filter_match.as_mut_ptr()).prog =
                                 crate::regex::reovim_vim_regcomp(
                                     info.modifiers.filter_pattern,

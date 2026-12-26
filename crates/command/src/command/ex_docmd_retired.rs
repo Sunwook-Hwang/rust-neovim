@@ -835,7 +835,7 @@ pub(super) fn reovim_ui_command_lua(
                 (!err.message.is_null()).then(|| CStr::from_ptr(err.message.cast()).to_owned());
             Err(msg)
         };
-        crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut err).cast());
+        crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error(&mut err);
         result
     }
 }

@@ -19,10 +19,7 @@ pub(super) fn api_free_luaref(reference: i32) {
         }
         return;
     }
-    // SAFETY: `reference` is a valid Lua registry reference owned by the caller.
-    unsafe {
-        crate::upcalls::reovim_lua_free_ref(reference);
-    }
+    crate::upcalls::reovim_lua_free_ref(reference);
 }
 
 /// `LUA_NOREF` (lauxlib.h).

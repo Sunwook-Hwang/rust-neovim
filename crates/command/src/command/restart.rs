@@ -98,7 +98,7 @@ fn restart_session(e: &ExCommand<'_>) {
         if err.kind != -1 {
             restart_error(5, FormatArg::from_ptr(err.message));
         }
-        api_clear_error((&raw mut err).cast());
+        api_clear_error(&mut err);
     }
 }
 /// The exit reason, the command that quits and the command to run afterwards of `:restart!`.
@@ -221,7 +221,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     super::ex_docmd_retired::reovim_api_direct_api_free_object as *const (),
                 );
                 free_object(result);
-                api_clear_error((&mut lua_error as *mut ApiError).cast());
+                api_clear_error(&mut lua_error);
             }
             false
         } else {
@@ -378,7 +378,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 );
                 if err.kind != -1 {
                     restart_error(5, FormatArg::from_ptr(err.message));
-                    api_clear_error((&mut err as *mut ApiError).cast());
+                    api_clear_error(&mut err);
                 } else if !reovim_base::editor_globals::exiting() {
                     restart_error(0, FormatArg::from_ptr(quit));
                 }
@@ -387,7 +387,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             set_vim_var_string(id(6), ptr::null(), -1);
             if err.kind != -1 {
                 restart_error(5, FormatArg::from_ptr(err.message));
-                api_clear_error((&mut err as *mut ApiError).cast());
+                api_clear_error(&mut err);
             }
             super::ex_docmd_retired::arena_mem_free(arena);
             arena = ptr::null_mut();
@@ -400,7 +400,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     &mut arena,
                     &mut err,
                 );
-                api_clear_error((&mut err as *mut ApiError).cast());
+                api_clear_error(&mut err);
                 super::ex_docmd_retired::arena_mem_free(arena);
             }
             let process = channel.cast::<u8>().add(CHANNEL_PROCESS_OFFSET).cast();

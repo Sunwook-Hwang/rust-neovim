@@ -540,23 +540,15 @@ pub fn reovim_fast_breakcheck() {
 pub fn reovim_veryfast_breakcheck() {
     breakcheck(100000);
 }
-/// # Safety
-/// Caller passes `data` readable for `size` bytes (or `size == 0`).
-pub unsafe fn reovim_input_enqueue_raw(data: *const u8, size: usize) {
-    let slice = if size == 0 {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `data` is valid for reading `size` bytes.
-        unsafe { core::slice::from_raw_parts(data, size) }
-    };
-    OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(slice));
+pub fn enqueue_raw(keys: &[u8]) {
+    OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(keys));
 }
 export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->usize,h,{
     reovim_base::editor_globals::set_current_ui(channel);let mut text=keys.data.cast_const();let end=text.add(keys.size);
     let key_bytes=os_hf::key_bytes();
     while reovim_input_space()>=19 && text<end {
         let mut bytes=[0u8;19];let mut size=crate::keycodes::reovim_trans_special(&mut text,end.offset_from(text) as usize,bytes.as_mut_ptr(),INPUT_FLAGS,true,ptr::null_mut());
-        if size>0 {size=reovim_handle_mouse_event(&mut text,bytes.as_mut_ptr(),size);if size>0 {reovim_input_enqueue_raw(bytes.as_ptr(),size as usize);}continue;}
+        if size>0 {size=reovim_handle_mouse_event(&mut text,bytes.as_mut_ptr(),size);if size>0 {enqueue_raw(&bytes[..size as usize]);}continue;}
         if *text == b'<' {
             let remaining = core::slice::from_raw_parts(text, end.offset_from(text) as usize);
             match skip_unrecognized_angle_token(remaining) {
@@ -567,7 +559,7 @@ export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->us
                 None => break,
             }
         }
-        if *text==key_bytes[0] {for byte in [key_bytes[0],key_bytes[3],key_bytes[4]] {reovim_input_enqueue_raw(&byte,1);}} else {reovim_input_enqueue_raw(text,1);}text=text.add(1);
+        if *text==key_bytes[0] {enqueue_raw(&[key_bytes[0],key_bytes[3],key_bytes[4]]);} else {enqueue_raw(&[*text]);}text=text.add(1);
     }
     let consumed=text.offset_from(keys.data) as usize;reovim_process_ctrl_c();consumed
 });
@@ -692,7 +684,9 @@ export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_d
         with_os_state(|s| s.eof = true);
     }
     debug_assert!(reovim_input_space() >= count);
-    reovim_input_enqueue_raw(bytes, count);
+    if count > 0 {
+        enqueue_raw(core::slice::from_raw_parts(bytes, count));
+    }
     count
 });
 pub fn reovim_process_ctrl_c() {

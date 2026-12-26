@@ -19,7 +19,7 @@ const COMMAND_SIZE: usize = 248;
 const FLAGS_OFFSET: usize = 0;
 
 #[inline(always)]
-fn clear_error() -> unsafe extern "C-unwind" fn(*mut ApiError) {
+fn clear_error() -> extern "C-unwind" fn(&mut ApiError) {
     retired::reovim_api_direct_api_clear_error
 }
 #[inline(always)]

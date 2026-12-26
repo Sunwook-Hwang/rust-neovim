@@ -87,7 +87,7 @@ pub mod host {
         // SAFETY: Caller passes a valid `Arena` pointer and requested entry count.
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
-                arena.cast(),
+                arena.cast::<crate::allocation::Arena>().as_mut(),
                 size,
             )
         }
@@ -123,7 +123,7 @@ pub mod host {
         // SAFETY: Caller passes a valid `UiArena` pointer and requested element count.
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-                arena.cast(),
+                arena.cast::<crate::allocation::Arena>().as_mut(),
                 size,
             )
         }

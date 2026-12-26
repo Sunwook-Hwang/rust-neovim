@@ -14,7 +14,7 @@ use super::{
 use crate::{
     api::{
         converter::vim_to_object,
-        helpers::{api_free_object, text_bytes},
+        helpers::{OwnedObject, text_bytes},
     },
     autocmd::{
         context::{aucmd_prepbuf, aucmd_restbuf},
@@ -74,18 +74,15 @@ fn config_string(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Vec<u8>> {
         let Some(found) = unsafe { dict.as_mut() }.and_then(|dict| dict.find_value_mut(key)) else {
             continue;
         };
-        let value = vim_to_object(found, None, false);
-        let name = match ApiValue::decode(&value) {
+        let value = OwnedObject::of(found);
+        let name = match ApiValue::decode(value.get()) {
             Some(ApiValue::String(text)) => Some(text_bytes(text).to_vec()),
             _ => None,
         };
-        let kind = value.kind;
-        // SAFETY: `value` is a copy of its own, used no more.
-        unsafe { api_free_object(value) };
         if name.is_some() {
             return name;
         }
-        if kind != 0 {
+        if value.get().kind != 0 {
             break;
         }
     }

@@ -310,7 +310,7 @@ pub(super) fn source_range_is_lua(e: &Exarg) -> bool {
             &raw mut err,
         );
         let lua = err.kind == -1 && result.kind == 1 && result.data.boolean;
-        api_clear_error(&raw mut err);
+        api_clear_error(&mut err);
         lua
     }
 }

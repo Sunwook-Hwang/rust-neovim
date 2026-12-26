@@ -400,7 +400,7 @@ fn defer(
             copied.write(if matches!((*data).kind, 0..=3) {
                 *data
             } else {
-                super::retired::copy_object(*data, ptr::null_mut())
+                super::retired::copy_object(*data, None)
             });
             (*ev).data = copied;
         }
