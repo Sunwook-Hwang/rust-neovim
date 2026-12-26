@@ -1449,6 +1449,32 @@ entry!("nvim_buf_line_count",entry_nvim_buf_line_count,safe,(id:i32,e:&mut Error
 entry_export!("nvim_buf_attach",entry_nvim_buf_attach,safe,(c:u64,id:i32,send:bool,opts:Option<&mut AttachOptions>,e:&mut Error)->bool,attach(c,id,send,opts,e));
 entry_export!("nvim_buf_detach",entry_nvim_buf_detach,safe,(c:u64,id:i32,e:&mut Error)->bool,detach(c,id,e));
 entry_script!("nvim_buf_get_lines",entry_nvim_buf_get_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:Option<&mut Arena>,script:Option<&mut T>,e:&mut Error)->Array,get_lines(c,id,start,end,strict,arena,script,e));
+/// `nvim_buf_get_lines()` for C code, as LuaJIT FFI finds it by name. The lines always come as an array,
+/// also for a caller that names its Lua state.
+///
+/// It stands behind the entry of the same name: the build script takes the first one for Lua and RPC.
+#[unsafe(export_name = "nvim_buf_get_lines")]
+pub extern "C-unwind" fn exported_buf_get_lines(
+    channel: u64,
+    id: i32,
+    start: i64,
+    end: i64,
+    strict: bool,
+    arena: Option<&mut Arena>,
+    _state: *mut c_void,
+    error: &mut Error,
+) -> Array {
+    get_lines(
+        channel,
+        id,
+        start,
+        end,
+        strict,
+        arena,
+        None::<&mut NoTable>,
+        error,
+    )
+}
 entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_lines(c,id,start,end,strict,replacement,arena,e));
 entry!("nvim_buf_set_text",entry_nvim_buf_set_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_text(c,id,sr,sc,er,ec,replacement,arena,e));
 entry_script!("nvim_buf_get_text",entry_nvim_buf_get_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,_opts:&EmptyOptions,arena:Option<&mut Arena>,script:Option<&mut T>,e:&mut Error)->Array,get_text(c,id,sr,sc,er,ec,arena,script,e));
