@@ -192,7 +192,7 @@ fn fnum(list: *mut List, directory: *mut u8, name: *mut u8) -> i32 {
         if !directory.is_null() && !crate::paths::is_abs_name_bytes(name.to_bytes(), PATH_FLAGS) {
             let mut path = join(CStr::from_ptr(directory.cast()), name);
             if !os_path_exists(&path) {
-                path = guess(&mut (*list).directories, name)
+                path = guess(&mut (*list).contents.directories, name)
                     .map_or_else(|| name.to_owned(), |directory| join(directory, name));
             }
             joined = Some(path);
@@ -209,7 +209,10 @@ fn fnum(list: *mut List, directory: *mut u8, name: *mut u8) -> i32 {
         let Some(mut b) = made.get_mut() else {
             return 0;
         };
-        b.write(buf::HAS_QF_ENTRY, if (*list).kind == 0 { 1 } else { 2 });
+        b.write(
+            buf::HAS_QF_ENTRY,
+            if (*list).contents.kind == 0 { 1 } else { 2 },
+        );
         b.read(buf::NUMBER)
     }
 }
@@ -260,8 +263,8 @@ fn filename(pushed: &Option<CString>, f: &mut Fields) -> *mut u8 {
 fn multiline(code: i32, list: *mut List, f: &mut Fields) -> ParsedLine {
     // SAFETY: `list` is a live `List` on the editor main thread.
     unsafe {
-        if !(*list).ignore {
-            let e = (*list).last;
+        if !(*list).contents.ignore {
+            let e = (*list).contents.last;
             if e.is_null() {
                 return ParsedLine::Failed;
             }
@@ -289,8 +292,8 @@ fn multiline(code: i32, list: *mut List, f: &mut Fields) -> ParsedLine {
             }
         }
         if code == b'Z' as i32 {
-            (*list).multiline = false;
-            (*list).ignore = false;
+            (*list).contents.multiline = false;
+            (*list).contents.ignore = false;
         }
         crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
         ParsedLine::Ignored
@@ -318,15 +321,15 @@ fn line(
                     len,
                     fmt,
                     f,
-                    (*list).multiline,
-                    (*list).scan,
+                    (*list).contents.multiline,
+                    (*list).contents.scan,
                     &mut tail,
                 ) {
                     matched_idx = Some(idx);
                     break;
                 }
             }
-            (*list).scan = false;
+            (*list).contents.scan = false;
             let prefix = FormatPrefix::from_byte(code as u8);
             if matched_idx.is_none()
                 || matches!(
@@ -345,8 +348,8 @@ fn line(
                 };
                 f.set_nomatch(text_slice);
                 if matched_idx.is_none() {
-                    (*list).multiline = false;
-                    (*list).ignore = false;
+                    (*list).contents.multiline = false;
+                    (*list).contents.ignore = false;
                 }
             } else if let Some(idx) = matched_idx {
                 if formats[idx].continue_here != 0 {
@@ -354,8 +357,8 @@ fn line(
                 }
                 match prefix {
                     FormatPrefix::MultilineStart => {
-                        (*list).multiline = true;
-                        (*list).ignore = false;
+                        (*list).contents.multiline = true;
+                        (*list).contents.ignore = false;
                     }
                     FormatPrefix::MultilineCont | FormatPrefix::MultilineEnd => {
                         return multiline(code, list, f);
@@ -376,8 +379,8 @@ fn line(
                     _ => {}
                 }
                 if formats[idx].flags == b'-' as i8 {
-                    if (*list).multiline {
-                        (*list).ignore = true;
+                    if (*list).contents.multiline {
+                        (*list).contents.ignore = true;
                     }
                     return ParsedLine::Ignored;
                 }
@@ -413,7 +416,8 @@ pub(super) fn reovim_qf_add_entry(
             b = window::reovim_buflist_findnr(number);
             (*e).buffer = number;
             if !b.is_null() {
-                *b.add(BUFFER_ENTRY).cast::<i32>() |= if (*list).kind == 0 { 1 } else { 2 };
+                *b.add(BUFFER_ENTRY).cast::<i32>() |=
+                    if (*list).contents.kind == 0 { 1 } else { 2 };
             }
         } else {
             (*e).buffer = fnum(list, dir, name);
@@ -450,7 +454,7 @@ pub(super) fn reovim_qf_add_entry(
             (*e).user.kind = 0;
         } else {
             value::reovim_tv_copy(user, &raw mut (*e).user);
-            (*list).has_user = true;
+            (*list).contents.has_user = true;
         }
         (*e).pattern = if pattern.is_null() || *pattern == 0 {
             ptr::null_mut()
@@ -473,11 +477,11 @@ pub(super) fn reovim_qf_add_entry(
         }
         (*e).kind = kind;
         (*e).valid = valid;
-        let last = &raw mut (*list).last;
-        if (*list).count <= 0 {
-            (*list).first = e;
-            (*list).current = e;
-            (*list).index = 0;
+        let last = &raw mut (*list).contents.last;
+        if (*list).contents.count <= 0 {
+            (*list).contents.first = e;
+            (*list).contents.current = e;
+            (*list).contents.index = 0;
             (*e).previous = ptr::null_mut();
         } else {
             assert!(!(*last).is_null());
@@ -487,10 +491,10 @@ pub(super) fn reovim_qf_add_entry(
         (*e).next = ptr::null_mut();
         (*e).cleared = 0;
         *last = e;
-        (*list).count = (*list).count.wrapping_add(1);
-        if (*list).index == 0 && (*e).valid != 0 {
-            (*list).index = (*list).count;
-            (*list).current = e;
+        (*list).contents.count = (*list).contents.count.wrapping_add(1);
+        if (*list).contents.index == 0 && (*e).valid != 0 {
+            (*list).contents.index = (*list).contents.count;
+            (*list).contents.current = e;
         }
         1
     }

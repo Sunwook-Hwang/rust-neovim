@@ -733,7 +733,7 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                 if valid && s.as_ref().is_some() {
                     if !s
                         .as_ref()
-                        .is_some_and(|st| st.current_list().is_none_or(List::is_empty))
+                        .is_some_and(|st| st.current_list().is_none_or(|list| list.is_empty()))
                     {
                         if !a.no_jump() {
                             jump_match(s, e.forceit, &mut redraw, first, target.as_deref_mut());

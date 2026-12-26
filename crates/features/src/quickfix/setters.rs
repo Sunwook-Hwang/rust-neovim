@@ -212,10 +212,10 @@ pub(crate) fn reovim_qf_add_entries(
         let mut old_last = None;
         let mut result = 1;
         let mut valid = false;
-        let (file, line, col) = if (*l).current.is_null() {
+        let (file, line, col) = if (*l).contents.current.is_null() {
             (0, 0, 0)
         } else {
-            let p = &*(*l).current;
+            let p = &*(*l).contents.current;
             (p.buffer, p.line, p.column)
         };
         let mut first = false;
@@ -226,10 +226,10 @@ pub(crate) fn reovim_qf_add_entries(
             index = (*s).current;
             l = (*s).list_ptr_mut(index);
         } else if act == SetAction::Append {
-            if (*l).count <= 0 {
+            if (*l).contents.count <= 0 {
                 first = true;
             } else {
-                old_last = Some(EntryKey::new(&mut *l, (*l).last));
+                old_last = Some(EntryKey::new(&mut *l, (*l).contents.last));
             }
         } else if act.is_replace_or_update() {
             first = act == SetAction::Replace;
@@ -264,7 +264,7 @@ pub(crate) fn reovim_qf_add_entries(
                 break;
             }
             if added {
-                let e = (*l).last;
+                let e = (*l).contents.last;
                 let selected = select.get();
                 if (first && selected.is_null())
                     || (nearest
@@ -272,19 +272,19 @@ pub(crate) fn reovim_qf_add_entries(
                             || entry_is_closer(&*e, &*selected, file, line, col)))
                 {
                     select = EntryKey::new(&mut *l, e);
-                    select_index = (*l).count;
+                    select_index = (*l).contents.count;
                 }
             }
         }
         if valid {
-            (*l).none_valid = false;
-        } else if (*l).index == 0 {
-            (*l).none_valid = true;
+            (*l).contents.none_valid = false;
+        } else if (*l).contents.index == 0 {
+            (*l).contents.none_valid = true;
         }
         let selected = select.get();
         if !selected.is_null() {
-            (*l).current = selected;
-            (*l).index = select_index;
+            (*l).contents.current = selected;
+            (*l).contents.index = select_index;
         }
         super::buffer::reovim_qf_buffer_update_native(s, old_last);
         result
@@ -341,7 +341,7 @@ fn set_lines(
         format = ptr.cast_mut();
     }
     if action == 114 || action == 117 {
-        l.with(List::free_items);
+        l.with(|list| list.free_items());
     }
     i32::from(
         control::reovim_qf_initialize(
@@ -458,7 +458,7 @@ pub(crate) fn reovim_qf_set_properties(
             };
         }
         if new || result == 1 {
-            l.with(List::bump_changed);
+            l.with(|list| list.bump_changed());
         }
         if new {
             super::buffer::reovim_qf_buffer_update_native(s, None);

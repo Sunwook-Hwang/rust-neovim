@@ -371,7 +371,7 @@ pub fn reovim_qf_command_window(e: &mut ExCommand<'_>) {
     };
     let shown = properties::find_window_live(s.as_ptr()).is_some();
     let nothing_to_show =
-        s.with(|s| s.is_empty() || !s.current_slot().is_some_and(super::List::is_valid));
+        s.with(|s| s.is_empty() || !s.current_slot().is_some_and(|list| list.is_valid()));
     match (nothing_to_show, shown) {
         (true, true) => reovim_qf_command_close(e),
         (false, false) => super::open::reovim_qf_open(e),

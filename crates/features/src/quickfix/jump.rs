@@ -549,7 +549,7 @@ fn open_window(
 }
 
 fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i32, new: bool) {
-    if stack.with(|s| s.is_empty() || s.current_list().is_none_or(List::is_empty)) {
+    if stack.with(|s| s.is_empty() || s.current_list().is_none_or(|list| list.is_empty())) {
         jump_error(JumpError::NoErrors);
         return;
     }

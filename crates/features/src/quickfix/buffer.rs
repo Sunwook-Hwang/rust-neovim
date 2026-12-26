@@ -15,8 +15,11 @@ fn lines(b: *mut c_void) -> *mut Lines {
 pub(crate) fn reovim_qf_buffer_title(l: *const List) {
     // SAFETY: Caller passes null or a valid `List` on the editor main thread.
     unsafe {
-        if !l.is_null() && !(*l).title.is_null() {
-            retired::set_internal_string_var(c"w:quickfix_title".as_ptr().cast(), (*l).title);
+        if !l.is_null() && !(*l).contents.title.is_null() {
+            retired::set_internal_string_var(
+                c"w:quickfix_title".as_ptr().cast(),
+                (*l).contents.title,
+            );
         }
     }
 }
@@ -146,24 +149,24 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
             }
             retired::u_clearallandblockfree(*crate::value::window::host::current_buf());
         }
-        if !l.is_null() && !(*l).first.is_null() {
+        if !l.is_null() && !(*l).contents.first.is_null() {
             let mut directory = [0u8; 4096];
             let mut n = if old.is_none() {
                 0
             } else {
                 (*lines(b)).count()
             };
-            let custom = render::reovim_qf_render_callback(l, win, n + 1, (*l).count);
+            let custom = render::reovim_qf_render_callback(l, win, n + 1, (*l).contents.count);
             // The callback may have freed the entries.
             let mut e = match old.map(EntryKey::get) {
-                None => (*l).first,
+                None => (*l).contents.first,
                 Some(old) if old.is_null() || (*old).next.is_null() => old,
                 Some(old) => (*old).next,
             };
             let mut custom_texts = custom.as_ref().map(|list| list.iter());
             let mut previous = -1;
             let live_buf = reovim_state::typed_refs::LiveBuffer::from_raw(b);
-            while n < (*l).count && !e.is_null() {
+            while n < (*l).contents.count && !e.is_null() {
                 let Some(live_buf) = live_buf else {
                     break;
                 };

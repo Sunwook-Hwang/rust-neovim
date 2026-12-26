@@ -193,9 +193,9 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
             let list = (*s).current_list_ptr();
             runtime(list, &mut m, language.as_deref());
             regex::boundaries::reovim_regex_free_program(m.prog);
-            (*list).none_valid = false;
-            (*list).current = (*list).first;
-            (*list).index = 1;
+            (*list).contents.none_valid = false;
+            (*list).contents.current = (*list).contents.first;
+            (*list).contents.index = 1;
             (*list).bump_changed();
         }
         options::restore_cpoptions(blank_cpo);
@@ -209,7 +209,7 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
                 return;
             }
         }
-        if !(*s).current_list().is_none_or(super::List::is_empty) {
+        if !(*s).current_list().is_none_or(|list| list.is_empty()) {
             jump::reovim_qf_jump(s, 0, 0, 0);
         } else {
             crate::message::semsg_fmt(

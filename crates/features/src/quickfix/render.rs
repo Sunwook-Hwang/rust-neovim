@@ -277,17 +277,17 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
             return ptr::null_mut();
         };
         let mut result = ptr::null_mut();
-        let cb: *mut Callback = if !(*l).callback.is_none() {
-            &raw mut (*l).callback
+        let cb: *mut Callback = if !(*l).contents.callback.is_none() {
+            &raw mut (*l).contents.callback
         } else {
             retired::qftf_cb_ptr()
         };
         if !(*cb).is_none() {
             let mut d = value::owned::OwnedDict::new();
             d.lock = 2;
-            d.add_number(b"quickfix", i64::from((*l).kind == 0));
+            d.add_number(b"quickfix", i64::from((*l).contents.kind == 0));
             d.add_number(b"winid", i64::from(win));
-            d.add_number(b"id", i64::from((*l).id));
+            d.add_number(b"id", i64::from((*l).contents.id));
             d.add_number(b"start_idx", i64::from(first));
             d.add_number(b"end_idx", i64::from(last));
             let mut argument = d.as_value();

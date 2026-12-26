@@ -300,7 +300,7 @@ pub extern "C-unwind" fn reovim_qf_view(split: bool) {
         NavigationError::NoErrors.emit();
         return;
     };
-    if stack.with(|s| s.current_list().is_none_or(super::List::is_empty)) {
+    if stack.with(|s| s.current_list().is_none_or(|list| list.is_empty())) {
         NavigationError::NoErrors.emit();
         return;
     }

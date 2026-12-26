@@ -49,7 +49,36 @@ pub struct Entry {
     pub user: Value,
     pub valid: i8,
 }
+/// A list of a stack, or an empty one. It is only the handle of its contents: a new list on a full
+/// stack gives the handles, not the lists, to the places before.
+#[derive(Default)]
 pub struct List {
+    contents: Box<ListContents>,
+}
+
+#[cfg(test)]
+impl From<ListContents> for List {
+    fn from(contents: ListContents) -> Self {
+        Self {
+            contents: Box::new(contents),
+        }
+    }
+}
+
+impl Deref for List {
+    type Target = ListContents;
+    fn deref(&self) -> &ListContents {
+        &self.contents
+    }
+}
+
+impl DerefMut for List {
+    fn deref_mut(&mut self) -> &mut ListContents {
+        &mut self.contents
+    }
+}
+
+pub struct ListContents {
     pub id: u32,
     pub kind: i32,
     pub first: *mut Entry,
@@ -72,7 +101,7 @@ pub struct List {
     freed: u32,
 }
 
-impl Default for List {
+impl Default for ListContents {
     fn default() -> Self {
         Self {
             id: 0,
@@ -261,7 +290,7 @@ impl StackHandle {
     }
 }
 
-impl List {
+impl ListContents {
     /// Returns `true` if the list contains no quickfix entries.
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -563,7 +592,7 @@ impl Stack {
         let kind = self.kind;
         let list = self.current_slot_mut()?;
         list.clear();
-        *list = List::default();
+        **list = ListContents::default();
         list.kind = kind;
         list.id = next_list_id();
         list.has_user = false;
@@ -808,16 +837,16 @@ pub extern "C" fn reovim_qf_resize_global(n: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{EntryKey, List, ListHandle, Slot, Stack, StackKind};
+    use super::{EntryKey, List, ListContents, ListHandle, Slot, Stack, StackKind};
     use core::ptr;
 
     fn make_list(id: u32, count: i32, none_valid: bool) -> List {
-        List {
+        List::from(ListContents {
             id,
             count,
             none_valid,
-            ..List::default()
-        }
+            ..ListContents::default()
+        })
     }
 
     fn slot(list: List) -> Slot {
@@ -920,7 +949,7 @@ mod tests {
         assert_eq!(StackKind::from_raw(2), Some(StackKind::Scratch));
         assert_eq!(StackKind::from_raw(99), None);
 
-        let mut list = List {
+        let mut list = List::from(ListContents {
             id: 7,
             index: 3,
             none_valid: false,
@@ -929,8 +958,8 @@ mod tests {
             multiline: true,
             ignore: true,
             scan: true,
-            ..List::default()
-        };
+            ..ListContents::default()
+        });
         list.reset_items_state();
         assert_eq!(list.index, 0);
         assert!(list.none_valid);

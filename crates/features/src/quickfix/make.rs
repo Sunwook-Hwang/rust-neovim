@@ -205,7 +205,7 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
             if result >= 0 {
                 (*l).bump_changed();
             }
-            let id = (*l).id;
+            let id = (*l).contents.id;
             if !au.is_null() {
                 event(true);
             }

@@ -247,7 +247,7 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         let Some(s) = command::selected_stack(e.cmdidx, true).map(StackHandle::as_ptr) else {
             return;
         };
-        if (&*s).current_list().is_none_or(List::is_empty) {
+        if (&*s).current_list().is_none_or(|list| list.is_empty()) {
             crate::message::emsg_cstr(c"E42: No Errors");
             return;
         }
@@ -263,7 +263,8 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         };
         let (first, last) = (range.first.unwrap_or(1), range.last.unwrap_or(-1));
         let l = (*s).current_list_ptr();
-        let (first, last) = resolve_list_range(plus, first, last, (*l).index, (*l).count);
+        let (first, last) =
+            resolve_list_range(plus, first, last, (*l).contents.index, (*l).contents.count);
         // The names of all buffers, but not those that are already short.
         crate::fileio::retired::c_shorten_fnames(0);
         let (file_hl, sep_hl, line_hl) = retired::hl_id_ptrs();
@@ -280,14 +281,15 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
                 id
             };
         }
-        let all = e.forceit != 0 || (*l).none_valid;
+        let all = e.forceit != 0 || (*l).contents.none_valid;
         message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        let mut item = (*l).first;
+        let mut item = (*l).contents.first;
         let mut i = 1;
-        while !reovim_base::editor_globals::got_int() && i <= (*l).count && !item.is_null() {
+        while !reovim_base::editor_globals::got_int() && i <= (*l).contents.count && !item.is_null()
+        {
             let key = EntryKey::new(&mut *l, item);
             if ((*item).valid != 0 || all) && first <= i && i <= last {
-                list_entry(&*item, i, i == (*l).index);
+                list_entry(&*item, i, i == (*l).contents.index);
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             // A user interface in Lua sees the message and can free the list.

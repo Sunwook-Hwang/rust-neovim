@@ -57,8 +57,8 @@ pub(crate) fn reovim_qf_initialize(
                 adding = false;
             } else {
                 adding = true;
-                if (*list).count > 0 {
-                    old = Some(EntryKey::new(&mut *list, (*list).last));
+                if (*list).contents.count > 0 {
+                    old = Some(EntryKey::new(&mut *list, (*list).contents.last));
                 }
             }
             let format = if ptr::eq(
@@ -104,17 +104,17 @@ pub(crate) fn reovim_qf_initialize(
                 }
                 if !failed {
                     if !state.has_file_error() {
-                        if (*list).index == 0 {
-                            (*list).current = (*list).first;
-                            (*list).index = 1;
-                            (*list).none_valid = true;
+                        if (*list).contents.index == 0 {
+                            (*list).contents.current = (*list).contents.first;
+                            (*list).contents.index = 1;
+                            (*list).contents.none_valid = true;
                         } else {
-                            (*list).none_valid = false;
-                            if (*list).current.is_null() {
-                                (*list).current = (*list).first;
+                            (*list).contents.none_valid = false;
+                            if (*list).contents.current.is_null() {
+                                (*list).contents.current = (*list).contents.first;
                             }
                         }
-                        result = (*list).count;
+                        result = (*list).contents.count;
                     } else {
                         crate::message::emsg_cstr(c"E47: Error while reading errorfile");
                         failed = true;
@@ -138,14 +138,14 @@ pub(crate) fn reovim_qf_initialize(
     }
 }
 /// Copies all quickfix entries from `from` into `to`.
-pub(crate) fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
-    // SAFETY: Caller passes valid `from` and `to` `List` pointers on the editor main thread.
+pub(crate) fn reovim_qf_copy_entries(from: &List, to: &mut List) -> i32 {
+    // SAFETY: the entries of a list are live, and an entry without a name runs no autocommands.
     unsafe {
         let mut i = 1;
-        let mut entry = (*from).first;
-        while !reovim_base::editor_globals::got_int() && i <= (*from).count && !entry.is_null() {
+        let mut entry = from.first;
+        while !reovim_base::editor_globals::got_int() && i <= from.count && !entry.is_null() {
             if flow::reovim_qf_add_entry(
-                to,
+                &raw mut *to,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 (*entry).module,
@@ -165,11 +165,11 @@ pub(crate) fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
             {
                 return 0;
             }
-            let last = (*to).last;
+            let last = to.last;
             (*last).buffer = (*entry).buffer;
             (*last).kind = (*entry).kind;
-            if (*from).current == entry {
-                (*to).current = last;
+            if from.current == entry {
+                to.current = last;
             }
             i += 1;
             entry = (*entry).next;
@@ -178,40 +178,40 @@ pub(crate) fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
     }
 }
 /// Deep-copies a quickfix list (metadata, callback, context, and entries) into `to`.
-pub(crate) fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> i32 {
-    // SAFETY: `from` and `to` are live quickfix `List*` on the editor main thread.
+pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) -> i32 {
+    // SAFETY: the texts and values of a list are live and its own.
     unsafe {
-        (*to).kind = (*from).kind;
-        (*to).none_valid = (*from).none_valid;
-        (*to).has_user = (*from).has_user;
-        (*to).count = 0;
-        (*to).index = 0;
-        (*to).first = ptr::null_mut();
-        (*to).last = ptr::null_mut();
-        (*to).current = ptr::null_mut();
-        (*to).title = if (*from).title.is_null() {
+        to.kind = from.kind;
+        to.none_valid = from.none_valid;
+        to.has_user = from.has_user;
+        to.count = 0;
+        to.index = 0;
+        to.first = ptr::null_mut();
+        to.last = ptr::null_mut();
+        to.current = ptr::null_mut();
+        to.title = if from.title.is_null() {
             ptr::null_mut()
         } else {
-            duplicate((*from).title)
+            duplicate(from.title)
         };
-        if !(*from).context.is_null() {
-            (*to).context = crate::allocation::xcalloc(1, core::mem::size_of::<Value>()).cast();
-            value::reovim_tv_copy((*from).context, (*to).context);
+        if !from.context.is_null() {
+            to.context = crate::allocation::xcalloc(1, core::mem::size_of::<Value>()).cast();
+            value::reovim_tv_copy(from.context, to.context);
         } else {
-            (*to).context = ptr::null_mut();
+            to.context = ptr::null_mut();
         }
-        (&raw mut (*to).callback).write(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-            &(*from).callback,
+        (&raw mut to.callback).write(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+            &from.callback,
         ));
-        if (*from).count != 0 && reovim_qf_copy_entries(from, to) == 0 {
+        if from.count != 0 && reovim_qf_copy_entries(from, to) == 0 {
             return 0;
         }
-        (*to).index = (*from).index;
-        (*to).id = super::next_list_id();
-        (*to).changed = 0;
-        if (*to).none_valid {
-            (*to).current = (*to).first;
-            (*to).index = 1;
+        to.index = from.index;
+        to.id = super::next_list_id();
+        to.changed = 0;
+        if to.none_valid {
+            to.current = to.first;
+            to.index = 1;
         }
         1
     }
@@ -234,7 +234,10 @@ pub(crate) fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
         let mut index = 0;
         while index < (*source).count {
             (**slot).current = index;
-            if reovim_qf_copy_list((*source).list_ptr_mut(index), (**slot).list_ptr_mut(index)) == 0
+            if reovim_qf_copy_list(
+                &*(*source).list_ptr_mut(index),
+                &mut *(**slot).list_ptr_mut(index),
+            ) == 0
             {
                 super::reovim_qf_free_all(to);
                 return;
@@ -402,6 +405,7 @@ pub(crate) fn reovim_qf_nth_entry(list: &List, n: i32, index: &mut i32) -> *mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::quickfix::ListContents;
     use crate::value::{Callback, TypedPayload};
 
     fn make_entry(buffer: i32, line: i32, valid: i8) -> Entry {
@@ -433,7 +437,7 @@ mod tests {
         count: i32,
         index: i32,
     ) -> List {
-        List {
+        List::from(ListContents {
             id: 1,
             kind: 0,
             first,
@@ -441,8 +445,8 @@ mod tests {
             current,
             count,
             index,
-            ..List::default()
-        }
+            ..ListContents::default()
+        })
     }
 
     #[test]
