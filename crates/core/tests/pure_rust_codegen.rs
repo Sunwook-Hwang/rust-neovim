@@ -1026,7 +1026,8 @@ ArrayOf(String) nvim_sample_fn(uint64_t channel_id, Buffer buf, Dict(sample) *op
 #[test]
 fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
     use build_codegen::api_dispatch::{
-        load_api_dispatch_from_spec, render_api_dispatch_wrappers_rs, render_lua_api_bindings_rs,
+        load_api_dispatch_from_spec, render_api_dispatch_wrappers_rs,
+        render_lua_api_bindings_rs_with_resolver,
     };
 
     let root = repo_root();
@@ -1165,8 +1166,13 @@ fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
     );
 
     // Ensure renderers succeed and produce non-empty Rust source.
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan_with_extra(
+        &crates.join("core/src"),
+        &[crates.join("ui/src/lib.rs").as_path()],
+    );
     assert!(!render_api_dispatch_wrappers_rs(&model).is_empty());
-    assert!(!render_lua_api_bindings_rs(&model).is_empty());
+    assert!(!render_lua_api_bindings_rs_with_resolver(&model, &resolver).is_empty());
 }
 
 #[test]

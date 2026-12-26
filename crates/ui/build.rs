@@ -60,12 +60,6 @@ fn main() {
         }
         fs::write(out_dir.join("api_metadata.bin"), bytes).expect("write api_metadata.bin");
 
-        let keysets = build_codegen::api_dispatch::render_api_keysets_rs(&model.keysets);
-        fs::write(out_dir.join("api_keysets.rs"), keysets).expect("write api_keysets.rs");
-
-        let masks = build_codegen::api_dispatch::render_keydict_masks_rs(&model.keysets);
-        fs::write(out_dir.join("keydict_masks.rs"), masks).expect("write keydict_masks.rs");
-
         let wrappers = build_codegen::api_dispatch::render_api_dispatch_wrappers_rs_with_resolver(
             model, &resolver,
         );
@@ -73,8 +67,6 @@ fn main() {
             .expect("write api_dispatch_wrappers.rs");
     } else {
         fs::write(out_dir.join("api_metadata.bin"), b"").expect("write empty api_metadata.bin");
-        fs::write(out_dir.join("api_keysets.rs"), "").expect("write empty api_keysets.rs");
-        fs::write(out_dir.join("keydict_masks.rs"), "").expect("write empty keydict_masks.rs");
         fs::write(
             out_dir.join("api_dispatch_wrappers.rs"),
             "#[unsafe(no_mangle)]\npub static method_handlers: SyncHandlers<0> = SyncHandlers([]);\npub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\npub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n",

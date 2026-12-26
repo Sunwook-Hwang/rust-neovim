@@ -23,43 +23,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-#[repr(C)]
-pub struct HeightOptions {
-    pub present: u64,
-    pub start_row: i64,
-    pub end_row: i64,
-    pub start_vcol: i64,
-    pub end_vcol: i64,
-    pub max_height: i64,
-}
-
-impl HeightOptions {
-    const MASK_END_ROW: u64 = 1 << 1;
-    const MASK_END_VCOL: u64 = 1 << 2;
-    const MASK_START_ROW: u64 = 1 << 3;
-    const MASK_MAX_HEIGHT: u64 = 1 << 4;
-    const MASK_START_VCOL: u64 = 1 << 5;
-
-    fn has_start_row(&self) -> bool {
-        self.present & Self::MASK_START_ROW != 0
-    }
-
-    fn has_end_row(&self) -> bool {
-        self.present & Self::MASK_END_ROW != 0
-    }
-
-    fn has_start_vcol(&self) -> bool {
-        self.present & Self::MASK_START_VCOL != 0
-    }
-
-    fn has_end_vcol(&self) -> bool {
-        self.present & Self::MASK_END_VCOL != 0
-    }
-
-    fn has_max_height(&self) -> bool {
-        self.present & Self::MASK_MAX_HEIGHT != 0
-    }
-}
+pub use reovim_state::script::keyset::KeyDict_win_text_height as HeightOptions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ValidatedHeightRange {
@@ -112,8 +76,8 @@ fn validate_height_options(
     if start > end {
         return Err(HeightOptionError::StartHigherThanEnd);
     }
-    let start_vcol = if opts.has_start_vcol() {
-        if !opts.has_start_row() {
+    let start_vcol = if opts.has(win_text_height::BIT_START_VCOL) {
+        if !opts.has(win_text_height::BIT_START_ROW) {
             return Err(HeightOptionError::StartVcolWithoutStartRow);
         }
         if opts.start_vcol < 0 || opts.start_vcol > max_col {
@@ -123,8 +87,8 @@ fn validate_height_options(
     } else {
         -1
     };
-    let end_vcol = if opts.has_end_vcol() {
-        if !opts.has_end_row() {
+    let end_vcol = if opts.has(win_text_height::BIT_END_VCOL) {
+        if !opts.has(win_text_height::BIT_END_ROW) {
             return Err(HeightOptionError::EndVcolWithoutEndRow);
         }
         if opts.end_vcol < 0 || opts.end_vcol > max_col {
@@ -134,7 +98,7 @@ fn validate_height_options(
     } else {
         -1
     };
-    let max_height = if opts.has_max_height() {
+    let max_height = if opts.has(win_text_height::BIT_MAX_HEIGHT) {
         if opts.max_height <= 0 {
             return Err(HeightOptionError::MaxHeightOutOfRange);
         }
@@ -186,21 +150,14 @@ fn validate_cursor_pos(
     Ok((row as i32, col as i32))
 }
 
-#[repr(C)]
-pub struct TabOptions {
-    pub present: u64,
-    pub after: i64,
-}
+use super::keydict_masks::{tabpage_config, win_text_height};
+pub use reovim_state::script::keyset::KeyDict_tabpage_config as TabOptions;
 
-impl TabOptions {
-    const MASK_AFTER: u64 = 1 << 1;
-
-    fn after_index(&self) -> i32 {
-        if self.present & Self::MASK_AFTER != 0 {
-            self.after as i32
-        } else {
-            -1
-        }
+fn after_index(options: &TabOptions) -> i32 {
+    if options.has(tabpage_config::BIT_AFTER) {
+        options.after as i32
+    } else {
+        -1
     }
 }
 
@@ -733,10 +690,10 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
     let mut start = 1;
     let mut end = count;
     let mut oob = false;
-    if o.has_start_row() {
+    if o.has(win_text_height::BIT_START_ROW) {
         start = helpers::normalize(b.raw(), o.start_row, false, &mut oob) as i32;
     }
-    if o.has_end_row() {
+    if o.has(win_text_height::BIT_END_ROW) {
         end = helpers::normalize(b.raw(), o.end_row, false, &mut oob) as i32;
     }
     let max_col = crate::api::helpers::helpers_hf::max_column();
@@ -751,7 +708,7 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
     let ec = validated.end_vcol;
     let max = validated.max_height;
     let measured = cursor::plines::text_height(w, start, sc, end, ec, max);
-    let fill_extra = if o.has_end_row() {
+    let fill_extra = if o.has(win_text_height::BIT_END_ROW) {
         0
     } else {
         i64::from(cursor::plines::fill(w, count + 1))
@@ -844,7 +801,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
         emit_cmdwin_error(e);
         return 0;
     }
-    let after = opts.after_index();
+    let after = after_index(opts);
     let mut p = ptr::null_mut();
     let t = with_try(e, || {
         window::win_new_tabpage(after.wrapping_add(1), None, enter, Some(&mut p))
@@ -996,6 +953,7 @@ mod window_api_safe_tests {
         is_cmdwin_restricted, resolve_hl_ns, resolve_window_number, should_block_open_tab,
         validate_cursor_pos, validate_height_options, window_object,
     };
+    use super::{after_index, tabpage_config, win_text_height};
     use reovim_state::typed_refs::{BufferRef, WindowRef};
 
     #[test]
@@ -1051,7 +1009,7 @@ mod window_api_safe_tests {
         );
 
         let sv_no_sr = HeightOptions {
-            present: HeightOptions::MASK_START_VCOL,
+            present: win_text_height::BIT_START_VCOL,
             start_vcol: 2,
             ..empty
         };
@@ -1061,7 +1019,7 @@ mod window_api_safe_tests {
         );
 
         let ev_no_er = HeightOptions {
-            present: HeightOptions::MASK_END_VCOL,
+            present: win_text_height::BIT_END_VCOL,
             end_vcol: 2,
             ..empty
         };
@@ -1071,10 +1029,10 @@ mod window_api_safe_tests {
         );
 
         let inverted_vcol = HeightOptions {
-            present: HeightOptions::MASK_START_ROW
-                | HeightOptions::MASK_END_ROW
-                | HeightOptions::MASK_START_VCOL
-                | HeightOptions::MASK_END_VCOL,
+            present: win_text_height::BIT_START_ROW
+                | win_text_height::BIT_END_ROW
+                | win_text_height::BIT_START_VCOL
+                | win_text_height::BIT_END_VCOL,
             start_vcol: 10,
             end_vcol: 5,
             ..empty
@@ -1085,7 +1043,7 @@ mod window_api_safe_tests {
         );
 
         let bad_max = HeightOptions {
-            present: HeightOptions::MASK_MAX_HEIGHT,
+            present: win_text_height::BIT_MAX_HEIGHT,
             max_height: 0,
             ..empty
         };
@@ -1095,11 +1053,11 @@ mod window_api_safe_tests {
         );
 
         let full = HeightOptions {
-            present: HeightOptions::MASK_START_ROW
-                | HeightOptions::MASK_END_ROW
-                | HeightOptions::MASK_START_VCOL
-                | HeightOptions::MASK_END_VCOL
-                | HeightOptions::MASK_MAX_HEIGHT,
+            present: win_text_height::BIT_START_ROW
+                | win_text_height::BIT_END_ROW
+                | win_text_height::BIT_START_VCOL
+                | win_text_height::BIT_END_VCOL
+                | win_text_height::BIT_MAX_HEIGHT,
             start_row: 1,
             end_row: 1,
             start_vcol: 2,
@@ -1119,19 +1077,17 @@ mod window_api_safe_tests {
     #[test]
     fn tab_options() {
         assert_eq!(
-            TabOptions {
+            after_index(&TabOptions {
                 present: 0,
                 after: 42
-            }
-            .after_index(),
+            }),
             -1
         );
         assert_eq!(
-            TabOptions {
-                present: TabOptions::MASK_AFTER,
+            after_index(&TabOptions {
+                present: tabpage_config::BIT_AFTER,
                 after: 3
-            }
-            .after_index(),
+            }),
             3
         );
     }

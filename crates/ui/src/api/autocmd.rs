@@ -15,108 +15,10 @@ use crate::{
     value::{Callback, FuncName, expression},
 };
 use core::{ffi::CStr, ptr};
-#[repr(C)]
-pub struct ClearOptions {
-    pub present: u64,
-    pub buffer: i32,
-    pub buf: i32,
-    pub event: Object,
-    pub group: Object,
-    pub pattern: Object,
-}
-impl ClearOptions {
-    fn has(&self, mask: u64) -> bool {
-        self.present & mask != 0
-    }
-    fn resolve_buffer(&self, e: &mut Error) -> Option<Option<i32>> {
-        resolve_buf_or_pattern(
-            self.has(clear_autocmds::BIT_BUF),
-            self.buf,
-            self.has(clear_autocmds::BIT_BUFFER),
-            self.buffer,
-            self.has(clear_autocmds::BIT_PATTERN),
-            e,
-        )
-    }
-}
-#[repr(C)]
-pub struct CreateOptions {
-    pub present: u64,
-    pub buffer: i32,
-    pub buf: i32,
-    pub callback: Object,
-    pub command: String,
-    pub desc: String,
-    pub group: Object,
-    pub nested: bool,
-    pub once: bool,
-    pub pattern: Object,
-}
-impl CreateOptions {
-    fn has(&self, mask: u64) -> bool {
-        self.present & mask != 0
-    }
-    fn resolve_buffer(&self, e: &mut Error) -> Option<Option<i32>> {
-        resolve_buf_or_pattern(
-            self.has(create_autocmd::BIT_BUF),
-            self.buf,
-            self.has(create_autocmd::BIT_BUFFER),
-            self.buffer,
-            self.has(create_autocmd::BIT_PATTERN),
-            e,
-        )
-    }
-}
-#[repr(C)]
-pub struct ExecOptions {
-    pub present: u64,
-    pub buffer: i32,
-    pub buf: i32,
-    pub group: Object,
-    pub modeline: bool,
-    pub pattern: Object,
-    pub data: Object,
-}
-impl ExecOptions {
-    fn has(&self, mask: u64) -> bool {
-        self.present & mask != 0
-    }
-    fn resolve_buffer(&self, e: &mut Error) -> Option<Option<i32>> {
-        resolve_buf_or_pattern(
-            self.has(exec_autocmds::BIT_BUF),
-            self.buf,
-            self.has(exec_autocmds::BIT_BUFFER),
-            self.buffer,
-            self.has(exec_autocmds::BIT_PATTERN),
-            e,
-        )
-    }
-}
-#[repr(C)]
-pub struct GetOptions {
-    pub present: u64,
-    pub event: Object,
-    pub group: Object,
-    pub pattern: Object,
-    pub buffer: Object,
-    pub buf: Object,
-    pub id: i64,
-}
-impl GetOptions {
-    fn has(&self, mask: u64) -> bool {
-        self.present & mask != 0
-    }
-    fn resolve_buffer(&self, e: &mut Error) -> Option<Option<Object>> {
-        resolve_buf_or_pattern(
-            self.has(get_autocmds::BIT_BUF),
-            self.buf,
-            self.has(get_autocmds::BIT_BUFFER),
-            self.buffer,
-            self.has(get_autocmds::BIT_PATTERN),
-            e,
-        )
-    }
-}
+pub use reovim_state::script::keyset::KeyDict_clear_autocmds as ClearOptions;
+pub use reovim_state::script::keyset::KeyDict_create_autocmd as CreateOptions;
+pub use reovim_state::script::keyset::KeyDict_exec_autocmds as ExecOptions;
+pub use reovim_state::script::keyset::KeyDict_get_autocmds as GetOptions;
 #[repr(C)]
 pub struct GroupOptions {
     pub present: u64,
@@ -652,7 +554,14 @@ fn create(
     if group == AUGROUP_ERROR {
         return -1;
     }
-    let Some(buf_opt) = o.resolve_buffer(e) else {
+    let Some(buf_opt) = resolve_buf_or_pattern(
+        o.has(create_autocmd::BIT_BUF),
+        o.buf,
+        o.has(create_autocmd::BIT_BUFFER),
+        o.buffer,
+        o.has(create_autocmd::BIT_PATTERN),
+        e,
+    ) else {
         return -1;
     };
     let pats = patterns(&o.pattern, buf_opt, Some(c"*"), a, e);
@@ -709,7 +618,14 @@ fn clear(o: &ClearOptions, a: Option<&mut Arena>, e: &mut Error) {
     if has_error(e) {
         return;
     }
-    let Some(buf_opt) = o.resolve_buffer(e) else {
+    let Some(buf_opt) = resolve_buf_or_pattern(
+        o.has(clear_autocmds::BIT_BUF),
+        o.buf,
+        o.has(clear_autocmds::BIT_BUFFER),
+        o.buffer,
+        o.has(clear_autocmds::BIT_PATTERN),
+        e,
+    ) else {
         return;
     };
     let group = resolve_group(&o.group, AUGROUP_DEFAULT, false, e);
@@ -768,7 +684,14 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
     if group == AUGROUP_ERROR {
         return;
     }
-    let Some(buf_opt) = o.resolve_buffer(e) else {
+    let Some(buf_opt) = resolve_buf_or_pattern(
+        o.has(exec_autocmds::BIT_BUF),
+        o.buf,
+        o.has(exec_autocmds::BIT_BUFFER),
+        o.buffer,
+        o.has(exec_autocmds::BIT_PATTERN),
+        e,
+    ) else {
         return;
     };
     let b = match buf_opt {
@@ -936,7 +859,14 @@ fn collect_autocmds(
         -1
     };
     let event_filter = decode_event_filter(o, e)?;
-    let buf_opt = o.resolve_buffer(e)?;
+    let buf_opt = resolve_buf_or_pattern(
+        o.has(get_autocmds::BIT_BUF),
+        o.buf,
+        o.has(get_autocmds::BIT_BUFFER),
+        o.buffer,
+        o.has(get_autocmds::BIT_PATTERN),
+        e,
+    )?;
     let filters = decode_pattern_filters(o, buf_opt, e)?;
     let mut output = Vec::new();
     for ev in event_filter.range() {

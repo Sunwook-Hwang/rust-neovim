@@ -91,7 +91,6 @@ upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave, (
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error, (error: *mut Error, kind: i32, text: *const u8), super::incoming::reovim_api_indirect_reovim_ctx_error(error, kind, text));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, (command: String, error: *mut Error) -> String, super::incoming::reovim_api_indirect_reovim_ctx_execute(command, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed, (keys: *const u8, flags: *const u8), super::incoming::reovim_api_indirect_reovim_evaluator_input_feed(keys, flags));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error, (error: *mut Error), super::incoming::reovim_api_indirect_reovim_highlight_id_error(error));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error, (error: *mut Error, code: i32, key: *const u8, text: *const u8), super::incoming::reovim_api_indirect_reovim_hl_dictionary_error(error, code, key, text));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute, (error: *mut Error, id: i64), super::incoming::reovim_api_indirect_reovim_hl_invalid_attribute(error, id));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define, (remote: *mut c_void, id: i64, rgb: HlAttrs, cterm: HlAttrs, info: Array), super::incoming::reovim_api_indirect_reovim_hl_remote_define(remote, id, rgb, cterm, info));

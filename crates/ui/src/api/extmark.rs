@@ -29,130 +29,10 @@ use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf as buf_fields, win as
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct GetOne {
-    pub present: u64,
-    pub details: bool,
-    pub hl_name: bool,
-}
-impl GetOne {
-    #[inline]
-    fn wants_hl_name(&self) -> bool {
-        self.present & ONE_HL_NAME_BIT == 0 || self.hl_name
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct GetMany {
-    pub present: u64,
-    pub limit: i64,
-    pub details: bool,
-    pub hl_name: bool,
-    pub overlap: bool,
-    pub filter: String,
-}
-impl GetMany {
-    #[inline]
-    fn wants_hl_name(&self) -> bool {
-        self.present & MANY_HL_NAME_BIT == 0 || self.hl_name
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NamespaceOptions {
-    pub present: u64,
-    pub wins: Array,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SetOptions {
-    pub present: u64,
-    pub id: i64,
-    pub end_line: i64,
-    pub end_row: i64,
-    pub end_col: i64,
-    pub hl_group: Object,
-    pub virt_text: Array,
-    pub virt_text_pos: String,
-    pub virt_text_win_col: i64,
-    pub virt_text_hide: bool,
-    pub virt_text_repeat_linebreak: bool,
-    pub hl_eol: bool,
-    pub hl_mode: String,
-    pub invalidate: bool,
-    pub ephemeral: bool,
-    pub priority: i64,
-    pub right_gravity: bool,
-    pub end_right_gravity: bool,
-    pub virt_lines: Array,
-    pub virt_lines_above: bool,
-    pub virt_lines_leftcol: bool,
-    pub virt_lines_overflow: String,
-    pub strict: bool,
-    pub sign_text: String,
-    pub sign_hl_group: i64,
-    pub number_hl_group: i64,
-    pub line_hl_group: i64,
-    pub cursorline_hl_group: i64,
-    pub conceal: String,
-    pub conceal_lines: String,
-    pub spell: bool,
-    pub ui_watched: bool,
-    pub undo_restore: bool,
-    pub url: String,
-    pub scoped: bool,
-    pub _subpriority: i64,
-}
-impl SetOptions {
-    #[inline]
-    fn has(&self, bit: u64) -> bool {
-        self.present & bit != 0
-    }
-}
-impl Default for SetOptions {
-    fn default() -> Self {
-        Self {
-            present: 0,
-            id: 0,
-            end_line: 0,
-            end_row: 0,
-            end_col: 0,
-            hl_group: helpers::nil(),
-            virt_text: helpers::empty_array(),
-            virt_text_pos: helpers::empty_string(),
-            virt_text_win_col: 0,
-            virt_text_hide: false,
-            virt_text_repeat_linebreak: false,
-            hl_eol: false,
-            hl_mode: helpers::empty_string(),
-            invalidate: false,
-            ephemeral: false,
-            priority: 0,
-            right_gravity: false,
-            end_right_gravity: false,
-            virt_lines: helpers::empty_array(),
-            virt_lines_above: false,
-            virt_lines_leftcol: false,
-            virt_lines_overflow: helpers::empty_string(),
-            strict: false,
-            sign_text: helpers::empty_string(),
-            sign_hl_group: 0,
-            number_hl_group: 0,
-            line_hl_group: 0,
-            cursorline_hl_group: 0,
-            conceal: helpers::empty_string(),
-            conceal_lines: helpers::empty_string(),
-            spell: false,
-            ui_watched: false,
-            undo_restore: false,
-            url: helpers::empty_string(),
-            scoped: false,
-            _subpriority: 0,
-        }
-    }
-}
-
+pub use reovim_state::script::keyset::KeyDict_get_extmark as GetOne;
+pub use reovim_state::script::keyset::KeyDict_get_extmarks as GetMany;
+pub use reovim_state::script::keyset::KeyDict_ns_opts as NamespaceOptions;
+pub use reovim_state::script::keyset::KeyDict_set_extmark as SetOptions;
 const fn empty_virt_text() -> decoration::VirtText {
     decoration::VirtText {
         flags: 0,
@@ -172,11 +52,7 @@ const fn empty_virt_text() -> decoration::VirtText {
     }
 }
 
-#[repr(C)]
-pub struct ProviderOptions {
-    pub present: u64,
-    pub refs: [i32; 9],
-}
+pub use reovim_state::script::keyset::KeyDict_set_decoration_provider as ProviderOptions;
 
 fn sync_next_namespace_id(next_id: i32) {
     // SAFETY: `next_namespace_id` is the exported 4-byte ABI global read by LuaJIT FFI plugins.
@@ -726,7 +602,13 @@ fn get_one(
     if mark.start.pos.row < 0 {
         return helpers::empty_array();
     }
-    mark_to_array(mark, false, opts.details, opts.wants_hl_name(), arena)
+    mark_to_array(
+        mark,
+        false,
+        opts.details,
+        !opts.has(ONE_HL_NAME_BIT) || opts.hl_name,
+        arena,
+    )
 }
 
 fn get_index(
@@ -814,7 +696,7 @@ fn get_many(
     if ns != -1 && !validate_namespace(ns, err) {
         return empty;
     }
-    let hl_name = opts.wants_hl_name();
+    let hl_name = !opts.has(MANY_HL_NAME_BIT) || opts.hl_name;
     let mut limit = if opts.present & MANY_LIMIT_BIT != 0 {
         opts.limit
     } else {
@@ -822,7 +704,7 @@ fn get_many(
     };
     let mut filter = 1;
     if opts.present & MANY_FILTER_BIT != 0 {
-        let filter_bytes = helpers::truncate_at_nul(helpers::string_bytes(&opts.filter));
+        let filter_bytes = helpers::truncate_at_nul(helpers::string_bytes(&opts.r#type));
         let Some(f) = parse_extmark_filter(filter_bytes) else {
             helpers::set_expected_bytes(
                 err,
@@ -924,7 +806,30 @@ pub(crate) fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: &mut Error
 }
 
 fn provider(ns: i64, opts: &mut ProviderOptions, _err: &mut Error) {
-    decoration::reset_decor_provider(ns as i32, &mut opts.refs);
+    // The provider takes the callbacks out of the options.
+    let mut callbacks = [
+        opts.on_start,
+        opts.on_buf,
+        opts.on_win,
+        opts.on_line,
+        opts.on_range,
+        opts.on_end,
+        opts._on_hl_def,
+        opts._on_spell_nav,
+        opts._on_conceal_line,
+    ];
+    decoration::reset_decor_provider(ns as i32, &mut callbacks);
+    [
+        opts.on_start,
+        opts.on_buf,
+        opts.on_win,
+        opts.on_line,
+        opts.on_range,
+        opts.on_end,
+        opts._on_hl_def,
+        opts._on_spell_nav,
+        opts._on_conceal_line,
+    ] = callbacks;
     crate::screen::reovim_redraw_all_later(40);
 }
 
@@ -2964,13 +2869,13 @@ mod tests {
             details: false,
             hl_name: false,
         };
-        assert!(one_default.wants_hl_name());
+        assert!(!one_default.has(ONE_HL_NAME_BIT));
         let one_disabled = GetOne {
             present: ONE_HL_NAME_BIT,
             details: false,
             hl_name: false,
         };
-        assert!(!one_disabled.wants_hl_name());
+        assert!(one_disabled.has(ONE_HL_NAME_BIT));
 
         let many_disabled = GetMany {
             present: MANY_HL_NAME_BIT,
@@ -2978,9 +2883,9 @@ mod tests {
             details: false,
             hl_name: false,
             overlap: false,
-            filter: helpers::empty_string(),
+            r#type: helpers::empty_string(),
         };
-        assert!(!many_disabled.wants_hl_name());
+        assert!(many_disabled.has(MANY_HL_NAME_BIT));
 
         let opts = super::SetOptions {
             present: set_bits::BIT_ID | set_bits::BIT_URL,

@@ -35,21 +35,12 @@ use core::{
 };
 use reovim_state::typed_refs::{BufferTag, LiveBufferMut, LiveWindow, buf, win};
 
-#[repr(C)]
-pub struct ContextOptions {
-    pub present: u64,
-    pub types: Array,
-}
-#[repr(C)]
-pub struct NamespaceOptions {
-    pub present: u64,
-    pub win: i32,
-}
-#[repr(C)]
-pub struct RuntimeOptions {
-    pub is_lua: bool,
-    pub do_source: bool,
-}
+pub use reovim_state::script::keyset::KeyDict_get_ns as NamespaceOptions;
+pub use reovim_state::script::keyset::KeyDict_runtime as RuntimeOptions;
+pub use reovim_state::script::keyset::{
+    KeyDict_context as ContextOptions, KeyDict_empty as EmptyOptions,
+    KeyDict_get_highlight as GetHighlight,
+};
 #[repr(C)]
 pub struct EchoOptions {
     pub present: u64,
@@ -81,42 +72,10 @@ impl Default for EchoOptions {
         }
     }
 }
-#[repr(C)]
-pub struct RedrawOptions {
-    pub present: u64,
-    pub flush: bool,
-    pub cursor: bool,
-    pub valid: bool,
-    pub statuscolumn: bool,
-    pub statusline: bool,
-    pub tabline: bool,
-    pub winbar: bool,
-    pub range: Array,
-    pub win: i32,
-    pub buf: i32,
-}
-#[repr(C)]
-pub struct CompleteOptions {
-    pub present: u64,
-    pub info: String,
-}
-#[repr(C)]
-pub struct TerminalOptions {
-    pub present: u64,
-    pub on_input: i32,
-    pub force_crlf: bool,
-}
-#[repr(C)]
-pub struct StatuslineOptions {
-    pub present: u64,
-    pub win: i32,
-    pub max_width: i64,
-    pub fillchar: String,
-    pub highlights: bool,
-    pub winbar: bool,
-    pub tabline: bool,
-    pub statuscol_line: i64,
-}
+pub use reovim_state::script::keyset::KeyDict_complete_set as CompleteOptions;
+pub use reovim_state::script::keyset::KeyDict_eval_statusline as StatuslineOptions;
+pub use reovim_state::script::keyset::KeyDict_open_term as TerminalOptions;
+pub use reovim_state::script::keyset::KeyDict_redraw as RedrawOptions;
 #[repr(C)]
 pub struct Stats {
     pub fsync: i64,
@@ -695,16 +654,8 @@ fn proc_info(pid: i64, arena: Option<&mut Arena>, err: &mut Error) -> Object {
 fn get_highlight_id(name: String) -> i64 {
     highlight_group::check_group(helpers::string_bytes(&name)).into()
 }
-fn get_highlight(ns: i64, opts: *const u8, arena: Option<&mut Arena>, err: &mut Error) -> Dict {
-    // SAFETY: Highlight lookup runs on the main thread with valid `opts`/`arena`.
-    unsafe {
-        highlight_group::reovim_ns_get_hl_defs(
-            ns as i32,
-            opts,
-            helpers::arena_ptr(arena).cast(),
-            err,
-        )
-    }
+fn get_highlight(ns: i64, opts: &GetHighlight, arena: Option<&mut Arena>, err: &mut Error) -> Dict {
+    highlight_group::get_highlight_definitions(ns as i32, opts, arena, err)
 }
 fn set_highlight(
     id: u64,
@@ -750,7 +701,7 @@ fn set_highlight(
 }
 fn get_highlight_ns(opts: &NamespaceOptions, err: &mut Error) -> i64 {
     if opts.present & vim_hf::ns_win_bit() != 0 {
-        helpers::find_window_live(opts.win, err)
+        helpers::find_window_live(opts.winid, err)
             .map_or(0, |w| w.read(win::HIGHLIGHT_NAMESPACE) as i64)
     } else {
         reovim_base::editor_globals::ns_hl_global() as i64
@@ -1203,7 +1154,7 @@ fn current_dir(dir_bytes: &[u8], scratch: &mut [u8], err: &mut Error) {
 fn list_uis(arena: Option<&mut Arena>) -> Array {
     crate::ui::ui_info_array(arena)
 }
-fn select_popup(item: i64, insert: bool, finish: bool, _opts: *mut c_void, _err: *mut Error) {
+fn select_popup(item: i64, insert: bool, finish: bool) {
     crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
 }
 /// The cell planes of the grid with UI handle `handle` (the default grid for `<= 1`): `Err` for
@@ -1302,12 +1253,7 @@ fn valid_mark_bytes(name: Option<&[u8]>, err: &mut Error) -> bool {
 fn del_mark(name: String, name_bytes: Option<&[u8]>, err: &mut Error) -> bool {
     valid_mark_bytes(name_bytes, err) && helpers::mark(None, name, 0, 0, err)
 }
-fn get_mark(
-    name_bytes: Option<&[u8]>,
-    _opts: *mut c_void,
-    mut arena: Option<&mut Arena>,
-    err: &mut Error,
-) -> Array {
+fn get_mark(name_bytes: Option<&[u8]>, mut arena: Option<&mut Arena>, err: &mut Error) -> Array {
     if !valid_mark_bytes(name_bytes, err) {
         return helpers::empty_array();
     }
@@ -2202,14 +2148,14 @@ fn eval_statusline(
                 &crate::grid::controller::GridCtl,
             );
         }
-        let mut bools = i32::from(opts.winbar) + i32::from(opts.tabline);
-        let win_live = if opts.tabline {
+        let mut bools = i32::from(opts.use_winbar) + i32::from(opts.use_tabline);
+        let win_live = if opts.use_tabline {
             crate::value::window::host::curwin_live()
         } else {
-            helpers::find_window_live(opts.win, err)
+            helpers::find_window_live(opts.winid, err)
         };
         let Some(win_live) = win_live else {
-            helpers::set_error(err, 0, format!("unknown winid {}", opts.win).as_bytes());
+            helpers::set_error(err, 0, format!("unknown winid {}", opts.winid).as_bytes());
             return helpers::empty_dict();
         };
         let win = win_live.as_ptr();
@@ -2219,7 +2165,7 @@ fn eval_statusline(
         let buf = buf_live.as_ptr();
         let mut line = 0;
         if opts.present & vim_hf::statusline_bits()[1] != 0 {
-            line = opts.statuscol_line as i32;
+            line = opts.use_statuscol_lnum as i32;
             if line <= 0 || line > buf_live.line_count() {
                 helpers::set_out_of_range(err, c"use_statuscol_lnum");
                 return helpers::empty_dict();
@@ -2275,8 +2221,8 @@ fn eval_statusline(
                 crate::statusline::status_hf::virtual_line_variable(),
                 0,
             );
-        } else if fill == 0 && !opts.tabline {
-            if opts.winbar {
+        } else if fill == 0 && !opts.use_tabline {
+            if opts.use_winbar {
                 fill = read(win, crate::statusline::status_hf::winbar_character());
             } else {
                 let mut group = 0;
@@ -2284,10 +2230,10 @@ fn eval_statusline(
             }
         }
         let maximum = if opts.present & vim_hf::statusline_bits()[2] != 0 {
-            opts.max_width as i32
+            opts.maxwidth as i32
         } else if line != 0 {
             crate::cursor::viewport::col_off(win_live)
-        } else if opts.tabline || (!opts.winbar && window::reovim_global_stl_height() > 0) {
+        } else if opts.use_tabline || (!opts.use_winbar && window::reovim_global_stl_height() > 0) {
             crate::value::window::host::columns_val()
         } else {
             win_live.read(win::WIDTH)
@@ -2326,8 +2272,8 @@ fn eval_statusline(
         win_mut.write(win::CURSORBIND, saved);
         if opts.highlights {
             let mut values = Vec::with_capacity(n + 1);
-            let default_window = (!opts.tabline).then_some(win_live.raw());
-            let default = helpers::stl(default_window, opts.winbar, stc_id);
+            let default_window = (!opts.use_tabline).then_some(win_live.raw());
+            let default = helpers::stl(default_window, opts.use_winbar, stc_id);
             let record_slice = if records.is_null() || n == 0 {
                 &[]
             } else {
@@ -2347,7 +2293,7 @@ fn eval_statusline(
             }
             for r in record_slice.iter().take_while(|r| !r.start.is_null()) {
                 let group = if r.user_highlight == 0 {
-                    helpers::stl(default_window, opts.winbar, stc_id)
+                    helpers::stl(default_window, opts.use_winbar, stc_id)
                 } else if r.user_highlight < 0 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(-r.user_highlight)
                 } else {
@@ -2516,7 +2462,7 @@ macro_rules! api_entry_export {
     };
 }
 api_entry!("nvim_get_hl_id_by_name",nvim_get_hl_id_by_name,(name:String)->i64,get_highlight_id(name));
-api_entry!("nvim_get_hl",nvim_get_hl,(ns:i64,opts:*const u8,arena:Option<&mut Arena>,err:&mut Error)->Dict,get_highlight(ns,opts,arena,err));
+api_entry!("nvim_get_hl",nvim_get_hl,(ns:i64,opts:&GetHighlight,arena:Option<&mut Arena>,err:&mut Error)->Dict,get_highlight(ns,opts,arena,err));
 api_entry_export!("nvim_set_hl",nvim_set_hl,(id:u64,ns:i64,name:String,opts:&mut hlcore::dictionary::KeyHighlight,err:&mut Error)->(),set_highlight(id,ns,name,opts,err));
 api_entry!("nvim_get_hl_ns",nvim_get_hl_ns,(opts:&NamespaceOptions,err:&mut Error)->i64,get_highlight_ns(opts,err));
 api_entry!("nvim_set_hl_ns",nvim_set_hl_ns,(ns:i64,err:&mut Error)->(),set_highlight_ns(ns,err));
@@ -2580,7 +2526,7 @@ api_entry!("nvim__stats",nvim__stats,(arena:Option<&mut Arena>)->Dict,stats(aren
 api_entry_export!("nvim_list_uis",nvim_list_uis,(arena:Option<&mut Arena>)->Array,list_uis(arena));
 api_entry!("nvim_get_proc_children",nvim_get_proc_children,(pid:i64,arena:Option<&mut Arena>,err:&mut Error)->Array,proc_children(pid,arena,err));
 api_entry!("nvim_get_proc",nvim_get_proc,(pid:i64,arena:Option<&mut Arena>,err:&mut Error)->Object,proc_info(pid,arena,err));
-api_entry_export!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:&mut Error)->(),select_popup(item,insert,finish,opts,err));
+api_entry_export!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,(item:i64,insert:bool,finish:bool,_opts:&EmptyOptions,_err:&mut Error)->(),select_popup(item,insert,finish));
 api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,arena:Option<&mut Arena>,err:&mut Error)->Array,inspect_cell(grid,row,col,arena,err));
 api_entry!("nvim__screenshot",nvim__screenshot,(path:String)->(),screenshot(path));
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,()->(),invalidate_glyphs());
@@ -2589,9 +2535,9 @@ api_entry!("nvim_del_mark",nvim_del_mark,(name:String,err:&mut Error)->bool,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     del_mark(name, name_bytes, err)
 });
-api_entry!("nvim_get_mark",nvim_get_mark,(name:String,opts:*mut c_void,arena:Option<&mut Arena>,err:&mut Error)->Array,{
+api_entry!("nvim_get_mark",nvim_get_mark,(name:String,_opts:&EmptyOptions,arena:Option<&mut Arena>,err:&mut Error)->Array,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
-    get_mark(name_bytes, opts, arena, err)
+    get_mark(name_bytes, arena, err)
 });
 api_entry!("nvim_eval_statusline",nvim_eval_statusline,(text:String,opts:&StatuslineOptions,arena:Option<&mut Arena>,err:&mut Error)->Dict,eval_statusline(text,opts,arena,err));
 api_entry!("nvim__redraw",nvim__redraw,(opts:&mut RedrawOptions,err:&mut Error)->(),redraw(opts,err));

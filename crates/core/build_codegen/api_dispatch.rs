@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use super::c_grammar::{CItem, Keyset, Proto, parse_c_file, real_type};
 use super::hashy::hashy_order;
 use super::lua_value::{LuaParser, LuaValue};
-use super::symbol_resolver::DirectSymbolIndex;
+use super::symbol_resolver::{DirectSymbolIndex, FnSymbol};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeysetDef {
@@ -111,7 +111,13 @@ fn add_keyset(ks: Keyset) -> KeysetDef {
     let mut has_optional = false;
 
     for (i, field) in ks.fields.into_iter().enumerate() {
-        fields.push((field.ty.clone(), field.name.clone()));
+        // The record of the given keys has the same name in every struct.
+        let field_name = if field.ty == "OptionalKeys" {
+            "present"
+        } else {
+            &field.name
+        };
+        fields.push((field.ty.clone(), field_name.to_owned()));
         let dict_key = field.dict_key.unwrap_or_else(|| field.name.clone());
         if field.ty != "Object" {
             types.insert(dict_key.clone(), field.ty.clone());
@@ -767,22 +773,13 @@ fn keyset_typename_const(ty: Option<&str>) -> i32 {
     }
 }
 
-/// The ShaDa reader (`event/unpacker`) writes the fields of these structs by offset.
-fn is_filled_by_offset(ks: &KeysetDef) -> bool {
-    ks.name.starts_with("_shada_")
-}
-
+/// Renders the option structs. The ShaDa structs are not among them: the reader has its own.
 pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
     let mut code = String::new();
-    for ks in keysets {
-        let derive = if has_plain_fields(ks) {
-            "#[derive(Default)]\n"
-        } else {
-            ""
-        };
+    for ks in keysets.iter().filter(|ks| !ks.name.starts_with("_shada_")) {
         writeln!(
             code,
-            "#[repr(C)]\n{derive}#[allow(non_camel_case_types, non_snake_case, dead_code)]\npub struct KeyDict_{} {{",
+            "#[repr(C)]\n#[derive(Clone, Copy, Default)]\npub struct KeyDict_{} {{",
             ks.name
         )
         .unwrap();
@@ -792,22 +789,13 @@ pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
             writeln!(code, "    pub {ident}: {rust_ty},").unwrap();
         }
         code.push_str("}\n");
-        if !is_filled_by_offset(ks) {
-            render_keydict_impl(&mut code, ks);
-        }
+        render_keydict_impl(&mut code, ks);
     }
     code
 }
 
-/// Whether every field of the option struct is a number or a flag.
-fn has_plain_fields(ks: &KeysetDef) -> bool {
-    ks.fields
-        .iter()
-        .all(|(ty, _)| !c_api_type_to_rust(ty).starts_with("Api"))
-}
-
 /// Renders the typed access to one option struct: every key opens the field it names as a
-/// `KeySlot` of the field's own type. The ShaDa structs are filled by the msgpack unpacker instead.
+/// `KeySlot` of the field's own type.
 fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
     let (keys, _) = hashy_order(&ks.keys);
     let name = &ks.name;
@@ -829,41 +817,24 @@ fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
             kind => panic!("{name}.{key}: no option slot for kind {kind}"),
         },
     };
-    let mask = ks
-        .has_optional
-        .then(|| {
-            let field = ks.fields.iter().find(|(ty, _)| ty == "OptionalKeys");
-            field.map(|(_, field)| rust_ident(field))
-        })
-        .flatten();
-
-    if !has_plain_fields(ks) {
+    let mask = ks.has_optional.then_some("present");
+    if ks.has_optional {
         writeln!(
             code,
-            "impl Default for KeyDict_{name} {{\n    fn default() -> Self {{\n        Self {{"
+            "impl KeyDict_{name} {{\n\
+             \x20   /// Whether one of `keys` ([`bits`]) was given.\n\
+             \x20   pub const fn has(&self, keys: u64) -> bool {{ self.present & keys != 0 }}\n\
+             \x20   /// Records that `keys` ([`bits`]) are given.\n\
+             \x20   pub const fn mark(&mut self, keys: u64) {{ self.present |= keys; }}\n}}"
         )
         .unwrap();
-        for (ty, fname) in &ks.fields {
-            let value = match c_api_type_to_rust(ty).as_str() {
-                "bool" => "false",
-                "f64" => "0.0",
-                "u64" | "i64" | "i32" => "0",
-                "ApiString" => "crate::api::helpers::empty_string()",
-                "ApiArray" => "crate::api::helpers::empty_array()",
-                "ApiDict" => "crate::api::helpers::empty_dict()",
-                "ApiObject" => "crate::api::helpers::nil()",
-                other => panic!("{name}.{fname}: no empty value for {other}"),
-            };
-            writeln!(code, "            {}: {value},", rust_ident(fname)).unwrap();
-        }
-        code.push_str("        }\n    }\n}\n");
     }
 
     writeln!(
         code,
-        "impl crate::api::keyset::KeyDict for KeyDict_{name} {{\n\
+        "impl crate::script::keyset::KeyDict for KeyDict_{name} {{\n\
          \x20   fn key_count(&self) -> usize {{ {} }}\n\
-         \x20   fn open(&mut self, {}: &[u8]) -> Option<(&'static core::ffi::CStr, crate::api::keyset::KeySlot<'_>)> {{",
+         \x20   fn open(&mut self, {}: &[u8]) -> Option<(&'static core::ffi::CStr, crate::script::keyset::KeySlot<'_>)> {{",
         keys.len(),
         if keys.is_empty() { "_key" } else { "key" }
     )
@@ -871,7 +842,7 @@ fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
     if keys.is_empty() {
         code.push_str("        None\n    }\n");
     } else {
-        code.push_str("        use crate::api::keyset::KeySlot;\n        match key.len() {\n");
+        code.push_str("        use crate::script::keyset::KeySlot;\n        match key.len() {\n");
         let mut by_len: BTreeMap<usize, Vec<(usize, &String)>> = BTreeMap::new();
         for (i, key) in keys.iter().enumerate() {
             by_len.entry(key.len()).or_default().push((i, key));
@@ -879,7 +850,7 @@ fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
         for (len, group) in &by_len {
             writeln!(code, "            {len} => match key {{").unwrap();
             for &(i, key) in group {
-                let set = mask.as_ref().map_or_else(String::new, |mask| {
+                let set = mask.map_or_else(String::new, |mask| {
                     format!("self.{mask} |= 1u64 << {}; ", i + 1)
                 });
                 writeln!(
@@ -907,11 +878,11 @@ fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
         let visit = if fields.is_empty() { "_visit" } else { "visit" };
         writeln!(
             code,
-            "    fn {method}(&self, {visit}: &mut dyn FnMut(&'static core::ffi::CStr, crate::api::keyset::KeyValue)) {{"
+            "    fn {method}(&self, {visit}: &mut dyn FnMut(&'static core::ffi::CStr, crate::script::keyset::KeyValue)) {{"
         )
         .unwrap();
         if !fields.is_empty() {
-            code.push_str("        use crate::api::keyset::KeyValue;\n");
+            code.push_str("        use crate::script::keyset::KeyValue;\n");
         }
         for (i, key, variant) in fields {
             let call = format!(
@@ -980,66 +951,7 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     let mut code = String::new();
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
 
-    // 1. KeySetLink tables + `*_hash` + `KeyDict_*_get_field`, for the structs that the ShaDa
-    // reader fills by offset; every other option struct is reached through `KeyDict`.
-    for ks in model.keysets.iter().filter(|ks| is_filled_by_offset(ks)) {
-        let (neworder, _) = hashy_order(&ks.keys);
-        let n = neworder.len() + 1;
-        writeln!(
-            code,
-            "#[unsafe(no_mangle)]\npub static {}_table: SyncKeyTable<{n}> = SyncKeyTable([",
-            ks.name
-        )
-        .unwrap();
-        for (i, key) in neworder.iter().enumerate() {
-            let opt_idx: i32 = if ks.has_optional { (i + 1) as i32 } else { -1 };
-            let c_field = ks.c_names.get(key).unwrap_or(key);
-            let rust_fld = rust_ident(c_field);
-            let ty_opt = ks.types.get(key).map(String::as_str);
-            let kind = keyset_typename_const(ty_opt);
-            let is_hl = ty_opt == Some("HLGroupID");
-            writeln!(
-                code,
-                "    Key {{ name: c\"{}\".as_ptr().cast(), offset: core::mem::offset_of!(KeyDict_{}, {rust_fld}), kind: {kind}, optional: {opt_idx}, highlight: {is_hl} }},",
-                escape_rust_cstr(key),
-                ks.name
-            )
-            .unwrap();
-        }
-        code.push_str(
-            "    Key { name: core::ptr::null(), offset: 0, kind: 0, optional: -1, highlight: false },\n]);\n",
-        );
-
-        writeln!(
-            code,
-            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {}_hash(text: *const u8, len: usize) -> i32 {{",
-            ks.name
-        )
-        .unwrap();
-        if neworder.is_empty() {
-            code.push_str("    let _ = (text, len);\n    -1\n}\n");
-        } else {
-            code.push_str("    if text.is_null() { return -1; }\n");
-            code.push_str("    let slice = unsafe { core::slice::from_raw_parts(text, len) };\n");
-            code.push_str("    match slice {\n");
-            for (idx, key) in neworder.iter().enumerate() {
-                writeln!(code, "        b\"{}\" => {idx},", escape_rust_cstr(key)).unwrap();
-            }
-            code.push_str("        _ => -1,\n    }\n}\n");
-        }
-
-        writeln!(
-            code,
-            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn KeyDict_{name}_get_field(text: *const u8, len: usize) -> *mut Key {{\n\
-             \x20   let hash = unsafe {{ {name}_hash(text, len) }};\n\
-             \x20   if hash < 0 {{ core::ptr::null_mut() }} else {{ unsafe {{ (&raw const {name}_table.0).cast::<Key>().add(hash as usize).cast_mut() }} }}\n\
-             }}\n",
-            name = ks.name
-        )
-        .unwrap();
-    }
-
-    // 2. `handle_<name>` functions
+    // 1. `handle_<name>` functions
     for f in &model.functions {
         if f.impl_name.is_some() || !f.remote {
             continue;
@@ -1047,7 +959,7 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
         emit_handle_fn(&mut code, f, &mut extern_fns);
     }
 
-    // 3. `method_handlers`, `REOVIM_API_METHOD_POSITIONS`, `REOVIM_API_METHOD_RANGES`, `reovim_api_dispatch_host`
+    // 2. `method_handlers`, `REOVIM_API_METHOD_POSITIONS`, `REOVIM_API_METHOD_RANGES`, `reovim_api_dispatch_host`
     let mh_len = model.method_handlers.len();
     writeln!(
         code,
@@ -1306,16 +1218,11 @@ fn emit_handle_fn(
 }
 
 #[allow(dead_code)]
-pub fn render_lua_api_bindings_rs(model: &ApiDispatchModel) -> String {
-    render_lua_api_bindings_rs_with_resolver(model, &DirectSymbolIndex::empty())
-}
-
 pub fn render_lua_api_bindings_rs_with_resolver(
     model: &ApiDispatchModel,
     resolver: &DirectSymbolIndex,
 ) -> String {
     let mut code = String::new();
-    let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
     let mut registered: Vec<(String, String)> = Vec::new();
 
     let mut keyset_luaref_mask: BTreeMap<String, Option<u64>> = BTreeMap::new();
@@ -1365,7 +1272,10 @@ pub fn render_lua_api_bindings_rs_with_resolver(
         ) {
             continue;
         }
-        emit_lua_api_fn(&mut code, &fn_name, f, &keyset_luaref_mask, &mut extern_fns);
+        let entry = resolver
+            .resolve_any_fn(&f.name)
+            .unwrap_or_else(|| panic!("{}: no API entry with this name", f.name));
+        emit_lua_api_fn(&mut code, &fn_name, f, &keyset_luaref_mask, entry);
     }
 
     writeln!(
@@ -1392,9 +1302,20 @@ pub fn render_lua_api_bindings_rs_with_resolver(
         registered.len()
     )
     .unwrap();
+    code
+}
 
-    let header = render_extern_header_with_resolver(&extern_fns, resolver);
-    format!("{header}{code}")
+/// How the wrapper hands `place` to a parameter of type `param` of the API entry.
+fn lend(place: &str, param: &str) -> String {
+    if param.starts_with("Option<&mut ") {
+        format!("Some(&mut {place})")
+    } else if param.starts_with("&mut ") {
+        format!("&mut {place}")
+    } else if param.starts_with('&') {
+        format!("&{place}")
+    } else {
+        panic!("an API entry takes {place} as {param}: it must be a reference")
+    }
 }
 
 /// The value of an argument that is released after the call, before it is read.
@@ -1427,7 +1348,7 @@ fn pop_expression(pop_fn: &str, reference: Option<bool>) -> String {
         "nlua_pop_Integer" => "run_conv(lua, &mut err, 0, pop_integer_val)".to_owned(),
         "nlua_pop_Float" => "run_conv(lua, &mut err, 0.0, pop_float_val)".to_owned(),
         "nlua_pop_Boolean" => "pop_boolean(lua)".to_owned(),
-        "nlua_pop_LuaRef" => "pop_ref(lua)".to_owned(),
+        "nlua_pop_LuaRef" => "lua.pop_global_ref()".to_owned(),
         "nlua_pop_String" => "pop_string(lua, Some(&mut arena), &mut err)".to_owned(),
         "nlua_pop_Array" => "pop_array(lua, Some(&mut arena), &mut err)".to_owned(),
         "nlua_pop_Dict" => format!("pop_dict(lua, {reference}, Some(&mut arena), &mut err)"),
@@ -1441,7 +1362,7 @@ fn emit_lua_api_fn(
     fn_name: &str,
     f: &ApiFunction,
     keyset_luaref_mask: &BTreeMap<String, Option<u64>>,
-    extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
+    entry: &FnSymbol,
 ) {
     let api_name = &f.name;
     let nargs = f.parameters.len();
@@ -1529,41 +1450,33 @@ fn emit_lua_api_fn(
         }
     }
 
-    // Build extern call signature & Rust call args
-    let mut extern_params = Vec::new();
-    let mut rust_call_args = Vec::new();
+    // The arguments, as the entry declares its parameters.
+    let mut call_args = Vec::new();
+    let mut params = entry.params.iter();
+    let mut next = || params.next().map_or("", String::as_str);
     if f.receives_channel_id {
-        extern_params.push("u64".to_owned());
-        rust_call_args.push("LUA_INTERNAL_CALL".to_owned());
+        next();
+        call_args.push("LUA_INTERNAL_CALL".to_owned());
     }
     for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
-        let j = i + 1;
-        let pt = real_type(raw_ty, false);
-        if pt.starts_with("KeyDict_") {
-            extern_params.push(format!("*mut {pt}"));
-            rust_call_args.push(format!("&mut arg{j}"));
+        let param = next();
+        let arg = format!("arg{}", i + 1);
+        call_args.push(if real_type(raw_ty, false).starts_with("KeyDict_") {
+            lend(&arg, param)
         } else {
-            extern_params.push(c_api_type_to_rust(raw_ty));
-            rust_call_args.push(format!("arg{j}"));
-        }
+            arg
+        });
     }
     if f.receives_arena {
-        extern_params.push("*mut Arena".to_owned());
-        rust_call_args.push("&mut arena".to_owned());
+        call_args.push(lend("arena", next()));
     }
     if f.has_lua_imp {
-        extern_params.push("*mut State".to_owned());
-        rust_call_args.push("lua.as_ptr()".to_owned());
+        call_args.push(lend("ScriptLines(&mut LuaLines(lua))", next()));
     }
     if f.can_fail {
-        extern_params.push("*mut ApiError".to_owned());
-        rust_call_args.push("&mut err".to_owned());
+        call_args.push(lend("err", next()));
     }
-
     let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    extern_fns
-        .entry(api_name.clone())
-        .or_insert((extern_params, ret_rust_ty.clone()));
 
     let prologue_flags: u8 =
         u8::from(!f.fast) | (u8::from(f.textlock) << 1) | (u8::from(f.textlock_allow_cmdwin) << 2);
@@ -1599,10 +1512,7 @@ fn emit_lua_api_fn(
                     let cond = if mask == u64::MAX {
                         format!("popped_{idx}")
                     } else {
-                        format!(
-                            "popped_{idx} && (arg{idx}.is_set__{}_ & 0x{mask:x}u64) != 0",
-                            kty.trim_start_matches("KeyDict_")
-                        )
+                        format!("popped_{idx} && (arg{idx}.present & 0x{mask:x}u64) != 0")
                     };
                     cleanups.push((
                         *idx,
@@ -1701,11 +1611,13 @@ fn emit_lua_api_fn(
         code.push_str("                lua.set_top(0);\n");
     }
 
-    code.push_str(
-        "                let previous = set_active(PreviousState(lua.as_ptr()));\n\
-         \x20               // SAFETY: the arguments were read from the stack and the arena of this call.\n",
+    code.push_str("                let previous = set_active(PreviousState(lua.as_ptr()));\n");
+    let call_expr = format!(
+        "{}::{}({})",
+        entry.mod_path,
+        entry.rust_name,
+        call_args.join(", ")
     );
-    let call_expr = format!("unsafe {{ {api_name}({}) }}", rust_call_args.join(", "));
     if ret_rust_ty == "()" {
         writeln!(code, "                {call_expr};").unwrap();
         code.push_str("                set_active(previous);\n");
@@ -1721,16 +1633,7 @@ fn emit_lua_api_fn(
             "Buffer" | "Window" | "Tabpage" => "push_handle".to_owned(),
             other => format!("push_{}", other.to_ascii_lowercase()),
         };
-        // The converters of values with pointers are unsafe: `ret` comes from the call above.
-        let push = |flags: i32| {
-            let push = format!("{push_fn}(lua, {val_expr}, {flags});");
-            match ret_rt.as_str() {
-                "String" | "Array" | "Dict" | "Object" => format!(
-                    "// SAFETY: the value and what it points to are live.\n                unsafe {{ {push} }}"
-                ),
-                _ => push,
-            }
-        };
+        let push = |flags: i32| format!("{push_fn}(lua, {val_expr}, {flags});");
         if f.has_lua_imp {
             writeln!(
                 code,
@@ -1739,11 +1642,7 @@ fn emit_lua_api_fn(
             )
             .unwrap();
         } else if ret_rt.starts_with("KeyDict_") {
-            writeln!(
-                code,
-                "                unsafe {{ push_keydict(lua, &ret) }};"
-            )
-            .unwrap();
+            code.push_str("                push_keydict(lua, &ret);\n");
         } else {
             let special = f.since.is_some_and(|s| s < 11);
             let flags = if special { 3 } else { 2 };
@@ -1753,7 +1652,7 @@ fn emit_lua_api_fn(
         if f.ret_alloc {
             writeln!(
                 code,
-                "                unsafe {{ api_free_{}(ret) }};",
+                "                // SAFETY: the entry gives its result, which is on the editor heap, to its caller.\n                unsafe {{ api_free_{}(ret) }};",
                 ret_rt.to_ascii_lowercase()
             )
             .unwrap();

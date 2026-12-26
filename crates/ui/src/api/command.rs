@@ -29,27 +29,9 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct UserOptions {
-    pub present: u64,
-    pub addr: Object,
-    pub bang: bool,
-    pub bar: bool,
-    pub complete: Object,
-    pub count: Object,
-    pub desc: Object,
-    pub force: bool,
-    pub keepscript: bool,
-    pub nargs: Object,
-    pub preview: Object,
-    pub range: Object,
-    pub register_: bool,
-}
-#[repr(C)]
-pub struct GetOptions {
-    pub builtin: bool,
-}
+use reovim_state::script::keyset::KeyDict_empty as EmptyOptions;
+pub use reovim_state::script::keyset::KeyDict_get_commands as GetOptions;
+pub use reovim_state::script::keyset::KeyDict_user_command as UserOptions;
 const ADDR: usize = 0;
 const COMPLETE: usize = 3;
 const COUNT: usize = 4;
@@ -576,40 +558,7 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
     }
 }
 
-#[repr(C)]
-pub struct CommandOptions {
-    pub present: u64,
-    pub cmd: String,
-    pub range: Array,
-    pub count: i64,
-    pub reg: String,
-    pub bang: bool,
-    pub args: Array,
-    pub magic: Dict,
-    pub mods: Dict,
-    pub nargs: Object,
-    pub addr: String,
-    pub nextcmd: String,
-}
-
-impl Default for CommandOptions {
-    fn default() -> Self {
-        Self {
-            present: 0,
-            cmd: helpers::empty_string(),
-            range: helpers::empty_array(),
-            count: 0,
-            reg: helpers::empty_string(),
-            bang: false,
-            args: helpers::empty_array(),
-            magic: helpers::empty_dict(),
-            mods: helpers::empty_dict(),
-            nargs: helpers::nil(),
-            addr: helpers::empty_string(),
-            nextcmd: helpers::empty_string(),
-        }
-    }
-}
+pub use reovim_state::script::keyset::KeyDict_cmd as CommandOptions;
 
 const fn empty_parse_info() -> ParseInfo {
     ParseInfo {
@@ -1061,10 +1010,7 @@ fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
         }
     }
 }
-#[repr(C)]
-pub struct ExecuteOptions {
-    pub output: bool,
-}
+pub use reovim_state::script::keyset::KeyDict_cmd_opts as ExecuteOptions;
 
 pub(crate) fn parse_c_decimal_opt(bytes: &[u8]) -> Option<i32> {
     let (value, consumed, _) = reovim_base::text::try_getdigits_bytes(bytes);
@@ -1098,12 +1044,12 @@ fn apply_magic_options(
     masks: &[u32],
 ) {
     if let Some(magic) = magic {
-        info.file = if magic.is_set__cmd_magic_ & MAGIC_BIT_FILE != 0 {
+        info.file = if magic.present & MAGIC_BIT_FILE != 0 {
             magic.file
         } else {
             ea.argt & masks[12] != 0
         };
-        info.bar = if magic.is_set__cmd_magic_ & MAGIC_BIT_BAR != 0 {
+        info.bar = if magic.present & MAGIC_BIT_BAR != 0 {
             magic.bar
         } else {
             ea.argt & masks[3] != 0
@@ -1131,10 +1077,10 @@ fn apply_mod_options(
     argt: u32,
     modifiers: &mut dispatch::NativeModifiers,
 ) -> Result<(), ModOptionError> {
-    if mods.is_set__cmd_mods_ & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
+    if mods.present & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
         modifiers.tab = (mods.tab as i32).wrapping_add(1);
     }
-    if mods.is_set__cmd_mods_ & MOD_BITS[17] != 0 && (mods.verbose as i32) >= 0 {
+    if mods.present & MOD_BITS[17] != 0 && (mods.verbose as i32) >= 0 {
         modifiers.verbose = (mods.verbose as i32).wrapping_add(1);
     }
     let m_flags = &usercmd_retired::MODIFIER_FLAGS;
@@ -1489,15 +1435,12 @@ fn execute(
                 if !helpers::dict_to_key(&mut mods, cmd.mods, e) {
                     break 'command;
                 }
-                if mods.is_set__cmd_mods_ & MOD_BITS[3] != 0 {
+                if mods.present & MOD_BITS[3] != 0 {
                     let mut filter = FilterOptions::default();
                     if !helpers::dict_to_key(&mut filter, mods.filter, e) {
                         break 'command;
                     }
-                    if filter.is_set__cmd_mods_filter_
-                        & super::keydict_masks::cmd_mods_filter::BIT_PATTERN
-                        != 0
-                    {
+                    if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
                         info.modifiers.filter_force = filter.force;
                         let pat_first = helpers::string_bytes(&filter.pattern)
                             .first()
@@ -1513,7 +1456,7 @@ fn execute(
                         }
                     }
                 }
-                let split_bytes = (mods.is_set__cmd_mods_ & MOD_BITS[19] != 0)
+                let split_bytes = (mods.present & MOD_BITS[19] != 0)
                     .then(|| helpers::truncate_at_nul(helpers::string_bytes(&mods.split)));
                 if let Err(err) =
                     apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers)
@@ -1598,30 +1541,24 @@ use crate::api::dispatch_retired::{
 };
 use crate::completion::user_context::usercmd_retired;
 macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains Neovim's `api/command.c` C entry point contract.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-     // SAFETY: C API caller satisfies Neovim's `api/command.c` entry-point contract.
-     unsafe{$body}
+ pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     $body
  }
 }}
 macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains Neovim's `api/command.c` C entry point contract.
- #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-     // SAFETY: C API caller satisfies Neovim's `api/command.c` entry-point contract.
-     unsafe{$body}
+ #[unsafe(export_name=$symbol)]pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     $body
  }
 }}
-entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,_o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions,parse(helpers::string_bytes(&input),a.as_mut(),&mut *e));
-entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String,execute(id,&*cmd,&*opts,a.as_mut(),&mut *e));
-entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_global(id,helpers::string_bytes(&name),cmd,&mut *o,&mut *e));
-entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:*mut Error)->(),delete_global(helpers::string_bytes(&name),&mut *e));
-entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_buffer(id,bid,helpers::string_bytes(&name),cmd,&mut *o,&mut *e));
-entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:*mut Error)->(),delete_buffer(id,helpers::string_bytes(&name),&mut *e));
-entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->(),create(id,helpers::string_bytes(&name),cmd,&mut *o,local,&mut *e));
-entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_global(&*o,a.as_mut(),&mut *e));
-entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_buffer(id,&*o,a.as_mut(),&mut *e));
+entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,_o:&EmptyOptions,a:Option<&mut Arena>,e:&mut Error)->CommandOptions,parse(helpers::string_bytes(&input),a,e));
+entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:&CommandOptions,opts:&ExecuteOptions,a:Option<&mut Arena>,e:&mut Error)->String,execute(id,cmd,opts,a,e));
+entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:&mut UserOptions,e:&mut Error)->(),create_global(id,helpers::string_bytes(&name),cmd,o,e));
+entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:&mut Error)->(),delete_global(helpers::string_bytes(&name),e));
+entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:&mut UserOptions,e:&mut Error)->(),create_buffer(id,bid,helpers::string_bytes(&name),cmd,o,e));
+entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:&mut Error)->(),delete_buffer(id,helpers::string_bytes(&name),e));
+entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:&mut UserOptions,local:i32,e:&mut Error)->(),create(id,helpers::string_bytes(&name),cmd,o,local,e));
+entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:&GetOptions,a:Option<&mut Arena>,e:&mut Error)->Dict,get_global(o,a,e));
+entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:&GetOptions,a:Option<&mut Arena>,e:&mut Error)->Dict,get_buffer(id,o,a,e));
 
 const USER_BITS: [u64; 12] = [
     super::keydict_masks::user_command::BIT_ADDR,
@@ -1746,14 +1683,14 @@ mod tests {
         assert!(info.modifiers.filter_pattern.is_null());
 
         let magic = super::MagicOptions::default();
-        assert_eq!(magic.is_set__cmd_magic_, 0);
+        assert_eq!(magic.present, 0);
         assert!(!magic.file && !magic.bar);
         let mods = super::ModOptions::default();
-        assert_eq!(mods.is_set__cmd_mods_, 0);
+        assert_eq!(mods.present, 0);
         assert_eq!(mods.filter.size, 0);
         assert!(mods.split.data.is_null());
         let filter = super::FilterOptions::default();
-        assert_eq!(filter.is_set__cmd_mods_filter_, 0);
+        assert_eq!(filter.present, 0);
         assert!(!filter.force);
 
         let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4];
@@ -1993,7 +1930,7 @@ mod tests {
         let masks = &super::usercmd_retired::ATTRIBUTE_MASKS;
         ea.argt = masks[12];
         let magic = super::MagicOptions {
-            is_set__cmd_magic_: super::MAGIC_BIT_BAR,
+            present: super::MAGIC_BIT_BAR,
             bar: true,
             ..Default::default()
         };

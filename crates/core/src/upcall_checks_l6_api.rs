@@ -122,10 +122,6 @@ check_upcall_l6a!(
     (*const u8, *const u8)
 );
 check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error,
-    (E)
-);
-check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error,
     (E, i32, *const u8, *const u8)
 );

@@ -776,8 +776,8 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
         return nil_object();
     }
     lua.set_up_call(|lua| {
-        for index in 0..args.size {
-            push_object(lua, args.items.add(index), 0);
+        for mut item in crate::script::api_value::array_items(&args).iter().copied() {
+            push_object(lua, &mut item, 0);
         }
     });
     if pcall_lua(lua, args.size as i32, 1) != 0 {
@@ -800,8 +800,8 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
         nargs += 1;
     }
     lua.set_up_call(|lua| {
-        for index in 0..args.size {
-            push_object(lua, args.items.add(index), 0);
+        for mut item in crate::script::api_value::array_items(&args).iter().copied() {
+            push_object(lua, &mut item, 0);
         }
     });
     let _diag_hook_guard = if args.size == 1

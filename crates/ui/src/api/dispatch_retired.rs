@@ -113,5 +113,5 @@ unsafe fn handle_check_textlock(error: *mut ApiError, allow_cmdwin: bool) -> boo
     false
 }
 
-include!(concat!(env!("OUT_DIR"), "/api_keysets.rs"));
+pub use reovim_state::script::keyset::*;
 include!(concat!(env!("OUT_DIR"), "/api_dispatch_wrappers.rs"));

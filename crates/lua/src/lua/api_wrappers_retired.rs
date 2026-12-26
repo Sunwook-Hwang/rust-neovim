@@ -12,9 +12,9 @@
 use super::{
     super::stack::{LuaStack, SafeLuaFn},
     State, empty_api_dict, nil_object, pop_array, pop_boolean, pop_dict, pop_float_val,
-    pop_handle_val, pop_integer_val, pop_keydict, pop_object, pop_ref, pop_string, push_array,
-    push_boolean, push_dict, push_float, push_handle, push_integer, push_keydict, push_object,
-    push_string, read_float_at, read_handle_at, read_integer_at, read_string_at, run_conv,
+    pop_handle_val, pop_integer_val, pop_keydict, pop_object, pop_string, push_array, push_boolean,
+    push_dict, push_float, push_handle, push_integer, push_keydict, push_object, push_string,
+    read_float_at, read_handle_at, read_integer_at, read_string_at, run_conv,
 };
 use crate::lua::converter::executor::retired::active_lstate;
 use crate::{
@@ -38,6 +38,7 @@ use crate::{
     startup::globals_retired::textlock,
 };
 use core::ffi::c_void;
+use reovim_ui::api::buffer::{LineTable, ScriptLines};
 
 const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
 const LUA_TNUMBER: i32 = 3;
@@ -119,6 +120,21 @@ fn set_active(state: PreviousState) -> PreviousState {
 }
 
 /// Restores the active Lua state when it goes, also when an error unwinds through the wrapper.
+/// The table of lines that a call from Lua returns.
+struct LuaLines(LuaStack);
+
+impl LineTable for LuaLines {
+    #[inline]
+    fn start(&mut self, lines: usize) {
+        self.0.create_table(lines as i32, 0);
+    }
+    #[inline]
+    fn store(&mut self, index: i32, line: &[u8]) {
+        self.0.push_bytes(line);
+        self.0.raw_seti(-2, index + 1);
+    }
+}
+
 struct ActiveLstateGuard(PreviousState);
 
 impl ActiveLstateGuard {
@@ -977,36 +993,30 @@ fn format_u64_stack(mut v: u64, buf: &mut [u8; 24]) -> &[u8] {
 }
 
 extern "C-unwind" fn nlua_api_nvim_get_commands(lua: LuaStack) -> i32 {
-    // SAFETY: Direct Lua C API wrapper for `nvim_get_commands(opts)` (zero Arena/ApiDict).
-    unsafe {
-        let mut err = NO_ERROR;
-        if !nlua_api_prologue(lua, 1, c"nvim_get_commands", 1, &mut err) {
-            return nlua_api_error_cold(lua, &mut err, None);
-        }
-        let mut builtin = false;
-        if try_parse_get_commands_opts(lua, 1, &mut builtin) && !builtin {
-            push_commands_dict(lua, None);
-            return 1;
-        }
-        let mut arena = NO_ARENA;
-        let mut err_param = None;
-        let mut arg1 = KeyDict_get_commands { builtin: false };
-        'call: {
-            pop_keydict(lua, &mut arg1, &mut err_param, &mut arena, &mut err);
-            if err.kind != -1 {
-                break 'call;
-            }
-            let _active = ActiveLstateGuard::enter(lua);
-            let ret = reovim_ui::api::command::entry_nvim_get_commands(
-                (&raw const arg1).cast(),
-                &mut arena,
-                &mut err,
-            );
-            push_dict(lua, ret, 3);
-            drop(_active);
-        }
-        nlua_api_finish(lua, &mut arena, &mut err, err_param, 1)
+    let mut err = NO_ERROR;
+    if !nlua_api_prologue(lua, 1, c"nvim_get_commands", 1, &mut err) {
+        return nlua_api_error_cold(lua, &mut err, None);
     }
+    let mut builtin = false;
+    if try_parse_get_commands_opts(lua, 1, &mut builtin) && !builtin {
+        push_commands_dict(lua, None);
+        return 1;
+    }
+    let mut arena = NO_ARENA;
+    let mut err_param = None;
+    let mut arg1 = KeyDict_get_commands { builtin: false };
+    'call: {
+        pop_keydict(lua, &mut arg1, &mut err_param, &mut arena, &mut err);
+        if err.kind != -1 {
+            break 'call;
+        }
+        let _active = ActiveLstateGuard::enter(lua);
+        let ret =
+            reovim_ui::api::command::entry_nvim_get_commands(&arg1, Some(&mut arena), &mut err);
+        push_dict(lua, ret, 3);
+        drop(_active);
+    }
+    nlua_api_finish(lua, &mut arena, &mut err, err_param, 1)
 }
 
 extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lua: LuaStack) -> i32 {
@@ -1060,8 +1070,8 @@ extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lua: LuaStack) -> i32 {
             let _active = ActiveLstateGuard::enter(lua);
             let ret = reovim_ui::api::command::entry_nvim_buf_get_commands(
                 arg1,
-                (&raw const arg2).cast(),
-                &mut arena,
+                &arg2,
+                Some(&mut arena),
                 &mut err,
             );
             push_dict(lua, ret, 3);

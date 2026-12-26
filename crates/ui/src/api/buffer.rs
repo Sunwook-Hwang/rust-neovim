@@ -75,64 +75,48 @@ fn normalize_col(col: i64, line_len: i32) -> Option<usize> {
     }
 }
 
-#[repr(C)]
-pub struct AttachOptions {
-    pub present: u64,
-    pub on_lines: i32,
-    pub on_bytes: i32,
-    pub on_changedtick: i32,
-    pub on_detach: i32,
-    pub on_reload: i32,
-    pub utf_sizes: bool,
-    pub preview: bool,
-}
+pub use reovim_state::script::keyset::KeyDict_buf_attach as AttachOptions;
+use reovim_state::script::keyset::KeyDict_empty as EmptyOptions;
 
-impl AttachOptions {
-    fn apply_to(&mut self, cb: &mut updates::Callbacks) {
-        let slots: [(u64, &mut i32, &mut i32); 5] = [
-            (1u64 << 3, &mut self.on_lines, &mut cb.lines),
-            (1u64 << 2, &mut self.on_bytes, &mut cb.bytes),
-            (1u64 << 7, &mut self.on_changedtick, &mut cb.tick),
-            (1u64 << 5, &mut self.on_detach, &mut cb.detach),
-            (1u64 << 6, &mut self.on_reload, &mut cb.reload),
-        ];
-        for (mask, src, dst) in slots {
-            if self.present & mask != 0 {
-                *dst = *src;
-                *src = -2i32;
-            }
+/// Moves the callbacks of the caller into `cb`: the options do not own them any more.
+fn take_callbacks(options: &mut AttachOptions, cb: &mut updates::Callbacks) {
+    let slots: [(u64, &mut i32, &mut i32); 5] = [
+        (1u64 << 3, &mut options.on_lines, &mut cb.lines),
+        (1u64 << 2, &mut options.on_bytes, &mut cb.bytes),
+        (1u64 << 7, &mut options.on_changedtick, &mut cb.tick),
+        (1u64 << 5, &mut options.on_detach, &mut cb.detach),
+        (1u64 << 6, &mut options.on_reload, &mut cb.reload),
+    ];
+    for (mask, src, dst) in slots {
+        if options.present & mask != 0 {
+            *dst = *src;
+            *src = -2i32;
         }
-        cb.utf_sizes = self.utf_sizes;
-        cb.preview = self.preview;
     }
+    cb.utf_sizes = options.utf_sizes;
+    cb.preview = options.preview;
 }
-#[repr(C)]
-pub struct DeleteOptions {
-    pub present: u64,
-    pub force: bool,
-    pub unload: bool,
-}
+pub use reovim_state::script::keyset::KeyDict_buf_delete as DeleteOptions;
 
-impl DeleteOptions {
+/// The `:bunload` or `:bwipeout` action that the options ask for.
+fn delete_action(options: &DeleteOptions) -> i32 {
     const ACTION_WIPEOUT: i32 = 4;
     const ACTION_UNLOAD: i32 = 2;
-
-    fn action(&self) -> i32 {
-        if self.unload {
-            Self::ACTION_UNLOAD
-        } else {
-            Self::ACTION_WIPEOUT
-        }
-    }
-
-    fn flags(&self) -> i32 {
-        if self.force {
-            crate::value::window::FORCE_BUFFER_FLAG
-        } else {
-            0
-        }
+    if options.unload {
+        ACTION_UNLOAD
+    } else {
+        ACTION_WIPEOUT
     }
 }
+
+fn delete_flags(options: &DeleteOptions) -> i32 {
+    if options.force {
+        crate::value::window::FORCE_BUFFER_FLAG
+    } else {
+        0
+    }
+}
+
 use super::helpers::{
     set_exception as error, set_out_of_range as range, set_validation as invalid,
 };
@@ -182,7 +166,7 @@ fn attach(c: u64, id: i32, send: bool, opts: Option<&mut AttachOptions>, e: &mut
         engine,
     };
     if local && let Some(opts) = opts {
-        opts.apply_to(&mut cb);
+        take_callbacks(opts, &mut cb);
     }
     let b = helpers::find_buffer_live(id, e);
     // SAFETY: Update registration and callback cleanup run on the main thread.
@@ -209,28 +193,42 @@ fn detach(c: u64, id: i32, e: &mut Error) -> bool {
     unsafe { updates::reovim_update_unregister(b.as_ptr(), c) };
     true
 }
+/// The table in which a script gets the lines that it asked for.
+pub trait LineTable {
+    /// Makes the table, with room for `lines` lines.
+    fn start(&mut self, lines: usize);
+    /// Stores the line of the zero-based `index`.
+    fn store(&mut self, index: i32, line: &[u8]);
+}
+
+/// The table of the calling script.
+pub struct ScriptLines<'a>(pub &'a mut dyn LineTable);
+
 enum LineSink<'a> {
-    Lua(ptr::NonNull<c_void>),
+    Script(&'a mut dyn LineTable),
     Array(helpers::Slots<Object>),
     Single(&'a mut String),
 }
 
-impl LineSink<'_> {
-    /// Room for `size` lines: a new table in the Lua state `state`, or an array when it is null.
-    fn with_room(state: *mut c_void, size: usize, arena: Option<&mut Arena>) -> Self {
-        let Some(state) = ptr::NonNull::new(state) else {
+impl<'a> LineSink<'a> {
+    /// Room for `size` lines: in the table of the calling script, or an array when there is none.
+    fn with_room(
+        script: Option<&'a mut ScriptLines<'_>>,
+        size: usize,
+        arena: Option<&mut Arena>,
+    ) -> Self {
+        let Some(ScriptLines(table)) = script else {
             return Self::Array(helpers::Slots::objects(arena, size));
         };
-        // SAFETY: `state` is the live Lua state of the caller.
-        unsafe { crate::ffi::luajit::lua_createtable(state.as_ptr().cast(), size as i32, 0) };
-        Self::Lua(state)
+        table.start(size);
+        Self::Script(&mut **table)
     }
 
     /// The lines of an array sink; the others gave theirs to their owner.
     fn into_array(self) -> Array {
         match self {
             Self::Array(lines) => lines.into_array(),
-            Self::Lua(_) | Self::Single(_) => helpers::empty_array(),
+            Self::Script(_) | Self::Single(_) => helpers::empty_array(),
         }
     }
 }
@@ -291,7 +289,7 @@ impl memline::TerminatedLines for NewLines<'_> {
 
 // Keep the replacement-only stack frame out of ordinary line reads.
 #[inline(never)]
-fn push_replaced_line(state: ptr::NonNull<c_void>, src: &[u8], first: usize) {
+fn with_replaced_line<R>(src: &[u8], first: usize, use_line: impl FnOnce(&[u8]) -> R) -> R {
     let len = src.len();
     let mut inline = [0u8; 4096];
     let mut heap = Vec::new();
@@ -302,62 +300,40 @@ fn push_replaced_line(state: ptr::NonNull<c_void>, src: &[u8], first: usize) {
         &mut heap[..]
     };
     translate_nl_to_nul_into(src, first, dst);
-    // SAFETY: `state` is a live Lua state and `dst` is valid for `len` bytes.
-    unsafe { crate::ffi::luajit::lua_pushlstring(state.as_ptr().cast(), dst.as_ptr(), len) };
+    use_line(dst)
 }
 
 fn push_line(
     sink: &mut LineSink<'_>,
-    s: *const u8,
-    len: usize,
+    line: &[u8],
     idx: i32,
     replace: bool,
     arena: Option<&mut Arena>,
 ) {
-    // SAFETY: Caller supplies a live buffer line slice `(s, len)` and valid sink/arena.
-    unsafe {
-        if let LineSink::Lua(state) = sink {
-            let raw_state = state.as_ptr();
-            let src = if s.is_null() || len == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(s, len)
-            };
-            let first = if !replace || src.is_empty() {
-                len
-            } else {
-                first_newline_before_nul(src)
-            };
-            if first < len {
-                push_replaced_line(*state, src, first);
-            } else {
-                crate::ffi::luajit::lua_pushlstring(raw_state.cast(), s, len);
-            }
-            crate::ffi::luajit::lua_rawseti(raw_state.cast(), -2, idx + 1);
-            return;
-        }
-        let text = if len == 0 {
-            helpers::empty_string()
+    let first = if !replace || line.is_empty() {
+        line.len()
+    } else {
+        first_newline_before_nul(line)
+    };
+    if let LineSink::Script(table) = sink {
+        if first < line.len() {
+            with_replaced_line(line, first, |line| table.store(idx, line));
         } else {
-            let copied = helpers::arena_string(
-                arena,
-                String {
-                    data: s.cast_mut(),
-                    size: len,
-                },
-            );
-            if replace {
-                replace_newlines_before_nul(core::slice::from_raw_parts_mut(copied.data, len));
-            }
-            copied
-        };
-        match sink {
-            LineSink::Array(lines) => lines.push(helpers::string(text)),
-            LineSink::Single(out) => {
-                **out = text;
-            }
-            LineSink::Lua(_) => unreachable!(),
+            table.store(idx, line);
         }
+        return;
+    }
+    let text = if line.is_empty() {
+        helpers::empty_string()
+    } else if first < line.len() {
+        with_replaced_line(line, first, |line| helpers::arena_bytes(arena, line))
+    } else {
+        helpers::arena_bytes(arena, line)
+    };
+    match sink {
+        LineSink::Array(lines) => lines.push(helpers::string(text)),
+        LineSink::Single(out) => **out = text,
+        LineSink::Script(_) => unreachable!(),
     }
 }
 
@@ -377,18 +353,17 @@ fn collect_into(
         if crate::storage::large_file::is_active(live) {
             memline::reovim_ml_flush(raw_b, false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
-                push_line(sink, s, len, idx + i as i32, replace, arena.as_deref_mut());
+                let line = core::slice::from_raw_parts(s, len);
+                push_line(sink, line, idx + i as i32, replace, arena.as_deref_mut());
             }) {
                 return;
             }
         }
         for i in 0..n {
             memline::with_buf_line_cstr(live, start + i as i32, |line| {
-                let len = line.len() - 1;
                 push_line(
                     sink,
-                    line.as_ptr(),
-                    len,
+                    &line[..line.len() - 1],
                     idx + i as i32,
                     replace,
                     arena.as_deref_mut(),
@@ -400,7 +375,7 @@ fn collect_into(
 
 /// `n` lines of `b` from line `start` on, as strings in `arena`; a line break in a line is a NUL.
 pub fn collect(b: LiveBuffer<'_>, n: usize, start: i32, mut arena: Option<&mut Arena>) -> Array {
-    let mut sink = LineSink::with_room(ptr::null_mut(), n, arena.as_deref_mut());
+    let mut sink = LineSink::with_room(None, n, arena.as_deref_mut());
     collect_into(b.raw(), n, start, 0, true, &mut sink, arena);
     sink.into_array()
 }
@@ -435,13 +410,13 @@ pub(crate) fn get_lines(
     end: i64,
     strict: bool,
     mut arena: Option<&mut Arena>,
-    state: *mut c_void,
+    script: Option<&mut ScriptLines<'_>>,
     e: &mut Error,
 ) -> Array {
     let Some((b, start, size)) = lines_range(id, start, end, strict, e) else {
         return helpers::empty_array();
     };
-    let mut sink = LineSink::with_room(state, size, arena.as_deref_mut());
+    let mut sink = LineSink::with_room(script, size, arena.as_deref_mut());
     collect_into(b, size, start, 0, c != (1u64 << 63), &mut sink, arena);
     sink.into_array()
 }
@@ -453,9 +428,8 @@ fn get_text(
     sc: i64,
     er: i64,
     ec: i64,
-    _opts: *const u8,
     mut arena: Option<&mut Arena>,
-    state: *mut c_void,
+    script: Option<&mut ScriptLines<'_>>,
     e: &mut Error,
 ) -> Array {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -477,13 +451,13 @@ fn get_text(
     }
     let size = (er - sr + 1) as usize;
     let replace = c != (1u64 << 63);
-    let mut sink = LineSink::with_room(state, size, arena.as_deref_mut());
+    let mut sink = LineSink::with_room(script, size, arena.as_deref_mut());
     if sr == er {
         let line = helpers::text(b.raw(), sr, sc, ec, e);
         if e.kind != -1 {
             return helpers::empty_array();
         }
-        push_line(&mut sink, line.data, line.size, 0, replace, arena);
+        push_line(&mut sink, helpers::string_bytes(&line), 0, replace, arena);
         return sink.into_array();
     }
     let first = helpers::text(
@@ -498,8 +472,7 @@ fn get_text(
     }
     push_line(
         &mut sink,
-        first.data,
-        first.size,
+        helpers::string_bytes(&first),
         0,
         replace,
         arena.as_deref_mut(),
@@ -521,8 +494,7 @@ fn get_text(
     }
     push_line(
         &mut sink,
-        last.data,
-        last.size,
+        helpers::string_bytes(&last),
         size as i32 - 1,
         replace,
         arena,
@@ -1090,7 +1062,7 @@ pub(super) fn change_keymap(
     e: &mut Error,
 ) {
     let (callback, options) = match opts {
-        Some(opts) => (opts.take_callback(), Some(&*opts)),
+        Some(opts) => (mapping::take_keymap_callback(opts), Some(&*opts)),
         None => (None, None),
     };
     let buffer = helpers::find_buffer_live(id.unwrap_or(0), e);
@@ -1099,7 +1071,7 @@ pub(super) fn change_keymap(
         return;
     };
     let [mode, lhs, rhs] = texts.map(helpers::string_bytes);
-    let options = options.map(|options| (options, helpers::string_bytes(&options.description)));
+    let options = options.map(|options| (options, helpers::string_bytes(&options.desc)));
     let changed = mapping::modify_keymap(
         channel,
         &mut b,
@@ -1196,7 +1168,9 @@ fn delete(id: i32, opts: &DeleteOptions, e: &mut Error) {
     if e.kind != -1 {
         return;
     }
-    let result = { window::reovim_do_buffer_ext(opts.action(), 1i32, 1, b.number(), opts.flags()) };
+    let result = {
+        window::reovim_do_buffer_ext(delete_action(opts), 1i32, 1, b.number(), delete_flags(opts))
+    };
     if result == 0 {
         error(e, b"Failed to unload buffer.");
     }
@@ -1251,7 +1225,6 @@ fn set_mark(
     name_bytes: Option<&[u8]>,
     line: i64,
     col: i64,
-    _opts: *const u8,
     e: &mut Error,
 ) -> bool {
     let Some(b) = ensure_loaded_live(id, e) else {
@@ -1471,10 +1444,10 @@ entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,safe,(id:i32,e:&mut E
 entry!("nvim_buf_line_count",entry_nvim_buf_line_count,safe,(id:i32,e:&mut Error)->i64,count(id,e));
 entry_export!("nvim_buf_attach",entry_nvim_buf_attach,safe,(c:u64,id:i32,send:bool,opts:Option<&mut AttachOptions>,e:&mut Error)->bool,attach(c,id,send,opts,e));
 entry_export!("nvim_buf_detach",entry_nvim_buf_detach,safe,(c:u64,id:i32,e:&mut Error)->bool,detach(c,id,e));
-entry_export!("nvim_buf_get_lines",entry_nvim_buf_get_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:Option<&mut Arena>,state:*mut c_void,e:&mut Error)->Array,get_lines(c,id,start,end,strict,arena,state,e));
+entry_export!("nvim_buf_get_lines",entry_nvim_buf_get_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:Option<&mut Arena>,script:Option<&mut ScriptLines<'_>>,e:&mut Error)->Array,get_lines(c,id,start,end,strict,arena,script,e));
 entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_lines(c,id,start,end,strict,replacement,arena,e));
 entry!("nvim_buf_set_text",entry_nvim_buf_set_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_text(c,id,sr,sc,er,ec,replacement,arena,e));
-entry!("nvim_buf_get_text",entry_nvim_buf_get_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:Option<&mut Arena>,state:*mut c_void,e:&mut Error)->Array,get_text(c,id,sr,sc,er,ec,opts,arena,state,e));
+entry!("nvim_buf_get_text",entry_nvim_buf_get_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,_opts:&EmptyOptions,arena:Option<&mut Arena>,script:Option<&mut ScriptLines<'_>>,e:&mut Error)->Array,get_text(c,id,sr,sc,er,ec,arena,script,e));
 entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,safe,(id:i32,index:i64,e:&mut Error)->i64,offset(id,index,e));
 entry!("nvim_buf_get_var",entry_nvim_buf_get_var,safe,(id:i32,name:String,arena:Option<&mut Arena>,e:&mut Error)->Object,get_var(id,name,arena,e));
 entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,safe,(id:i32,e:&mut Error)->i64,tick(id,e));
@@ -1491,9 +1464,9 @@ entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,safe,(id:i32,name:String,e:&m
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     del_mark(id,name,name_bytes,e)
 });
-entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,safe,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:&mut Error)->bool,{
+entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,safe,(id:i32,name:String,line:i64,col:i64,_opts:&EmptyOptions,e:&mut Error)->bool,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
-    set_mark(id,name,name_bytes,line,col,opts,e)
+    set_mark(id,name,name_bytes,line,col,e)
 });
 entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,safe,(id:i32,name:String,arena:Option<&mut Arena>,e:&mut Error)->Array,{
     let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
@@ -1555,6 +1528,7 @@ pub fn buf_call_fn(
 
 #[cfg(test)]
 mod buffer_newline_safe_tests {
+    use super::{delete_action, delete_flags, take_callbacks};
     use super::{first_newline_before_nul, replace_newlines_before_nul, translate_nl_to_nul_into};
 
     #[test]
@@ -1627,9 +1601,9 @@ mod buffer_newline_safe_tests {
             force: true,
             unload: true,
         };
-        assert_eq!(unload_force.action(), 2);
+        assert_eq!(delete_action(&unload_force), 2);
         assert_eq!(
-            unload_force.flags(),
+            delete_flags(&unload_force),
             crate::value::window::FORCE_BUFFER_FLAG
         );
 
@@ -1638,8 +1612,8 @@ mod buffer_newline_safe_tests {
             force: false,
             unload: false,
         };
-        assert_eq!(wipe_noforce.action(), 4);
-        assert_eq!(wipe_noforce.flags(), 0);
+        assert_eq!(delete_action(&wipe_noforce), 4);
+        assert_eq!(delete_flags(&wipe_noforce), 0);
 
         assert_eq!(super::RETIRED_SCRATCH_LAYOUT, [56, 8]);
     }
@@ -1666,7 +1640,7 @@ mod buffer_newline_safe_tests {
             preview: false,
             engine: crate::script::ScriptEngine::Lua,
         };
-        opts.apply_to(&mut cb);
+        take_callbacks(&mut opts, &mut cb);
         assert_eq!(
             (cb.lines, cb.bytes, cb.tick, cb.detach, cb.reload),
             (11, -2, -2, 44, -2)

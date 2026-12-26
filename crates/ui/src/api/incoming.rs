@@ -116,7 +116,6 @@ callback!(reovim_api_indirect_reovim_unpacker_error,(error:*mut Error,kind:i32,t
 callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(&mut *error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{reovim_base::errors::E_CMDWIN.as_ptr().cast()};helpers::set_error(&mut *error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_switch_error,(error:*mut Error,handle:i32)->(),{helpers::set_error(&mut *error,0,format!("Failed to switch to window {handle}").as_bytes())});
-callback!(reovim_api_indirect_reovim_highlight_id_error,(error:*mut Error)->(),{helpers::set_error(&mut *error,1,b"Highlight id out of bounds")});
 callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{helpers::set_error(&mut *error,0,format!("Invalid attribute id: {id}").as_bytes())});
 callback!(reovim_api_indirect_reovim_hl_dictionary_error,(error:*mut Error,code:i32,key:*const u8,text:*const u8)->(),{match code{
 0=>helpers::invalid_cstr(&mut *error,c"highlight color",(!text.is_null()).then(||helpers::bytes(text)),0,true),

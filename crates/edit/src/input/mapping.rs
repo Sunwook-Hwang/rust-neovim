@@ -218,19 +218,8 @@ impl MapArguments {
         })
     }
 }
-#[repr(C)]
-pub struct KeymapOptions {
-    pub present: u64,
-    pub noremap: bool,
-    pub nowait: bool,
-    pub silent: bool,
-    pub script: bool,
-    pub expression: bool,
-    pub unique: bool,
-    pub callback: i32,
-    pub description: ApiString,
-    pub replace_keycodes: bool,
-}
+pub use reovim_state::script::keyset::KeyDict_keymap as KeymapOptions;
+use reovim_state::script::keyset::bits::keymap;
 pub(crate) const COMMAND_MAP: i32 = 275;
 pub(crate) const COMMAND_UNMAP: i32 = 500;
 pub(crate) const SPECIAL_HIGHLIGHT: i32 = 1;
@@ -241,9 +230,6 @@ const LUA_REF_NONE: i32 = -2;
 const REMAP_SCRIPT: i32 = -2;
 /// The flag of `replace_termcodes()` that keeps keys as they are.
 const NO_SIMPLIFY: i32 = 8;
-/// The bit of `KeymapOptions::present` for `desc`.
-const KEYMAP_HAS_DESCRIPTION: u64 = 1 << 1;
-const KEYMAP_HAS_CALLBACK: u64 = 1 << 8;
 const MAX_MAP_LHS_LEN: usize = 50;
 /// The longest left side that is parsed.
 const MAX_PARSED_LHS_LEN: usize = 255;
@@ -277,14 +263,12 @@ const API_OBJ_STRING: i32 = 4;
 
 const VAL_DICT: i32 = 5;
 
-impl KeymapOptions {
-    /// Takes the Lua function out of the options.
-    pub fn take_callback(&mut self) -> Option<LuaCallback> {
-        if self.present & KEYMAP_HAS_CALLBACK == 0 {
-            return None;
-        }
-        LuaCallback::take(&mut self.callback)
+/// Takes the Lua function out of the options.
+pub fn take_keymap_callback(options: &mut KeymapOptions) -> Option<LuaCallback> {
+    if !options.has(keymap::BIT_CALLBACK) {
+        return None;
     }
+    LuaCallback::take(&mut options.callback)
 }
 
 /// Formats byte slices sequentially into a bounded, NUL-terminated output buffer.
@@ -2397,10 +2381,10 @@ pub fn modify_keymap(
         args.noremap = options.noremap;
         args.silent = options.silent;
         args.script = options.script;
-        args.expression = options.expression;
+        args.expression = options.expr;
         args.unique = options.unique;
         args.replace_keycodes = options.replace_keycodes;
-        if options.present & KEYMAP_HAS_DESCRIPTION != 0 {
+        if options.has(keymap::BIT_DESC) {
             args.description = Some(c_text(description.to_vec()));
         }
     }

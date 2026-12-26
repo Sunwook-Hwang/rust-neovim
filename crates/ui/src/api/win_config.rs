@@ -1,5 +1,6 @@
 //! Window configuration parsing and layout ownership stay in one Rust boundary.
 #![allow(clippy::too_many_arguments)]
+use super::keydict_masks::win_config as key;
 use super::{extmark, helpers};
 use crate::{
     allocation::Arena,
@@ -21,37 +22,9 @@ use reovim_base::float_config::{
     Anchor, Border, BorderChunk, BorderText, FloatConfig, RelativeTo, SplitDir, TextAlign,
     TextPlace, WinStyle,
 };
+pub use reovim_state::script::keyset::KeyDict_win_config as Options;
 use std::ffi::CString;
 use std::rc::Rc;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Options {
-    pub present: u64,
-    pub external: bool,
-    pub fixed: bool,
-    pub focusable: bool,
-    pub footer: Object,
-    pub footer_pos: String,
-    pub hide: bool,
-    pub height: i64,
-    pub mouse: bool,
-    pub relative: String,
-    pub row: f64,
-    pub style: String,
-    pub noautocmd: bool,
-    pub vertical: bool,
-    pub win: i32,
-    pub width: i64,
-    pub zindex: i64,
-    pub anchor: String,
-    pub border: Object,
-    pub bufpos: Array,
-    pub col: f64,
-    pub split: String,
-    pub title: Object,
-    pub title_pos: String,
-    pub cmdline_offset: i64,
-}
 
 const fn empty_object() -> Object {
     Object {
@@ -86,117 +59,6 @@ const fn array_object(array: Array) -> Object {
     Object {
         kind: 5,
         data: ApiData { array },
-    }
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            present: 0,
-            external: false,
-            fixed: false,
-            focusable: false,
-            footer: empty_object(),
-            footer_pos: empty_string(),
-            hide: false,
-            height: 0,
-            mouse: false,
-            relative: empty_string(),
-            row: 0.0,
-            style: empty_string(),
-            noautocmd: false,
-            vertical: false,
-            win: 0,
-            width: 0,
-            zindex: 0,
-            anchor: empty_string(),
-            border: empty_object(),
-            bufpos: empty_array(),
-            col: 0.0,
-            split: empty_string(),
-            title: empty_object(),
-            title_pos: empty_string(),
-            cmdline_offset: 0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OptionKey {
-    External,
-    Fixed,
-    Focusable,
-    Footer,
-    FooterPos,
-    Hide,
-    Height,
-    Mouse,
-    Relative,
-    Row,
-    Style,
-    Noautocmd,
-    Vertical,
-    Win,
-    Width,
-    Zindex,
-    Anchor,
-    Border,
-    Bufpos,
-    Col,
-    Split,
-    Title,
-    TitlePos,
-    CmdlineOffset,
-}
-
-impl OptionKey {
-    const fn bit(self) -> u64 {
-        use super::keydict_masks::win_config as masks;
-        match self {
-            Self::External => masks::BIT_EXTERNAL,
-            Self::Fixed => masks::BIT_FIXED,
-            Self::Focusable => masks::BIT_FOCUSABLE,
-            Self::Footer => masks::BIT_FOOTER,
-            Self::FooterPos => masks::BIT_FOOTER_POS,
-            Self::Hide => masks::BIT_HIDE,
-            Self::Height => masks::BIT_HEIGHT,
-            Self::Mouse => masks::BIT_MOUSE,
-            Self::Relative => masks::BIT_RELATIVE,
-            Self::Row => masks::BIT_ROW,
-            Self::Style => masks::BIT_STYLE,
-            Self::Noautocmd => masks::BIT_NOAUTOCMD,
-            Self::Vertical => masks::BIT_VERTICAL,
-            Self::Win => masks::BIT_WIN,
-            Self::Width => masks::BIT_WIDTH,
-            Self::Zindex => masks::BIT_ZINDEX,
-            Self::Anchor => masks::BIT_ANCHOR,
-            Self::Border => masks::BIT_BORDER,
-            Self::Bufpos => masks::BIT_BUFPOS,
-            Self::Col => masks::BIT_COL,
-            Self::Split => masks::BIT_SPLIT,
-            Self::Title => masks::BIT_TITLE,
-            Self::TitlePos => masks::BIT_TITLE_POS,
-            Self::CmdlineOffset => masks::BIT__CMDLINE_OFFSET,
-        }
-    }
-}
-
-impl Options {
-    #[inline]
-    const fn has(&self, key: OptionKey) -> bool {
-        self.present & key.bit() != 0
-    }
-
-    #[inline]
-    fn mark(&mut self, key: OptionKey) {
-        self.present |= key.bit();
-    }
-
-    #[inline]
-    fn mark_all(&mut self, keys: &[OptionKey]) {
-        for &key in keys {
-            self.mark(key);
-        }
     }
 }
 
@@ -590,7 +452,7 @@ fn parse_config(
             invalid(e, c"relative", rel_bytes);
             return false;
         }
-        if !(o.has(OptionKey::Row) && o.has(OptionKey::Col)) && !o.has(OptionKey::Bufpos) {
+        if !(o.has(key::BIT_ROW) && o.has(key::BIT_COL)) && !o.has(key::BIT_BUFPOS) {
             required(e, c"'relative' requires 'row'/'col' or 'bufpos'");
             return false;
         }
@@ -601,7 +463,7 @@ fn parse_config(
             c.bufpos = None;
         }
     } else if !o.external {
-        if o.has(OptionKey::Vertical) || o.has(OptionKey::Split) {
+        if o.has(key::BIT_VERTICAL) || o.has(key::BIT_SPLIT) {
             split = true;
             c.external = false;
         } else if wp.is_none() {
@@ -609,15 +471,15 @@ fn parse_config(
             return false;
         }
     }
-    if o.has(OptionKey::Vertical) && !split {
+    if o.has(key::BIT_VERTICAL) && !split {
         conflict(e, c"vertical", c"floating windows");
         return false;
     }
-    if o.has(OptionKey::Split) && !split {
+    if o.has(key::BIT_SPLIT) && !split {
         conflict(e, c"split", c"floating windows");
         return false;
     }
-    if o.has(OptionKey::Split) {
+    if o.has(key::BIT_SPLIT) {
         let split_bytes = helpers::text_bytes(&o.split);
         if let Some(dir) = SplitDir::from_bytes(split_bytes) {
             c.split = dir;
@@ -626,7 +488,7 @@ fn parse_config(
             return false;
         }
     }
-    if o.has(OptionKey::Anchor) {
+    if o.has(key::BIT_ANCHOR) {
         if o.anchor.size == 0 {
             c.anchor = Anchor::Nw;
         }
@@ -638,21 +500,21 @@ fn parse_config(
             return false;
         }
     }
-    if o.has(OptionKey::Row) {
+    if o.has(key::BIT_ROW) {
         if !relative || split {
             generate_error(wp, c"row", e);
             return false;
         }
         c.row = o.row;
     }
-    if o.has(OptionKey::Col) {
+    if o.has(key::BIT_COL) {
         if !relative || split {
             generate_error(wp, c"col", e);
             return false;
         }
         c.col = o.col;
     }
-    if o.has(OptionKey::Bufpos) {
+    if o.has(key::BIT_BUFPOS) {
         if !relative || split {
             generate_error(wp, c"bufpos", e);
             return false;
@@ -662,14 +524,14 @@ fn parse_config(
             return false;
         };
         c.bufpos = Some(pos).filter(|place| place.line >= 0);
-        if !o.has(OptionKey::Row) {
+        if !o.has(key::BIT_ROW) {
             c.row = c.anchor.default_bufpos_row();
         }
-        if !o.has(OptionKey::Col) {
+        if !o.has(key::BIT_COL) {
             c.col = 0.0;
         }
     }
-    if o.has(OptionKey::Width) {
+    if o.has(key::BIT_WIDTH) {
         if o.width <= 0 {
             expect_bytes(e, c"width", c"positive Integer", None);
             return false;
@@ -679,7 +541,7 @@ fn parse_config(
         required(e, c"width");
         return false;
     }
-    if o.has(OptionKey::Height) {
+    if o.has(key::BIT_HEIGHT) {
         if o.height <= 0 {
             expect_bytes(e, c"height", c"positive Integer", None);
             return false;
@@ -689,7 +551,7 @@ fn parse_config(
         required(e, c"height");
         return false;
     }
-    if o.has(OptionKey::External) {
+    if o.has(key::BIT_EXTERNAL) {
         c.external = o.external;
         if relative && c.external {
             conflict(e, c"relative", c"external");
@@ -700,12 +562,12 @@ fn parse_config(
             return false;
         }
     }
-    if o.has(OptionKey::Win) && c.external {
+    if o.has(key::BIT_WIN) && c.external {
         conflict(e, c"win", c"external window");
         return false;
     }
     if relative_win
-        || (o.has(OptionKey::Win)
+        || (o.has(key::BIT_WIN)
             && !split
             && wp.is_some_and(LiveWindow::is_floating)
             && c.relative == RelativeTo::Win)
@@ -719,7 +581,7 @@ fn parse_config(
         }
         c.window = target.handle();
     } else {
-        if o.has(OptionKey::Win) {
+        if o.has(key::BIT_WIN) {
             if !split && !relative && wp.is_none_or(|wref| !wref.is_floating()) {
                 required(e, c"non-float with 'win' requires 'split' or 'vertical'");
                 return false;
@@ -730,14 +592,14 @@ fn parse_config(
             c.window = crate::value::window::host::curwin_live().map_or(0, LiveWindow::handle);
         }
     }
-    if o.has(OptionKey::Focusable) {
+    if o.has(key::BIT_FOCUSABLE) {
         c.focusable = o.focusable;
         c.mouse = o.focusable;
     }
-    if o.has(OptionKey::Mouse) {
+    if o.has(key::BIT_MOUSE) {
         c.mouse = o.mouse;
     }
-    if o.has(OptionKey::Zindex) {
+    if o.has(key::BIT_ZINDEX) {
         if split {
             conflict(e, c"zindex", c"non-float window");
             return false;
@@ -748,7 +610,7 @@ fn parse_config(
         }
         c.zindex = o.zindex as i32;
     }
-    if o.has(OptionKey::Title) {
+    if o.has(key::BIT_TITLE) {
         if split {
             conflict(e, c"title", c"non-float window");
             return false;
@@ -766,11 +628,11 @@ fn parse_config(
                 return false;
             }
         }
-    } else if o.has(OptionKey::TitlePos) {
+    } else if o.has(key::BIT_TITLE_POS) {
         required(e, c"'title' requires 'title_pos'");
         return false;
     }
-    if o.has(OptionKey::Footer) {
+    if o.has(key::BIT_FOOTER) {
         if split {
             conflict(e, c"footer", c"non-float window");
             return false;
@@ -788,11 +650,11 @@ fn parse_config(
                 return false;
             }
         }
-    } else if o.has(OptionKey::FooterPos) {
+    } else if o.has(key::BIT_FOOTER_POS) {
         required(e, c"'footer' requires 'footer_pos'");
         return false;
     }
-    if o.has(OptionKey::Border) {
+    if o.has(key::BIT_BORDER) {
         if split {
             conflict(e, c"border", c"non-float window");
             return false;
@@ -812,7 +674,7 @@ fn parse_config(
             return false;
         }
     }
-    if o.has(OptionKey::Style) {
+    if o.has(key::BIT_STYLE) {
         let style_bytes = helpers::text_bytes(&o.style);
         if let Some(style) = WinStyle::from_bytes(style_bytes) {
             c.style = style;
@@ -821,21 +683,21 @@ fn parse_config(
             return false;
         }
     }
-    if o.has(OptionKey::Noautocmd) {
+    if o.has(key::BIT_NOAUTOCMD) {
         if wp.is_some() && o.noautocmd != c.noautocmd {
             fail(e, 1, b"'noautocmd' cannot be changed on existing window");
             return false;
         }
         c.noautocmd = o.noautocmd;
     }
-    if o.has(OptionKey::Fixed) {
+    if o.has(key::BIT_FIXED) {
         c.fixed = o.fixed;
     }
-    if o.has(OptionKey::Hide) {
+    if o.has(key::BIT_HIDE) {
         c.hide = o.hide;
     }
-    if o.has(OptionKey::CmdlineOffset) {
-        c.cmdline_offset = Some(o.cmdline_offset as i32).filter(|&offset| offset < i32::MAX);
+    if o.has(key::BIT__CMDLINE_OFFSET) {
+        c.cmdline_offset = Some(o._cmdline_offset as i32).filter(|&offset| offset < i32::MAX);
     }
     true
 }
@@ -872,12 +734,12 @@ fn output_bordertext(
         BorderTextKind::Title => {
             out.title = text;
             out.title_pos = pos;
-            out.mark_all(&[OptionKey::Title, OptionKey::TitlePos]);
+            out.mark(key::BIT_TITLE | key::BIT_TITLE_POS);
         }
         BorderTextKind::Footer => {
             out.footer = text;
             out.footer_pos = pos;
-            out.mark_all(&[OptionKey::Footer, OptionKey::FooterPos]);
+            out.mark(key::BIT_FOOTER | key::BIT_FOOTER_POS);
         }
     }
 }
@@ -898,33 +760,24 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
     out.hide = cfg.hide;
     out.mouse = cfg.mouse;
     out.style = cstr_api_string(cfg.style.as_cstr());
-    out.mark_all(&[
-        OptionKey::Focusable,
-        OptionKey::External,
-        OptionKey::Hide,
-        OptionKey::Mouse,
-        OptionKey::Style,
-    ]);
+    out.mark(
+        key::BIT_FOCUSABLE | key::BIT_EXTERNAL | key::BIT_HIDE | key::BIT_MOUSE | key::BIT_STYLE,
+    );
     let floating = wref.is_floating();
     if floating {
         out.width = cfg.width as i64;
         out.height = cfg.height as i64;
-        out.mark_all(&[OptionKey::Width, OptionKey::Height]);
+        out.mark(key::BIT_WIDTH | key::BIT_HEIGHT);
         if !cfg.external {
             if cfg.relative == RelativeTo::Win {
                 out.win = cfg.window;
-                out.mark(OptionKey::Win);
+                out.mark(key::BIT_WIN);
             }
             out.anchor = cstr_api_string(cfg.anchor.as_cstr());
             out.row = cfg.row;
             out.col = cfg.col;
             out.zindex = cfg.zindex as i64;
-            out.mark_all(&[
-                OptionKey::Anchor,
-                OptionKey::Row,
-                OptionKey::Col,
-                OptionKey::Zindex,
-            ]);
+            out.mark(key::BIT_ANCHOR | key::BIT_ROW | key::BIT_COL | key::BIT_ZINDEX);
         }
         if !cfg.external
             && cfg.relative == RelativeTo::Win
@@ -932,7 +785,7 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
         {
             let items = [integer(place.line.into()), integer(place.col.into())];
             out.bufpos = helpers::arena_array_of(a.as_deref_mut(), &items);
-            out.mark(OptionKey::Bufpos);
+            out.mark(key::BIT_BUFPOS);
         }
         if let Some(border) = &cfg.border {
             let border_items: [Object; 8] = core::array::from_fn(|i| {
@@ -958,22 +811,22 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
         } else {
             out.border = string_object(cstr_api_string(c"none"));
         }
-        out.mark(OptionKey::Border);
+        out.mark(key::BIT_BORDER);
     } else if !cfg.external {
         out.width = wref.width() as i64;
         out.height = wref.height() as i64;
         out.split = cstr_api_string(split_dir(wref).as_cstr());
-        out.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Split]);
+        out.mark(key::BIT_WIDTH | key::BIT_HEIGHT | key::BIT_SPLIT);
     }
     out.relative = cstr_api_string(if floating && !cfg.external {
         cfg.relative.as_cstr()
     } else {
         c""
     });
-    out.mark(OptionKey::Relative);
+    out.mark(key::BIT_RELATIVE);
     if let Some(offset) = cfg.cmdline_offset {
-        out.cmdline_offset = offset.into();
-        out.mark(OptionKey::CmdlineOffset);
+        out._cmdline_offset = offset.into();
+        out.mark(key::BIT__CMDLINE_OFFSET);
     }
     out
 }
@@ -1065,7 +918,7 @@ fn open_window_inner(
     c: &mut FloatConfig,
     e: &mut Error,
 ) -> i32 {
-    let split = o.has(OptionKey::Split) || o.has(OptionKey::Vertical);
+    let split = o.has(key::BIT_SPLIT) || o.has(key::BIT_VERTICAL);
     let mut tab = reovim_base::live_state::current_tab();
     let curwin_ptr =
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
@@ -1102,7 +955,7 @@ fn open_window_inner(
             ) {
                 return 0;
             }
-            if o.has(OptionKey::Vertical) && !o.has(OptionKey::Split) {
+            if o.has(key::BIT_VERTICAL) && !o.has(key::BIT_SPLIT) {
                 c.split = SplitDir::resolve_vertical(
                     o.vertical,
                     None,
@@ -1206,8 +1059,8 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     let mut c = FloatConfig::clone(&wref.config());
     let old_style = c.style;
     let split = o.relative.size == 0
-        && !(o.has(OptionKey::External) && o.external)
-        && (o.has(OptionKey::Split) || o.has(OptionKey::Vertical) || was_split);
+        && !(o.has(key::BIT_EXTERNAL) && o.external)
+        && (o.has(key::BIT_SPLIT) || o.has(key::BIT_VERTICAL) || was_split);
     if !parse_config(Some(wref), o, &mut c, !was_split || split, e) {
         return;
     }
@@ -1253,7 +1106,7 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: FloatConfig, e: &mut Error
     let mut tab = window::win_find_tabpage(wref.raw());
     let mut parent = wref.raw();
     let mut parent_tab = tab;
-    if o.has(OptionKey::Win) {
+    if o.has(key::BIT_WIN) {
         let Some(parent_live) = helpers::find_window_live(c.window, e) else {
             return false;
         };
@@ -1332,10 +1185,10 @@ fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &FloatConfig, was_split: b
     let win = wref.as_ptr();
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
     unsafe {
-        if o.has(OptionKey::Width) {
+        if o.has(key::BIT_WIDTH) {
             window::win_setwidth_win(c.width, LiveWindowMut::from_raw(win));
         }
-        if o.has(OptionKey::Height) {
+        if o.has(key::BIT_HEIGHT) {
             window::win_setheight_win(c.height, LiveWindowMut::from_raw(win));
         }
     }
@@ -1349,8 +1202,8 @@ fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &FloatConfig, was_split: b
 fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut Error) -> bool {
     let win = wref.as_ptr();
     let was_split = !wref.is_floating();
-    let has_split = o.has(OptionKey::Split);
-    let vertical = o.has(OptionKey::Vertical);
+    let has_split = o.has(key::BIT_SPLIT);
+    let vertical = o.has(key::BIT_VERTICAL);
     let old = split_dir(wref);
     if vertical && !has_split {
         c.split = SplitDir::resolve_vertical(
@@ -1360,7 +1213,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
             crate::value::window::host::split_below_val(),
         );
     }
-    if (!vertical && !has_split) || (was_split && !o.has(OptionKey::Win) && old == c.split) {
+    if (!vertical && !has_split) || (was_split && !o.has(key::BIT_WIN) && old == c.split) {
         return resize_split(wref, o, c, was_split);
     }
     let mut parent = None;
@@ -1630,14 +1483,14 @@ mod tests {
     fn options_default_and_presence_bits_roundtrip() {
         let mut opts = Options::default();
         assert_eq!(opts.present, 0);
-        assert!(!opts.has(OptionKey::Width));
-        assert!(!opts.has(OptionKey::Border));
+        assert!(!opts.has(key::BIT_WIDTH));
+        assert!(!opts.has(key::BIT_BORDER));
 
-        opts.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Border]);
-        assert!(opts.has(OptionKey::Width));
-        assert!(opts.has(OptionKey::Height));
-        assert!(opts.has(OptionKey::Border));
-        assert!(!opts.has(OptionKey::Split));
+        opts.mark(key::BIT_WIDTH | key::BIT_HEIGHT | key::BIT_BORDER);
+        assert!(opts.has(key::BIT_WIDTH));
+        assert!(opts.has(key::BIT_HEIGHT));
+        assert!(opts.has(key::BIT_BORDER));
+        assert!(!opts.has(key::BIT_SPLIT));
     }
 
     #[test]

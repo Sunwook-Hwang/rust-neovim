@@ -26,47 +26,7 @@ pub mod core {
         pub global: bool,
     }
     pub mod dictionary {
-        use crate::script::api_object::{ApiDict, ApiObject, ApiString};
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct KeyHighlight {
-            pub present: u64,
-            pub altfont: bool,
-            pub blink: bool,
-            pub bold: bool,
-            pub conceal: bool,
-            pub dim: bool,
-            pub italic: bool,
-            pub nocombine: bool,
-            pub overline: bool,
-            pub reverse: bool,
-            pub standout: bool,
-            pub strikethrough: bool,
-            pub undercurl: bool,
-            pub underdashed: bool,
-            pub underdotted: bool,
-            pub underdouble: bool,
-            pub underline: bool,
-            pub default: bool,
-            pub cterm: ApiDict,
-            pub foreground: ApiObject,
-            pub fg: ApiObject,
-            pub background: ApiObject,
-            pub bg: ApiObject,
-            pub ctermfg: ApiObject,
-            pub ctermbg: ApiObject,
-            pub special: ApiObject,
-            pub sp: ApiObject,
-            pub link: i64,
-            pub link_global: i64,
-            pub fallback: bool,
-            pub blend: i64,
-            pub fg_indexed: bool,
-            pub bg_indexed: bool,
-            pub force: bool,
-            pub update: bool,
-            pub url: ApiString,
-        }
+        pub use crate::script::keyset::KeyDict_highlight as KeyHighlight;
     }
     pub mod retired {
         const KEYSET_OPTIDX: [u32; 32] = [

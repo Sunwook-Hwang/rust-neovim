@@ -14,6 +14,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_state::script::keyset::KeyDict_empty as EmptyOptions;
 const NIL: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
@@ -167,14 +168,7 @@ fn highlight(
         ns
     }
 }
-fn virtual_text(
-    b: i32,
-    mut source: i64,
-    line: i64,
-    chunks: Array,
-    _o: *const u8,
-    e: &mut Error,
-) -> i64 {
+fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error) -> i64 {
     let Some(buf) = helpers::find_buffer_live(b, e) else {
         return 0;
     };
@@ -276,7 +270,7 @@ fn get_slice(
         index(end).wrapping_add(i64::from(include_end)),
         false,
         a,
-        ptr::null_mut(),
+        None,
         e,
     )
 }
@@ -659,7 +653,7 @@ entry_export!(entry_nvim_execute_lua="nvim_execute_lua",safe,(code:String,args:A
 entry!(entry_nvim_buf_get_number="nvim_buf_get_number",safe,(id:i32,e:&mut Error)->i64,number(id,e));
 entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",safe,(b:i32,ns:i64,start:i64,end:i64,e:&mut Error)->(),clear(b,ns,start,end,e));
 entry!(entry_nvim_buf_add_highlight="nvim_buf_add_highlight",safe,(b:i32,ns:i64,name:String,line:i64,start:i64,end:i64,e:&mut Error)->i64,highlight(b,ns,name,line,start,end,e));
-entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",safe,(b:i32,source:i64,line:i64,chunks:Array,o:*const u8,e:&mut Error)->i64,virtual_text(b,source,line,chunks,o,e));
+entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",safe,(b:i32,source:i64,line:i64,chunks:Array,_o:&EmptyOptions,e:&mut Error)->i64,virtual_text(b,source,line,chunks,e));
 entry!(entry_nvim_get_hl_by_id="nvim_get_hl_by_id",safe,(id:i64,rgb:bool,a:Option<&mut Arena>,e:&mut Error)->Dict,hl_id(id,rgb,a,e));
 entry!(entry_nvim_get_hl_by_name="nvim_get_hl_by_name",safe,(name:String,rgb:bool,a:Option<&mut Arena>,e:&mut Error)->Dict,hl_name(name,rgb,a,e));
 entry_export!(entry_buffer_insert="buffer_insert",safe,(b:i32,line:i64,lines:Array,a:Option<&mut Arena>,e:&mut Error)->(),insert(b,line,lines,a,e));

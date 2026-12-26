@@ -4,6 +4,7 @@ use super::stack::{LuaStack, Stack};
 use crate::allocation::{self, Arena};
 use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::script::api_value::{ApiValue, ContentMut, content_mut, string_bytes};
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
 use crate::value::{self, TypedPayload, Value};
@@ -42,39 +43,6 @@ const USERDATA: i32 = 7;
 const FLOAT_OBJECT: i32 = 3;
 const ARRAY_OBJECT: i32 = 5;
 const DICT_OBJECT: i32 = 6;
-
-/// Typed representation of Neovim API object kind discriminants (`ApiObject::kind` / `KeyField::kind`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ApiKind {
-    Nil,
-    Boolean,
-    Integer,
-    Float,
-    String,
-    Array,
-    Dict,
-    LuaRef,
-    Handle,
-    ScriptRef,
-}
-
-impl ApiKind {
-    const fn from_raw(raw: i32) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Nil),
-            1 => Some(Self::Boolean),
-            2 => Some(Self::Integer),
-            3 => Some(Self::Float),
-            4 => Some(Self::String),
-            5 => Some(Self::Array),
-            6 => Some(Self::Dict),
-            7 => Some(Self::LuaRef),
-            8..=10 => Some(Self::Handle),
-            crate::script::api_object::SCRIPT_REF => Some(Self::ScriptRef),
-            _ => None,
-        }
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -324,16 +292,8 @@ pub(super) fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind:
     lua.raw_set(-3);
 }
 
-/// # Safety
-/// `text.data` must be readable for `text.size` bytes when `text.size > 0`.
-pub(crate) unsafe fn push_string(lua: LuaStack, text: ApiString, _flags: i32) {
-    let bytes = if text.size == 0 || text.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller provides a valid `ApiString` (`data` readable for `size` bytes when non-empty).
-        unsafe { core::slice::from_raw_parts(text.data, text.size) }
-    };
-    lua.push_bytes(bytes);
+pub(crate) fn push_string(lua: LuaStack, text: ApiString, _flags: i32) {
+    lua.push_bytes(string_bytes(&text));
 }
 
 pub(super) fn push_integer(lua: LuaStack, number: i64, _flags: i32) {
@@ -461,14 +421,6 @@ pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
     res
 }
 
-/// Pops the value on the top of the stack into a reference.
-pub(crate) fn pop_ref(lua: LuaStack) -> i32 {
-    // SAFETY: `lua.as_ptr()` is a live `lua_State*` with initialized global refs.
-    let reference = unsafe { executor::retired::nlua_ref_global(lua.as_ptr(), -1) };
-    lua.pop(1);
-    reference
-}
-
 pub(super) fn pop_handle_val(lua: LuaStack) -> Result<i32, ConvError> {
     let res = read_handle_at(lua, -1);
     lua.pop(1);
@@ -527,86 +479,74 @@ crate::foundations::layout!(
     }
 );
 
-/// # Safety
-/// `array.items` must be valid for `array.size` elements when `array.size > 0`.
-pub(crate) unsafe fn push_array(lua: LuaStack, array: ApiArray, flags: i32) {
-    lua.create_table(array.size as i32, 0);
-    if array.size == 0 || array.items.is_null() {
-        return;
-    }
-    // SAFETY: Caller provides a valid `ApiArray` with `array.size` initialized items.
-    unsafe {
-        for (index, item) in core::slice::from_raw_parts_mut(array.items, array.size)
-            .iter_mut()
-            .enumerate()
-        {
-            push_object(lua, item, flags);
-            lua.raw_seti(-2, (index as i32).wrapping_add(1));
+pub(crate) fn push_array(lua: LuaStack, array: ApiArray, flags: i32) {
+    push_container(lua, &mut array.into(), flags);
+}
+
+pub(crate) fn push_dict(lua: LuaStack, dict: ApiDict, flags: i32) {
+    push_container(lua, &mut dict.into(), flags);
+}
+
+fn push_container(lua: LuaStack, container: &mut ApiObject, flags: i32) {
+    match content_mut(container) {
+        ContentMut::Elements(elements) => {
+            lua.create_table(elements.len() as i32, 0);
+            for (index, element) in elements.iter_mut().enumerate() {
+                push_object(lua, element, flags);
+                lua.raw_seti(-2, (index as i32).wrapping_add(1));
+            }
         }
+        ContentMut::Pairs(pairs) => {
+            lua.create_table(0, pairs.len() as i32);
+            if pairs.is_empty() {
+                lua.push_empty_dict_ref();
+                lua.set_metatable(-2);
+            }
+            for pair in pairs {
+                push_string(lua, pair.key, flags);
+                push_object(lua, &mut pair.value, flags);
+                lua.raw_set(-3);
+            }
+        }
+        ContentMut::Scalar(_) => {}
     }
 }
 
-/// # Safety
-/// `dict.items` must be valid for `dict.size` pairs when `dict.size > 0`.
-pub(crate) unsafe fn push_dict(lua: LuaStack, dict: ApiDict, flags: i32) {
-    lua.create_table(0, dict.size as i32);
-    if dict.size == 0 || dict.items.is_null() {
-        lua.push_empty_dict_ref();
-        lua.set_metatable(-2);
-        return;
-    }
-    // SAFETY: Caller provides a valid `ApiDict` with `dict.size` initialized pairs.
-    unsafe {
-        for pair in core::slice::from_raw_parts_mut(dict.items, dict.size) {
-            push_string(lua, pair.key, flags);
-            push_object(lua, &mut pair.value, flags);
-            lua.raw_set(-3);
+/// Pushes `object`. With flag 1 nil is `nil` and not `vim.NIL`; with flag 2 the references in it
+/// belong to Lua afterwards.
+pub(crate) fn push_object(lua: LuaStack, object: &mut ApiObject, flags: i32) {
+    match ApiValue::decode(object) {
+        Some(ApiValue::Nil) if flags & 1 != 0 => lua.push_nil(),
+        Some(ApiValue::Nil) => lua.push_nil_ref(),
+        Some(ApiValue::Boolean(value)) => lua.push_bool(value),
+        Some(ApiValue::Integer(value)) => lua.push_number(value as f64),
+        Some(ApiValue::Float(value)) => push_float(lua, value, flags),
+        Some(ApiValue::String(value)) => push_string(lua, *value, flags),
+        Some(ApiValue::Array(_) | ApiValue::Dict(_)) => push_container(lua, object, flags),
+        Some(ApiValue::LuaRef(reference)) => {
+            lua.push_ref(reference);
+            if flags & 2 != 0 {
+                executor::retired::api_free_luaref(reference);
+                object.data.lua_ref = -2;
+            }
         }
-    }
-}
-
-/// # Safety
-/// `object` must point to a valid `ApiObject`.
-pub(crate) unsafe fn push_object(lua: LuaStack, object: *mut ApiObject, flags: i32) {
-    // SAFETY: Caller provides a valid `*mut ApiObject`.
-    unsafe {
-        match ApiKind::from_raw((*object).kind) {
-            Some(ApiKind::Nil) => {
-                if flags & 1 != 0 {
-                    lua.push_nil();
-                } else {
-                    lua.push_nil_ref();
-                }
-            }
-            Some(ApiKind::Boolean) => lua.push_bool((*object).data.boolean),
-            Some(ApiKind::Integer) => lua.push_number((*object).data.integer as f64),
-            Some(ApiKind::Float) => push_float(lua, (*object).data.floating, flags),
-            Some(ApiKind::String) => push_string(lua, (*object).data.string, flags),
-            Some(ApiKind::Array) => push_array(lua, (*object).data.array, flags),
-            Some(ApiKind::Dict) => push_dict(lua, (*object).data.dict, flags),
-            Some(ApiKind::LuaRef) => {
-                executor::retired::nlua_pushref(lua.as_ptr(), (*object).data.lua_ref);
-                if flags & 2 != 0 {
-                    executor::retired::api_free_luaref((*object).data.lua_ref);
-                    (*object).data.lua_ref = -2;
-                }
-            }
-            Some(ApiKind::Handle) => lua.push_number(f64::from((*object).data.integer as i32)),
-            Some(ApiKind::ScriptRef) => {
-                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&*object) {
-                    let owned_id = if flags & 2 != 0 {
-                        (*object).kind = 0;
-                        id
-                    } else {
-                        crate::script::copy_ref(engine, id)
-                    };
-                    push_script_ref_closure(lua, engine, owned_id);
-                } else {
-                    lua.push_nil();
-                }
-            }
-            None => {}
+        Some(ApiValue::Buffer(id) | ApiValue::Window(id) | ApiValue::Tabpage(id)) => {
+            lua.push_number(f64::from(id as i32));
         }
+        Some(ApiValue::ScriptRef(parts)) => {
+            if let Some((engine, id)) = parts {
+                let owned_id = if flags & 2 != 0 {
+                    object.kind = 0;
+                    id
+                } else {
+                    crate::script::copy_ref(engine, id)
+                };
+                push_script_ref_closure(lua, engine, owned_id);
+            } else {
+                lua.push_nil();
+            }
+        }
+        None => {}
     }
 }
 struct LuaScriptRef {
@@ -914,8 +854,7 @@ pub(crate) fn pop_object(
                     FUNCTION => {
                         if reference {
                             (*current.object).kind = 7;
-                            (*current.object).data.lua_ref =
-                                executor::retired::nlua_ref_global(lua.as_ptr(), -1);
+                            (*current.object).data.lua_ref = lua.global_ref_of_top();
                         } else {
                             write_conv_error(error, ConvError::UnsupportedType);
                         }
@@ -1210,7 +1149,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         let mut reference = crate::value::typval_retired::LUA_NOREF;
                         if lua.get_metatable(-1) {
                             lua.pop(1);
-                            reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
+                            reference = lua.global_ref_of_top();
                         }
                         let props = traverse(lua);
                         if let Some(parent_value) = find_recursive_parent(lua, &stack) {
@@ -1275,7 +1214,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         }
                     }
                     FUNCTION => {
-                        let reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
+                        let reference = lua.global_ref_of_top();
                         let name = userfunc::reovim_user_register_luafunc(reference);
                         let copy = crate::allocation::reovim_xstrdup(name);
                         (*current.value).set_payload(TypedPayload::Func(copy));
@@ -1391,7 +1330,7 @@ pub(crate) fn pop_keydict(
                     KeySlot::String(field) => *field = pop_string(lua, Some(arena), error),
                     KeySlot::Array(field) => *field = pop_array(lua, Some(arena), error),
                     KeySlot::Dict(field) => *field = pop_dict(lua, false, Some(arena), error),
-                    KeySlot::LuaRef(field) => *field = pop_ref(lua),
+                    KeySlot::LuaRef(field) => *field = lua.pop_global_ref(),
                     _ => {}
                 },
             }
@@ -1405,29 +1344,23 @@ pub(crate) fn pop_keydict(
 }
 
 /// Pushes a table of the keys that are set in `options`.
-///
-/// # Safety
-/// The strings and containers in `options` must be live.
-pub(crate) unsafe fn push_keydict(lua: LuaStack, options: &dyn KeyDict) {
+pub(crate) fn push_keydict(lua: LuaStack, options: &dyn KeyDict) {
     lua.create_table(0, 0);
     options.visit_set(&mut |name, value| {
         lua.push_cstr(name);
-        // SAFETY: the caller guarantees live values; the stack belongs to a live Lua state.
-        unsafe {
-            match value {
-                KeyValue::Object(mut object) => push_object(lua, &raw mut object, 0),
-                KeyValue::Boolean(value) => lua.push_bool(value),
-                KeyValue::Integer(value) | KeyValue::Highlight(value) => {
-                    lua.push_integer(value as isize);
-                }
-                KeyValue::Float(value) => lua.push_number(value),
-                KeyValue::String(value) => push_string(lua, value, 0),
-                KeyValue::Array(value) => push_array(lua, value, 0),
-                KeyValue::Dict(value) => push_dict(lua, value, 0),
-                KeyValue::LuaRef(id) => executor::retired::nlua_pushref(lua.as_ptr(), id),
-                KeyValue::Buffer(id) | KeyValue::Window(id) | KeyValue::Tabpage(id) => {
-                    lua.push_integer(id as isize);
-                }
+        match value {
+            KeyValue::Object(mut object) => push_object(lua, &mut object, 0),
+            KeyValue::Boolean(value) => lua.push_bool(value),
+            KeyValue::Integer(value) | KeyValue::Highlight(value) => {
+                lua.push_integer(value as isize);
+            }
+            KeyValue::Float(value) => lua.push_number(value),
+            KeyValue::String(value) => push_string(lua, value, 0),
+            KeyValue::Array(value) => push_array(lua, value, 0),
+            KeyValue::Dict(value) => push_dict(lua, value, 0),
+            KeyValue::LuaRef(id) => lua.push_ref(id),
+            KeyValue::Buffer(id) | KeyValue::Window(id) | KeyValue::Tabpage(id) => {
+                lua.push_integer(id as isize);
             }
         }
         lua.raw_set(-3);
@@ -1558,27 +1491,6 @@ mod tests {
             read_string_at(lua, 1).err(),
             Some(ConvError::ExpectedString)
         );
-    }
-
-    #[test]
-    fn api_kind_from_raw_maps_known_discriminants() {
-        assert_eq!(ApiKind::from_raw(0), Some(ApiKind::Nil));
-        assert_eq!(ApiKind::from_raw(1), Some(ApiKind::Boolean));
-        assert_eq!(ApiKind::from_raw(2), Some(ApiKind::Integer));
-        assert_eq!(ApiKind::from_raw(3), Some(ApiKind::Float));
-        assert_eq!(ApiKind::from_raw(4), Some(ApiKind::String));
-        assert_eq!(ApiKind::from_raw(5), Some(ApiKind::Array));
-        assert_eq!(ApiKind::from_raw(6), Some(ApiKind::Dict));
-        assert_eq!(ApiKind::from_raw(7), Some(ApiKind::LuaRef));
-        assert_eq!(ApiKind::from_raw(8), Some(ApiKind::Handle));
-        assert_eq!(ApiKind::from_raw(9), Some(ApiKind::Handle));
-        assert_eq!(ApiKind::from_raw(10), Some(ApiKind::Handle));
-        assert_eq!(
-            ApiKind::from_raw(crate::script::api_object::SCRIPT_REF),
-            Some(ApiKind::ScriptRef)
-        );
-        assert_eq!(ApiKind::from_raw(-1), None);
-        assert_eq!(ApiKind::from_raw(12), None);
     }
 
     #[test]

@@ -189,49 +189,8 @@ const fn empty_api_pair() -> ApiPair {
     }
 }
 
-const fn empty_key_highlight() -> KeyHighlight {
-    KeyHighlight {
-        present: 0,
-        altfont: false,
-        blink: false,
-        bold: false,
-        conceal: false,
-        dim: false,
-        italic: false,
-        nocombine: false,
-        overline: false,
-        reverse: false,
-        standout: false,
-        strikethrough: false,
-        undercurl: false,
-        underdashed: false,
-        underdotted: false,
-        underdouble: false,
-        underline: false,
-        default: false,
-        cterm: ApiDict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        },
-        foreground: empty_api_object(),
-        fg: empty_api_object(),
-        background: empty_api_object(),
-        bg: empty_api_object(),
-        ctermfg: empty_api_object(),
-        ctermbg: empty_api_object(),
-        special: empty_api_object(),
-        sp: empty_api_object(),
-        link: 0,
-        link_global: 0,
-        fallback: false,
-        blend: 0,
-        fg_indexed: false,
-        bg_indexed: false,
-        force: false,
-        update: false,
-        url: empty_api_string(),
-    }
+fn empty_key_highlight() -> KeyHighlight {
+    KeyHighlight::default()
 }
 
 pub(crate) const fn empty_callback() -> crate::value::Callback {

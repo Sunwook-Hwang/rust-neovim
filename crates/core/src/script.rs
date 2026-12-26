@@ -10,6 +10,7 @@ pub mod api_build;
 pub mod api_object;
 pub mod api_own;
 pub mod api_value;
+pub mod keyset;
 pub mod lua_abi;
 pub mod native;
 

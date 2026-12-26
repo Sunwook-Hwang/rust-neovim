@@ -1866,17 +1866,17 @@ entry!(remote_ui_disconnect,(id:u64,e:*mut ApiError,error_exit:bool)->(),disconn
 // C defines this only under EXITFREE;the unconditional export is unreferenced otherwise.
 entry!(remote_ui_free_all_mem,safe,()->(),free_all());
 entry!(remote_ui_wait_for_attach,safe,()->(),wait());
-entry!(nvim_ui_attach,(id:u64,width:i64,height:i64,options:Dict,e:*mut ApiError)->(),attach(id,width,height,options,&mut *e));
-entry!(ui_attach,(id:u64,width:i64,height:i64,rgb:bool,e:*mut ApiError)->(),legacy_attach(id,width,height,rgb,&mut *e));
-entry!(nvim_ui_set_focus,(id:u64,gained:bool,e:*mut ApiError)->(),focus(id,gained,&mut *e));
-entry!(nvim_ui_detach,(id:u64,e:*mut ApiError)->(),detach(id,&mut *e));
+entry!(nvim_ui_attach,safe,(id:u64,width:i64,height:i64,options:Dict,e:&mut ApiError)->(),attach(id,width,height,options,e));
+entry!(ui_attach,safe,(id:u64,width:i64,height:i64,rgb:bool,e:&mut ApiError)->(),legacy_attach(id,width,height,rgb,e));
+entry!(nvim_ui_set_focus,safe,(id:u64,gained:bool,e:&mut ApiError)->(),focus(id,gained,e));
+entry!(nvim_ui_detach,safe,(id:u64,e:&mut ApiError)->(),detach(id,e));
 entry!(remote_ui_connect,(id:u64,address:*mut u8,e:*mut ApiError)->(),connect(id,CStr::from_ptr(address.cast()),&mut *e));
 entry!(remote_ui_stop,safe,(ui:*mut RemoteUi)->(),stop(ui));
-entry!(nvim_ui_try_resize,(id:u64,width:i64,height:i64,e:*mut ApiError)->(),resize(id,width,height,&mut *e));
-entry!(nvim_ui_set_option,(id:u64,name:String,value:Object,e:*mut ApiError)->(),option(id,name,value,&mut *e));
-entry!(nvim_ui_try_resize_grid,(id:u64,grid:i64,width:i64,height:i64,e:*mut ApiError)->(),resize_grid(id,grid,width,height,&mut *e));
-entry!(nvim_ui_pum_set_height,(id:u64,height:i64,e:*mut ApiError)->(),popup_height(id,height,&mut *e));
-entry!(nvim_ui_pum_set_bounds,(id:u64,width:f64,height:f64,row:f64,col:f64,e:*mut ApiError)->(),popup_bounds(id,width,height,row,col,&mut *e));
+entry!(nvim_ui_try_resize,safe,(id:u64,width:i64,height:i64,e:&mut ApiError)->(),resize(id,width,height,e));
+entry!(nvim_ui_set_option,safe,(id:u64,name:String,value:Object,e:&mut ApiError)->(),option(id,name,value,e));
+entry!(nvim_ui_try_resize_grid,safe,(id:u64,grid:i64,width:i64,height:i64,e:&mut ApiError)->(),resize_grid(id,grid,width,height,e));
+entry!(nvim_ui_pum_set_height,safe,(id:u64,height:i64,e:&mut ApiError)->(),popup_height(id,height,e));
+entry!(nvim_ui_pum_set_bounds,safe,(id:u64,width:f64,height:f64,row:f64,col:f64,e:&mut ApiError)->(),popup_bounds(id,width,height,row,col,e));
 entry!(remote_ui_grid_clear,(ui:*mut RemoteUi,grid:i64)->(),grid_clear(&mut *ui,grid));
 entry!(remote_ui_grid_resize,(ui:*mut RemoteUi,grid:i64,width:i64,height:i64)->(),grid_resize(&mut *ui,grid,width,height));
 entry!(remote_ui_grid_scroll,(ui:*mut RemoteUi,grid:i64,top:i64,bottom:i64,left:i64,right:i64,rows:i64,cols:i64)->(),grid_scroll(&mut *ui,grid,top,bottom,left,right,rows,cols));
@@ -1899,7 +1899,7 @@ entry!(remote_ui_flush,(ui:*mut RemoteUi)->(),flush(&mut *ui));
 entry!(remote_ui_ui_send,(ui:*mut RemoteUi,content:String)->(),ui_send(&mut *ui,content));
 entry!(remote_ui_flush_pending_data,(ui:*mut RemoteUi)->(),pending(&mut *ui));
 entry!(remote_ui_event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->(),event(&mut *ui,CStr::from_ptr(name.cast()),args));
-entry!(nvim_ui_send,(id:u64,content:String,e:*mut ApiError)->(),broadcast(id,content,&mut *e));
+entry!(nvim_ui_send,safe,(id:u64,content:String,e:&mut ApiError)->(),broadcast(id,content,e));
 
 // Retired `ui_events_remote.generated.h` (gen_api_ui_events.lua over api/ui_events.in.h):
 // one `push_call` per non-`remote_impl`/non-`client_impl` event, args in declaration order.

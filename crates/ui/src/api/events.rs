@@ -14,26 +14,24 @@ fn log_error(channel: u64, _kind: i64, message: String) {
     crate::logging::log_bytes(4, c"reovim_api_event_log", 92, &text);
 }
 
-/// # Safety
-/// Retains the Neovim `nvim_error_event` entry point contract.
-pub unsafe extern "C" fn nvim_error_event(channel: u64, kind: i64, message: String) {
+/// `nvim_error_event()`.
+pub extern "C" fn nvim_error_event(channel: u64, kind: i64, message: String) {
     log_error(channel, kind, message);
 }
 
-/// # Safety
-/// Retains the Neovim `nvim_ui_term_event` entry point contract.
-pub unsafe extern "C-unwind" fn nvim_ui_term_event(
+/// `nvim_ui_term_event()`.
+pub extern "C-unwind" fn nvim_ui_term_event(
     _channel: u64,
     event: String,
     value: Object,
-    error: *mut Error,
+    error: &mut Error,
 ) {
     if helpers::text_bytes(&event) != b"termresponse" {
         return;
     }
     // SAFETY: Caller supplies a live `error` pointer and runs on the main thread.
     unsafe {
-        let Some(&response) = helpers::expect_string(&value, c"termresponse", &mut *error) else {
+        let Some(&response) = helpers::expect_string(&value, c"termresponse", error) else {
             return;
         };
         crate::value::expression::evaluator::vars::retired::set_vim_var_string(

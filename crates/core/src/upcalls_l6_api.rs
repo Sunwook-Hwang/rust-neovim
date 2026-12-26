@@ -131,7 +131,6 @@ unsafe extern "C-unwind" {
         keys: *const u8,
         flags: *const u8,
     );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error(error: E);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
         error: E,
         code: i32,

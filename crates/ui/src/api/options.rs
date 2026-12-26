@@ -1,4 +1,5 @@
 //! Option APIs own validation and temporary filetype-buffer restoration together.
+use super::keydict_masks::option;
 use super::{helpers, vim};
 use crate::{
     allocation::{self, Arena},
@@ -12,33 +13,7 @@ use core::{
     ptr,
 };
 use reovim_base::buffer_store::BufferNumber;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Options {
-    pub present: u64,
-    pub scope: String,
-    pub win: i32,
-    pub buf: i32,
-    pub filetype: String,
-}
-
-impl Options {
-    fn has_scope(&self) -> bool {
-        self.present & super::keydict_masks::option::BIT_SCOPE != 0
-    }
-
-    fn has_win(&self) -> bool {
-        self.present & super::keydict_masks::option::BIT_WIN != 0
-    }
-
-    fn has_buf(&self) -> bool {
-        self.present & super::keydict_masks::option::BIT_BUF != 0
-    }
-
-    fn has_filetype(&self) -> bool {
-        self.present & super::keydict_masks::option::BIT_FILETYPE != 0
-    }
-}
+pub use reovim_state::script::keyset::KeyDict_option as Options;
 
 fn parse_option_scope(scope: &[u8]) -> Option<i32> {
     match scope {
@@ -94,22 +69,22 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
     let mut scope = 0i32;
     let mut from = ptr::null_mut();
     let mut ft = None;
-    if o.has_scope() {
+    if o.has(option::BIT_SCOPE) {
         let Some(parsed) = parse_option_scope(helpers::text_bytes(&o.scope)) else {
             helpers::expect_cstr_bytes(e, c"scope", b"'local' or 'global'", None);
             return None;
         };
         flags = parsed;
     }
-    if o.has_filetype() {
+    if o.has(option::BIT_FILETYPE) {
         ft = Some(o.filetype.data.cast_const());
     }
-    if o.has_win() {
+    if o.has(option::BIT_WIN) {
         scope = 1;
         from = helpers::find_window_live(o.win, e)?.as_ptr();
     }
-    if o.has_buf() {
-        if o.has_scope() && flags == 1 {
+    if o.has(option::BIT_BUF) {
+        if o.has(option::BIT_SCOPE) && flags == 1 {
             fail(e, 1, b"cannot use both global 'scope' and 'buf'");
             return None;
         }
@@ -117,11 +92,13 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
         scope = 2;
         from = helpers::find_buffer_live(o.buf, e)?.as_ptr();
     }
-    if o.has_filetype() && (o.has_buf() || o.has_scope() || o.has_win()) {
+    if o.has(option::BIT_FILETYPE)
+        && (o.has(option::BIT_BUF) || o.has(option::BIT_SCOPE) || o.has(option::BIT_WIN))
+    {
         fail(e, 1, b"cannot use 'filetype' with 'scope', 'buf' or 'win'");
         return None;
     }
-    if o.has_win() && o.has_buf() {
+    if o.has(option::BIT_WIN) && o.has(option::BIT_BUF) {
         fail(e, 1, b"cannot use both 'buf' and 'win'");
         return None;
     }
@@ -312,11 +289,11 @@ fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
         *crate::api::helpers::helpers_hf::script() = saved;
     }
 }
-fn all(a: *mut Arena) -> Dict {
+fn all(a: Option<&mut Arena>) -> Dict {
     // SAFETY: Caller supplies a live arena pointer on the main thread.
-    unsafe { options::reovim_get_all_vimoptions(a.cast()) }
+    unsafe { options::reovim_get_all_vimoptions(helpers::arena_ptr(a).cast()) }
 }
-fn info(name: String, o: &Options, a: *mut Arena, e: &mut Error) -> Dict {
+fn info(name: String, o: &Options, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     let Some(v) = validate(o, &name, e) else {
         return helpers::empty_dict();
     };
@@ -340,7 +317,7 @@ fn info(name: String, o: &Options, a: *mut Arena, e: &mut Error) -> Dict {
             v.flags,
             b,
             win,
-            a.cast(),
+            helpers::arena_ptr(a).cast(),
             e,
         )
     }
@@ -350,51 +327,41 @@ use crate::autocmd::retired::do_filetype_autocmd;
 /// Stack scratch with the size and alignment of C `aco_save_T`.
 #[repr(C, align(8))]
 struct AcoSave([u8; 56]);
-/// # Safety
-/// Retains Neovim's `nvim_get_option_value` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
+pub extern "C-unwind" fn entry_nvim_get_option_value(
     name: String,
-    o: *const Options,
-    e: *mut Error,
+    o: &Options,
+    e: &mut Error,
 ) -> Object {
     let mut aco = AcoSave([0u8; 56]);
-    // SAFETY: `aco` is stack-owned with `aco_save_T` layout; caller upholds C-unwind ABI.
-    unsafe { get(name, &*o, &mut *e, &mut aco) }
+    get(name, o, e, &mut aco)
 }
-/// # Safety
-/// Retains Neovim's `nvim_set_option_value` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_set_option_value(
+pub extern "C-unwind" fn entry_nvim_set_option_value(
     id: u64,
     name: String,
     value: Object,
-    o: *const Options,
-    e: *mut Error,
+    o: &Options,
+    e: &mut Error,
 ) {
-    // SAFETY: Caller upholds Neovim's `nvim_set_option_value` C entry point contract.
-    unsafe { set(id, name, value, &*o, &mut *e) }
+    set(id, name, value, o, e)
 }
-/// # Safety
-/// Retains Neovim's `nvim_get_all_options_info` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_get_all_options_info(
-    a: *mut Arena,
-    _e: *mut Error,
+pub extern "C-unwind" fn entry_nvim_get_all_options_info(
+    a: Option<&mut Arena>,
+    _e: &mut Error,
 ) -> Dict {
     all(a)
 }
-/// # Safety
-/// Retains Neovim's `nvim_get_option_info2` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nvim_get_option_info2(
+pub extern "C-unwind" fn entry_nvim_get_option_info2(
     name: String,
-    o: *const Options,
-    a: *mut Arena,
-    e: *mut Error,
+    o: &Options,
+    a: Option<&mut Arena>,
+    e: &mut Error,
 ) -> Dict {
-    // SAFETY: Caller upholds Neovim's `nvim_get_option_info2` C entry point contract.
-    unsafe { info(name, &*o, a, &mut *e) }
+    info(name, o, a, e)
 }
 
 #[cfg(test)]
 mod options_api_safe_tests {
+    use super::option;
     use super::{AcoSave, Options, format_option_scope_mismatch, parse_option_scope};
 
     #[test]
@@ -424,10 +391,10 @@ mod options_api_safe_tests {
             buf: 1,
             filetype: empty_str,
         };
-        assert!(opts.has_scope());
-        assert!(opts.has_buf());
-        assert!(!opts.has_win());
-        assert!(!opts.has_filetype());
+        assert!(opts.has(option::BIT_SCOPE));
+        assert!(opts.has(option::BIT_BUF));
+        assert!(!opts.has(option::BIT_WIN));
+        assert!(!opts.has(option::BIT_FILETYPE));
         assert_eq!(core::mem::size_of::<AcoSave>(), 56);
         assert_eq!(core::mem::align_of::<AcoSave>(), 8);
     }

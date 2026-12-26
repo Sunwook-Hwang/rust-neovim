@@ -21,56 +21,8 @@ pub struct KeyTerm {
     pub overline: bool,
     pub nocombine: bool,
 }
-pub(super) const fn empty_key_highlight() -> KeyHighlight {
-    let empty_obj = ApiObject {
-        kind: 0,
-        data: ApiData { integer: 0 },
-    };
-    KeyHighlight {
-        present: 0,
-        altfont: false,
-        blink: false,
-        bold: false,
-        conceal: false,
-        dim: false,
-        italic: false,
-        nocombine: false,
-        overline: false,
-        reverse: false,
-        standout: false,
-        strikethrough: false,
-        undercurl: false,
-        underdashed: false,
-        underdotted: false,
-        underdouble: false,
-        underline: false,
-        default: false,
-        cterm: ApiDict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        },
-        foreground: empty_obj,
-        fg: empty_obj,
-        background: empty_obj,
-        bg: empty_obj,
-        ctermfg: empty_obj,
-        ctermbg: empty_obj,
-        special: empty_obj,
-        sp: empty_obj,
-        link: 0,
-        link_global: 0,
-        fallback: false,
-        blend: 0,
-        fg_indexed: false,
-        bg_indexed: false,
-        force: false,
-        update: false,
-        url: ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        },
-    }
+pub(super) fn empty_key_highlight() -> KeyHighlight {
+    KeyHighlight::default()
 }
 
 const FLAG_NAMES: [&::core::ffi::CStr; 19] = [
@@ -123,7 +75,7 @@ fn apply_highlight_flags(mut mask: i32, dict: &KeyHighlight, rgb: bool) -> i32 {
         dict.fg_indexed,
         dict.bg_indexed,
         dict.nocombine,
-        dict.default,
+        dict.default_,
     ];
     for (i, on) in values.into_iter().enumerate() {
         if (!rgb && matches!(i, 15 | 16)) || dict.present & super::retired::MASKS[i] == 0 {
@@ -743,7 +695,7 @@ mod tests {
     fn empty_key_highlight_key_term_default_and_recursive_guard_safe() {
         let kh = empty_key_highlight();
         assert_eq!(kh.present, 0);
-        assert!(!kh.bold && !kh.fallback && !kh.default);
+        assert!(!kh.bold && !kh.fallback && !kh.default_);
         assert_eq!((kh.link, kh.link_global, kh.blend), (0, 0, 0));
         assert!(kh.cterm.items.is_null());
         assert_eq!(kh.cterm.size, 0);

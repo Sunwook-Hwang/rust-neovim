@@ -345,11 +345,12 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                 && let Some((exported, rust_name, abi)) =
                     try_parse_api_macro_call(trimmed, &macro_abis)
             {
+                let params = macro_entry_params(&lines[i..]).unwrap_or_default();
                 index.fns.entry(exported).or_insert(FnSymbol {
                     mod_path: mod_path.to_owned(),
                     rust_name,
                     abi,
-                    params: Vec::new(),
+                    params,
                     ret: String::new(),
                 });
             } else if let Some((exported, fn_sym)) = try_parse_option_cb_reexport(trimmed, mod_path)
@@ -577,6 +578,19 @@ fn try_parse_pub_const_static<'a>(
 
 /// The text after `extern "` of a visible function, `unsafe` or safe: a safe callback has the
 /// same type in the generated tables.
+/// The parameter types of the entry that starts at `lines`: `entry!("name", name, (a: T, b: U) -> R, body)`.
+fn macro_entry_params(lines: &[&str]) -> Option<Vec<String>> {
+    let text = lines.iter().take(40).copied().collect::<Vec<_>>().join(" ");
+    let args = &text[text.find("!(")? + 2..];
+    let list = &args[args.find('(')? + 1..];
+    let mut depth = 1i32;
+    let end = list.find(|c: char| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0
+    })?;
+    parse_param_types(&list[..end])
+}
+
 fn strip_extern_fn(trimmed: &str) -> Option<&str> {
     let rest = trimmed
         .strip_prefix("pub(crate) ")

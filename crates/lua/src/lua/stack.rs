@@ -67,7 +67,7 @@ impl<T: Copy> Stack<T> {
 
 use super::converter::State;
 use super::converter::executor::retired::{
-    nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref,
+    nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref, nlua_ref_global,
 };
 use crate::ffi::luajit::{
     lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_dump, lua_error,
@@ -378,6 +378,21 @@ impl LuaStack {
     pub(crate) fn push_ref(self, reference: i32) {
         // SAFETY: `self.0` is a live `lua_State*`; it has nil for a reference that is not in use.
         unsafe { nlua_pushref(self.0, reference) };
+    }
+
+    /// A counted reference of the global state to the value on the top of the stack.
+    #[inline]
+    pub(crate) fn global_ref_of_top(self) -> i32 {
+        // SAFETY: `self.0` is a live `lua_State*`; an empty stack gives a reference to nil.
+        unsafe { nlua_ref_global(self.0, -1) }
+    }
+
+    /// Pops the value on the top of the stack into a counted reference of the global state.
+    #[inline]
+    pub(crate) fn pop_global_ref(self) -> i32 {
+        let reference = self.global_ref_of_top();
+        self.pop(1);
+        reference
     }
 
     #[inline]

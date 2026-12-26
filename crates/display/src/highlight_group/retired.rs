@@ -3333,7 +3333,6 @@ pub(super) mod host_fns {
         reovim_highlight_source_line as source_line,
         reovim_highlight_sourcing_named as sourcing_named,
     };
-    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as id_error;
     #[inline(always)]
     pub(crate) fn numbers_8() -> &'static [i32] {
         &color_numbers_8
@@ -3437,18 +3436,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
         globals_retired::Columns.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn get_fields() -> [usize; 4] {
-        [32, 33, 16, 8]
-    }
-    #[inline(always)]
-    pub(crate) fn get_keys() -> usize {
-        0
-    }
-    #[inline(always)]
-    pub(crate) fn get_masks() -> [u64; 4] {
-        [1u64 << 2, 1u64 << 4, 1u64 << 3, 1u64 << 1]
     }
     #[inline(always)]
     pub(crate) fn active_namespace() -> usize {

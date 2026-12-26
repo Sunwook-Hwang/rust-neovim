@@ -37,6 +37,22 @@ pub struct ApiError {
     pub kind: i32,
     pub message: *mut u8,
 }
+impl Default for ApiArray {
+    fn default() -> Self {
+        super::api_build::empty_array()
+    }
+}
+impl Default for ApiDict {
+    fn default() -> Self {
+        empty_dict()
+    }
+}
+/// The nil value.
+impl Default for ApiObject {
+    fn default() -> Self {
+        super::api_build::nil()
+    }
+}
 impl From<ApiArray> for ApiObject {
     fn from(array: ApiArray) -> Self {
         super::api_build::array(array)

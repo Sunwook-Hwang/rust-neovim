@@ -24,10 +24,7 @@ use crate::{
 use core::{cell::Cell, ffi::CStr, ptr};
 use reovim_features::safe_facade::TypvalRef;
 
-#[repr(C)]
-pub struct ExecOptions {
-    pub output: bool,
-}
+pub use reovim_state::script::keyset::KeyDict_exec_opts as ExecOptions;
 
 fn array(a: Array) -> Object {
     Object {

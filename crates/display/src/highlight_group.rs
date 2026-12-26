@@ -1,5 +1,6 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
 pub mod boundary;
+use reovim_state::script::{api_build::Slots, api_object::ApiPair, keyset::KeyDict_get_highlight};
 use reovim_storage::highlight_init_tables as init_tables;
 pub mod retired;
 use crate::garray::{self, GArray};
@@ -2015,73 +2016,60 @@ pub extern "C" fn current_final_id(mut id: i32) -> i32 {
     final_id(&mut ns, &mut id);
     id
 }
-/// # Safety
-/// Options follow the native get_highlight keyset; error and arena are native-owned.
-pub unsafe extern "C" fn reovim_ns_get_hl_defs(
+/// `nvim_get_hl()`: the definitions of one group, or of every group of `namespace`.
+pub fn get_highlight_definitions(
     namespace: i32,
-    options: *const u8,
-    arena: *mut crate::script::api_object::UiArena,
-    error: *mut crate::decoration::ApiError,
+    options: &KeyDict_get_highlight,
+    mut arena: Option<&mut crate::allocation::Arena>,
+    error: &mut crate::decoration::ApiError,
 ) -> crate::decoration::ApiDict {
-    // SAFETY: `options` follows the native get_highlight keyset, and `arena`/`error` are valid native pointers.
-    unsafe {
-        let keys = *options.add(host::get_keys()).cast::<u64>();
-        let link =
-            keys & host::get_masks()[0] == 0 || *options.add(host::get_fields()[0]).cast::<bool>();
-        let mut id = -1;
-        if keys & host::get_masks()[2] != 0 {
-            let create = keys & host::get_masks()[1] == 0
-                || *options.add(host::get_fields()[1]).cast::<bool>();
-            let name = *options
-                .add(host::get_fields()[2])
-                .cast::<crate::decoration::ApiString>();
-            id = if create {
-                check_group(core::slice::from_raw_parts(name.data, name.size))
-            } else {
-                lookup(name.data, name.size)
-            };
-            if id == 0 && !create {
-                return empty_dict();
-            }
-        } else if keys & host::get_masks()[3] != 0 {
-            id = *options.add(host::get_fields()[3]).cast::<i64>() as i32;
-        }
-        if id != -1 {
-            if id < 1 || id > host::groups_len() {
-                host::id_error(error);
-                return empty_dict();
-            }
-            let mut dict = empty_dict();
-            group_dict(
-                &mut dict,
-                namespace,
-                if link { id } else { current_final_id(id) },
-                arena.as_mut(),
-            );
-            return dict;
-        }
-        if (*error).kind != -1 {
+    use reovim_state::script::{api_value::string_bytes, keyset::bits::get_highlight as key};
+    let link = !options.has(key::BIT_LINK) || options.link;
+    let mut id = -1;
+    if options.has(key::BIT_NAME) {
+        let name = string_bytes(&options.name);
+        let create = !options.has(key::BIT_CREATE) || options.create;
+        id = if create {
+            check_group(name)
+        } else {
+            lookup_slice(name)
+        };
+        if id == 0 && !create {
             return empty_dict();
         }
-        let mut result = host::make_dict(arena.as_mut(), host::groups_len() as usize);
-        let mut i = 1;
-        while i <= host::groups_len() {
-            let mut dict = empty_dict();
-            if group_dict(&mut dict, namespace, i, arena.as_mut()) {
-                let id = if link { i } else { current_final_id(i) };
-                put_dict(
-                    &mut result,
-                    core::ffi::CStr::from_ptr(host::get_group(id - 1).name.cast()),
-                    crate::decoration::ApiObject {
-                        kind: 6,
-                        data: crate::decoration::ApiData { dict },
-                    },
-                );
-            }
-            i += 1;
-        }
-        result
+    } else if options.has(key::BIT_ID) {
+        id = options.id as i32;
     }
+    if id != -1 {
+        if id < 1 || id > host::groups_len() {
+            crate::script::api_own::set_error(error, 1, b"Highlight id out of bounds");
+            return empty_dict();
+        }
+        let mut dict = empty_dict();
+        group_dict(
+            &mut dict,
+            namespace,
+            if link { id } else { current_final_id(id) },
+            arena.as_deref_mut(),
+        );
+        return dict;
+    }
+    if error.kind != -1 {
+        return empty_dict();
+    }
+    let mut result = Slots::pairs(arena.as_deref_mut(), host::groups_len() as usize);
+    for i in 1..=host::groups_len() {
+        let mut dict = empty_dict();
+        if group_dict(&mut dict, namespace, i, arena.as_deref_mut()) {
+            let id = if link { i } else { current_final_id(i) };
+            let (data, size) = host::group_name_ptr_len(id - 1);
+            result.push(ApiPair {
+                key: crate::decoration::ApiString { data, size },
+                value: dict.into(),
+            });
+        }
+    }
+    result.into_dict()
 }
 fn ends_command(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
