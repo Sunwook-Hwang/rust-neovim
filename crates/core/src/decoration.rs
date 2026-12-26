@@ -72,6 +72,8 @@ impl From<InlineHighlight> for SignHighlight {
 pub struct InlineMarks {
     pub row: i32,
     pub iterator: reovim_base::marktree::Iter,
+    /// The column of the mark at which `iterator` stands, `i32::MAX` after the last one.
+    pub col: i32,
 }
 
 pub struct CharacterSizeContext<'w> {

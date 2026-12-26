@@ -34,6 +34,12 @@ const C_SIZE: usize = 12_752;
 /// one way to a state is [`LiveBuffer::with_state`].
 const STATE: FieldOffset<BufferTag, Option<&'static BufferState>> = FieldOffset::new(1592);
 
+/// What [`LiveBufferMut::with_extmarks_mut`] left in the mark tree: how many keys, and how many marks
+/// of each kind. They stand in the buffer, in the place of nvim's `b_marktree`, because each drawn or
+/// counted line asks whether there are any.
+const MARK_KEYS: FieldOffset<BufferTag, u32> = FieldOffset::new(12504);
+const MARK_KINDS: FieldOffset<BufferTag, [u32; META_COUNT]> = FieldOffset::new(12508);
+
 /// The state that lists a window in [`BufferState::windows`], behind [`win::IS_LISTED`]. Written with
 /// that list and nowhere else.
 const SHOWN_IN: FieldOffset<WindowTag, Option<&'static BufferState>> =
@@ -196,15 +202,13 @@ impl LiveBuffer<'_> {
 
     /// How many extended marks of each kind of `marktree::META_FLAGS` the buffer has.
     #[inline]
-    #[track_caller]
     pub fn extmark_meta(self) -> [u32; META_COUNT] {
-        self.with_extmarks(|marks| marks.tree.meta())
+        self.read(MARK_KINDS)
     }
 
     #[inline]
-    #[track_caller]
     pub fn has_extmarks(self) -> bool {
-        self.with_extmarks(|marks| !marks.tree.is_empty())
+        self.read(MARK_KEYS) != 0
     }
 
     /// The change list, oldest entry first. The marks still belong to the buffer.
@@ -396,8 +400,14 @@ impl LiveBufferMut<'_> {
     #[inline]
     #[track_caller]
     pub fn with_extmarks_mut<R>(&mut self, change: impl FnOnce(&mut Extmarks) -> R) -> R {
-        self.as_ref()
-            .with_state(|state| change(&mut state.extmarks.borrow_mut()))
+        let (result, keys, kinds) = self.as_ref().with_state(|state| {
+            let mut marks = state.extmarks.borrow_mut();
+            let result = change(&mut marks);
+            (result, marks.tree.len(), marks.tree.meta())
+        });
+        self.write(MARK_KEYS, keys as u32);
+        self.write(MARK_KINDS, kinds);
+        result
     }
 
     #[track_caller]

@@ -423,9 +423,12 @@ pub(crate) fn reovim_win_line(
                 }
             }
             // On a decorated line, only while the attribute of the last drawn text column holds
-            // (`decor_redraw_col` would return it unchanged): the run then repeats it.
+            // (`decor_redraw_col` would return it unchanged): the run then repeats it. No other inline
+            // text starts in these columns.
             let decor_idle = !has_decor
-                || (!inline && !area.recheck && position.offset_from(text) as i32 <= decor_run_end);
+                || (!(*line).draws_inline_text()
+                    && !area.recheck
+                    && position.offset_from(text) as i32 <= decor_run_end);
             if !end_check
                 && !draw_columns
                 && !plain_extra

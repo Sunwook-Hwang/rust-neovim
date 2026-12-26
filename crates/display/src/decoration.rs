@@ -1,5 +1,5 @@
 //! Decoration callbacks retain native allocation and reacquire providers after Lua calls.
-use crate::marktree::{Iter, Key, Pair, Tree, iterator::*};
+use crate::marktree::{Iter, Key, KindFilter, Pair, Tree, iterator::*, lookup_key};
 use crate::script::{
     Call, Keep,
     api_own::{OwnedError, OwnedObject},
@@ -165,7 +165,7 @@ fn native_vec_slice<T>(vec: &NativeVec<T>) -> &[T] {
 
 /// `LUA_NOREF`
 pub use crate::decoration_table::{
-    ExtDecor, decor_free, decor_put, for_each_decor_item, with_ext_decor,
+    ExtDecor, decor_free, decor_put, for_each_decor_item, with_decor_table, with_ext_decor,
 };
 use reovim_base::arena::WindowId;
 pub use reovim_state::decoration::{
@@ -1183,6 +1183,12 @@ impl MarkAttrs {
         let Some(asked) = &self.asked else {
             return reovim_group_syn_id2attr(group);
         };
+        self.next_of(asked, group)
+    }
+
+    #[inline(never)]
+    fn next_of(&self, asked: &[(i32, i32)], group: i32) -> i32 {
+        use crate::highlight_group::boundary::reovim_group_syn_id2attr;
         let next = self.next.get();
         let mut found = asked.get(next).filter(|(id, _)| *id == group);
         self.next.set(next + usize::from(found.is_some()));
@@ -1329,9 +1335,8 @@ fn add_highlight(
         insert_range(state, range(attr, kind));
     }
 }
-/// Adds the ranges of the mark `mark`, which ends at `end`.
-fn add_mark(state: &mut DecorState, mark: &Key, end: MarkPos, attrs: &MarkAttrs) {
-    let start = mark.pos;
+/// Adds the ranges of the mark `mark` from `start` to `end`.
+fn add_mark(state: &mut DecorState, mark: &Key, start: MarkPos, end: MarkPos, attrs: &MarkAttrs) {
     let name = (mark.namespace, mark.id);
     match mark.decor {
         InlineDecoration::Ext(id) => {
@@ -1416,7 +1421,7 @@ fn redraw_start(
             if mark.flags & MARK_INVALID != 0 || mark.flags & MARK_DECOR == 0 {
                 continue;
             }
-            add_mark(state, mark, pair.end, attrs);
+            add_mark(state, mark, mark.pos, pair.end, attrs);
         }
         state.next_row = next_row(tree, &state.iterator);
         true
@@ -1671,17 +1676,16 @@ fn redraw_col(
                 &mut state.iterator,
             );
         }
-        while let Some(pos) = itr_pos(tree, &state.iterator) {
+        while let Some((mark, pos)) = itr_key(tree, &state.iterator) {
             if pos.row > row {
                 break;
             } else if pos.row == row && pos.col > col {
                 col_last = col_last.min(pos.col - 1);
                 break;
             }
-            let mark = itr_current(tree, &state.iterator);
-            if drawn_from(&mark, window) {
-                let end = marktree_get_altpos(tree, &mark, None);
-                add_mark(state, &mark, end, attrs);
+            if drawn_from(mark, window) {
+                let end = itr_alt(tree, &state.iterator).map_or(pos, |end| end.pos);
+                add_mark(state, mark, pos, end, attrs);
             }
             itr_next(tree, &mut state.iterator);
         }
@@ -1845,10 +1849,12 @@ pub fn decor_redraw_eol(window: LiveWindow<'_>, attr: &mut i32, col: i32) -> boo
         virtual_pos
     })
 }
-const CONCEAL_FILTER: [u32; 5] = [0, 0, 0, 0, u32::MAX];
-const SIGN_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
-const SIGN_TEXT_FILTER: [u32; 5] = [0, 0, 0, u32::MAX, 0];
-const LINES_FILTER: [u32; 5] = [0, u32::MAX, 0, 0, 0];
+const CONCEAL_FILTER: KindFilter = KindFilter::new([0, 0, 0, 0, u32::MAX]);
+const SIGN_FILTER: KindFilter = KindFilter::new([0, 0, u32::MAX, u32::MAX, 0]);
+const SIGN_TEXT_FILTER: KindFilter = KindFilter::new([0, 0, 0, u32::MAX, 0]);
+const LINES_FILTER: KindFilter = KindFilter::new([0, u32::MAX, 0, 0, 0]);
+/// The flag of virtual lines that stand above their mark.
+const VIRT_LINES_ABOVE: u8 = 4;
 /// Whether an extmark or a provider conceals line `row` (from 0) of `window`. Without
 /// `check_cursor` the cursor line of the current window counts as shown when 'concealcursor' says so.
 #[inline]
@@ -2037,12 +2043,11 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
                 take(&pair.start, false);
             }
             marktree_itr_step_out_filter(tree, &mut iterator, &SIGN_FILTER);
-            while !iterator.is_end(tree) {
-                let mark = itr_current(tree, &iterator);
-                if mark.pos.row != row {
+            while let Some((mark, pos)) = itr_key(tree, &iterator) {
+                if pos.row != row {
                     break;
                 }
-                take(&mark, true);
+                take(mark, true);
                 itr_next_filter(tree, &mut iterator, row + 1, 0, &SIGN_FILTER);
             }
         });
@@ -2194,57 +2199,85 @@ fn virt_lines_of_marks(
     mut lines: Option<&mut Vec<ShownLine>>,
     apply_folds: bool,
 ) -> i32 {
-    let mut iterator = Iter::default();
-    let first = buffer.with_extmarks(|marks| {
-        let first = (start - 1).max(0);
-        itr_get_filter(&marks.tree, first, 0, end, 0, &LINES_FILTER, &mut iterator)
-            .then(|| itr_current(&marks.tree, &iterator))
-    });
     debug_assert!(start >= 0);
     let mut count = 0;
-    let mut next = first;
-    while let Some(mark) = next {
-        if mark.flags & MARK_INVALID == 0
-            && crate::decoration_retired::is_namespace_visible(mark.namespace, win)
-            && let InlineDecoration::Ext(id) = mark.decor
-            && let Some(Some(vt)) = with_ext_decor(id, |ext| ext.lines.clone())
+    let mut show = |vt: &Rc<VirtText>| {
+        let shown = vt.lines.len();
+        count += shown as i32;
+        if vt.flags & VIRT_LINES_ABOVE == 0
+            && let Some(below) = below.as_deref_mut()
         {
-            let above = vt.flags & 4 != 0;
-            let row = mark.pos.row;
-            let draw_row = row + i32::from(!above);
-            if draw_row >= start
-                && draw_row < end
-                && (!apply_folds
-                    || !(crate::decoration_retired::has_folding(win, row + 1)
-                        || conceal_line(win, row, false)))
-            {
-                let shown = vt.lines.len();
-                count += shown as i32;
-                if !above && let Some(below) = below.as_deref_mut() {
-                    *below += shown as i32;
-                }
-                if let Some(lines) = lines.as_deref_mut() {
-                    lines.extend((0..shown).map(|index| ShownLine {
-                        text: vt.clone(),
-                        index,
-                    }));
-                }
-            }
+            *below += shown as i32;
         }
-        // 'foldexpr' and the providers can have changed the marks.
+        if let Some(lines) = lines.as_deref_mut() {
+            lines.extend((0..shown).map(|index| ShownLine {
+                text: vt.clone(),
+                index,
+            }));
+        }
+    };
+    // Whether a line is concealed is asked outside of the walk: that can run 'foldexpr'.
+    let asks = apply_folds && crate::decoration_lifecycle::lines_concealed(win);
+    let mut iterator = Iter::default();
+    let mut next = buffer.with_extmarks(|marks| {
+        let first = (start - 1).max(0);
+        let found = itr_get_filter(&marks.tree, first, 0, end, 0, &LINES_FILTER, &mut iterator);
+        walk_lines(&marks.tree, &mut iterator, found, win, start..end, |vt| {
+            if !asks {
+                show(vt);
+            }
+            asks
+        })
+    });
+    while let Some((mark, pos, vt)) = next {
+        let row = pos.row;
+        if !crate::decoration_retired::has_folding(win, row + 1) && !conceal_line(win, row, false) {
+            show(&vt);
+        }
         next = buffer.with_extmarks(|marks| {
             let tree = &marks.tree;
-            let found = if itr_find_again(tree, &mut iterator, &mark) {
+            // 'foldexpr' and the providers can have changed the marks.
+            let found = if itr_find_again(tree, &mut iterator, mark, pos) {
                 itr_next_filter(tree, &mut iterator, end, 0, &LINES_FILTER)
             } else {
-                let MarkPos { row, col } = mark.pos;
-                let from = col.saturating_add(1);
+                let from = pos.col.saturating_add(1);
                 itr_get_filter(tree, row, from, end, 0, &LINES_FILTER, &mut iterator)
             };
-            found.then(|| itr_current(tree, &iterator))
+            walk_lines(tree, &mut iterator, found, win, start..end, |_| true)
         });
     }
     count
+}
+/// Gives `visit` the virtual lines that `win` shows in front of one of `rows`, from the mark on that
+/// `iterator` `found`. The walk stops at the mark for which `visit` is true.
+#[inline]
+fn walk_lines(
+    tree: &Tree,
+    iterator: &mut Iter,
+    mut found: bool,
+    win: LiveWindow<'_>,
+    rows: core::ops::Range<i32>,
+    mut visit: impl FnMut(&Rc<VirtText>) -> bool,
+) -> Option<(u64, MarkPos, Rc<VirtText>)> {
+    if !found {
+        return None;
+    }
+    with_decor_table(|table| {
+        while found {
+            let (mark, pos) = itr_key(tree, iterator)?;
+            if mark.flags & MARK_INVALID == 0
+                && let InlineDecoration::Ext(id) = mark.decor
+                && let Some(vt) = table.get(id).and_then(|ext| ext.lines.as_ref())
+                && rows.contains(&(pos.row + i32::from(vt.flags & VIRT_LINES_ABOVE == 0)))
+                && crate::decoration_retired::is_namespace_visible(mark.namespace, win)
+                && visit(vt)
+            {
+                return Some((lookup_key(mark), pos, vt.clone()));
+            }
+            found = itr_next_filter(tree, iterator, rows.end, 0, &LINES_FILTER);
+        }
+        None
+    })
 }
 #[inline]
 fn string_object_cstr(text: &core::ffi::CStr) -> ApiObject {

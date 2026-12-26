@@ -520,6 +520,8 @@ pub struct Tree {
     nodes: Option<Box<Nodes>>,
     meta: [u32; META_COUNT],
     key_count: usize,
+    /// How many of them belong to a mark with an end.
+    paired_keys: usize,
     /// See [`Self::changed`].
     stamp: u64,
 }
@@ -667,17 +669,25 @@ pub fn compose(base: &mut Pos, value: Pos) {
         base.col = value.col;
     }
 }
+/// The flags that order the keys at one position.
+const ORDER: u16 = RIGHT | END | REAL | LAST;
+
+/// One number that orders positions: a column is never negative.
+#[inline(always)]
+pub(crate) fn place_of(pos: Pos) -> i64 {
+    (i64::from(pos.row) << 32) | i64::from(pos.col as u32)
+}
+
 #[inline(always)]
 pub fn key_cmp_ref(a: &Key, b: &Key) -> i32 {
-    let mask = RIGHT | END | REAL | LAST;
     if a.pos.row != b.pos.row {
         return if a.pos.row < b.pos.row { -1 } else { 1 };
     }
     if a.pos.col != b.pos.col {
         return if a.pos.col < b.pos.col { -1 } else { 1 };
     }
-    let af = a.flags & mask;
-    let bf = b.flags & mask;
+    let af = a.flags & ORDER;
+    let bf = b.flags & ORDER;
     if af != bf {
         if af < bf { -1 } else { 1 }
     } else {
@@ -691,11 +701,14 @@ pub fn key_cmp_ref(a: &Key, b: &Key) -> i32 {
 pub(crate) fn search_keys(keys: &[Key], target: &Key) -> (i32, bool) {
     // An undo can leave the marks of one position out of gravity order. Which slot is found then
     // depends on the keys compared, so they are nvim's (marktree_getp_aux): no look at the ends.
+    let wanted = place_of(target.pos);
     let mut begin = 0usize;
     let mut hi = keys.len();
     while begin < hi {
         let middle = (begin + hi) >> 1;
-        if key_cmp_ref(&keys[middle], target) < 0 {
+        let place = place_of(keys[middle].pos);
+        if place < wanted || (place == wanted && keys[middle].flags & ORDER < target.flags & ORDER)
+        {
             begin = middle + 1;
         } else {
             hi = middle;
@@ -923,24 +936,40 @@ pub fn meta_accumulate_node(keys: &[Key], child_metas: &[[u32; META_COUNT]]) -> 
     meta
 }
 
-/// Returns whether any masked metadata count is nonzero under `filter`.
-#[inline]
-pub fn meta_matches_filter(meta: &[u32; META_COUNT], filter: &[u32; META_COUNT]) -> bool {
-    let mut count = 0u32;
-    for (&m, &f) in meta.iter().zip(filter.iter()) {
-        count = count.wrapping_add(m & f);
-    }
-    count > 0
+/// The kinds of marks that a walk looks for.
+pub struct KindFilter {
+    /// `u32::MAX` for each kind of [`META_FLAGS`] that it looks for, 0 for the others.
+    counts: [u32; META_COUNT],
+    /// The flags of a mark of one of the kinds.
+    flags: u16,
 }
 
-/// Collapses a 5-element metadata filter into a bitmask of `Key::flags`.
-#[inline]
-pub fn meta_filter_mask(filter: &[u32; META_COUNT]) -> u32 {
-    let mut mask = 0u32;
-    for (&flag, &f) in META_FLAGS.iter().zip(filter.iter()) {
-        mask |= flag & f;
+impl KindFilter {
+    pub const fn new(counts: [u32; META_COUNT]) -> Self {
+        let mut flags = 0;
+        let mut kind = 0;
+        while kind < META_COUNT {
+            flags |= (META_FLAGS[kind] & counts[kind]) as u16;
+            kind += 1;
+        }
+        Self { counts, flags }
     }
-    mask
+
+    /// Whether marks counted by `meta` are among them.
+    #[inline(always)]
+    pub fn is_in(&self, meta: &[u32; META_COUNT]) -> bool {
+        let found = meta
+            .iter()
+            .zip(&self.counts)
+            .map(|(count, wanted)| count & wanted);
+        found.fold(0, |all, one| all | one) != 0
+    }
+
+    /// Whether `key` is the start of such a mark.
+    #[inline(always)]
+    pub fn is_start(&self, key: &Key) -> bool {
+        key.flags & END == 0 && key.flags & self.flags != 0
+    }
 }
 
 /// Adds `delta` into `dst` elementwise with wrapping arithmetic.
@@ -1096,10 +1125,10 @@ mod tests {
         assert_eq!(m1, [1, 0, 0, 0, 0]);
         let node_meta = meta_accumulate_node(&[k1, k2], &[[0, 2, 0, 0, 1]]);
         assert_eq!(node_meta, [2, 2, 1, 0, 1]);
-        assert!(meta_matches_filter(&node_meta, &[0, 0, u32::MAX, 0, 0]));
-        assert!(!meta_matches_filter(&node_meta, &[0, 0, 0, u32::MAX, 0]));
+        assert!(KindFilter::new([0, 0, u32::MAX, 0, 0]).is_in(&node_meta));
+        assert!(!KindFilter::new([0, 0, 0, u32::MAX, 0]).is_in(&node_meta));
         assert_eq!(
-            meta_filter_mask(&[u32::MAX, 0, u32::MAX, 0, 0]),
+            u32::from(KindFilter::new([u32::MAX, 0, u32::MAX, 0, 0]).flags),
             META_FLAGS[0] | META_FLAGS[2]
         );
     }

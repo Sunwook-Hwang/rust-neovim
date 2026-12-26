@@ -212,27 +212,44 @@ fn extmark_setraw(buf: &mut LiveBufferMut<'_>, id: u64, row: i32, col: i32, inva
 /// Deletes mark `id` of namespace `ns` with its decoration; false when there is none.
 pub fn extmark_del_id(buf: &mut LiveBufferMut<'_>, ns: u32, id: u32) -> bool {
     let mut itr = Iter::default();
-    let key = with_tree(buf, |tree| lookup_ns(tree, ns, id, false, Some(&mut itr)));
-    if key.id != 0 {
-        extmark_del(buf, &mut itr, key, false);
-    }
-    key.id > 0
+    let gone = with_tree(buf, |tree| {
+        let key = lookup_ns(tree, ns, id, false, Some(&mut itr));
+        (key.id != 0).then(|| (key, take_mark(tree, &mut itr, &key, false)))
+    });
+    let Some((key, other)) = gone else {
+        return false;
+    };
+    mark_is_gone(buf, key, other);
+    true
 }
 /// Deletes the mark `key`, at which `itr` stands in the tree of `buf`.
-fn extmark_del(buf: &mut LiveBufferMut<'_>, itr: &mut Iter, mut key: Key, restore: bool) {
+fn extmark_del(buf: &mut LiveBufferMut<'_>, itr: &mut Iter, key: Key, restore: bool) {
+    let other = with_tree(buf, |tree| take_mark(tree, itr, &key, restore));
+    mark_is_gone(buf, key, other);
+}
+/// Takes the mark `key`, at which `itr` stands, out of `tree`: its other end, or itself without one.
+/// With `restore` `itr` is then at the first mark from the position of `key` on.
+fn take_mark(tree: &mut Tree, itr: &mut Iter, key: &Key, restore: bool) -> Key {
     debug_assert!(key.pos.row >= 0);
-    let mut otherkey = key;
-    with_tree(buf, |tree| {
-        let other = marktree_del_itr(tree, itr);
-        if other != 0 {
-            otherkey = marktree_lookup(tree, other, Some(itr));
-            debug_assert!(otherkey.pos.row >= 0);
-            marktree_del_itr(tree, itr);
-            if restore {
-                itr_get(tree, key.pos.row, key.pos.col, itr);
-            }
+    let other = if let Some(other) = del_pair_in_leaf(tree, itr) {
+        other
+    } else {
+        let id = marktree_del_itr(tree, itr);
+        if id == 0 {
+            return *key;
         }
-    });
+        let other = marktree_lookup(tree, id, Some(itr));
+        debug_assert!(other.pos.row >= 0);
+        marktree_del_itr(tree, itr);
+        other
+    };
+    if restore {
+        itr_get(tree, key.pos.row, key.pos.col, itr);
+    }
+    other
+}
+/// Frees the decoration of the deleted mark `key`, whose other end was `otherkey`.
+fn mark_is_gone(buf: &mut LiveBufferMut<'_>, mut key: Key, mut otherkey: Key) {
     if key.flags & DECOR_MASK != 0 {
         if key.flags & INVALID != 0 {
             decoration::decor_free(key.decor);
@@ -402,6 +419,7 @@ fn extmark_past_bound(pos: (i32, i32), last: (i32, i32), reverse: bool) -> bool 
 }
 
 /// The marks between two positions, at most `amount` of them, from the last one when `reverse` is set.
+/// Without `ends` each has its start as its end.
 pub fn extmark_get(
     buf: LiveBuffer<'_>,
     ns: u32,
@@ -413,6 +431,7 @@ pub fn extmark_get(
     filter: i32,
     overlap: bool,
     reverse: bool,
+    ends: bool,
 ) -> Vec<Pair> {
     buf.with_extmarks(|marks| {
         marks_between(
@@ -423,6 +442,7 @@ pub fn extmark_get(
             filter,
             overlap,
             reverse,
+            ends,
         )
     })
 }
@@ -434,6 +454,7 @@ fn marks_between(
     filter: i32,
     overlap: bool,
     reverse: bool,
+    ends: bool,
 ) -> Vec<Pair> {
     let mut found = Vec::new();
     let mut itr = Iter::default();
@@ -459,13 +480,16 @@ fn marks_between(
         marktree_itr_get_ext(tree, first, &mut itr, reverse, false, None, None);
     }
     while (found.len() as i64) < amount {
-        let mark = itr_current(tree, &itr);
-        if extmark_past_bound((mark.pos.row, mark.pos.col), last, reverse) {
+        let Some((key, pos)) = itr_key(tree, &itr) else {
+            break;
+        };
+        if extmark_past_bound((pos.row, pos.col), last, reverse) {
             break;
         }
-        if mark.flags & END == 0 && selected(&mark, ns, filter) {
-            let end = marktree_get_alt(tree, &mark, None);
-            found.push(pair(mark, end));
+        if key.flags & END == 0 && selected(key, ns, filter) {
+            let mark = Key { pos, ..*key };
+            let end = ends.then(|| itr_alt(tree, &itr)).flatten();
+            found.push(pair(mark, end.unwrap_or(mark)));
         }
         if reverse {
             marktree_itr_prev(tree, &mut itr);
@@ -475,11 +499,11 @@ fn marks_between(
     }
     found
 }
-/// Mark `id` of namespace `ns`; its row is -1 when there is none.
-pub fn extmark_from_id(buf: LiveBuffer<'_>, ns: u32, id: u32) -> Pair {
+/// Mark `id` of namespace `ns`; its row is -1 when there is none. Without `ends` its end is its start.
+pub fn extmark_from_id(buf: LiveBuffer<'_>, ns: u32, id: u32, ends: bool) -> Pair {
     buf.with_extmarks(|marks| {
         let mark = lookup_ns(&marks.tree, ns, id, false, None);
-        if mark.id == 0 {
+        if mark.id == 0 || !ends {
             return pair(mark, mark);
         }
         debug_assert!(mark.pos.row >= 0);

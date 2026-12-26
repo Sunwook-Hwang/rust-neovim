@@ -28,7 +28,7 @@ struct Place {
     decor: ExtDecor,
 }
 
-struct Table {
+pub struct Table {
     places: Vec<Place>,
     /// The places without a decoration.
     free: Vec<u32>,
@@ -48,7 +48,7 @@ impl Table {
     }
 
     #[inline(always)]
-    fn get(&self, id: DecorId) -> Option<&ExtDecor> {
+    pub fn get(&self, id: DecorId) -> Option<&ExtDecor> {
         let place = self.places.get(id.index as usize)?;
         (place.stamp == id.stamp).then_some(&place.decor)
     }
@@ -84,6 +84,12 @@ pub fn decor_put(decor: ExtDecor) -> InlineDecoration {
 #[inline]
 pub fn with_ext_decor<R>(id: DecorId, f: impl FnOnce(&ExtDecor) -> R) -> Option<R> {
     TABLE.with(|table| table.borrow().get(id).map(f))
+}
+
+/// Runs `f`, which must not put or free one, on all decorations.
+#[inline]
+pub fn with_decor_table<R>(f: impl FnOnce(&Table) -> R) -> R {
+    TABLE.with(|table| f(&table.borrow()))
 }
 
 /// [`with_ext_decor`] for a change.

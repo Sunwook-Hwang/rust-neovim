@@ -233,10 +233,6 @@ fn live_mut(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
     BufferNumber::of(buf).get_mut().expect("a live buffer")
 }
 
-fn buf_extmark_from_id(buf: LiveBuffer<'_>, ns: u32, id: u32) -> Pair {
-    marks::extmark_from_id(buf, ns, id)
-}
-
 fn buf_extmark_get(
     buf: LiveBuffer<'_>,
     ns: u32,
@@ -248,9 +244,10 @@ fn buf_extmark_get(
     filter: i32,
     overlap: bool,
     reverse: bool,
+    ends: bool,
 ) -> Vec<Pair> {
     marks::extmark_get(
-        buf, ns, lrow, lcol, urow, ucol, amount, filter, overlap, reverse,
+        buf, ns, lrow, lcol, urow, ucol, amount, filter, overlap, reverse, ends,
     )
 }
 
@@ -492,12 +489,13 @@ fn mark_to_array(
     mut arena: Option<&mut Arena>,
 ) -> Array {
     let start = mark.start;
-    let mut out = Vec::with_capacity(4);
-    if id {
-        out.push(integer(start.id as i64));
-    }
-    out.push(integer(start.pos.row as i64));
-    out.push(integer(start.pos.col as i64));
+    // The number, the position and the details.
+    let mut out = [
+        integer(i64::from(start.id)),
+        integer(i64::from(start.pos.row)),
+        integer(i64::from(start.pos.col)),
+        boolean(false),
+    ];
     if details {
         let mut pairs = Vec::with_capacity(8);
         pairs.push(helpers::pair(c"ns_id", integer(start.namespace as i64)));
@@ -522,9 +520,9 @@ fn mark_to_array(
         let mut dict = helpers::arena_dict_of(arena.as_deref_mut(), 36usize, &pairs);
         let decor = start.decor;
         decoration::decor_to_dict_legacy(&mut dict, decor, hl_name, arena.as_deref_mut());
-        out.push(dictionary(dict));
+        out[3] = dictionary(dict);
     }
-    helpers::arena_array_of(arena, &out)
+    helpers::arena_array_of(arena, &out[usize::from(!id)..3 + usize::from(details)])
 }
 
 fn get_one(
@@ -541,7 +539,7 @@ fn get_one(
     if !validate_namespace(ns, err) {
         return helpers::empty_array();
     }
-    let mark = buf_extmark_from_id(b, ns as u32, id as u32);
+    let mark = marks::extmark_from_id(b, ns as u32, id as u32, opts.details);
     if mark.start.pos.row < 0 {
         return helpers::empty_array();
     }
@@ -578,7 +576,7 @@ fn get_index(
                 helpers::set_invalid_num(err, c"mark id", id);
                 return false;
             }
-            let m = buf_extmark_from_id(b, ns as u32, id as u32);
+            let m = marks::extmark_from_id(b, ns as u32, id as u32, false);
             if m.start.pos.row < 0 {
                 helpers::set_invalid_num(err, c"mark id (not found)", id);
                 return false;
@@ -692,6 +690,7 @@ fn get_many(
         filter,
         opts.overlap,
         backwards,
+        opts.details,
     );
     let to_entry = |mark: Pair| {
         array(mark_to_array(

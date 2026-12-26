@@ -1,7 +1,7 @@
 //! Window text dimensions share cursor, storage, decoration and mark-tree owners.
 use super::{CharSize, buf_line_len, buf_line_ptr, with_buf_line_cstr};
 use crate::marktree::{
-    Iter,
+    Iter, KindFilter, Tree,
     iterator::{itr_current, itr_get_filter, itr_next_filter, itr_pos},
 };
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
@@ -16,7 +16,7 @@ fn state_ptr() -> *const i32 {
         .cast()
 }
 use crate::value::mbyte::decoded_cells;
-const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
+const FILTER: KindFilter = KindFilter::new([u32::MAX, 0, 0, 0, 0]);
 
 #[inline]
 fn win_buffer(win: LiveWindow<'_>) -> LiveBuffer<'_> {
@@ -198,16 +198,64 @@ impl<'a> LineCells<'a> {
 /// room for the iterator would cost all of them a large stack frame.
 #[inline(never)]
 fn find_inline_marks(marks: &mut Option<InlineMarks>, buf: LiveBuffer<'_>, n: i32) {
-    let found = marks.insert(InlineMarks {
+    let mut iterator = Iter::default();
+    let first = buf.with_extmarks(|marks| {
+        itr_get_filter(&marks.tree, n - 1, 0, n, 0, &FILTER, &mut iterator)
+            .then(|| next_inline_column(&marks.tree, &iterator, n - 1))
+    });
+    *marks = first.map(|col| InlineMarks {
         row: n - 1,
-        iterator: Iter::default(),
+        iterator,
+        col,
     });
-    let any = buf.with_extmarks(|marks| {
-        itr_get_filter(&marks.tree, n - 1, 0, n, 0, &FILTER, &mut found.iterator)
+}
+/// The column of the inline text at which `iterator` stands in line `row`.
+fn next_inline_column(tree: &Tree, iterator: &Iter, row: i32) -> i32 {
+    itr_pos(tree, iterator).map_or(
+        i32::MAX,
+        |pos| if pos.row == row { pos.col } else { i32::MAX },
+    )
+}
+/// Adds the inline texts in front of the character at column `col`, which takes `size` cells itself:
+/// the cells of both. A tab (`tab_at`: its screen column) fills up what they leave.
+#[inline(never)]
+fn with_inline_text(ctx: &mut Context<'_>, col: i32, mut size: i32, tab_at: Option<i32>) -> i32 {
+    let win = ctx.window;
+    let buf = win_buffer(win);
+    let Some(marks) = &mut ctx.inline_marks else {
+        return size;
+    };
+    let mut tab_size = size;
+    buf.with_extmarks(|extmarks| {
+        let tree = &extmarks.tree;
+        while marks.col <= col {
+            let mark = itr_current(tree, &marks.iterator);
+            if marks.col == col
+                && mark.flags & crate::marktree::INVALID == 0
+                && let InlineDecoration::Ext(id) = mark.decor
+                && reovim_display::decoration_retired::is_namespace_visible(mark.namespace, win)
+                && let Some(Some(width)) = reovim_display::decoration::with_ext_decor(id, |ext| {
+                    let text = ext.text.as_ref().filter(|vt| vt.position == 2)?;
+                    Some(text.width)
+                })
+            {
+                if mark.flags & crate::marktree::RIGHT != 0 {
+                    ctx.right_width += width;
+                } else {
+                    ctx.left_width += width;
+                }
+                size += width;
+                if let Some(vcol) = tab_at {
+                    size -= tab_size;
+                    tab_size = buf.tab_cells(vcol.wrapping_add(size));
+                    size += tab_size;
+                }
+            }
+            itr_next_filter(tree, &mut marks.iterator, marks.row + 1, 0, &FILTER);
+            marks.col = next_inline_column(tree, &marks.iterator, marks.row);
+        }
     });
-    if !any {
-        *marks = None;
-    }
+    size
 }
 
 /// Prepares `ctx` for the characters of `text`, line `n`. Whether each has a size of its own, which
@@ -440,45 +488,11 @@ unsafe fn regular_impl(
             cells(cur)
         };
         let double = !use_tab && *cur != 0 && ch >= 128 && size == 2;
-        if let Some(marks) = &mut ctx.inline_marks {
-            let mut tab_size = size;
+        if let Some(marks) = &ctx.inline_marks {
             let col = cur.offset_from(ctx.line) as i32;
-            b.with_extmarks(|extmarks| {
-                let tree = &extmarks.tree;
-                // Most characters precede the next inline mark: look at its position only.
-                while let Some(pos) = itr_pos(tree, &marks.iterator) {
-                    if pos.row != marks.row || pos.col > col {
-                        break;
-                    }
-                    let mark = itr_current(tree, &marks.iterator);
-                    if pos.col == col
-                        && mark.flags & crate::marktree::INVALID == 0
-                        && let InlineDecoration::Ext(id) = mark.decor
-                        && reovim_display::decoration_retired::is_namespace_visible(
-                            mark.namespace,
-                            win,
-                        )
-                        && let Some(Some(width)) =
-                            reovim_display::decoration::with_ext_decor(id, |ext| {
-                                let text = ext.text.as_ref().filter(|vt| vt.position == 2)?;
-                                Some(text.width)
-                            })
-                    {
-                        if mark.flags & crate::marktree::RIGHT != 0 {
-                            ctx.right_width += width;
-                        } else {
-                            ctx.left_width += width;
-                        }
-                        size += width;
-                        if use_tab {
-                            size -= tab_size;
-                            tab_size = b.tab_cells(vcol.wrapping_add(size));
-                            size += tab_size;
-                        }
-                    }
-                    itr_next_filter(tree, &mut marks.iterator, marks.row + 1, 0, &FILTER);
-                }
-            });
+            if marks.col <= col {
+                size = with_inline_text(ctx, col, size, use_tab.then_some(vcol));
+            }
         }
         let mut mb_added = 0;
         let win_wrap = win.read(win::WRAP) != 0;

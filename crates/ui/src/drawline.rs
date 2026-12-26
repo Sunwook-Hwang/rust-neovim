@@ -1166,10 +1166,16 @@ impl LineVars {
     fn inline_chunks(&self) -> &[VirtChunk] {
         self.inline_text.as_ref().map_or(&[], |text| &text.chunks)
     }
+
+    /// Whether chunks of an inline virtual text are still to be drawn.
+    #[inline]
+    pub(crate) fn draws_inline_text(&self) -> bool {
+        self.inline_index < self.inline_chunks().len()
+    }
 }
 
 pub(crate) fn reovim_has_more_inline_virt(line: &LineVars, column: isize) -> bool {
-    line.inline_index < line.inline_chunks().len() || crate::decoration::inline_virt_pending(column)
+    line.draws_inline_text() || crate::decoration::inline_virt_pending(column)
 }
 fn skip_inline_virt_cells_with(
     bytes: &[u8],
@@ -1211,7 +1217,7 @@ pub(crate) fn reovim_handle_inline_virtual_text(
     selected: bool,
 ) {
     while line.extra_count == 0 {
-        if line.inline_index >= line.inline_chunks().len() {
+        if !line.draws_inline_text() {
             line.inline_index = 0;
             line.inline_text = crate::decoration::take_inline_virt(line.offset, selected, column);
             let Some(text) = &line.inline_text else {

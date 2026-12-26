@@ -411,6 +411,7 @@ fn marktree_put_key_pos(
     let inserted = marktree_putp_aux_pos(nodes, nodes.root, key, &increment, did_split, step);
     meta_wrapping_add(&mut tree.meta, &increment);
     tree.key_count += 1;
+    tree.paired_keys += usize::from(key.flags & PAIRED != 0);
     inserted
 }
 
@@ -725,6 +726,53 @@ impl RebalanceTarget {
         }
     }
 }
+/// How many keys a node other than the root has at least.
+const FEWEST: i32 = BRANCH as i32 - 1;
+
+/// Deletes the mark at `itr` together with its other end, which is returned, if both stand in one leaf
+/// that keeps enough keys. Then `itr` is at the next key.
+pub fn del_pair_in_leaf(tree: &mut Tree, itr: &mut Iter) -> Option<Key> {
+    let node = NodeRef::from_iter(tree, itr)?;
+    let at = itr.index as usize;
+    let key = *node.keys().get(at)?;
+    let kept = node.count() - 2;
+    if node.level() != 0
+        || kept < if itr.level == 0 { 1 } else { FEWEST }
+        || key.flags & (PAIRED | ORPHANED) != PAIRED
+    {
+        return None;
+    }
+    let other_id = lookup_id(key.namespace, key.id, key.flags & END == 0);
+    let other_at = find_key_index_by_id(node.keys(), other_id)?;
+    let nodes = tree.nodes.as_deref_mut()?;
+    let leaf = &mut nodes[itr.node];
+    let mut other = leaf.keys[other_at];
+    let (first, second) = (at.min(other_at), at.max(other_at));
+    leaf.keys.copy_within(first + 1..second, first);
+    leaf.keys
+        .copy_within(second + 1..kept as usize + 2, second - 1);
+    leaf.count = kept;
+    tree.key_count -= 2;
+    tree.paired_keys -= 2;
+    nodes.places.remove(&lookup_key(&key));
+    nodes.places.remove(&other_id);
+    for gone in [meta_for_key(&key), meta_for_key(&other)] {
+        if gone != [0; META_COUNT] {
+            update_ancestor_meta(nodes, itr.node, NodeId::NONE, |meta| {
+                meta_wrapping_sub(meta, &gone)
+            });
+            meta_wrapping_sub(&mut tree.meta, &gone);
+        }
+    }
+    tree.changed();
+    itr.stamp = tree.stamp;
+    unrelative(itr.pos, &mut other.pos);
+    itr.index -= i32::from(other_at < at);
+    if itr.index >= kept {
+        itr_next(tree, itr);
+    }
+    Some(other)
+}
 
 /// Deletes the key at `itr` from `tree` and returns the id of the other end when it was the first end
 /// of a pair to go. `itr` moves on to the next key. Without a key at `itr` nothing happens.
@@ -739,9 +787,19 @@ pub fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter) -> u64 {
     let mut other = 0;
     if raw.flags & PAIRED != 0 && raw.flags & ORPHANED == 0 {
         other = lookup_id(raw.namespace, raw.id, raw.flags & END == 0);
+        // Both ends in one leaf: no node stands between them.
+        let near = if is_leaf {
+            find_key_index_by_id(node.keys(), other)
+        } else {
+            None
+        };
         let mut other_itr = Iter::default();
-        marktree_lookup(tree, other, Some(&mut other_itr));
-        if let Some(nodes) = tree.nodes_at(&other_itr) {
+        if near.is_none() {
+            marktree_lookup(tree, other, Some(&mut other_itr));
+        }
+        if let (Some(at), Some(nodes)) = (near, tree.nodes.as_deref_mut()) {
+            nodes[current].keys[at].flags |= ORPHANED;
+        } else if let Some(nodes) = tree.nodes_at(&other_itr) {
             nodes[other_itr.node].keys[other_itr.index as usize].flags |= ORPHANED;
             if raw.flags & END == 0 {
                 marktree_intersect_pair(nodes, id, itr, &other_itr, true);
@@ -767,6 +825,7 @@ pub fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter) -> u64 {
         .copy_within(itr.index as usize + 1..count, itr.index as usize);
     leaf.count -= 1;
     tree.key_count -= 1;
+    tree.paired_keys -= usize::from(raw.flags & PAIRED != 0);
     nodes.places.remove(&id);
     if !is_leaf {
         let mut level = itr.level - 1;
@@ -842,7 +901,6 @@ pub fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter) -> u64 {
     let mut dirty = false;
     let mut level = itr.level - 1;
     let mut last_target = RebalanceTarget::Leaf;
-    const FEWEST: i32 = BRANCH as i32 - 1;
     while node != nodes.root {
         debug_assert!(level >= 0);
         if nodes[node].count >= FEWEST {
@@ -1330,6 +1388,14 @@ mod tests {
             assert_eq!(nodes.places.len(), keys);
         }
         assert_eq!(keys, tree.key_count);
+        let mut itr = Iter::default();
+        itr_get(tree, 0, 0, &mut itr);
+        let mut paired = 0;
+        while let Some((key, _)) = itr_key(tree, &itr) {
+            paired += usize::from(key.flags & PAIRED != 0);
+            itr_next(tree, &mut itr);
+        }
+        assert_eq!(paired, tree.paired_keys);
     }
 
     fn mark(row: i32, col: i32, id: u32, flags: u16) -> Key {
@@ -1376,6 +1442,7 @@ mod tests {
         };
         let mut tree = Tree::default();
         let mut live: Vec<u32> = Vec::new();
+        let mut near = 0;
         for step in 0..6000u32 {
             let grows = step % 2000 < 1200;
             match random(10) {
@@ -1384,7 +1451,12 @@ mod tests {
                     let id = step + 1;
                     let flags = (META_FLAGS[random(5) as usize] as u16)
                         | if random(2) == 0 { RIGHT } else { 0 };
-                    let end = if random(3) == 0 { -1 } else { row + random(40) };
+                    let rows = [1, 2, 40][random(3) as usize];
+                    let end = if random(3) == 0 {
+                        -1
+                    } else {
+                        row + random(rows)
+                    };
                     let end_col = 20 + random(5);
                     marktree_put(&mut tree, mark(row, col, id, flags), end, end_col, false);
                     live.push(id);
@@ -1392,7 +1464,29 @@ mod tests {
                 0..=7 if !live.is_empty() => {
                     let id = live.swap_remove(random(live.len() as u64) as usize);
                     let mut itr = Iter::default();
-                    lookup_ns(&tree, 1, id, false, Some(&mut itr));
+                    let at_end = random(2) == 0;
+                    let mut key = lookup_ns(&tree, 1, id, at_end, Some(&mut itr));
+                    if key.id == 0 {
+                        key = lookup_ns(&tree, 1, id, false, Some(&mut itr));
+                    }
+                    let end = marktree_get_alt(&tree, &key, None);
+                    let mut left = all(&tree);
+                    left.retain(|mark| mark.1 != id);
+                    if let Some(gone) = del_pair_in_leaf(&mut tree, &mut itr) {
+                        assert_eq!((gone.pos, gone.flags), (end.pos, end.flags));
+                        assert!(all(&tree) == left);
+                        if !itr.is_end(&tree) {
+                            let next = itr_current(&tree, &itr);
+                            assert!(pos_leq(key.pos, next.pos));
+                            marktree_itr_prev(&tree, &mut itr);
+                            assert!(
+                                itr.is_end(&tree) || pos_leq(itr_current(&tree, &itr).pos, key.pos)
+                            );
+                        }
+                        near += 1;
+                        check(&tree);
+                        continue;
+                    }
                     let other = marktree_del_itr(&mut tree, &mut itr);
                     if other != 0 {
                         marktree_lookup(&tree, other, Some(&mut itr));
@@ -1441,7 +1535,51 @@ mod tests {
                 assert_eq!(ids, around(&pairs, at));
             }
         }
+        assert!(near > 300, "{near} marks had both ends in one leaf");
         assert!(tree.nodes.is_some_and(|nodes| nodes.nodes.len() > 60));
+    }
+
+    #[test]
+    fn a_walk_over_what_overlaps_ends_at_the_same_mark_with_and_without_pairs() {
+        let mut plain = Tree::default();
+        for id in 1..200 {
+            marktree_put(
+                &mut plain,
+                mark((id * 7 % 90) as i32, id as i32 % 5, id, 0),
+                -1,
+                0,
+                false,
+            );
+        }
+        let mut paired = Tree::default();
+        for id in 1..200 {
+            marktree_put(
+                &mut paired,
+                mark((id * 7 % 90) as i32, id as i32 % 5, id, 0),
+                -1,
+                0,
+                false,
+            );
+        }
+        marktree_put(&mut paired, mark(500, 0, 1000, 0), 501, 0, false);
+        for row in 0..100 {
+            for col in 0..6 {
+                let next = |tree: &Tree| {
+                    let (mut itr, mut pair) = (Iter::default(), Pair::default());
+                    let at = Pos { row, col };
+                    let mut general = Iter::default();
+                    let there =
+                        marktree_itr_get_ext(tree, at, &mut general, false, false, None, None);
+                    assert_eq!(itr_get(tree, row, col, &mut itr), there);
+                    assert!(!there || itr_eq(&itr, &general) && itr.pos == general.pos);
+                    assert!(itr_get_overlap(tree, row, col, &mut itr));
+                    assert!(!itr_step_overlap(tree, &mut itr, &mut pair));
+                    itr_key(tree, &itr).map(|(key, pos)| (key.id, pos))
+                };
+                let (found, slow) = (next(&plain), next(&paired));
+                assert_eq!(found, slow.filter(|(id, _)| *id != 1000), "{row} {col}");
+            }
+        }
     }
 
     #[test]
@@ -1467,11 +1605,11 @@ mod tests {
         assert_eq!(marktree_del_itr(&mut tree, &mut stale), 0);
         assert_eq!(tree.key_count, 101);
 
-        assert!(itr_find_again(&tree, &mut stale, &key));
+        assert!(itr_find_again(&tree, &mut stale, lookup_key(&key), key.pos));
         assert_eq!(itr_current(&tree, &stale).id, 50);
         marktree_del_itr(&mut tree, &mut stale);
         assert_eq!(itr_current(&tree, &stale).id, 51);
-        assert!(!itr_find_again(&tree, &mut itr, &key));
+        assert!(!itr_find_again(&tree, &mut itr, lookup_key(&key), key.pos));
 
         // Nor in the tree of another buffer, or in this one once it is empty.
         let mut other = Tree::default();

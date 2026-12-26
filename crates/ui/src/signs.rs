@@ -1031,7 +1031,8 @@ fn sign_get_placed_info_dict_mut<'a>(mark: crate::marktree::Key) -> value::DictM
     dict
 }
 
-const SIGN_META_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
+const SIGN_META_FILTER: crate::marktree::KindFilter =
+    crate::marktree::KindFilter::new([0, 0, u32::MAX, u32::MAX, 0]);
 
 /// Sign marks of `buffer` in namespace `ns` (`u32::MAX`: every namespace), restricted to
 /// `line` and `id` when non-zero, in tree order.

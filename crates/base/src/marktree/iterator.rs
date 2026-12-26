@@ -3,7 +3,15 @@ use super::*;
 /// Finds the slot index of `id` in `keys`, returning `None` if absent.
 #[inline]
 pub(crate) fn find_key_index_by_id(keys: &[Key], id: u64) -> Option<usize> {
-    keys.iter().position(|key| lookup_key(key) == id)
+    let is_named = names(id);
+    keys.iter().position(is_named)
+}
+
+/// Whether a key is the one named `id`: by its number first, which few keys share.
+#[inline]
+fn names(id: u64) -> impl Fn(&Key) -> bool {
+    let (namespace, number, end) = ((id >> 33) as u32, (id >> 1) as u32, id & 1 != 0);
+    move |key| key.id == number && key.namespace == namespace && (key.flags & END != 0) == end
 }
 
 /// Constructs the search key used by `marktree_itr_get_ext`.
@@ -126,6 +134,38 @@ pub fn itr_current(tree: &Tree, itr: &Iter) -> Key {
     key
 }
 
+/// The key at `itr`, whose position is relative, and its absolute position; `None` if it stands
+/// nowhere.
+#[inline]
+pub fn itr_key<'a>(tree: &'a Tree, itr: &Iter) -> Option<(&'a Key, Pos)> {
+    let key = NodeRef::from_iter(tree, itr)?
+        .keys()
+        .get(itr.index as usize)?;
+    let mut pos = key.pos;
+    unrelative(itr.pos, &mut pos);
+    Some((key, pos))
+}
+
+/// The other end of the mark at which `itr` stands, `None` when it has none. It is mostly in the same
+/// node, close behind.
+#[inline]
+pub fn itr_alt(tree: &Tree, itr: &Iter) -> Option<Key> {
+    let node = NodeRef::from_iter(tree, itr)?;
+    let at = itr.index as usize;
+    let key = node.keys().get(at)?;
+    if key.flags & PAIRED == 0 {
+        return None;
+    }
+    let id = lookup_id(key.namespace, key.id, key.flags & END == 0);
+    if node.level() == 0
+        && let Some(&(mut other)) = node.keys()[at + 1..].iter().find(|key| names(id)(key))
+    {
+        unrelative(itr.pos, &mut other.pos);
+        return Some(other);
+    }
+    Some(marktree_lookup(tree, id, None))
+}
+
 /// The absolute position of the key at `itr`, `None` if it stands nowhere.
 #[inline]
 pub fn itr_pos(tree: &Tree, itr: &Iter) -> Option<Pos> {
@@ -135,9 +175,11 @@ pub fn itr_pos(tree: &Tree, itr: &Iter) -> Option<Pos> {
     Some(pos)
 }
 
-/// Whether `mark` is still where `itr` found it. `itr` stands at it then, also when the tree changed.
-pub fn itr_find_again(tree: &Tree, itr: &mut Iter, mark: &Key) -> bool {
-    itr.is_current(tree) || marktree_lookup(tree, lookup_key(mark), Some(itr)).pos == mark.pos
+/// Whether the key named `id` is still at `pos`, where `itr` found it. `itr` stands at it then, also when
+/// the tree changed.
+#[inline]
+pub fn itr_find_again(tree: &Tree, itr: &mut Iter, id: u64, pos: Pos) -> bool {
+    itr.is_current(tree) || marktree_lookup(tree, id, Some(itr)).pos == pos
 }
 
 #[inline]
@@ -152,7 +194,7 @@ pub fn marktree_itr_get_ext(
     last: bool,
     gravity: bool,
     mut old_base: Option<&mut [Pos; MAX_DEPTH]>,
-    filter: Option<&[u32; META_COUNT]>,
+    filter: Option<&KindFilter>,
 ) -> bool {
     itr.stamp = tree.stamp;
     itr.node = NodeId::NONE;
@@ -177,7 +219,7 @@ pub fn marktree_itr_get_ext(
         let index = itr.index as usize;
         if let Some(f) = filter
             && let Some(meta) = node.child_meta(index)
-            && !meta_matches_filter(meta, f)
+            && !f.is_in(meta)
         {
             break;
         }
@@ -209,24 +251,80 @@ pub fn marktree_itr_get_ext(
 }
 /// Positions `itr` at the first key at or after `(row, col)`.
 pub fn itr_get(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
-    marktree_itr_get_ext(tree, Pos { row, col }, itr, false, false, None, None)
+    seek(tree, Pos { row, col }, itr, None)
+}
+/// Positions `itr` at the first key at or after `pos`, or in front of the first subtree there without
+/// a mark of `filter`.
+#[inline]
+fn seek(tree: &Tree, pos: Pos, itr: &mut Iter, filter: Option<&KindFilter>) -> bool {
+    itr.stamp = tree.stamp;
+    itr.node = NodeId::NONE;
+    let Some(mut node) = NodeRef::root(tree) else {
+        return false;
+    };
+    if tree.key_count == 0 {
+        return false;
+    }
+    let mut base = Pos::default();
+    let mut wanted = pos;
+    let mut level = 0;
+    let index = loop {
+        let keys = node.keys();
+        let place = place_of(wanted);
+        let index = keys.partition_point(|key| place_of(key.pos) < place);
+        if node.level() == 0
+            || filter.is_some_and(|filter| {
+                node.child_meta(index)
+                    .is_some_and(|meta| !filter.is_in(meta))
+            })
+        {
+            break index;
+        }
+        itr.steps[level] = Step {
+            index: index as i32,
+            old_col: base.col,
+        };
+        if index > 0 {
+            let pivot = keys[index - 1].pos;
+            compose(&mut base, pivot);
+            relative(pivot, &mut wanted);
+        }
+        node = node.child(index);
+        level += 1;
+    };
+    itr.pos = base;
+    itr.node = node.id();
+    itr.level = level as i32;
+    itr.index = index as i32;
+    index < node.count() as usize || marktree_itr_next_skip(tree, itr, true, false, None, None)
 }
 /// Advances `itr` to the next key, optionally skipping subtrees or applying a metadata filter.
 pub(crate) fn marktree_itr_next_skip(
     tree: &Tree,
     itr: &mut Iter,
+    skip: bool,
+    preload: bool,
+    old_base: Option<&mut [Pos; MAX_DEPTH]>,
+    filter: Option<&KindFilter>,
+) -> bool {
+    NodeRef::from_iter(tree, itr)
+        .is_some_and(|node| next_from(node, itr, skip, preload, old_base, filter).is_some())
+}
+
+/// [`marktree_itr_next_skip`] for `itr` at a key of `node`: the node of the next key.
+#[inline(always)]
+fn next_from<'a>(
+    mut node: NodeRef<'a>,
+    itr: &mut Iter,
     mut skip: bool,
     preload: bool,
     mut old_base: Option<&mut [Pos; MAX_DEPTH]>,
-    filter: Option<&[u32; META_COUNT]>,
-) -> bool {
-    let Some(mut node) = NodeRef::from_iter(tree, itr) else {
-        return false;
-    };
+    filter: Option<&KindFilter>,
+) -> Option<NodeRef<'a>> {
     itr.index += 1;
     if let Some(f) = filter
         && let Some(meta) = node.child_meta(itr.index as usize)
-        && !meta_matches_filter(meta, f)
+        && !f.is_in(meta)
     {
         skip = true;
     }
@@ -234,12 +332,12 @@ pub(crate) fn marktree_itr_next_skip(
         if preload && node.level() == 0 && skip {
             itr.index = node.count();
         } else if itr.index < node.count() {
-            return true;
+            return Some(node);
         }
         while itr.index >= node.count() {
             let Some(parent) = node.parent() else {
                 itr.node = NodeId::NONE;
-                return false;
+                return None;
             };
             node = parent;
             itr.node = node.id();
@@ -277,17 +375,29 @@ pub(crate) fn marktree_itr_next_skip(
             itr.index = 0;
             if let Some(f) = filter
                 && let Some(meta) = node.child_meta(0)
-                && !meta_matches_filter(meta, f)
+                && !f.is_in(meta)
             {
                 break;
             }
         }
     }
-    true
+    Some(node)
 }
 /// Advances `itr` to the next key of `tree`.
+#[inline]
 pub fn itr_next(tree: &Tree, itr: &mut Iter) -> bool {
-    marktree_itr_next_skip(tree, itr, false, false, None, None)
+    let Some(node) = NodeRef::from_iter(tree, itr) else {
+        return false;
+    };
+    if node.level() == 0 && itr.index + 1 < node.count() {
+        itr.index += 1;
+        return true;
+    }
+    next_key(node, itr)
+}
+#[inline(never)]
+fn next_key(node: NodeRef<'_>, itr: &mut Iter) -> bool {
+    next_from(node, itr, false, false, None, None).is_some()
 }
 /// Steps `itr` back to the key before it.
 pub fn marktree_itr_prev(tree: &Tree, itr: &mut Iter) -> bool {
@@ -335,35 +445,30 @@ pub(crate) fn iter_prev(nodes: &Nodes, itr: &mut Iter) -> bool {
     }
     true
 }
-/// Advances `itr` until a non-end key matching `filter` is found before `(stop_row, stop_col)`.
-pub(crate) fn marktree_itr_check_filter(
-    tree: &Tree,
-    itr: &mut Iter,
-    stop_row: i32,
-    stop_col: i32,
-    filter: &[u32; META_COUNT],
-) -> bool {
-    let stop = Pos {
-        row: stop_row,
-        col: stop_col,
-    };
-    let key_filter = meta_filter_mask(filter);
+/// Advances `itr`, at a key of `node`, until a non-end key matching `filter` is found before `stop`.
+fn next_match(mut node: NodeRef<'_>, itr: &mut Iter, stop: Pos, filter: &KindFilter) -> bool {
     loop {
-        let Some(node) = NodeRef::from_iter(tree, itr) else {
-            return false;
-        };
-        let key = node.keys()[itr.index as usize];
-        let mut pos = key.pos;
-        unrelative(itr.pos, &mut pos);
-        if pos_leq(stop, pos) {
-            itr.node = NodeId::NONE;
-            return false;
+        // The keys of this node, in a leaf one after the other.
+        let is_leaf = node.level() == 0;
+        let keys = node.keys();
+        while let Some(key) = keys.get(itr.index as usize) {
+            let mut pos = key.pos;
+            unrelative(itr.pos, &mut pos);
+            if pos_leq(stop, pos) {
+                itr.node = NodeId::NONE;
+                return false;
+            }
+            if filter.is_start(key) {
+                return true;
+            }
+            if !is_leaf || itr.index + 1 >= node.count() {
+                break;
+            }
+            itr.index += 1;
         }
-        if key.flags & END == 0 && key.flags as u32 & key_filter != 0 {
-            return true;
-        }
-        if !marktree_itr_next_skip(tree, itr, false, false, None, Some(filter)) {
-            return false;
+        match next_from(node, itr, false, false, None, Some(filter)) {
+            Some(next) => node = next,
+            None => return false,
         }
     }
 }
@@ -375,42 +480,44 @@ pub fn itr_get_filter(
     col: i32,
     stop_row: i32,
     stop_col: i32,
-    filter: &[u32; META_COUNT],
+    filter: &KindFilter,
     itr: &mut Iter,
 ) -> bool {
-    if !meta_matches_filter(&tree.meta, filter)
-        || !marktree_itr_get_ext(
-            tree,
-            Pos { row, col },
-            itr,
-            false,
-            false,
-            None,
-            Some(filter),
-        )
-    {
+    if !filter.is_in(&tree.meta) || !seek(tree, Pos { row, col }, itr, Some(filter)) {
         return false;
     }
-    marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
+    let stop = Pos {
+        row: stop_row,
+        col: stop_col,
+    };
+    NodeRef::from_iter(tree, itr).is_some_and(|node| next_match(node, itr, stop, filter))
 }
 /// Advances `itr` to the next non-end key before `(stop_row, stop_col)` matching `filter`.
+#[inline]
 pub fn itr_next_filter(
     tree: &Tree,
     itr: &mut Iter,
     stop_row: i32,
     stop_col: i32,
-    filter: &[u32; META_COUNT],
+    filter: &KindFilter,
 ) -> bool {
-    marktree_itr_next_skip(tree, itr, false, false, None, Some(filter))
-        && marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
+    let stop = Pos {
+        row: stop_row,
+        col: stop_col,
+    };
+    let Some(node) = NodeRef::from_iter(tree, itr) else {
+        return false;
+    };
+    if node.level() == 0 && itr.index + 1 < node.count() {
+        itr.index += 1;
+        return next_match(node, itr, stop, filter);
+    }
+    next_from(node, itr, false, false, None, Some(filter))
+        .is_some_and(|node| next_match(node, itr, stop, filter))
 }
 /// Steps `itr` out of subtrees whose metadata does not match `filter`.
-pub fn marktree_itr_step_out_filter(
-    tree: &Tree,
-    itr: &mut Iter,
-    filter: &[u32; META_COUNT],
-) -> bool {
-    if !meta_matches_filter(&tree.meta, filter) {
+pub fn marktree_itr_step_out_filter(tree: &Tree, itr: &mut Iter, filter: &KindFilter) -> bool {
+    if !filter.is_in(&tree.meta) {
         itr.node = NodeId::NONE;
         return false;
     }
@@ -419,7 +526,7 @@ pub fn marktree_itr_step_out_filter(
             break;
         };
         if let Some(meta) = parent.child_meta(node.parent_index() as usize)
-            && meta_matches_filter(meta, filter)
+            && filter.is_in(meta)
         {
             return true;
         }
@@ -555,6 +662,11 @@ pub fn itr_get_overlap(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool 
     if tree.key_count == 0 {
         return false;
     }
+    if tree.paired_keys == 0 {
+        // Nothing overlaps.
+        itr_get(tree, row, col, itr);
+        return true;
+    }
     let Some(root) = NodeRef::root(tree) else {
         return false;
     };
@@ -578,6 +690,9 @@ fn pair_from(start: Key, end: Key) -> Pair {
 
 /// Advances an overlap iterator and writes the next overlapping pair into `pair`.
 pub fn itr_step_overlap(tree: &Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
+    if tree.paired_keys == 0 {
+        return false;
+    }
     while itr.index == -1 {
         let Some(node) = NodeRef::from_iter(tree, itr) else {
             return false;
@@ -615,51 +730,55 @@ pub fn itr_step_overlap(tree: &Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
         itr.index = -1;
         itr.intersect_index = 0;
     }
-    loop {
-        let Some(node) = NodeRef::from_iter(tree, itr) else {
-            return false;
-        };
-        if itr.index >= node.count() {
-            break;
-        }
-        let mut key = node.keys()[itr.index as usize];
-        if !pos_less(key.pos, itr.intersect_node_pos) {
-            break;
-        }
-        itr.index += 1;
-        itr.steps[itr.level as usize].index = itr.index;
+    let Some(node) = NodeRef::from_iter(tree, itr) else {
+        return false;
+    };
+    let keys = node.keys();
+    let level = itr.level as usize;
+    let from = itr.index as usize;
+    let mut at = from;
+    while let Some(key) = keys.get(at)
+        && pos_less(key.pos, itr.intersect_node_pos)
+    {
         if key.flags & (PAIRED | END) == PAIRED {
-            let end = marktree_lookup(tree, lookup_id(key.namespace, key.id, true), None);
-            if pos_less(end.pos, itr.intersect_pos) {
-                continue;
+            itr.index = at as i32;
+            if let Some(end) = itr_alt(tree, itr)
+                && !pos_less(end.pos, itr.intersect_pos)
+            {
+                itr.index += 1;
+                itr.steps[level].index = itr.index;
+                let mut start = *key;
+                unrelative(itr.pos, &mut start.pos);
+                *pair = pair_from(start, end);
+                return true;
             }
-            unrelative(itr.pos, &mut key.pos);
-            *pair = pair_from(key, end);
-            return true;
         }
+        at += 1;
     }
-    loop {
-        let Some(node) = NodeRef::from_iter(tree, itr) else {
-            return false;
-        };
-        if itr.index >= node.count() {
-            break;
+    if at > from {
+        itr.steps[level].index = at as i32;
+    }
+    while let Some(key) = keys.get(at) {
+        at += 1;
+        itr.index = at as i32;
+        if key.flags & END == 0 {
+            continue;
         }
-        let mut key = node.keys()[itr.index as usize];
-        itr.index += 1;
-        if key.flags & END != 0 {
-            let id = lookup_id(key.namespace, key.id, false);
-            if node.nodes.find(id) == Some(itr.node) {
-                continue;
-            }
-            unrelative(itr.pos, &mut key.pos);
-            let start = marktree_lookup(tree, id, None);
-            if pos_leq(itr.intersect_pos, start.pos) {
-                continue;
-            }
-            *pair = pair_from(start, key);
-            return true;
+        // A mark that starts in this node was met above. Its start is mostly close before its end.
+        let id = lookup_id(key.namespace, key.id, false);
+        let is_start = names(id);
+        let before = at - 1;
+        if keys[..before].iter().rev().any(&is_start) || keys[before..].iter().any(&is_start) {
+            continue;
         }
+        let start = marktree_lookup(tree, id, None);
+        if pos_leq(itr.intersect_pos, start.pos) {
+            continue;
+        }
+        let mut end = *key;
+        unrelative(itr.pos, &mut end.pos);
+        *pair = pair_from(start, end);
+        return true;
     }
     itr.index = itr.steps[itr.level as usize].index;
     debug_assert!(itr.index >= 0);
