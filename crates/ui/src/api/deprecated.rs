@@ -1,6 +1,10 @@
 //! Legacy API adapters retain old indexing, option scope and partial-result contracts.
 #![allow(clippy::too_many_arguments)]
 use super::{buffer, dispatch, extmark, helpers, vimscript};
+use crate::script::{
+    Call, Keep,
+    api_value::{array_items, string_bytes},
+};
 use crate::{
     allocation::{self, Arena},
     decoration::{
@@ -80,8 +84,7 @@ fn command_output(id: u64, src: String, e: &mut Error) -> String {
     exec(id, src, true, e)
 }
 fn lua(code: String, args: Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
-    // SAFETY: Caller supplies valid `code`/`args` API values and `a` arena on the main thread.
-    unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, helpers::arena_ptr(a), e) }
+    Call::new(array_items(&args), Keep::First).chunk_in(string_bytes(&code), a, e)
 }
 fn number(id: i32, e: &mut Error) -> i64 {
     helpers::find_buffer_live(id, e).map_or(0, |b| i64::from(b.number()))

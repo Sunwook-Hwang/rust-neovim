@@ -2,6 +2,11 @@
 use super::{
     dispatch::NativeModifiers, ex_docmd_retired::set_local_string_option, services::run_command,
 };
+use crate::script::{
+    Call, Keep,
+    api_own::{OwnedError, OwnedObject},
+    api_value::{ApiValue, string_bytes, truncate_at_nul},
+};
 use crate::{
     decoration::{ApiArray, ApiError, ApiString},
     message::{emsg_cstr, msg_cstr},
@@ -42,10 +47,7 @@ const ENTER: i32 = 1 | 8 | 16;
 /// `kEqualFiles`.
 const SAME_FILE: i32 = 1;
 /// `kRetObject` and `kRetNilBool`: what a Lua chunk returns.
-const RETURN_OBJECT: i32 = 0;
-const RETURN_BOOL: i32 = 1;
 /// `kObjectTypeString`.
-const OBJECT_STRING: i32 = 4;
 /// A longer message is cut.
 const MESSAGE_MAX: usize = 1024;
 /// A path has to be shorter.
@@ -266,82 +268,36 @@ fn clear_options(mut window: LiveWindowMut<'_>) {
     window.write(win::SPELL, 0);
 }
 
-/// Decoded value returned from a Lua chunk across the FFI boundary.
-enum LuaValue<'a> {
-    String(&'a CStr),
-    Other,
-}
-
-/// Runs a Lua chunk and lends `take` its decoded value, or the message of its error.
-fn run_lua<R>(
-    chunk: &CStr,
-    returns: i32,
-    take: impl FnOnce(Result<LuaValue<'_>, &CStr>) -> R,
-) -> R {
-    let text = ApiString {
-        data: chunk.as_ptr().cast_mut().cast(),
-        size: chunk.count_bytes(),
-    };
-    let no_arguments = ApiArray {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
-    let mut error = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: the chunk outlives the call, an error has a message, a string object holds a
-    // NUL-terminated string when non-null, and both results are freed once after their last use.
-    unsafe {
-        let result = crate::upcalls::nlua_exec(
-            text,
-            ptr::null(),
-            no_arguments,
-            returns,
-            ptr::null_mut(),
-            &mut error,
-        );
-        let taken = if error.kind == -1 {
-            let value = if result.kind == OBJECT_STRING {
-                let data = result.data.string.data;
-                let s = if data.is_null() {
-                    c""
-                } else {
-                    CStr::from_ptr(data.cast::<c_char>())
-                };
-                LuaValue::String(s)
-            } else {
-                LuaValue::Other
-            };
-            take(Ok(value))
-        } else {
-            take(Err(CStr::from_ptr(error.message.cast())))
-        };
-        crate::script::api_own::free_value(result);
-        crate::script::api_own::clear_error(&mut error);
-        taken
+/// Runs a Lua chunk; `Err` has the message of its error.
+fn run_lua(chunk: &CStr, keep: Keep) -> Result<OwnedObject, OwnedError> {
+    let mut error = OwnedError::default();
+    let result = Call::new(&[], keep).chunk(chunk.to_bytes(), error.slot());
+    match error.has_error() {
+        true => Err(error),
+        false => Ok(result),
     }
 }
 
 /// The subject that the text at the cursor stands for.
 fn subject_at_cursor() -> Option<CString> {
     let chunk = c"return require'vim._core.help'.resolve_tag()";
-    run_lua(chunk, RETURN_OBJECT, |result| match result.ok()? {
-        LuaValue::String(subject) if !subject.is_empty() => Some(subject.to_owned()),
+    let subject = run_lua(chunk, Keep::First).ok()?;
+    match ApiValue::decode(subject.get())? {
+        ApiValue::String(text) => CString::new(truncate_at_nul(string_bytes(text)))
+            .ok()
+            .filter(|subject| !subject.is_empty()),
         _ => None,
-    })
+    }
 }
 
 /// Fills the list of local additions in the current buffer, the start of the help.
 pub fn add_local_additions() {
     let chunk = c"return require'vim._core.help'.local_additions()";
-    run_lua(chunk, RETURN_BOOL, |result| {
-        if let Err(message) = result {
-            let kind = reovim_base::message_kind::MessageKind::LuaError;
-            crate::message::reovim_emsg_multiline(message, Some(kind.into()), 6, true);
-        }
-    });
+    if let Err(error) = run_lua(chunk, Keep::Truth) {
+        let kind = reovim_base::message_kind::MessageKind::LuaError;
+        let message = error.message().unwrap_or_default();
+        crate::message::reovim_emsg_multiline(message, Some(kind.into()), 6, true);
+    }
 }
 
 /// `:helptags`.

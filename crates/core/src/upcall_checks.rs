@@ -9,7 +9,7 @@ use reovim_lua::upcall_targets as lua_retired;
 use reovim_state::allocation::Arena;
 use reovim_state::ffi::luajit::State;
 use reovim_state::garray::GArray;
-use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
+use reovim_state::script::api_object::{ApiError, ApiObject, ApiString};
 use reovim_state::upcalls;
 use reovim_state::value::Value;
 use reovim_state::value::abi_types::Exarg;
@@ -65,34 +65,19 @@ check_upcall!(
     unsafe extern "C-unwind" fn(i32, i32, *mut Value, *mut Value) -> i32
 );
 check_upcall!(
-    reovim_lua_call_ref_ctx,
-    executor::reovim_lua_call_ref_ctx,
-    unsafe extern "C-unwind" fn(
-        bool,
-        i32,
-        *const u8,
-        ApiArray,
-        i32,
-        *mut Arena,
-        *mut ApiError,
-    ) -> ApiObject
+    reovim_lua_user_expand,
+    executor::reovim_lua_user_expand,
+    fn(&reovim_base::expand::Expand, &mut Value)
 );
 check_upcall!(
     reovim_lua_call_ref,
     executor::reovim_lua_call_ref,
-    unsafe extern "C-unwind" fn(
-        i32,
-        *const u8,
-        ApiArray,
-        i32,
-        *mut Arena,
-        *mut ApiError,
-    ) -> ApiObject
+    fn(i32, &crate::script::Call<'_>, Option<&mut Arena>, Option<&mut ApiError>) -> ApiObject
 );
 check_upcall!(
-    reovim_lua_user_expand,
-    executor::reovim_lua_user_expand,
-    fn(&reovim_base::expand::Expand, &mut Value)
+    reovim_lua_exec,
+    executor::reovim_lua_exec,
+    fn(&[u8], &crate::script::Call<'_>, Option<&mut Arena>, &mut ApiError) -> ApiObject
 );
 check_upcall!(
     reovim_lua_expand_pat,
@@ -133,18 +118,6 @@ check_upcall!(
     api_free_luaref,
     lua_retired::api_free_luaref,
     unsafe extern "C-unwind" fn(i32)
-);
-check_upcall!(
-    nlua_exec,
-    lua_retired::nlua_exec,
-    unsafe extern "C-unwind" fn(
-        ApiString,
-        *const u8,
-        ApiArray,
-        i32,
-        *mut Arena,
-        *mut ApiError,
-    ) -> ApiObject
 );
 check_upcall!(
     nlua_is_deferred_safe,
@@ -195,18 +168,6 @@ check_upcall!(
     reovim_lua_ref_is_function,
     executor::reovim_lua_ref_is_function,
     unsafe extern "C-unwind" fn(i32) -> bool
-);
-check_upcall!(
-    reovim_lua_exec,
-    executor::reovim_lua_exec,
-    unsafe extern "C-unwind" fn(
-        ApiString,
-        *const u8,
-        ApiArray,
-        i32,
-        *mut Arena,
-        *mut ApiError,
-    ) -> ApiObject
 );
 
 // L0 `reovim-base` -> higher layers (allocator out-of-memory path).

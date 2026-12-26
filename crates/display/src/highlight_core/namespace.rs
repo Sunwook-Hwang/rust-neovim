@@ -196,11 +196,11 @@ pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
             let mut fallback = true;
             let mut temporary = false;
             let mut attrs = empty_attrs();
-            if ret.kind == 6 {
+            if ret.get().kind == 6 {
                 let mut dict = dictionary::empty_key_highlight();
                 if crate::highlight::core::retired::reovim_hl_convert_definition(
                     ptr::addr_of_mut!(dict).cast(),
-                    ret.data.dict,
+                    ret.get().data.dict,
                     &mut error,
                 ) {
                     attrs = dictionary::dict2hlattrs(

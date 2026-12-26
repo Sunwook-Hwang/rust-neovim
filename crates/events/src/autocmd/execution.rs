@@ -4,7 +4,7 @@ use super::{
     registry,
 };
 use crate::{
-    script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
+    script::api_object::{ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::abi_types::{Command, Pattern},
     value::{Callback, Value, abi_types::ScriptContext},
 };
@@ -440,7 +440,7 @@ fn callback(ac: &mut CallbackSnapshot, apc: &ActiveCommand) -> bool {
                 CallbackGroupAction::Omit => {}
                 CallbackGroupAction::Include(g) => put(c"group", integer(g)),
             }
-            let mut arg = ApiObject {
+            let arg = ApiObject {
                 kind: 6,
                 data: ApiData {
                     dict: ApiDict {
@@ -454,19 +454,7 @@ fn callback(ac: &mut CallbackSnapshot, apc: &ActiveCommand) -> bool {
                 let table = crate::script::api_object::from_api(&arg);
                 return script_callback(id, table);
             }
-            let result = super::retired::nlua_call_ref(
-                id,
-                ptr::null(),
-                ApiArray {
-                    size: 1,
-                    capacity: 1,
-                    items: &mut arg,
-                },
-                1,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-            result.kind == 1 && result.data.boolean
+            crate::script::Call::new(&[arg], crate::script::Keep::Truth).is_true(id, None)
         } else if let SnapshotCall::Function(cb) = &mut ac.call {
             let mut ret = Value::unknown();
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(

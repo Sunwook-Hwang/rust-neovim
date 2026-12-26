@@ -6,7 +6,7 @@ use crate::{
     environment::expand::expand_env,
     message::{FormatArg, emsg_cstr, semsg_fmt, smsg_fmt},
     message::{reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave},
-    upcalls::nlua_exec,
+    script::{Call, Keep, api_object::integer, api_own::OwnedError},
     value::Value,
     value::abi_types::{Exarg, ScriptContext},
     value::expr_types::StackEntry,
@@ -262,57 +262,16 @@ pub(super) fn runtime_path_message(
 }
 
 pub(super) fn source_range_is_lua(e: &Exarg) -> bool {
-    // SAFETY: `curbuf` is valid on the main thread and `nlua_exec` / `api_clear_error` run on the main thread.
-    unsafe {
-        let handle = crate::value::window::host::curbuf_live()
-            .expect("live curbuf")
-            .read(reovim_base::typed_refs::buf::NUMBER);
-        let mut items = [
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: i64::from(handle),
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: i64::from(e.line1),
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: i64::from(e.line2),
-                },
-            },
-        ];
-        let args = ApiArray {
-            size: 3,
-            capacity: 3,
-            items: items.as_mut_ptr(),
-        };
-        let code = b"return require('vim._core.util').source_is_lua(...)";
-        let script = ApiString {
-            data: code.as_ptr().cast_mut(),
-            size: code.len(),
-        };
-        let mut err = ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let result = nlua_exec(
-            script,
-            c"source_is_lua".as_ptr().cast(),
-            args,
-            1, // kRetNilBool
-            ptr::null_mut(),
-            &raw mut err,
-        );
-        let lua = err.kind == -1 && result.kind == 1 && result.data.boolean;
-        api_clear_error(&mut err);
-        lua
-    }
+    let handle = crate::value::window::host::curbuf_live()
+        .expect("live curbuf")
+        .read(reovim_base::typed_refs::buf::NUMBER);
+    let args = [handle, e.line1, e.line2].map(|number| integer(number.into()));
+    let mut error = OwnedError::default();
+    let lua = Call::named(c"source_is_lua", &args, Keep::Truth).chunk(
+        b"return require('vim._core.util').source_is_lua(...)",
+        error.slot(),
+    );
+    !error.has_error() && lua.is_true()
 }
 
 pub(super) fn exestack_top(set_line: Option<i32>) -> Option<(i32, *const u8)> {

@@ -3,6 +3,7 @@
 use super::helpers;
 use super::{helpers::OwnedError, variables::Scope};
 use crate::event_args::{Arg, leading};
+use crate::script::{Call, Keep};
 use crate::{
     allocation::Arena,
     command::editing,
@@ -621,17 +622,7 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     let mut frame = WinCallFrame::new();
     let (guard, entered) = WinCallGuard::enter(w, tab, &mut frame);
     let result = if entered {
-        // SAFETY: `w` is active via `WinCallGuard` and `fun` is a live Lua ref on the main thread.
-        unsafe {
-            executor::reovim_lua_call_ref(
-                fun,
-                ptr::null(),
-                helpers::empty_array(),
-                2,
-                ptr::null_mut(),
-                ptr::from_mut(e).cast(),
-            )
-        }
+        Call::new(&[], Keep::Reference).function_in(fun, None, e)
     } else {
         helpers::nil()
     };

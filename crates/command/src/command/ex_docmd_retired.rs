@@ -113,8 +113,6 @@ const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
 const OPT_LOCAL: i32 = 2;
 const SID_NONE: i32 = -6;
 pub(super) const HLF_E: i32 = 6;
-const K_RET_OBJECT: i32 = 0;
-const K_RET_NIL_BOOL: i32 = 1;
 const VV_OLDFILES: i32 = 58;
 const VV_PROGPATH: i32 = 60;
 const VV_ARGV: i32 = 89;
@@ -790,39 +788,15 @@ pub(super) fn reovim_ui_command_lua(
         data: mods.as_ptr().cast_mut(),
         size: mods.len(),
     });
-    let (mut items, count) = match command {
+    let (items, count) = match command {
         UiLuaCommand::CheckHealth => ([mods_obj, arg_obj], 2),
         UiLuaCommand::Lsp => ([arg_obj, arg_obj], 1),
     };
-    let args = ApiArray {
-        size: count,
-        capacity: count,
-        items: items.as_mut_ptr(),
-    };
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: Static Lua chunk string, valid argument objects, and live `ApiError` on the editor main thread;
-    // the error is always cleared before returning.
-    unsafe {
-        nlua_exec(
-            borrowed_cstr(command.chunk()),
-            ptr::null(),
-            args,
-            K_RET_NIL_BOOL,
-            ptr::null_mut(),
-            &mut err,
-        );
-        let result = if err.kind == -1 {
-            Ok(())
-        } else {
-            let msg =
-                (!err.message.is_null()).then(|| CStr::from_ptr(err.message.cast()).to_owned());
-            Err(msg)
-        };
-        crate::script::api_own::clear_error(&mut err);
-        result
+    let mut error = OwnedError::default();
+    Call::new(&items[..count], Keep::Truth).chunk(command.chunk().to_bytes(), error.slot());
+    match error.message() {
+        None => Ok(()),
+        Some(message) => Err(Some(message.to_owned())),
     }
 }
 
@@ -932,32 +906,16 @@ pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
     EditingErrorKind::from_raw(kind).as_ptr()
 }
 
-pub(super) extern "C-unwind" fn reovim_command_restart_session(args: ApiArray, err: *mut ApiError) {
-    // SAFETY: Static Lua chunk string and live `ApiError` pointer on the editor main thread.
-    unsafe {
-        nlua_exec(
-            borrowed_cstr(c"require'vim._core.server'.ex_session_restart(...)"),
-            ptr::null(),
-            args,
-            K_RET_NIL_BOOL,
-            ptr::null_mut(),
-            err,
-        );
-    }
+pub(super) fn reovim_command_restart_session(args: ApiArray, err: &mut ApiError) {
+    Call::new(array_items(&args), Keep::Truth)
+        .chunk(b"require'vim._core.server'.ex_session_restart(...)", err);
 }
 
-pub(super) extern "C-unwind" fn reovim_command_restart_canonical(err: *mut ApiError) -> ApiObject {
-    // SAFETY: Static Lua chunk string and live `ApiError` pointer on the editor main thread.
-    unsafe {
-        nlua_exec(
-            borrowed_cstr(c"return require('vim._core.server').restart_canonical_addr"),
-            ptr::null(),
-            empty_api_array(),
-            K_RET_OBJECT,
-            ptr::null_mut(),
-            err,
-        )
-    }
+pub(super) fn reovim_command_restart_canonical(err: &mut ApiError) -> OwnedObject {
+    Call::new(&[], Keep::First).chunk(
+        b"return require('vim._core.server').restart_canonical_addr",
+        err,
+    )
 }
 
 pub(super) fn reovim_command_restart_executable() -> *const u8 {
@@ -1511,6 +1469,9 @@ pub(super) use crate::paths::file_search::find_file_in_path;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 pub(super) use crate::regex::reovim_vim_regcomp as vim_regcomp;
+use crate::script::api_own::{OwnedError, OwnedObject};
+use crate::script::api_value::array_items;
+use crate::script::{Call, Keep};
 pub(super) use crate::storage::change::retired::deleted_lines_mark;
 pub(super) use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 pub(super) use crate::storage::undo::retired::entry_u_compute_hash as u_compute_hash;
@@ -1519,7 +1480,6 @@ pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::undo::retired::entry_u_savedel as u_savedel;
 pub(super) use crate::storage::undo::retired::entry_u_undo_and_forget as u_undo_and_forget;
 pub(super) use crate::storage::undo::retired::entry_undo_time as undo_time;
-use crate::upcalls::nlua_exec;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5c_update_curswant as update_curswant;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_checkpcmark as checkpcmark;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_setmark as setmark;

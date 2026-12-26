@@ -6,6 +6,7 @@ use super::funcs_retired::Data;
 pub(super) use super::*;
 pub(super) use crate::decoration::ApiString;
 pub(super) use crate::message::FormatArg;
+use crate::script::{Call, Keep, api_value::array_items};
 pub(super) use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -49,21 +50,11 @@ pub(super) fn reovim_rpc_error(
 }
 /// The peers `vim._core.server` lists.
 pub(super) fn server_peers(args: ApiArray, arena: &mut Arena, err: &mut ApiError) -> ApiObject {
-    const CODE: &CStr = c"return require('vim._core.server').serverlist(...)";
-    // SAFETY: `args`, `arena`, and `err` satisfy the `nlua_exec` contract on the main thread.
-    unsafe {
-        crate::upcalls::nlua_exec(
-            ApiString {
-                data: CODE.as_ptr().cast_mut().cast(),
-                size: CODE.count_bytes(),
-            },
-            ptr::null(),
-            args,
-            funcs_retired::K_RET_OBJECT,
-            arena,
-            err,
-        )
-    }
+    Call::new(array_items(&args), Keep::First).chunk_in(
+        b"return require('vim._core.server').serverlist(...)",
+        Some(arena),
+        err,
+    )
 }
 /// `ELOG("vim._core.serverlist failed: %s", text)`.
 pub(super) fn server_log_error(text: &CStr) {

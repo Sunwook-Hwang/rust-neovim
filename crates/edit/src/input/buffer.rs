@@ -118,6 +118,7 @@ pub(crate) mod host {
 
     pub(crate) use crate::message::internal_error;
     use crate::message::{FormatArg, semsg_fmt};
+    use crate::script::{Call, Keep};
     #[inline]
     pub(crate) fn error(text: &CStr) -> bool {
         crate::message::emsg_cstr(text)
@@ -125,29 +126,10 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
     #[inline]
     pub(crate) fn call_lua_and_report(reference: i32) {
-        let mut error = crate::decoration::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        // SAFETY: Single-threaded editor runtime; `error` is a valid stack `ApiError` and
-        // `error.message` (when `error.kind != -1`) is a NUL-terminated C string.
-        unsafe {
-            crate::upcalls::reovim_lua_call_ref(
-                reference,
-                ptr::null(),
-                crate::decoration::ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                },
-                1,
-                ptr::null_mut(),
-                &mut error,
-            );
-            if error.kind != -1 {
-                report_lua_error(CStr::from_ptr(error.message.cast()));
-                clear_error(&mut error);
-            }
+        let mut error = crate::script::api_own::OwnedError::default();
+        Call::new(&[], Keep::Truth).function(reference, Some(error.slot()));
+        if let Some(message) = error.message() {
+            report_lua_error(message);
         }
     }
     pub(crate) use crate::decoration::clear_api_error as clear_error;

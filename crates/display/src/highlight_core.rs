@@ -1,6 +1,7 @@
 //! Attribute ID tables, composition caches, inspection and UI publication.
 //! Storage remains Native owned; table slots never survive a publishing callback.
 use crate::script::api_build::{arena_array_of, arena_dict_of};
+use crate::script::{Call, Keep, api_own::OwnedObject, api_value::array_items};
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
@@ -1102,18 +1103,8 @@ pub extern "C" fn hl_invalidate_blends() {
     }
 }
 
-fn call_definition(reference: i32, args: ApiArray, error: &mut ApiError) -> ApiObject {
-    // SAFETY: Caller passes a valid Lua reference, `args` array, and live `error` reference.
-    unsafe {
-        crate::upcalls::reovim_lua_call_ref(
-            reference,
-            c"hl_def".as_ptr().cast(),
-            args,
-            0,
-            core::ptr::null_mut(),
-            error,
-        )
-    }
+fn call_definition(reference: i32, args: ApiArray, error: &mut ApiError) -> OwnedObject {
+    Call::named(c"hl_def", array_items(&args), Keep::First).function(reference, Some(error))
 }
 
 #[cfg(test)]

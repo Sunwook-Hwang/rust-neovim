@@ -309,35 +309,23 @@ fn has_foreign_fn(args: &[Object]) -> bool {
 /// Call a Lua registry ref with `args` (`nlua_call_ref`, `kRetObject`).
 pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::ScriptError> {
     use super::ScriptError;
-    use crate::script::api_object::ApiError;
-    use crate::upcalls as lua;
+    use super::api_value::array_items;
 
     if has_foreign_fn(args) {
         return Err(ScriptError::new("cannot pass a native function to Lua"));
     }
     let mut arena = ApiArena::new();
     let array = arena.array(args);
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: `array` lives in `arena` for the call; the result is copied out before the
-    // arena is freed; `err` is cleared below.
-    unsafe {
-        let result = lua::nlua_call_ref(id, ptr::null(), array, 0, arena.as_mut_ptr(), &mut err);
-        if err.kind != -1 {
-            let message = if err.message.is_null() {
-                String::from("Lua error")
-            } else {
-                core::ffi::CStr::from_ptr(err.message.cast())
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            crate::script::api_own::clear_error(&mut err);
-            return Err(ScriptError::new(message));
-        }
-        Ok(from_api(&result))
+    let mut err = super::api_own::OwnedError::default();
+    let result = super::Call::new(array_items(&array), super::Keep::First).function_in(
+        id,
+        Some(arena.arena_mut()),
+        err.slot(),
+    );
+    if err.has_error() {
+        return Err(ScriptError::new(err.take_message("Lua error")));
     }
+    Ok(from_api(&result))
 }
 
 // `ApiObject` builders relocated from L6 `api::{helpers, vim}` (R1a); re-exported there.
@@ -381,6 +369,18 @@ pub fn string(s: ApiString) -> ApiObject {
     ApiObject {
         kind: 4,
         data: ApiData { string: s },
+    }
+}
+/// `text` as a string object that borrows it: `text` must outlive the object.
+pub const fn text(text: &core::ffi::CStr) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: ApiString {
+                data: text.as_ptr().cast_mut().cast(),
+                size: text.count_bytes(),
+            },
+        },
     }
 }
 pub fn dictionary(d: ApiDict) -> ApiObject {

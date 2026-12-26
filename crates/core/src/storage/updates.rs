@@ -1,15 +1,13 @@
 //! Buffer notification membership, argument assembly and callback compaction.
 //! Native buffers/arenas own the POD state; no Rust destructors cross Lua calls.
+use crate::decoration::{ApiArray, ApiData, ApiObject};
 use crate::script::{
     BufUpdateEvent, NativeEvent, NativeRef, ScriptEngine,
     api_object::{ApiArena, boolean, integer},
     native,
 };
+use crate::script::{Call, Keep, api_value::array_items};
 pub use crate::value::abi_types::UpdateCallbacks as Callbacks;
-use crate::{
-    decoration::{ApiArray, ApiData, ApiObject},
-    upcalls as executor,
-};
 use core::{cell::RefCell, ffi::c_void, ptr};
 pub use reovim_base::Vector;
 use reovim_base::{
@@ -228,26 +226,13 @@ fn listener_call(
     reference: i32,
     name: &core::ffi::CStr,
     array: ApiArray,
-    mode: i32,
+    keep: Keep,
     native_event: impl FnOnce() -> BufUpdateEvent,
 ) -> bool {
     let _cursor_guard = CursorGuard::save();
     let _textlock_guard = TextlockGuard::enter();
     match cb.engine {
-        ScriptEngine::Lua => {
-            // SAFETY: Called on the main thread under textlock with a valid Lua callback ref and C string name; `data.boolean` is active when `kind == 1`.
-            unsafe {
-                let result = executor::reovim_lua_call_ref(
-                    reference,
-                    name.as_ptr().cast(),
-                    array,
-                    mode,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
-                result.kind == 1 && result.data.boolean
-            }
-        }
+        ScriptEngine::Lua => Call::named(name, array_items(&array), keep).is_true(reference, None),
         ScriptEngine::Native => {
             native::call(NativeRef(reference), &NativeEvent::Buf(&native_event())).detaches()
         }
@@ -419,7 +404,7 @@ fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
                 reference,
                 if keep { c"reload" } else { c"detach" },
                 args(&mut items),
-                0,
+                Keep::First,
                 || {
                     if keep {
                         BufUpdateEvent::Reload { buf: buf_handle }
@@ -518,7 +503,7 @@ fn notify(buf: &mut LiveBufferMut<'_>, mode: NotifyMode, values: &[i64], send_ti
                     NotifyMode::ChangedTick => c"changedtick",
                 },
                 array,
-                1,
+                Keep::Truth,
                 event,
             );
             if detach {

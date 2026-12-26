@@ -2,14 +2,14 @@
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 use super::{main_retired as host, params::StartupParams};
+use crate::script::{Call, Keep};
 use crate::{
     environment::access::os_getenv_noalloc,
     event::socket::is_tcp_address,
     script::{
-        api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
-        api_own::free_value,
+        api_object::{ApiArray, ApiData, ApiError, ApiObject},
+        api_own::OwnedObject,
     },
-    upcalls::nlua_exec,
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
@@ -76,14 +76,14 @@ fn remote_lua(
     error: Option<&CStr>,
     args: &[Option<&CStr>],
     err: &mut ApiError,
-) -> ApiObject {
+) -> OwnedObject {
     let mut items: Vec<ApiObject> = args.iter().map(|&arg| string_object(arg)).collect();
     let list = ApiArray {
         size: items.len(),
         capacity: items.capacity(),
         items: items.as_mut_ptr(),
     };
-    let mut arguments = [
+    let arguments = [
         ApiObject {
             kind: OBJ_INTEGER,
             data: ApiData {
@@ -97,16 +97,7 @@ fn remote_lua(
             data: ApiData { array: list },
         },
     ];
-    let call = ApiArray {
-        size: arguments.len(),
-        capacity: arguments.len(),
-        items: arguments.as_mut_ptr(),
-    };
-    // SAFETY: All borrowed CStr payloads and `items`/`arguments` stay alive until `nlua_exec` returns.
-    unsafe {
-        let script = borrowed(c"return vim._cs_remote(...)".as_ptr().cast());
-        nlua_exec(script, ptr::null(), call, 0, ptr::null_mut(), err)
-    }
+    Call::new(&arguments, Keep::First).chunk(b"return vim._cs_remote(...)", err)
 }
 
 pub(super) unsafe fn remote_request(
@@ -170,11 +161,11 @@ pub(super) unsafe fn remote_request(
             let _ = stderr.write_all(b"\n");
             host::os_exit(2);
         }
-        if result.kind != OBJ_DICT {
+        if result.get().kind != OBJ_DICT {
             let _ = stderr.write_all(b"vim._cs_remote returned unexpected value\n");
             host::os_exit(2);
         }
-        let dict = result.data.dict;
+        let dict = result.get().data.dict;
         let pairs = if dict.size == 0 || dict.items.is_null() {
             &[]
         } else {
@@ -222,7 +213,7 @@ pub(super) unsafe fn remote_request(
             );
             host::os_exit(2);
         };
-        free_value(result);
+        drop(result);
         if should_exit {
             host::os_exit(0);
         }

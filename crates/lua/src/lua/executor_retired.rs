@@ -189,20 +189,6 @@ pub use super::{
 pub extern "C-unwind" fn api_free_luaref(ref_: i32) {
     reovim_lua_free_ref(ref_)
 }
-/// # Safety
-/// As the C function (`LuaRetMode` is an `int`-sized enum).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn nlua_exec(
-    text: ApiString,
-    chunkname: *const u8,
-    args: ApiArray,
-    mode: i32,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    // SAFETY: Forwarded with caller-validated C ABI arguments.
-    unsafe { reovim_lua_exec(text, chunkname, args, mode, arena, error) }
-}
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn nlua_is_deferred_safe() -> bool {
     reovim_lua_deferred_safe()

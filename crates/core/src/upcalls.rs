@@ -8,7 +8,8 @@
 use crate::allocation::Arena;
 use crate::ffi::luajit::State;
 use crate::garray::GArray;
-use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
+use crate::script::Call;
+use crate::script::api_object::{ApiError, ApiObject, ApiString};
 use crate::value::Value;
 use crate::value::abi_types::Exarg;
 use crate::value::abi_types::ScriptContext;
@@ -19,6 +20,21 @@ use core::ffi::c_void;
 unsafe extern "Rust" {
     /// Runs the Lua function of a user command.
     pub fn reovim_lua_do_ucmd(user: *mut c_void, command: &Exarg, preview: bool) -> i32;
+    /// Calls the Lua function of a reference; without an `arena` the result belongs to the caller,
+    /// without an `error` an error is shown.
+    pub safe fn reovim_lua_call_ref(
+        reference: i32,
+        call: &Call<'_>,
+        arena: Option<&mut Arena>,
+        error: Option<&mut ApiError>,
+    ) -> ApiObject;
+    /// Runs a text as a Lua chunk; the result is as that of `reovim_lua_call_ref`.
+    pub safe fn reovim_lua_exec(
+        code: &[u8],
+        call: &Call<'_>,
+        arena: Option<&mut Arena>,
+        error: &mut ApiError,
+    ) -> ApiObject;
     pub safe fn reovim_lua_funcref_text(reference: i32) -> std::ffi::CString;
     /// Calls the Lua completion function of a user command; `result` gets what it returns.
     pub safe fn reovim_lua_user_expand(xp: &reovim_base::expand::Expand, result: &mut Value);
@@ -51,35 +67,10 @@ unsafe extern "C-unwind" {
         args: *mut Value,
         result: *mut Value,
     ) -> i32;
-    pub fn reovim_lua_call_ref_ctx(
-        fast: bool,
-        ref_: i32,
-        name: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut Arena,
-        error: *mut ApiError,
-    ) -> ApiObject;
-    pub fn reovim_lua_call_ref(
-        ref_: i32,
-        name: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut Arena,
-        error: *mut ApiError,
-    ) -> ApiObject;
     pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
     pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
     pub fn reovim_lua_func_exists(name: *const u8) -> bool;
     pub fn api_free_luaref(ref_: i32);
-    pub fn nlua_exec(
-        text: ApiString,
-        chunkname: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut Arena,
-        error: *mut ApiError,
-    ) -> ApiObject;
     pub safe fn nlua_is_deferred_safe() -> bool;
     pub fn nlua_set_sctx(current: *mut ScriptContext);
     pub fn reovim_lua_exec_file(path: *const u8) -> bool;
@@ -90,21 +81,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
     pub fn reovim_lua_ref_count() -> i32;
     pub fn reovim_lua_ref_is_function(ref_: i32) -> bool;
-    pub fn reovim_lua_exec(
-        text: ApiString,
-        name: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut Arena,
-        error: *mut ApiError,
-    ) -> ApiObject;
 }
 
 pub use self::{
-    reovim_lua_call_ref as nlua_call_ref, reovim_lua_copy_ref as api_new_luaref,
-    reovim_lua_exec_file as nlua_exec_file, reovim_lua_exec_ga as nlua_exec_ga,
-    reovim_lua_init as nlua_init, reovim_lua_init_defaults as nlua_init_defaults,
-    reovim_lua_pcall as nlua_pcall, reovim_lua_run_script as nlua_run_script,
+    reovim_lua_copy_ref as api_new_luaref, reovim_lua_exec_file as nlua_exec_file,
+    reovim_lua_exec_ga as nlua_exec_ga, reovim_lua_init as nlua_init,
+    reovim_lua_init_defaults as nlua_init_defaults, reovim_lua_pcall as nlua_pcall,
+    reovim_lua_run_script as nlua_run_script,
 };
 
 #[cfg(test)]
@@ -141,6 +124,22 @@ mod test_stubs {
     pub unsafe fn reovim_lua_do_ucmd(_: *mut c_void, _: &Exarg, _: bool) -> i32 {
         unreachable!("reovim_lua_do_ucmd is not linked in reovim-state --lib unit tests")
     }
+    pub fn reovim_lua_call_ref(
+        reference: i32,
+        call: &Call<'_>,
+        arena: Option<&mut Arena>,
+        error: Option<&mut ApiError>,
+    ) -> ApiObject {
+        unreachable!("reovim_lua_call_ref is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_exec(
+        code: &[u8],
+        call: &Call<'_>,
+        arena: Option<&mut Arena>,
+        error: &mut ApiError,
+    ) -> ApiObject {
+        unreachable!("reovim_lua_exec is not linked in reovim-state --lib unit tests")
+    }
     pub fn reovim_lua_funcref_text(reference: i32) -> std::ffi::CString {
         unreachable!("reovim_lua_funcref_text is not linked in reovim-state --lib unit tests")
     }
@@ -151,13 +150,10 @@ mod test_stubs {
         reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);
         reovim_lua_typval_call(text: *const u8, length: usize, args: *mut Value, count: i32, result: *mut Value);
         reovim_lua_typval_callable(ref_: i32, count: i32, args: *mut Value, result: *mut Value) -> i32;
-        reovim_lua_call_ref_ctx(fast: bool, ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
-        reovim_lua_call_ref(ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
         reovim_lua_set_sctx(current: *mut ScriptContext);
         reovim_lua_func_exists(name: *const u8) -> bool;
         api_free_luaref(ref_: i32);
-        nlua_exec(text: ApiString, chunkname: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         nlua_is_deferred_safe() -> bool;
         nlua_set_sctx(current: *mut ScriptContext);
         reovim_lua_exec_file(path: *const u8) -> bool;
@@ -168,6 +164,5 @@ mod test_stubs {
         reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
         reovim_lua_ref_count() -> i32;
         reovim_lua_ref_is_function(ref_: i32) -> bool;
-        reovim_lua_exec(text: ApiString, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
     }
 }

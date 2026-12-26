@@ -23,7 +23,7 @@ pub mod lua;
 #[doc(hidden)]
 pub mod upcall_targets {
     pub use crate::lua::converter::executor::retired::{
-        api_free_luaref, nlua_exec, nlua_is_deferred_safe, nlua_set_sctx,
+        api_free_luaref, nlua_is_deferred_safe, nlua_set_sctx,
     };
 }
 

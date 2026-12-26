@@ -7,6 +7,7 @@ use crate::api::helpers::{array_items, string_bytes};
 use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::event_args::ApiValue;
 use crate::runtime_rs::uv::os;
+use crate::script::{Call, Keep, api_own::OwnedError};
 use core::cell::RefCell;
 use core::ffi::c_void;
 use reovim_base::arena::TabpageId;
@@ -1016,7 +1017,6 @@ fn first_text(args: &ApiArray) -> Option<&[u8]> {
 /// # Safety
 /// Arguments must follow the native event schema and remain live during dispatch.
 pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArray) {
-    let name_ptr = name.as_ptr().cast_mut().cast::<u8>();
     // SAFETY: `args` matches the UI event schema and remains live during dispatch.
     unsafe {
         let fast = is_fast_ui_event(name.to_bytes(), first_text(&args));
@@ -1028,36 +1028,24 @@ pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArra
         *crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>() = 0;
+        let call = Call {
+            name: Some(name),
+            args: array_items(&args),
+            keep: Keep::Truth,
+            fast,
+        };
         let mut handled = false;
         let mut i = 0;
         while let Some((namespace, reference)) = with_ui_event_cbs(|reg| reg.get_at(i)) {
             // Reload dense-registry entries after each potentially reentrant Lua call.
             reovim_base::editor_globals::set_ui_event_ns_id(namespace);
-            let mut error = ApiError {
-                kind: -1,
-                message: core::ptr::null_mut(),
-            };
-            let result = crate::upcalls::reovim_lua_call_ref_ctx(
-                fast,
-                reference,
-                name_ptr,
-                args,
-                1,
-                core::ptr::null_mut(),
-                &mut error,
-            );
+            let mut error = OwnedError::default();
+            handled |= call.is_true(reference, Some(error.slot()));
             reovim_base::editor_globals::set_ui_event_ns_id(0);
-            handled |= matches!(ApiValue::decode(&result), Some(ApiValue::Boolean(true)));
-            if error.kind != -1 {
-                let err_text = if error.message.is_null() {
-                    c""
-                } else {
-                    core::ffi::CStr::from_ptr(error.message.cast())
-                };
-                reovim_ui_attach_error(namespace, name, err_text);
+            if let Some(message) = error.message() {
+                reovim_ui_attach_error(namespace, name, message);
                 remove_callback(namespace, true);
             }
-            crate::decoration::clear_api_error(&mut error);
             i += 1;
         }
         reovim_base::editor_globals::set_expr_map_lock(expression_lock);

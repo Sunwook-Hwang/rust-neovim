@@ -5,6 +5,7 @@
 use super::funcs_retired::Data;
 use super::*;
 use crate::decoration::{ApiArray, ApiString};
+use crate::script::{Call, Keep};
 use crate::startup::globals_retired;
 use crate::value::expression::evaluator::{MpackParser, RandomState};
 
@@ -359,22 +360,7 @@ pub(crate) fn reovim_evaluator_redraw_some() {
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as reovim_evaluator_aborting;
 
 pub(crate) fn reovim_evaluator_lua_callback(ref_id: i32) -> bool {
-    // SAFETY: Invokes a zero-arg Lua callback ref on the editor main thread.
-    unsafe {
-        let rv = crate::upcalls::reovim_lua_call_ref(
-            ref_id,
-            ptr::null(),
-            ApiArray {
-                items: ptr::null_mut(),
-                size: 0,
-                capacity: 0,
-            },
-            1,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        rv.kind == 1 && rv.data.boolean
-    }
+    Call::new(&[], Keep::Truth).is_true(ref_id, None)
 }
 
 pub(crate) use crate::upcalls::reovim_lua_func_exists as reovim_evaluator_lua_exists;

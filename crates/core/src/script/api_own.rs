@@ -1,4 +1,6 @@
 //! Owners, copies and errors of API values.
+pub mod lua_call;
+
 use super::api_build::{Slots, alloc_nul_bytes, array, copy_string_in};
 use super::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, dictionary, string,
@@ -70,6 +72,10 @@ impl OwnedObject {
     }
     pub fn get(&self) -> &ApiObject {
         &self.0
+    }
+    /// Whether this is the Boolean true.
+    pub fn is_true(&self) -> bool {
+        matches!(ApiValue::decode(&self.0), Some(ApiValue::Boolean(true)))
     }
 }
 impl Drop for OwnedObject {
@@ -197,6 +203,15 @@ impl OwnedError {
 
     pub fn has_error(&self) -> bool {
         self.0.kind != -1
+    }
+
+    /// The text of the error, if there is one.
+    pub fn message(&self) -> Option<&CStr> {
+        // SAFETY: an error has no message or one that ends with a NUL, which goes with `self`.
+        self.has_error().then(|| match self.0.message.is_null() {
+            true => c"",
+            false => unsafe { CStr::from_ptr(self.0.message.cast()) },
+        })
     }
 
     pub fn take_message(&mut self, fallback: &str) -> std::string::String {

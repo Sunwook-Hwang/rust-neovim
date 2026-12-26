@@ -1,6 +1,10 @@
 //! Editor APIs compose canonical owners; callbacks retain Native ordering and lifetimes.
 #![allow(clippy::too_many_arguments)]
 use super::variables::{Scope, Variables, report_missing_key};
+use crate::script::{
+    Call, Keep,
+    api_value::{array_items, string_bytes},
+};
 use core::cell::Cell;
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
@@ -198,12 +202,6 @@ pub mod vim_hf {
 
 use crate::screen::load as read;
 pub(crate) use crate::script::api_object::{boolean, borrowed, dictionary, integer, string};
-fn cstr_literal(s: &'static CStr) -> String {
-    String {
-        data: s.as_ptr().cast_mut().cast(),
-        size: s.to_bytes().len(),
-    }
-}
 fn validation(err: &mut Error, message: &[u8]) {
     helpers::set_error(err, 1, message);
 }
@@ -505,29 +503,7 @@ fn color_map(arena: Option<&mut Arena>) -> Dict {
     helpers::arena_dict_of(arena, highlight_group::COLORS_COUNT, &pairs)
 }
 fn lua_exec(code: String, args: Array, arena: Option<&mut Arena>, err: &mut Error) -> Object {
-    lua_call(code, args, LUA_RETURNS_ANY, arena, err)
-}
-/// `kRetObject` and `kRetNilBool` of `nlua_exec`: what is kept of the first return value.
-const LUA_RETURNS_ANY: i32 = 0;
-const LUA_RETURNS_BOOL: i32 = 1;
-fn lua_call(
-    code: String,
-    args: Array,
-    returns: i32,
-    arena: Option<&mut Arena>,
-    err: &mut Error,
-) -> Object {
-    // SAFETY: Lua executor runs on the main thread; `code` and `args` are borrowed for the call.
-    unsafe {
-        executor::reovim_lua_exec(
-            code,
-            ptr::null(),
-            args,
-            returns,
-            helpers::arena_ptr(arena),
-            err,
-        )
-    }
+    Call::new(array_items(&args), Keep::First).chunk_in(string_bytes(&code), arena, err)
 }
 /// Lists the child pids of `pid` with the OS query's status code (0 on success).
 fn os_children(pid: i32) -> (i32, Vec<i32>) {
@@ -556,15 +532,8 @@ fn proc_children(pid: i64, arena: Option<&mut Arena>, err: &mut Error) -> Array 
         return helpers::arena_array_of(arena, &items);
     }
     process_fallback_log();
-    let mut arg = integer(pid);
-    let args = Array {
-        size: 1,
-        capacity: 1,
-        items: &mut arg,
-    };
-    let o = lua_exec(
-        cstr_literal(c"return vim._os_proc_children(...)"),
-        args,
+    let o = Call::new(&[integer(pid)], Keep::First).chunk_in(
+        b"return vim._os_proc_children(...)",
         arena,
         err,
     );
@@ -593,15 +562,8 @@ fn proc_info(pid: i64, arena: Option<&mut Arena>, err: &mut Error) -> Object {
             dictionary(d)
         };
     }
-    let mut arg = integer(pid);
-    let args = Array {
-        size: 1,
-        capacity: 1,
-        items: &mut arg,
-    };
-    let o = lua_exec(
-        cstr_literal(c"return vim._os_proc_info(...)"),
-        args,
+    let o = Call::new(&[integer(pid)], Keep::First).chunk_in(
+        b"return vim._os_proc_info(...)",
         arena,
         err,
     );
@@ -1291,26 +1253,9 @@ pub(crate) fn paste(
         PasteBeginAction::Continue => {}
     }
     let lines = helpers::lines(data, crlf, arena.as_deref_mut());
-    let mut items = [
-        Object {
-            kind: 5,
-            data: ApiData { array: lines },
-        },
-        integer(phase),
-    ];
-    let args = Array {
-        size: 2,
-        capacity: 2,
-        items: items.as_mut_ptr(),
-    };
-    let rv = lua_call(
-        cstr_literal(c"return vim.paste(...)"),
-        args,
-        LUA_RETURNS_BOOL,
-        arena,
-        err,
-    );
-    let accepted = err.kind == -1 && !matches!(Arg::from(&rv), Arg::Bool(false));
+    let args = [helpers::array(lines), integer(phase)];
+    let rv = Call::new(&args, Keep::Truth).chunk(b"return vim.paste(...)", err);
+    let accepted = err.kind == -1 && !matches!(Arg::from(rv.get()), Arg::Bool(false));
     let plan = with_paste_stream_state(|st| st.finish_phase(phase, accepted));
     // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
     let term = crate::value::window::host::curbuf_live()
@@ -1399,7 +1344,7 @@ unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) 
         if callback == channel::NO_REF {
             return;
         }
-        let mut items = [
+        let items = [
             integer(read::<u64>(ch, channel::ID) as i64),
             Object {
                 kind: 8,
@@ -1412,20 +1357,8 @@ unsafe extern "C" fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) 
                 size,
             }),
         ];
-        let args = Array {
-            size: 3,
-            capacity: 3,
-            items: items.as_mut_ptr(),
-        };
         *vim_hf::textlock() += 1;
-        executor::reovim_lua_call_ref(
-            callback,
-            c"input".as_ptr().cast(),
-            args,
-            1,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
+        Call::named(c"input", &items, Keep::Truth).function(callback, None);
         *vim_hf::textlock() -= 1;
     }
 }
@@ -2727,16 +2660,6 @@ mod vim_api_safe_tests {
             super::validate_mark_name(b"a"),
             Err(c"mark name (must be file/uppercase)")
         );
-    }
-
-    #[test]
-    fn cstr_literal_preserves_expected_bytes() {
-        let empty = super::cstr_literal(c"");
-        assert!(!empty.data.is_null());
-        assert_eq!(empty.size, 0);
-        let non_empty = super::cstr_literal(c"return vim.paste(...)");
-        assert!(!non_empty.data.is_null());
-        assert_eq!(non_empty.size, b"return vim.paste(...)".len());
     }
 
     #[test]

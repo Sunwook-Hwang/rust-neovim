@@ -2224,51 +2224,24 @@ fn cached_name(names: &[CString], index: i32) -> *mut u8 {
 }
 /// The names the Lua code `source` gives for `argument`; an error is dropped.
 fn lua_names(source: &CStr, argument: Option<&CStr>) -> Vec<CString> {
-    use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
-    let string = |text: &CStr| ApiString {
-        data: text.as_ptr().cast_mut().cast(),
-        size: text.count_bytes(),
+    use crate::script::{
+        Call, Keep, api_object,
+        api_own::OwnedError,
+        api_value::{ApiValue, array_items, string_bytes, truncate_at_nul},
     };
-    let mut error = crate::decoration::ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
+    let argument = argument.map(api_object::text);
+    let mut error = OwnedError::default();
+    let result = Call::new(argument.as_slice(), Keep::First).chunk(source.to_bytes(), error.slot());
+    let Some(ApiValue::Array(names)) = ApiValue::decode(result.get()) else {
+        return Vec::new();
     };
-    let mut item = ApiObject {
-        kind: 4,
-        data: ApiData {
-            string: string(argument.unwrap_or(c"")),
-        },
-    };
-    let count = usize::from(argument.is_some());
-    // SAFETY: the code, its argument and the error live for the whole call, and the result, whose
-    // items have the type their kind says, is released after its names are copied.
-    unsafe {
-        let result = crate::upcalls::nlua_exec(
-            string(source),
-            ptr::null(),
-            ApiArray {
-                size: count,
-                capacity: count,
-                items: &raw mut item,
-            },
-            0,
-            ptr::null_mut(),
-            (&raw mut error).cast(),
-        );
-        crate::options::host::clear_error(&mut error);
-        let mut names = Vec::new();
-        if result.kind == 5 && result.data.array.size != 0 {
-            let array = result.data.array;
-            names.extend(
-                core::slice::from_raw_parts(array.items, array.size)
-                    .iter()
-                    .take_while(|item| item.kind == 4)
-                    .map(|item| CStr::from_ptr(item.data.string.data.cast()).to_owned()),
-            );
-        }
-        crate::options::host::free_api_object(result);
-        names
-    }
+    array_items(names)
+        .iter()
+        .map_while(|item| match ApiValue::decode(item)? {
+            ApiValue::String(name) => CString::new(truncate_at_nul(string_bytes(name))).ok(),
+            _ => None,
+        })
+        .collect()
 }
 fn reovim_get_healthcheck_names(_xp: &Expand, index: i32) -> *mut u8 {
     let generation = crate::options::host::prompt_generation();

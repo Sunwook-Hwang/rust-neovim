@@ -3,7 +3,8 @@
 //!
 //! No borrow of a table leaves this module. A mapping is handed out as an [`Rc`], which stays valid
 //! when the code that a mapping runs removes it.
-use super::{LUA_REF_NONE, MODE_MAP_ALL, MODE_TERMINAL};
+use super::{MODE_MAP_ALL, MODE_TERMINAL};
+use crate::script::LuaCallback;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::cell::{Cell, RefCell};
 use core::mem::{self, ManuallyDrop};
@@ -11,32 +12,6 @@ use core::ops::{ControlFlow, Range};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 use std::ffi::CString;
 use std::rc::{Rc, Weak};
-
-/// A Lua function that a mapping calls, released when dropped.
-pub struct LuaCallback(i32);
-
-impl LuaCallback {
-    /// Takes the reference out of `slot`, if there is one.
-    pub fn take(slot: &mut i32) -> Option<Self> {
-        let reference = mem::replace(slot, LUA_REF_NONE);
-        (reference != LUA_REF_NONE).then_some(Self(reference))
-    }
-
-    /// Another reference to the function of `reference`.
-    pub(super) fn copy_of(reference: i32) -> Self {
-        Self(crate::upcalls::reovim_lua_copy_ref(reference))
-    }
-
-    pub fn reference(&self) -> i32 {
-        self.0
-    }
-}
-
-impl Drop for LuaCallback {
-    fn drop(&mut self) {
-        crate::upcalls::reovim_lua_free_ref(self.0);
-    }
-}
 
 /// What a mapping does.
 pub(crate) struct Action {

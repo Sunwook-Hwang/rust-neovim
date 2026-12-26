@@ -1,6 +1,11 @@
 //! The mapping commands and functions, abbreviations and 'langmap'. The mappings are in [`table`].
 use crate::decoration::{ApiArray, ApiError};
 use crate::script::ScriptEngine;
+use crate::script::{
+    Call, Keep,
+    api_own::OwnedError,
+    api_value::{ApiValue, string_bytes},
+};
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::mbyte::utf_head_off_slice;
 use crate::value::window::host::{curbuf_live, curbuf_live_mut};
@@ -22,8 +27,8 @@ use std::ffi::CString;
 use std::rc::Rc;
 
 pub(crate) mod table;
+pub use crate::script::LuaCallback;
 use table::Change;
-pub use table::LuaCallback;
 pub(crate) use table::{Action, Mapping, Place, visit_candidates};
 
 /// Safe Rust expansion context for `:map`/`:unmap`/`:abbrev` command-line completion,
@@ -511,41 +516,17 @@ pub(crate) mod host {
     /// The text that the Lua function of an `<expr>` mapping returns; `None` for another value or an
     /// error, which it reports.
     pub(crate) fn call_lua(reference: i32) -> Option<CString> {
-        let mut error = ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
+        let mut error = OwnedError::default();
+        let result = Call::new(&[], Keep::First).function(reference, Some(error.slot()));
+        let text = match ApiValue::decode(result.get()) {
+            Some(ApiValue::String(text)) => Some(c_text(string_bytes(text).to_vec())),
+            _ => None,
         };
-        let none = ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        // SAFETY: the function gets no arguments, and `error` is a live record. The result is ours: its
-        // text is read as its kind says and then freed, like the message of the error.
-        unsafe {
-            let result = crate::upcalls::reovim_lua_call_ref(
-                reference,
-                ptr::null(),
-                none,
-                0,
-                ptr::null_mut(),
-                &mut error,
-            );
-            let text = (result.kind == API_OBJ_STRING).then(|| {
-                let string = result.data.string;
-                if string.size == 0 || string.data.is_null() {
-                    CString::default()
-                } else {
-                    c_text(core::slice::from_raw_parts(string.data, string.size).to_vec())
-                }
-            });
-            free_value(result);
-            if error.kind != -1 {
-                report_lua_error(CStr::from_ptr(error.message.cast()));
-                crate::decoration::clear_api_error(&mut error);
-            }
-            text
+        drop(result);
+        if let Some(message) = error.message() {
+            report_lua_error(message);
         }
+        text
     }
 
     pub(crate) use crate::message::filtered_cstr as filter_message;

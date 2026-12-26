@@ -4,13 +4,13 @@ use crate::api::incoming::{
     reovim_api_direct_api_clear_error, reovim_api_direct_ns_initialized,
     reovim_api_indirect_reovim_lua_argument_conversion_error,
     reovim_api_indirect_reovim_lua_context, reovim_api_indirect_reovim_lua_invalid_channel,
-    reovim_api_indirect_reovim_lua_runtime_error, reovim_api_indirect_reovim_lua_try_enter,
-    reovim_api_indirect_reovim_lua_try_leave,
+    reovim_api_indirect_reovim_lua_try_enter, reovim_api_indirect_reovim_lua_try_leave,
 };
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, OwnedLuaState};
+use crate::script::{Call, Keep, api_build::Slots, api_own::set_error, api_value::truncate_at_nul};
 use crate::value::TypedPayload;
 use crate::value::ex_command::ExCommand;
 use crate::value::expression::evaluator::builtin_table::call_function;
@@ -43,6 +43,12 @@ fn with_references<R>(f: impl FnOnce(&mut RefState) -> R) -> R {
             .get()
             .cast::<*mut RefState>())
     }
+}
+
+/// The global Lua state; the callers hold a reference to one of its values or run Lua code, which
+/// only exist between its start and its end.
+fn running_lua() -> LuaStack {
+    global_lua_stack().expect("Lua is not running")
 }
 
 /// Returns the global Lua state.
@@ -353,75 +359,48 @@ fn build_command(text: &[u8], prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
     output.extend_from_slice(suffix);
     output
 }
-unsafe fn pop_result(
+fn pop_result(
     lua: LuaStack,
-    mode: i32,
-    arena: *mut Arena,
+    keep: Keep,
+    mut arena: Option<&mut Arena>,
     before: i32,
-    error: *mut ApiError,
+    error: &mut ApiError,
 ) -> ApiObject {
-    // SAFETY: Caller supplies a live `lua` stack, optional `arena`, and optional `error`.
-    unsafe {
-        if mode != 3 && lua.type_at(-1) == NIL {
+    if keep != Keep::All && lua.type_at(-1) == NIL {
+        lua.pop(1);
+        return nil_object();
+    }
+    match keep {
+        Keep::First => pop_object(lua, false, arena, error),
+        Keep::Truth => {
+            let truth = lua.to_bool(-1);
             lua.pop(1);
-            return nil_object();
+            crate::script::api_object::boolean(truth)
         }
-        let mut dummy = ApiError {
-            kind: super::ERROR_NONE,
-            message: ptr::null_mut(),
-        };
-        let error = if error.is_null() { &mut dummy } else { error };
-        match mode {
-            0 => pop_object(lua, false, arena.as_mut(), &mut *error),
-            1 => {
-                let truth = lua.to_bool(-1);
-                lua.pop(1);
-                ApiObject {
-                    kind: 1,
-                    data: ApiData { boolean: truth },
+        Keep::Reference => {
+            let reference = with_references(|refs| reference(lua, refs, -1));
+            lua.pop(1);
+            ApiObject {
+                kind: 7,
+                data: ApiData { lua_ref: reference },
+            }
+        }
+        Keep::All => {
+            let first = before + 1;
+            let count = lua.get_top() - before;
+            let mut items = Slots::objects(arena.as_deref_mut(), count as usize);
+            for index in 0..count {
+                lua.push_value(first + index);
+                items.push(pop_object(lua, false, arena.as_deref_mut(), error));
+                if error.kind != super::ERROR_NONE {
+                    break;
                 }
             }
-            2 => {
-                let reference = reference(
-                    lua,
-                    &mut **crate::startup::globals_retired::nlua_global_refs
-                        .get()
-                        .cast::<*mut crate::lua::converter::executor::RefState>(),
-                    -1,
-                );
-                lua.pop(1);
-                ApiObject {
-                    kind: 7,
-                    data: ApiData { lua_ref: reference },
-                }
+            lua.pop(count);
+            if error.kind != super::ERROR_NONE {
+                return nil_object();
             }
-            3 => {
-                let count = (lua.get_top() - before) as usize;
-                let items = allocation::reovim_arena_alloc(
-                    arena,
-                    count * core::mem::size_of::<ApiObject>(),
-                    true,
-                )
-                .cast::<ApiObject>();
-                for index in (0..count).rev() {
-                    let value = pop_object(lua, false, arena.as_mut(), &mut *error);
-                    ptr::write(items.add(index), value);
-                    if (*error).kind != super::ERROR_NONE {
-                        return nil_object();
-                    }
-                }
-                ApiObject {
-                    kind: ARRAY_OBJECT,
-                    data: ApiData {
-                        array: ApiArray {
-                            size: count,
-                            capacity: count,
-                            items,
-                        },
-                    },
-                }
-            }
-            _ => std::process::abort(),
+            crate::script::api_build::array(items.into_array())
         }
     }
 }
@@ -752,61 +731,70 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
     reovim_lua_pop_value(lua, &mut *result);
     crate::lua::converter::executor::retired::FCERR_NONE
 });
-runtime!(reovim_lua_pop_retval,(_h,state:*mut State,mode:i32,arena:*mut Arena,before:i32,error:*mut ApiError)->ApiObject,{
-    pop_result(LuaStack::from_raw(state), mode, arena, before, error)
-});
-runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    let text_bytes = if text.data.is_null() || text.size == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(text.data, text.size)
-    };
-    entry_trace::record_bytes("nlua_exec", Some(text_bytes));
-    let state = ensure_global_lstate();
-    let lua = LuaStack::from_raw(state);
-    let top = lua.get_top();
-    let chunk_name = if name.is_null() || *name == 0 {
-        c"<nvim>"
-    } else {
-        core::ffi::CStr::from_ptr(name.cast())
-    };
-    if lua.load_buffer(text_bytes, chunk_name) != 0 {
-        let err = lua.bytes_at(-1);
-        reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_VALIDATION, err.len(), err.as_ptr());
-        return nil_object();
-    }
+/// The error value at the top of the stack as an API error.
+fn write_error(lua: LuaStack, error: &mut ApiError, kind: i32) {
+    let text = truncate_at_nul(lua.bytes_at(-1));
+    set_error(error, kind, &[b"Lua: ", text].concat());
+}
+fn push_arguments(lua: LuaStack, arguments: &[ApiObject]) {
     lua.set_up_call(|lua| {
-        for mut item in crate::script::api_value::array_items(&args).iter().copied() {
+        for mut item in arguments.iter().copied() {
             push_object(lua, &mut item, 0);
         }
     });
-    if pcall_lua(lua, args.size as i32, 1) != 0 {
-        let err = lua.bytes_at(-1);
-        reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_EXCEPTION, err.len(), err.as_ptr());
+}
+/// Runs `code`, whose arguments are `...`.
+#[unsafe(no_mangle)]
+pub extern "Rust" fn reovim_lua_exec(
+    code: &[u8],
+    call: &Call<'_>,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiObject {
+    entry_trace::record_bytes("nlua_exec", Some(code));
+    let lua = running_lua();
+    let top = lua.get_top();
+    let name = call
+        .name
+        .filter(|name| !name.is_empty())
+        .unwrap_or(c"<nvim>");
+    if lua.load_buffer(code, name) != 0 {
+        write_error(lua, error, super::ERROR_VALIDATION);
         return nil_object();
     }
-    pop_result(lua, mode, arena, top, error)
-});
-runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-    entry_trace::record_cstr(if fast { "nlua_call_ref_ctx" } else { "nlua_call_ref" }, name_cstr);
-    let state = ensure_global_lstate();
-    let lua = LuaStack::from_raw(state);
+    push_arguments(lua, call.args);
+    if pcall_lua(lua, call.args.len() as i32, 1) != 0 {
+        write_error(lua, error, super::ERROR_EXCEPTION);
+        return nil_object();
+    }
+    pop_result(lua, call.keep, arena, top, error)
+}
+/// Calls the function `reference` with the name and the arguments of `call`.
+#[unsafe(no_mangle)]
+pub extern "Rust" fn reovim_lua_call_ref(
+    reference: i32,
+    call: &Call<'_>,
+    arena: Option<&mut Arena>,
+    error: Option<&mut ApiError>,
+) -> ApiObject {
+    entry_trace::record_cstr(
+        if call.fast {
+            "nlua_call_ref_ctx"
+        } else {
+            "nlua_call_ref"
+        },
+        call.name,
+    );
+    let lua = running_lua();
     let top = lua.get_top();
-    lua.raw_geti(REGISTRY, ref_);
-    let mut nargs = args.size as i32;
-    if let Some(name_cstr) = name_cstr {
-        lua.push_cstr(name_cstr);
+    lua.raw_geti(REGISTRY, reference);
+    let mut nargs = call.args.len() as i32;
+    if let Some(name) = call.name {
+        lua.push_cstr(name);
         nargs += 1;
     }
-    lua.set_up_call(|lua| {
-        for mut item in crate::script::api_value::array_items(&args).iter().copied() {
-            push_object(lua, &mut item, 0);
-        }
-    });
-    let _diag_hook_guard = if args.size == 1
-        && name.is_null()
-        && (*args.items).kind == 6
+    push_arguments(lua, call.args);
+    let _diag_hook_guard = if let (None, [ApiObject { kind: 6, .. }]) = (call.name, call.args)
         && crate::lua::diagnostic_store::has_diag_changed_hook()
     {
         crate::lua::diagnostic_store::maybe_inject_diag_changed_data(lua, lua.get_top());
@@ -814,26 +802,26 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
     } else {
         None
     };
-    let nresults = if mode == 3 { -1 } else { 1 };
-    if fast {
+    let nresults = if call.keep == Keep::All { -1 } else { 1 };
+    let mut unread = ApiError {
+        kind: super::ERROR_NONE,
+        message: ptr::null_mut(),
+    };
+    if call.fast {
         if fast_call(lua, nargs, nresults, -1) < 0 {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, super::ERROR_EXCEPTION, c"fast context failure".as_ptr().cast());
+            let error = error.unwrap_or(&mut unread);
+            set_error(error, super::ERROR_EXCEPTION, b"fast context failure");
             return nil_object();
         }
     } else if pcall_lua(lua, nargs, nresults) != 0 {
-        if !error.is_null() {
-            let err = lua.bytes_at(-1);
-            reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_EXCEPTION, err.len(), err.as_ptr());
-        } else {
-            report(lua, c"Lua callback: %.*s");
+        match error {
+            Some(error) => write_error(lua, error, super::ERROR_EXCEPTION),
+            None => report(lua, c"Lua callback: %.*s"),
         }
         return nil_object();
     }
-    pop_result(lua, mode, arena, top, error)
-});
-runtime!(reovim_lua_call_ref,(h,ref_:i32,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    reovim_lua_call_ref_ctx(false, ref_, name, args, mode, arena, error)
-});
+    pop_result(lua, call.keep, arena, top, error.unwrap_or(&mut unread))
+}
 runtime!(reovim_lua_schedule,(_h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     if lua.type_at(1) != 6 {
@@ -2338,37 +2326,14 @@ runtime!(reovim_lua_func_exists,(h,name:*const u8)->bool,{
         core::slice::from_raw_parts(name, name_len)
     };
     let mut source = build_command(name_bytes, b"return ", b"");
-    let mut value = ApiObject {
-        kind: 4,
-        data: ApiData {
-            string: ApiString {
-                data: source.as_mut_ptr(),
-                size: source.len(),
-            },
-        },
-    };
-    let args = ApiArray {
-        size: 1,
-        capacity: 1,
-        items: &mut value,
-    };
-    let mut error = ApiError {
-        kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
-    };
-    let code = c"return type(loadstring(...)()) == 'function'";
-    let result = reovim_lua_exec(
-        ApiString {
-            data: code.as_ptr().cast_mut().cast(),
-            size: code.to_bytes().len(),
-        },
-        ptr::null(),
-        args,
-        1,
-        ptr::null_mut(),
-        &mut error);
-    reovim_api_direct_api_clear_error(&mut error);
-    result.kind == 1 && result.data.boolean
+    let value = crate::script::api_object::string(ApiString {
+        data: source.as_mut_ptr(),
+        size: source.len(),
+    });
+    let mut error = crate::script::api_own::OwnedError::default();
+    Call::new(&[value], Keep::Truth)
+        .chunk(b"return type(loadstring(...)()) == 'function'", error.slot())
+        .is_true()
 });
 
 #[repr(C, align(16))]

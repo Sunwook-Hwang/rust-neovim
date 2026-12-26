@@ -3,6 +3,7 @@
 use super::helpers;
 use super::variables::Scope;
 use crate::autocmd::context::{aucmd_prepbuf, aucmd_restbuf};
+use crate::script::{Call, Keep};
 use crate::value::abi_types::AutoCommandSave;
 /// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
 /// returns the index of the first `b'\n'` before any `0` byte, or `bytes.len()` if none.
@@ -1307,17 +1308,7 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     };
     let mut frame = BufCallFrame::new();
     let guard = BufCallGuard::enter(b, &mut frame);
-    // SAFETY: `b` is active via `BufCallGuard` and `fun` is a live Lua ref on the main thread.
-    let out = unsafe {
-        executor::reovim_lua_call_ref(
-            fun,
-            ptr::null(),
-            helpers::empty_array(),
-            2,
-            ptr::null_mut(),
-            ptr::from_mut(e).cast(),
-        )
-    };
+    let out = Call::new(&[], Keep::Reference).function_in(fun, None, e);
     guard.finish(e);
     out
 }
