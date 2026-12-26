@@ -1,6 +1,6 @@
 //! Small-buffer-optimized work stack and typed `LuaStack` FFI boundary wrapper.
-use core::cell::Cell;
 use core::ptr;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 /// Small-buffer-optimized work stack (up to 8 inline elements before spilling to `Vec<T>`).
 /// Pure Safe Rust with automatic heap cleanup on drop.
@@ -95,24 +95,25 @@ use crate::ffi::luajit::{
 /// `LJ_MAX_STR`: LuaJIT makes no string of this length or above.
 const LONGEST_STRING: usize = 0x7fff_ff00;
 
-thread_local! {
-    /// Whether a Lua error raised now unwinds to a `pcall` through Lua frames only: set while
-    /// Lua runs in `LuaStack::pcall`, and cleared while the editor sets up a call of its own.
-    static ERROR_IS_CAUGHT: Cell<bool> = const { Cell::new(false) };
-}
+/// The Lua state on which the editor sets up a call of its own (`LuaStack::set_up_call`), or null.
+static SETTING_UP: AtomicPtr<State> = AtomicPtr::new(core::ptr::null_mut());
 
-/// The value of `ERROR_IS_CAUGHT` for a scope.
-struct ErrorScope(bool);
+/// The value of `SETTING_UP` for a scope.
+struct SetUpScope(*mut State);
 
-impl ErrorScope {
-    fn enter(caught: bool) -> Self {
-        Self(ERROR_IS_CAUGHT.replace(caught))
+impl SetUpScope {
+    #[inline]
+    fn enter(state: *mut State) -> Self {
+        let outer = SETTING_UP.load(Ordering::Relaxed);
+        SETTING_UP.store(state, Ordering::Relaxed);
+        Self(outer)
     }
 }
 
-impl Drop for ErrorScope {
+impl Drop for SetUpScope {
+    #[inline]
     fn drop(&mut self) {
-        ERROR_IS_CAUGHT.set(self.0);
+        SETTING_UP.store(self.0, Ordering::Relaxed);
     }
 }
 
@@ -260,10 +261,20 @@ impl LuaStack {
         unsafe { lua_pushinteger(self.0, n) };
     }
 
+    /// LuaJIT raises an error for a string this long. A `pcall` gets it, but not while the editor sets
+    /// up a call: the editor ends then.
+    #[cold]
+    #[inline(never)]
+    fn refuse_long_string(self) {
+        if SETTING_UP.load(Ordering::Relaxed) == self.0 {
+            unprotected_error("string length overflow");
+        }
+    }
+
     #[inline]
     pub(crate) fn push_bytes(self, bytes: &[u8]) {
-        if bytes.len() >= LONGEST_STRING && !ERROR_IS_CAUGHT.get() {
-            unprotected_error("string length overflow");
+        if bytes.len() >= LONGEST_STRING {
+            self.refuse_long_string();
         }
         // SAFETY: `self.0` is a live `lua_State*` and `bytes` is valid for `bytes.len()`.
         unsafe { lua_pushlstring(self.0, bytes.as_ptr(), bytes.len()) };
@@ -489,7 +500,6 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn pcall(self, nargs: i32, nresults: i32, errfunc: i32) -> i32 {
-        let _caught = ErrorScope::enter(true);
         // SAFETY: `self.0` is a live `lua_State*`.
         unsafe { lua_pcall(self.0, nargs, nresults, errfunc) }
     }
@@ -498,7 +508,7 @@ impl LuaStack {
     /// below, also when Lua called the editor: an error raised here has no way out.
     #[inline]
     pub(super) fn set_up_call<R>(self, push: impl FnOnce(Self) -> R) -> R {
-        let _not_caught = ErrorScope::enter(false);
+        let _scope = SetUpScope::enter(self.0);
         push(self)
     }
 

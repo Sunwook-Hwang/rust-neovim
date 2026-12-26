@@ -85,7 +85,7 @@ fn lua_trust(action: TrustAction, path: Option<&CStr>) -> bool {
     lua.set_field(-2, c"action");
     match path {
         Some(path) => {
-            lua.push_cstr(path);
+            lua.set_up_call(|lua| lua.push_cstr(path));
             lua.set_field(-2, c"path");
         }
         None => {

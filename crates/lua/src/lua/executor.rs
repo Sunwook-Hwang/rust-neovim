@@ -1329,7 +1329,7 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
     }
     if path_bytes != b"-" {
         lua.get_field(GLOBALS, c"loadfile");
-        lua.push_cstr(path_cstr);
+        lua.set_up_call(|lua| lua.push_cstr(path_cstr));
     } else {
         let mut stream = StreamStorage([0u8; 256]);
         let file = stream.0.as_mut_ptr().cast();
@@ -1359,7 +1359,7 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
         }
         entry_file_close(file, false);
         lua.get_field(GLOBALS, c"loadstring");
-        lua.push_bytes(&data);
+        lua.set_up_call(|lua| lua.push_bytes(&data));
     }
     if pcall_lua(lua, 1, 2) != 0 {
         reovim_lua_error(state, retired::reovim_lua_translate(c"E5111: Lua: %.*s".as_ptr().cast()));
