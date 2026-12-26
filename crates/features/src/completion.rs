@@ -224,6 +224,7 @@ fn skip_vimgrep_pattern(text: &CStr) -> Option<usize> {
 }
 
 /// Bytes in the first character of `text` with the characters that combine with it.
+#[inline]
 fn cluster_length(text: &[u8]) -> usize {
     match text {
         [] => 0,
@@ -719,12 +720,14 @@ pub(crate) fn command_line_c_string() -> *mut u8 {
     }
     with_active_line(CommandLine::text_as_c_string).unwrap_or(ptr::null_mut())
 }
-// The column where the character at `text`, `cells` wide, starts when `column` is next: a wide one that
-// does not fit in the row goes to the next row.
-fn correct_screencol(line: &CommandLine, position: i32, cells: i32, column: i32) -> i32 {
-    let columns = crate::value::window::host::columns_val();
+/// The column where the first character of `text`, `cells` wide, starts when `column` is next: a wide
+/// one that does not fit in the row of `columns` goes to the next row.
+#[inline]
+fn correct_screencol(text: &[u8], cells: i32, column: i32, columns: i32) -> i32 {
     let wide = || {
-        line.byte(position) >= 128 && cluster_at(line, position) > 1 && cells_at(line, position) > 1
+        text.first().is_some_and(|&first| first >= 128)
+            && cluster_length(text) > 1
+            && crate::value::mbyte::first_cells(text) > 1
     };
     if cells > 1 && column % columns + cells > columns && wide() {
         column + 1
@@ -732,13 +735,24 @@ fn correct_screencol(line: &CommandLine, position: i32, cells: i32, column: i32)
         column
     }
 }
+/// The cells of the first character of `text`; it is shown as a star when `star` says so.
+#[inline]
+fn cells_of(text: &[u8], star: bool) -> i32 {
+    if star {
+        1
+    } else {
+        crate::value::mbyte::first_cells(text)
+    }
+}
+/// The rest of the text of the command line from `position` on.
+#[inline]
+fn text_from(text: &[u8], position: i32) -> &[u8] {
+    text.get(position.max(0) as usize..).unwrap_or_default()
+}
 /// The cells of the character of the text at `position`.
 fn cells_at(line: &CommandLine, position: i32) -> i32 {
-    if reovim_base::editor_globals::cmdline_star() > 0 {
-        return 1;
-    }
-    let text = line.text();
-    crate::value::mbyte::first_cells(text.get(position.max(0) as usize..).unwrap_or_default())
+    let star = reovim_base::editor_globals::cmdline_star() > 0;
+    cells_of(text_from(&line.text(), position), star)
 }
 safe_export!(reovim_cmd_screencol, (line:&CommandLine,position:i32) -> i32, {
     let mut column = line.indent.get() + i32::from(line.first.get() != 0);
@@ -751,15 +765,19 @@ safe_export!(reovim_cmd_screencol, (line:&CommandLine,position:i32) -> i32, {
         };
         if maximum < 0 { maximum = i32::MAX; }
     }
-    let start = line.text_ptr();
-    let end = line.length.get().min(position);
-    let mut index = 0;
-    while index < end {
-        let text = start.add(index as usize);
-        let cells = cells_at(line,index);
-        column = correct_screencol(line,index,cells,column) + cells;
+    // The text is borrowed once: the width of one character runs nothing that changes it.
+    let text = line.text();
+    let star = reovim_base::editor_globals::cmdline_star() > 0;
+    let columns = crate::value::window::host::columns_val();
+    let mut rest = &text[..];
+    let mut left = line.length.get().min(position);
+    while left > 0 {
+        let cells = cells_of(rest, star);
+        column = correct_screencol(rest, cells, column, columns) + cells;
         if column >= maximum { column -= cells; break; }
-        index += crate::options::host::cluster_length(text);
+        let size = cluster_length(rest).max(1);
+        rest = rest.get(size..).unwrap_or_default();
+        left -= size as i32;
     }
     column
 });
@@ -2770,17 +2788,25 @@ safe_export!(reovim_put_on_cmdline, (line:&CommandLine,text:*const u8,length:i32
     let mut maximum = i32::MAX;
     if reovim_base::editor_globals::key_typed() { maximum = (*crate::value::window::host::columns()).wrapping_mul(*crate::value::window::host::rows()); if maximum < 0 { maximum = i32::MAX; } }
     let mut index = 0;
-    // The colouring of the line that was drawn may have put a shorter one in place.
-    while index < length && line.position.get() < line.length.get() {
-        let position = line.position.get();
-        let text = line.text_ptr().add(position as usize);
-        let cells = cells_at(line,position);
-        line.screen_column.set(correct_screencol(line,position,cells,line.screen_column.get()));
-        if line.screen_column.get()+cells < maximum { line.screen_column.set(line.screen_column.get() + cells); }
-        let extra = (crate::options::host::cluster_length(text)-1).min(length-index-1);
-        line.position.set(line.position.get() + (extra+1));
-        index += extra+1;
+    let (mut position, mut column) = (line.position.get(), line.screen_column.get());
+    {
+        // Nothing in this block changes the text. The colouring of the line that was drawn may have
+        // put a shorter one in place.
+        let text = line.text();
+        let star = reovim_base::editor_globals::cmdline_star() > 0;
+        let columns = crate::value::window::host::columns_val();
+        while index < length && position < line.length.get() {
+            let rest = text_from(&text, position);
+            let cells = cells_of(rest, star);
+            column = correct_screencol(rest, cells, column, columns);
+            if column + cells < maximum { column += cells; }
+            let size = (cluster_length(rest).max(1) as i32).min(length - index);
+            position += size;
+            index += size;
+        }
     }
+    line.position.set(position);
+    line.screen_column.set(column);
     if redraw { crate::options::host::cmdline_message_check(); }
 });
 safe_export!(reovim_redrawcmdprompt, () -> (), {
@@ -3505,17 +3531,20 @@ safe_export!(reovim_command_line_toggle_langmap, (state:*mut c_void) -> (), {
 safe_export!(reovim_command_line_left_right_mouse, (line:&CommandLine,state:*mut c_void) -> (), {
     *state_field::<bool>(state,10) = [*crate::options::host::command_mouse_release_keys(),*crate::options::host::command_mouse_release_keys().add(1)].contains(&state_load::<i32>(state,3));
     line.screen_column.set(line.indent.get()+i32::from(line.first.get()!=0));
-    line.position.set(0);
-    while line.position.get() < line.length.get() {
-        let position = line.position.get();
-        let text = line.text_ptr().add(position as usize);
-        let cells = cells_at(line,position);
-        let column = line.screen_column.get();
-        if reovim_base::editor_globals::mouse_row() <= reovim_base::editor_globals::cmdline_row()+column / *crate::value::window::host::columns() && reovim_base::editor_globals::mouse_col() < column % *crate::value::window::host::columns()+cells { break; }
-        line.screen_column.set(correct_screencol(line,position,cells,line.screen_column.get()));
-        line.position.set(line.position.get() + crate::options::host::cluster_length(text));
-        line.screen_column.set(line.screen_column.get() + cells);
+    // Nothing here changes the text.
+    let text = line.text();
+    let star = reovim_base::editor_globals::cmdline_star() > 0;
+    let columns = crate::value::window::host::columns_val();
+    let (mut position, mut column) = (0, line.screen_column.get());
+    while position < line.length.get() {
+        let rest = text_from(&text, position);
+        let cells = cells_of(rest, star);
+        if reovim_base::editor_globals::mouse_row() <= reovim_base::editor_globals::cmdline_row() + column / columns && reovim_base::editor_globals::mouse_col() < column % columns + cells { break; }
+        column = correct_screencol(rest, cells, column, columns) + cells;
+        position += cluster_length(rest).max(1) as i32;
     }
+    line.position.set(position);
+    line.screen_column.set(column);
 });
 safe_export!(reovim_may_trigger_cursormovedc, (line:&CommandLine,state:*mut c_void) -> (), {
     if line.position.get() != state_load::<i32>(state,0) {
