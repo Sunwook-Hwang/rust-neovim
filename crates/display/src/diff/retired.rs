@@ -95,20 +95,6 @@ fn diff_anchor_error(code: i32) {
     }
 }
 
-fn emsg_with_quoted_arg(prefix: &[u8], arg: &[u8]) {
-    const MAX_LEN: usize = 1024;
-    let nul = arg.iter().position(|&b| b == 0).unwrap_or(arg.len());
-    let max_arg = MAX_LEN.saturating_sub(prefix.len() + 1);
-    let slice = &arg[..nul.min(max_arg)];
-    let mut buf = [0u8; MAX_LEN + 1];
-    buf[..prefix.len()].copy_from_slice(prefix);
-    buf[prefix.len()..prefix.len() + slice.len()].copy_from_slice(slice);
-    buf[prefix.len() + slice.len()] = b'"';
-    if let Ok(cstr) = CStr::from_bytes_until_nul(&buf) {
-        crate::message::emsg_cstr(cstr);
-    }
-}
-
 fn diff_command_error(code: i32, arg: &[u8]) {
     match code {
         99 => {
@@ -122,8 +108,14 @@ fn diff_command_error(code: i32, arg: &[u8]) {
                 c"E101: More than two buffers in diff mode, don't know which one to use",
             );
         }
-        102 => emsg_with_quoted_arg(b"E102: Can't find buffer \"", arg),
-        103 => emsg_with_quoted_arg(b"E103: Buffer \"", arg),
+        102 => {
+            crate::message::semsg_bytes(&[b"E102: Can't find buffer \"", arg, b"\""].concat());
+        }
+        103 => {
+            crate::message::semsg_bytes(
+                &[b"E103: Buffer \"", arg, b"\" is not in diff mode"].concat(),
+            );
+        }
         787 => {
             crate::message::emsg_cstr(c"E787: Buffer changed unexpectedly");
         }
@@ -203,7 +195,6 @@ pub(super) fn diff_window_host() -> &'static SavedOptions {
             enabled,
             level,
             column,
-            lock: crate::options::BUFFER_READ_LOCK,
             diff_option: K_OPT_DIFF,
             split_command: CMD_SPLIT,
         }
