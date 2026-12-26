@@ -1426,40 +1426,65 @@ fn letters() -> [u64; 4] {
     }
 }
 
+/// What the global table was made from.
+#[derive(PartialEq, Eq)]
+struct ChartabSource {
+    uhex: bool,
+    options: [Vec<u8>; 3],
+    letters: [u64; 4],
+}
+
+impl ChartabSource {
+    fn is(&self, uhex: bool, options: &[&[u8]; 3], letters: &[u64; 4]) -> bool {
+        self.uhex == uhex && self.letters == *letters && self.options.iter().eq(options)
+    }
+}
+
+thread_local! {
+    /// The source of `CHARTAB` as it is; none while an option that is not valid cut it short.
+    static CHARTAB_SOURCE: core::cell::RefCell<Option<ChartabSource>> =
+        const { core::cell::RefCell::new(None) };
+}
+
 fn init_buf_chartab(
     live_buf: &mut crate::typed_refs::LiveBufferMut<'_>,
     global: bool,
-    chartab: &CharTable,
     uhex: bool,
     global_opts: [&[u8]; 3],
 ) -> bool {
     use crate::typed_refs::buf;
+    let letters = letters();
+    // 'iskeyword' comes here with `global` too: the table stays when it would be the same one.
+    let global = global
+        && !CHARTAB_SOURCE.with_borrow(|source| {
+            source
+                .as_ref()
+                .is_some_and(|source| source.is(uhex, &global_opts, &letters))
+        });
+    let lisp = live_buf.read(buf::LISP) != 0;
+    let mut keyword = [0; 4];
+    let opts = ChartabInitOpts {
+        lisp,
+        global,
+        uhex,
+        global_opts,
+        buf_isk: live_buf.read_cstr_bytes(buf::ISKEYWORD),
+    };
+    let mut bytes = [0; 256];
+    let ok = init_chartab_tables(&mut bytes, &mut keyword, &opts, || letters);
     if global {
         crate::unicode::bump_chartab_generation();
-    }
-    let lisp = live_buf.read(buf::LISP) != 0;
-    let mut keyword = live_buf.read(buf::CHARTAB);
-    let ok = {
-        let buf_isk = live_buf.read_cstr_bytes(buf::ISKEYWORD);
-        let opts = ChartabInitOpts {
-            lisp,
-            global,
+        // Also when an option is not valid: those before it count.
+        CHARTAB.store(&bytes);
+        CHARTAB_SOURCE.set(ok.then(|| ChartabSource {
             uhex,
-            global_opts,
-            buf_isk,
-        };
-        // 'iskeyword' alone changes nothing in the table.
-        let mut bytes = if global { chartab.to_bytes() } else { [0; 256] };
-        let ok = init_chartab_tables(&mut bytes, &mut keyword, &opts, letters);
-        if global {
-            // Also when an option is not valid: those before it count.
-            chartab.store(&bytes);
-        }
-        ok
-    };
+            options: global_opts.map(<[u8]>::to_vec),
+            letters,
+        }));
+    }
     live_buf.write(buf::CHARTAB, keyword);
     if ok {
-        chartab.mark_filled();
+        CHARTAB.mark_filled();
     }
     ok
 }
@@ -1471,7 +1496,6 @@ pub fn buf_init_chartab(buffer: &mut crate::typed_refs::LiveBufferMut<'_>, globa
     init_buf_chartab(
         buffer,
         global,
-        &CHARTAB,
         uhex,
         texts.each_ref().map(|text| text.to_bytes()),
     )

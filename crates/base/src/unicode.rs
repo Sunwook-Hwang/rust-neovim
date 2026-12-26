@@ -40,10 +40,6 @@ impl CharTable {
         }
     }
 
-    pub fn to_bytes(&self) -> [u8; 256] {
-        core::array::from_fn(|byte| self.bytes[byte].load(Relaxed))
-    }
-
     pub fn store(&self, bytes: &[u8; 256]) {
         for (slot, &byte) in self.bytes.iter().zip(bytes) {
             slot.store(byte, Relaxed);
