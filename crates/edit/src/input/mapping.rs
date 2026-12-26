@@ -1988,7 +1988,10 @@ pub fn mapset(args: &mut [Value], _ret: &mut Value) {
     let argument = |at: usize| args.get(at).unwrap_or(&unknown);
     let (mode_text, abbreviation, dictionary) = if argument(0).kind == VAL_DICT {
         let entries = argument(0).as_dict();
-        let mode = entries.and_then(|entries| entries.find_value(b"mode"));
+        // A mode that is no string is told before a missing "abbr".
+        let mode = entries
+            .and_then(|entries| entries.find_value(b"mode"))
+            .map(|mode| text_or_empty(Some(mode), &mut buffer));
         let abbreviation = entries
             .and_then(|entries| entries.find_value(b"abbr"))
             .map_or(-1, |value| value.get_number(None));
@@ -1996,7 +1999,6 @@ pub fn mapset(args: &mut [Value], _ret: &mut Value) {
             missing();
             return;
         };
-        let mode = text_or_empty(Some(mode), &mut buffer);
         (mode, abbreviation != 0, entries)
     } else {
         let Some(mode) = ValueRef::from_value(argument(0)).str_bytes(&mut buffer) else {
