@@ -215,6 +215,11 @@ fn restore(save: &mut AutoCommandSave) {
                     }
                     super::retired::win_goto(temporary);
                 }
+                // It does not go there while the text is locked or an exception is pending. The
+                // window that is taken out below is the temporary one all the same: nvim takes the
+                // current one out then, a window of the user.
+                *current = temporary;
+                *buffer = *field::<*mut c_void>(temporary, crate::autocmd::engine::WINDOW[0]);
             }
             *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
             if let Some(id) = LiveWindow::from_raw(*current).and_then(LiveWindow::id) {
