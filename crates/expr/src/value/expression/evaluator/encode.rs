@@ -811,6 +811,13 @@ impl<const STYLE: u8> Sink for TextSink<'_, STYLE> {
     }
 }
 
+/// Ends the editor with E41 when a text of `len` bytes and its NUL are more than the `int` counts that
+/// nvim keeps the length of these texts in.
+#[inline]
+fn check_length(len: usize) {
+    crate::allocation::int_length(len + 1);
+}
+
 /// Adds the text of `value` in one style to `out` and shows the errors on the way. `false` when the
 /// text ends before the value does.
 fn write_text<const STYLE: u8>(value: &Value, label: &CStr, out: &mut Vec<u8>) -> bool {
@@ -839,16 +846,19 @@ fn write_text<const STYLE: u8>(value: &Value, label: &CStr, out: &mut Vec<u8>) -
 pub fn string(value: &Value) -> Vec<u8> {
     let mut out = Vec::with_capacity(80);
     write_text::<STRING>(value, c"encode_tv2string() argument", &mut out);
+    check_length(out.len());
     out
 }
 
 /// Adds `value` to `out` as `:echo` shows it.
 pub fn append_echo(value: &Value, out: &mut Vec<u8>) {
+    let start = out.len();
     if let TypedPayload::Text(_) | TypedPayload::Func(_) = value.payload() {
         out.extend_from_slice(value.as_text().map_or(&[], CStr::to_bytes));
     } else {
         write_text::<ECHO>(value, c":echo argument", out);
     }
+    check_length(out.len() - start);
 }
 
 /// `value` as `:echo` shows it.
@@ -864,6 +874,7 @@ pub fn json(value: &Value) -> Vec<u8> {
     if !write_text::<JSON>(value, c"encode_tv2json() argument", &mut out) {
         out.clear();
     }
+    check_length(out.len());
     out
 }
 
