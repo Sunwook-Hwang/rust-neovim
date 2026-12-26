@@ -1,8 +1,7 @@
 //! Digraph lookup, editing and list construction share Rust kernels directly.
-use super::HistoryFunctionData;
 use crate::garray::GArray;
 use crate::value::TypedPayload;
-use crate::value::{List, Value};
+use crate::value::{List, Value, ValueRef};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -70,12 +69,6 @@ fn format_digraph_number(out: &mut [u8], number: i32) {
     let _ = write!(w, " {number:3}");
     let pos = w.pos;
     out[pos] = 0;
-}
-pub(crate) use crate::value::reovim_tv_get_string_buf_chk as string_buffer_checked;
-#[inline]
-fn boolean(value: &Value) -> i64 {
-    // SAFETY: `value` is a live `Value` reference.
-    unsafe { crate::value::reovim_tv_get_number_chk(&raw const *value, ptr::null_mut()) }
 }
 #[inline]
 fn command(text: &CStr) -> i32 {
@@ -541,18 +534,6 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
     }
 }
 
-fn value_string_bytes<'a>(value: &'a Value, buffer: &'a mut [u8; 65]) -> Option<&'a [u8]> {
-    // SAFETY: `value` is a live `Value` reference and `buffer` has 65 bytes for `string_buffer_checked`.
-    unsafe {
-        let text = string_buffer_checked(&raw const *value, buffer.as_mut_ptr());
-        if text.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(text.cast()).to_bytes())
-        }
-    }
-}
-
 fn argument_error_bytes(format: &CStr, bytes: &[u8]) {
     let mut stack = [0u8; 65];
     if bytes.len() < stack.len() {
@@ -593,7 +574,7 @@ fn parse_one_digraph_char(bytes: &[u8]) -> Option<i32> {
 
 fn characters(argument: &Value) -> Option<(i32, i32)> {
     let mut buffer = [0u8; 65];
-    let Some(text) = value_string_bytes(argument, &mut buffer) else {
+    let Some(text) = ValueRef::from_value(argument).str_bytes(&mut buffer) else {
         argument_error_bytes(c"E1214: Digraph must be just two characters: %s", b"[NULL]");
         return None;
     };
@@ -608,7 +589,7 @@ fn set(chars: &Value, digraph: &Value) -> bool {
         return false;
     };
     let mut buffer = [0u8; 65];
-    let Some(text) = value_string_bytes(digraph, &mut buffer) else {
+    let Some(text) = ValueRef::from_value(digraph).str_bytes(&mut buffer) else {
         return false;
     };
     let Some(result) = parse_one_digraph_char(text) else {
@@ -628,90 +609,56 @@ fn encode_digraph_lookup(bytes: &[u8], buffer: &mut [u8; 65]) -> Option<usize> {
     Some(CStr::from_bytes_until_nul(&buffer[..=count]).map_or(count, |s| s.to_bytes().len()))
 }
 
-/// # Safety
-/// `arguments` and `result` must satisfy the Vimscript builtin function ABI contract.
-pub unsafe fn reovim_f_digraph_get(
-    arguments: *mut Value,
-    result: *mut Value,
-    _data: HistoryFunctionData,
-) {
-    // SAFETY: Caller supplies valid Vimscript `arguments` and `result` pointers.
-    let bytes = unsafe {
-        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-        let text = crate::input::value_string_checked(arguments);
-        if text.is_null() {
-            return;
-        }
-        CStr::from_ptr(text.cast()).to_bytes()
+/// `digraph_get({chars})`
+pub fn digraph_get(args: &mut [Value], ret: &mut Value) {
+    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
+    let mut numbuf = [0; 65];
+    let Some(bytes) = args
+        .first()
+        .and_then(|chars| ValueRef::from_value(chars).str_bytes(&mut numbuf))
+    else {
+        return;
     };
     let mut buffer = [0u8; 65];
     let Some(out_len) = encode_digraph_lookup(bytes, &mut buffer) else {
         argument_error_bytes(c"E1214: Digraph must be just two characters: %s", bytes);
         return;
     };
-    // SAFETY: `result` is a valid caller-owned `Value` pointer; `save_string` returns xmalloc-owned string.
-    unsafe {
-        (*result).set_owned_string(crate::input::save_string(buffer.as_ptr(), out_len));
-    }
+    ret.set_owned_string(crate::value::duplicate_text(&buffer[..out_len]));
 }
-/// # Safety
-/// `arguments` and `result` must satisfy the Vimscript builtin function ABI contract.
-pub unsafe fn reovim_f_digraph_getlist(
-    arguments: *mut Value,
-    result: *mut Value,
-    _data: HistoryFunctionData,
-) {
-    // SAFETY: Caller supplies valid Vimscript `arguments` and `result` pointers.
-    unsafe {
-        if !crate::value::arg_check::ArgType::Bool.check_optional(&*arguments, 0) {
-            return;
-        }
-        let all = (*arguments).kind != 0 && boolean(&*arguments) != 0;
-        reovim_digraph_getlist_common(all, &mut *result);
+/// `digraph_getlist([{listall}])`
+pub fn digraph_getlist(args: &mut [Value], ret: &mut Value) {
+    let all = args.first();
+    if all.is_some_and(|all| !crate::value::arg_check::ArgType::Bool.check(all, 0)) {
+        return;
     }
+    let all = all.is_some_and(|all| all.get_number(None) != 0);
+    reovim_digraph_getlist_common(all, ret);
 }
-/// # Safety
-/// `arguments` (at least 2 values) and `result` must satisfy the Vimscript builtin ABI contract.
-pub unsafe fn reovim_f_digraph_set(
-    arguments: *mut Value,
-    result: *mut Value,
-    _data: HistoryFunctionData,
-) {
-    // SAFETY: Caller supplies at least 2 valid `Value` arguments and a valid `result` pointer.
-    unsafe {
-        (*result).set_payload(TypedPayload::Bool(i32::from(set(
-            &*arguments,
-            &*arguments.add(1),
-        ))));
-    }
+/// `digraph_set({chars}, {digraph})`
+pub fn digraph_set(args: &mut [Value], ret: &mut Value) {
+    let done = matches!(&*args, [chars, digraph, ..] if set(chars, digraph));
+    ret.set_payload(TypedPayload::Bool(i32::from(done)));
 }
-/// # Safety
-/// `arguments` and `result` must satisfy the Vimscript builtin function ABI contract.
-pub unsafe fn reovim_f_digraph_setlist(
-    arguments: *mut Value,
-    result: *mut Value,
-    _data: HistoryFunctionData,
-) {
-    // SAFETY: Caller supplies valid Vimscript `arguments` and `result` pointers.
-    unsafe {
-        (*result).set_payload(TypedPayload::Bool(0));
-        if (*arguments).kind != 4 {
+/// `digraph_setlist({digraphlist})`
+pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
+    ret.set_payload(TypedPayload::Bool(0));
+    let Some(list) = args.first().filter(|list| list.kind == 4) else {
+        error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
+        return;
+    };
+    // Setting a digraph runs no script code.
+    for item in list.as_list().into_iter().flatten() {
+        let pair = item.as_list().filter(|pair| pair.len() == 2);
+        let Some((first, second)) = pair.and_then(|pair| pair.front().zip(pair.find(1))) else {
             error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
             return;
+        };
+        if !set(first, second) {
+            return;
         }
-        // Setting a digraph runs no script code.
-        for item in (*arguments).as_list().into_iter().flatten() {
-            let pair = item.as_list().filter(|pair| pair.len() == 2);
-            let Some((first, second)) = pair.and_then(|pair| pair.front().zip(pair.find(1))) else {
-                error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
-                return;
-            };
-            if !set(first, second) {
-                return;
-            }
-        }
-        (*result).set_payload(TypedPayload::Bool(1));
     }
+    ret.set_payload(TypedPayload::Bool(1));
 }
 
 #[inline]

@@ -4,9 +4,9 @@ use super::state::reovim_state_no_longer_safe;
 use crate::event::loop_state::NothingDue;
 use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
-use crate::value::TypedPayload;
 pub use crate::value::abi_types::OperatorArguments;
 use crate::value::mbyte::Position;
+use crate::value::{TypedPayload, Value};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_base::key_input::{self, change_redo};
@@ -1195,17 +1195,13 @@ fn get(mut polled: Option<NothingDue>) -> i32 {
 
 /// `getchar()` and `getcharstr()`: `wait` is the first argument, `options` the second one when
 /// there is a first.
-fn getchar_common(
-    wait: &crate::value::Value,
-    options: Option<&crate::value::Value>,
-    result: &mut crate::value::Value,
-    mut allow_number: bool,
-) {
+fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
+    let wait = args.first();
     let previous_error = reovim_base::editor_globals::called_emsg();
     let mut error = false;
     let mut simplify = true;
     let mut cursor = 0u8;
-    if let Some(options) = options {
+    if let Some(options) = args.get(1) {
         if !crate::value::arg_check::ArgType::Dict.check_optional(options, 1) {
             return;
         }
@@ -1219,14 +1215,13 @@ fn getchar_common(
                 host::invalid_number_option();
             }
             simplify = flag(b"simplify");
-            let setting = dictionary.map_or(ptr::null_mut(), |d| d.text_ptr(b"cursor"));
-            if !setting.is_null() {
-                // SAFETY: a string that is not null ends with a NUL.
-                let setting = unsafe { CStr::from_ptr(setting.cast()) };
-                match parse_getchar_cursor_option(setting.to_bytes()) {
-                    Some(mode) => cursor = mode,
-                    None => host::invalid_cursor_option(setting),
-                }
+            if let Some(dictionary) = dictionary {
+                dictionary.with_text(b"cursor", |setting| {
+                    match parse_getchar_cursor_option(setting.to_bytes()) {
+                        Some(mode) => cursor = mode,
+                        None => host::invalid_cursor_option(setting),
+                    }
+                });
             }
         }
     }
@@ -1245,7 +1240,7 @@ fn getchar_common(
                 reovim_base::editor_globals::msg_col(),
             );
         }
-        let number = if wait.kind == 0 || wait.as_number() == Some(-1) {
+        let number = if wait.is_none_or(|wait| wait.as_number() == Some(-1)) {
             if !reovim_char_avail() {
                 host::flush_ui();
                 // SAFETY: this global is set at startup, on this thread.
@@ -1257,10 +1252,7 @@ fn getchar_common(
                 }
             }
             reovim_safe_vgetc()
-        } else if unsafe {
-            // SAFETY: both are references.
-            crate::input::value_number_checked(wait, &mut error) == 1
-        } {
+        } else if wait.is_some_and(|wait| wait.get_number(Some(&mut error)) == 1) {
             reovim_vpeekc_any()
         } else if error || reovim_vpeekc_any() == 0 {
             0
@@ -1283,11 +1275,9 @@ fn getchar_common(
     {
         let (bytes, length) =
             encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
-        // SAFETY: the pointer and the length are those of a live array.
-        let text = unsafe {
-            crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), length).cast::<u8>()
-        };
-        result.set_payload(TypedPayload::Text(text));
+        result.set_payload(TypedPayload::Text(crate::value::duplicate_text(
+            &bytes[..length],
+        )));
         if crate::cursor::mouse::reovim_is_mouse_key(number) {
             let mut row = reovim_base::editor_globals::mouse_row();
             let mut column = reovim_base::editor_globals::mouse_col();
@@ -1327,21 +1317,17 @@ fn getchar_common(
         result.set_number(number as i64);
     }
 }
-/// # Safety
-/// `arguments` are those of a builtin function: the first one, which is unknown when there are none,
-/// and after it the second one or an unknown value. `result` is its result.
-pub unsafe fn getchar_builtin(
-    arguments: *mut crate::value::Value,
-    result: *mut crate::value::Value,
-    allow_number: bool,
-) {
-    // SAFETY: the caller's promise.
-    let (wait, options, result) = unsafe {
-        let wait = &*arguments;
-        let options = (wait.kind != 0).then(|| &*arguments.add(1));
-        (wait, options, &mut *result)
-    };
-    getchar_common(wait, options, result, allow_number);
+/// `getchar([{expr} [, {opts}]])`
+pub fn getchar(args: &mut [Value], ret: &mut Value) {
+    getchar_common(args, ret, true);
+}
+/// `getcharstr([{expr} [, {opts}]])`
+pub fn getcharstr(args: &mut [Value], ret: &mut Value) {
+    getchar_common(args, ret, false);
+}
+/// `getcharmod()`
+pub fn getcharmod(ret: &mut Value) {
+    ret.set_number(i64::from(reovim_base::editor_globals::mod_mask()));
 }
 
 pub use reovim_ins_char_typebuf as ins_char_typebuf;

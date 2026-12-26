@@ -5,10 +5,7 @@
 
 use super::{RecordingState, reovim_cancel_redo};
 use crate::runtime_rs::uv::error::UvError;
-use crate::{
-    input::HistoryFunctionData,
-    value::{Value, mbyte::Position},
-};
+use crate::value::{Value, mbyte::Position};
 use core::{
     cell::{RefCell, UnsafeCell},
     ffi::{CStr, c_void},
@@ -300,36 +297,6 @@ pub use crate::input::reader::{
 #[unsafe(no_mangle)]
 pub extern "C" fn CancelRedo() {
     reovim_cancel_redo()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getchar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getchar`.
-    unsafe { super::getchar_builtin(argvars, rettv, true) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcharstr(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharstr`.
-    unsafe { super::getchar_builtin(argvars, rettv, false) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcharmod(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharmod`.
-    unsafe { (*rettv).set_number(i64::from(reovim_base::editor_globals::mod_mask())) }
 }
 
 #[cfg(test)]

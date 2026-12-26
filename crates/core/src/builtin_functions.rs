@@ -2,7 +2,7 @@
 //! all the crates they live in.
 use reovim_command::arglist::retired as arglist;
 use reovim_display::diff::retired as diff_retired;
-use reovim_edit::input::history;
+use reovim_edit::input::{buffer as getchar, digraph, history};
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
 use reovim_expr::value::expression::evaluator;
@@ -44,10 +44,6 @@ unsafe extern "C" {
     fn f_complete_info(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_ctxpop(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_delete(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_digraph_get(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_digraph_getlist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_digraph_set(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_digraph_setlist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_executable(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_execute(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_exepath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -62,9 +58,6 @@ unsafe extern "C" {
     fn f_foldtext(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foldtextresult(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foreground(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getchar(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcharmod(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcharstr(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getloclist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getmousepos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getqflist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -477,10 +470,10 @@ const fn body(function: Function) -> Body {
         F::Delete => Raw(f_delete),
         F::DiffFiller => Raw(diff_retired::f_diff_filler),
         F::DiffHlID => Raw(diff_retired::f_diff_hlID),
-        F::DigraphGet => Raw(f_digraph_get),
-        F::DigraphGetlist => Raw(f_digraph_getlist),
-        F::DigraphSet => Raw(f_digraph_set),
-        F::DigraphSetlist => Raw(f_digraph_setlist),
+        F::DigraphGet => Takes(digraph::digraph_get),
+        F::DigraphGetlist => Takes(digraph::digraph_getlist),
+        F::DigraphSet => Takes(digraph::digraph_set),
+        F::DigraphSetlist => Takes(digraph::digraph_setlist),
         F::Executable => Raw(f_executable),
         F::Execute => Raw(f_execute),
         F::Exepath => Raw(f_exepath),
@@ -505,9 +498,9 @@ const fn body(function: Function) -> Body {
         F::Foreground => Raw(f_foreground),
         F::Fullcommand => Takes(builtin::reovim_builtin_fullcommand),
         F::Getcellwidths => Raw(mbyte_retired::f_getcellwidths),
-        F::Getchar => Raw(f_getchar),
-        F::Getcharmod => Raw(f_getcharmod),
-        F::Getcharstr => Raw(f_getcharstr),
+        F::Getchar => Takes(getchar::getchar),
+        F::Getcharmod => Plain(getchar::getcharmod),
+        F::Getcharstr => Takes(getchar::getcharstr),
         F::Getcmdcomplpat => Plain(completion::getcmdcomplpat),
         F::Getcmdcompltype => Plain(completion::getcmdcompltype),
         F::Getcmdline => Plain(completion::getcmdline),

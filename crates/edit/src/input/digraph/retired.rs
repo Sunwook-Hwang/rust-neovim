@@ -7,7 +7,7 @@
 use super::Header;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
-use crate::{garray::GArray, input::HistoryFunctionData, value::Value};
+use crate::{garray::GArray, value::Value};
 use core::{cell::Cell, ffi::c_void, ptr};
 
 mod table;
@@ -172,14 +172,6 @@ entry! {
     keymap_ga_clear(kmap_ga: *mut GArray) -> () => super::reovim_keymap_ga_clear(&mut *kmap_ga);
 }
 entry! {
-    f_digraph_get => reovim_f_digraph_get(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    f_digraph_getlist => reovim_f_digraph_getlist(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    f_digraph_set => reovim_f_digraph_set(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    f_digraph_setlist => reovim_f_digraph_setlist(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
     get_keymap_str => reovim_get_keymap_str(wp: *mut c_void, fmt: *mut u8, buf: *mut u8,
         len: i32) -> i32;
 }
