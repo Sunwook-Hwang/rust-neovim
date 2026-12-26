@@ -9,10 +9,6 @@ use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef};
 
 pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 
-/// `CharsizeArg` scratch the C entry points kept on their stack.
-const _: () =
-    assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
-
 // Static C callbacks of the retired file whose C signature differs from the host field.
 
 /// `reovim_cursor_host` of the retired `cursor.c`.

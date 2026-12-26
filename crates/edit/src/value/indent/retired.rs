@@ -98,10 +98,6 @@ pub(super) const OP_END: usize = 32;
 pub(super) const OP_LINE_COUNT: usize = 56;
 pub(super) const OP_IS_VISUAL: usize = 61;
 
-/// `CharsizeArg` scratch the C entry points kept on their stack.
-const _: () =
-    assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
-
 pub(crate) fn curbuf() -> *mut c_void {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
 }

@@ -184,8 +184,9 @@ fn clear_native_vec<T>(vec: &mut NativeVec<T>, mut drop_item: impl FnMut(&mut T)
 
 /// `LUA_NOREF`
 pub use reovim_state::decoration::{
-    CharacterSizeContext, ExtDecoration, InlineData, InlineDecoration, InlineHighlight, MarkIter,
-    MarkPos, MarkStack, NO_REF, SignHighlight, VirtData, VirtLine, VirtText, clear_api_error,
+    CharacterSizeContext, ExtDecoration, InlineData, InlineDecoration, InlineHighlight,
+    InlineMarks, MarkIter, MarkPos, MarkStack, NO_REF, SignHighlight, VirtData, VirtLine, VirtText,
+    clear_api_error,
 };
 pub struct DecorProviders;
 
@@ -1374,7 +1375,7 @@ impl Default for MarkPair {
     }
 }
 #[inline]
-const fn empty_mark_iter() -> MarkIter {
+pub const fn empty_mark_iter() -> MarkIter {
     MarkIter {
         position: MarkPos { row: 0, col: 0 },
         level: 0,

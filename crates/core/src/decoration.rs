@@ -114,7 +114,12 @@ pub struct MarkIter {
     pub intersection_position_x: MarkPos,
 }
 
-#[repr(C)]
+/// The marks with inline virtual text of a line, from the next one on.
+pub struct InlineMarks {
+    pub row: i32,
+    pub iterator: MarkIter,
+}
+
 pub struct CharacterSizeContext<'w> {
     pub window: reovim_base::typed_refs::LiveWindow<'w>,
     pub line: *mut u8,
@@ -122,9 +127,9 @@ pub struct CharacterSizeContext<'w> {
     /// Wrapped rows of the line start with 'showbreak' or 'breakindent' cells.
     pub wrap_indent: bool,
     pub indent_width: i32,
-    pub virtual_row: i32,
     pub left_width: i32,
     pub right_width: i32,
     pub maximum_head: i32,
-    pub iterator: [MarkIter; 1],
+    /// None on a line without inline marks, which is nearly every line.
+    pub inline_marks: Option<InlineMarks>,
 }

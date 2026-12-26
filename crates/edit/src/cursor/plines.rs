@@ -2,6 +2,7 @@
 use super::{CharSize, buf_line_len, buf_line_ptr, with_buf_line_cstr};
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
 use core::{cmp::Ordering, ffi::c_void, num::Wrapping, ptr};
+use reovim_display::decoration::InlineMarks;
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf, win};
 #[inline]
 fn state_ptr() -> *const i32 {
@@ -197,13 +198,40 @@ impl<'a> LineCells<'a> {
         }
     }
 }
+/// Finds the inline marks of line `n` of `buf`. Out of line: `init` runs for each measured line, and
+/// room for the iterator would cost all of them a large stack frame.
+#[inline(never)]
+fn find_inline_marks(marks: &mut Option<InlineMarks>, buf: LiveBuffer<'_>, n: i32) {
+    let found = marks.insert(InlineMarks {
+        row: n - 1,
+        iterator: reovim_display::decoration::empty_mark_iter(),
+    });
+    // SAFETY: the tree of a live buffer, and `MarkIter` has the layout of its iterator.
+    let any = unsafe {
+        crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
+            buf.field_ptr(buf::MARKTREE).cast(),
+            n - 1,
+            0,
+            n,
+            0,
+            FILTER.as_ptr(),
+            ptr::addr_of_mut!(found.iterator).cast(),
+        )
+    };
+    if !any {
+        *marks = None;
+    }
+}
+
+/// Prepares `ctx` for the characters of `text`, line `n`. Whether each has a size of its own, which
+/// neither inline text nor the place of the wrap changes.
+#[inline]
 pub fn init(ctx: &mut Context<'_>, n: i32, text: *mut u8) -> bool {
     let win = ctx.window;
     ctx.line = text;
     ctx.maximum_head = 0;
     ctx.left_width = 0;
     ctx.right_width = 0;
-    ctx.virtual_row = -1;
     ctx.indent_width = i32::MIN;
     ctx.tabstop = win_use_tabstop(win);
     let buf = win_buffer(win);
@@ -212,24 +240,13 @@ pub fn init(ctx: &mut Context<'_>, n: i32, text: *mut u8) -> bool {
     unsafe {
         ctx.wrap_indent = wrap
             && (win.read(win::BREAKINDENT) != 0 || reovim_base::option_values::has_showbreak(win));
-        if n > 0 {
-            let tree = buf.field_ptr(buf::MARKTREE).cast::<crate::marktree::Tree>();
-            // Most buffers have no inline text at all: `FILTER` looks at this count only.
-            if (*tree).meta[0] != 0
-                && crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
-                    tree,
-                    n - 1,
-                    0,
-                    n,
-                    0,
-                    FILTER.as_ptr(),
-                    ptr::addr_of_mut!(ctx.iterator).cast(),
-                )
-            {
-                ctx.virtual_row = n - 1;
-            }
+        let tree = buf.field_ptr(buf::MARKTREE).cast::<crate::marktree::Tree>();
+        // Most buffers have no inline text at all: `FILTER` looks at this count only.
+        ctx.inline_marks = None;
+        if n > 0 && (*tree).meta[0] != 0 {
+            find_inline_marks(&mut ctx.inline_marks, buf, n);
         }
-        !(ctx.virtual_row >= 0 || ctx.wrap_indent || (wrap && win.read(win::LINEBREAK) != 0))
+        !(ctx.inline_marks.is_some() || ctx.wrap_indent || (wrap && win.read(win::LINEBREAK) != 0))
     }
 }
 fn compute_wrap_widths(view_width: i32, col_off: i32, col_off2: i32) -> (i32, i32) {
@@ -462,10 +479,12 @@ unsafe fn regular_impl(
         let double = !use_tab && *cur != 0 && ch >= 128 && size == 2;
         // Exhausted iterators have no remaining inline marks. Avoid returning a full
         // invalid MarkKey for every subsequent character; the context is unchanged.
-        if ctx.virtual_row >= 0 && !ctx.iterator[0].node.is_null() {
+        if let Some(marks) = &mut ctx.inline_marks
+            && !marks.iterator.node.is_null()
+        {
             let mut tab_size = size;
             let col = cur.offset_from(ctx.line) as i32;
-            let it = ptr::addr_of_mut!(ctx.iterator).cast::<crate::marktree::Iter>();
+            let it = ptr::addr_of_mut!(marks.iterator).cast::<crate::marktree::Iter>();
             loop {
                 if (*it).node.is_null() {
                     break;
@@ -473,7 +492,7 @@ unsafe fn regular_impl(
                 // Most characters precede the next inline mark. Read its position
                 // before copying the decoration-bearing key.
                 let pos = crate::marktree::iterator::marktree_itr_pos(it);
-                if pos.row != ctx.virtual_row || pos.col > col {
+                if pos.row != marks.row || pos.col > col {
                     break;
                 }
                 let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
@@ -513,7 +532,7 @@ unsafe fn regular_impl(
                 crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
                     b.field_ptr(buf::MARKTREE).cast(),
                     it,
-                    ctx.virtual_row + 1,
+                    marks.row + 1,
                     0,
                     FILTER.as_ptr(),
                 );
@@ -693,7 +712,7 @@ fn linesize(ctx: &mut Context<'_>, fast_type: bool, mut column: i32, limit: i32)
                 column = total as i32;
             }
         }
-        if !fast_type && limit == i32::MAX && ctx.virtual_row >= 0 && *ci.ptr == 0 {
+        if !fast_type && limit == i32::MAX && ctx.inline_marks.is_some() && *ci.ptr == 0 {
             let head = regular_impl(ctx, ci.ptr, column, ci.chr.value, 0).head;
             total += i64::from(ctx.left_width + ctx.right_width + head);
             column = total.min(i64::from(i32::MAX)) as i32;
@@ -1135,7 +1154,7 @@ pub(crate) fn nofold_limited(win: LiveWindow<'_>, n: i32, limit_lines: Option<i3
     let buffer = win.buffer().expect("live w_buffer");
     // SAFETY: `win` is a live window; `text` is NUL-terminated for buffer line `n`.
     let mut col = unsafe {
-        if *text == 0 && ctx.virtual_row < 0 {
+        if *text == 0 && ctx.inline_marks.is_none() {
             return 1;
         }
         if width <= 0 {

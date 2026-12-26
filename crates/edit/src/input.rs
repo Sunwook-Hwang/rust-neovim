@@ -41,32 +41,16 @@ pub(crate) const fn empty_callback() -> crate::value::Callback {
 pub fn empty_character_size_context(
     window: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> crate::decoration::CharacterSizeContext<'_> {
-    let zero_pos = crate::decoration::MarkPos { row: 0, col: 0 };
     crate::decoration::CharacterSizeContext {
         window,
         line: ptr::null_mut(),
         tabstop: false,
         wrap_indent: false,
         indent_width: 0,
-        virtual_row: 0,
         left_width: 0,
         right_width: 0,
         maximum_head: 0,
-        iterator: [crate::decoration::MarkIter {
-            position: zero_pos,
-            level: 0,
-            node: ptr::null_mut(),
-            index: 0,
-            stack: [const {
-                crate::decoration::MarkStack {
-                    oldcol: 0,
-                    index: 0,
-                }
-            }; 20],
-            intersection_index: 0,
-            intersection_position: zero_pos,
-            intersection_position_x: zero_pos,
-        }],
+        inline_marks: None,
     }
 }
 
