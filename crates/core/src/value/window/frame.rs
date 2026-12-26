@@ -5064,6 +5064,10 @@ pub fn win_close_othertab(
             super::host::close_error(1);
             return false;
         }
+        if live_state::DrawnExpression::runs_for(Some(live_win)) {
+            crate::message::emsg_cstr(reovim_base::errors::E_TEXTLOCK);
+            return false;
+        }
         let result = 'close: {
             if live_tab()
                 .and_then(|t| t.last_win())
@@ -5221,6 +5225,10 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
     }
     if super::host::is_window_aucmd(live_win) {
         super::host::close_error(1);
+        return 0;
+    }
+    if live_state::DrawnExpression::runs_for(Some(live_win)) {
+        crate::message::emsg_cstr(reovim_base::errors::E_TEXTLOCK);
         return 0;
     }
     if super::host::lastwin_live().is_some_and(LiveWindow::is_floating)

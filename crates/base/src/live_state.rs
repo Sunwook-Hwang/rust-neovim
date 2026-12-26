@@ -413,18 +413,29 @@ impl Drop for TextLock {
 }
 
 thread_local! {
-    /// The windows of the expressions that run, the innermost last.
+    /// The windows that the expressions which run have to leave open, the innermost last.
     static DRAWN_WINDOWS: RefCell<Vec<Option<WindowId>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Lives while the expression of an option runs that says how a window looks, such as
 /// 'statusline' or 'foldexpr'. Whoever asked for it goes on with that window, so it has to stay.
-pub struct DrawnExpression(());
+pub struct DrawnExpression {
+    /// How many windows were there before it.
+    outer: usize,
+}
 
 impl DrawnExpression {
     pub fn enter(window: Option<LiveWindow<'_>>) -> Self {
-        DRAWN_WINDOWS.with_borrow_mut(|windows| windows.push(window.and_then(LiveWindow::id)));
-        Self(())
+        Self::enter_for(window)
+    }
+
+    /// For an expression whose caller goes on with several windows.
+    pub fn enter_for<'a>(used: impl IntoIterator<Item = LiveWindow<'a>>) -> Self {
+        DRAWN_WINDOWS.with_borrow_mut(|windows| {
+            let outer = windows.len();
+            windows.extend(used.into_iter().map(LiveWindow::id));
+            Self { outer }
+        })
     }
 
     /// Whether such an expression runs for `window`.
@@ -436,7 +447,7 @@ impl DrawnExpression {
 
 impl Drop for DrawnExpression {
     fn drop(&mut self) {
-        DRAWN_WINDOWS.with_borrow_mut(Vec::pop);
+        DRAWN_WINDOWS.with_borrow_mut(|windows| windows.truncate(self.outer));
     }
 }
 

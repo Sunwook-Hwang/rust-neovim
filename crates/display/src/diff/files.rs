@@ -15,6 +15,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::diff_external::{
     build_diff_command_buf, is_external_diff_header, normalize_write_end,
 };
@@ -97,6 +98,7 @@ pub(super) fn reovim_diff_write(
         if end < 0 {
             end = LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
         }
+        let number = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
         let flags = field::<i32>(buf, h.mem_flags);
         let format = field::<*mut u8>(buf, h.format);
         let saved_flags = *flags;
@@ -124,6 +126,11 @@ pub(super) fn reovim_diff_write(
             )
         });
         *h.modifiers = i32::from(had_modifiers);
+        if !number.is_live() {
+            // The FilterWrite autocommands have wiped it out.
+            reovim_free_string_option(saved_format);
+            return false;
+        }
         reovim_free_string_option(*format);
         *format = saved_format;
         *flags = (*flags & !1) | (saved_flags & 1);

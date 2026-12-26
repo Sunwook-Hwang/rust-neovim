@@ -101,8 +101,12 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
                 update_current_diff(|diff| core::mem::take(&mut diff.blocks))
             };
             let (start, end) = section(&lines[src], index, count);
-            let original = current_buffers()[src].map_or(ptr::null_mut(), |buf| buf.as_ptr());
-            if !files::reovim_diff_write(original, &mut io.original, start, end, files) {
+            // The function in 'diffexpr' or an autocommand can have wiped the first buffer out, or
+            // gone to a tab page without diffs: there is nothing left to compare then.
+            let Some(buf) = current_buffers()[src] else {
+                return;
+            };
+            if !files::reovim_diff_write(buf.as_ptr(), &mut io.original, start, end, files) {
                 return;
             }
             for (slot, row) in lines.iter().enumerate().skip(src + 1) {

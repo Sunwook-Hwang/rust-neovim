@@ -32,7 +32,7 @@ use reovim_base::diff_blocks::{
     next_diff_line_in_spans, plan_linematch_blocks,
 };
 use reovim_base::diff_store::{Block, Buffers, SLOTS, TabDiff};
-use reovim_base::live_state::current_tab;
+use reovim_base::live_state::{DrawnExpression, current_tab};
 use reovim_base::tabpage_store::read_current_diff;
 use reovim_base::typed_refs::{
     BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowTag, win,
@@ -49,20 +49,22 @@ fn update_current_diff<R: Default>(change: impl FnOnce(&mut TabDiff) -> R) -> R 
 }
 
 /// The current tab page, after its blocks were computed again when they were out of date.
-/// That can change the current tab page.
-fn refreshed_tab() -> Option<TabpageId> {
+/// That can change the current tab page. The caller goes on with the windows `used`, so the function
+/// in 'diffexpr' cannot close them; from `:diffupdate` it can close any.
+fn refreshed_tab<const N: usize>(used: [LiveWindow<'_>; N]) -> Option<TabpageId> {
     let tab = current_tab()?;
     if !tab.with_diff(|diff| diff.invalid.get()) {
         return Some(tab);
     }
+    let _kept = DrawnExpression::enter_for(used);
     update::reovim_ex_diffupdate(false);
     current_tab()
 }
 
 /// Reads the diff state of the current tab page, after its blocks were computed again when
 /// they were out of date.
-fn refreshed_diff<R: Default>(read: impl FnOnce(&TabDiff) -> R) -> R {
-    refreshed_tab().map_or_else(R::default, |tab| tab.with_diff(read))
+fn refreshed_diff<R: Default>(used: LiveWindow<'_>, read: impl FnOnce(&TabDiff) -> R) -> R {
+    refreshed_tab([used]).map_or_else(R::default, |tab| tab.with_diff(read))
 }
 
 fn current_slot(buffer: BufferRef) -> Option<usize> {
@@ -168,7 +170,7 @@ fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void) {
         let Some(src) = current_slot(from_buf.raw()) else {
             return;
         };
-        let Some(tab) = refreshed_tab() else {
+        let Some(tab) = refreshed_tab([from_win, to_win.as_ref()]) else {
             return;
         };
         let line = from_win.read(win::TOPLINE);
@@ -346,7 +348,7 @@ fn reovim_diff_move_to(dir: i32, count: i32) -> bool {
     if current_diff(|diff| diff.blocks.is_empty()) {
         return false;
     }
-    let target = refreshed_diff(|diff| {
+    let target = refreshed_diff(cur_win.as_ref(), |diff| {
         (!diff.blocks.is_empty())
             .then(|| next_diff_line_in_spans(&diff.blocks, slot, cur_line, dir, count))
     });
@@ -373,7 +375,10 @@ fn reovim_diff_get_corresponding_line(source: BufferRef, line: i32) -> i32 {
         slots.filter(|_| !diff.blocks.is_empty())
     });
     let mapped = slots.map_or(line, |(src, dst)| {
-        let tab = refreshed_tab();
+        let tab = match curwin_live() {
+            Some(window) => refreshed_tab([window]),
+            None => refreshed_tab([]),
+        };
         let cursor_off = FieldOffset::<WindowTag, crate::value::mbyte::Position>::new(
             crate::value::window::host::win_cursor(),
         );
@@ -392,7 +397,7 @@ fn reovim_diff_lnum_win(line: i32, target: LiveWindow<'_>) -> i32 {
     let Some(src) = current_slot(cur_buf.raw()) else {
         return 0;
     };
-    let tab = refreshed_tab();
+    let tab = refreshed_tab([target]);
     let Some(dest_buf) = target.buffer() else {
         return 0;
     };
@@ -433,6 +438,8 @@ fn reovim_diff_infold(win: LiveWindow<'_>, line: i32, context: i32) -> bool {
         Some(slot) => (!diff.invalid.get()).then(|| in_fold(diff, slot)),
     });
     answer.unwrap_or_else(|| {
-        refreshed_diff(|diff| compared(diff).is_some_and(|slot| in_fold(diff, slot)))
+        refreshed_diff(win, |diff| {
+            compared(diff).is_some_and(|slot| in_fold(diff, slot))
+        })
     })
 }

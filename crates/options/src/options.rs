@@ -1154,6 +1154,8 @@ option_cb!(reovim_did_set_buflisted, (args:&mut OptionSet<'_>) -> *const u8, {
     ptr::null()
 });
 pub extern "C" fn reovim_did_set_diff(args: &mut OptionSet<'_>) -> *const u8 {
+    // The diff can be computed again here, and the function in 'diffexpr' must leave the window.
+    let _kept = reovim_base::live_state::DrawnExpression::enter(Some(args.window.as_ref()));
     crate::options::retired::diff_buf_adjust(args.window.as_ref());
     if crate::upcalls_l2::reovim_upcall_l2_fold_method_diff(args.window.as_ref()) {
         crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut args.window);

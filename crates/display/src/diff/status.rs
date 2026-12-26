@@ -151,7 +151,7 @@ fn window_diff<R>(
     if let Some(answer) = answer? {
         return answer;
     }
-    let tab = refreshed_tab()?;
+    let tab = refreshed_tab([win])?;
     Some((tab, tab.with_diff(ask)?))
 }
 
