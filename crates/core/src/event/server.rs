@@ -214,6 +214,13 @@ unsafe extern "C" fn connection_native(w: *mut c_void, result: i32, _data: *mut 
         channel::reovim_channel_from_connection_native(w);
     }
 }
+/// The address that the watcher has now.
+fn address(watcher: socket::LiveSocketWatcher<'_>) -> CString {
+    let text = watcher.copy_address();
+    CStr::from_bytes_until_nul(&text)
+        .map(CStr::to_owned)
+        .unwrap_or_default()
+}
 fn start(endpoint: Option<&CStr>) -> i32 {
     let Some(endpoint) = endpoint.filter(|e| !e.to_bytes().is_empty()) else {
         super::libuv_proc::retired::log_server_event(
@@ -240,8 +247,9 @@ fn start(endpoint: Option<&CStr>) -> i32 {
             reovim_xfree(w);
             return result;
         }
-        let w_addr_cstr = CStr::from_ptr(address_ptr(w).cast());
-        let w_addr_bytes = w_addr_cstr.to_bytes();
+        let watcher = socket::LiveSocketWatcher::from_raw(w).expect("the watcher was made above");
+        let w_addr = address(watcher);
+        let w_addr_bytes = w_addr.as_bytes();
         let duplicate = SERVERS.with(|s| {
             s.borrow()
                 .watchers
@@ -271,7 +279,9 @@ fn start(endpoint: Option<&CStr>) -> i32 {
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return result;
         }
-        SERVERS.with(|s| s.borrow_mut().push(w, w_addr_cstr.to_owned()));
+        // The start put the port into the address.
+        let started = address(watcher);
+        SERVERS.with(|s| s.borrow_mut().push(w, started));
         if super::libuv_proc::retired::with_server_primary(|s| s.is_empty()) {
             set_primary();
         }

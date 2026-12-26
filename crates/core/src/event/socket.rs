@@ -75,7 +75,7 @@ impl<'a> LiveSocketWatcher<'a> {
         self.raw().uv.get().cast()
     }
 
-    fn copy_address(self) -> [u8; socket_host::ADDRESS_SIZE] {
+    pub(crate) fn copy_address(self) -> [u8; socket_host::ADDRESS_SIZE] {
         core::array::from_fn(|i| self.raw().address[i].get())
     }
 
