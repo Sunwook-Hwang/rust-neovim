@@ -178,11 +178,11 @@ pub fn itr_current(tree: &Tree, itr: &Iter) -> Key {
     key
 }
 
-/// # Safety
-/// Iterator points at a valid key in its current node.
-pub unsafe fn raw_key(itr: &Iter) -> *mut Key {
-    // SAFETY: Caller guarantees `itr` points at a valid key in a live node.
-    unsafe { ptr::addr_of_mut!((*itr.node).keys[itr.index as usize]) }
+/// The key at `itr` as the tree stores it, with its position relative to its node.
+pub fn key_mut<'a>(tree: &'a mut Tree, itr: &Iter) -> &'a mut Key {
+    let _ = tree;
+    // SAFETY: `itr` stands at a key of a node that `tree` owns; `'a` borrows `tree` exclusively.
+    unsafe { &mut (&mut (*itr.node).keys)[itr.index as usize] }
 }
 /// # Safety
 /// Iterator points at a valid key.
@@ -190,7 +190,7 @@ pub unsafe fn marktree_itr_pos(itr: *const Iter) -> Pos {
     // SAFETY: Caller guarantees `itr` is a live iterator pointing at a valid key.
     unsafe {
         let itr_ref = &*itr;
-        let mut pos = (*raw_key(itr_ref)).pos;
+        let mut pos = (&(*itr_ref.node).keys)[itr_ref.index as usize].pos;
         unrelative(itr_ref.pos, &mut pos);
         pos
     }
@@ -204,7 +204,7 @@ pub unsafe fn marktree_itr_current(itr: *const Iter) -> Key {
         if itr_ref.node.is_null() {
             invalid_key()
         } else {
-            let mut key = *raw_key(itr_ref);
+            let mut key = (&(*itr_ref.node).keys)[itr_ref.index as usize];
             key.pos = marktree_itr_pos(itr);
             key
         }
@@ -640,20 +640,15 @@ pub fn marktree_lookup(tree: &mut Tree, id: u64, mut itr: Option<&mut Iter>) -> 
     }
     key
 }
-/// # Safety
-/// Native namespace/id identity and optional iterator belong to this tree.
-pub unsafe fn marktree_lookup_ns(
-    tree: *mut Tree,
+/// Looks up the start, or the `end`, of mark `id` in `namespace` and puts `itr` there.
+pub fn lookup_ns(
+    tree: &mut Tree,
     namespace: u32,
     id: u32,
     end: bool,
-    itr: *mut Iter,
+    itr: Option<&mut Iter>,
 ) -> Key {
-    // SAFETY: Caller guarantees `tree` is live and `itr`, if non-null, is writable.
-    unsafe {
-        let itr_opt = if itr.is_null() { None } else { Some(&mut *itr) };
-        marktree_lookup(&mut *tree, lookup_id(namespace, id, end), itr_opt)
-    }
+    marktree_lookup(tree, lookup_id(namespace, id, end), itr)
 }
 
 pub fn marktree_get_alt(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) -> Key {

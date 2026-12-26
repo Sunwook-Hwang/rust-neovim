@@ -6,6 +6,7 @@ use super::{Stack, command, parser::Format};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
 pub(super) use crate::message::internal_error;
+use crate::storage::undo::extmark::Extent;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
@@ -385,32 +386,10 @@ pub(super) fn reovim_qf_buffer_autocmd(event: i32) {
     crate::autocmd::fire(crate::autocmd::AutoEvent::current(event_id).named(Some(c"quickfix")));
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn reovim_qf_buffer_splice(
-    b: *mut c_void,
-    row: i32,
-    col: i32,
-    old_row: i32,
-    old_col: i32,
-    old_bytes: isize,
-    new_row: i32,
-    new_col: i32,
-    new_bytes: isize,
-) {
-    // SAFETY: `b` is a live quickfix `buf_T*` and extmark coordinates are in range.
-    unsafe {
-        extmark_splice(
-            b,
-            row,
-            col,
-            old_row,
-            old_col,
-            old_bytes,
-            new_row,
-            new_col,
-            new_bytes,
-            K_EXTMARK_NO_UNDO,
-        )
+/// Tells marks and listeners of a quickfix buffer about its new lines. Undo does not know them.
+pub(super) fn buffer_splice(buffer: BufferNumber, row: i32, col: i32, old: Extent, new: Extent) {
+    if let Some(mut buf) = buffer.get_mut() {
+        extmark_splice(&mut buf, row, col, old, new, K_EXTMARK_NO_UNDO);
     }
 }
 

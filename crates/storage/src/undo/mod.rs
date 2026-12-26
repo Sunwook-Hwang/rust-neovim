@@ -737,7 +737,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line() {
     unsafe {
         memline::reovim_ml_replace_current(line, saved_ptr, true);
         crate::upcalls::reovim_upcall_l4d_em_splice_cols(
-            buf.as_ptr(),
+            &mut buf,
             line - 1,
             0,
             string_len(old) as i32,
@@ -777,6 +777,13 @@ fn undo_force_header(buf: &mut LiveBufferMut<'_>) -> *mut Header {
         }
     }
     header
+}
+
+/// Where changes of the marks are noted for the undo of the current change, if there is one.
+pub fn extmark_records<'a>(buf: &'a mut LiveBufferMut<'_>) -> Option<&'a mut Vec<UndoObject>> {
+    // SAFETY: the header is null or one that `buf` owns, and `buf` stays borrowed with the list.
+    let header = unsafe { undo_force_header(buf).as_mut() };
+    header.map(|header| &mut header.extmarks)
 }
 
 /// # Safety

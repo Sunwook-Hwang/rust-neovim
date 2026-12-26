@@ -4,7 +4,7 @@
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 type V = *mut c_void;
 type CV = *const c_void;
@@ -139,15 +139,15 @@ e!(
 e!(safe reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::retired::entry_clear_hl_tables(reinit));
 
 // Moved L2 extmark upcall exports.
-e!(reovim_upcall_l2_extmark_free_all, (buf: V), crate::extmark::extmark_free_all(buf));
-e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::abi::reovim_em_extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col));
+e!(reovim_upcall_l2_extmark_free_all, (buf: V), crate::extmark::extmark_free_all(&mut LiveBufferMut::from_raw(buf).expect("a live buffer")));
+e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::extmark_clear(&mut LiveBufferMut::from_raw(buf).expect("a live buffer"), ns_id, l_row, l_col, u_row, u_col));
 
 // L4 display (`extmark`) upcall exports.
-e!(reovim_upcall_l4d_em_splice, (buf: V, start_row: N, start_col: N, old_row: N, old_col: N, old_byte: isize, new_row: N, new_col: N, new_byte: isize, undo: N), crate::extmark::native::extmark_splice(buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte, undo));
-e!(reovim_upcall_l4d_em_splice_cols, (buf: V, start_row: N, start_col: N, old_col: N, new_col: N, undo: N), crate::extmark::native::extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo));
+e!(safe reovim_upcall_l4d_em_splice, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old: reovim_storage::undo::extmark::Extent, new: reovim_storage::undo::extmark::Extent, undo: N), crate::extmark::extmark_splice(buf, row, col, old, new, undo));
+e!(safe reovim_upcall_l4d_em_splice_cols, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old_col: N, new_col: N, undo: N), crate::extmark::extmark_splice_cols(buf, row, col, old_col, new_col, undo));
 e!(safe reovim_upcall_l4d_em_replace_bytes, (row: N, col: N, count: N), crate::extmark::extmark_replace_bytes(row, col, count));
-e!(reovim_upcall_l4d_em_adjust, (buf: V, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::native::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
-e!(reovim_upcall_l4d_em_apply_undo, (undo_info: reovim_storage::undo::UndoObject, undo: B), crate::extmark::native::extmark_apply_undo(undo_info, undo));
+e!(safe reovim_upcall_l4d_em_adjust, (buf: &mut LiveBufferMut<'_>, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
+e!(safe reovim_upcall_l4d_em_apply_undo, (undo_info: reovim_storage::undo::UndoObject, undo: B), crate::extmark::extmark_apply_undo(undo_info, undo));
 
 // Moved L2 decoration upcall exports.
 e!(safe reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {

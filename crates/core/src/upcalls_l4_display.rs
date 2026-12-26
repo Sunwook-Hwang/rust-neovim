@@ -2,7 +2,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 type V = *mut c_void;
 type N = i32;
@@ -28,36 +28,35 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
     pub safe fn reovim_upcall_l4d_hl_init();
     pub safe fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
-    pub fn reovim_upcall_l4d_em_splice(
-        buf: V,
-        start_row: N,
-        start_col: N,
-        old_row: N,
-        old_col: N,
-        old_byte: isize,
-        new_row: N,
-        new_col: N,
-        new_byte: isize,
-        undo: N,
+    pub safe fn reovim_upcall_l4d_em_splice(
+        buf: &mut LiveBufferMut<'_>,
+        row: i32,
+        col: i32,
+        old: reovim_storage::undo::extmark::Extent,
+        new: reovim_storage::undo::extmark::Extent,
+        undo: i32,
     );
-    pub fn reovim_upcall_l4d_em_splice_cols(
-        buf: V,
-        start_row: N,
-        start_col: N,
-        old_col: N,
-        new_col: N,
-        undo: N,
+    pub safe fn reovim_upcall_l4d_em_splice_cols(
+        buf: &mut LiveBufferMut<'_>,
+        row: i32,
+        col: i32,
+        old_col: i32,
+        new_col: i32,
+        undo: i32,
     );
     pub safe fn reovim_upcall_l4d_em_replace_bytes(row: N, col: N, count: N);
-    pub fn reovim_upcall_l4d_em_adjust(
-        buf: V,
-        line1: N,
-        line2: N,
-        amount: N,
-        amount_after: N,
-        undo: N,
+    pub safe fn reovim_upcall_l4d_em_adjust(
+        buf: &mut LiveBufferMut<'_>,
+        line1: i32,
+        line2: i32,
+        amount: i32,
+        amount_after: i32,
+        undo: i32,
     );
-    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: reovim_storage::undo::UndoObject, undo: B);
+    pub safe fn reovim_upcall_l4d_em_apply_undo(
+        undo_info: reovim_storage::undo::UndoObject,
+        undo: B,
+    );
     pub fn reovim_upcall_l4d_decor_free_all_mem();
     pub fn reovim_upcall_l4d_decor_next_virt_text_chunk(
         text: crate::decoration::NativeVec<crate::decoration::VirtChunk>,
@@ -171,10 +170,10 @@ mod link_test_stubs {
         reovim_upcall_l4d_hl_clear_tables(B);
         reovim_upcall_l2_extmark_free_all(V);
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
-        reovim_upcall_l4d_em_splice(V, N, N, N, N, isize, N, N, isize, N);
-        reovim_upcall_l4d_em_splice_cols(V, N, N, N, N, N);
+        reovim_upcall_l4d_em_splice(&mut LiveBufferMut<'_>, N, N, reovim_storage::undo::extmark::Extent, reovim_storage::undo::extmark::Extent, N);
+        reovim_upcall_l4d_em_splice_cols(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_em_replace_bytes(N, N, N);
-        reovim_upcall_l4d_em_adjust(V, N, N, N, N, N);
+        reovim_upcall_l4d_em_adjust(&mut LiveBufferMut<'_>, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(reovim_storage::undo::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
         reovim_upcall_l3_decor_spell_col(V, N, *mut N, N) -> N;

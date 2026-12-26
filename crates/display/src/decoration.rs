@@ -885,7 +885,7 @@ unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
         }
     }
 }
-fn decor_free(decor: InlineDecoration) {
+pub fn decor_free(decor: InlineDecoration) {
     let Ok(ext) = decode_inline_decoration(decor) else {
         return;
     };
@@ -920,11 +920,6 @@ fn decor_free(decor: InlineDecoration) {
         // SAFETY: `ext` owns `virtual_text` and `sign_index` on the main editor thread.
         unsafe { free_inner(h, ext.virtual_text, ext.sign_index) };
     }
-}
-/// # Safety
-/// Decoration and host belong to the active native editor.
-pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration) {
-    decor_free(decor);
 }
 fn decor_check_to_be_deleted() {
     debug_assert!(!with_decor_state(|state| state.running_provider));
@@ -1144,18 +1139,15 @@ fn redraw(
         }
     }
 }
-/// # Safety
-/// Buffer, decoration and host belong to the active editor.
-pub unsafe extern "C" fn reovim_decor_redraw(
-    buffer: *mut c_void,
+/// Marks what `decor` can be seen in for a redraw.
+pub(crate) fn decor_redraw(
+    buffer: LiveBuffer<'_>,
     row1: i32,
     row2: i32,
     col1: i32,
     decor: InlineDecoration,
 ) {
-    // SAFETY: Caller passes a live buffer pointer.
-    let buf = unsafe { LiveBuffer::from_raw(buffer) }.expect("non-null buffer");
-    redraw(&Decorations, buf, row1, row2, col1, decor);
+    redraw(&Decorations, buffer, row1, row2, col1, decor);
 }
 fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: bool) {
     buffer.for_each_window(|win| {
@@ -1182,16 +1174,13 @@ pub(crate) fn put_sign(
         }
     }
 }
-/// # Safety
-/// Buffer, decoration and host belong to the active editor.
-pub unsafe extern "C" fn reovim_buf_put_decor(
-    buffer: *mut c_void,
+/// Counts the signs of a new decoration `decor` on the rows `row1` to `row2`.
+pub(crate) fn buf_put_decor(
+    buf: &mut LiveBufferMut<'_>,
     decor: InlineDecoration,
     row1: i32,
     row2: i32,
 ) {
-    // SAFETY: Caller passes a live writable `buf_T` pointer.
-    let mut buf = unsafe { LiveBufferMut::from_raw(buffer) }.expect("non-null buffer");
     let lines = buf.as_ref().line_count();
     if let Ok(ext) = decode_inline_decoration(decor)
         && row1 < lines
@@ -1203,7 +1192,7 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
             let Some(sh) = items.get_mut(index as usize) else {
                 break;
             };
-            put_sign(&Decorations, &mut buf, sh, row1, end);
+            put_sign(&Decorations, buf, sh, row1, end);
             index = sh.next;
         }
     }
@@ -1225,18 +1214,15 @@ pub(crate) fn remove_sign(
         }
     }
 }
-/// # Safety
-/// Buffer, decoration and host belong to the active editor.
-pub unsafe extern "C" fn reovim_buf_decor_remove(
-    buffer: *mut c_void,
+/// Redraws what `decor` was seen in, takes its signs out of the counts and frees it if `free` is set.
+pub(crate) fn buf_decor_remove(
+    buf: &mut LiveBufferMut<'_>,
     row1: i32,
     row2: i32,
     col1: i32,
     decor: InlineDecoration,
     free: bool,
 ) {
-    // SAFETY: Caller passes a live writable `buf_T` pointer.
-    let mut buf = unsafe { LiveBufferMut::from_raw(buffer) }.expect("non-null buffer");
     let h = &Decorations;
     redraw(h, buf.as_ref(), row1, row2, col1, decor);
     let lines = buf.as_ref().line_count();
@@ -1250,7 +1236,7 @@ pub unsafe extern "C" fn reovim_buf_decor_remove(
             let Some(sh) = items.get(index as usize) else {
                 break;
             };
-            remove_sign(h, &mut buf, row1, end, sh);
+            remove_sign(h, buf, row1, end, sh);
             index = sh.next;
         }
     }
@@ -2916,6 +2902,9 @@ pub fn highlight_text(
     (start, end): (MarkPos, MarkPos),
     offset: i32,
 ) {
+    let Some(mut buffer) = reovim_base::buffer_store::BufferNumber::of(buffer).get_mut() else {
+        return;
+    };
     for line in start.row..=end.row {
         let (hl_start, end_offset, hl_end) = compute_bufhl_line_span(start, end, line, offset);
         let decor = InlineDecoration {
@@ -2929,25 +2918,17 @@ pub fn highlight_text(
                 },
             },
         };
-        // SAFETY: `buffer` is live; extmark_set takes any position.
-        unsafe {
-            crate::extmark::native::extmark_set(
-                buffer.as_ptr(),
-                namespace as u32,
-                ptr::null_mut(),
-                line - 1,
-                hl_start,
-                line - 1 + end_offset,
-                hl_end,
-                decor,
-                1 << 8,
-                true,
-                false,
-                true,
-                false,
-                ptr::null_mut(),
-            );
-        }
+        let mark = crate::extmark::NewMark {
+            start: (line - 1, hl_start),
+            end: Some((line - 1 + end_offset, hl_end)),
+            decor,
+            decor_flags: 1 << 8,
+            right: true,
+            end_right: false,
+            no_undo: true,
+            invalidate: false,
+        };
+        crate::extmark::extmark_set(&mut buffer, namespace as u32, 0, &mark);
     }
 }
 const HL_MODE_CSTRS: [&core::ffi::CStr; 4] = [c"", c"replace", c"combine", c"blend"];

@@ -201,8 +201,7 @@ pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: boo
 /// column `col` of line `line` of the current buffer.
 pub fn inserted_bytes(line: i32, col: i32, old: i32, new: i32) {
     if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
-        // SAFETY: The current buffer is live, and the splice takes nothing else but numbers.
-        unsafe { retired::extmark_splice_cols(current(), line - 1, col, old, new, 1) };
+        retired::extmark_splice_cols(&mut curbuf_mut(), line - 1, col, old, new, 1);
     }
     views::changed_bytes(line, col);
 }
@@ -233,7 +232,7 @@ pub extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete:
             let empty = count > 0 && curbuf().has_no_lines();
             retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
             retired::extmark_adjust(
-                current(),
+                &mut curbuf_mut(),
                 line,
                 line + count - 1,
                 i32::MAX,

@@ -1,6 +1,7 @@
 //! Compile-time signature verification for L4 `reovim-display` upcalls.
 use crate::upcalls_l4_display as decls;
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBufferMut;
 use reovim_display::upcall_exports as defs;
 
 type V = *mut c_void;
@@ -115,11 +116,24 @@ c_l2!(reovim_upcall_l2_extmark_clear, (V, u32, N, N, N, N) -> B);
 // L4 display (`extmark`) upcalls.
 c!(
     reovim_upcall_l4d_em_splice,
-    (V, N, N, N, N, isize, N, N, isize, N)
+    (
+        &mut LiveBufferMut<'_>,
+        N,
+        N,
+        reovim_storage::undo::extmark::Extent,
+        reovim_storage::undo::extmark::Extent,
+        N
+    )
 );
-c!(reovim_upcall_l4d_em_splice_cols, (V, N, N, N, N, N));
+c!(
+    reovim_upcall_l4d_em_splice_cols,
+    (&mut LiveBufferMut<'_>, N, N, N, N, N)
+);
 c!(reovim_upcall_l4d_em_replace_bytes, (N, N, N));
-c!(reovim_upcall_l4d_em_adjust, (V, N, N, N, N, N));
+c!(
+    reovim_upcall_l4d_em_adjust,
+    (&mut LiveBufferMut<'_>, N, N, N, N, N)
+);
 c!(
     reovim_upcall_l4d_em_apply_undo,
     (reovim_storage::undo::UndoObject, B)

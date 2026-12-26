@@ -5,6 +5,24 @@ use crate::large_file::{self, Replacements};
 use reovim_base::typed_refs::LiveBuffer;
 
 /// Text from a start position on was replaced. The rows and columns are extents.
+/// How far a piece of text goes: the line ends in it, the columns after the last one, its bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extent {
+    pub rows: i32,
+    pub cols: i32,
+    pub bytes: isize,
+}
+impl Extent {
+    /// `cols` bytes without a line end.
+    pub const fn in_line(cols: i32) -> Self {
+        Self {
+            rows: 0,
+            cols,
+            bytes: cols as isize,
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Splice {

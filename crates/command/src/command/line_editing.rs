@@ -161,17 +161,19 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
                 &[crate::message::FormatArg::Unsigned(i64::from(count) as u64)],
             );
         }
-        reovim_display::extmark::native::extmark_move_region(
-            super::ranges::cur_buffer(),
-            first - 1,
-            0,
-            start,
-            last - first + 1,
-            0,
-            extent,
-            dest + line_offset,
-            0,
-            target + byte_offset,
+        reovim_display::extmark::extmark_move_region(
+            &mut reovim_base::live_state::current_buffer_mut().expect("a current buffer"),
+            crate::storage::undo::extmark::Move {
+                start_row: first - 1,
+                start_col: 0,
+                start_byte: start,
+                extent_row: last - first + 1,
+                extent_col: 0,
+                extent_byte: extent,
+                new_row: dest + line_offset,
+                new_col: 0,
+                new_byte: target + byte_offset,
+            },
             IDS[1],
         );
         (*cursor()).line = if dest >= first {
@@ -239,21 +241,18 @@ impl Extent {
 /// `column` (from 0) became `new`. Undo does the same backwards.
 pub(super) fn splice_marks((row, column): (i32, i32), old: Extent, new: Extent) {
     const FOR_UNDO: i32 = 1;
-    // SAFETY: The current buffer is live; marks outside the splice are only moved.
-    unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-            super::ranges::cur_buffer(),
-            row,
-            column,
-            old.lines,
-            old.columns,
-            old.bytes,
-            new.lines,
-            new.columns,
-            new.bytes,
-            FOR_UNDO,
-        );
-    }
+    let Some(mut buf) = reovim_base::live_state::current_buffer_mut() else {
+        return;
+    };
+    let extent = |of: Extent| crate::storage::undo::extmark::Extent {
+        rows: of.lines,
+        cols: of.columns,
+        bytes: of.bytes,
+    };
+    let (old, new) = (extent(old), extent(new));
+    crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
+        &mut buf, row, column, old, new, FOR_UNDO,
+    );
 }
 
 /// What a command did to a line of the current buffer.

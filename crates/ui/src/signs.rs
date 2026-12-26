@@ -15,6 +15,7 @@ use core::{
     ptr,
 };
 use reovim_state::typed_refs::BufferRef;
+use reovim_state::typed_refs::LiveBufferMut;
 
 use core::pin::Pin;
 use std::collections::HashMap;
@@ -804,21 +805,21 @@ pub(crate) fn buf_set_sign(
                 0
             };
         let count = buffer.line_count();
-        crate::extmark::extmark_set(
-            buffer.as_ptr(),
-            ns,
-            id,
-            count.min(line) - 1,
-            0,
-            -1,
-            -1,
+        let mark = crate::extmark::NewMark {
+            start: (count.min(line) - 1, 0),
+            end: None,
             decor,
-            flags,
-            true,
-            false,
-            true,
-            true,
-            ptr::null_mut(),
+            decor_flags: flags,
+            right: true,
+            end_right: false,
+            no_undo: true,
+            invalidate: true,
+        };
+        *id = crate::extmark::extmark_set(
+            &mut LiveBufferMut::from_raw(buffer.as_ptr()).expect("a live buffer"),
+            ns,
+            *id,
+            &mark,
         );
     }
 }
@@ -957,7 +958,8 @@ fn deletable_sign_marks(
 /// Deletes the extmark `(ns, id)` of `buffer` with its decoration; false when there is none.
 fn delete_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> bool {
     // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main editor thread.
-    unsafe { crate::extmark::extmark_del_id(buffer.as_ptr(), ns, id) }
+    let buf = unsafe { LiveBufferMut::from_raw(buffer.as_ptr()) };
+    buf.is_some_and(|mut buf| crate::extmark::extmark_del_id(&mut buf, ns, id))
 }
 
 pub(crate) fn sign_place(

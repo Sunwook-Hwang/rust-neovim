@@ -186,16 +186,10 @@ fn save_cursor() -> bool {
 
 #[inline]
 fn splice_columns(line: i32, col: i32, old: i32, new: i32) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` extmark state is live.
-    unsafe {
+    if let Some(mut buf) = reovim_base::live_state::current_buffer_mut() {
         crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
-            curbuf_live().as_ptr(),
-            line,
-            col,
-            old,
-            new,
-            1,
-        )
+            &mut buf, line, col, old, new, 1,
+        );
     }
 }
 
@@ -207,20 +201,17 @@ fn splice_lines(
     new_extent: (i32, i32),
     new_bytes: isize,
 ) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` extmark state is live.
-    unsafe {
+    use crate::storage::undo::extmark::Extent;
+    let extent = |(rows, cols), bytes| Extent { rows, cols, bytes };
+    if let Some(mut buf) = reovim_base::live_state::current_buffer_mut() {
         crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-            curbuf_live().as_ptr(),
+            &mut buf,
             start.0,
             start.1,
-            old_extent.0,
-            old_extent.1,
-            old_bytes,
-            new_extent.0,
-            new_extent.1,
-            new_bytes,
+            extent(old_extent, old_bytes),
+            extent(new_extent, new_bytes),
             1,
-        )
+        );
     }
 }
 

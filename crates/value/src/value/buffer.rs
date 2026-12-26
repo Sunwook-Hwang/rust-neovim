@@ -838,7 +838,7 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                 number,
                 replacement.as_deref().unwrap_or(prompt_bytes),
             );
-            retired::native_splice(live_buf.as_ref(), number - 1, 0, splice_old_len, length);
+            retired::native_splice(&mut live_buf, number - 1, 0, splice_old_len, length);
             if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
                 && cw.as_ref().buffer() == Some(live_buf.as_ref())
                 && cw.read(win::CURSOR).line == number

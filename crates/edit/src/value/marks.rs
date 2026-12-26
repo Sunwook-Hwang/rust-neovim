@@ -2157,12 +2157,14 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         }
     }
     if op != 0 {
-        // SAFETY: `b_ptr` is a live `buf_T*` on the main editor thread.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_em_adjust(
-                b_ptr, first, last, amount, after, op,
-            );
-        }
+        crate::upcalls_l4_display::reovim_upcall_l4d_em_adjust(
+            &mut live_b,
+            first,
+            last,
+            amount,
+            after,
+            op,
+        );
     }
     if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
         && cw.as_ref().read(win::BUFFER) == b_ptr

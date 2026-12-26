@@ -139,7 +139,14 @@ impl Region {
             let curbuf = crate::value::window::host::curbuf_live()
                 .expect("live curbuf")
                 .as_ptr();
-            extmark::abi::reovim_em_extmark_adjust(curbuf, self.first, end - 1, i32::MAX, added, 1);
+            extmark::extmark_adjust(
+                &mut reovim_base::live_state::current_buffer_mut().expect("a current buffer"),
+                self.first,
+                end - 1,
+                i32::MAX,
+                added,
+                1,
+            );
             views::reovim_change_lines(curbuf, self.first, 0, end, added, true);
         }
     }

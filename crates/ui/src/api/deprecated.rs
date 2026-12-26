@@ -153,21 +153,22 @@ fn highlight(
                 },
             },
         };
-        crate::extmark::extmark_set(
-            buf.as_ptr(),
-            namespace,
-            ptr::null_mut(),
-            line as i32,
-            start as i32,
-            end_line,
-            end as i32,
+        let mark = crate::extmark::NewMark {
+            start: (line as i32, start as i32),
+            end: Some((end_line, end as i32)),
             decor,
-            MT_FLAG_DECOR_HL,
-            true,
-            false,
-            false,
-            false,
-            ptr::null_mut(),
+            decor_flags: MT_FLAG_DECOR_HL,
+            right: true,
+            end_right: false,
+            no_undo: false,
+            invalidate: false,
+        };
+        crate::extmark::extmark_set(
+            &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf.as_ptr())
+                .expect("a live buffer"),
+            namespace,
+            0,
+            &mark,
         );
         ns
     }
@@ -208,21 +209,21 @@ fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error
                 },
             },
         };
-        crate::extmark::extmark_set(
-            buf_ptr,
-            ns,
-            ptr::null_mut(),
-            line as i32,
-            0,
-            -1,
-            -1,
+        let mark = crate::extmark::NewMark {
+            start: (line as i32, 0),
+            end: None,
             decor,
+            decor_flags: 0,
+            right: true,
+            end_right: false,
+            no_undo: false,
+            invalidate: false,
+        };
+        crate::extmark::extmark_set(
+            &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr).expect("a live buffer"),
+            ns,
             0,
-            true,
-            false,
-            false,
-            false,
-            ptr::null_mut(),
+            &mark,
         );
         source
     }

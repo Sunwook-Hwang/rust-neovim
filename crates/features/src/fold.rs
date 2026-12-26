@@ -2071,7 +2071,8 @@ fn add_marker(
         retired::ml_replace_buf(buf_ptr, position.line, newline, false, false);
         if added != 0 {
             retired::extmark_splice_cols(
-                buf_ptr,
+                &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr)
+                    .expect("a live buffer"),
                 position.line - 1,
                 line_length as i32,
                 0,
@@ -2114,7 +2115,8 @@ fn delete_marker(buffer: reovim_state::typed_refs::LiveBuffer<'_>, line: i32, ma
             *newline.add(built.len()) = 0;
             retired::ml_replace_buf(buf_ptr, line_number, newline, false, false);
             retired::extmark_splice_cols(
-                buf_ptr,
+                &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr)
+                    .expect("a live buffer"),
                 line_number - 1,
                 column as i32,
                 length as i32,

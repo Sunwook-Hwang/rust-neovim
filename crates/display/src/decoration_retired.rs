@@ -220,16 +220,16 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
  /// Retains the C entry point of the retired `decoration.c`; Native editor state is live.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
 }}
-entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration),decoration::reovim_decor_redraw(buf,row1,row2,col1,decor));
+entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration),decoration::decor_redraw(LiveBuffer::from_raw(buf).expect("non-null buffer"),row1,row2,col1,decor));
 entry!("decor_redraw_sh",decor_redraw_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:SignHighlight),decoration::redraw_sign(&decoration::Decorations,LiveBuffer::from_raw(buf).expect("non-null buffer"),row1,row2,sh));
 safe_entry!("decor_put_sh",decor_put_sh,(item:SignHighlight)->u32,decoration::decor_put_sh(item));
 safe_entry!("decor_put_vt",decor_put_vt,(vt:VirtText,next:*mut VirtText)->*mut VirtText,lifecycle::put_vt(vt,next));
 safe_entry!("decor_sh_from_inline",decor_sh_from_inline,(item: InlineHighlight)->SignHighlight,decoration::reovim_decor_sh_from_inline(item));
-entry!("buf_put_decor",buf_put_decor,(buf:*mut c_void,decor:InlineDecoration,row:i32,row2:i32),decoration::reovim_buf_put_decor(buf,decor,row,row2));
+entry!("buf_put_decor",buf_put_decor,(buf:*mut c_void,decor:InlineDecoration,row:i32,row2:i32),decoration::buf_put_decor(&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),decor,row,row2));
 entry!("buf_put_decor_sh",buf_put_decor_sh,(buf:*mut c_void,sh:*mut SignHighlight,row1:i32,row2:i32),decoration::put_sign(&decoration::Decorations,&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),&mut *sh,row1,row2));
-entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::reovim_buf_decor_remove(buf,row1,row2,col1,decor,free));
+entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::buf_decor_remove(&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),row1,row2,col1,decor,free));
 entry!("buf_remove_decor_sh",buf_remove_decor_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:*mut SignHighlight),decoration::remove_sign(&decoration::Decorations,&mut LiveBufferMut::from_raw(buf).expect("non-null buffer"),row1,row2,&*sh));
-entry!("decor_free",decor_free,(decor:InlineDecoration),decoration::reovim_decor_free(decor));
+safe_entry!("decor_free",decor_free,(decor:InlineDecoration)->(),decoration::decor_free(decor));
 safe_entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void)->(),lifecycle::reovim_decor_state_invalidate(buf));
 safe_entry!("decor_check_to_be_deleted",decor_check_to_be_deleted,()->(),decoration::reovim_decor_check_to_be_deleted());
 entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(&mut *state));

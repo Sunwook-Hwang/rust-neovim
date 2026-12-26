@@ -91,6 +91,7 @@ pub(crate) use crate::storage::memline::native::ml_get_len;
 pub(crate) use crate::storage::memline::native::ml_get_pos;
 pub(crate) use crate::storage::memline::native::ml_get_pos_len;
 use crate::storage::memline::native::ml_replace;
+use crate::storage::undo::extmark::Extent;
 use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 pub(crate) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(crate) use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;
@@ -322,10 +323,8 @@ pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32
 }
 
 pub(crate) fn reovim_ops_splice_cols(row: i32, col: i32, old_col: i32, new_col: i32) {
-    let curbuf_ptr = super::curbuf_live().as_ptr();
-    // SAFETY: `curbuf` is a live buffer on the main editor thread.
-    unsafe {
-        extmark_splice_cols(curbuf_ptr, row, col, old_col, new_col, K_EXTMARK_UNDO);
+    if let Some(mut buf) = reovim_base::live_state::current_buffer_mut() {
+        extmark_splice_cols(&mut buf, row, col, old_col, new_col, K_EXTMARK_UNDO);
     }
 }
 
@@ -488,22 +487,20 @@ pub(crate) fn reovim_ops_extmark_splice(
     new_col: i32,
     new_byte: i64,
 ) {
-    let curbuf_ptr = super::curbuf_live().as_ptr();
-    // SAFETY: `curbuf` is a live buffer on the main editor thread.
-    unsafe {
-        extmark_splice(
-            curbuf_ptr,
-            start_row,
-            start_col,
-            old_row,
-            old_col,
-            old_byte as isize,
-            new_row,
-            new_col,
-            new_byte as isize,
-            K_EXTMARK_UNDO,
-        );
-    }
+    let Some(mut buf) = reovim_base::live_state::current_buffer_mut() else {
+        return;
+    };
+    let old = Extent {
+        rows: old_row,
+        cols: old_col,
+        bytes: old_byte as isize,
+    };
+    let new = Extent {
+        rows: new_row,
+        cols: new_col,
+        bytes: new_byte as isize,
+    };
+    extmark_splice(&mut buf, start_row, start_col, old, new, K_EXTMARK_UNDO);
 }
 
 pub(crate) use update_screen as reovim_ops_update_screen;

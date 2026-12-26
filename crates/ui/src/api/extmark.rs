@@ -24,8 +24,11 @@ use core::{
     mem, ptr,
 };
 use reovim_base::arena::TabpageId;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::float_config::{BorderChunk, BorderText};
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf as buf_fields, win as win_fields};
+use reovim_state::typed_refs::{
+    LiveBuffer, LiveBufferMut, LiveWindow, buf as buf_fields, win as win_fields,
+};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 
@@ -244,9 +247,12 @@ fn delete(set: *mut Set, mut key: u32) {
     }
 }
 
+fn live_mut(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
+    BufferNumber::of(buf).get_mut().expect("a live buffer")
+}
+
 fn buf_extmark_from_id(buf: LiveBuffer<'_>, ns: u32, id: u32) -> Pair {
-    // SAFETY: `buf` is a live buffer on the main editor thread.
-    unsafe { marks::extmark_from_id(buf.as_ptr(), ns, id) }
+    marks::extmark_from_id(&mut live_mut(buf), ns, id)
 }
 
 fn buf_extmark_get(
@@ -261,32 +267,14 @@ fn buf_extmark_get(
     overlap: bool,
     reverse: bool,
 ) -> Vec<Pair> {
-    // SAFETY: `buf` is a live buffer on the main thread; the returned `NativeVec<Pair>` is
-    // copied into a Rust `Vec` and immediately freed.
-    unsafe {
-        let marks = marks::extmark_get(
-            buf.as_ptr(),
-            ns,
-            lrow,
-            lcol,
-            urow,
-            ucol,
-            amount,
-            filter,
-            overlap,
-            reverse,
-        );
-        let owned = native_vec_slice(&marks).to_vec();
-        allocation::reovim_xfree(marks.items.cast());
-        owned
-    }
+    let mut buf = live_mut(buf);
+    marks::extmark_get(
+        &mut buf, ns, lrow, lcol, urow, ucol, amount, filter, overlap, reverse,
+    )
 }
 
 fn buf_extmark_clear(buf: LiveBuffer<'_>, ns: u32, lrow: i32, lcol: i32, urow: i32, ucol: i32) {
-    // SAFETY: `buf` is a live buffer on the main editor thread.
-    unsafe {
-        marks::extmark_clear(buf.as_ptr(), ns, lrow, lcol, urow, ucol);
-    }
+    marks::extmark_clear(&mut live_mut(buf), ns, lrow, lcol, urow, ucol);
 }
 
 fn buf_extmark_set(
@@ -305,31 +293,22 @@ fn buf_extmark_set(
     invalidate: bool,
     err: &mut Error,
 ) -> bool {
-    // SAFETY: `buf` is a live buffer and `err` is caller-owned on the main editor thread.
-    // Any allocated `decor` is immediately freed via `reovim_decor_free` if insertion fails.
-    unsafe {
-        marks::extmark_set(
-            buf.as_ptr(),
-            ns,
-            id,
-            row,
-            col,
-            end_row,
-            end_col,
-            decor,
-            decor_flags,
-            right,
-            end_right,
-            no_undo,
-            invalidate,
-            ptr::from_mut(err).cast(),
-        );
-        if err.kind != -1 {
-            decoration::reovim_decor_free(decor);
-            return false;
-        }
-        true
+    if err.kind != -1 {
+        decoration::decor_free(decor);
+        return false;
     }
+    let mark = marks::NewMark {
+        start: (row, col),
+        end: (end_row > -1).then_some((end_row, end_col)),
+        decor,
+        decor_flags,
+        right,
+        end_right,
+        no_undo,
+        invalidate,
+    };
+    *id = marks::extmark_set(&mut live_mut(buf), ns, *id, &mark);
+    true
 }
 
 /// Scopes a borrowed memline line slice to a single lookup so subsequent `ml_get`
@@ -780,8 +759,7 @@ fn del(buf: i32, ns: i64, id: i64, err: &mut Error) -> bool {
     if !validate_namespace(ns, err) {
         return false;
     }
-    // SAFETY: `b` is a live buffer on the main thread.
-    unsafe { marks::extmark_del_id(b.as_ptr(), ns as u32, id as u32) }
+    marks::extmark_del_id(&mut live_mut(b), ns as u32, id as u32)
 }
 
 pub(crate) fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: &mut Error) {
@@ -1008,13 +986,8 @@ fn notify_window_if_has_namespace(win: LiveWindow<'_>, ns: u32) {
     let Some(buf) = win.buffer() else {
         return;
     };
-    // SAFETY: `buf` and `win` are live main-thread handles with initialized extmark namespace maps.
-    unsafe {
-        let map = field::<Map>(buf.as_ptr(), crate::extmark::NAMESPACE);
-        if !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
-        {
-            changed_window(win);
-        }
+    if marks::has_namespace(&mut live_mut(buf), ns) {
+        changed_window(win);
     }
 }
 

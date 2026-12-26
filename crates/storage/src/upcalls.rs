@@ -8,6 +8,7 @@
 use crate::paths::identity::FileId;
 use core::ffi::c_void;
 use reovim_base::array_host::GArray;
+use reovim_base::typed_refs::LiveBufferMut;
 
 /// Gets the name of each entry of a directory, and answers whether to go on.
 pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
@@ -223,14 +224,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
-    pub safe fn reovim_upcall_l2s_update_unload(
-        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-        reload: bool,
-    );
-    pub fn reovim_upcall_l4d_em_splice_cols(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
+    pub safe fn reovim_upcall_l2s_update_unload(buffer: &mut LiveBufferMut<'_>, reload: bool);
+    pub safe fn reovim_upcall_l4d_em_splice_cols(
+        buf: &mut LiveBufferMut<'_>,
+        row: i32,
+        col: i32,
         old_col: i32,
         new_col: i32,
         undo: i32,
@@ -246,7 +244,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
-    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);
+    pub safe fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
@@ -318,24 +316,20 @@ unsafe extern "C-unwind" {
         removed: i64,
     );
     pub fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
-    pub fn reovim_upcall_l4d_em_adjust(
-        buf: *mut c_void,
+    pub safe fn reovim_upcall_l4d_em_adjust(
+        buf: &mut LiveBufferMut<'_>,
         line1: i32,
         line2: i32,
         amount: i32,
         amount_after: i32,
         undo: i32,
     );
-    pub fn reovim_upcall_l4d_em_splice(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_row: i32,
-        old_col: i32,
-        old_byte: isize,
-        new_row: i32,
-        new_col: i32,
-        new_byte: isize,
+    pub safe fn reovim_upcall_l4d_em_splice(
+        buf: &mut LiveBufferMut<'_>,
+        row: i32,
+        col: i32,
+        old: crate::undo::extmark::Extent,
+        new: crate::undo::extmark::Extent,
         undo: i32,
     );
     pub fn reovim_upcall_feat_fold_update(wp: *mut c_void, top: i32, bot: i32);

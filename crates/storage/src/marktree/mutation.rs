@@ -778,13 +778,13 @@ pub fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter, reverse: bool) -> u64 {
         let current = itr.node;
         let current_index = itr.index;
         let mut id = lookup_key((*current).keys[current_index as usize]);
-        let raw = *raw_key(itr);
+        let raw = *key_mut(tree, itr);
         let mut other = 0;
         if raw.flags & PAIRED != 0 && raw.flags & 8 == 0 {
             other = lookup_id(raw.namespace, raw.id, raw.flags & END == 0);
             let mut other_itr = Iter::default();
             marktree_lookup(tree, other, Some(&mut other_itr));
-            (*raw_key(&other_itr)).flags |= 8;
+            key_mut(tree, &other_itr).flags |= 8;
             if raw.flags & END == 0 {
                 marktree_intersect_pair(id, itr, &other_itr, true);
             } else {

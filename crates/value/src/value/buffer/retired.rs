@@ -167,14 +167,13 @@ pub(super) fn native_replace_buf(
     }
 }
 pub(super) fn native_splice(
-    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     row: i32,
     col: i32,
     old: i32,
     new: i32,
 ) {
-    // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
-    unsafe { extmark_splice_cols(buffer.as_ptr(), row, col, old, new, EXTMARK_NO_UNDO) }
+    extmark_splice_cols(buffer, row, col, old, new, EXTMARK_NO_UNDO)
 }
 pub(super) fn native_changed_lines(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,

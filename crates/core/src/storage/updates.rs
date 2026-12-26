@@ -15,6 +15,7 @@ use reovim_base::{
     deleted_text::DeletedCounts,
     typed_refs::{LiveBuffer, LiveBufferMut, buf, win},
 };
+use reovim_storage::undo::extmark::Splice;
 use std::collections::HashMap;
 
 const NATIVE_LISTENER_CHANNEL: u64 = (1u64 << 63) + 1;
@@ -602,37 +603,23 @@ fn splice_live(buf: &mut LiveBufferMut<'_>, coords: [i64; 9]) {
     crate::key_trace::record_on_bytes(t0);
 }
 
-/// # Safety
-/// Splice row/column/byte coordinates are Native bcount_t values and buffer survives Lua callbacks.
-pub unsafe extern "C-unwind" fn reovim_update_splice(
-    b: *mut c_void,
-    row: i32,
-    col: i32,
-    byte: isize,
-    old_row: i32,
-    old_col: i32,
-    old_byte: isize,
-    new_row: i32,
-    new_col: i32,
-    new_byte: isize,
-) {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` surviving callbacks.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
-        splice_live(
-            &mut buf,
-            [
-                i64::from(row),
-                i64::from(col),
-                byte as i64,
-                i64::from(old_row),
-                i64::from(old_col),
-                old_byte as i64,
-                i64::from(new_row),
-                i64::from(new_col),
-                new_byte as i64,
-            ],
-        );
-    }
+/// Tells the listeners of `buf` about a change of its text. A listener is user code: it can change the
+/// marks and the text of the buffer.
+pub fn send_splice(buf: &mut LiveBufferMut<'_>, splice: &Splice) {
+    splice_live(
+        buf,
+        [
+            i64::from(splice.start_row),
+            i64::from(splice.start_col),
+            splice.start_byte as i64,
+            i64::from(splice.old_row),
+            i64::from(splice.old_col),
+            splice.old_byte as i64,
+            i64::from(splice.new_row),
+            i64::from(splice.new_col),
+            splice.new_byte as i64,
+        ],
+    );
 }
 
 fn tick_live(buf: &mut LiveBufferMut<'_>) {
@@ -684,7 +671,6 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
 
 pub use reovim_update_free_callback as buffer_update_callbacks_free;
 pub use reovim_update_register as buf_updates_register;
-pub use reovim_update_splice as buf_updates_send_splice;
 pub use reovim_update_tick as buf_updates_changedtick;
 pub use reovim_update_unregister as buf_updates_unregister;
 

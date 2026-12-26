@@ -48,6 +48,7 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
+use crate::extmark::Extent;
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     buf as buf_fields, win as win_fields,
@@ -793,15 +794,19 @@ pub(crate) fn set_lines(
                         }
                     }
                     extmark::extmark_splice(
-                        raw_b,
+                        &mut LiveBufferMut::from_raw(raw_b).expect("a live buffer"),
                         start as i32 - 1,
                         0,
-                        (end - start) as i32,
-                        0,
-                        deleted as isize,
-                        n as i32,
-                        0,
-                        inserted,
+                        Extent {
+                            rows: (end - start) as i32,
+                            cols: 0,
+                            bytes: deleted as isize,
+                        },
+                        Extent {
+                            rows: n as i32,
+                            cols: 0,
+                            bytes: inserted,
+                        },
                         1i32,
                     );
                     change::views::reovim_change_lines(
@@ -935,15 +940,19 @@ fn set_text(
                 cursor::reovim_check_visual_pos();
             }
             extmark::extmark_splice(
-                raw_b,
+                &mut LiveBufferMut::from_raw(raw_b).expect("a live buffer"),
                 sr as i32 - 1,
                 sc as i32,
-                (er - sr) as i32,
-                extent,
-                old_byte,
-                n as i32 - 1,
-                last_len,
-                new_byte,
+                Extent {
+                    rows: (er - sr) as i32,
+                    cols: extent,
+                    bytes: old_byte,
+                },
+                Extent {
+                    rows: n as i32 - 1,
+                    cols: last_len,
+                    bytes: new_byte,
+                },
                 1i32,
             );
             change::views::reovim_change_lines(

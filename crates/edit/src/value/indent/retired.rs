@@ -169,8 +169,9 @@ pub(super) extern "C" fn native_edit_shift(left: bool, round: bool, amount: i32,
     shift_line(left, round, amount, i32::from(call))
 }
 pub(super) extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
-    unsafe { extmark_splice_cols(curbuf(), line, col, old, new, EXTMARK_UNDO) }
+    if let Some(mut buf) = reovim_base::live_state::current_buffer_mut() {
+        extmark_splice_cols(&mut buf, line, col, old, new, EXTMARK_UNDO);
+    }
 }
 pub(super) extern "C" fn native_edit_modifiable() -> bool {
     if crate::value::window::host::curbuf_live().is_some_and(|b| b.modifiable() != 0) {

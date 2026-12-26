@@ -1,6 +1,7 @@
 //! Open-line composition retains Native cursor/options while owning split/comment decisions.
 use super::retired;
 use super::*;
+use crate::undo::extmark::Extent;
 use reovim_base::cells::{first_cells, screen_size_to};
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
@@ -878,7 +879,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                     let mut removed = 0;
                     if new_len < cursor().col {
                         retired::extmark_splice_cols(
-                            current(),
+                            &mut super::curbuf_mut(),
                             cursor().line - 1,
                             new_len,
                             cursor().col - new_len,
@@ -891,15 +892,15 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                     if appended {
                         let added = mincol - 1 + less_off - less_cols;
                         retired::extmark_splice(
-                            current(),
+                            &mut super::curbuf_mut(),
                             lnum - 1,
                             mincol - 1 - removed,
-                            0,
-                            less_off,
-                            less_off as isize,
-                            1,
-                            added,
-                            (1 + added) as isize,
+                            Extent::in_line(less_off),
+                            Extent {
+                                rows: 1,
+                                cols: added,
+                                bytes: (1 + added) as isize,
+                            },
                             1,
                         );
                         views::reovim_change_lines(
@@ -929,15 +930,15 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             if appended {
                 let extra = memline::buf_line_len(super::curbuf_mut().as_ref(), cursor().line);
                 retired::extmark_splice(
-                    current(),
+                    &mut super::curbuf_mut(),
                     cursor().line - 1,
                     0,
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    1 + extra as isize,
+                    Extent::default(),
+                    Extent {
+                        rows: 1,
+                        cols: 0,
+                        bytes: 1 + extra as isize,
+                    },
                     1,
                 );
                 views::reovim_change_lines(current(), cursor().line, 0, cursor().line, 1, true);

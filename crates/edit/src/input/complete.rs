@@ -1019,18 +1019,17 @@ pub(crate) mod host {
     ) -> Vec<crate::storage::undo::UndoObject> {
         let mut marks = Vec::new();
         // SAFETY: `BufferRef` guarantees `buffer` is live.
-        unsafe {
-            reovim_display::extmark::native::extmark_splice_delete(
-                buffer.as_ptr(),
-                row,
-                start,
-                row,
-                end,
-                Some(&mut marks),
-                true,
-                extmark_undo(),
-            )
-        }
+        let mut buf = unsafe { LiveBufferMut::from_raw(buffer.as_ptr()) }.expect("a live buffer");
+        reovim_display::extmark::extmark_splice_delete(
+            &mut buf,
+            row,
+            start,
+            row,
+            end,
+            &mut marks,
+            true,
+            extmark_undo(),
+        );
         marks
     }
 

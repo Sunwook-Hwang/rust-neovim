@@ -3,6 +3,7 @@ use super::{
     EntryKey, ListHandle, Stack, StackKind, properties, render, retired, stacks, window_state,
 };
 use crate::options::field;
+use crate::storage::undo::extmark::Extent;
 use crate::{
     storage::memline::Lines,
     value::{abi_types::AutoCommandSave, mbyte::Position},
@@ -288,17 +289,17 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
         let delta = new_count - old_count;
         if old.is_none() {
             let new_bytes = retired::get_region_bytecount(buffer, 1, new_count, 0, new_end);
-            retired::reovim_qf_buffer_splice(
-                b,
-                0,
-                0,
-                old_count - 1,
-                0,
-                old_bytes,
-                new_count - 1,
-                new_end,
-                new_bytes,
-            );
+            let old_text = Extent {
+                rows: old_count - 1,
+                cols: 0,
+                bytes: old_bytes,
+            };
+            let new_text = Extent {
+                rows: new_count - 1,
+                cols: new_end,
+                bytes: new_bytes,
+            };
+            retired::buffer_splice(number, 0, 0, old_text, new_text);
             crate::storage::change::views::changed_lines(
                 b,
                 1,
@@ -310,17 +311,13 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
         } else if delta > 0 {
             let first = old_count + 1;
             let new_bytes = retired::get_region_bytecount(buffer, first, new_count, 0, new_end);
-            retired::reovim_qf_buffer_splice(
-                b,
-                old_count - 1,
-                old_end,
-                0,
-                0,
-                0,
-                delta,
-                new_end,
-                new_bytes,
-            );
+            let new_text = Extent {
+                rows: delta,
+                cols: new_end,
+                bytes: new_bytes,
+            };
+            let nothing = Extent::default();
+            retired::buffer_splice(number, old_count - 1, old_end, nothing, new_text);
             crate::storage::change::views::changed_lines(b, first, 0, first, delta, true);
         }
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
