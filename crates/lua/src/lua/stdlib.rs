@@ -511,8 +511,7 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         (clear_error())(&mut error);
         lua.rethrow_error();
     }
-    let head = ptr::addr_of_mut!((*dict).watchers);
-    let watched = (*head).next != head;
+    let watched = (*dict).is_watched();
     if del {
         if item.is_null() {
             return 0;

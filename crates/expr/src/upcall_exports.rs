@@ -307,7 +307,6 @@ mod c6b {
     }
     e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
     e!(reovim_upcall_l4e_e_tv_check_str_or_nr, (a: *const Tv) -> B, ex::check_str_or_nr_val(&*a));
-    e!(reovim_upcall_l4e_e_tv_dict_watcher_free, (a: V), ex::reovim_tv_dict_watcher_free(a.cast()));
     e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: *mut crate::value::Dict, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a, b, c, d));
     e!(reovim_upcall_l4e_e_tv_get_lnum, (a: *const Tv) -> N, ex::tv_get_lnum(&*a));
     e!(reovim_upcall_l4e_e_tv_get_lnum_buf, (a: *const Tv, b: CV) -> N, ex::tv_get_lnum_buf(&*a, reovim_state::typed_refs::LiveBuffer::from_raw(b.cast_mut())));

@@ -128,16 +128,6 @@ impl From<Partial> for Value {
     }
 }
 
-#[repr(C)]
-pub struct DictWatcher {
-    pub callback: Callback,
-    pub pattern: *mut u8,
-    pub len: usize,
-    pub node: Queue,
-    pub busy: bool,
-    pub needs_free: bool,
-}
-
 #[derive(Clone, Copy, Default)]
 pub struct LineProfile {
     pub count: i32,

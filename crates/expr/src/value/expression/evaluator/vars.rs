@@ -241,11 +241,6 @@ pub(super) const fn dict_item_from_key(key: *const u8) -> *mut DictItem {
 }
 
 #[inline]
-fn dict_is_watched(dict: &Dict) -> bool {
-    !ptr::eq(dict.watchers.next, &dict.watchers)
-}
-
-#[inline]
 fn is_ws_or_cmd_end(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t') || super::eval_host::ends_command(i32::from(byte))
 }
@@ -424,7 +419,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
     }
     if place.watched {
         let change = item.with(|item| watcher_change(Some(&item.value), Some(old.as_ref())));
-        notify_watchers(&place.scope.share(), place.key, &change);
+        notify_watchers(&mut place.scope.share(), place.key, &change);
     }
     if constant {
         // A watcher can have removed the variable.
@@ -470,7 +465,7 @@ pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
 pub fn global_actual_cur_needs_immediate_unlet() -> bool {
     let needs = |dict: &Dict| {
         dict.lock != 0
-            || dict_is_watched(dict)
+            || dict.is_watched()
             || [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()]
                 .into_iter()
                 .filter_map(|name| dict.find_item(name))
@@ -1953,19 +1948,8 @@ mod vars_safe_tests {
     }
 
     #[test]
-    fn dict_helpers_inspect_watchers_and_table_offset() {
+    fn dict_helpers_table_offset() {
         let mut dict = super::Dict::empty();
-        dict.watchers.next = &raw mut dict.watchers;
-        dict.watchers.prev = &raw mut dict.watchers;
-        assert!(!super::dict_is_watched(&dict));
-
-        let mut other = super::Queue {
-            next: core::ptr::null_mut(),
-            prev: core::ptr::null_mut(),
-        };
-        dict.watchers.next = &raw mut other;
-        assert!(super::dict_is_watched(&dict));
-
         let dict_ptr = &raw mut dict;
         assert_eq!(super::dict_table(dict_ptr), &raw mut dict.table);
     }

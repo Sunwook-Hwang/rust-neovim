@@ -131,7 +131,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
-    pub fn reovim_upcall_l4e_e_tv_dict_watcher_free(a: V);
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
         a: *mut crate::value::Dict,
         b: U,
@@ -630,7 +629,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
         reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
-        reovim_upcall_l4e_e_tv_dict_watcher_free(V);
         reovim_upcall_l4e_e_tv_dict_watcher_notify(*mut crate::value::Dict, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
         reovim_upcall_l4e_p_var_redir_str(U, N);

@@ -2,7 +2,7 @@
 use super::retired::hosts;
 use super::*;
 use crate::value::TypedPayload;
-use crate::value::expression::{DictWatcher, Partial};
+use crate::value::expression::Partial;
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, win};
@@ -107,18 +107,8 @@ fn set_ref_in_item_dict(
         return unsafe { reovim_gc_hash(&raw mut dict.table, id, list_ptr) };
     };
     HashStack::push(head, &raw mut dict.table);
-    // SAFETY: `dict.watchers` is an initialized circular `DictWatcher` list on the editor main thread.
-    unsafe {
-        let watchers_head = &raw mut dict.watchers;
-        let mut cur = (*watchers_head).next;
-        while cur != watchers_head {
-            let watcher = cur
-                .cast::<u8>()
-                .wrapping_sub(core::mem::offset_of!(DictWatcher, node))
-                .cast::<DictWatcher>();
-            let _ = callback(&(*watcher).callback, id, Some(head), list.as_deref_mut());
-            cur = (*cur).next;
-        }
+    for watcher in dict.watchers() {
+        let _ = callback(&watcher.callback, id, Some(head), list.as_deref_mut());
     }
     false
 }

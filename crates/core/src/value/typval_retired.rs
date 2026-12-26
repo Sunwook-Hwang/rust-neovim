@@ -74,10 +74,6 @@ pub mod host_fns {
     pub(crate) fn no_free_count() -> i32 {
         1073741823
     }
-    #[inline(always)]
-    pub(crate) fn watcher_offset() -> usize {
-        32
-    }
 }
 
 /// `keys()`.

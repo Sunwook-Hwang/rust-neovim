@@ -1172,11 +1172,6 @@ impl Default for List {
     }
 }
 #[repr(C)]
-pub struct Queue {
-    pub next: *mut Queue,
-    pub prev: *mut Queue,
-}
-#[repr(C)]
 pub struct Dict {
     pub lock: i32,
     pub scope: i32,
@@ -1186,7 +1181,7 @@ pub struct Dict {
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
     pub links: chain::Links<Dict>,
-    pub watchers: Queue,
+    pub watchers: Option<Box<dict_watch::Watchers>>,
     pub lua_ref: i32,
 }
 #[repr(C)]
@@ -1334,7 +1329,7 @@ impl List {
 }
 
 impl Dict {
-    /// A dictionary that is not ready for use: its table and its watchers refer to their own place.
+    /// A dictionary that is not ready for use: its table refers to its own place.
     pub const fn empty() -> Self {
         Self {
             lock: 0,
@@ -1344,10 +1339,7 @@ impl Dict {
             table: HashTable::EMPTY,
             copy_at: Cell::new(0),
             links: chain::Links::NONE,
-            watchers: Queue {
-                next: ptr::null_mut(),
-                prev: ptr::null_mut(),
-            },
+            watchers: None,
             lua_ref: 0,
         }
     }
@@ -1379,11 +1371,6 @@ impl Dict {
             ..Self::empty()
         });
         dict.table.use_own_slots();
-        let watchers = &raw mut dict.watchers;
-        dict.watchers = Queue {
-            next: watchers,
-            prev: watchers,
-        };
         dict
     }
 
@@ -1800,31 +1787,18 @@ impl Chained for Dict {
         self.table.lock();
         assert!(self.table.locked > 0);
         let table = &raw mut self.table;
-        // SAFETY: the lock keeps the slots in place. An item and a watcher are out of the live
-        // dictionary before they are released.
+        // SAFETY: the lock keeps the slots in place. An item is out of the live dictionary before it is
+        // released.
         unsafe {
             each_dict(self, |slot, di| {
                 crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
                 dict_item_free(di);
                 true
             });
-            let q = &raw mut self.watchers;
-            loop {
-                let w = (*q).next;
-                if w == q {
-                    break;
-                }
-                let next = (*w).next;
-                let prev = (*w).prev;
-                (*next).prev = prev;
-                (*prev).next = next;
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_free(
-                    w.cast::<u8>().sub(host::watcher_offset()).cast(),
-                );
-            }
             (crate::foundations::hashtab_retired::entry_hash_clear)(table);
         }
         self.table.start();
+        self.watchers = None;
     }
 
     #[inline]
@@ -1930,6 +1904,30 @@ impl Callback {
             Self::None | Self::Func(_) | Self::Partial(_) => None,
         }
     }
+
+    /// Whether both call the same: a partial is the same only as itself.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::None, Self::None) => true,
+            (Self::Func(a), Self::Func(b)) => a.as_cstr() == b.as_cstr(),
+            (Self::Partial(a), Self::Partial(b)) => a.as_ptr() == b.as_ptr(),
+            (Self::Lua(a), Self::Lua(b)) | (Self::Native(a), Self::Native(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Drops the reference that this holds and leaves it empty.
+    pub fn release(&mut self) {
+        match core::mem::take(self) {
+            Self::Func(name) => name.release(),
+            Self::Partial(partial) => Value::from(ManuallyDrop::into_inner(partial)).clear(),
+            old => {
+                if let Some((engine, id)) = old.script() {
+                    crate::script::free_ref(engine, id);
+                }
+            }
+        }
+    }
 }
 
 pub mod abi_types;
@@ -1960,6 +1958,7 @@ pub mod list;
 pub mod chain;
 pub mod copy;
 pub mod dict_walk;
+pub mod dict_watch;
 pub mod equal;
 pub mod event;
 pub mod list_change;

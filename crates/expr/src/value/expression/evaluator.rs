@@ -2179,9 +2179,7 @@ evaluation!(init_var_dict, reovim_init_var_dict, (e, dict: *mut Dict, item: *mut
         (*item).value.set_payload(TypedPayload::Dict(dict)); (*item).value.lock = 2;
         (*item).flags = 5;
         *ptr::addr_of_mut!((*item).key).cast::<u8>() = 0;
-        let queue = ptr::addr_of_mut!((*dict).watchers);
-        (*queue).next = queue;
-        (*queue).prev = queue;
+        ptr::addr_of_mut!((*dict).watchers).write(None);
     }
 });
 evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e, table: *mut HashTable, free_value: bool) -> (), {
@@ -3140,7 +3138,7 @@ pub fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
     };
     // SAFETY: the argument holds the live dictionary, and nothing else uses it here.
     let dict = unsafe { &mut *dict };
-    tv_dict_watcher_add(dict, key.to_bytes(), callback);
+    dict.add_watcher(key.to_bytes(), callback);
 }
 
 pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
@@ -3167,7 +3165,7 @@ pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
         .is_some_and(|dict| {
             // SAFETY: the argument holds the live dictionary, and nothing else uses it here.
             let dict = unsafe { &mut *dict };
-            tv_dict_watcher_remove(dict, key.to_bytes(), &callback)
+            dict.remove_watcher(key.to_bytes(), &callback)
         });
     callback_release(&mut callback);
     if !removed {

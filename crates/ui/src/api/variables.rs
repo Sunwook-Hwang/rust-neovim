@@ -144,8 +144,7 @@ impl Variables<'_> {
     }
 
     fn has_watchers(&self) -> bool {
-        let watchers = &self.dict().watchers;
-        !core::ptr::eq(watchers.next, watchers)
+        self.dict().is_watched()
     }
 
     /// Tells the watchers of `key` about a change; their callbacks run scripts.

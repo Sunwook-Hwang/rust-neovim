@@ -239,12 +239,6 @@ impl Dict {
         }
     }
 
-    /// Whether a watcher waits for changes.
-    #[inline]
-    pub fn is_watched(&self) -> bool {
-        !ptr::eq(self.watchers.next, &raw const self.watchers)
-    }
-
     /// Takes a copy of `item` of another dictionary. Part of the loop over the items: a call for each
     /// of them costs a third of the work.
     #[inline(always)]

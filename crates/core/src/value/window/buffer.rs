@@ -997,8 +997,7 @@ pub fn buf_set_changedtick(live_buf: Option<reovim_base::typed_refs::LiveBufferM
         let mut old = *value;
         (*value).set_number(tick);
         let dictionary = b.read(buf::VARS).cast::<Dict>();
-        let queue = ptr::addr_of_mut!((*dictionary).watchers);
-        if (*queue).next != queue {
+        if (*dictionary).is_watched() {
             b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
                 dictionary,

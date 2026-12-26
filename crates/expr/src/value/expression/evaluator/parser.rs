@@ -1357,10 +1357,7 @@ parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
 });
 #[inline]
 pub(super) fn watched(dict: Option<&Dict>) -> bool {
-    let Some(dict) = dict else {
-        return false;
-    };
-    !ptr::eq(dict.watchers.next.cast_const(), &dict.watchers)
+    dict.is_some_and(Dict::is_watched)
 }
 /// Appends the string value of the `{expr}` at the cursor to `out` and moves behind the `}`.
 /// On failure the error is reported and the cursor stays at the `{`.
@@ -1663,7 +1660,7 @@ pub(super) unsafe fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
                 if let Some(mut old) = place.and_then(|at| (*dict).take_at(at)) {
                     if let Some(name) = watched_name {
                         let change = watcher_change(None, Some(&old));
-                        notify_watchers(&OwnedDict::share(&mut *dict), &name, &change);
+                        notify_watchers(&mut OwnedDict::share(&mut *dict), &name, &change);
                     }
                     old.clear();
                 }
@@ -1704,7 +1701,11 @@ pub fn unlet_variable(name: &CStr, force: bool) -> bool {
     };
     if watched {
         let change = watcher_change(None, Some(&old));
-        notify_watchers(&scope.share(), &name[bytes.len() - key.len()..], &change);
+        notify_watchers(
+            &mut scope.share(),
+            &name[bytes.len() - key.len()..],
+            &change,
+        );
     }
     old.clear();
     true

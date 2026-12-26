@@ -1,6 +1,6 @@
 //! Connected value builtins and expression traversal using borrowed C storage.
 use super::*;
-pub use crate::value::expr_types::{DictWatcher, Partial};
+pub use crate::value::expr_types::Partial;
 pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
@@ -1720,27 +1720,9 @@ pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
     })
 }
 
-fn callback_equal(one: &Callback, two: &Callback) -> bool {
-    match (one, two) {
-        (Callback::None, Callback::None) => true,
-        (Callback::Func(a), Callback::Func(b)) => a.as_cstr() == b.as_cstr(),
-        (Callback::Partial(a), Callback::Partial(b)) => a.as_ptr() == b.as_ptr(),
-        (Callback::Lua(a), Callback::Lua(b)) | (Callback::Native(a), Callback::Native(b)) => a == b,
-        _ => false,
-    }
-}
-
 /// Drops the reference `cb` holds and leaves it empty.
 pub fn callback_release(cb: &mut Callback) {
-    match core::mem::take(cb) {
-        Callback::Func(name) => name.release(),
-        Callback::Partial(partial) => Value::from(ManuallyDrop::into_inner(partial)).clear(),
-        old => {
-            if let Some((engine, id)) = old.script() {
-                crate::script::free_ref(engine, id);
-            }
-        }
-    }
+    cb.release();
 }
 
 /// A second callback holding its own reference to what `src` refers to.
@@ -1795,93 +1777,6 @@ pub fn callback_text(cb: &Callback) -> std::ffi::CString {
     text.truncate(99);
     CString::new(text).unwrap_or_default()
 }
-/// Watches the keys of `dict` that match `pattern`. The watcher takes the callback over.
-pub(crate) fn tv_dict_watcher_add(dict: &mut Dict, pattern: &[u8], callback: Callback) {
-    let watcher = DictWatcher {
-        callback,
-        pattern: crate::value::duplicate_bytes(pattern),
-        len: pattern.len(),
-        node: Queue {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-        },
-        busy: false,
-        needs_free: false,
-    };
-    let head = &raw mut dict.watchers;
-    // SAFETY: the new allocation holds one watcher, and the neighbours in the queue of a live
-    // dictionary are its head or live watchers.
-    unsafe {
-        let w = crate::allocation::xmalloc(size_of::<DictWatcher>()).cast::<DictWatcher>();
-        w.write(watcher);
-        let node = &raw mut (*w).node;
-        let tail = (*head).prev;
-        (*node).prev = tail;
-        (*node).next = head;
-        (*tail).next = node;
-        (*head).prev = node;
-    }
-}
-expression!(tv_dict_watcher_free, reovim_tv_dict_watcher_free, (e, w: *mut DictWatcher) -> (), {
-    // SAFETY: detached owned watcher releases callback, pattern, then its allocation once.
-    unsafe {
-        callback_release(&mut (*w).callback);
-        crate::allocation::xfree((*w).pattern.cast());
-        crate::allocation::xfree(w.cast());
-    }
-});
-fn watcher_pattern(w: &DictWatcher) -> &[u8] {
-    if w.len == 0 {
-        return &[];
-    }
-    // SAFETY: `w.pattern` is valid for `w.len` bytes.
-    unsafe { core::slice::from_raw_parts(w.pattern, w.len) }
-}
-fn tv_dict_watcher_matches(w: &DictWatcher, key: &CStr) -> bool {
-    dict_watcher_pattern_matches(watcher_pattern(w), key.to_bytes())
-}
-#[inline]
-fn watcher(node: *mut Queue) -> *mut DictWatcher {
-    node.cast::<u8>()
-        .wrapping_sub(offset_of!(DictWatcher, node))
-        .cast()
-}
-#[inline]
-unsafe fn unlink(node: *mut Queue) {
-    // SAFETY: queue neighbors remain live until the detached allocation is freed.
-    unsafe {
-        let next = (*node).next;
-        let prev = (*node).prev;
-        (*next).prev = prev;
-        (*prev).next = next;
-    }
-}
-/// Ends the first watch of `dict` with this pattern and callback: at once, or after the
-/// notification that is under way. False when there is none.
-pub(crate) fn tv_dict_watcher_remove(dict: &mut Dict, pattern: &[u8], callback: &Callback) -> bool {
-    let head = &raw mut dict.watchers;
-    let mut busy = false;
-    // SAFETY: the queue of a live dictionary holds live watchers, each with a pattern of `len`
-    // bytes, and leads back to its head. A watcher is freed after it left the queue.
-    unsafe {
-        let mut node = (*head).next;
-        while node != head {
-            let w = watcher(node);
-            busy |= (*w).busy;
-            if callback_equal(&(*w).callback, callback) && watcher_pattern(&*w) == pattern {
-                if busy {
-                    (*w).needs_free = true;
-                } else {
-                    unlink(node);
-                    reovim_tv_dict_watcher_free(w);
-                }
-                return true;
-            }
-            node = (*node).next;
-        }
-    }
-    false
-}
 /// The `new` and `old` values that a watcher gets, without the entries that are `None`.
 pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedDict {
     let mut change = OwnedDict::new();
@@ -1894,41 +1789,34 @@ pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedD
     change
 }
 /// `tv_dict_watcher_notify()`: calls the watchers of `dict` for `key`, whose value changed.
-pub(crate) fn notify_watchers(dict: &OwnedDict, key_cstr: &CStr, change: &OwnedDict) {
-    let mut key_val = empty_value();
-    ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
-    let mut args = [dict.as_value(), key_val, change.as_value(), empty_value()];
-    // SAFETY: `dict` keeps the dictionary during the callbacks; the walk saves `next` before each one.
-    unsafe {
-        let d = dict.as_ptr();
-        let head = ptr::addr_of_mut!((*d).watchers);
-        let mut node = (*head).next;
-        let mut any_free = false;
-        while node != head {
-            let next = (*node).next;
-            let w = watcher(node);
-            if !(*w).busy && tv_dict_watcher_matches(&*w, key_cstr) {
-                let mut ret = empty_value();
-                (*w).busy = true;
-                evaluator::callback_call(&(*w).callback, &mut args, &mut ret);
-                (*w).busy = false;
-                clear_val(&mut ret);
-                any_free |= (*w).needs_free;
-            }
-            node = next;
+pub(crate) fn notify_watchers(dict: &mut OwnedDict, key: &CStr, change: &OwnedDict) {
+    let mut name = empty_value();
+    ValueMut::from_value(&mut name).set_bytes(key.to_bytes());
+    let mut args = [dict.as_value(), name, change.as_value(), empty_value()];
+    let mut any_ended = false;
+    let mut at = 0;
+    let mut next = dict.watchers().first().cloned();
+    while let Some(watcher) = next {
+        // The callbacks add and remove watchers. The next one is known before this one is called.
+        let watchers = dict.watchers();
+        let is_this = |other: &std::rc::Rc<_>| std::rc::Rc::ptr_eq(other, &watcher);
+        if !watchers.get(at).is_some_and(is_this) {
+            at = watchers.iter().position(is_this).unwrap_or(watchers.len());
         }
-        if any_free {
-            node = (*head).next;
-            while node != head {
-                let next = (*node).next;
-                let w = watcher(node);
-                if (*w).needs_free {
-                    unlink(node);
-                    reovim_tv_dict_watcher_free(w);
-                }
-                node = next;
-            }
+        at += 1;
+        next = watchers.get(at).cloned();
+        if watcher.busy.get() || !dict_watcher_pattern_matches(&watcher.pattern, key.to_bytes()) {
+            continue;
         }
+        let mut result = empty_value();
+        watcher.busy.set(true);
+        evaluator::callback_call(&watcher.callback, &mut args, &mut result);
+        watcher.busy.set(false);
+        clear_val(&mut result);
+        any_ended |= watcher.ended.get();
+    }
+    if any_ended {
+        dict.remove_ended_watchers();
     }
     clear_val(&mut args[1]);
 }
@@ -1943,7 +1831,7 @@ pub unsafe extern "C-unwind" fn reovim_tv_dict_watcher_notify(
     old_value: *mut Value,
 ) {
     // SAFETY: the caller's contract.
-    let (dict, key, change) = unsafe {
+    let (mut dict, key, change) = unsafe {
         let change = watcher_change(new_value.as_ref(), old_value.as_ref());
         (
             OwnedDict::share(&mut *d),
@@ -1951,7 +1839,7 @@ pub unsafe extern "C-unwind" fn reovim_tv_dict_watcher_notify(
             change,
         )
     };
-    notify_watchers(&dict, key, &change);
+    notify_watchers(&mut dict, key, &change);
 }
 fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
     if args.get(2).is_some_and(|v| v.kind != UNKNOWN) {

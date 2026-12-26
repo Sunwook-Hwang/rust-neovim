@@ -127,7 +127,6 @@ r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 r!(reovim_upcall_l4e_e_cb_mark, (&Cb, i32) -> bool);
 c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
 c!(reovim_upcall_l4e_e_tv_check_str_or_nr, (*const Tv) -> B);
-c!(reovim_upcall_l4e_e_tv_dict_watcher_free, (V));
 c!(
     reovim_upcall_l4e_e_tv_dict_watcher_notify,
     (*mut crate::value::Dict, U, *mut Tv, *mut Tv)
