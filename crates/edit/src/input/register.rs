@@ -226,9 +226,8 @@ pub(crate) mod host {
         }
     }
     pub(crate) fn evaluate(expression: &CStr) -> Option<RegisterLine> {
-        let value = crate::input::digraph::evaluate_string(expression, true, false);
-        // SAFETY: the value is allocated for the caller.
-        unsafe { owned_text(value) }
+        let value = crate::input::digraph::evaluate_string(expression, true, false)?;
+        Some(RegisterLine::new(value.as_bytes()))
     }
     pub(crate) fn file_name_at_cursor(expand: bool) -> Option<RegisterLine> {
         let options = 1 | 4 | if expand { 2 } else { 0 };

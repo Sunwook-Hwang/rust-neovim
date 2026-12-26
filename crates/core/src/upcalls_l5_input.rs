@@ -116,13 +116,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_prompt_for_input(a: *mut u8, b: N, c: B, d: *mut B) -> N;
     pub fn reovim_upcall_l5i_prompt_ask_yesno(a: U) -> N;
     pub fn reovim_upcall_l5i_prompt_get_keystroke(a: V) -> N;
-    pub fn reovim_upcall_l5i_map_makemap(a: V, b: V) -> N;
     pub fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
-    pub fn reovim_upcall_l5i_map_check_abbr(a: N, b: *mut u8, c: N, d: N) -> B;
-    pub fn reovim_upcall_l5i_map_to_exists_mode(a: U, b: N, c: B) -> B;
-    pub fn reovim_upcall_l5i_map_add(a: *mut u8, b: *mut u8, c: N, d: B);
     pub safe fn reovim_upcall_l5i_map_langmap_init();
-    pub fn reovim_upcall_l5i_map_clear_mode(a: V, b: N, c: B, d: B);
     pub safe fn reovim_upcall_l5i_map_langmap_adjust_mb(a: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
     pub fn reovim_upcall_l5i_reg_do_put(a: N, b: V, c: N, d: N, e: N);
@@ -198,6 +193,32 @@ unsafe extern "Rust" {
     );
 }
 
+// Mappings: the texts are lent, so the Rust ABI is used.
+unsafe extern "Rust" {
+    /// The commands that map again what `buffer` has, or what all buffers have, and whether every
+    /// mapping could be written.
+    pub safe fn reovim_upcall_l5i_map_makemap(
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    ) -> (Vec<u8>, B);
+    /// Replaces the abbreviation in `line` before `column`, if `character` ends one. What is before
+    /// `minimum` is not part of it.
+    pub safe fn reovim_upcall_l5i_map_check_abbr(
+        character: N,
+        line: &[u8],
+        column: usize,
+        minimum: usize,
+    ) -> B;
+    /// Whether a mapping of the modes `mode` has `right` in its right side.
+    pub safe fn reovim_upcall_l5i_map_to_exists_mode(right: &[u8], mode: N, abbreviation: B) -> B;
+    /// Maps `lhs` to `rhs`, which is not mapped again, in the current buffer when `local`.
+    pub safe fn reovim_upcall_l5i_map_add(lhs: &[u8], rhs: &[u8], mode: N, local: B);
+    /// Removes the mappings, or the abbreviations, that only `buffer` has.
+    pub safe fn reovim_upcall_l5i_map_clear_buffer(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        abbreviations: B,
+    );
+}
+
 #[cfg(test)]
 pub fn reovim_upcall_l5i_buf_insert_typeahead(
     _: &[u8],
@@ -247,6 +268,10 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
+    use super::B;
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_map_clear_buffer(_: reovim_base::typed_refs::LiveBuffer<'_>, _: B) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_map_expand(
@@ -326,13 +351,8 @@ mod link_test_stubs {
         reovim_upcall_l5i_h_newest(N) -> N;
         reovim_upcall_l5i_h_init();
         reovim_upcall_l5i_h_len() -> N;
-        reovim_upcall_l5i_map_add(*mut u8, *mut u8, N, B);
-        reovim_upcall_l5i_map_check_abbr(N, *mut u8, N, N) -> B;
-        reovim_upcall_l5i_map_clear_mode(V, N, B, B);
         reovim_upcall_l5i_map_langmap_adjust_mb(N) -> N;
-        reovim_upcall_l5i_map_makemap(V, V) -> N;
         reovim_upcall_l5i_map_put_escstr(V, U, N) -> N;
-        reovim_upcall_l5i_map_to_exists_mode(U, N, B) -> B;
         reovim_upcall_l5i_nm_add_to_showcmd(N) -> B;
         reovim_upcall_l5i_nm_check_scrollbind(N, N);
         reovim_upcall_l5i_nm_check_text_or_curbuf_locked(V) -> B;

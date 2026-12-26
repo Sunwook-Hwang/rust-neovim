@@ -180,6 +180,7 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char as cmdline_set_variable_character;
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked as expression_map_locked;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as completion_beep_flush;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail as completion_character_available;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua as cmdline_execute_lua;
@@ -192,12 +193,11 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc as cmdline_unget_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_add as cmdwin_add_mapping;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr as cmdline_check_abbreviation;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_expand as completion_mappings;
-    host_forward!(cmdline_check_abbreviation(c: i32, line: *mut u8, col: i32, mincol: i32) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr);
-    host_forward!(command_language_mapping(rhs: *const u8, mode: i32, abbr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode);
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context as completion_map_context;
-    host_forward!(call cmdwin_add_mapping(lhs: *const u8, rhs: *const u8, mode: i32, buffer: bool) => crate::upcalls_l5_input::reovim_upcall_l5i_map_add( lhs.cast_mut(), rhs.cast_mut(), mode, buffer, ));
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked as expression_map_locked;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode as command_language_mapping;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as cmdline_valid_register;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event as cmdline_handle_event;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as cmdline_mode_changed;

@@ -2882,7 +2882,7 @@ safe_export!(reovim_ccheck_abbr, (line:&CommandLine,character:i32) -> i32, {
         core::slice::from_raw_parts(text, length)
     };
     let start = abbr_check_start(slice);
-    i32::from(crate::options::host::cmdline_check_abbreviation(character,text.cast_mut(),line.position.get(),start))
+    i32::from(crate::options::host::cmdline_check_abbreviation(character,slice,line.position.get().max(0) as usize,start as usize))
 });
 safe_export!(reovim_check_opt_wim, () -> i32, {
     let wildmode = reovim_base::option_values::WILDMODE.read();
@@ -3514,7 +3514,7 @@ safe_export!(extern "C" reovim_command_line_check, (state:*mut c_void) -> i32, {
 safe_export!(reovim_command_line_toggle_langmap, (state:*mut c_void) -> (), {
     let buffer = state_load::<*mut c_void>(state,12);
     let mode = if crate::value::window::reovim_buf_valid(buffer) { state_load::<*mut i64>(state,11) } else { ptr::null_mut() };
-    if crate::options::host::command_language_mapping(c"".as_ptr().cast(),0x20,false) {
+    if crate::options::host::command_language_mapping(b"",0x20,false) {
         *crate::options::host::state().cast_mut() ^= 0x20;
         if !mode.is_null() { *mode = i64::from(*crate::options::host::state() & 0x20 != 0); }
     }
@@ -5825,8 +5825,8 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
     let history=crate::options::host::cmdline_history_type(reovim_base::editor_globals::cmdwin_type());
     if history==constants[2] || history==constants[3] {
         if reovim_base::option_values::WILDCHAR.get()==9 {
-            crate::options::host::cmdwin_add_mapping(c"<Tab>".as_ptr().cast(),c"<C-X><C-V>".as_ptr().cast(),constants[6],true);
-            crate::options::host::cmdwin_add_mapping(c"<Tab>".as_ptr().cast(),c"a<C-X><C-V>".as_ptr().cast(),constants[7],true);
+            crate::options::host::cmdwin_add_mapping(b"<Tab>",b"<C-X><C-V>",constants[6],true);
+            crate::options::host::cmdwin_add_mapping(b"<Tab>",b"a<C-X><C-V>",constants[7],true);
         }
         crate::options::reovim_set_option_value_give_err(constants[1],OptionValue{kind:2,data:OptionData{string:OptionString{data:c"vim".as_ptr().cast_mut().cast(),size:3}}},2);
     }

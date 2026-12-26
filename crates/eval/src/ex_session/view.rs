@@ -163,7 +163,7 @@ pub(super) fn put_view(
         }
         if options.bits() & 48 != 0
             && let Some(win_buf) = window.buffer()
-            && super::retired::makemap(out.as_ptr(), win_buf.as_ptr()) == 0
+            && !out.put_mappings(Some(win_buf))
         {
             return false;
         }

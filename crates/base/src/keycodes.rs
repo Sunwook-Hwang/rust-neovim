@@ -1,6 +1,9 @@
 //! Key notation parsing and encoding borrow the pinned C key tables.
-use crate::{garray, grapheme, text, text_unicode, unicode, utf8};
-use core::{ffi::c_void, ptr};
+use crate::{grapheme, text, text_unicode, unicode, utf8};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 #[repr(C)]
 pub struct Modifier {
@@ -565,158 +568,176 @@ pub fn trans_special_slice(
     (written != 0).then_some((after, written))
 }
 
+/// Replaces the key names in `src_bytes` and writes the text and a NUL to `out`, which has six bytes for each
+/// byte and one more, or is `limited`: then a text without room for it gives `None`. Returns the
+/// length of the text.
 #[allow(clippy::too_many_arguments)]
 fn replace_termcodes_inner<const BULK: bool>(
     src_bytes: &[u8],
-    bufp: &mut *mut u8,
+    out: &mut [u8],
+    limited: bool,
     sid_arg: i32,
     flags: i32,
-    did: Option<&mut bool>,
+    mut did: Option<&mut bool>,
     cpo_bytes: &[u8],
-) -> *mut u8 {
+) -> Option<usize> {
     let len = src_bytes.len();
-    let from = src_bytes.as_ptr();
-    let did_ptr = did.map_or(ptr::null_mut(), |d| d as *mut bool);
-    // SAFETY: `src_bytes` and `cpo_bytes` are valid slices; `bufp` is null or a 128-byte output buffer on the main thread.
-    unsafe {
-        let backslash = !cpo_bytes.contains(&b'B');
-        let special = flags & 4 == 0;
-        let allocated = (*bufp).is_null();
-        let capacity = if allocated { len * 6 + 1 } else { 128 };
-        let out_ptr = if allocated {
-            retired::host::malloc(capacity).cast::<u8>()
-        } else {
-            *bufp
-        };
-        let out = core::slice::from_raw_parts_mut(out_ptr, capacity);
-        let mut n = 0usize;
-        let mut i = 0usize;
-        let arabic = crate::live_state::arabic_shaping();
-        while i < len {
-            if !allocated && n + 64 > capacity {
-                return ptr::null_mut();
+    let backslash = !cpo_bytes.contains(&b'B');
+    let special = flags & 4 == 0;
+    let mut n = 0usize;
+    let mut i = 0usize;
+    let arabic = crate::live_state::arabic_shaping();
+    while i < len {
+        if limited && n + 64 > out.len() {
+            return None;
+        }
+        let rest = &src_bytes[i..];
+        let left = rest.len();
+        if BULK && left > 1 && rest[0] < 128 && rest[1] < 128 {
+            let mut plain = rest
+                .iter()
+                .position(|&c| {
+                    c == 0
+                        || c >= 128
+                        || c == 22
+                        || (backslash && c == b'\\')
+                        || (special && c == b'<')
+                })
+                .unwrap_or(left);
+            // Retain the final ASCII base when a Unicode cluster follows.
+            if plain < left && rest[plain] >= 128 && plain != 0 {
+                plain -= 1;
             }
-            let rest = &src_bytes[i..];
-            let left = rest.len();
-            if BULK && left > 1 && rest[0] < 128 && rest[1] < 128 {
-                let mut plain = rest
-                    .iter()
-                    .position(|&c| {
-                        c == 0
-                            || c >= 128
-                            || c == 22
-                            || (backslash && c == b'\\')
-                            || (special && c == b'<')
-                    })
-                    .unwrap_or(left);
-                // Retain the final ASCII base when a Unicode cluster follows.
-                if plain < left && rest[plain] >= 128 && plain != 0 {
-                    plain -= 1;
-                }
-                if plain != 0 {
-                    out[n..n + plain].copy_from_slice(&rest[..plain]);
-                    n += plain;
-                    i += plain;
-                    continue;
-                }
+            if plain != 0 {
+                out[n..n + plain].copy_from_slice(&rest[..plain]);
+                n += plain;
+                i += plain;
+                continue;
             }
-            if special && (flags & 2 != 0 || (left >= 4 && !rest.starts_with(b"<lt>"))) {
-                if ascii_prefix_slice(rest, b"<SID>") {
-                    if sid_arg < 0 || (sid_arg == 0 && *retired::host::sid() <= 0) {
-                        retired::host::message(c"E81: Using <SID> not in a script context");
-                    } else {
-                        let sid = if sid_arg == 0 {
-                            *retired::host::sid()
-                        } else {
-                            sid_arg
-                        };
-                        out[n] = 128;
-                        out[n + 1] = 253;
-                        out[n + 2] = key(5) as u8;
-                        n += 3;
-                        n += format_decimal(sid, &mut out[n..]);
-                        out[n] = b'_';
-                        n += 1;
-                        i += 5;
-                        continue;
-                    }
-                }
-                let mut src_cursor = from.add(i);
-                let added = reovim_trans_special(
-                    &mut src_cursor,
-                    left,
-                    out_ptr.add(n),
-                    1 | if flags & 8 != 0 { 0 } else { 8 },
-                    true,
-                    did_ptr,
-                );
-                if added != 0 {
-                    n += added as usize;
-                    i = src_cursor.offset_from(from) as usize;
-                    continue;
-                }
-            }
-            if special {
-                let (size, value) = if ascii_prefix_slice(rest, b"<Leader>") {
-                    (8, retired::host::variable(c"g:mapleader"))
-                } else if ascii_prefix_slice(rest, b"<LocalLeader>") {
-                    (13, retired::host::variable(c"g:maplocalleader"))
+        }
+        if special && (flags & 2 != 0 || (left >= 4 && !rest.starts_with(b"<lt>"))) {
+            if ascii_prefix_slice(rest, b"<SID>") {
+                if sid_arg < 0 || (sid_arg == 0 && retired::host::sid() <= 0) {
+                    retired::host::message(c"E81: Using <SID> not in a script context");
                 } else {
-                    (0, ptr::null_mut())
-                };
-                if size != 0 {
-                    // No callback occurs between this length check and the copy.
-                    // Keep the observed length instead of rescanning valid leaders.
-                    let leader_bytes: &[u8] = if value.is_null() || *value == 0 {
-                        b"\\"
+                    let sid = if sid_arg == 0 {
+                        retired::host::sid()
                     } else {
-                        let length = garray::string_len(value);
-                        if length > 48 {
-                            b"\\"
-                        } else {
-                            core::slice::from_raw_parts(value, length)
-                        }
+                        sid_arg
                     };
-                    out[n..n + leader_bytes.len()].copy_from_slice(leader_bytes);
-                    n += leader_bytes.len();
-                    i += size;
+                    out[n] = 128;
+                    out[n + 1] = 253;
+                    out[n + 2] = key(5) as u8;
+                    n += 3;
+                    n += format_decimal(sid, &mut out[n..]);
+                    out[n] = b'_';
+                    n += 1;
+                    i += 5;
                     continue;
                 }
             }
-            let c = src_bytes[i];
-            if c == 22 || (backslash && c == b'\\') {
-                i += 1;
-                if i == len {
-                    if flags & 1 != 0 {
-                        out[n] = c;
-                        n += 1;
-                    }
-                    break;
+            let key = find_special_key_slice(
+                rest,
+                1 | if flags & 8 != 0 { 0 } else { 8 },
+                cluster_len_default,
+                |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
+                || retired::host::message(c"E474: Invalid argument"),
+            );
+            if let Some((code, modifiers, read, simplified)) = key
+                && code != 0
+            {
+                if simplified && let Some(did) = did.as_deref_mut() {
+                    *did = true;
                 }
+                let (encoded, added) = special_to_buf_array(code, modifiers, true);
+                out[n..n + added].copy_from_slice(&encoded[..added]);
+                n += added;
+                i += read;
+                continue;
             }
-            // A bounded API string may contain NUL: consume it instead of stalling.
-            let count = cluster_len_with_arabic(&src_bytes[i..], true, arabic)
-                .max(1)
-                .min(len - i);
-            for &ch in &src_bytes[i..i + count] {
-                if ch == 128 {
-                    out[n] = 128;
-                    out[n + 1] = 254;
-                    out[n + 2] = 88;
-                    n += 3;
+        }
+        if special {
+            let (size, value) = if ascii_prefix_slice(rest, b"<Leader>") {
+                (8, retired::host::variable(c"g:mapleader"))
+            } else if ascii_prefix_slice(rest, b"<LocalLeader>") {
+                (13, retired::host::variable(c"g:maplocalleader"))
+            } else {
+                (0, None)
+            };
+            if size != 0 {
+                let leader = value.as_deref().map_or(&b""[..], CStr::to_bytes);
+                let leader_bytes = if leader.is_empty() || leader.len() > 48 {
+                    b"\\"
                 } else {
-                    out[n] = ch;
+                    leader
+                };
+                out[n..n + leader_bytes.len()].copy_from_slice(leader_bytes);
+                n += leader_bytes.len();
+                i += size;
+                continue;
+            }
+        }
+        let c = src_bytes[i];
+        if c == 22 || (backslash && c == b'\\') {
+            i += 1;
+            if i == len {
+                if flags & 1 != 0 {
+                    out[n] = c;
                     n += 1;
                 }
+                break;
             }
-            i += count;
         }
-        out[n] = 0;
-        if allocated {
-            *bufp = crate::allocation::xrealloc(out_ptr.cast(), n + 1).cast();
+        // A bounded API string may contain NUL: consume it instead of stalling.
+        let count = cluster_len_with_arabic(&src_bytes[i..], true, arabic)
+            .max(1)
+            .min(len - i);
+        for &ch in &src_bytes[i..i + count] {
+            if ch == 128 {
+                out[n] = 128;
+                out[n + 1] = 254;
+                out[n + 2] = 88;
+                n += 3;
+            } else {
+                out[n] = ch;
+                n += 1;
+            }
         }
-        *bufp
+        i += count;
     }
+    out[n] = 0;
+    Some(n)
+}
+
+/// `src` with its key names replaced (`replace_termcodes()`). Sets `did` when a key was simplified.
+pub fn replace_termcodes(
+    src: &[u8],
+    sid: i32,
+    flags: i32,
+    did: Option<&mut bool>,
+    cpo: &[u8],
+) -> Vec<u8> {
+    let mut out = vec![0; src.len() * 6 + 1];
+    let length = if src.len() > 1 && src[0] < 128 && src[1] < 128 {
+        replace_termcodes_inner::<true>(src, &mut out, false, sid, flags, did, cpo)
+    } else {
+        replace_termcodes_inner::<false>(src, &mut out, false, sid, flags, did, cpo)
+    };
+    out.truncate(length.unwrap_or(0));
+    out
+}
+
+/// [`replace_termcodes`] for the left side of a mapping. `None` for a text of more than 64 bytes.
+pub fn replace_termcodes_short(
+    src: &[u8],
+    flags: i32,
+    did: Option<&mut bool>,
+    cpo: &[u8],
+) -> Option<Vec<u8>> {
+    let mut out = vec![0; 128];
+    let length = replace_termcodes_inner::<false>(src, &mut out, true, 0, flags, did, cpo)?;
+    out.truncate(length);
+    Some(out)
 }
 
 /// # Safety
@@ -731,22 +752,25 @@ pub unsafe fn reovim_replace_termcodes(
     did: *mut bool,
     cpo: *const u8,
 ) -> *mut u8 {
-    // SAFETY: `bufp` is writable, `from` has `len` readable bytes, and `cpo` is NUL-terminated.
-    let (src_bytes, cpo_bytes, bufp_ref, did_ref) = unsafe {
+    // SAFETY: `from` has `len` readable bytes, `cpo` is NUL-terminated, `did` is null or writable, and
+    // `*bufp` is null or has 128 writable bytes.
+    unsafe {
         let src = if len == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(from, len)
         };
-        let cpo_len = garray::string_len(cpo);
-        let cpo_slice = core::slice::from_raw_parts(cpo, cpo_len);
-        (src, cpo_slice, &mut *bufp, did.as_mut())
-    };
-    // Select once; the Unicode/fixed-buffer loop has no bulk-path checks.
-    if bufp_ref.is_null() && src_bytes.len() > 1 && src_bytes[0] < 128 && src_bytes[1] < 128 {
-        replace_termcodes_inner::<true>(src_bytes, bufp_ref, sid, flags, did_ref, cpo_bytes)
-    } else {
-        replace_termcodes_inner::<false>(src_bytes, bufp_ref, sid, flags, did_ref, cpo_bytes)
+        let cpo = CStr::from_ptr(cpo.cast()).to_bytes();
+        if (*bufp).is_null() {
+            let text = replace_termcodes(src, sid, flags, did.as_mut(), cpo);
+            *bufp = crate::allocation::xmemdupz(text.as_ptr().cast(), text.len());
+            return *bufp;
+        }
+        let out = core::slice::from_raw_parts_mut(*bufp, 128);
+        match replace_termcodes_inner::<false>(src, out, true, sid, flags, did.as_mut(), cpo) {
+            Some(_) => *bufp,
+            None => ptr::null_mut(),
+        }
     }
 }
 

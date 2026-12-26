@@ -16,6 +16,7 @@ use reovim_base::key_input::{self, MAX_MAPPING, Typeahead};
 use reovim_base::key_text::merge_ctrl_modifiers;
 use reovim_base::live_state::{MappingOff, mode_state};
 use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
+use std::rc::Rc;
 
 pub(crate) const BEEP_FLAGS: u32 = 64;
 #[inline]
@@ -160,7 +161,7 @@ impl FirstKey {
 
 /// A mapping whose keys are all typed.
 struct Candidate {
-    entry: NonNull<mapping::MapBlock>,
+    mapping: Rc<mapping::Mapping>,
     length: usize,
     language: bool,
     nowait: bool,
@@ -168,7 +169,7 @@ struct Candidate {
 
 /// The mapping that applies to the first `length` bytes of the typeahead.
 struct Selected {
-    entry: NonNull<mapping::MapBlock>,
+    mapping: Rc<mapping::Mapping>,
     length: i32,
     /// Bytes at the start of the typeahead that come from a mapping, and whether it is silent.
     mapped: i32,
@@ -227,10 +228,11 @@ fn look_up(timed_out: bool) -> Found {
             // Made for the first candidate: most keys have none.
             let mut typed: Option<TypedKeys> = None;
             let mut needs_more = false;
-            mapping::visit_candidates(real_mode, first, |entry, keys| {
+            mapping::visit_candidates(real_mode, first, |entry| {
+                let keys = entry.keys();
                 if keys.first().is_none_or(|&key| i32::from(key) != first)
-                    || entry.mode & real_mode == 0
-                    || (entry.mode & 32 != 0 && mapped != 0)
+                    || entry.mode() & real_mode == 0
+                    || (entry.mode() & 32 != 0 && mapped != 0)
                 {
                     return ControlFlow::Continue(());
                 }
@@ -256,13 +258,13 @@ fn look_up(timed_out: bool) -> Found {
                     }
                 } else if best.as_ref().is_none_or(|best| {
                     keys.len() > best.length
-                        || (keys.len() == best.length && !best.language && entry.mode & 32 != 0)
+                        || (keys.len() == best.length && !best.language && entry.mode() & 32 != 0)
                 }) {
                     best = Some(Candidate {
-                        entry: NonNull::from(entry),
+                        mapping: Rc::clone(entry),
                         length: keys.len(),
-                        language: entry.mode & 32 != 0,
-                        nowait: entry.nowait != 0,
+                        language: entry.mode() & 32 != 0,
+                        nowait: entry.action.nowait,
                     });
                 }
                 ControlFlow::Continue(())
@@ -273,7 +275,7 @@ fn look_up(timed_out: bool) -> Found {
         }
         let best_length = best.as_ref().map_or(0, |best| best.length);
         let selected = best.map(|best| Selected {
-            entry: best.entry,
+            mapping: best.mapping,
             length: best.length as i32,
             mapped: mapped.max(0),
             silent: typeahead.is_silent(),
@@ -327,135 +329,89 @@ fn record_waiting(typed: Range<usize>) {
     buffer::record(keys);
 }
 
-/// Puts the text of the mapping `selected` in the place of its keys; false after an error.
-///
-/// # Safety
-/// `look_up` found it, and since then no mapping changed. An expression mapping may change them.
-unsafe fn apply_mapping(selected: &Selected, depth: &mut i32) -> bool {
-    let (entry, keylen) = (selected.entry.as_ptr(), selected.length);
-    unsafe {
-        let mapping_mode = (*entry).mode;
-        if keylen > selected.mapped && mapping_mode & 32 == 0 {
-            record_waiting(selected.mapped as usize..keylen as usize);
-        }
-        reovim_base::editor_globals::set_cmd_silent(selected.silent);
-        buffer::delete_typeahead(keylen as usize, 0);
-        *depth += 1;
-        if *depth as i64 >= reovim_base::option_values::MAXMAPDEPTH.get() {
-            recursive_error();
-            if mode_state() & 8 != 0 {
-                redraw_command_line();
-            } else {
-                crate::input::buffer::host::set_cursor();
-            }
-            buffer::reovim_flush_buffers(0);
-            *depth = 0;
-            return false;
-        }
-        if reovim_base::editor_globals::visual_active()
-            && reovim_base::editor_globals::visual_select()
-            && mapping_mode & 2 != 0
-        {
-            reovim_base::editor_globals::set_visual_select(false);
-            buffer::insert_typeahead(&[128, 245, 88], -1, 0, true, false);
-        }
-        // An expression can delete/redefine the selected entry. Snapshot before it runs.
-        let expression = (*entry).expression != 0;
-        let remap = (*entry).noremap;
-        let silent = (*entry).silent != 0;
-        let alternate = (*entry).alternate;
-        let alternate_length = if alternate.is_null() {
-            0
-        } else {
-            (*alternate).key_length
-        };
-        let mut saved_keys = ptr::null_mut();
-        let mut saved_alternate = ptr::null_mut();
-        let mut replacement;
-        if expression {
-            let busy = reovim_base::editor_globals::vgetc_busy();
-            let collect = reovim_base::editor_globals::may_garbage_collect();
-            let previous_error = reovim_base::editor_globals::did_emsg();
-            reovim_base::editor_globals::set_vgetc_busy(0);
-            reovim_base::editor_globals::set_may_garbage_collect(false);
-            saved_keys = crate::input::save_string((*entry).keys, (*entry).key_length as usize);
-            if !alternate.is_null() {
-                saved_alternate =
-                    crate::input::save_string((*alternate).keys, alternate_length as usize);
-            }
-            replacement = mapping::reovim_eval_map_expr(entry, 0);
-            if replacement.is_null() || *replacement == 0 {
-                if previous_error != reovim_base::editor_globals::did_emsg() {
-                    crate::input::free(replacement.cast());
-                    replacement = crate::input::save_string([128u8, 253, 53, 0].as_ptr(), 3);
-                    if mode_state() & 8 != 0 {
-                        reovim_base::editor_globals::set_msg_didout(true);
-                        reovim_base::editor_globals::set_msg_row(
-                            (reovim_base::editor_globals::msg_row())
-                                .max(reovim_base::editor_globals::cmdline_row()),
-                        );
-                        redraw_command();
-                    }
-                } else if mode_state() & 17 != 0 {
-                    crate::input::buffer::host::set_cursor();
-                }
-            }
-            reovim_base::editor_globals::set_vgetc_busy(busy);
-            reovim_base::editor_globals::set_may_garbage_collect(collect);
-        } else {
-            replacement = (*entry).text;
-        }
-        let inserted = if replacement.is_null() {
-            false
-        } else {
-            let typed = keylen > buffer::reovim_typebuf_maplen();
-            if typed && mapping_mode & 32 != 0 {
-                buffer::record(CStr::from_ptr(replacement.cast()).to_bytes());
-            }
-            let (keys, other) = if expression {
-                (saved_keys, saved_alternate)
-            } else {
-                (
-                    (*entry).keys,
-                    if alternate.is_null() {
-                        ptr::null_mut()
-                    } else {
-                        (*alternate).keys
-                    },
-                )
-            };
-            let repl_bytes = core::ffi::CStr::from_ptr(replacement.cast()).to_bytes();
-            let keys_bytes = core::ffi::CStr::from_ptr(keys.cast()).to_bytes();
-            let noremap = if remap != 0 {
-                remap
-            } else if cstr_prefix_eq(repl_bytes, keys_bytes, keylen as usize)
-                || (!other.is_null()
-                    && cstr_prefix_eq(
-                        repl_bytes,
-                        core::ffi::CStr::from_ptr(other.cast()).to_bytes(),
-                        alternate_length as usize,
-                    ))
-            {
-                -3
-            } else {
-                0
-            };
-            let inserted = buffer::insert_typeahead(
-                repl_bytes,
-                noremap,
-                0,
-                true,
-                reovim_base::editor_globals::cmd_silent() || silent,
-            );
-            if expression {
-                crate::input::free(replacement.cast());
-            }
-            inserted
-        };
-        crate::input::free(saved_keys.cast());
-        crate::input::free(saved_alternate.cast());
-        inserted
+/// Puts the text of the mapping `selected` in the place of its keys; false after an error. An
+/// expression mapping may remove itself: `selected` keeps it alive.
+fn apply_mapping(selected: &Selected, depth: &mut i32) -> bool {
+    use reovim_base::editor_globals as globals;
+    let (mapping, keylen) = (&*selected.mapping, selected.length);
+    let action = &*mapping.action;
+    let mapping_mode = mapping.mode();
+    if keylen > selected.mapped && mapping_mode & 32 == 0 {
+        record_waiting(selected.mapped as usize..keylen as usize);
     }
+    globals::set_cmd_silent(selected.silent);
+    buffer::delete_typeahead(keylen as usize, 0);
+    *depth += 1;
+    if i64::from(*depth) >= reovim_base::option_values::MAXMAPDEPTH.get() {
+        recursive_error();
+        if mode_state() & 8 != 0 {
+            redraw_command_line();
+        } else {
+            crate::input::buffer::host::set_cursor();
+        }
+        buffer::reovim_flush_buffers(0);
+        *depth = 0;
+        return false;
+    }
+    if globals::visual_active() && globals::visual_select() && mapping_mode & 2 != 0 {
+        globals::set_visual_select(false);
+        buffer::insert_typeahead(&[128, 245, 88], -1, 0, true, false);
+    }
+    // The other spelling as it is before an expression runs.
+    let alternate = mapping.alternate();
+    let evaluated;
+    let replacement = if action.expression {
+        evaluated = replacement_of_expression(action);
+        evaluated.as_deref()
+    } else {
+        Some(action.text.as_bytes())
+    };
+    let Some(replacement) = replacement else {
+        return false;
+    };
+    let typed = keylen > buffer::reovim_typebuf_maplen();
+    if typed && mapping_mode & 32 != 0 {
+        buffer::record(replacement);
+    }
+    let starts_alike = |keys: &[u8], length: usize| cstr_prefix_eq(replacement, keys, length);
+    let noremap = if action.noremap != 0 {
+        action.noremap
+    } else if starts_alike(mapping.keys(), keylen as usize)
+        || alternate.is_some_and(|other| starts_alike(other.keys(), other.keys().len()))
+    {
+        // It starts with its own keys: they are not mapped again.
+        -3
+    } else {
+        0
+    };
+    let silent = globals::cmd_silent() || action.silent;
+    buffer::insert_typeahead(replacement, noremap, 0, true, silent)
+}
+
+/// The keys that the expression of a mapping gives; when it fails, one that does nothing.
+fn replacement_of_expression(action: &mapping::Action) -> Option<Vec<u8>> {
+    use reovim_base::editor_globals as globals;
+    let busy = globals::vgetc_busy();
+    let collect = globals::may_garbage_collect();
+    let previous_error = globals::did_emsg();
+    globals::set_vgetc_busy(0);
+    globals::set_may_garbage_collect(false);
+    let mut replacement = mapping::evaluate_mapping(action, 0);
+    if replacement.as_ref().is_none_or(Vec::is_empty) {
+        if previous_error != globals::did_emsg() {
+            replacement = Some(vec![128, 253, 53]);
+            if mode_state() & 8 != 0 {
+                globals::set_msg_didout(true);
+                globals::set_msg_row(globals::msg_row().max(globals::cmdline_row()));
+                redraw_command();
+            }
+        } else if mode_state() & 17 != 0 {
+            crate::input::buffer::host::set_cursor();
+        }
+    }
+    globals::set_vgetc_busy(busy);
+    globals::set_may_garbage_collect(collect);
+    replacement
 }
 
 pub extern "C" fn reovim_using_script() -> i32 {
@@ -720,8 +676,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                 let mut incomplete_key = false;
                 match found {
                     Found::Mapping(selected) => {
-                        // SAFETY: the lists of mappings did not change since `look_up`.
-                        if unsafe { apply_mapping(&selected, &mut depth) } {
+                        if apply_mapping(&selected, &mut depth) {
                             continue;
                         }
                         character = -1;

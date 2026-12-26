@@ -158,7 +158,7 @@ e!(safe reovim_upcall_l5i_buf_append_char_redobuff, (a: N), ib::reovim_append_ch
 use super::complete::{self as ic, retired as icr};
 use super::digraph::{self as id, retired as idr};
 use super::edit::{self as ie, retired as ier};
-use super::mapping::{self as im, retired as imr};
+use super::mapping as im;
 use super::prompt::{self as ip, retired as ipr};
 use super::register::{self as ir, retired as irr};
 type CV = *const c_void;
@@ -220,15 +220,15 @@ pub fn reovim_upcall_l5i_map_set_context(
         command_index,
     );
 }
-e!(reovim_upcall_l5i_map_makemap, (a: V, b: V) -> N, imr::makemap(a, b));
-e!(reovim_upcall_l5i_map_put_escstr, (a: V, b: U, c: N) -> N, imr::put_escstr(a, b, c));
+e!(reovim_upcall_l5i_map_put_escstr, (a: V, b: U, c: N) -> N, im::put_escstr(a, b, c));
+pub use im::add_map as reovim_upcall_l5i_map_add;
+pub use im::check_abbr as reovim_upcall_l5i_map_check_abbr;
+pub use im::clear_buffer_mappings as reovim_upcall_l5i_map_clear_buffer;
+pub use im::makemap as reovim_upcall_l5i_map_makemap;
+pub use im::map_to_exists_mode as reovim_upcall_l5i_map_to_exists_mode;
 pub use im::reovim_expand_mappings as reovim_upcall_l5i_map_expand;
-e!(reovim_upcall_l5i_map_check_abbr, (a: N, b: *mut u8, c: N, d: N) -> B, imr::check_abbr(a, b, c, d));
-e!(reovim_upcall_l5i_map_to_exists_mode, (a: U, b: N, c: B) -> B, imr::map_to_exists_mode(a, b, c));
-e!(reovim_upcall_l5i_map_add, (a: *mut u8, b: *mut u8, c: N, d: B), im::entry::reovim_mapping_add(a, b, c, d));
-e!(safe reovim_upcall_l5i_map_langmap_init, (), imr::langmap_init());
-e!(reovim_upcall_l5i_map_clear_mode, (a: V, b: N, c: B, d: B), imr::map_clear_mode(a, b, c, d));
-e!(safe reovim_upcall_l5i_map_langmap_adjust_mb, (a: N) -> N, imr::langmap_adjust_mb(a));
+e!(safe reovim_upcall_l5i_map_langmap_init, (), im::reovim_langmap_init());
+e!(safe reovim_upcall_l5i_map_langmap_adjust_mb, (a: N) -> N, im::reovim_langmap_adjust_mb(a));
 e!(safe reovim_upcall_l5i_reg_do_execreg, (a: N, b: N, c: N, d: N) -> N, irr::entry_do_execreg(a, b, c, d));
 e!(reovim_upcall_l5i_reg_do_put, (a: N, b: V, c: N, d: N, e: N), irr::entry_do_put(a, b.cast(), c, d, e));
 e!(safe reovim_upcall_l5i_reg_op_yank, (operator: &mut OperatorArguments, b: B) -> B, inp::register::op_yank(operator, b));

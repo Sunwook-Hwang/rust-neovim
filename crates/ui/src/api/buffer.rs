@@ -1037,8 +1037,85 @@ fn get_keymap(id: i32, mode: String, arena: Option<&mut Arena>, e: &mut Error) -
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_array();
     };
-    // SAFETY: `b` is a live buffer and `arena` is null or valid writable on the main thread.
-    unsafe { mapping::reovim_keymap_array(mode, b.as_ptr(), helpers::arena_ptr(arena).cast()) }
+    keymap_array(helpers::string_bytes(&mode), Some(b), arena)
+}
+/// The descriptions of the mappings of `mode` that `buffer` has, or that all buffers have.
+pub(super) fn keymap_array(
+    mode: &[u8],
+    buffer: Option<LiveBuffer<'_>>,
+    mut arena: Option<&mut Arena>,
+) -> Array {
+    use mapping::MappingField::{Callback, Number, Text};
+    let keymaps = mapping::Keymaps::of(mode, buffer);
+    let mut described = Vec::with_capacity(keymaps.len());
+    for index in 0..keymaps.len() {
+        let mut pairs = Vec::with_capacity(20);
+        keymaps.describe(index, &mut |key, field| {
+            let value = match field {
+                Text(text) => Object {
+                    kind: 4,
+                    data: crate::decoration::ApiData {
+                        string: helpers::arena_bytes(arena.as_deref_mut(), text),
+                    },
+                },
+                Number(integer) => Object {
+                    kind: 2,
+                    data: crate::decoration::ApiData { integer },
+                },
+                Callback(held) => Object {
+                    kind: 7,
+                    data: crate::decoration::ApiData {
+                        integer: i64::from(crate::upcalls::reovim_lua_copy_ref(held)),
+                    },
+                },
+            };
+            pairs.push(helpers::pair(key, value));
+        });
+        let dict = helpers::arena_dict_of(arena.as_deref_mut(), pairs.len(), &pairs);
+        described.push(Object {
+            kind: 6,
+            data: crate::decoration::ApiData { dict },
+        });
+    }
+    helpers::arena_array_of(arena, &described)
+}
+/// Maps or, with `unmap`, unmaps the keys in `texts` (mode, left side and right side), for the buffer
+/// `id` or for all.
+pub(super) fn change_keymap(
+    channel: u64,
+    id: Option<i32>,
+    unmap: bool,
+    texts: [&String; 3],
+    opts: Option<&mut mapping::KeymapOptions>,
+    e: &mut Error,
+) {
+    let (callback, options) = match opts {
+        Some(opts) => (opts.take_callback(), Some(&*opts)),
+        None => (None, None),
+    };
+    let buffer = helpers::find_buffer_live(id.unwrap_or(0), e);
+    let Some(mut b) = buffer.and_then(|b| reovim_base::buffer_store::BufferNumber::of(b).get_mut())
+    else {
+        return;
+    };
+    let [mode, lhs, rhs] = texts.map(helpers::string_bytes);
+    let options = options.map(|options| (options, helpers::string_bytes(&options.description)));
+    let changed = mapping::modify_keymap(
+        channel,
+        &mut b,
+        id.is_some(),
+        unmap,
+        mode,
+        lhs,
+        rhs,
+        options,
+        callback,
+    );
+    match changed {
+        Ok(()) => {}
+        Err(error) if error.is_validation => helpers::set_validation(e, &error.message),
+        Err(error) => helpers::set_exception(e, &error.message),
+    }
 }
 fn modify_keymap<const DELETE: bool>(
     c: u64,
@@ -1046,11 +1123,10 @@ fn modify_keymap<const DELETE: bool>(
     mode: String,
     lhs: String,
     rhs: String,
-    opts: *mut mapping::KeymapOptions,
+    opts: Option<&mut mapping::KeymapOptions>,
     e: &mut Error,
 ) {
-    // SAFETY: Keymap modification runs on the main thread with caller-owned options.
-    unsafe { mapping::reovim_modify_keymap(c, id, DELETE, mode, lhs, rhs, opts, e) }
+    change_keymap(c, Some(id), DELETE, [&mode, &lhs, &rhs], opts, e);
 }
 fn name(id: i32, e: &mut Error) -> String {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -1401,8 +1477,8 @@ entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,safe,(id:i32,index:i64,e:
 entry!("nvim_buf_get_var",entry_nvim_buf_get_var,safe,(id:i32,name:String,arena:Option<&mut Arena>,e:&mut Error)->Object,get_var(id,name,arena,e));
 entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,safe,(id:i32,e:&mut Error)->i64,tick(id,e));
 entry!("nvim_buf_get_keymap",entry_nvim_buf_get_keymap,safe,(id:i32,mode:String,arena:Option<&mut Arena>,e:&mut Error)->Array,get_keymap(id,mode,arena,e));
-entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,safe,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:&mut mapping::KeymapOptions,e:&mut Error)->(),modify_keymap::<false>(c,id,mode,lhs,rhs,opts,e));
-entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,safe,(c:u64,id:i32,mode:String,lhs:String,e:&mut Error)->(),modify_keymap::<true>(c,id,mode,lhs,String{data:c"".as_ptr().cast_mut().cast(),size:0},ptr::null_mut(),e));
+entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,safe,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:Option<&mut mapping::KeymapOptions>,e:&mut Error)->(),modify_keymap::<false>(c,id,mode,lhs,rhs,opts,e));
+entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,safe,(c:u64,id:i32,mode:String,lhs:String,e:&mut Error)->(),modify_keymap::<true>(c,id,mode,lhs,String{data:c"".as_ptr().cast_mut().cast(),size:0},None,e));
 entry!("nvim_buf_set_var",entry_nvim_buf_set_var,safe,(id:i32,name:String,value:Object,e:&mut Error)->(),mutate_var::<false>(id,name,value,e));
 entry!("nvim_buf_del_var",entry_nvim_buf_del_var,safe,(id:i32,name:String,e:&mut Error)->(),mutate_var::<true>(id,name,helpers::nil(),e));
 entry!("nvim_buf_get_name",entry_nvim_buf_get_name,safe,(id:i32,e:&mut Error)->String,name(id,e));

@@ -5,7 +5,7 @@ use core::{
     ptr::NonNull,
 };
 use reovim_base::arena::FrameId;
-use reovim_base::typed_refs::{FrameLayout, LiveWindow, buf, win};
+use reovim_base::typed_refs::{FrameLayout, LiveBuffer, LiveWindow, buf, win};
 use std::io::{self, Write};
 /// # Safety
 /// File is a live writable Native FILE stream.
@@ -49,6 +49,12 @@ impl SessionFile {
 
     pub(super) fn put_bytes(&mut self, bytes: &[u8]) -> bool {
         self.write_all(bytes).is_ok()
+    }
+
+    /// Writes the commands that map again what `buffer` has, or what all buffers have.
+    pub(super) fn put_mappings(&mut self, buffer: Option<LiveBuffer<'_>>) -> bool {
+        let (commands, complete) = crate::upcalls_l5_input::reovim_upcall_l5i_map_makemap(buffer);
+        self.put_bytes(&commands) && complete
     }
 }
 

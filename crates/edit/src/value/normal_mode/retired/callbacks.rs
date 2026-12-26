@@ -1009,15 +1009,7 @@ pub(in crate::value::normal_mode) fn show_search_count() -> bool {
         && !reovim_base::option_values::SHORTMESS.has_flag(b'S')
 }
 pub(in crate::value::normal_mode) fn keyword_terminal_map() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe {
-        add_map(
-            c"<esc>".as_ptr().cast_mut().cast(),
-            c"<Cmd>bdelete!<CR>".as_ptr().cast_mut().cast(),
-            MODE_TERMINAL,
-            true,
-        )
-    }
+    crate::input::mapping::add_map(b"<esc>", b"<Cmd>bdelete!<CR>", MODE_TERMINAL, true);
 }
 pub(in crate::value::normal_mode) fn update_diffs() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.

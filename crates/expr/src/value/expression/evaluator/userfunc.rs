@@ -38,7 +38,6 @@ const FC_DELETED: i32 = 0x010;
 const FC_REMOVED: i32 = 0x020;
 const FC_SANDBOX: i32 = 0x040;
 const FC_NOARGS: i32 = 0x200;
-const FC_LUAREF: i32 = 0x800;
 
 /// Typed error codes for user-function argument and header validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,6 +534,20 @@ function!(find_func,reovim_user_find_func,(key:*const u8)->*mut Function,{
         }
     }
 });
+const FC_LUAREF: i32 = 0x800;
+/// The function `name` of the function table.
+fn find_listed(name: &CStr) -> Option<&'static Function> {
+    // SAFETY: the name is terminated; a function in the table is live.
+    unsafe { find_func(name.as_ptr().cast()).as_ref() }
+}
+/// The Lua function that the funcref `value` calls, if it does. The reference is not a new one.
+pub fn lua_function(value: &Value) -> Option<i32> {
+    if value.kind != 3 {
+        return None;
+    }
+    let function = find_listed(value.as_text()?)?;
+    (function.flags & FC_LUAREF != 0).then_some(function.lua_ref)
+}
 /// Pure Safe Rust check for whether a function name is refcounted (anonymous digit or `<lambda>...`).
 #[inline]
 pub fn is_refcounted_func_name_bytes(key: &[u8]) -> bool {
@@ -626,12 +639,7 @@ pub(crate) fn func_ref(name: &CStr) {
     if !is_refcounted_func_name_bytes(bytes) {
         return;
     }
-    // SAFETY: the function table lives on the main thread; an entry stays valid while it is listed.
-    let found = unsafe {
-        find_func(name.as_ptr().cast())
-            .as_ref()
-            .map(|function| function.refs.update(|refs| refs + 1))
-    };
+    let found = find_listed(name).map(|function| function.refs.update(|refs| refs + 1));
     if found.is_none() && bytes.first().is_some_and(u8::is_ascii_digit) {
         safe_tv::emit_internal_error(c"func_ref()");
     }
@@ -1800,7 +1808,7 @@ pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut
     fp.varargs = 1;
     fp.flags = match engine {
         crate::script::ScriptEngine::Native => FC_NATIVE_REF,
-        crate::script::ScriptEngine::Lua => 0x800,
+        crate::script::ScriptEngine::Lua => FC_LUAREF,
     };
     fp.calls = 0;
     fp.lua_ref = id;

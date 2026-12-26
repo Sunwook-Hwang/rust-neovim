@@ -113,7 +113,10 @@ c!(reovim_upcall_l5i_prompt_for_input, (*mut u8, N, B, *mut B) -> N);
 c!(reovim_upcall_l5i_prompt_ask_yesno, (U) -> N);
 c!(reovim_upcall_l5i_prompt_get_keystroke, (V) -> N);
 c!(reovim_upcall_l5i_map_set_context, rust (&reovim_base::expand::Expand, &core::ffi::CStr, &core::ffi::CStr, B, B, B, N) -> ());
-c!(reovim_upcall_l5i_map_makemap, (V, V) -> N);
+c!(
+    reovim_upcall_l5i_map_makemap,
+    rust(Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> (Vec<u8>, B)
+);
 c!(reovim_upcall_l5i_map_put_escstr, (V, U, N) -> N);
 c!(
     reovim_upcall_l5i_map_expand,
@@ -122,11 +125,14 @@ c!(
         &mut reovim_base::found_names::NameMatches<'_>,
     ) -> Option<reovim_base::found_names::FoundNames>
 );
-c!(reovim_upcall_l5i_map_check_abbr, (N, *mut u8, N, N) -> B);
-c!(reovim_upcall_l5i_map_to_exists_mode, (U, N, B) -> B);
-c!(reovim_upcall_l5i_map_add, (*mut u8, *mut u8, N, B));
+c!(reovim_upcall_l5i_map_check_abbr, rust (N, &[u8], usize, usize) -> B);
+c!(reovim_upcall_l5i_map_to_exists_mode, rust (&[u8], N, B) -> B);
+c!(reovim_upcall_l5i_map_add, rust (&[u8], &[u8], N, B) -> ());
 c!(reovim_upcall_l5i_map_langmap_init, ());
-c!(reovim_upcall_l5i_map_clear_mode, (V, N, B, B));
+c!(
+    reovim_upcall_l5i_map_clear_buffer,
+    rust(reovim_base::typed_refs::LiveBuffer<'_>, B) -> ()
+);
 c!(reovim_upcall_l5i_map_langmap_adjust_mb, (N) -> N);
 c!(reovim_upcall_l5i_reg_do_execreg, (N, N, N, N) -> N);
 c!(reovim_upcall_l5i_reg_do_put, (N, V, N, N, N));

@@ -972,8 +972,7 @@ fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) 
     }
 }
 fn get_keymap(mode: String, arena: Option<&mut Arena>) -> Array {
-    // SAFETY: Keymap enumeration runs on the main thread with valid `mode`/`arena`.
-    unsafe { mapping::reovim_keymap_array(mode, ptr::null_mut(), helpers::arena_ptr(arena).cast()) }
+    super::buffer::keymap_array(helpers::string_bytes(&mode), None, arena)
 }
 fn set_keymap(
     id: u64,
@@ -983,25 +982,11 @@ fn set_keymap(
     opts: &mut mapping::KeymapOptions,
     err: &mut Error,
 ) {
-    // SAFETY: Keymap mutation runs on the main thread with valid `mode`/`lhs`/`rhs`/`opts`.
-    unsafe {
-        mapping::reovim_modify_keymap(id, -1, false, mode, lhs, rhs, opts, err);
-    }
+    super::buffer::change_keymap(id, None, false, [&mode, &lhs, &rhs], Some(opts), err);
 }
 fn del_keymap(id: u64, mode: String, lhs: String, err: &mut Error) {
-    // SAFETY: Keymap deletion runs on the main thread with valid `mode`/`lhs`.
-    unsafe {
-        mapping::reovim_modify_keymap(
-            id,
-            -1,
-            true,
-            mode,
-            lhs,
-            cstr_literal(c""),
-            ptr::null_mut(),
-            err,
-        );
-    }
+    let rhs = helpers::empty_string();
+    super::buffer::change_keymap(id, None, true, [&mode, &lhs, &rhs], None, err);
 }
 
 fn strwidth(text: Option<&[u8]>, err: &mut Error) -> i64 {

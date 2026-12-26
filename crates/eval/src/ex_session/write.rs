@@ -96,7 +96,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
                 if command == WriteCommand::Session && flags & 131072 != 0 {
                     options |= 128;
                 }
-                failed |= super::retired::makemap(out.as_ptr(), ptr::null_mut()) == 0
+                failed |= !out.put_mappings(None)
                     || crate::options::reovim_makeset(out.as_ptr(), options, 0) == 0;
             }
             if !failed && view_session {

@@ -152,20 +152,6 @@ unsafe extern "C-unwind" {
         value: i64,
         error: E,
     );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error(
-        error: E,
-        validation: bool,
-        message: *const u8,
-        argument: *const u8,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(
-        dict: Dict,
-        result: T,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer(
-        handle: i32,
-        error: E,
-    ) -> V;
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
         chunks: Array,
         id: *const u8,
@@ -299,7 +285,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(E, i32, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(*mut VimDict, *const u8, i64, E);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(Dict, T);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(Array, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);
         reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(T, V);

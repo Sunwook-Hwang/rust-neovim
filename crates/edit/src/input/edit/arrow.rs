@@ -87,7 +87,5 @@ pub fn reovim_echeck_abbr(character: i32) -> bool {
     let start = globals::INSSTART.get();
     // What was in the line before the insert started is not part of an abbreviation.
     let minimum = if pos.line == start.line { start.col } else { 0 };
-    // SAFETY: the pointer is the NUL-terminated cursor line, and `pos.col` is inside it. The line
-    // is not read after the right side of the abbreviation is evaluated.
-    unsafe { super::super::mapping::reovim_check_abbr(character, current_line(), pos.col, minimum) }
+    crate::input::mapping::check_abbr_at(character, pos, minimum)
 }

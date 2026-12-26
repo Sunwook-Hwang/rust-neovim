@@ -3,7 +3,7 @@
 use reovim_command::arglist::retired as arglist;
 use reovim_display::diff::retired as diff_retired;
 use reovim_display::fuzzy;
-use reovim_edit::input::{buffer as getchar, digraph, history};
+use reovim_edit::input::{buffer as getchar, digraph, history, mapping};
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
 use reovim_expr::value::expression::evaluator;
@@ -66,7 +66,6 @@ unsafe extern "C" {
     fn f_glob(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_glob2regpat(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_globpath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_hasmapto(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_indent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_input(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_inputdialog(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -74,10 +73,6 @@ unsafe extern "C" {
     fn f_inputsecret(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_last_buffer_nr(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_lispindent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_maparg(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_mapcheck(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_maplist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_mapset(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_mkdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_pathshorten(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_preinserted(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -516,7 +511,7 @@ const fn body(function: Function) -> Body {
         F::Glob => Raw(f_glob),
         F::Glob2regpat => Raw(f_glob2regpat),
         F::Globpath => Raw(f_globpath),
-        F::Hasmapto => Raw(f_hasmapto),
+        F::Hasmapto => Takes(mapping::hasmapto),
         F::Histadd => Takes(history::histadd),
         F::Histdel => Takes(history::histdel),
         F::Histget => Takes(history::histget),
@@ -532,11 +527,11 @@ const fn body(function: Function) -> Body {
         F::Lispindent => Raw(f_lispindent),
         F::List2blob => View(crate::value::blob::f_list2blob),
         F::Map => Takes(|args, ret| expression::reovim_filter_map(args, ret, 1)),
-        F::Maparg => Raw(f_maparg),
-        F::Mapcheck => Raw(f_mapcheck),
-        F::Maplist => Raw(f_maplist),
+        F::Maparg => Takes(mapping::maparg),
+        F::Mapcheck => Takes(mapping::mapcheck),
+        F::Maplist => Takes(mapping::maplist),
         F::Mapnew => Takes(|args, ret| expression::reovim_filter_map(args, ret, 2)),
-        F::Mapset => Raw(f_mapset),
+        F::Mapset => Takes(mapping::mapset),
         F::Matchfuzzy => Takes(fuzzy::reovim_f_matchfuzzy),
         F::Matchfuzzypos => Takes(fuzzy::reovim_f_matchfuzzypos),
         F::Mkdir => Raw(f_mkdir),

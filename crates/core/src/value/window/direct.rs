@@ -1440,15 +1440,7 @@ pub mod host_fns {
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
         abbrev: bool,
     ) {
-        // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_mode(
-                buffer.as_ptr(),
-                0xff,
-                true,
-                abbrev,
-            );
-        }
+        crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_buffer(buffer, abbrev);
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab as new_tab_command;
     #[inline]

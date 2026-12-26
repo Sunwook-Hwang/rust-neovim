@@ -76,8 +76,18 @@ fn command(text: &CStr) -> i32 {
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as redraw;
 #[inline]
-pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u8 {
-    crate::value::expression::evaluator::lifecycle::eval_to_string(source, join, simple)
+pub(crate) fn evaluate_string(
+    source: &CStr,
+    join: bool,
+    simple: bool,
+) -> Option<std::ffi::CString> {
+    let text = crate::value::expression::evaluator::lifecycle::eval_to_string(source, join, simple);
+    // SAFETY: the text is null or a NUL-terminated one that is ours.
+    unsafe {
+        let owned = (!text.is_null()).then(|| CStr::from_ptr(text.cast()).to_owned());
+        crate::input::free(text.cast());
+        owned
+    }
 }
 #[repr(C)]
 pub struct KeymapEntry {
@@ -788,7 +798,7 @@ pub fn reovim_keymap_unload() {
                 None,
             );
             if let Ok(argument) = CStr::from_bytes_until_nul(&command) {
-                super::mapping::reovim_do_map(1, argument, 32, false);
+                super::mapping::map_from_argument(super::mapping::MapKind::Unmap, argument, 32);
             }
         }
         reovim_keymap_ga_clear(&mut *array_ptr);
@@ -884,7 +894,7 @@ pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
                 Some(CStr::from_ptr(entry.to.cast()).to_bytes()),
             );
             if let Ok(argument) = CStr::from_bytes_until_nul(&buffer) {
-                super::mapping::reovim_do_map(0, argument, 32, false);
+                super::mapping::map_from_argument(super::mapping::MapKind::Map, argument, 32);
             }
         }
         drop(c_only_cpo);
@@ -923,20 +933,19 @@ pub unsafe fn reovim_get_keymap_str(
         reovim_base::editor_globals::add_emsg_skip(-1);
         *retired::curbuf_ptr() = old_buffer;
         *retired::curwin_ptr() = old_window;
-        let mut name = evaluated;
-        if name.is_null() || *name == 0 {
-            let fresh_buf = win_live.buffer().expect("window has buffer");
-            name = if fresh_buf.read(BUF_KMAP_STATE) & 2 != 0 {
-                fresh_buf.read(buf::KEYMAP)
-            } else {
-                c"lang".as_ptr().cast_mut().cast()
-            };
-        }
+        let name = evaluated
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| {
+                let fresh_buf = win_live.buffer().expect("window has buffer");
+                let name = (fresh_buf.read(BUF_KMAP_STATE) & 2 != 0)
+                    .then(|| fresh_buf.read_cstr(buf::KEYMAP))
+                    .flatten();
+                name.unwrap_or(c"lang").to_owned()
+            });
         let mut text = crate::message::format_message(
             CStr::from_ptr(format.cast()),
-            &[crate::message::FormatArg::from_ptr(name)],
+            &[crate::message::FormatArg::Str(&name)],
         );
-        crate::input::free(evaluated.cast());
         if text.len() >= length as usize {
             text.clear();
         }

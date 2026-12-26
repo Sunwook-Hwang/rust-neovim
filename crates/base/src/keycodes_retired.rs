@@ -1202,16 +1202,16 @@ pub(crate) mod host {
         crate::allocation::xmalloc(size)
     }
     #[inline(always)]
-    pub(crate) fn variable(name: &core::ffi::CStr) -> *mut u8 {
-        // SAFETY: `name` is a valid NUL-terminated variable name string.
-        unsafe { get_var_value(name.as_ptr().cast()) }
+    pub(crate) fn variable(name: &core::ffi::CStr) -> Option<std::ffi::CString> {
+        // SAFETY: `name` is a NUL-terminated variable name; the value is null or NUL-terminated.
+        unsafe {
+            let value = get_var_value(name.as_ptr().cast());
+            (!value.is_null()).then(|| core::ffi::CStr::from_ptr(value.cast()).to_owned())
+        }
     }
     #[inline(always)]
-    pub(crate) fn sid() -> *const i32 {
-        crate::startup::globals_retired::current_sctx
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn sid() -> i32 {
+        crate::startup::globals_retired::current_sctx.int(0)
     }
     #[inline(always)]
     pub(crate) fn message(msg: &core::ffi::CStr) {

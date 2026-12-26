@@ -121,7 +121,7 @@ pub fn reovim_ins_apply_autocmds(event: i32) -> i32 {
 pub fn reovim_ins_ctrl_hat() {
     // SAFETY: Single-threaded editor runtime; language mapping and option globals are live.
     unsafe {
-        if crate::input::mapping::reovim_map_to_exists_mode(c"".as_ptr().cast(), 32, false) {
+        if crate::input::mapping::map_to_exists_mode(b"", 32, false) {
             let mode = crate::input::state::state_hf::mode().cast_mut();
             if *mode & 32 != 0 {
                 *super::buffer().add(INPUT_MODE_OFFSET).cast::<i64>() = 0;

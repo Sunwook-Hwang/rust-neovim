@@ -142,15 +142,6 @@ check_upcall_l6a!(
     (*mut VimDict, *const u8, i64, E)
 );
 check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error,
-    (E, bool, *const u8, *const u8)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value,
-    (Dict, T)
-);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer, (i32, E) -> V);
-check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo,
     (Array, *const u8, *const u8)
 );
