@@ -917,6 +917,36 @@ fn vcol_cache_key(
     })
 }
 
+/// The character at byte `end_col` of the line of `ctx`, with its size and column, where the size of a
+/// character depends on its place. `line` is that line with its NUL.
+#[inline(never)]
+fn regular_vcol(
+    ctx: &mut Context<'_>,
+    line: &[u8],
+    end_col: i32,
+) -> (crate::render::StrCharInfo, CharSize, i32) {
+    assert_eq!(line.last(), Some(&0));
+    let text = line.as_ptr().cast_mut();
+    let mut col = 0i32;
+    // SAFETY: the walk stops at the NUL that ends `line`.
+    unsafe {
+        let mut ci = crate::render::char_info(text);
+        loop {
+            let mut char_size = regular_impl(ctx, ci.ptr, col, ci.chr.value, ci.chr.len);
+            if *ci.ptr == 0 {
+                char_size.width = 1 + ctx.left_width + ctx.right_width;
+                return (ci, char_size, col);
+            }
+            let next_ci = next(ci);
+            if next_ci.ptr.offset_from(text) > end_col as isize {
+                return (ci, char_size, col);
+            }
+            ci = next_ci;
+            col = col.wrapping_add(char_size.width);
+        }
+    }
+}
+
 #[inline(never)]
 pub fn vcol(
     win: LiveWindow<'_>,
@@ -935,8 +965,8 @@ pub fn vcol(
     ctx.maximum_head = -1;
     let mut on_nul = false;
     let mut col = 0;
-    let mut ci;
-    let mut char_size;
+    let ci;
+    let char_size;
 
     let mut start_byte: i32 = 0;
     let mut cache_key = None;
@@ -1008,21 +1038,9 @@ pub fn vcol(
                 });
             }
         } else {
-            ci = crate::render::char_info(text);
-            loop {
-                char_size = regular_impl(ctx, ci.ptr, col, ci.chr.value, ci.chr.len);
-                if *ci.ptr == 0 {
-                    char_size.width = 1 + ctx.left_width + ctx.right_width;
-                    on_nul = true;
-                    break;
-                }
-                let next_ci = next(ci);
-                if next_ci.ptr.offset_from(text) > end_col as isize {
-                    break;
-                }
-                ci = next_ci;
-                col = col.wrapping_add(char_size.width);
-            }
+            let line = core::slice::from_raw_parts(text, line_len + 1);
+            (ci, char_size, col) = regular_vcol(ctx, line, end_col);
+            on_nul = *ci.ptr == 0;
         }
         if *ci.ptr == 0 && end_col < i32::MAX && end_col as isize > ci.ptr.offset_from(text) {
             pos.col = ci.ptr.offset_from(text) as i32;
