@@ -270,7 +270,8 @@ unsafe fn encode_one(
                 let name = if tv.kind == 3 {
                     tv.data.string
                 } else {
-                    evaluator::reovim_partial_name(tv.data.pointer.cast())
+                    let name = tv.as_partial().map(|partial| partial.name());
+                    name.map_or(ptr::null(), |name| name.as_ptr().cast())
                 };
                 let function = if name.is_null() {
                     ptr::null_mut()

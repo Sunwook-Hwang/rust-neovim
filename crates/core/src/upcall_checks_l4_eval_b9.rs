@@ -1,7 +1,7 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
 use crate::hashtab::HashTable;
 use crate::value::abi_types::{OptionValue, ScriptContext};
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
+use crate::value::expr_types::{Call, EvalArg, FuncExec, Function};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
 use core::ffi::c_void;
 type B = bool;
@@ -29,7 +29,7 @@ macro_rules! c {
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
 c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
 c!(reovim_upcall_l4e_x_encode_tv2string, (*mut Tv, *mut usize) -> *mut u8);
-c!("Rust" reovim_upcall_l4e_x_partial_name, (*mut Partial) -> *mut u8);
+c!("Rust" reovim_upcall_l4e_x_free_function, (*mut Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
 c!(reovim_upcall_l4e_x_eval0, (CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N);
@@ -149,13 +149,9 @@ c!(
 );
 c!(reovim_upcall_l4e_e_list2fpos, (*mut Tv, *mut crate::value::mbyte::Position, *mut N, *mut N, B) -> N);
 c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
-c!(reovim_upcall_l4e_e_partial_unref, (V));
 c!(reovim_upcall_l4e_e_prepare_vimvar, (N, *mut Tv));
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, *const Tv));
-c!(
-    "Rust" reovim_upcall_l4e_e_set_vim_var_list,
-    (N, *mut crate::value::List)
-);
+r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);
 c!(reovim_upcall_l4e_e_call_func_retstr, (CV, N, V) -> V);

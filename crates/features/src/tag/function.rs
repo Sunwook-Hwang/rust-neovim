@@ -109,7 +109,8 @@ pub(crate) fn reovim_tag_function(
         let mut flags_string = [0u8; 4];
         args[0].set_payload(TypedPayload::Text(pat));
         args[1].kind = 2;
-        let dict = value::Dict::alloc_with_lock(2);
+        let mut dict = value::owned::OwnedDict::new();
+        dict.lock = 2;
         if flags & 64 == 0
             && let Some(data) = stack_user_data()
         {
@@ -121,9 +122,7 @@ pub(crate) fn reovim_tag_function(
                 Some(core::ffi::CStr::from_ptr(filename.cast())),
             );
         }
-        dict.refs += 1;
-        let dict = ptr::from_mut(dict);
-        args[2].set_payload(TypedPayload::Dict(dict));
+        args[2] = dict.as_value();
         args[3].kind = 0;
         let mut n = 0;
         if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
@@ -160,7 +159,7 @@ pub(crate) fn reovim_tag_function(
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
             crate::value::window::host::curwin(),
         );
-        (*dict).refs -= 1;
+        drop(dict);
         if !called {
             return 0;
         }

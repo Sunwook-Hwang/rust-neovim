@@ -4,6 +4,7 @@
 use core::ffi::CStr;
 use core::ptr;
 
+use super::owned::OwnedDict;
 use super::refusal::refuse_variable_name;
 use super::{
     Dict, DictItem, DictMut, FUNC, PARTIAL, Value, dict_add, dict_item_alloc, dict_item_free,
@@ -364,8 +365,8 @@ fn dict_of(dict: &mut Value) -> &mut Dict {
 /// lives, so the walk stays on its item when others come or go, and knows when its own is gone. It
 /// keeps the dictionary too.
 pub struct DictWalk {
-    /// A dictionary that is not null, with a reference that is counted for this walk.
-    dict: Value,
+    /// Always there until the walk ends.
+    dict: Option<OwnedDict>,
     /// The slot that the walk stands on; before the first step the one in front of the table.
     at: usize,
     /// How many items are still to come; items that script code adds do not count.
@@ -384,24 +385,17 @@ impl DictWalk {
     /// Starts before the first item; `None` when `dict` is no dictionary or has no item.
     #[inline]
     pub fn new(dict: &Value) -> Option<Self> {
-        let left = dict.as_dict()?.len();
-        if left == 0 {
-            return None;
-        }
         let mut dict = *dict;
-        let of_walk = dict_of(&mut dict);
-        of_walk.table.lock();
-        let (freed_by_maker, lock) = (of_walk.refs == 0, of_walk.lock);
-        let changed = of_walk.table.changed;
-        of_walk.refs += 1;
+        let dict = dict.as_dict_mut().filter(|dict| !dict.is_empty())?;
+        dict.table.lock();
         Some(Self {
-            dict,
             at: usize::MAX,
-            left,
+            left: dict.len(),
             name: ptr::null(),
-            freed_by_maker,
-            lock,
-            changed,
+            freed_by_maker: dict.refs == 0,
+            lock: dict.lock,
+            changed: dict.table.changed,
+            dict: Some(OwnedDict::share(dict)),
         })
     }
 
@@ -409,8 +403,9 @@ impl DictWalk {
     #[inline]
     pub fn new_locked(dict: &Value) -> Option<Self> {
         let mut walk = Self::new(dict)?;
-        let of_walk = dict_of(&mut walk.dict);
-        of_walk.lock = of_walk.lock.max(1);
+        if let Some(dict) = &mut walk.dict {
+            dict.lock = dict.lock.max(1);
+        }
         Some(walk)
     }
 
@@ -420,7 +415,7 @@ impl DictWalk {
         if self.left == 0 {
             return None;
         }
-        let dict = self.dict.as_dict()?;
+        let dict = self.dict.as_deref()?;
         let slots = dict.slots();
         let mut behind = slots.get(self.at.wrapping_add(1)..)?.iter();
         let (item, slot) = behind.find_map(|slot| Some((dict.item_of(slot)?, slot)))?;
@@ -445,7 +440,7 @@ impl DictWalk {
     /// The item that the walk stands on and its slot, while the dictionary has it.
     #[inline]
     fn stands_on(&self) -> Option<(&DictItem, &HashItem)> {
-        let dict = self.dict.as_dict()?;
+        let dict = self.dict.as_deref()?;
         let slot = dict.slots().get(self.at)?;
         let item = dict.item_of(slot)?;
         ptr::eq(slot.key, self.name).then_some((item, slot))
@@ -475,15 +470,19 @@ impl DictWalk {
         if self.stands_on().is_none() {
             return value;
         }
-        let item = dict_of(&mut self.dict).item_at_mut(self.at);
-        item.map_or(value, |item| std::mem::replace(&mut item.value, value))
+        let dict = self.dict.as_deref_mut();
+        match dict.and_then(|dict| dict.item_at_mut(self.at)) {
+            Some(item) => std::mem::replace(&mut item.value, value),
+            None => value,
+        }
     }
 
     /// Takes the item that the walk stands on out of the dictionary.
     #[inline]
     pub fn remove(&mut self) {
         if self.stands_on().is_some()
-            && let Some(mut value) = dict_of(&mut self.dict).take_at(self.at)
+            && let Some(dict) = &mut self.dict
+            && let Some(mut value) = dict.take_at(self.at)
         {
             value.clear();
         }
@@ -493,7 +492,9 @@ impl DictWalk {
 impl Drop for DictWalk {
     #[inline]
     fn drop(&mut self) {
-        let dict = dict_of(&mut self.dict);
+        let Some(mut dict) = self.dict.take() else {
+            return;
+        };
         if self.changed == dict.table.changed {
             // The table has the size that it needs, as before the walk.
             dict.table.unlock();
@@ -502,10 +503,8 @@ impl Drop for DictWalk {
             unsafe { crate::foundations::hashtab_retired::entry_hash_unlock(&raw mut dict.table) };
         }
         dict.lock = self.lock;
-        if self.freed_by_maker || dict.refs > 1 {
-            dict.refs -= 1;
-        } else {
-            self.dict.clear();
+        if self.freed_by_maker {
+            dict.uncount();
         }
     }
 }

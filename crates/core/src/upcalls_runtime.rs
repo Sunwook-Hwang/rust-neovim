@@ -2,7 +2,7 @@
 
 use crate::allocation::Arena;
 use crate::script::api_object::ApiArray as Array;
-use crate::value::{List, abi_types::ScriptContext, expr_types::StackEntry};
+use crate::value::{abi_types::ScriptContext, expr_types::StackEntry};
 use core::ffi::c_void;
 
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
@@ -74,7 +74,7 @@ unsafe extern "C-unwind" {
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
-    pub fn reovim_upcall_rt_stacktrace_create() -> *mut List;
+    pub safe fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList;
 }
 
 // Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs:
@@ -99,6 +99,11 @@ mod test_stubs {
 
     #[unsafe(no_mangle)]
     pub extern "C-unwind" fn reovim_upcall_rt_estack_pop() {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
+        crate::value::owned::OwnedList::new()
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_rt_do_finish(_: &mut crate::value::ex_command::ExCommand<'_>, _: bool) {}
@@ -134,7 +139,6 @@ mod test_stubs {
         reovim_upcall_rt_script_is_lua(i32) -> bool;
         reovim_upcall_rt_source_runtime(*mut u8, i32) -> i32;
         reovim_upcall_rt_source_runtime_vim_lua(*mut u8, i32) -> i32;
-        reovim_upcall_rt_stacktrace_create() -> *mut List;
         reovim_upcall_rt_autoload_name(*const u8, usize) -> *mut u8;
         reovim_upcall_rt_free_scriptnames();
         reovim_upcall_rt_free_autoload_scriptnames();

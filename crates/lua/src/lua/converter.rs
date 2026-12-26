@@ -1226,10 +1226,10 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         } else {
                             match props.kind {
                                 ARRAY_OBJECT => {
-                                    let list = value::List::alloc_new(props.max_index as isize);
+                                    let room = props.max_index as isize;
+                                    let mut list = value::owned::OwnedList::with_capacity(room);
                                     list.lua_ref = reference;
-                                    list.refs = 1;
-                                    *current.value = Value::new(TypedPayload::List(list));
+                                    *current.value = list.into();
                                     current.length = props.max_index;
                                     if props.max_index != 0 {
                                         current.container = true;

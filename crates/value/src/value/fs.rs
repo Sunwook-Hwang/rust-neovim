@@ -1037,8 +1037,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                 core::slice::from_raw_parts_mut((*blob_ptr).array.data, len as usize)
             });
             if read.is_err() {
-                blob_free(blob_ptr);
-                (*result).set_blob(None);
+                (*result).clear();
                 (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
             }
         } else {

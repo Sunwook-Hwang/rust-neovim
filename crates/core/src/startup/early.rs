@@ -24,7 +24,7 @@ use crate::{
     upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
     upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
     upcalls_l4_eval::{
-        reovim_upcall_l4e_e_set_vim_var_list as set_vim_var_list,
+        reovim_upcall_l4e_e_set_vim_var as set_vim_var,
         reovim_upcall_l4e_estack_init as estack_init,
         reovim_upcall_l4e_runtime_init as runtime_init,
         reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
@@ -133,7 +133,10 @@ pub(super) fn set_argf_var() {
             }
         });
         reovim_header_list_lock(core::ptr::from_mut(list).cast(), 2, false);
-        set_vim_var_list(host::VV_ARGF, list);
+        set_vim_var(
+            host::VV_ARGF,
+            crate::value::owned::OwnedList::share(list).into(),
+        );
     }
 }
 

@@ -52,10 +52,10 @@ pub(crate) fn reovim_menu_get_recursive(
                 implementation.add_number(b"enabled", i64::from(menu.enabled & (1 << bit) != 0));
                 implementation.add_number(b"noremap", i64::from(menu.noremap[bit] == -1));
                 implementation.add_number(b"sid", i64::from(menu.noremap[bit] == -2));
-                commands.add_dict_ptr(&retired::MENU_MODE_NAMES[bit][..1], implementation);
+                commands.add_dict(&retired::MENU_MODE_NAMES[bit][..1], implementation);
             }
         }
-        dict.add_dict_ptr(b"mappings", commands);
+        dict.add_dict(b"mappings", commands);
     } else {
         let children = List::alloc_new(-3);
         for child in menu.children() {

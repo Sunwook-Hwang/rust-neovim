@@ -349,11 +349,9 @@ fn compare_values(info: &SortInfo, first: &Value, second: &Value) -> i32 {
 unsafe fn call_compare(info: *mut SortInfo, fill: impl FnOnce(&mut [Value; 3])) -> i32 {
     unsafe {
         let partial = (*info).partial;
-        let name = if partial.is_null() {
-            (*info).function
-        } else {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial).cast_const()
-        };
+        let name = partial
+            .as_ref()
+            .map_or((*info).function, |partial| partial.name().as_ptr().cast());
         let mut argv = [Value::new(TypedPayload::Unknown); 3];
         fill(&mut argv);
         let mut value = Value::new(TypedPayload::Unknown);
@@ -579,10 +577,8 @@ pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: b
             if refusal::refuse_locked(locked, what) {
                 break 'operation;
             }
-            (*result).set_payload(TypedPayload::List(list));
-            if !list.is_null() {
-                (*list).refs += 1;
-            }
+            let returned = OwnedList::share_raw(list).map_or(ptr::null_mut(), OwnedList::into_raw);
+            (*result).set_payload(TypedPayload::List(returned));
             let length = list_len(list);
             if length <= 1 {
                 break 'operation;

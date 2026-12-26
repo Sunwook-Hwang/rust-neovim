@@ -1,6 +1,7 @@
 //! MessagePack token assembly uses Native traversal with Rust value ownership.
 use super::*;
 use crate::value::TypedPayload;
+use crate::value::owned::{OwnedDict, OwnedList};
 
 use crate::mpack::{Node, NodeData, Parser, Token, UnpackerReader as TokenBuffer};
 
@@ -75,7 +76,7 @@ fn is_valid_dict_key_str(kind: i32, first_byte: Option<u8>) -> bool {
 
 enum ParseFrame {
     Array {
-        list: &'static mut List,
+        list: OwnedList,
         remaining: u32,
     },
     Map {
@@ -100,7 +101,7 @@ impl Drop for MpackStreamState {
         while let Some(frame) = self.frames.pop() {
             match frame {
                 ParseFrame::Array { list, .. } => {
-                    Value::new(TypedPayload::List(list)).clear();
+                    Value::from(list).clear();
                 }
                 ParseFrame::Map { mut entries, .. } => {
                     for val in &mut entries {
@@ -139,7 +140,7 @@ fn finish_completed_frames(frames: &mut Vec<ParseFrame>, root: &mut Value) {
             break;
         }
         let value = match frames.pop().unwrap() {
-            ParseFrame::Array { list, .. } => Value::new(TypedPayload::List(list)),
+            ParseFrame::Array { list, .. } => list.into(),
             ParseFrame::Map { mut entries, .. } => {
                 let mut value = Value::unknown();
                 mpack_exit_map(&mut value, &mut entries);
@@ -183,11 +184,7 @@ fn mpack_scalar_or_empty_value(kind: MpackTokenKind, tok: Token) -> Value {
             ScalarSnapshot::Float(crate::mpack::unpack_float_fast(tok)),
             0,
         ),
-        MpackTokenKind::Array => {
-            let list = List::alloc_new(0);
-            list.refs = 1;
-            Value::new(TypedPayload::List(list))
-        }
+        MpackTokenKind::Array => crate::value::owned::OwnedList::new().into(),
         MpackTokenKind::Map => {
             let mut v = Value::unknown();
             mpack_exit_map(&mut v, &mut []);
@@ -253,8 +250,7 @@ fn mpack_parse_slice(
                 finish_completed_frames(&mut state.frames, root);
             }
             MpackTokenKind::Array if tok.length > 0 => {
-                let list = List::alloc_new(tok.length as isize);
-                list.refs = 1;
+                let list = OwnedList::with_capacity(tok.length as isize);
                 state.frames.push(ParseFrame::Array {
                     list,
                     remaining: tok.length,
@@ -412,7 +408,7 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
     let pairs = entries.as_chunks_mut::<2>().0;
     if can_build_dict(pairs) {
         *result = Value::unknown();
-        let dict = Dict::alloc_new(1);
+        let mut dict = OwnedDict::new();
         let mut numbuf = [0u8; 65];
         for [key_tv, val_tv] in pairs {
             let key_bytes = ValueRef::from_value(key_tv)
@@ -421,7 +417,7 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
             dict.insert(key_bytes, *val_tv);
             key_tv.clear();
         }
-        *result = Value::new(TypedPayload::Dict(dict));
+        *result = dict.into();
         return;
     }
     let count = pairs.len();

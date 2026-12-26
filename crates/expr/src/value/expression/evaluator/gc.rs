@@ -169,9 +169,10 @@ fn set_ref_in_item_partial(
     if partial.copy_id.replace(id) == id {
         return false;
     }
-    // SAFETY: the name and the function of a live partial are null or live.
-    let mut abort =
-        unsafe { userfunc::reovim_user_set_ref_in_func(partial.name, partial.func.cast(), id) };
+    let mut abort = match &partial.function {
+        PartialFunction::Named(name) => userfunc::set_ref_in_named_func(name.as_cstr(), id),
+        PartialFunction::Bound(function) => userfunc::set_ref_in_func_scoped(function, id),
+    };
     if let Some(dict) = &partial.dict {
         let tv = dict.as_value();
         abort = abort || reovim_gc_item(&tv, id, hash.as_deref_mut(), list.as_deref_mut());
@@ -208,7 +209,8 @@ pub(crate) fn reovim_gc_item(
                 list,
             ),
             TypvalKind::Func => {
-                userfunc::reovim_user_set_ref_in_func(tv.text_ptr(), ptr::null_mut(), id)
+                let name = tv.as_text();
+                name.is_some_and(|name| userfunc::set_ref_in_named_func(name, id))
             }
             TypvalKind::Partial => set_ref_in_item_partial(tv.as_partial(), id, hash, list),
             _ => false,

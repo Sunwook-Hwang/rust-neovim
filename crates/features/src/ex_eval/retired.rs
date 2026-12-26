@@ -2,8 +2,9 @@
 //! `cause_abort` state, offset/id arrays, and static C callbacks now live here.
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 use crate::ex_command::ExCommand;
-use crate::value::Value;
 use crate::value::expr_types::EvalArg;
+use crate::value::owned::OwnedList;
+use crate::value::{TypedPayload, Value};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub use super::cleanup::{
@@ -85,16 +86,6 @@ pub(super) fn source_place() -> (*mut u8, i32) {
     }
 }
 
-/// A new list of the running scripts and functions, with one reference for the caller.
-pub(super) fn stacktrace() -> *mut c_void {
-    // SAFETY: The list is new and live.
-    unsafe {
-        let list = crate::runtime::retired::c_stacktrace_create();
-        crate::value::headers::reovim_header_list_ref(list.cast());
-        list.cast()
-    }
-}
-
 extern "C-unwind" fn reovim_exception_set_string(kind: i32, value: *const u8, length: isize) {
     // SAFETY: `value` is a valid string pointer (or null when `length == -1`) on the editor main thread.
     unsafe {
@@ -110,11 +101,13 @@ extern "C-unwind" fn reovim_exception_set_string(kind: i32, value: *const u8, le
     }
 }
 
-extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
-    // SAFETY: `list` is a valid `list_T*` (or null) on the editor main thread.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(VV_STACKTRACE, list.cast())
-    }
+/// Sets `v:stacktrace`, to no list without one.
+pub(super) fn set_stacktrace(list: Option<&OwnedList>) {
+    let list = list.map_or(
+        Value::new(TypedPayload::List(core::ptr::null_mut())),
+        |list| list.clone().into(),
+    );
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(VV_STACKTRACE, list);
 }
 
 /// `v:throwpoint` text: the source name, with its line when there is one.
@@ -292,10 +285,6 @@ pub mod life {
     #[inline(always)]
     pub(crate) fn set_string() -> extern "C-unwind" fn(i32, *const u8, isize) {
         reovim_exception_set_string
-    }
-    #[inline(always)]
-    pub(crate) fn set_list() -> extern "C-unwind" fn(*mut c_void) {
-        reovim_exception_set_list
     }
     #[inline(always)]
     pub(crate) fn verbose_enter() -> unsafe extern "C-unwind" fn() {

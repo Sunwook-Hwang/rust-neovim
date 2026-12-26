@@ -26,7 +26,7 @@ pub(crate) fn eval_expr(
 pub(crate) fn set_argv_var(argv: &[*mut u8]) {
     // SAFETY: `argv` contains valid NUL-terminated C strings on the editor main thread.
     unsafe {
-        let list = crate::value::List::alloc_new(argv.len() as isize);
+        let mut list = crate::value::owned::OwnedList::with_capacity(argv.len() as isize);
         list.lock = 2;
         for (at, &arg) in argv.iter().enumerate() {
             list.append_text((!arg.is_null()).then(|| core::ffi::CStr::from_ptr(arg.cast())));
@@ -34,7 +34,7 @@ pub(crate) fn set_argv_var(argv: &[*mut u8]) {
                 value.lock = 2;
             }
         }
-        reovim_set_vim_var_list(ARGV_INDEX, list);
+        set_vim_var(ARGV_INDEX, list.into());
     }
 }
 

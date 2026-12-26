@@ -1,6 +1,7 @@
 //! JSON container assembly preserves Native ownership and restart semantics.
 use super::*;
 use crate::value::TypedPayload;
+use crate::value::owned::{OwnedDict, OwnedList};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct JsonValue {
@@ -85,8 +86,8 @@ impl StackEntry {
 }
 
 enum ContainerKind {
-    List(&'static mut List),
-    Dict(&'static mut Dict),
+    List(OwnedList),
+    Dict(OwnedDict),
     SpecialMap {
         outer: Value,
         list: &'static mut List,
@@ -112,8 +113,8 @@ impl ContainerKind {
 
     fn into_value(self) -> Value {
         match self {
-            Self::List(list) => Value::new(TypedPayload::List(list)),
-            Self::Dict(dict) => Value::new(TypedPayload::Dict(dict)),
+            Self::List(list) => list.into(),
+            Self::Dict(dict) => dict.into(),
             Self::SpecialMap { outer, .. } => outer,
         }
     }
@@ -187,11 +188,8 @@ impl<'a> JsonDecoder<'a> {
                 let key_bytes = ValueRef::from_value(&key.value)
                     .str_bytes(&mut numbuf)
                     .expect("dictionary key must be a string");
-                if !dict.add_owned(key_bytes, object.value) {
+                if !dict.insert(key_bytes, object.value) {
                     std::process::abort();
-                }
-                if matches!(object.value.kind, LIST | DICT) {
-                    object.value.clear();
                 }
                 key.value.clear();
             }
@@ -879,8 +877,7 @@ fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
                     }
                 }
                 b'[' => {
-                    let list = List::alloc_new(-3);
-                    list.refs = 1;
+                    let list = OwnedList::with_capacity(-3);
                     dec.containers.push(DecoderContainer {
                         index: dec.stack.len(),
                         start_pos: dec.pos,
@@ -897,8 +894,7 @@ fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
                         let (outer, list) = decode_map_parts(-3);
                         ContainerKind::SpecialMap { outer, list }
                     } else {
-                        let dict = Dict::alloc_new(1);
-                        ContainerKind::Dict(dict)
+                        ContainerKind::Dict(OwnedDict::new())
                     };
                     dec.containers.push(DecoderContainer {
                         index: dec.stack.len(),

@@ -89,8 +89,7 @@ pub fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
     let flags = if expression != 0 { GREG_EXPR_SRC } else { 0 };
     match reg_contents(name, flags, as_list) {
         RegContents::List(Some(list)) => {
-            ret.set_payload(TypedPayload::List(list));
-            list.refs += 1;
+            *ret = crate::value::owned::OwnedList::share(list).into();
         }
         RegContents::List(None) => {
             let _ = ValueMut::from_value(ret).alloc_list(0);
@@ -190,11 +189,13 @@ pub fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     if name == i32::from(b'@') {
         name = i32::from(b'"');
     }
-    let dict = Dict::alloc_new(1);
-    ret.set_payload(TypedPayload::Dict(dict));
+    let Some(mut dict) = ret.alloc_dict() else {
+        return;
+    };
     let RegContents::List(Some(list)) = reg_contents(name, GREG_EXPR_SRC, true) else {
         return;
     };
+    let dict: &mut Dict = &mut dict;
     dict.add_list(b"regcontents", list);
     let mut buf = [0u8; 67];
     let (kind, width) = reg_type(name);

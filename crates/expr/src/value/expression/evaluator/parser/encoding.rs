@@ -358,14 +358,14 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     } else if partial.is_null() {
                         ptr::null_mut()
                     } else {
-                        reovim_partial_name(partial)
+                        (*partial).name().as_ptr().cast::<u8>().cast_mut()
                     };
                     let mut event = Event::new(10, value_ptr);
                     event.bytes = name;
                     if value.kind == PARTIAL
-                        && !name.is_null()
-                        && !partial.is_null()
-                        && (*partial).name.is_null()
+                        && partial.as_ref().is_some_and(|partial| {
+                            matches!(partial.function, PartialFunction::Bound(_))
+                        })
                         && (*name).is_ascii_uppercase()
                     {
                         event.prefix = c"g:".as_ptr().cast();

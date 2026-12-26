@@ -1,5 +1,5 @@
 //! `v:event`, the dictionary that tells the autocommands of an event about it.
-use super::chain::Counted;
+use super::chain::Chained;
 use super::owned::OwnedDict;
 use crate::hashtab::HashTable;
 use core::ops::{Deref, DerefMut};

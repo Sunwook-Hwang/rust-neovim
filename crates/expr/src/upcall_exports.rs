@@ -1,7 +1,7 @@
 //! L4 downcalls from reovim-state into `reovim-expr` (B9).
 #![allow(clippy::too_many_arguments, unused_unsafe)]
 use crate::hashtab::HashTable;
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial, SavedCall};
+use crate::value::expr_types::{Call, EvalArg, FuncExec, Function, SavedCall};
 use crate::value::expression::evaluator::{
     self as ee,
     debugger::retired as edr,
@@ -51,7 +51,7 @@ pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
 e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
-e!("Rust" reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
+e!("Rust" reovim_upcall_l4e_x_free_function, (function: *mut Function), eu::free_function(function));
 e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
@@ -274,10 +274,12 @@ mod c6b {
     e!(reovim_upcall_l4e_e_init_var_dict, (a: *mut crate::value::Dict, b: *mut crate::value::DictItem, c: N), ee::reovim_init_var_dict(a, b, c));
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, ee::reovim_list2fpos(a, b.cast(), c, d, e));
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
-    e!(reovim_upcall_l4e_e_partial_unref, (a: V), ee::reovim_partial_unref(a.cast()));
     e!(reovim_upcall_l4e_e_prepare_vimvar, (a: N, b: *mut Tv), ee::reovim_prepare_vimvar(a, &mut *b));
     e!(reovim_upcall_l4e_e_restore_vimvar, (a: N, b: *const Tv), ee::reovim_restore_vimvar(a, &*b));
-    e!("Rust" reovim_upcall_l4e_e_set_vim_var_list, (a: N, b: *mut crate::value::List), ee::direct::set_vim_var_list(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv) {
+        ee::set_vim_var(index, value);
+    }
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
     e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retlist(a.cast(), b, c.cast()).cast());
     e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retstr(a.cast(), b, c.cast()).cast());
@@ -429,7 +431,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                 vval.cast::<u8>()
             } else {
                 *base.add(32).cast::<*mut c_void>() = vval;
-                crate::value::expression::evaluator::reovim_partial_name(vval.cast())
+                let partial = vval.cast::<crate::value::expr_types::Partial>();
+                partial.as_ref().map_or(core::ptr::null_mut(), |partial| {
+                    partial.name().as_ptr().cast::<u8>().cast_mut()
+                })
             };
             crate::value::expression::evaluator::eval_host::call_func(
                 name,

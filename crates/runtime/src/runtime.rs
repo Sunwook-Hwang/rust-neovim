@@ -198,12 +198,8 @@ fn reovim_stacktrace_push_item(
     if let Some(name) = function_name {
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let name = &name[..end];
-        if d.add_owned(
-            b"funcref",
-            Value::new(TypedPayload::Func(value::duplicate_bytes(name))),
-        ) && let Ok(cstr) = std::ffi::CString::new(name)
-        {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(&cstr);
+        if let Ok(name) = std::ffi::CString::new(name) {
+            d.insert(b"funcref", value::function::FunctionName::new(&name).into());
         }
     }
     if let Some(event) = event {
@@ -270,12 +266,11 @@ fn build_stacktrace() -> &'static mut List {
     }
 }
 
-pub(crate) fn reovim_stacktrace_create() -> *mut List {
-    build_stacktrace()
+/// The running scripts and functions.
+pub(crate) fn stacktrace() -> value::owned::OwnedList {
+    value::owned::OwnedList::share(build_stacktrace())
 }
 
 pub fn reovim_f_getstacktrace(result: &mut Value) {
-    let list = build_stacktrace();
-    list.refs += 1;
-    result.set_payload(TypedPayload::List(list));
+    *result = stacktrace().into();
 }

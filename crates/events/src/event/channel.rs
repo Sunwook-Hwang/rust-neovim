@@ -1390,7 +1390,9 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
         let mut tv = value();
         reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
-        v_event.add_dict_ptr(b"info", tv.dict_ptr());
+        if let Some(info) = tv.as_dict_mut() {
+            v_event.add_dict(b"info", info);
+        }
         v_event.set_keys_readonly();
         crate::autocmd::retired::apply_autocmds(
             event,

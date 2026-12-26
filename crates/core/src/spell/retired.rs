@@ -15,10 +15,7 @@ use crate::{
         reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
         reovim_upcall_l4e_v_spellword as entry_get_spellword,
     },
-    value::{
-        mbyte::{self, Conversion},
-        typval_retired::entry_tv_list_unref,
-    },
+    value::mbyte::{self, Conversion},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -341,7 +338,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
                     visit(ctx, p, score);
                 }
             }
-            entry_tv_list_unref(list);
+            drop(crate::value::owned::OwnedList::from_raw(list));
         }
     }
 }

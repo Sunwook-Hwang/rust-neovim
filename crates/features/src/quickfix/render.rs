@@ -265,18 +265,16 @@ pub(super) fn reovim_qf_render_line(
 
 /// # Safety
 /// Native supplies live metadata, exclusive scratch storage and canonical services.
-pub unsafe extern "C" fn reovim_qf_render_callback(
+pub unsafe fn reovim_qf_render_callback(
     l: *mut List,
     win: i32,
     first: i32,
     last: i32,
-) -> *mut value::List {
+) -> Option<value::owned::OwnedList> {
     // SAFETY: `l` is a valid quickfix `List*` and callback evaluation runs on the editor main thread.
     unsafe {
-        let Some(_render_guard) = retired::QfRenderRecursiveGuard::try_enter() else {
-            return ptr::null_mut();
-        };
-        let mut result = ptr::null_mut();
+        let _render_guard = retired::QfRenderRecursiveGuard::try_enter()?;
+        let mut result = None;
         let cb: *mut Callback = if !(*l).contents.callback.is_none() {
             &raw mut (*l).contents.callback
         } else {
@@ -300,10 +298,8 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
                 &raw mut ret,
             ) {
                 if ret.kind == 4 {
-                    result = ret.list_ptr();
-                    if !result.is_null() {
-                        (*result).refs += 1;
-                    }
+                    result = value::owned::OwnedList::from_raw(ret.list_ptr());
+                    ret.forget_payload();
                 }
                 value::clear_value(&raw mut ret);
             }

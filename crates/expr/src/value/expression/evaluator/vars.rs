@@ -3,7 +3,7 @@ use super::lvalue::{LValue, LvalueError};
 use super::option_value::OptionRef;
 use super::*;
 use crate::value::list_walk::ListWalk;
-use crate::value::owned::OwnedList;
+use crate::value::owned::{OwnedDict, OwnedList};
 use core::ffi::CStr;
 use core::mem::offset_of;
 use reovim_base::line_source::SourceLine;
@@ -799,9 +799,9 @@ pub(super) fn init() {
     for &index in &indices[3..=4] {
         with_vim_value_mut(index, |value| {
             value.clear();
-            let dict = Dict::alloc_with_lock(2);
-            dict.refs += 1;
-            value.set_payload(TypedPayload::Dict(dict));
+            let mut dict = OwnedDict::new();
+            dict.lock = 2;
+            *value = dict.into();
         });
     }
     with_vim_value_mut(indices[5], |value| {
@@ -827,31 +827,24 @@ pub(super) fn init() {
     let echo_space = reovim_base::editor_globals::sc_col().wrapping_sub(1);
     set_vim_number(indices[11], i64::from(echo_space));
     // `v:lua` is a partial with an empty name.
-    let mut partial = Box::new(Partial::new());
-    partial.name = crate::value::duplicate_bytes(b"");
-    let partial = Box::into_raw(partial);
-    with_vim_value_mut(VV_LUA_INDEX, |value| {
-        value.set_payload(TypedPayload::Partial(partial))
-    });
+    let lua = Partial::new(PartialFunction::Named(FunctionName::new(c"")));
+    with_vim_value_mut(VV_LUA_INDEX, |value| *value = lua.into());
     parser::reovim_set_reg_var(0);
     init_start_reason(indices[6]);
 }
 /// Sets `v:msgpack_types`, whose lists the decoder compares by address.
 fn init_msgpack_types(index: i32) {
-    let types = Dict::alloc_with_lock(2);
+    let mut types = OwnedDict::new();
+    types.lock = 2;
     let lists = retired::msgpack_type_names.map(|name| {
-        let list = List::alloc_new(0);
+        let mut list = OwnedList::new();
         list.lock = 2;
-        list.refs += 1;
-        let list: *mut List = list;
-        types.add_owned(name.to_bytes(), Value::new(TypedPayload::List(list)));
-        list.cast_const()
+        types.insert(name.to_bytes(), list.clone().into());
+        list.into_raw().cast_const()
     });
-    // SAFETY: nothing reads the lists before the end of the start, and the dictionary is live.
-    unsafe {
-        retired::eval_msgpack_type_lists.get().write(lists);
-        reovim_set_vim_var_dict(index, types);
-    }
+    // SAFETY: nothing reads the lists before the end of the start.
+    unsafe { retired::eval_msgpack_type_lists.get().write(lists) };
+    set_vim_var(index, types.into());
 }
 /// Takes `v:startreason` from the environment when `:restart` started this process.
 fn init_start_reason(index: i32) {

@@ -10,6 +10,7 @@ pub use crate::value::expr_types::{
     ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
     ConversionValue,
 };
+use crate::value::owned::{OwnedDict, OwnedList, OwnedPartial};
 #[repr(C)]
 pub struct SavedCall {
     top: *mut c_void,
@@ -503,10 +504,8 @@ fn lua_callable() -> Value {
     let mut value = empty_value();
     // SAFETY: the partial behind `v:lua` lives as long as the editor.
     unsafe {
-        let partial = super::vars::lua_partial();
-        if !partial.is_null() {
-            (*partial).refs.update(|refs| refs + 1);
-            value.set_payload(TypedPayload::Partial(partial));
+        if let Some(partial) = OwnedPartial::share_raw(super::vars::lua_partial()) {
+            value = partial.into();
         }
     }
     value
@@ -1266,7 +1265,7 @@ parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
         if (*ret).as_partial().is_some_and(|partial| !partial.auto && partial.dict.is_some()) {
             return;
         }
-        userfunc::reovim_user_make_partial(dict, ret);
+        userfunc::make_partial(&mut *dict, &mut *ret);
     }
 });
 parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32, {
@@ -1310,10 +1309,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     None => ptr::null_mut(),
                     Some(l) if copy_id != 0 && (*l).copy_id == copy_id => {
                         let copy = (*l).copy_list;
-                        if !copy.is_null() {
-                            (*copy).refs += 1;
-                        }
-                        copy
+                        OwnedList::share_raw(copy).map_or(ptr::null_mut(), OwnedList::into_raw)
                     }
                     Some(l) => list_copy(conversion, l, deep, copy_id),
                 };
@@ -1329,8 +1325,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     None => ptr::null_mut(),
                     Some(d) if copy_id != 0 && (*d).copy_id == copy_id => {
                         let copy = (*d).copy_dict;
-                        (*copy).refs += 1;
-                        copy
+                        OwnedDict::share_raw(copy).map_or(ptr::null_mut(), OwnedDict::into_raw)
                     }
                     Some(d) => dict_copy(conversion, d, deep, copy_id),
                 };
@@ -2257,9 +2252,9 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 if !partial.is_null() {
                     *partial = p;
                 }
-                let name = super::reovim_partial_name(p);
-                *length = garray::string_len(name) as i32;
-                name
+                let name = (*p).name();
+                *length = name.count_bytes() as i32;
+                name.as_ptr().cast::<u8>().cast_mut()
             }
             _ => name.cast_mut(),
         }
@@ -3160,8 +3155,8 @@ fn eval_callee(
         }
         return (end, None);
     };
-    let name = (partial.args.is_empty() && partial.dict.is_none())
-        .then(|| partial_name(partial).to_owned());
+    let name =
+        (partial.args.is_empty() && partial.dict.is_none()).then(|| partial.name().to_owned());
     if name.is_none() && verbose {
         safe_tv::emit_error(c"E1265: Cannot use a partial here");
     }

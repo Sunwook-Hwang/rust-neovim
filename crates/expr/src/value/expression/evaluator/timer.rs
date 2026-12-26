@@ -165,7 +165,7 @@ fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
     }
     let mut callback = empty_value();
     super::super::callback_store(&timer.callback.borrow(), &mut callback);
-    d.add_value(b"callback", callback);
+    d.insert_value(b"callback", callback);
     list.append_dict(d);
 }
 

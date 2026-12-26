@@ -6,11 +6,13 @@ pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
 use crate::value::dict_walk::{self, DictWalk, ExtendAction};
+use crate::value::function::PartialFunction;
 use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
 use crate::value::refusal::{lock_error, refuse_locked};
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
+use core::mem::ManuallyDrop;
 use core::ops::ControlFlow;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
@@ -1790,8 +1792,8 @@ struct JoinParts {
     spans: Vec<(usize, usize)>,
 }
 
-/// The Funcref or Partial value `cb` refers to, borrowed from it: to be cloned or, for a Partial
-/// whose callback is given up, cleared. `None` for other callback kinds.
+/// The Funcref or Partial value `cb` refers to, borrowed from it: to be cloned. `None` for
+/// other callback kinds.
 pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
     let (kind, pointer) = match cb {
         Callback::Func(name) => (FUNC, name.as_cstr().as_ptr().cast_mut().cast()),
@@ -1817,13 +1819,14 @@ fn callback_equal(one: &Callback, two: &Callback) -> bool {
 
 /// Drops the reference `cb` holds and leaves it empty.
 pub fn callback_release(cb: &mut Callback) {
-    let old = core::mem::take(cb);
-    if let Callback::Func(name) = old {
-        name.release();
-    } else if let Some(mut partial) = callback_funcref(&old) {
-        clear_val(&mut partial);
-    } else if let Some((engine, id)) = old.script() {
-        crate::script::free_ref(engine, id);
+    match core::mem::take(cb) {
+        Callback::Func(name) => name.release(),
+        Callback::Partial(partial) => Value::from(ManuallyDrop::into_inner(partial)).clear(),
+        old => {
+            if let Some((engine, id)) = old.script() {
+                crate::script::free_ref(engine, id);
+            }
+        }
     }
 }
 
@@ -1833,7 +1836,7 @@ pub fn callback_duplicate(src: &Callback) -> Callback {
     match src {
         Callback::None => Callback::None,
         Callback::Func(name) => Callback::Func(name.retained()),
-        Callback::Partial(partial) => Callback::Partial(partial.retained()),
+        Callback::Partial(partial) => Callback::Partial(partial.clone()),
         Callback::Lua(id) => Callback::Lua(copy_ref(ScriptEngine::Lua, *id)),
         Callback::Native(id) => Callback::Native(copy_ref(ScriptEngine::Native, *id)),
     }
@@ -1867,7 +1870,13 @@ pub fn callback_text(cb: &Callback) -> std::ffi::CString {
     let (kind, name) = match cb {
         Callback::None => return CString::default(),
         Callback::Func(name) => (&b"<vim function: "[..], Some(name.as_cstr())),
-        Callback::Partial(partial) => (&b"<vim partial: "[..], partial.function_name()),
+        Callback::Partial(partial) => {
+            let name = match &partial.function {
+                PartialFunction::Named(name) => Some(name.as_cstr()),
+                PartialFunction::Bound(_) => None,
+            };
+            (&b"<vim partial: "[..], name)
+        }
         Callback::Lua(id) => return crate::upcalls::reovim_lua_funcref_text(*id),
         Callback::Native(id) => {
             return CString::new(crate::script::ScriptEngine::Native.label(*id))
@@ -2760,7 +2769,7 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
         FUNC | STRING => safe_tv::is_empty(&args[1]),
         PARTIAL => args[1]
             .as_partial()
-            .is_none_or(|partial| evaluator::partial_name(partial).is_empty()),
+            .is_none_or(|partial| partial.name().is_empty()),
         _ => safe_tv::get_string_buf(&args[1], &mut buf).is_none_or(CStr::is_empty),
     };
     if missing_func {

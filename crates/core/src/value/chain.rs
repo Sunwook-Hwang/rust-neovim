@@ -1,7 +1,8 @@
 //! The chain of all lists and the chain of all dictionaries. A container is on its chain from the
 //! moment it is made until it is freed, so the garbage collector finds the ones that only refer to
 //! each other.
-use super::{Dict, List, TypedPayload};
+use super::owned::Container;
+use super::{Dict, List};
 use crate::value::typval_retired::clear_lua;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -25,17 +26,13 @@ impl<T> Links<T> {
     };
 }
 
-/// A container that counts the references to it and is freed with the last one.
-pub trait Counted: Sized + 'static {
+/// A container that is on a chain.
+pub trait Chained: Container {
     /// Makes an empty container that nothing refers to yet.
     fn unreferenced() -> &'static mut Self;
     /// Whether these containers are on the C heap. mimalloc gives an empty page back to the system at
     /// once, so thousands of big containers that come and go would fault their pages in each time.
     const ON_C_HEAP: bool;
-    /// The number of references to this container.
-    fn count(&mut self) -> &mut i32;
-    /// What a value that refers to this container holds.
-    fn payload(container: *mut Self) -> TypedPayload;
     /// Releases what is in the container, which stays, empty.
     fn release_items(&mut self);
     /// The Lua table that stands for this container.
@@ -46,7 +43,7 @@ pub trait Counted: Sized + 'static {
 
 pub struct Chain<T>(AtomicPtr<T>);
 
-impl<T: Counted> Chain<T> {
+impl<T: Chained> Chain<T> {
     const fn new() -> Self {
         Self(AtomicPtr::new(ptr::null_mut()))
     }
@@ -95,7 +92,7 @@ impl<T: Counted> Chain<T> {
 
 /// Takes an empty container from its chain and frees it. Only containers that go too may still have
 /// its address.
-fn free<T: Counted>(container: &'static mut T) {
+fn free<T: Chained>(container: &'static mut T) {
     let Links { next, prev } = *container.links();
     // SAFETY: the neighbours on a chain are live.
     let (behind, before) = unsafe { (next.as_mut(), prev.as_mut()) };
@@ -118,23 +115,12 @@ fn free<T: Counted>(container: &'static mut T) {
     }
 }
 
-/// Gives back one reference to `container`, which is freed with the last one.
-///
-/// # Safety
-/// `container` is null or live, and the caller has a reference to it and gives that up.
+/// Empties and frees a container that nothing refers to, unless the collector will do that.
 #[inline]
-pub unsafe fn unref<T: Counted>(container: *mut T) {
-    // SAFETY: the container is live until its last reference is given up here.
-    unsafe {
-        let Some(live) = container.as_mut() else {
-            return;
-        };
-        *live.count() -= 1;
-        if *live.count() > 0 || COLLECTING.load(Ordering::Relaxed) {
-            return;
-        }
-        live.release_items();
-        free(live);
+pub(super) fn release<T: Chained>(container: &'static mut T) {
+    if !COLLECTING.load(Ordering::Relaxed) {
+        container.release_items();
+        free(container);
     }
 }
 

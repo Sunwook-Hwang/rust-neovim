@@ -543,9 +543,9 @@ pub extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -
 /// Allocates a list with one reference for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_alloc")]
 pub extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {
-    let list = crate::value::List::alloc_new(len as isize);
-    list.refs = 1;
-    core::ptr::from_mut(list).cast()
+    crate::value::owned::OwnedList::with_capacity(len as isize)
+        .into_raw()
+        .cast()
 }
 
 /// # Safety

@@ -1,6 +1,7 @@
 //! Decoder value construction shares Native list/dictionary and byte ownership.
 use super::*;
 use crate::value::TypedPayload;
+use crate::value::owned::OwnedDict;
 /// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
 pub(crate) const MP_INTEGER: i32 = 2;
 pub(crate) const MP_MAP: i32 = 6;
@@ -32,24 +33,24 @@ pub(crate) fn decode_special_list_with(
     len: isize,
     fill: impl FnOnce(&mut List),
 ) {
-    let dict = Dict::alloc_new(1);
+    let mut dict = OwnedDict::new();
     if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
         dict.add_list(b"_TYPE", type_list);
     }
     let list = List::alloc_new(len);
     fill(list);
     dict.add_list(b"_VAL", list);
-    *out = Value::new(TypedPayload::Dict(dict));
+    *out = dict.into();
 }
 
 pub(crate) fn decode_map_parts(length: isize) -> (Value, &'static mut List) {
-    let dict = Dict::alloc_new(1);
+    let mut dict = OwnedDict::new();
     if let Some(type_list) = msgpack_type_list_mut(MP_MAP as usize) {
         dict.add_list(b"_TYPE", type_list);
     }
     let list = List::alloc_new(length);
     dict.add_list(b"_VAL", list);
-    (Value::new(TypedPayload::Dict(dict)), list)
+    (dict.into(), list)
 }
 
 /// # Safety

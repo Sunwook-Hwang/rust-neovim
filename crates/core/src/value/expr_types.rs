@@ -1,9 +1,10 @@
 //! Expression-evaluator data types that lower layers (state) read or build.
 //! The evaluator itself is in `reovim_expr::value::expression`.
 #![allow(non_upper_case_globals)]
+use crate::value::function::PartialFunction;
 use crate::value::*;
 use core::cell::Cell;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::ptr;
 
 #[repr(C)]
@@ -112,8 +113,8 @@ impl FuncExec {
 pub struct Partial {
     pub refs: Cell<i32>,
     pub copy_id: Cell<i32>,
-    pub name: *mut u8,
-    pub func: *mut c_void,
+    pub function: PartialFunction,
+    /// The dictionary was bound when the function was read from it, not by the script.
     pub auto: bool,
     /// What a call has before its own arguments.
     pub args: Vec<Value>,
@@ -121,23 +122,58 @@ pub struct Partial {
 }
 
 impl Partial {
-    /// A partial with one reference that has no function yet.
-    pub const fn new() -> Self {
+    /// A partial with one reference that binds nothing yet.
+    pub const fn new(function: PartialFunction) -> Self {
         Self {
             refs: Cell::new(1),
             copy_id: Cell::new(0),
-            name: ptr::null_mut(),
-            func: ptr::null_mut(),
+            function,
             auto: false,
             args: Vec::new(),
             dict: None,
         }
     }
+
+    /// The name of the function that this calls.
+    pub fn name(&self) -> &CStr {
+        match &self.function {
+            PartialFunction::Named(name) => name.as_cstr(),
+            PartialFunction::Bound(function) => function.name(),
+        }
+    }
 }
 
-impl Default for Partial {
-    fn default() -> Self {
-        Self::new()
+impl owned::Counted for Partial {
+    #[inline]
+    fn count(&mut self) -> &Cell<i32> {
+        &self.refs
+    }
+
+    #[inline]
+    fn dispose(&'static mut self) {
+        // SAFETY: every partial is made as a box, and nothing refers to this one any more.
+        drop(unsafe { Box::from_raw(self) });
+    }
+}
+
+impl owned::Container for Partial {
+    #[inline]
+    fn payload(container: *mut Self) -> TypedPayload {
+        TypedPayload::Partial(container)
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        self.args.iter_mut().for_each(Value::clear);
+        self.dict = None;
+    }
+}
+
+impl From<Partial> for Value {
+    /// The value has the one reference to the partial.
+    fn from(partial: Partial) -> Self {
+        Self::new(TypedPayload::Partial(Box::into_raw(Box::new(partial))))
     }
 }
 
@@ -176,7 +212,7 @@ pub struct Function {
     pub line_index: i32,
     pub line_executed: i32,
     pub script: crate::value::abi_types::ScriptContext,
-    pub refs: i32,
+    pub refs: Cell<i32>,
     pub scoped: *mut Call,
     pub expanded_name: *mut u8,
     pub name_len: usize,

@@ -2,6 +2,7 @@
 use super::retired::hosts;
 use super::*;
 use crate::value::expression::safe_tv;
+use crate::value::owned::{OwnedDict, OwnedList};
 use crate::value::{ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalRef};
@@ -264,10 +265,8 @@ pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) 
             if retlist {
                 let keep = args.get(2).map_or(0, |a| safe_tv::number_or_zero(a) as i32);
                 let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
+                let list = OwnedList::share_raw(list).map_or(ptr::null_mut(), OwnedList::into_raw);
                 ret.set_payload(TypedPayload::List(list));
-                if !list.is_null() {
-                    (*list).refs += 1;
-                }
                 crate::allocation::xfree(result.cast());
             } else {
                 crate::text::reovim_text_memsub(result, 0, 1, read);
@@ -323,7 +322,8 @@ pub(crate) fn reovim_system_job_callbacks(
     if stderr.buffered && stderr.callback.is_none() {
         stderr.dict = options;
     }
-    options.refs += 1;
+    // The channel gives this reference back when the job is over.
+    OwnedDict::share(options).into_raw();
     true
 }
 

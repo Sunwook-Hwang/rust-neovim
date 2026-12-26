@@ -96,7 +96,10 @@ e!(reovim_upcall_rt_script_autoload, (name: *const u8, name_len: usize, reload: 
 e!(safe reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));
 e!(reovim_upcall_rt_source_runtime, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime(name, flags));
 e!(reovim_upcall_rt_source_runtime_vim_lua, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime_vim_lua(name, flags));
-e!("Rust" reovim_upcall_rt_stacktrace_create, () -> *mut List, rt::reovim_stacktrace_create());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
+    rt::stacktrace()
+}
 e!(reovim_upcall_rt_autoload_name, (name: *const u8, len: usize) -> *mut u8, rt::reovim_autoload_name(name, len));
 e!(
     safe reovim_upcall_rt_free_scriptnames,

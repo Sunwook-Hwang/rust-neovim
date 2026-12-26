@@ -1863,13 +1863,8 @@ pub(crate) mod host {
 
     #[inline]
     pub(crate) fn completed_item(dict: &mut Dict) {
-        // SAFETY: `dict` is a live `Dict` on the main editor thread, and `v:completed_item` counts it.
-        unsafe {
-            crate::value::expression::evaluator::reovim_set_vim_var_dict(
-                completed_item_index(),
-                dict,
-            )
-        }
+        let item = crate::value::owned::OwnedDict::share(dict);
+        crate::value::expression::evaluator::set_vim_var(completed_item_index(), item.into());
     }
 
     #[inline]
@@ -4729,7 +4724,7 @@ fn trigger_complete_changed_event(current: i32) {
         None => Dict::alloc_new(0),
     };
     let mut event = EventScope::enter();
-    event.add_dict_ptr(b"completed_item", item);
+    event.add_dict(b"completed_item", item);
     host::popup_event_info(event.as_ptr());
     event.set_keys_readonly();
     let saved_lock = host::ComplGlobals::read().text_lock;
@@ -5967,7 +5962,7 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
         {
             let item = Dict::alloc_new(0);
             populate_match_dict(item, curr, None);
-            dict.add_dict_ptr(b"completed", item);
+            dict.add_dict(b"completed", item);
         }
     }
 }

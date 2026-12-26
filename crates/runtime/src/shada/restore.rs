@@ -409,10 +409,8 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {
             state.oldfiles = List::alloc_new(-1);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
-                h.oldfiles,
-                state.oldfiles,
-            );
+            let shared = crate::value::owned::OwnedList::share(&mut *state.oldfiles);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(h.oldfiles, shared.into());
         }
         (state, wanted, history)
     };

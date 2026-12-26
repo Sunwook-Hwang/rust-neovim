@@ -627,13 +627,8 @@ fn get_vim_var_list(idx: c_int) -> *mut c_void {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(idx).cast() }
 }
 fn init_oldfiles_list() {
-    // SAFETY: Allocates an empty vim list and assigns it to `v:oldfiles`.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
-            VV_OLDFILES,
-            crate::value::List::alloc_new(0),
-        )
-    }
+    let none = crate::value::owned::OwnedList::new();
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(VV_OLDFILES, none.into());
 }
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 

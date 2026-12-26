@@ -4,7 +4,7 @@ type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
 type HashTable = crate::hashtab::HashTable;
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
+use crate::value::expr_types::{Call, EvalArg, FuncExec, Function};
 use core::ffi::c_void;
 use reovim_base::line_source::LineSource;
 use reovim_base::typed_refs::LiveBufferMut;
@@ -202,7 +202,6 @@ unsafe extern "C-unwind" {
         e: B,
     ) -> N;
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
-    pub fn reovim_upcall_l4e_e_partial_unref(a: V);
     pub fn reovim_upcall_l4e_e_prepare_vimvar(a: N, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: *const Tv);
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
@@ -339,8 +338,10 @@ unsafe extern "Rust" {
     ) -> Option<crate::value::owned::OwnedList>;
     pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
-    pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
-    pub fn reovim_upcall_l4e_x_partial_name(partial: *mut Partial) -> *mut u8;
+    /// Puts `value` into the `v:` variable at `index`.
+    pub safe fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv);
+    /// Frees a function that nothing refers to any more and that does not run.
+    pub fn reovim_upcall_l4e_x_free_function(function: *mut Function);
     pub fn reovim_upcall_l4e_x_user_call_func(
         key: U,
         len: N,
@@ -563,6 +564,8 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_free(_: &mut Cb) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_set_vim_var(_: N, _: Tv) {}
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_ref(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
@@ -583,8 +586,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_invoke_all_defer();
         reovim_upcall_l4e_e_last_set_msg(ScriptContext);
         reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
-        reovim_upcall_l4e_e_partial_unref(V);
-        reovim_upcall_l4e_e_set_vim_var_list(N, *mut crate::value::List);
         reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
         reovim_upcall_l4e_e_tv_dict_watcher_free(V);
@@ -624,7 +625,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_tv_dict2list(*mut Tv, *mut Tv, N);
         reovim_upcall_l4e_x_encode_tv2string(*mut Tv, *mut usize) -> *mut u8;
-        reovim_upcall_l4e_x_partial_name(*mut Partial) -> *mut u8;
+        reovim_upcall_l4e_x_free_function(*mut Function);
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_eval_to_bool(CV, *mut u8, *mut B, V, B, B) -> B;
         reovim_upcall_l4e_x_eval0(CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N;

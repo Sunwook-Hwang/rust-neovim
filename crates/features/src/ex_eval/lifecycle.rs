@@ -5,6 +5,7 @@ use super::{
     reovim_free_msglist, set_current_exception, with_current_exception,
 };
 use crate::allocation::{reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
+use crate::value::owned::OwnedList;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -23,7 +24,7 @@ pub struct Exception {
     pub messages: *mut Message,
     pub throw_name: *mut u8,
     pub throw_line: i32,
-    pub stacktrace: *mut c_void,
+    pub stacktrace: OwnedList,
     pub caught: *mut Exception,
 }
 impl Exception {
@@ -240,7 +241,7 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
             }
             (name, line)
         };
-        let stacktrace = super::retired::stacktrace();
+        let stacktrace = crate::runtime::retired::c_stacktrace_create();
         let ex = reovim_xmalloc(size_of::<Exception>()).cast::<Exception>();
         ex.write(Exception {
             kind,
@@ -285,9 +286,7 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, fin
             reovim_free_msglist(ex_ref.messages);
         }
         reovim_base::allocation::ops::free(ex_ref.throw_name.cast());
-        drop(crate::value::owned::OwnedList::from_raw(
-            ex_ref.stacktrace.cast(),
-        ));
+        ptr::drop_in_place(ex);
         reovim_base::allocation::ops::free(ex.cast());
     }
 }
@@ -322,7 +321,7 @@ pub(crate) fn reovim_catch_exception(ex: *mut Exception) {
         ex.caught = *life::caught();
         *life::caught() = ex;
         (life::set_string())(VV_SLOT_EXCEPTION, ex.value, -1);
-        (life::set_list())(ex.stacktrace);
+        super::retired::set_stacktrace(Some(&ex.stacktrace));
         let throw_name = (!ex.throw_name.is_null()).then(|| CStr::from_ptr(ex.throw_name.cast()));
         (ex, throw_name)
     };
@@ -340,14 +339,14 @@ pub(crate) fn reovim_finish_exception(ex: *mut Exception) {
         if !head.is_null() {
             let head_ref = &*head;
             (life::set_string())(VV_SLOT_EXCEPTION, head_ref.value, -1);
-            (life::set_list())(head_ref.stacktrace);
+            super::retired::set_stacktrace(Some(&head_ref.stacktrace));
             let throw_name = (!head_ref.throw_name.is_null())
                 .then(|| CStr::from_ptr(head_ref.throw_name.cast()));
             throwpoint(throw_name, head_ref.throw_line);
         } else {
             (life::set_string())(VV_SLOT_EXCEPTION, ptr::null(), -1);
             (life::set_string())(VV_SLOT_THROWPOINT, ptr::null(), -1);
-            (life::set_list())(ptr::null_mut());
+            super::retired::set_stacktrace(None);
         }
         reovim_discard_exception(ex, true);
     }

@@ -1,27 +1,54 @@
-//! Counted references to containers that are released on drop.
-use super::chain::{Counted, unref};
-use super::{Dict, List, Value};
+//! Counted references that are given back on drop. This is the one place where a raw pointer becomes
+//! an owned reference, whatever it refers to.
+use super::chain::Chained;
+use super::expr_types::Partial;
+use super::{Blob, Dict, List, TypedPayload, Value};
+use core::cell::Cell;
+use core::ffi::c_void;
+use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::ptr::NonNull;
 
-/// One reference to a live container. Script code may run while it is held: the container stays.
-pub struct Owned<T: Counted>(NonNull<T>);
+/// Something that counts the references to it and goes with the last one.
+pub trait Counted: Sized + 'static {
+    /// The number of references to this.
+    fn count(&mut self) -> &Cell<i32>;
+    /// Frees this, whose last reference is gone.
+    fn dispose(&'static mut self);
+}
 
+/// What a value refers to.
+pub trait Container: Counted {
+    /// What a value that refers to this container holds.
+    fn payload(container: *mut Self) -> TypedPayload;
+}
+
+/// One reference to something live. Script code may run while it is held: what it refers to stays.
+/// The pointer is opaque, since a callback is a field of structs that `extern "C-unwind"` upcalls name.
+#[repr(transparent)]
+pub struct Owned<T: Counted>(NonNull<c_void>, PhantomData<T>);
+
+pub type OwnedBlob = Owned<Blob>;
 pub type OwnedDict = Owned<Dict>;
 pub type OwnedList = Owned<List>;
+pub type OwnedPartial = Owned<Partial>;
 
 impl<T: Counted> Owned<T> {
-    /// Makes an empty container that only this handle refers to.
-    #[inline]
-    pub fn new() -> Self {
-        Self::share(T::unreferenced())
-    }
-
     /// Counts one more reference to `container`.
     #[inline]
     pub fn share(container: &mut T) -> Self {
-        *container.count() += 1;
-        Self(NonNull::from(container))
+        container.count().update(|refs| refs + 1);
+        Self(NonNull::from(container).cast(), PhantomData)
+    }
+
+    /// As [`Self::share`], for a pointer. `None` for null.
+    ///
+    /// # Safety
+    /// `container` is null or live.
+    #[inline]
+    pub unsafe fn share_raw(container: *mut T) -> Option<Self> {
+        // SAFETY: see above; the reference is gone before the caller uses its own.
+        unsafe { container.as_mut() }.map(Self::share)
     }
 
     /// Takes over a reference that the caller has. `None` for null.
@@ -30,36 +57,60 @@ impl<T: Counted> Owned<T> {
     /// `container` is null or live, and the caller does not release its reference itself.
     #[inline]
     pub unsafe fn from_raw(container: *mut T) -> Option<Self> {
-        NonNull::new(container).map(Self)
+        NonNull::new(container.cast()).map(|live| Self(live, PhantomData))
     }
 
     /// Hands the reference to the caller, who releases it or stores it where it is released.
     #[inline]
     pub fn into_raw(self) -> *mut T {
-        core::mem::ManuallyDrop::new(self).0.as_ptr()
+        core::mem::ManuallyDrop::new(self).as_ptr()
     }
 
     /// Takes the count back, but leaves a container that nothing refers to any more to its maker.
     #[inline]
-    pub fn uncount(mut self) {
-        *self.count() -= 1;
+    pub fn uncount(self) {
+        self.reference_count().update(|refs| refs - 1);
         self.into_raw();
     }
 
-    /// The container for a C interface that only borrows it.
     #[inline]
-    pub fn as_ptr(&self) -> *mut T {
-        self.0.as_ptr()
+    fn reference_count(&self) -> &Cell<i32> {
+        // SAFETY: what this refers to is live, and only the editor's main thread uses it.
+        unsafe { &mut *self.as_ptr() }.count()
     }
 
-    /// A value for an argument list. It does not count a reference, so this handle must outlive it.
+    /// The pointer for code that only borrows what this refers to.
     #[inline]
-    pub fn as_value(&self) -> Value {
-        Value::new(T::payload(self.0.as_ptr()))
+    pub fn as_ptr(&self) -> *mut T {
+        self.0.as_ptr().cast()
     }
 }
 
-impl<T: Counted> From<Owned<T>> for Value {
+impl<T: Chained> Owned<T> {
+    /// Makes an empty container that only this handle refers to.
+    #[inline]
+    pub fn new() -> Self {
+        Self::share(T::unreferenced())
+    }
+}
+
+impl<T: Container> Owned<T> {
+    /// A value for an argument list. It does not count a reference, so this handle must outlive it.
+    #[inline]
+    pub fn as_value(&self) -> Value {
+        Value::new(T::payload(self.as_ptr()))
+    }
+}
+
+impl OwnedList {
+    /// Makes an empty list with room for `len` values.
+    #[inline]
+    pub fn with_capacity(len: isize) -> Self {
+        Self::share(List::alloc_new(len))
+    }
+}
+
+impl<T: Container> From<Owned<T>> for Value {
     /// The value has the reference from then on and gives it back when it is cleared.
     #[inline]
     fn from(container: Owned<T>) -> Self {
@@ -67,7 +118,7 @@ impl<T: Counted> From<Owned<T>> for Value {
     }
 }
 
-impl<T: Counted> Default for Owned<T> {
+impl<T: Chained> Default for Owned<T> {
     #[inline]
     fn default() -> Self {
         Self::new()
@@ -77,17 +128,20 @@ impl<T: Counted> Default for Owned<T> {
 impl<T: Counted> Clone for Owned<T> {
     #[inline]
     fn clone(&self) -> Self {
-        let mut other = Self(self.0);
-        *other.count() += 1;
-        other
+        self.reference_count().update(|refs| refs + 1);
+        Self(self.0, PhantomData)
     }
 }
 
 impl<T: Counted> Drop for Owned<T> {
     #[inline]
     fn drop(&mut self) {
-        // SAFETY: the handle has a reference to the live container and is gone after this.
-        unsafe { unref(self.0.as_ptr()) }
+        let refs = self.reference_count();
+        refs.set(refs.get() - 1);
+        if refs.get() <= 0 {
+            // SAFETY: this was the last reference, and it is gone after this.
+            unsafe { &mut *self.as_ptr() }.dispose();
+        }
     }
 }
 
@@ -97,14 +151,20 @@ impl<T: Counted> Deref for Owned<T> {
     #[inline]
     fn deref(&self) -> &T {
         // SAFETY: the container lives at least as long as this reference to it.
-        unsafe { self.0.as_ref() }
+        unsafe { &*self.as_ptr() }
     }
 }
 
-impl<T: Counted> DerefMut for Owned<T> {
+impl<T: Container> DerefMut for Owned<T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut T {
         // SAFETY: as above; containers are only used on the editor's main thread.
-        unsafe { self.0.as_mut() }
+        unsafe { &mut *self.as_ptr() }
+    }
+}
+
+impl<T: Counted> core::fmt::Debug for Owned<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
     }
 }

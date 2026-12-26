@@ -159,7 +159,9 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                     true,
                     crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id(),
                 );
-                d.add_dict_ptr(b"variables", copied);
+                if let Some(copied) = copied.as_mut() {
+                    d.add_dict(b"variables", copied);
+                }
                 d.add_list(b"functions", reovim_get_script_local_funcs(n));
             }
             list.append_dict(d.into());

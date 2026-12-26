@@ -1,10 +1,13 @@
 //! Vimscript values and containers borrow the host's layouts and allocation services.
-use self::chain::Counted;
+use self::chain::Chained;
+use self::function::FunctionName;
 use self::list_items::ListItems;
+use self::owned::{Container, Counted, OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
 use crate::garray::{self, GArray};
 use crate::hashtab::{HashItem, HashTable};
+use core::cell::Cell;
 use core::ffi::c_void;
-use core::mem::{offset_of, size_of};
+use core::mem::{ManuallyDrop, offset_of, size_of};
 use core::ptr;
 use core::sync::atomic::Ordering;
 use reovim_base::arena::TabpageId;
@@ -321,6 +324,15 @@ impl Value {
         unsafe { self.partial_ptr().as_ref() }
     }
 
+    /// Takes the name out of a Funcref, which has none after that. `None` for other kinds.
+    pub fn take_function_name(&mut self) -> Option<FunctionName> {
+        let TypedPayload::Func(name) = self.payload() else {
+            return None;
+        };
+        self.forget_payload();
+        ptr::NonNull::new(name).map(FunctionName)
+    }
+
     /// The address of the Partial; null for other kinds.
     #[inline]
     pub const fn partial_ptr(&self) -> *mut expr_types::Partial {
@@ -405,10 +417,7 @@ impl Value {
     #[inline]
     pub fn set_blob(&mut self, blob: Option<&mut Blob>) {
         self.set_payload(TypedPayload::Blob(match blob {
-            Some(b) => {
-                b.refs += 1;
-                b
-            }
+            Some(blob) => OwnedBlob::share(blob).into_raw(),
             None => ptr::null_mut(),
         }));
     }
@@ -417,8 +426,7 @@ impl Value {
     #[inline]
     pub fn alloc_blob(&mut self) -> &'static mut Blob {
         let b = Blob::alloc_new();
-        b.refs += 1;
-        self.set_payload(TypedPayload::Blob(b));
+        self.set_blob(Some(b));
         b
     }
 
@@ -426,8 +434,7 @@ impl Value {
     #[inline]
     pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
         let l = List::alloc_new(len);
-        l.refs += 1;
-        *self = Self::new(TypedPayload::List(l));
+        *self = OwnedList::share(l).into();
         Some(ListMut(l))
     }
 
@@ -494,16 +501,14 @@ impl Value {
                     self.set_payload(TypedPayload::Text(copy));
                 }
                 TypedPayload::Func(s) if !s.is_null() => {
-                    let copy = duplicate(s, garray::string_len(s));
-                    self.set_payload(TypedPayload::Func(copy));
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(
-                        core::ffi::CStr::from_ptr(copy.cast()),
-                    );
+                    let copy = FunctionName::new(core::ffi::CStr::from_ptr(s.cast()));
+                    self.set_payload(TypedPayload::Func(copy.into_raw()));
                 }
-                TypedPayload::Partial(p) if !p.is_null() => (*p).refs.update(|refs| refs + 1),
-                TypedPayload::Blob(b) if !b.is_null() => (*b).refs += 1,
-                TypedPayload::List(l) if !l.is_null() => (*l).refs += 1,
-                TypedPayload::Dict(d) if !d.is_null() => (*d).refs += 1,
+                // This value has the reference that is counted here.
+                TypedPayload::Partial(p) => core::mem::forget(OwnedPartial::share_raw(p)),
+                TypedPayload::Blob(b) => core::mem::forget(OwnedBlob::share_raw(b)),
+                TypedPayload::List(l) => core::mem::forget(OwnedList::share_raw(l)),
+                TypedPayload::Dict(d) => core::mem::forget(OwnedDict::share_raw(d)),
                 TypedPayload::Unknown => {
                     (crate::value::typval_retired::reovim_value_string_error)(
                         host::intern_error(),
@@ -1002,12 +1007,6 @@ impl<'a> DictMut<'a> {
         self.0.find_item(key).is_some()
     }
 
-    /// Moves `value` into the dictionary under `key`. A list or dictionary gains a reference.
-    #[inline(always)]
-    pub fn add_value(&mut self, key: &[u8], value: Value) -> bool {
-        self.0.add_owned(key, value)
-    }
-
     /// Moves `value` into the dictionary under `key`, together with the reference that a list or
     /// dictionary value holds. Returns whether `key` was free; if not, `value` is released.
     #[inline(always)]
@@ -1018,7 +1017,9 @@ impl<'a> DictMut<'a> {
     /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
     #[inline]
     pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> bool {
-        self.0.add_dict_ptr(key, owner.vars_dict_ptr())
+        // SAFETY: the variables of a live buffer, window or tab page are live.
+        let vars = unsafe { OwnedDict::share_raw(owner.vars_dict_ptr()) };
+        vars.is_some_and(|vars| self.0.insert(key, vars.into()))
     }
 
     /// Allocates a new list with capacity hint `len`, populates it with `fill`, and attaches it under `key`.
@@ -1292,8 +1293,7 @@ impl List {
     /// Appends a child list to this list, incrementing its reference count.
     #[inline]
     pub fn append_list(&mut self, inner: &mut List) {
-        self.append_owned(Value::new(TypedPayload::List(inner)));
-        inner.refs += 1;
+        self.append_owned(OwnedList::share(inner).into());
     }
 
     /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns it.
@@ -1307,8 +1307,7 @@ impl List {
     /// Appends a dictionary to this list, incrementing its reference count.
     #[inline]
     pub fn append_dict(&mut self, dict: &mut Dict) {
-        self.append_owned(Value::new(TypedPayload::Dict(dict)));
-        dict.refs += 1;
+        self.append_owned(OwnedDict::share(dict).into());
     }
 
     #[inline]
@@ -1392,6 +1391,28 @@ impl Blob {
             garray::reovim_ga_init(ptr::addr_of_mut!((*b).array), 1, 100);
             &mut *b
         }
+    }
+}
+
+impl Counted for Blob {
+    #[inline]
+    fn count(&mut self) -> &Cell<i32> {
+        Cell::from_mut(&mut self.refs)
+    }
+
+    fn dispose(&'static mut self) {
+        // SAFETY: the blob and its bytes are on the C heap, and nothing refers to it any more.
+        unsafe {
+            garray::clear(&raw mut self.array);
+            crate::allocation::xfree(ptr::from_mut(self).cast());
+        }
+    }
+}
+
+impl Container for Blob {
+    #[inline]
+    fn payload(container: *mut Self) -> TypedPayload {
+        TypedPayload::Blob(container)
     }
 }
 
@@ -1529,29 +1550,6 @@ impl Dict {
         self.insert_named(key, hash_bytes(key), value)
     }
 
-    /// As [`Self::insert`], but the caller keeps its reference to a list or dictionary, and this
-    /// dictionary counts one of its own.
-    #[inline(always)]
-    pub fn add_owned(&mut self, key: &[u8], value: Value) -> bool {
-        match value.payload() {
-            // SAFETY: a list that is not null is live, and nothing else refers to it here.
-            TypedPayload::List(list) => {
-                if let Some(list) = unsafe { list.as_mut() } {
-                    list.refs += 1;
-                }
-            }
-            TypedPayload::Dict(dict) if ptr::eq(dict, self) => self.refs += 1,
-            // SAFETY: as a list; it is not `self`.
-            TypedPayload::Dict(dict) => {
-                if let Some(dict) = unsafe { dict.as_mut() } {
-                    dict.refs += 1;
-                }
-            }
-            _ => {}
-        }
-        self.insert(key, value)
-    }
-
     /// Adds a numeric entry (`key -> n`) to this dictionary.
     #[inline(always)]
     pub fn add_number(&mut self, key: &[u8], number: i64) -> bool {
@@ -1598,14 +1596,13 @@ impl Dict {
     /// Adds a list entry (`key -> list`) to this dictionary, which counts a reference to it.
     #[inline(always)]
     pub fn add_list(&mut self, key: &[u8], list: &mut List) -> bool {
-        list.refs += 1;
-        self.insert(key, Value::new(TypedPayload::List(list)))
+        self.insert(key, OwnedList::share(list).into())
     }
 
-    /// Adds a dictionary pointer entry (`key -> dict`) to this dictionary.
+    /// Adds a dictionary entry (`key -> dict`) to this dictionary, which counts a reference to it.
     #[inline(always)]
-    pub fn add_dict_ptr(&mut self, key: &[u8], dict: *mut Dict) -> bool {
-        self.add_owned(key, Value::new(TypedPayload::Dict(dict)))
+    pub fn add_dict(&mut self, key: &[u8], dict: &mut Dict) -> bool {
+        self.insert(key, OwnedDict::share(dict).into())
     }
 
     #[inline]
@@ -1760,21 +1757,30 @@ pub unsafe fn clear_value(tv: *mut Value) {
     }
 }
 impl Counted for List {
+    #[inline]
+    fn count(&mut self) -> &Cell<i32> {
+        Cell::from_mut(&mut self.refs)
+    }
+
+    #[inline]
+    fn dispose(&'static mut self) {
+        chain::release(self);
+    }
+}
+
+impl Container for List {
+    #[inline]
+    fn payload(container: *mut Self) -> TypedPayload {
+        TypedPayload::List(container)
+    }
+}
+
+impl Chained for List {
     const ON_C_HEAP: bool = false;
 
     #[inline]
     fn unreferenced() -> &'static mut Self {
         Self::alloc_new(0)
-    }
-
-    #[inline]
-    fn count(&mut self) -> &mut i32 {
-        &mut self.refs
-    }
-
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::List(container)
     }
 
     /// Each value leaves the list before it is released, so a release that looks at the list finds
@@ -1801,7 +1807,6 @@ impl Counted for List {
         &chain::LISTS
     }
 }
-pub use chain::unref as reovim_tv_list_unref;
 
 kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), {
     // SAFETY: raw union copying preserves padding/uninitialized inactive bytes and permits self-copy.
@@ -2059,8 +2064,7 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
             Some(ListSliceOp::Range(n1, n2)) => {
                 let l = List::slice((*tv).as_list(), n1, n2);
                 (*tv).clear();
-                l.refs += 1;
-                (*tv).set_payload(TypedPayload::List(l));
+                (*tv).set_payload(TypedPayload::List(OwnedList::share(l).into_raw()));
             }
             Some(ListSliceOp::Index(n1)) => {
                 let found = (*tv).as_list().and_then(|l| l.items.get(n1 as usize));
@@ -2253,21 +2257,30 @@ kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut 
     }
 });
 impl Counted for Dict {
+    #[inline]
+    fn count(&mut self) -> &Cell<i32> {
+        Cell::from_mut(&mut self.refs)
+    }
+
+    #[inline]
+    fn dispose(&'static mut self) {
+        chain::release(self);
+    }
+}
+
+impl Container for Dict {
+    #[inline]
+    fn payload(container: *mut Self) -> TypedPayload {
+        TypedPayload::Dict(container)
+    }
+}
+
+impl Chained for Dict {
     const ON_C_HEAP: bool = true;
 
     #[inline]
     fn unreferenced() -> &'static mut Self {
         Self::alloc_new(0)
-    }
-
-    #[inline]
-    fn count(&mut self) -> &mut i32 {
-        &mut self.refs
-    }
-
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::Dict(container)
     }
 
     fn release_items(&mut self) {
@@ -2316,10 +2329,9 @@ impl Counted for Dict {
         &chain::DICTS
     }
 }
-pub use chain::unref as reovim_tv_dict_unref;
 kernel!(dict_free, reovim_tv_dict_free, (d: *mut Dict) -> (), {
     // SAFETY: the caller gives up the live dictionary, so its last reference goes here.
-    unsafe { (*d).refs = 1; chain::unref(d); }
+    unsafe { (*d).refs = 1; drop(OwnedDict::from_raw(d)); }
 });
 kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
     // SAFETY: scope/function-name validation remains a host service before hash mutation.
@@ -2334,14 +2346,6 @@ pub unsafe fn blob_len(b: *const Blob) -> i32 {
     // SAFETY: nullable live blob, matching the host accessor.
     unsafe { b.as_ref().map_or(0, Blob::len) }
 }
-kernel!(blob_free, reovim_tv_blob_free, (b: *mut Blob) -> (), {
-    // SAFETY: owned byte buffer is released before the blob object.
-    unsafe { garray::clear(ptr::addr_of_mut!((*b).array)); crate::allocation::xfree(b.cast()); }
-});
-kernel_abi!(blob_unref, reovim_tv_blob_unref, (b: *mut Blob) -> (), {
-    // SAFETY: nullable blob; unlike list/dict this does not use the GC free guard.
-    unsafe { if !b.is_null() { (*b).refs -= 1; if (*b).refs <= 0 { blob_free(b); } } }
-});
 kernel_abi!(blob_equal, reovim_tv_blob_equal, (b1: *const Blob, b2: *const Blob) -> bool, {// SAFETY: empty/null equality is checked before either data pointer is dereferenced.
     unsafe {
         let len1 = blob_len(b1); let len2 = blob_len(b2);
@@ -2665,45 +2669,6 @@ impl FuncName {
     }
 }
 
-/// One counted reference to a live partial. The pointer is opaque, as that of a [`ListHandle`]: a
-/// callback is a field of structs that the `extern "C-unwind"` upcalls name.
-#[repr(transparent)]
-#[derive(Debug)]
-pub struct PartialRef(ptr::NonNull<c_void>);
-
-impl PartialRef {
-    /// Takes a new reference to `partial`; `None` for a null pointer.
-    ///
-    /// # Safety
-    /// A non-null `partial` is live.
-    pub unsafe fn retain(partial: *mut expr_types::Partial) -> Option<Self> {
-        // The count this borrowed handle does not hold is taken by `retained`.
-        ptr::NonNull::new(partial.cast()).map(|partial| Self(partial).retained())
-    }
-
-    fn partial(&self) -> &expr_types::Partial {
-        // SAFETY: the partial is live while `self` is (`retain`).
-        unsafe { self.0.cast().as_ref() }
-    }
-
-    pub fn retained(&self) -> Self {
-        let refs = &self.partial().refs;
-        refs.update(|refs| refs + 1);
-        Self(self.0)
-    }
-
-    pub fn as_ptr(&self) -> *mut expr_types::Partial {
-        self.0.as_ptr().cast()
-    }
-
-    /// The name of the function, when the partial is not a lambda.
-    pub fn function_name(&self) -> Option<&core::ffi::CStr> {
-        let name = self.partial().name;
-        // SAFETY: a partial's name is null or NUL-terminated and lives as long as the partial.
-        (!name.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(name.cast()) })
-    }
-}
-
 /// What an option, timer, autocommand, channel or watcher calls, with the reference it holds.
 /// The numbers are Neovim's `CallbackType`: zeroed memory is `None`. Dropping one does not give
 /// the reference back; the owner releases it (`callback_release`).
@@ -2713,7 +2678,7 @@ pub enum Callback {
     #[default]
     None = 0,
     Func(FuncName) = 1,
-    Partial(PartialRef) = 2,
+    Partial(ManuallyDrop<OwnedPartial>) = 2,
     Lua(i32) = crate::script::CALLBACK_LUA,
     Native(i32) = crate::script::CALLBACK_NATIVE,
 }
@@ -2877,18 +2842,7 @@ kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
     // SAFETY: container references are released before the separately allocated value itself.
     unsafe {
         if tv.is_null() { return; }
-        match (*tv).payload() {
-            TypedPayload::Partial(partial) => { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(partial.cast()); }
-            TypedPayload::Func(name) => {
-                if !name.is_null() { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(core::ffi::CStr::from_ptr(name.cast())); }
-                crate::allocation::xfree(name.cast());
-            }
-            TypedPayload::Text(text) => { crate::allocation::xfree(text.cast()); }
-            TypedPayload::Blob(blob) => blob_unref(blob),
-            TypedPayload::List(list) => chain::unref(list),
-            TypedPayload::Dict(dict) => chain::unref(dict),
-            _ => {}
-        }
+        (*tv).clear();
         crate::allocation::xfree(tv.cast());
     }
 });
@@ -2916,6 +2870,8 @@ pub mod arg_check;
 pub mod ex_command;
 
 pub mod expr_types;
+
+pub mod function;
 
 pub mod mbyte;
 
