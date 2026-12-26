@@ -94,16 +94,13 @@ pub(super) fn channel_error(err: ChannelError<'_>) {
         ChannelError::JobSpawn { name, errno } => {
             semsg_fmt(
                 reovim_base::errors::E_JOBSPAWN,
-                &[
-                    FormatArg::Str(UvError(errno).text()),
-                    FormatArg::Str(name.unwrap_or(c"")),
-                ],
+                &[FormatArg::Str(UvError(errno).text()), name.into()],
             );
         }
         ChannelError::DuplicateStreamKey { name, id } => {
             semsg_fmt(
                 reovim_base::errors::E_STREAMKEY,
-                &[FormatArg::Str(name.unwrap_or(c"")), FormatArg::Unsigned(id)],
+                &[name.into(), FormatArg::Unsigned(id)],
             );
         }
     }

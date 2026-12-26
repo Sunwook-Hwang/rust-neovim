@@ -209,11 +209,7 @@ fn validate_history_text(bytes: &[u8]) -> Result<(), Error> {
 fn error(id: Error, pos: u64, detail: Option<&CStr>) {
     let fmt = retired::parser_message(id as i32);
     if error_has_detail(id) {
-        let detail_cstr = detail.unwrap_or(c"");
-        report_semsg(
-            fmt,
-            &[FormatArg::Unsigned(pos), FormatArg::Str(detail_cstr)],
-        );
+        report_semsg(fmt, &[FormatArg::Unsigned(pos), detail.into()]);
     } else {
         report_semsg(fmt, &[FormatArg::Unsigned(pos)]);
     }

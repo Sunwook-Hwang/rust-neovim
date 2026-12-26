@@ -437,20 +437,12 @@ pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
     match kind {
         0 => verbose_enter(),
         1 => {
-            crate::message::smsg_fmt(
-                0,
-                c"Executing %s",
-                &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
-            );
+            crate::message::smsg_fmt(0, c"Executing %s", &[text.into()]);
         }
         2 => verbose_leave(),
         3 => verbose_enter_scroll(),
         4 => {
-            crate::message::smsg_fmt(
-                0,
-                c"autocommand %s",
-                &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
-            );
+            crate::message::smsg_fmt(0, c"autocommand %s", &[text.into()]);
             crate::message::msg_puts_bytes(b"\n");
         }
         5 => verbose_leave_scroll(),
@@ -527,11 +519,7 @@ pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {
     if kind == 0 {
         emsg_cstr(c"E217: Can't execute autocommands for ALL events");
     } else {
-        crate::message::smsg_fmt(
-            0,
-            c"No matching autocommands: %s",
-            &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
-        );
+        crate::message::smsg_fmt(0, c"No matching autocommands: %s", &[text.into()]);
     }
 }
 
