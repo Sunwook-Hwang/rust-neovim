@@ -249,11 +249,19 @@ unsafe extern "Rust" {
     /// Adds a line to history `kind`: `in_mapping`, `separator`.
     pub safe fn reovim_upcall_l5i_h_add(
         kind: N,
-        text: &[u8],
+        text: &core::ffi::CStr,
         length: usize,
         in_mapping: B,
         separator: u8,
     );
+    /// The next index of a history, where the line starts with a text when one is given.
+    pub safe fn reovim_upcall_l5i_h_step(
+        kind: N,
+        current: N,
+        start: N,
+        prefix: Option<&[u8]>,
+        next_match: B,
+    ) -> N;
     /// The line at an index of a history and the character that started the search.
     pub safe fn reovim_upcall_l5i_h_line(
         kind: N,
@@ -282,7 +290,12 @@ mod link_test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l5i_h_add(_: N, _: &[u8], _: usize, _: B, _: u8) {}
+    pub fn reovim_upcall_l5i_h_add(_: N, _: &core::ffi::CStr, _: usize, _: B, _: u8) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_h_step(_: N, _: N, start: N, _: Option<&[u8]>, _: B) -> N {
+        start
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_h_line(_: N, _: N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)> {

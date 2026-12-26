@@ -17,7 +17,7 @@ use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 
 #[repr(C)]
 #[derive(Clone, Copy)]

@@ -56,7 +56,7 @@ e!(safe
 e!(
     rust
     reovim_upcall_l5i_h_add,
-    (kind: N, text: &[u8],
+    (kind: N, text: &core::ffi::CStr,
     length: usize, in_mapping: B, separator: u8),
     crate::input::history::add(kind, text, length, in_mapping, separator)
 );
@@ -65,6 +65,12 @@ e!(
     reovim_upcall_l5i_h_line,
     (kind: N, index: N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)>,
     crate::input::history::line_at(kind, index)
+);
+e!(
+    rust
+    reovim_upcall_l5i_h_step,
+    (kind: N, current: N, start: N, prefix: Option<&[u8]>, next_match: B) -> N,
+    crate::input::history::step(kind, current, start, prefix, next_match)
 );
 e!(
     rust

@@ -9,7 +9,7 @@ use reovim_base::command_text::EnteredText;
 use reovim_base::expand::Expand;
 use std::{
     cell::{Cell, Ref, RefCell},
-    ffi::CString,
+    ffi::{CStr, CString},
     mem::ManuallyDrop,
     ops::Range,
     rc::Rc,
@@ -116,6 +116,15 @@ impl CommandLine {
         Ref::map(self.text.borrow(), |text| match text.as_deref() {
             Some([text @ .., _]) => text,
             _ => &[],
+        })
+    }
+
+    /// The text up to its first NUL; see [`CommandLine::text`].
+    pub(super) fn terminated_text(&self) -> Ref<'_, CStr> {
+        Ref::map(self.text.borrow(), |text| {
+            text.as_deref()
+                .and_then(|text| CStr::from_bytes_until_nul(text).ok())
+                .unwrap_or_default()
         })
     }
 

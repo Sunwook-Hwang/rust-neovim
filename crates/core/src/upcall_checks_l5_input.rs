@@ -7,6 +7,7 @@ type B = bool;
 type N = i32;
 type V = *mut c_void;
 type U = *const u8;
+type P = Option<&'static [u8]>;
 macro_rules! c {
     ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
         const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
@@ -176,7 +177,7 @@ c!(reovim_upcall_l5i_os_input_start, ());
 
 /// B6 downcalls defined in `reovim_edit::upcall_exports`.
 mod b6 {
-    use super::{B, N, V};
+    use super::{B, N, P, V};
     use crate::upcalls_l5_input as decls;
     use reovim_edit::upcall_exports as defs;
     c!(reovim_upcall_l5i_nm_op_pending, () -> B);
@@ -186,7 +187,8 @@ mod b6 {
     c!(reovim_upcall_l5i_tui_bg_query_timeout, (V));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);
-    c!(reovim_upcall_l5i_h_add, rust (N, &[u8], usize, B, u8) -> ());
+    c!(reovim_upcall_l5i_h_add, rust (N, &core::ffi::CStr, usize, B, u8) -> ());
+    c!(reovim_upcall_l5i_h_step, rust (N, N, N, P, B) -> N);
     c!(reovim_upcall_l5i_h_line, rust (N, N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)>);
 }
 c!(reovim_upcall_l5i_buf_insert_typeahead, rust (&[u8], i32, usize, bool, bool) -> bool);

@@ -4144,7 +4144,7 @@ pub use crate::options::reovim_magic_isset as magic_set;
 /// Makes `pat` the newest line of the search history, or adds its first `len` bytes when the history
 /// does not have it.
 pub fn history(pat: &core::ffi::CStr, len: usize) {
-    crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, pat.to_bytes(), len, true, 0);
+    crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, pat, len, true, 0);
 }
 /// The pattern compiled last as a message shows it.
 fn compiled_cstr(compiled: &Option<SharedText>) -> &core::ffi::CStr {

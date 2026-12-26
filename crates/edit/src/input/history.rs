@@ -187,7 +187,7 @@ struct Ring {
     /// Hashes of the lines: a hash that is not here proves that the line is new, so that adding it
     /// needs no walk through the ring. Hashes of deleted lines stay, they only cost a walk. `None`
     /// when not known.
-    hashes: Option<HashSet<u64>>,
+    hashes: Option<HashSet<u64, BuildHasherDefault<KeyHasher>>>,
 }
 
 impl Ring {
@@ -269,11 +269,11 @@ impl Ring {
     }
 
     /// Makes the line `text` the newest one when the ring has it.
-    fn renew(&mut self, text: &[u8], separator: u8, searches: bool) -> bool {
+    fn renew(&mut self, key: u64, text: &[u8], separator: u8, searches: bool) -> bool {
         let Some(newest) = self.newest else {
             return false;
         };
-        if !self.may_contain(line_hash(text, separator, searches), searches) {
+        if !self.may_contain(key, searches) {
             return false;
         }
         let mut index = newest;
@@ -301,12 +301,13 @@ impl Ring {
         true
     }
 
-    fn append(&mut self, text: Rc<CStr>, separator: u8, searches: bool) {
+    /// Adds a line whose [`line_hash`] is `key`.
+    fn append(&mut self, key: u64, text: Rc<CStr>, separator: u8) {
         let index = self
             .newest
             .map_or(0, |newest| ring_next(newest, self.length));
         if let Some(hashes) = &mut self.hashes {
-            hashes.insert(line_hash(text.to_bytes(), separator, searches));
+            hashes.insert(key);
         }
         self.newest = Some(index);
         self.number += 1;
@@ -400,6 +401,26 @@ fn with_ring<R>(kind: HistoryKind, f: impl FnOnce(&mut Ring) -> R) -> R {
     HISTORIES.with_borrow_mut(|histories| f(&mut histories.rings[kind.index()]))
 }
 
+/// The keys of the set are hashes already.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
+    }
+
+    fn write_u64(&mut self, key: u64) {
+        self.0 = key;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 fn line_hash(text: &[u8], separator: u8, searches: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
@@ -453,6 +474,65 @@ pub fn line_at(kind: i32, index: i32) -> Option<(Rc<CStr>, u8)> {
     })
 }
 
+/// The next index of history `kind` from `current`, whose line starts with `prefix` when there is
+/// one. The walk ends at `start`, where it began.
+pub fn step(kind: i32, current: i32, start: i32, prefix: Option<&[u8]>, next_match: bool) -> i32 {
+    let Some(kind) = HistoryKind::from_i32(kind) else {
+        return start;
+    };
+    with_ring(kind, |ring| {
+        let latest = ring.newest.map_or(-1, |index| index as i32);
+        let length = ring.length as i32;
+        let mut current = current;
+        loop {
+            let (next, stop) = advance_history_index(current, latest, length, start, next_match);
+            if stop {
+                return next;
+            }
+            let Some(line) = usize::try_from(next).ok().and_then(|next| ring.line(next)) else {
+                return start;
+            };
+            if next == start || prefix.is_none_or(|prefix| line.text.to_bytes().starts_with(prefix))
+            {
+                return next;
+            }
+            current = next;
+        }
+    })
+}
+
+/// Steps the circular command-line history index, returning `(next_index, should_stop)`.
+fn advance_history_index(
+    current: i32,
+    latest: i32,
+    length: i32,
+    fallback: i32,
+    next_match: bool,
+) -> (i32, bool) {
+    let next = if !next_match {
+        if current == length {
+            latest
+        } else if current == 0 && latest != length - 1 {
+            length - 1
+        } else if current != latest + 1 {
+            current - 1
+        } else {
+            return (fallback, true);
+        }
+    } else if current == latest || current == length {
+        return (length, true);
+    } else if current == length - 1 {
+        0
+    } else {
+        current + 1
+    };
+    if next < 0 {
+        (fallback, true)
+    } else {
+        (next, false)
+    }
+}
+
 /// The history of a command line that starts with `character`, -1 for none.
 pub fn kind_of_character(character: i32) -> i32 {
     history_type(character)
@@ -460,7 +540,7 @@ pub fn kind_of_character(character: i32) -> i32 {
 
 /// Makes the line `text` the newest one of history `kind`, or adds its first `length` bytes when the
 /// history does not have it. A search in a range (`1;//`) gives the last pattern with length zero.
-pub fn add(kind: i32, text: &[u8], length: usize, in_mapping: bool, separator: u8) {
+pub fn add(kind: i32, line: &CStr, length: usize, in_mapping: bool, separator: u8) {
     debug_assert_ne!(kind, -2);
     let Some(kind) = HistoryKind::from_i32(kind) else {
         return;
@@ -471,7 +551,7 @@ pub fn add(kind: i32, text: &[u8], length: usize, in_mapping: bool, separator: u
     {
         return;
     }
-    let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
+    let text = line.to_bytes();
     HISTORIES.with_borrow_mut(|histories| {
         let ring = &mut histories.rings[kind.index()];
         let tick = reovim_base::editor_globals::maptick();
@@ -485,16 +565,18 @@ pub fn add(kind: i32, text: &[u8], length: usize, in_mapping: bool, separator: u
             }
             histories.last_mapping_tick = -1;
         }
-        if ring.renew(text, separator, searches) {
+        let mut key = line_hash(text, separator, searches);
+        if ring.renew(key, text, separator, searches) {
             return;
         }
-        ring.append(
-            CString::new(&text[..length.min(text.len())])
-                .unwrap_or_default()
-                .into(),
-            separator,
-            searches,
-        );
+        let line = match text.get(..length) {
+            Some(kept) if length < text.len() => {
+                key = line_hash(kept, separator, searches);
+                CString::new(kept).unwrap_or_default().into()
+            }
+            _ => line.into(),
+        };
+        ring.append(key, line, separator);
         if searches && in_mapping {
             histories.last_mapping_tick = tick;
         }
@@ -561,7 +643,7 @@ fn clear(kind: HistoryKind) -> bool {
             ring.places = Vec::new();
             ring.newest = None;
             ring.number = 0;
-            ring.hashes = Some(HashSet::new());
+            ring.hashes = Some(HashSet::default());
         });
         true
     }
@@ -644,12 +726,21 @@ pub fn histadd(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let mut buffer = [0; 65];
-    let text = text_argument(args.get(1), &mut buffer).unwrap_or_default();
-    if text.is_empty() {
+    let item = args.get(1);
+    let bytes = text_argument(item, &mut buffer).unwrap_or_default();
+    if bytes.is_empty() {
         return;
     }
     init();
-    add(kind.as_i32(), text, text.len(), false, 0);
+    let number;
+    let text = match item.filter(|item| item.kind == 2).and_then(Value::as_text) {
+        Some(text) => text,
+        None => {
+            number = CString::new(bytes).unwrap_or_default();
+            &number
+        }
+    };
+    add(kind.as_i32(), text, bytes.len(), false, 0);
     ret.set_number(1);
 }
 
@@ -981,7 +1072,7 @@ mod tests {
         let mut last = ring(3, 0, &[7]);
         last.delete(0, 0);
         assert_eq!((last.newest, last.find(-1)), (Some(2), None));
-        last.append(c"next".into(), 0, false);
+        last.append(line_hash(b"next", 0, false), c"next".into(), 0);
         assert_eq!(last.newest, Some(0));
     }
 
@@ -989,15 +1080,25 @@ mod tests {
     fn an_old_line_becomes_the_newest_one() {
         let mut ring = ring(3, 2, &[1, 2, 3]);
         ring.number = 3;
-        assert!(!ring.renew(b"4", 0, false));
-        assert!(ring.renew(b"1", 0, false));
+        assert!(!ring.renew(line_hash(b"4", 0, false), b"4", 0, false));
+        assert!(ring.renew(line_hash(b"1", 0, false), b"1", 0, false));
         assert_eq!(numbers(&ring), [2, 3, 4]);
         assert_eq!(ring.line(2).map(|line| &*line.text), Some(c"1"));
-        ring.append(c"4".into(), 0, false);
+        ring.append(line_hash(b"4", 0, false), c"4".into(), 0);
         assert_eq!((numbers(&ring), ring.newest), (vec![5, 3, 4], Some(0)));
-        assert!(ring.renew(b"4", 0, false));
+        assert!(ring.renew(line_hash(b"4", 0, false), b"4", 0, false));
         // The separator counts for searches only.
-        assert!(!ring.renew(b"4", b'/', true));
+        assert!(!ring.renew(line_hash(b"4", b'/', true), b"4", b'/', true));
+    }
+
+    #[test]
+    fn a_step_goes_around_the_ring_and_stops_at_its_ends() {
+        assert_eq!(advance_history_index(5, 4, 5, 5, false), (4, false));
+        assert_eq!(advance_history_index(0, 2, 5, 0, false), (4, false));
+        assert_eq!(advance_history_index(3, 2, 5, 9, false), (9, true));
+        assert_eq!(advance_history_index(4, 4, 5, 0, true), (5, true));
+        assert_eq!(advance_history_index(4, 1, 5, 0, true), (0, false));
+        assert_eq!(advance_history_index(2, 1, 5, 0, true), (3, false));
     }
 
     #[test]

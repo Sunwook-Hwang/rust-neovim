@@ -211,6 +211,7 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_len as cmdline_history_length;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_line as cmdline_history_line;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_newest as cmdline_history_newest;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_step as cmdline_history_step;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as cmdline_paste_breakcheck;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste as cmdline_register_paste;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr as cmdline_expression_register;

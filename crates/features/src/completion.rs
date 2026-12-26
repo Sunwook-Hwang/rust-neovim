@@ -3753,57 +3753,16 @@ fn command_prefix_equal(left: &[u8], right: &[u8], length: usize) -> bool {
     let n_right = right.len().min(length);
     n_left == n_right && left[..n_left] == right[..n_right]
 }
-/// Steps the circular command-line history index, returning `(next_index, should_stop)`.
-pub(crate) fn advance_history_index(
-    current: i32,
-    latest: i32,
-    length: i32,
-    fallback: i32,
-    next_match: bool,
-) -> (i32, bool) {
-    let next = if !next_match {
-        if current == length {
-            latest
-        } else if current == 0 && latest != length - 1 {
-            length - 1
-        } else if current != latest + 1 {
-            current - 1
-        } else {
-            return (fallback, true);
-        }
-    } else if current == latest || current == length {
-        return (length, true);
-    } else if current == length - 1 {
-        0
-    } else {
-        current + 1
-    };
-    if next < 0 {
-        (fallback, true)
-    } else {
-        (next, false)
-    }
-}
-
 safe_export!(reovim_command_line_next_histidx, (state:*mut c_void,next_match:bool) -> (), {
-    loop {
-        let kind=state_load::<i32>(state,15);
-        let length=crate::options::host::cmdline_history_length();
-        let latest = crate::options::host::cmdline_history_newest(kind);
-        let current=state_field::<i32>(state,13);
-        let (next, stop) = advance_history_index(*current, latest, length, state_load(state,14), next_match);
-        *current = next;
-        if stop { break; }
-        let Some((text,_))=crate::options::host::cmdline_history_line(kind,*current) else { *current=state_load(state,14);break; };
-        let key=state_load::<i32>(state,3);
-        if (key!= *crate::options::host::cmdline_history_keys() && key!= *crate::options::host::cmdline_history_keys().add(1))
-            || *current==state_load::<i32>(state,14)
-            || command_prefix_equal(
-                text.to_bytes(),
-                bytes(state_load::<*const u8>(state, 16)),
-                state_load::<i32>(state, 17) as usize,
-            ) { break; }
-    }
+    let kind=state_load::<i32>(state,15);
+    let start=state_load::<i32>(state,14);
+    let key=state_load::<i32>(state,3);
+    // <Up> and <Down> look for a line that starts with the typed text.
+    let prefix=(key== *crate::options::host::cmdline_history_keys() || key== *crate::options::host::cmdline_history_keys().add(1))
+        .then(|| bytes(state_load::<*const u8>(state, 16)))
+        .map(|text| &text[..text.len().min(state_load::<i32>(state, 17) as usize)]);
+    let current=state_field::<i32>(state,13);
+    *current=crate::options::host::cmdline_history_step(kind,*current,start,prefix,next_match);
 });
 /// Rewrites unescaped search history delimiters from `old_sep` to `new_sep`, escaping unescaped `new_sep`.
 pub(crate) fn rewrite_search_history_delimiters(text: &[u8], old_sep: u8, new_sep: u8) -> Vec<u8> {
@@ -5733,7 +5692,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
         if line.is_active() {
             let history=state_load::<i32>(state,15);let length=line.length.get();
             if history!=constants[0] && length!=0 && first!=0 && (state_load::<bool>(state,4) || history==constants[1]) {
-                crate::options::host::cmdline_history_add(history,&line.text(),length as usize,true,if history==constants[1] { first as u8 } else { 0 });
+                crate::options::host::cmdline_history_add(history,&line.terminated_text(),length as usize,true,if history==constants[1] { first as u8 } else { 0 });
                 if first==b':' as i32 { let text=line.text()[..length as usize].split(|&byte| byte==0).next().and_then(|text| CString::new(text).ok());reovim_base::editor_globals::NEW_LAST_CMDLINE.replace(text); }
             }
             if state_load::<bool>(state,18) { reovim_abandon_cmdline(&line); }
@@ -6296,19 +6255,12 @@ mod context_parse_tests {
     }
 
     #[test]
-    fn wildcard_tilde_and_history_index_helpers() {
+    fn wildcard_tilde_helper() {
         assert!(!is_tilde_user_pattern(b""));
         assert!(!is_tilde_user_pattern(b"~"));
         assert!(!is_tilde_user_pattern(b"~/dir"));
         assert!(!is_tilde_user_pattern(b"user"));
         assert!(is_tilde_user_pattern(b"~alice"));
-
-        assert_eq!(advance_history_index(5, 4, 5, 5, false), (4, false));
-        assert_eq!(advance_history_index(0, 2, 5, 0, false), (4, false));
-        assert_eq!(advance_history_index(3, 2, 5, 9, false), (9, true));
-        assert_eq!(advance_history_index(4, 4, 5, 0, true), (5, true));
-        assert_eq!(advance_history_index(4, 1, 5, 0, true), (0, false));
-        assert_eq!(advance_history_index(2, 1, 5, 0, true), (3, false));
     }
 
     #[test]
