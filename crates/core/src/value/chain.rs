@@ -29,6 +29,9 @@ impl<T> Links<T> {
 pub trait Counted: Sized + 'static {
     /// Makes an empty container that nothing refers to yet.
     fn unreferenced() -> &'static mut Self;
+    /// Whether these containers are on the C heap. mimalloc gives an empty page back to the system at
+    /// once, so thousands of big containers that come and go would fault their pages in each time.
+    const ON_C_HEAP: bool;
     /// The number of references to this container.
     fn count(&mut self) -> &mut i32;
     /// What a value that refers to this container holds.
@@ -50,8 +53,17 @@ impl<T: Counted> Chain<T> {
 
     /// Puts a new container in front.
     #[inline]
-    pub(super) fn add(&self, container: Box<T>) -> &'static mut T {
-        let container = Box::leak(container);
+    pub(super) fn add(&self, container: T) -> &'static mut T {
+        let container = if T::ON_C_HEAP {
+            let place = crate::allocation::xmalloc(size_of::<T>()).cast::<T>();
+            // SAFETY: the memory is new and big enough, and aligned for any type of C.
+            unsafe {
+                place.write(container);
+                &mut *place
+            }
+        } else {
+            Box::leak(Box::new(container))
+        };
         let next = self.0.load(Ordering::Relaxed);
         container.links().next = next;
         // SAFETY: what is on a chain is live.
@@ -76,16 +88,14 @@ impl<T: Counted> Chain<T> {
     /// Frees the containers that `is_gone` tells, which are empty.
     fn free_where(&self, is_gone: impl Fn(&T) -> bool) {
         for container in self.iter().filter(|container| is_gone(container)) {
-            leave_chain(container);
-            // SAFETY: `add` got the container from a box, and only containers that are gone too
-            // still have its address.
-            drop(unsafe { Box::from_raw(container) });
+            free(container);
         }
     }
 }
 
-/// Takes an empty container from its chain, before it is freed.
-fn leave_chain<T: Counted>(container: &mut T) {
+/// Takes an empty container from its chain and frees it. Only containers that go too may still have
+/// its address.
+fn free<T: Counted>(container: &'static mut T) {
     let Links { next, prev } = *container.links();
     // SAFETY: the neighbours on a chain are live.
     let (behind, before) = unsafe { (next.as_mut(), prev.as_mut()) };
@@ -97,6 +107,15 @@ fn leave_chain<T: Counted>(container: &mut T) {
         behind.links().prev = prev;
     }
     clear_lua(container.lua_ref());
+    // SAFETY: every container is made by `add`, which put it where it is now taken from.
+    unsafe {
+        if T::ON_C_HEAP {
+            ptr::drop_in_place(container);
+            crate::allocation::xfree(ptr::from_mut(container).cast());
+        } else {
+            drop(Box::from_raw(container));
+        }
+    }
 }
 
 /// Gives back one reference to `container`, which is freed with the last one.
@@ -105,8 +124,7 @@ fn leave_chain<T: Counted>(container: &mut T) {
 /// `container` is null or live, and the caller has a reference to it and gives that up.
 #[inline]
 pub unsafe fn unref<T: Counted>(container: *mut T) {
-    // SAFETY: the container is live until its last reference is given up here, and `add` got it from
-    // a box.
+    // SAFETY: the container is live until its last reference is given up here.
     unsafe {
         let Some(live) = container.as_mut() else {
             return;
@@ -116,8 +134,7 @@ pub unsafe fn unref<T: Counted>(container: *mut T) {
             return;
         }
         live.release_items();
-        leave_chain(live);
-        drop(Box::from_raw(container));
+        free(live);
     }
 }
 

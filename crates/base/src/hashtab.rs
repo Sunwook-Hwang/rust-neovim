@@ -210,6 +210,13 @@ impl HashTable {
     #[inline]
     pub fn start(&mut self) {
         *self = Self::EMPTY;
+        self.use_own_slots();
+    }
+
+    /// Makes a table that is still [`Self::EMPTY`] use its own 16 slots, now that it is where it
+    /// stays.
+    #[inline]
+    pub fn use_own_slots(&mut self) {
         self.array = self.smallarray.as_mut_ptr();
         self.mask = self.smallarray.len() - 1;
     }

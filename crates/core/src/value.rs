@@ -1192,11 +1192,11 @@ impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
     #[inline]
     pub fn alloc_new(len: isize) -> &'static mut Self {
-        chain::LISTS.add(Box::new(Self {
+        chain::LISTS.add(Self {
             items: ListItems::with_capacity(len),
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::default()
-        }))
+        })
     }
 
     /// Initializes static list storage without registering it for GC freeing.
@@ -1433,12 +1433,12 @@ impl Dict {
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> &'static mut Self {
-        let dict = chain::DICTS.add(Box::new(Self {
+        let dict = chain::DICTS.add(Self {
             refs,
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::EMPTY
-        }));
-        dict.table.start();
+        });
+        dict.table.use_own_slots();
         let watchers = &raw mut dict.watchers;
         dict.watchers = Queue {
             next: watchers,
@@ -1760,6 +1760,8 @@ pub unsafe fn clear_value(tv: *mut Value) {
     }
 }
 impl Counted for List {
+    const ON_C_HEAP: bool = false;
+
     #[inline]
     fn unreferenced() -> &'static mut Self {
         Self::alloc_new(0)
@@ -2251,6 +2253,8 @@ kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut 
     }
 });
 impl Counted for Dict {
+    const ON_C_HEAP: bool = true;
+
     #[inline]
     fn unreferenced() -> &'static mut Self {
         Self::alloc_new(0)
