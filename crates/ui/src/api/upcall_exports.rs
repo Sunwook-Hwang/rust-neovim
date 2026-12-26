@@ -19,6 +19,12 @@ use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
 use reovim_state::typed_refs::LiveBuffer;
 macro_rules! upcall_export {
+    ($name:ident, rust ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
     ($name:ident, safe, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(clippy::too_many_arguments)]
@@ -43,12 +49,20 @@ macro_rules! upcall_export {
         }
     };
 }
-upcall_export!(reovim_upcall_l6a_reovim_api_buffer_collect_native, safe, (b: LiveBuffer<'_>, n: usize, start: i32, arena: Option<&mut Arena>) -> Array, super::buffer::collect(b, n, start, arena));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_buffer_collect_native,
+    rust(b: LiveBuffer<'_>, n: usize, start: i32, arena: Option<&mut Arena>) -> Array,
+    super::buffer::collect(b, n, start, arena)
+);
 upcall_export!(reovim_upcall_l6a_call_script_ref, (engine: ScriptEngine, id: i32, count: i32, args: *mut Value, result: *mut Value), super::converter::call_script_ref(engine, id, if count > 0 && !args.is_null() { core::slice::from_raw_parts_mut(args, count as usize) } else { &mut [] }, result.as_mut()));
 upcall_export!(reovim_upcall_l6a_entry_object_to_vim, (o: Object, tv: *mut Value, _err: *mut Error), { let mut o = o; super::converter::object_to_vim(&mut o, &mut *tv, false) });
 upcall_export!(reovim_upcall_l6a_reovim_api_object_to_vim_native, (o: Object, tv: *mut Value, _err: *mut Error), { let mut o = o; super::converter::object_to_vim(&mut o, &mut *tv, false) });
 upcall_export!(reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native, (o: *mut Object, tv: *mut Value, take: bool, _err: *mut Error), super::converter::object_to_vim(&mut *o, &mut *tv, take));
-upcall_export!(reovim_upcall_l6a_reovim_api_vim_to_object_native, safe, (tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object, super::converter::vim_to_object(tv, arena, reuse));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_vim_to_object_native,
+    rust(tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object,
+    super::converter::vim_to_object(tv, arena, reuse)
+);
 upcall_export!(reovim_upcall_l6a_reovim_api_dispatch_native, (name: *const u8, n: usize, err: *mut Error) -> Handler, super::dispatch::reovim_api_dispatch_native(name, n, err));
 upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, safe, () -> i32, super::extmark::create_anonymous_namespace());
 upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, (name: String) -> i64, super::extmark::create_namespace(name));

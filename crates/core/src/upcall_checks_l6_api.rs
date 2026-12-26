@@ -23,6 +23,12 @@ type E = *mut Error;
 type A = *mut Arena;
 type T = *mut Value;
 macro_rules! check_upcall_l6a {
+    ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: fn($($arg),*) -> $ret = decls::$name;
+            let _: fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
@@ -38,7 +44,7 @@ macro_rules! check_upcall_l6a {
 }
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_buffer_collect_native,
-    (LiveBuffer<'_>, usize, i32, Option<&mut Arena>) -> Array
+    rust(LiveBuffer<'_>, usize, i32, Option<&mut Arena>) -> Array
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_call_script_ref,
@@ -53,7 +59,10 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native,
     (*mut Object, T, bool, E)
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_vim_to_object_native, (&mut Value, Option<&mut Arena>, bool) -> Object);
+check_upcall_l6a!(
+    reovim_upcall_l6a_reovim_api_vim_to_object_native,
+    rust(&mut Value, Option<&mut Arena>, bool) -> Object
+);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, (*const u8, usize, E) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
