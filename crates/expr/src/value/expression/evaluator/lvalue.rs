@@ -308,15 +308,7 @@ impl OwnedValue {
     /// A copy of `value`; that of a container is a counted reference to it.
     #[inline]
     pub(super) fn copy_of(value: &Value) -> Self {
-        if matches!(value.kind, STRING | FUNC | PARTIAL) {
-            let mut copy = Self::empty();
-            value.clone_into(copy.as_mut());
-            return copy;
-        }
-        if let Some(count) = reference_count(value) {
-            count.set(count.get() + 1);
-        }
-        Self(Value { lock: 0, ..*value })
+        Self(value.duplicate())
     }
 }
 

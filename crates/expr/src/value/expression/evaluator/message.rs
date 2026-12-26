@@ -24,7 +24,6 @@ pub(crate) const fn is_ex_arg_end(byte: u8) -> bool {
 
 /// Shows one value of `:echo` or `:echon`.
 fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut bool) {
-    let text = parser::encode_owned(value, true);
     if first {
         hosts::msg_ext_set_append(!with_spaces);
         hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echo);
@@ -37,6 +36,8 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
     } else if with_spaces {
         crate::message::msg_puts_hl_bytes(b" ", hosts::echo_hl_id_get(), false);
     }
+    // After the message has begun: an error about the value comes on the line below.
+    let text = parser::encode_owned(value, true);
     // SAFETY: `text` is NUL-terminated and `clear` is writable; runs on the editor main thread.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(

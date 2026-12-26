@@ -350,7 +350,7 @@ unsafe fn encode_one(
                 lua.push_bytes(bytes);
             }
             _ => {
-                super::converter_retired::internal_error(c"convert_one_value_to_lua()");
+                super::converter_retired::internal_error(c"_typval_encode_lua_convert_one_value()");
                 return false;
             }
         }

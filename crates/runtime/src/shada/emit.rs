@@ -9,10 +9,7 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     environment::identity::os_get_pid,
     event::packer::Buffer as Packer,
-    value::{
-        Value, abi_types::Mark as EditorMark, control::clear::tv_clear, tv_copy,
-        window::frame::direct::buflist_findnr,
-    },
+    value::{Value, abi_types::Mark as EditorMark, tv_copy, window::frame::direct::buflist_findnr},
 };
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, buf, win};
@@ -225,7 +222,7 @@ fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -> bool 
                 };
                 let status = reovim_shada_pack_entry(out, &mut e, limit);
                 if let EntryData::Variable(var) = &mut e.data {
-                    tv_clear(&raw mut var.value);
+                    var.value.clear();
                 }
                 if status == 2 {
                     return false;

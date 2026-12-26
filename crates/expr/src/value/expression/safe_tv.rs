@@ -200,13 +200,7 @@ pub(crate) fn clear_val(tv: &mut Value) {
 /// Copies `from` into `to` without transferring lock bits (clearing scalar fast-path).
 #[inline(always)]
 pub(crate) fn copy_temporary(from: &Value, to: &mut Value) {
-    if let Some(snapshot) = from.scalar_snapshot()
-        && !matches!(snapshot, ScalarSnapshot::NullContainer(_))
-    {
-        *to = Value::from_scalar(snapshot, 0);
-    } else {
-        from.clone_into(to);
-    }
+    from.clone_into(to);
 }
 
 /// Safe equality check over two borrowed `Value`s (`tv_equal`).

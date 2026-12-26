@@ -390,8 +390,8 @@ pub unsafe extern "C" fn f_values(argvars: *mut Value, rettv: *mut Value, _fptr:
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
     // SAFETY: Caller guarantees `value` is a valid `Value` pointer or null.
-    unsafe {
-        super::control::clear::reovim_value_clear_full(value);
+    if let Some(value) = unsafe { value.as_mut() } {
+        value.clear();
     }
 }
 val_entry!("tv_free", entry_tv_free, reovim_tv_free, (tv: *mut Value) -> ());

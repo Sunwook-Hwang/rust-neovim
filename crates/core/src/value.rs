@@ -355,8 +355,7 @@ impl Value {
     #[inline]
     pub fn clear(&mut self) {
         if !clear_scalar_ref(self) {
-            // SAFETY: `self` is a live, exclusively accessible `Value` on the editor main thread.
-            unsafe { crate::value::typval_retired::entry_tv_clear(self) };
+            control::clear::release_payload(self);
         }
     }
 

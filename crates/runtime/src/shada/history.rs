@@ -1,11 +1,7 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
 use crate::value::TypedPayload;
-use crate::{
-    decoration::ApiDict,
-    value::abi_types::HistoryEntry,
-    value::{Value, control::clear::tv_clear},
-};
+use crate::{decoration::ApiDict, value::Value, value::abi_types::HistoryEntry};
 use core::{
     hash::{BuildHasherDefault, Hasher},
     mem,
@@ -253,7 +249,7 @@ impl Drop for Entry {
                 EntryData::Register(_) => {}
                 EntryData::Variable(v) => {
                     xfree(v.name.cast());
-                    tv_clear(&raw mut v.value);
+                    v.value.clear();
                 }
                 EntryData::GlobalMark(m)
                 | EntryData::Jump(m)

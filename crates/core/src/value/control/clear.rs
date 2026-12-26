@@ -145,17 +145,11 @@ fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
     true
 }
 
-/// Releases an item of a container. False for a value that no container may hold.
-fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) -> bool {
-    if value.kind == UNKNOWN {
-        // Only the top level may be unknown, and does not get here.
-        crate::message::internal_error(c"_typval_encode_nothing_convert_one_value()");
-        return false;
-    }
+/// Releases an item of a container.
+fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
     if !clear_scalar_ref(value) && !release_at_once(value, Some(copy_id)) {
         release(stack, value, copy_id);
     }
-    true
 }
 
 /// Releases what `value` holds, which [`release_at_once`] left, or pushes the frame that will.
@@ -200,36 +194,27 @@ fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
     value.lock = 0;
 }
 
-/// # Safety
-/// Value owns its Native references, and host callbacks/allocator remain live
-/// throughout release. Container graph may contain shared or cyclic references.
-pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
-    // SAFETY: Caller guarantees `value` is null or a live exclusively accessible `Value`
-    // whose container graph is owned on the editor main thread.
-    let Some(value) = (unsafe { value.as_mut() }) else {
-        return 1;
-    };
-    if clear_scalar_ref(value) || release_at_once(value, None) {
-        return 1;
+/// Releases what `value`, which is no scalar, refers to. The value keeps its kind and is empty.
+#[inline(never)]
+pub(in crate::value) fn release_payload(value: &mut Value) {
+    if !release_at_once(value, None) {
+        let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
+        release_graph(value, copy_id);
     }
-    let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
-    i32::from(release_graph(value, copy_id))
 }
 
 /// Releases `value` and what only it refers to. On its own, so that the release of a number or of
 /// a shared container, which is most of them, does not pay for the frame of the loop.
 #[inline(never)]
-fn release_graph(value: &mut Value, copy_id: i32) -> bool {
+fn release_graph(value: &mut Value, copy_id: i32) {
     let mut stack = Vec::new();
     release(&mut stack, value, copy_id);
-    let mut ok = true;
+    // What a failed call left in a container has no kind. It is reported once.
+    let mut reported = false;
     // SAFETY: every frame has a reference to its container, so the container and the items that the
     // frame points to live until the frame ends.
     unsafe {
-        while ok {
-            let Some(frame) = stack.last_mut() else {
-                break;
-            };
+        while let Some(frame) = stack.last_mut() {
             let mut arg;
             let leaf = match frame {
                 ClearFrame::Dict {
@@ -316,16 +301,16 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                 }
             };
             // Frame borrow is dropped before calling `one` so `stack` may reallocate freely.
-            ok = one(&mut stack, &mut *leaf, copy_id);
+            if (*leaf).kind == UNKNOWN {
+                if !core::mem::replace(&mut reported, true) {
+                    let place = c"_typval_encode_nothing_convert_one_value()";
+                    crate::message::internal_error(place);
+                }
+                continue;
+            }
+            one(&mut stack, &mut *leaf, copy_id);
         }
     }
-    ok
-}
-
-pub unsafe fn tv_clear(value: *mut Value) {
-    // SAFETY: Caller guarantees `value` is null or a valid owned `Value`.
-    let result = unsafe { reovim_value_clear_full(value) };
-    debug_assert_eq!(result, 1);
 }
 
 #[cfg(test)]

@@ -366,8 +366,8 @@ unsafe fn call_compare(info: *mut SortInfo, fill: impl FnOnce(&mut [Value; 3])) 
             argv.as_mut_ptr(),
             &mut execution,
         );
-        crate::value::typval_retired::entry_tv_clear(&mut argv[0]);
-        crate::value::typval_retired::entry_tv_clear(&mut argv[1]);
+        argv[0].clear();
+        argv[1].clear();
         let mut result = 0;
         if status == 0 {
             (*info).error = true;
@@ -378,7 +378,7 @@ unsafe fn call_compare(info: *mut SortInfo, fill: impl FnOnce(&mut [Value; 3])) 
         if (*info).error {
             result = crate::value::typval_retired::ctrl_hf::compare_fail();
         }
-        crate::value::typval_retired::entry_tv_clear(&mut value);
+        value.clear();
         result
     }
 }
@@ -663,5 +663,3 @@ support!(reovim_value_string_buffer,(value:*const Value,buffer:*mut u8)->*const 
 });
 
 pub mod clear;
-
-pub use clear::reovim_value_clear_full;

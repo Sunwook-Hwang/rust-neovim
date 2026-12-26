@@ -25,7 +25,6 @@ pub(super) struct Layout {
     pub(super) timestamp: usize,
     pub(super) reg_index: fn(i32) -> i32,
 }
-use crate::value::control::clear::tv_clear;
 use reovim_state::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 /// Iterate global variables matching `flavour`, passing each `(name, copied_value)` to `f`.
@@ -44,7 +43,7 @@ pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) 
             let mut val = empty_value();
             tv_copy(&raw const (*item).value, &raw mut val);
             let keep_going = f(CStr::from_ptr(key.cast()), &val);
-            tv_clear(&raw mut val);
+            val.clear();
             if !keep_going {
                 return false;
             }

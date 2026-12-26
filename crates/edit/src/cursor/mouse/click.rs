@@ -55,7 +55,7 @@ fn click(function: &CStr, id: i32, button: i32) {
             args.as_mut_ptr(),
             &mut ret,
         );
-        crate::value::control::reovim_value_clear_full(&mut ret);
+        ret.clear();
         with_mouse_state(|s| s.got_click = false);
     }
 }

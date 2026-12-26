@@ -1704,8 +1704,7 @@ fn console_bytes(bytes: &[u8]) {
                 &mut argument,
                 &mut result,
             );
-            let cleared = crate::value::control::reovim_value_clear_full(&mut result);
-            debug_assert_eq!(cleared, 1);
+            result.clear();
             return;
         }
         let mut pos = 0usize;

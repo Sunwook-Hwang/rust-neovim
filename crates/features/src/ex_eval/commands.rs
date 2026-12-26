@@ -50,7 +50,7 @@ pub fn reovim_ex_eval(command: &mut ExCommand<'_>) {
             &mut context,
         ) == 1
         {
-            crate::value::control::clear::reovim_value_clear_full(&mut value);
+            value.clear();
         }
     }
 }

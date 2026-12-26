@@ -2564,12 +2564,9 @@ fn encode_result(tv: &mut Value, len: Option<&mut usize>, kind: EncodeKind) -> *
             EncodeKind::Json => c"encode_tv2json() argument",
         };
         let result = encoding::encode_garray(&mut array.0, tv, label, kind as i32);
-        if kind == EncodeKind::Json {
-            if result == 0 {
-                array.clear();
-            }
-        } else {
-            debug_assert_eq!(result, 1);
+        // A value that a failed call left has no text. Only json_encode() then gives up the rest too.
+        if kind == EncodeKind::Json && result == 0 {
+            array.clear();
         }
     }
     if kind != EncodeKind::Echo {
