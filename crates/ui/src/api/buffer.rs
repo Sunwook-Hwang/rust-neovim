@@ -202,27 +202,32 @@ pub trait LineTable {
     fn store(&mut self, index: i32, line: &[u8]);
 }
 
-/// The table of the calling script.
-pub struct ScriptLines<'a>(pub &'a mut dyn LineTable);
+/// The caller has no table: it gets its lines as an array.
+pub enum NoTable {}
 
-enum LineSink<'a> {
-    Script(&'a mut dyn LineTable),
+impl LineTable for NoTable {
+    fn start(&mut self, _: usize) {
+        match *self {}
+    }
+    fn store(&mut self, _: i32, _: &[u8]) {
+        match *self {}
+    }
+}
+
+enum LineSink<'a, T> {
+    Script(&'a mut T),
     Array(helpers::Slots<Object>),
     Single(&'a mut String),
 }
 
-impl<'a> LineSink<'a> {
+impl<'a, T: LineTable> LineSink<'a, T> {
     /// Room for `size` lines: in the table of the calling script, or an array when there is none.
-    fn with_room(
-        script: Option<&'a mut ScriptLines<'_>>,
-        size: usize,
-        arena: Option<&mut Arena>,
-    ) -> Self {
-        let Some(ScriptLines(table)) = script else {
+    fn with_room(script: Option<&'a mut T>, size: usize, arena: Option<&mut Arena>) -> Self {
+        let Some(table) = script else {
             return Self::Array(helpers::Slots::objects(arena, size));
         };
         table.start(size);
-        Self::Script(&mut **table)
+        Self::Script(table)
     }
 
     /// The lines of an array sink; the others gave theirs to their owner.
@@ -304,8 +309,8 @@ fn with_replaced_line<R>(src: &[u8], first: usize, use_line: impl FnOnce(&[u8]) 
     use_line(dst)
 }
 
-fn push_line(
-    sink: &mut LineSink<'_>,
+fn push_line<T: LineTable>(
+    sink: &mut LineSink<'_, T>,
     line: &[u8],
     idx: i32,
     replace: bool,
@@ -338,13 +343,13 @@ fn push_line(
     }
 }
 
-fn collect_into(
+fn collect_into<T: LineTable>(
     b: BufferRef,
     n: usize,
     start: i32,
     idx: i32,
     replace: bool,
-    sink: &mut LineSink<'_>,
+    sink: &mut LineSink<'_, T>,
     mut arena: Option<&mut Arena>,
 ) {
     let raw_b = b.as_ptr();
@@ -376,7 +381,7 @@ fn collect_into(
 
 /// `n` lines of `b` from line `start` on, as strings in `arena`; a line break in a line is a NUL.
 pub fn collect(b: LiveBuffer<'_>, n: usize, start: i32, mut arena: Option<&mut Arena>) -> Array {
-    let mut sink = LineSink::with_room(None, n, arena.as_deref_mut());
+    let mut sink = LineSink::with_room(None::<&mut NoTable>, n, arena.as_deref_mut());
     collect_into(b.raw(), n, start, 0, true, &mut sink, arena);
     sink.into_array()
 }
@@ -404,14 +409,14 @@ pub fn lines_range(
     }
     Some((b.raw(), start as i32, (end - start) as usize))
 }
-pub(crate) fn get_lines(
+pub(crate) fn get_lines<T: LineTable>(
     c: u64,
     id: i32,
     start: i64,
     end: i64,
     strict: bool,
     mut arena: Option<&mut Arena>,
-    script: Option<&mut ScriptLines<'_>>,
+    script: Option<&mut T>,
     e: &mut Error,
 ) -> Array {
     let Some((b, start, size)) = lines_range(id, start, end, strict, e) else {
@@ -422,7 +427,7 @@ pub(crate) fn get_lines(
     sink.into_array()
 }
 
-fn get_text(
+fn get_text<T: LineTable>(
     c: u64,
     id: i32,
     sr: i64,
@@ -430,7 +435,7 @@ fn get_text(
     er: i64,
     ec: i64,
     mut arena: Option<&mut Arena>,
-    script: Option<&mut ScriptLines<'_>>,
+    script: Option<&mut T>,
     e: &mut Error,
 ) -> Array {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -1360,7 +1365,7 @@ pub(crate) fn legacy_get(id: i32, index: i64, arena: Option<&mut Arena>, e: &mut
         return helpers::empty_string();
     };
     let mut out = helpers::empty_string();
-    let mut sink = LineSink::Single(&mut out);
+    let mut sink = LineSink::<NoTable>::Single(&mut out);
     collect_into(b, size, start, 0, true, &mut sink, arena);
     out
 }
@@ -1422,6 +1427,14 @@ macro_rules! entry {
         }
     };
 }
+/// An entry that a script calls with a table `T` for the lines.
+macro_rules! entry_script {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        pub fn $name<T: LineTable>($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+}
 macro_rules! entry_export {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
         /// Entry point of the retired `api/buffer.c`.
@@ -1435,10 +1448,10 @@ entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,safe,(id:i32,e:&mut E
 entry!("nvim_buf_line_count",entry_nvim_buf_line_count,safe,(id:i32,e:&mut Error)->i64,count(id,e));
 entry_export!("nvim_buf_attach",entry_nvim_buf_attach,safe,(c:u64,id:i32,send:bool,opts:Option<&mut AttachOptions>,e:&mut Error)->bool,attach(c,id,send,opts,e));
 entry_export!("nvim_buf_detach",entry_nvim_buf_detach,safe,(c:u64,id:i32,e:&mut Error)->bool,detach(c,id,e));
-entry_export!("nvim_buf_get_lines",entry_nvim_buf_get_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:Option<&mut Arena>,script:Option<&mut ScriptLines<'_>>,e:&mut Error)->Array,get_lines(c,id,start,end,strict,arena,script,e));
+entry_script!("nvim_buf_get_lines",entry_nvim_buf_get_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:Option<&mut Arena>,script:Option<&mut T>,e:&mut Error)->Array,get_lines(c,id,start,end,strict,arena,script,e));
 entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,safe,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_lines(c,id,start,end,strict,replacement,arena,e));
 entry!("nvim_buf_set_text",entry_nvim_buf_set_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:Option<&mut Arena>,e:&mut Error)->(),set_text(c,id,sr,sc,er,ec,replacement,arena,e));
-entry!("nvim_buf_get_text",entry_nvim_buf_get_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,_opts:&EmptyOptions,arena:Option<&mut Arena>,script:Option<&mut ScriptLines<'_>>,e:&mut Error)->Array,get_text(c,id,sr,sc,er,ec,arena,script,e));
+entry_script!("nvim_buf_get_text",entry_nvim_buf_get_text,safe,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,_opts:&EmptyOptions,arena:Option<&mut Arena>,script:Option<&mut T>,e:&mut Error)->Array,get_text(c,id,sr,sc,er,ec,arena,script,e));
 entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,safe,(id:i32,index:i64,e:&mut Error)->i64,offset(id,index,e));
 entry!("nvim_buf_get_var",entry_nvim_buf_get_var,safe,(id:i32,name:String,arena:Option<&mut Arena>,e:&mut Error)->Object,get_var(id,name,arena,e));
 entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,safe,(id:i32,e:&mut Error)->i64,tick(id,e));

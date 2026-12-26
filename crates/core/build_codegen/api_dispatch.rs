@@ -1108,7 +1108,7 @@ fn emit_handle_fn(code: &mut String, f: &ApiFunction, entry: &FnSymbol) {
     }
     if f.has_lua_imp {
         next();
-        call_args.push("None".to_owned());
+        call_args.push("None::<&mut crate::api::buffer::NoTable>".to_owned());
     }
     if f.can_fail {
         call_args.push("error".to_owned());
@@ -1402,7 +1402,7 @@ fn emit_lua_api_fn(
         call_args.push(lend("arena", next()));
     }
     if f.has_lua_imp {
-        call_args.push(lend("ScriptLines(&mut LuaLines(lua))", next()));
+        call_args.push(lend("LuaLines(lua)", next()));
     }
     if f.can_fail {
         call_args.push(lend("err", next()));

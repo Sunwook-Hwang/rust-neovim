@@ -273,7 +273,7 @@ fn get_slice(
         index(end).wrapping_add(i64::from(include_end)),
         false,
         a,
-        None,
+        None::<&mut buffer::NoTable>,
         e,
     )
 }

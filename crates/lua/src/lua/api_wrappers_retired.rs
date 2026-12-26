@@ -32,7 +32,7 @@ use crate::{
 };
 use core::ffi::c_void;
 use reovim_state::script::api_own::set_error;
-use reovim_ui::api::buffer::{LineTable, ScriptLines};
+use reovim_ui::api::buffer::LineTable;
 
 const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
 const LUA_TNUMBER: i32 = 3;

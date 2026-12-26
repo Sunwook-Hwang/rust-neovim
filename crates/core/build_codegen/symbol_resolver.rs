@@ -401,6 +401,7 @@ fn scan_api_macro_abis(text: &str) -> BTreeMap<String, String> {
                     | "api_entry"
                     | "buffer_entry"
                     | "entry_export"
+                    | "entry_script"
                     | "api_entry_export"
                     | "buffer_entry_export"
             ) {
