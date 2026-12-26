@@ -23,7 +23,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_base::arena::TabpageId;
+use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::float_config::{BorderChunk, BorderText};
 use reovim_state::typed_refs::{
@@ -31,31 +31,13 @@ use reovim_state::typed_refs::{
 };
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
+use std::rc::Rc;
 
 pub use reovim_state::script::keyset::KeyDict_get_extmark as GetOne;
 pub use reovim_state::script::keyset::KeyDict_get_extmarks as GetMany;
 pub use reovim_state::script::keyset::KeyDict_ns_opts as NamespaceOptions;
-pub use reovim_state::script::keyset::KeyDict_set_extmark as SetOptions;
-const fn empty_virt_text() -> decoration::VirtText {
-    decoration::VirtText {
-        flags: 0,
-        hl_mode: 0,
-        priority: 0,
-        width: 0,
-        col: 0,
-        position: 0,
-        data: decoration::VirtData {
-            text: NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        },
-        next: ptr::null_mut(),
-    }
-}
-
 pub use reovim_state::script::keyset::KeyDict_set_decoration_provider as ProviderOptions;
+pub use reovim_state::script::keyset::KeyDict_set_extmark as SetOptions;
 
 fn sync_next_namespace_id(next_id: i32) {
     // SAFETY: `next_namespace_id` is the exported 4-byte ABI global read by LuaJIT FFI plugins.
@@ -332,8 +314,9 @@ fn buf_line_len(buf: LiveBuffer<'_>, line_count: i32, row: i32) -> i32 {
 /// decoration provider runs for it and may add ephemeral marks.
 fn decor_state_draws_buf(buf: LiveBuffer<'_>) -> bool {
     let window = decoration::with_decor_state(|state| state.window);
-    // SAFETY: A non-null redraw window is a live `win_T` until `decor_redraw_end` clears it.
-    unsafe { LiveWindow::from_raw(window) }.is_some_and(|w| w.buffer() == Some(buf))
+    window
+        .and_then(WindowId::live)
+        .is_some_and(|w| w.buffer() == Some(buf))
 }
 
 // --- Pure Safe Rust Helpers ---
@@ -400,23 +383,6 @@ fn parse_virt_lines_overflow(bytes: &[u8]) -> Option<i32> {
     }
 }
 
-fn sign_from_inline(item: decoration::InlineHighlight) -> decoration::SignHighlight {
-    debug_assert_eq!(item.flags & SIGN_FLAG_HAS_SIGN, 0);
-    decoration::SignHighlight {
-        flags: item.flags,
-        priority: item.priority,
-        highlight: item.highlight,
-        text: [item.conceal_char, 0],
-        sign_name: ptr::null_mut(),
-        sign_add_id: 0,
-        number_highlight: 0,
-        line_highlight: 0,
-        cursorline_highlight: 0,
-        next: u32::MAX,
-        url: ptr::null(),
-    }
-}
-
 pub(crate) fn free_all() {
     NAMESPACES.with(|table| table.borrow_mut().clear());
     // SAFETY: Process-shutdown teardown of the global localscope set.
@@ -475,16 +441,15 @@ fn hl_name_or_id(id: i32, hl_name: bool) -> Object {
 }
 
 pub(crate) fn virtual_to_array(
-    vt: NativeVec<VirtChunk>,
+    chunks: &[VirtChunk],
     hl_name: bool,
     mut arena: Option<&mut Arena>,
 ) -> Array {
-    let chunks = native_vec_slice(&vt);
     let mut out = Vec::with_capacity(chunks.len());
     let mut i = 0usize;
     while i < chunks.len() {
         let mut j = i;
-        while j < chunks.len() && chunks[j].text.is_null() {
+        while j < chunks.len() && chunks[j].text.is_none() {
             j += 1;
         }
         let mut groups = Vec::with_capacity(if i < j { j - i + 1 } else { 0 });
@@ -497,11 +462,11 @@ pub(crate) fn virtual_to_array(
         if i >= chunks.len() {
             break;
         }
-        let chunk = chunks[i];
+        let chunk = &chunks[i];
         let mut value = Vec::with_capacity(2);
-        // SAFETY: `chunk.text` is a valid NUL-terminated C string from a live virt-text chunk.
-        let text = unsafe { helpers::borrowed(chunk.text) };
-        value.push(string_object(text));
+        value.push(string_object(super::win_config::borrowed_cstrn(
+            chunk.text.as_deref().map_or(&[], CStr::to_bytes),
+        )));
         if !groups.is_empty() {
             if chunk.highlight >= 0 {
                 groups.push(hl_name_or_id(chunk.highlight, hl_name));
@@ -866,13 +831,21 @@ fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
     Some(parsed)
 }
 
-fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> NativeVec<VirtChunk> {
+/// `text` up to its first NUL.
+fn boxed_text(mut text: Vec<u8>) -> Box<CStr> {
+    if let Some(end) = memchr::memchr(0, &text) {
+        text.truncate(end);
+    }
+    CString::new(text).unwrap_or_default().into_boxed_c_str()
+}
+
+fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> Vec<VirtChunk> {
     let mut chunks = Vec::with_capacity(parsed.len());
     let mut w = 0i32;
     for &c in parsed {
         match c.text {
             None => chunks.push(VirtChunk {
-                text: ptr::null_mut(),
+                text: None,
                 highlight: c.highlight,
             }),
             Some(s) => {
@@ -880,7 +853,7 @@ fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> Nat
                     crate::value::expression::text::transstr_vec(helpers::text_bytes(&s), false);
                 w = w.wrapping_add(text_width(&translated) as i32);
                 chunks.push(VirtChunk {
-                    text: helpers::alloc_nul_bytes(&translated),
+                    text: Some(boxed_text(translated)),
                     highlight: c.highlight,
                 });
             }
@@ -889,16 +862,16 @@ fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> Nat
     if let Some(out_w) = width {
         *out_w = w;
     }
-    vec_into_native_vec(chunks)
+    chunks
 }
 
 pub(crate) fn parse_text(
     chunks: Array,
     err: &mut Error,
     width: Option<&mut i32>,
-) -> NativeVec<VirtChunk> {
+) -> Vec<VirtChunk> {
     let Some(parsed) = parse_chunks(chunks, err) else {
-        return empty_native_vec();
+        return Vec::new();
     };
     materialize_virt_text(&parsed, width)
 }
@@ -1066,22 +1039,6 @@ fn range(err: &mut Error, name: &CStr) -> bool {
     false
 }
 
-fn sign_highlight() -> decoration::SignHighlight {
-    decoration::SignHighlight {
-        flags: 0,
-        priority: 0x1000,
-        highlight: 0,
-        text: [0; 2],
-        sign_name: ptr::null_mut(),
-        sign_add_id: 0,
-        number_highlight: 0,
-        line_highlight: 0,
-        cursorline_highlight: 0,
-        next: u32::MAX,
-        url: ptr::null(),
-    }
-}
-
 fn resolve_conceal_char(conceal: String) -> Option<u32> {
     let raw = helpers::string_bytes(&conceal);
     if raw.is_empty() {
@@ -1096,7 +1053,7 @@ fn resolve_conceal_char(conceal: String) -> Option<u32> {
 }
 
 /// Materializes parsed `virt_text` and `virt_lines` chunks in Safe Rust, returning `Some`
-/// only when the corresponding decoration is non-empty so callers never inspect `VirtData` unions.
+/// only when the corresponding decoration is non-empty .
 fn materialize_virt_decorations(
     mut vt: decoration::VirtText,
     parsed_vt: Option<Vec<ParsedChunk>>,
@@ -1107,7 +1064,7 @@ fn materialize_virt_decorations(
         if chunks.is_empty() {
             None
         } else {
-            vt.data.text = materialize_virt_text(&chunks, Some(&mut vt.width));
+            vt.chunks = materialize_virt_text(&chunks, Some(&mut vt.width));
             Some(vt)
         }
     });
@@ -1115,14 +1072,13 @@ fn materialize_virt_decorations(
         if lines.is_empty() {
             None
         } else {
-            let built: Vec<decoration::VirtLine> = lines
+            vl.lines = lines
                 .into_iter()
                 .map(|line_chunks| decoration::VirtLine {
                     line: materialize_virt_text(&line_chunks, None),
                     flags,
                 })
                 .collect();
-            vl.data.lines = vec_into_native_vec(built);
             Some(vl)
         }
     });
@@ -1144,15 +1100,19 @@ struct ExtmarkDecorSpec {
 
 impl ExtmarkDecorSpec {
     fn new() -> Self {
-        let mut vt = empty_virt_text();
-        vt.priority = 0x1000;
-        let mut vl = vt;
-        vl.flags = VL_FLAG_LINES;
+        let vt = decoration::VirtText {
+            priority: 0x1000,
+            ..decoration::VirtText::default()
+        };
+        let vl = decoration::VirtText {
+            flags: VL_FLAG_LINES,
+            ..vt.clone()
+        };
         Self {
             hl: decoration::InlineHighlight::NONE,
             has_hl: false,
             extra_hl_ids: Vec::new(),
-            sign: sign_highlight(),
+            sign: decoration::SignHighlight::NONE,
             vt,
             parsed_vt: None,
             vl,
@@ -1180,14 +1140,14 @@ fn commit_ephemeral_mark(
         col: end_col,
     };
     for vt in [active_vt, active_vl].into_iter().flatten() {
-        decoration::decor_range_add_owned_virt(start, end, vt);
+        decoration::decor_range_add_virt(start, end, vt.into());
     }
     if spec.has_hl {
-        let mut sh = sign_from_inline(spec.hl);
+        let mut sh = decoration::SignHighlight::from(spec.hl);
         if let Some(u) = spec.url_str {
-            sh.url = helpers::alloc_nul_bytes(helpers::text_bytes(&u));
+            sh.url = Some(boxed_text(helpers::text_bytes(&u).to_vec()).into());
         }
-        decoration::decor_range_add_owned_sh(start, end, sh, ns, id, sub);
+        decoration::decor_range_add_sh(start, end, &sh, ns, id, sub);
     }
 }
 
@@ -1199,7 +1159,7 @@ fn commit_persistent_mark(
     col: i32,
     end_row: i32,
     end_col: i32,
-    mut spec: ExtmarkDecorSpec,
+    spec: ExtmarkDecorSpec,
     hl_eol: bool,
     right: bool,
     end_right: bool,
@@ -1218,59 +1178,55 @@ fn commit_persistent_mark(
     if active_vl.is_some() {
         decor_flags |= DECOR_FLAG_VIRT_LINES;
     }
-    let mut allocated = ptr::null_mut();
-    if let Some(vt) = active_vt {
-        allocated = decoration_lifecycle::put_vt(vt, allocated);
-    }
-    if let Some(vl) = active_vl {
-        allocated = decoration_lifecycle::put_vt(vl, allocated);
-    }
-    let url = match spec.url_str {
-        Some(u) => helpers::alloc_nul_bytes(helpers::text_bytes(&u)),
-        None => ptr::null_mut(),
-    };
-
-    let mut indexed = u32::MAX;
-    if spec.sign.flags & SIGN_FLAG_HAS_SIGN != 0 {
-        spec.sign.next = indexed;
-        indexed = decoration::decor_put_sh(spec.sign);
-        if spec.sign.text[0] != 0 {
-            decor_flags |= DECOR_FLAG_SIGN_TEXT;
-        }
-        if spec.sign.number_highlight != 0
-            || spec.sign.line_highlight != 0
-            || spec.sign.cursorline_highlight != 0
-        {
-            decor_flags |= DECOR_FLAG_SIGN_HL;
-        }
-    }
-    for &extra_id in spec.extra_hl_ids.iter().rev() {
-        let mut sh = sign_highlight();
-        sh.highlight = extra_id;
-        sh.flags = if hl_eol { HL_FLAG_EOL } else { 0 };
-        sh.next = indexed;
-        indexed = decoration::decor_put_sh(sh);
-        decor_flags |= DECOR_FLAG_HL;
-    }
+    let url = spec
+        .url_str
+        .map(|url| boxed_text(helpers::text_bytes(&url).to_vec()).into());
     if spec.hl.flags & HL_FLAG_CONCEAL_LINES != 0 {
         decor_flags |= DECOR_FLAG_CONCEAL_LINES;
     }
+    let has_sign = spec.sign.flags & SIGN_FLAG_HAS_SIGN != 0;
     let mut decor = InlineDecoration::Highlight(spec.hl);
-    if !allocated.is_null()
-        || indexed != u32::MAX
-        || !url.is_null()
+    if active_vt.is_some()
+        || active_vl.is_some()
+        || has_sign
+        || !spec.extra_hl_ids.is_empty()
+        || url.is_some()
         || crate::grid::controller::abi::reovim_grid_schar_high(spec.hl.conceal_char)
     {
+        let mut items = Vec::with_capacity(
+            usize::from(spec.has_hl) + spec.extra_hl_ids.len() + usize::from(has_sign),
+        );
         if spec.has_hl {
-            let mut sh = sign_from_inline(spec.hl);
-            sh.url = url;
-            sh.next = indexed;
-            indexed = decoration::decor_put_sh(sh);
+            items.push(decoration::SignHighlight {
+                url,
+                ..spec.hl.into()
+            });
         }
-        decor = InlineDecoration::Ext {
-            sign_index: indexed,
-            virtual_text: allocated,
-        };
+        for &highlight in &spec.extra_hl_ids {
+            items.push(decoration::SignHighlight {
+                highlight,
+                flags: if hl_eol { HL_FLAG_EOL } else { 0 },
+                ..decoration::SignHighlight::NONE
+            });
+            decor_flags |= DECOR_FLAG_HL;
+        }
+        if has_sign {
+            if spec.sign.text[0] != 0 {
+                decor_flags |= DECOR_FLAG_SIGN_TEXT;
+            }
+            if spec.sign.number_highlight != 0
+                || spec.sign.line_highlight != 0
+                || spec.sign.cursorline_highlight != 0
+            {
+                decor_flags |= DECOR_FLAG_SIGN_HL;
+            }
+            items.push(spec.sign);
+        }
+        decor = decoration::decor_put(decoration::ExtDecor {
+            items: items.into(),
+            lines: active_vl.map(Rc::new),
+            text: active_vt.map(Rc::new),
+        });
     }
     if spec.has_hl {
         decor_flags |= DECOR_FLAG_HL;
@@ -2367,7 +2323,7 @@ pub fn add_ephemeral_ts_highlight(
     if hl.highlight <= 0 && spell == 0 {
         return;
     }
-    decoration::decor_range_add_owned_sh(
+    decoration::decor_range_add_sh(
         decoration::MarkPos {
             row: start_row,
             col: start_col,
@@ -2376,7 +2332,7 @@ pub fn add_ephemeral_ts_highlight(
             row: end_row,
             col: end_col,
         },
-        sign_from_inline(hl),
+        &hl.into(),
         ns,
         0,
         subpriority,
@@ -2483,7 +2439,7 @@ pub fn apply_diag_show_batch(
             if sc.sev_mask & (1u8 << sev) == 0 {
                 continue;
             }
-            let mut sh = sign_highlight();
+            let mut sh = decoration::SignHighlight::NONE;
             sh.priority = sc.priorities[sev];
             sh.highlight = sc.sign_hl_ids[sev];
             sh.number_highlight = sc.num_hl_ids[sev];
@@ -2581,10 +2537,8 @@ pub fn apply_diag_show_batch(
 
         if let Some(sc) = signs
             && (sc.sev_mask & bit) != 0
-            && let Some(mut sh) = sign_templates[sev_idx]
+            && let Some(sh) = &sign_templates[sev_idx]
         {
-            sh.next = u32::MAX;
-            let indexed = decoration::decor_put_sh(sh);
             let mut decor_flags = 0u16;
             if sh.text[0] != 0 {
                 decor_flags |= DECOR_FLAG_SIGN_TEXT;
@@ -2592,10 +2546,10 @@ pub fn apply_diag_show_batch(
             if sh.number_highlight != 0 || sh.line_highlight != 0 {
                 decor_flags |= DECOR_FLAG_SIGN_HL;
             }
-            let decor = InlineDecoration::Ext {
-                sign_index: indexed,
-                virtual_text: ptr::null_mut(),
-            };
+            let decor = decoration::decor_put(decoration::ExtDecor {
+                items: Box::new([sh.clone()]),
+                ..decoration::ExtDecor::default()
+            });
             let mut id = 0u32;
             if !buf_extmark_set(
                 b,
@@ -2624,12 +2578,46 @@ pub fn apply_diag_show_batch(
 mod tests {
     use super::{
         GetMany, GetOne, MANY_HL_NAME_BIT, NamespaceTable, ONE_HL_NAME_BIT, OffsetEncoding,
-        OwnedError, clamp_semantic_token_coords, clamp_set_mark_coords, empty_virt_text, helpers,
+        OwnedError, clamp_semantic_token_coords, clamp_set_mark_coords, helpers,
         materialize_virt_decorations, parse_extmark_filter, parse_hl_mode,
         parse_virt_lines_overflow, parse_virt_text_pos, resolve_diag_location_coords, set_bits,
-        sign_from_inline, str_byteindex, str_utfindex, validate_underline_bounds,
+        str_byteindex, str_utfindex, validate_underline_bounds,
     };
     use core::ffi::CStr;
+
+    #[test]
+    fn a_freed_name_finds_nothing_also_when_its_place_is_used_again() {
+        use reovim_display::decoration::{
+            ExtDecor, InlineDecoration, VirtText, decor_free, decor_put, with_ext_decor,
+        };
+        use std::rc::Rc;
+        let text = Rc::new(VirtText {
+            width: 3,
+            ..VirtText::default()
+        });
+        let decor = decor_put(ExtDecor {
+            text: Some(text.clone()),
+            ..ExtDecor::default()
+        });
+        let InlineDecoration::Ext(first) = decor else {
+            unreachable!("a decoration of the table");
+        };
+        assert_eq!(
+            with_ext_decor(first, |d| d.text.as_ref().map(|t| t.width)),
+            Some(Some(3))
+        );
+        decor_free(decor);
+        assert_eq!(Rc::strong_count(&text), 1);
+        assert!(with_ext_decor(first, |_| ()).is_none());
+        let InlineDecoration::Ext(second) = decor_put(ExtDecor::default()) else {
+            unreachable!("a decoration of the table");
+        };
+        assert_eq!(second.index, first.index);
+        assert!(with_ext_decor(first, |_| ()).is_none());
+        // A second free of the old name leaves the new decoration alone.
+        decor_free(decor);
+        assert!(with_ext_decor(second, |_| ()).is_some());
+    }
 
     #[test]
     fn namespace_table_named_dedup_and_anonymous_ids() {
@@ -2692,18 +2680,13 @@ mod tests {
     }
 
     #[test]
-    fn set_options_default_and_empty_virt_text_without_unsafe() {
+    fn set_options_default_without_unsafe() {
         let opts = super::SetOptions::default();
         assert_eq!(opts.present, 0);
         assert!(!opts.invalidate && !opts.ephemeral && !opts.scoped);
         assert_eq!(opts.hl_group.kind, 0);
         assert!(opts.virt_text.items.is_null());
         assert!(opts.url.data.is_null());
-
-        let vt = super::empty_virt_text();
-        assert_eq!(vt.flags, 0);
-        assert_eq!(vt.priority, 0);
-        assert!(vt.next.is_null());
     }
 
     #[test]
@@ -2745,19 +2728,18 @@ mod tests {
     }
 
     #[test]
-    fn sign_from_inline_preserves_attributes_and_sentinel() {
+    fn a_sign_item_from_a_highlight_keeps_its_attributes() {
         let mut hl = crate::decoration::InlineHighlight::NONE;
         hl.flags = 16;
         hl.priority = 250;
         hl.highlight = 42;
         hl.conceal_char = b'x' as u32;
-        let sh = sign_from_inline(hl);
+        let sh = crate::decoration::SignHighlight::from(hl);
         assert_eq!(sh.flags, 16);
         assert_eq!(sh.priority, 250);
         assert_eq!(sh.highlight, 42);
         assert_eq!(sh.text, [b'x' as u32, 0]);
-        assert_eq!(sh.next, u32::MAX);
-        assert!(sh.url.is_null());
+        assert!(sh.url.is_none());
     }
 
     #[test]
@@ -2786,11 +2768,13 @@ mod tests {
 
     #[test]
     fn materialize_virt_decorations_skips_none_and_empty_inputs() {
-        let vt = empty_virt_text();
-        let mut vl = empty_virt_text();
-        vl.flags = 1;
+        let vt = crate::decoration::VirtText::default();
+        let vl = crate::decoration::VirtText {
+            flags: 1,
+            ..vt.clone()
+        };
 
-        let (out_vt, out_vl) = materialize_virt_decorations(vt, None, vl, None);
+        let (out_vt, out_vl) = materialize_virt_decorations(vt.clone(), None, vl.clone(), None);
         assert!(out_vt.is_none());
         assert!(out_vl.is_none());
 

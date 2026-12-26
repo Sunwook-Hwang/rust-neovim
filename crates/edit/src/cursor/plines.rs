@@ -453,28 +453,27 @@ unsafe fn regular_impl(
                     let mark = itr_current(tree, &marks.iterator);
                     if pos.col == col
                         && mark.flags & crate::marktree::INVALID == 0
-                        && let InlineDecoration::Ext { virtual_text, .. } = mark.decor
+                        && let InlineDecoration::Ext(id) = mark.decor
                         && reovim_display::decoration_retired::is_namespace_visible(
                             mark.namespace,
                             win,
                         )
+                        && let Some(Some(width)) =
+                            reovim_display::decoration::with_ext_decor(id, |ext| {
+                                let text = ext.text.as_ref().filter(|vt| vt.position == 2)?;
+                                Some(text.width)
+                            })
                     {
-                        let mut vt = virtual_text;
-                        while !vt.is_null() {
-                            if (*vt).flags & 1 == 0 && (*vt).position == 2 {
-                                if mark.flags & crate::marktree::RIGHT != 0 {
-                                    ctx.right_width += (*vt).width;
-                                } else {
-                                    ctx.left_width += (*vt).width;
-                                }
-                                size += (*vt).width;
-                                if use_tab {
-                                    size -= tab_size;
-                                    tab_size = b.tab_cells(vcol.wrapping_add(size));
-                                    size += tab_size;
-                                }
-                            }
-                            vt = (*vt).next;
+                        if mark.flags & crate::marktree::RIGHT != 0 {
+                            ctx.right_width += width;
+                        } else {
+                            ctx.left_width += width;
+                        }
+                        size += width;
+                        if use_tab {
+                            size -= tab_size;
+                            tab_size = b.tab_cells(vcol.wrapping_add(size));
+                            size += tab_size;
                         }
                     }
                     itr_next_filter(tree, &mut marks.iterator, marks.row + 1, 0, &FILTER);

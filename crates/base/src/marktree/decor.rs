@@ -1,4 +1,5 @@
 //! What a mark carries for the screen.
+use core::ffi::CStr;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -8,29 +9,22 @@ pub struct NativeVec<T> {
     pub items: *mut T,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// One piece of virtual text. A chunk without text only adds its highlight to the next one.
+#[derive(Clone, Debug)]
 pub struct VirtChunk {
-    pub text: *mut u8,
+    pub text: Option<Box<CStr>>,
+    /// Below 0 for no highlight.
     pub highlight: i32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug)]
 pub struct VirtLine {
-    pub line: NativeVec<VirtChunk>,
+    pub line: Vec<VirtChunk>,
     pub flags: i32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union VirtData {
-    pub text: NativeVec<VirtChunk>,
-    pub lines: NativeVec<VirtLine>,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// What a mark shows that is not in the buffer: `chunks` in a line, or whole `lines`.
+#[derive(Clone, Debug, Default)]
 pub struct VirtText {
     pub flags: u8,
     pub hl_mode: u8,
@@ -38,8 +32,17 @@ pub struct VirtText {
     pub width: i32,
     pub col: i32,
     pub position: i32,
-    pub data: VirtData,
-    pub next: *mut VirtText,
+    pub chunks: Vec<VirtChunk>,
+    pub lines: Vec<VirtLine>,
+}
+
+/// Names a decoration in the table of `reovim-display`. A name outlives what it names: the table
+/// gives nothing for the name of a decoration that was freed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecorId {
+    pub index: u32,
+    /// How often the place at `index` was given out before.
+    pub stamp: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -66,17 +69,13 @@ impl InlineHighlight {
 #[derive(Clone, Copy)]
 pub enum InlineDecoration {
     Highlight(InlineHighlight),
-    Ext {
-        /// The first of its signs in the list of all signs, `u32::MAX` for none.
-        sign_index: u32,
-        virtual_text: *mut VirtText,
-    },
+    Ext(DecorId),
 }
 
 impl InlineDecoration {
     #[inline]
     pub const fn is_ext(&self) -> bool {
-        matches!(self, Self::Ext { .. })
+        matches!(self, Self::Ext(_))
     }
 }
 

@@ -14,7 +14,7 @@ use super::{
     reovim_set_must_redraw, reovim_status_redraw_all, reovim_status_redraw_buf,
     reovim_win_redraw_last_status, reovim_win_update_cursorline,
 };
-use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
+use crate::decoration::{VirtChunk, VirtText};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::LiveWindow;
@@ -24,41 +24,19 @@ use crate::ui::retired::ui_call_win_extmark;
 pub(super) use crate::ui::retired::{ui_call_grid_clear, ui_call_msg_clear};
 pub(super) use crate::version::retired::{intro_message, may_show_intro};
 
-// File-scope state of the retired file (main-thread-owned thread-local storage).
-thread_local! {
-    /// `static DecorVirtText reovim_screen_suspended_text = { .priority = DECOR_PRIORITY_BASE,
-    ///   .pos = kVPosWinCol, .data.virt_text = { .items = &reovim_screen_suspended_chunk, .size = 1 } };`
-    /// with its one chunk `{ .text = "[Process suspended]", .hl_id = -1 }`; never freed.
-    static SUSPENDED_TEXT: &'static VirtText = {
-        let chunk: &'static mut VirtChunk = Box::leak(Box::new(VirtChunk {
-            text: c"[Process suspended]".as_ptr().cast_mut().cast(),
-            highlight: -1,
-        }));
-        Box::leak(Box::new(VirtText {
-            flags: 0,
-            // kHlModeUnknown
-            hl_mode: 0,
-            // DECOR_PRIORITY_BASE
-            priority: 0x1000,
-            width: 0,
-            col: 0,
-            // kVPosWinCol
-            position: 5,
-            data: VirtData {
-                text: NativeVec {
-                    size: 1,
-                    capacity: 0,
-                    items: ptr::from_mut(chunk),
-                },
-            },
-            next: ptr::null_mut(),
-        }))
-    };
-}
-
 /// The "[Process suspended]" virtual text drawn on a suspended terminal's last line.
-pub(crate) fn suspended_text() -> &'static VirtText {
-    SUSPENDED_TEXT.with(|text| *text)
+pub(crate) fn suspended_text() -> VirtText {
+    VirtText {
+        // DECOR_PRIORITY_BASE
+        priority: 0x1000,
+        // kVPosWinCol
+        position: 5,
+        chunks: vec![VirtChunk {
+            text: Some(c"[Process suspended]".into()),
+            highlight: -1,
+        }],
+        ..VirtText::default()
+    }
 }
 
 // `static` C callbacks of the retired file, ported one to one.

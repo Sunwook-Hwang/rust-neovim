@@ -6,7 +6,11 @@ use crate::script::{
     api_value::{ApiValue, array_items},
 };
 use core::ptr;
-use core::{cell::RefCell, ffi::c_void};
+use core::{
+    cell::RefCell,
+    ffi::{CStr, c_void},
+    mem::ManuallyDrop,
+};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win,
 };
@@ -159,35 +163,16 @@ fn native_vec_slice<T>(vec: &NativeVec<T>) -> &[T] {
     }
 }
 
-/// Safe mutable slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
-fn native_vec_slice_mut<T>(vec: &mut NativeVec<T>) -> &mut [T] {
-    if vec.size == 0 || vec.items.is_null() {
-        &mut []
-    } else {
-        // SAFETY: `vec.items` is uniquely valid for `vec.size` initialized `T` elements for the borrow of `vec`.
-        unsafe { core::slice::from_raw_parts_mut(vec.items, vec.size) }
-    }
-}
-
-/// Run `drop_item` on every initialized element of `vec`, free its backing buffer, and reset it.
-fn clear_native_vec<T>(vec: &mut NativeVec<T>, mut drop_item: impl FnMut(&mut T)) {
-    for item in native_vec_slice_mut(vec) {
-        drop_item(item);
-    }
-    if !vec.items.is_null() {
-        // SAFETY: `vec.items` was allocated via `xmalloc`/`xrealloc` and all elements were dropped above.
-        unsafe { crate::allocation::reovim_xfree(vec.items.cast()) };
-    }
-    vec.items = ptr::null_mut();
-    vec.size = 0;
-    vec.capacity = 0;
-}
-
 /// `LUA_NOREF`
-pub use reovim_state::decoration::{
-    CharacterSizeContext, InlineDecoration, InlineHighlight, InlineMarks, MarkPos, NO_REF,
-    SignHighlight, VirtData, VirtLine, VirtText, clear_api_error,
+pub use crate::decoration_table::{
+    ExtDecor, decor_free, decor_put, for_each_decor_item, with_ext_decor,
 };
+use reovim_base::arena::WindowId;
+pub use reovim_state::decoration::{
+    CharacterSizeContext, DecorId, InlineDecoration, InlineHighlight, InlineMarks, MarkPos, NO_REF,
+    SignHighlight, VirtLine, VirtText, clear_api_error,
+};
+use std::rc::Rc;
 pub struct DecorProviders;
 
 impl DecorProviders {
@@ -384,7 +369,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
     unsafe {
         let win = LiveWindow::from_raw(window).expect("non-null window");
         debug_assert!(with_decor_state(
-            |s| s.current_end == 0 && s.future_begin == s.indices.size as i32
+            |s| s.current_end == 0 && s.future_begin == s.indices.len() as i32
         ));
         if crate::decoration_provider::provider_count() > 0
             || crate::decoration_provider::has_native_on_win()
@@ -670,271 +655,13 @@ pub extern "C" fn reovim_decor_free_all_mem() {
 }
 
 pub use crate::value::abi_types::{NativeVec, VirtChunk};
-pub struct Decorations;
 
-impl Decorations {
-    #[inline(always)]
-    pub(crate) fn items(&self) -> *mut NativeVec<SignHighlight> {
-        crate::startup::globals_retired::decor_items.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn freelist(&self) -> u32 {
-        crate::decoration_retired::freelist_head()
-    }
-    #[inline(always)]
-    pub(crate) fn set_freelist(&self, index: u32) {
-        crate::decoration_retired::set_freelist_head(index);
-    }
-    #[inline(always)]
-    pub(crate) fn pending_virtual(&self) -> *mut VirtText {
-        crate::decoration_retired::pending_virt_head()
-    }
-    #[inline(always)]
-    pub(crate) fn set_pending_virtual(&self, ptr: *mut VirtText) {
-        crate::decoration_retired::set_pending_virt_head(ptr);
-    }
-    #[inline(always)]
-    pub(crate) fn pending_sign(&self) -> u32 {
-        crate::decoration_retired::pending_sign_head()
-    }
-    #[inline(always)]
-    pub(crate) fn set_pending_sign(&self, index: u32) {
-        crate::decoration_retired::set_pending_sign_head(index);
-    }
-    #[inline(always)]
-    pub fn buf_sign_count(&self) -> usize {
-        12440
-    }
-    #[inline(always)]
-    pub fn buf_sign_max(&self) -> usize {
-        12432
-    }
-    #[inline(always)]
-    pub fn buf_sign_auto(&self) -> usize {
-        12476
-    }
-    #[inline(always)]
-    pub unsafe fn meta_total(&self, buffer: *mut c_void, index: i32) -> u32 {
-        // SAFETY: Caller guarantees `buffer` is a live `buf_T` pointer.
-        let Some(buf) = (unsafe { LiveBuffer::from_raw(buffer) }) else {
-            return 0;
-        };
-        crate::decoration_retired::meta_total(buf, index as usize)
-    }
-    #[inline(always)]
-    pub fn grids(&self) -> *const c_void {
-        ptr::null()
-    }
-}
-const INVALID_DECOR: u32 = u32::MAX;
-
-#[inline]
-fn decor_items_slice<'a>() -> &'a [SignHighlight] {
-    // SAFETY: `Decorations.items()` points to the live `decor_items` `NativeVec` on the main thread.
-    let vec: &'a NativeVec<SignHighlight> = unsafe { &*Decorations.items() };
-    native_vec_slice(vec)
-}
-
-#[inline]
-fn decor_items_slice_mut<'a>() -> &'a mut [SignHighlight] {
-    // SAFETY: `Decorations.items()` points to the live `decor_items` `NativeVec` on the main thread.
-    let vec: &'a mut NativeVec<SignHighlight> = unsafe { &mut *Decorations.items() };
-    native_vec_slice_mut(vec)
-}
-
-struct VirtTextIter<'a> {
-    next: *const VirtText,
-    _life: core::marker::PhantomData<&'a VirtText>,
-}
-
-impl<'a> Iterator for VirtTextIter<'a> {
-    type Item = &'a VirtText;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next.is_null() {
-            None
-        } else {
-            // SAFETY: Caller guarantees every node in the `VirtText` linked list is live for `'a`.
-            let node = unsafe { &*self.next };
-            self.next = node.next;
-            Some(node)
-        }
-    }
-}
-
-#[inline]
-fn virt_text_iter<'a>(head: *const VirtText) -> VirtTextIter<'a> {
-    VirtTextIter {
-        next: head,
-        _life: core::marker::PhantomData,
-    }
-}
-
-/// Inserts `item` into the main-thread `decor_items` pool (reusing a freelist slot if available).
-pub fn decor_put_sh(item: SignHighlight) -> u32 {
-    let h = &Decorations;
-    let index = h.freelist();
-    if index != INVALID_DECOR {
-        let items = decor_items_slice_mut();
-        let slot = &mut items[index as usize];
-        h.set_freelist(slot.next);
-        *slot = item;
-        index
-    } else {
-        let index = decor_items_slice().len() as u32;
-        crate::decoration_retired::push_sign(item);
-        index
-    }
-}
-/// # Safety
-/// Host points to native decoration storage, and `item.sign_name`/`item.url` obey `SignHighlight` ownership invariants.
-pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
-    decor_put_sh(item)
-}
-fn free_owned_range(range: &mut DecorRange) {
-    if !range.owned {
-        return;
-    }
-    // SAFETY: `range` owns its heap-allocated `url` or `virtual_text`, freed exactly once here.
-    unsafe {
-        if range.kind == 0 && !range.data.sign.url.is_null() {
-            crate::allocation::reovim_xfree(range.data.sign.url.cast_mut().cast());
-        } else if range.kind == 2 {
-            let vt = range.data.virtual_text;
-            clear_virttext(&mut (*vt).data.text);
-            crate::allocation::reovim_xfree(vt.cast());
-        }
-    }
-}
-pub(crate) fn clear_virttext(text: &mut NativeVec<VirtChunk>) {
-    clear_native_vec(text, |chunk| {
-        // SAFETY: `chunk.text` was allocated via `xmalloc`/string translation and is owned by `text`.
-        unsafe { crate::allocation::reovim_xfree(chunk.text.cast()) };
-    });
-}
-/// # Safety
-/// Text points to a native-owned vector of native-owned chunks.
-pub unsafe extern "C" fn reovim_clear_virttext(text: *mut NativeVec<VirtChunk>) {
-    // SAFETY: `text` points to a valid `NativeVec<VirtChunk>` owning its chunk strings and array.
-    unsafe { clear_virttext(&mut *text) };
-}
-pub(crate) fn clear_virtlines(lines: &mut NativeVec<VirtLine>) {
-    clear_native_vec(lines, |vl| {
-        clear_virttext(&mut vl.line);
-    });
-}
-/// # Safety
-/// `vt` must be null or a valid owned `VirtText` linked list; `first` must reference a live sign chain.
-unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
-    // SAFETY: Caller guarantees `vt` and `first` reference live decoration chains owned by the editor.
-    unsafe {
-        while !vt.is_null() {
-            if (*vt).flags & 1 != 0 {
-                clear_virtlines(&mut (*vt).data.lines);
-            } else {
-                clear_virttext(&mut (*vt).data.text);
-            }
-            let old = vt;
-            vt = (*vt).next;
-            crate::allocation::reovim_xfree(old.cast());
-        }
-        let items = decor_items_slice_mut();
-        let mut index = first;
-        while index != INVALID_DECOR {
-            let Some(sh) = items.get_mut(index as usize) else {
-                break;
-            };
-            if sh.flags & 1 != 0 && !sh.sign_name.is_null() {
-                crate::allocation::reovim_xfree(sh.sign_name.cast());
-                sh.sign_name = ptr::null_mut();
-            }
-            sh.flags = 0;
-            if !sh.url.is_null() {
-                crate::allocation::reovim_xfree(sh.url.cast_mut().cast());
-                sh.url = ptr::null();
-            }
-            if sh.next == INVALID_DECOR {
-                sh.next = h.freelist();
-                h.set_freelist(first);
-                break;
-            }
-            index = sh.next;
-        }
-    }
-}
-pub fn decor_free(decor: InlineDecoration) {
-    let InlineDecoration::Ext {
-        sign_index,
-        virtual_text,
-    } = decor
-    else {
-        return;
-    };
-    let h = &Decorations;
-    if with_decor_state(|s| s.running_provider) {
-        // SAFETY: `decor.ext == true` tags `ext`, and its `VirtText` nodes remain live on the main thread.
-        unsafe {
-            let mut vt = virtual_text;
-            while !vt.is_null() {
-                if (*vt).next.is_null() {
-                    (*vt).next = h.pending_virtual();
-                    h.set_pending_virtual(virtual_text);
-                    break;
-                }
-                vt = (*vt).next;
-            }
-        }
-        let items = decor_items_slice_mut();
-        let mut index = sign_index;
-        while index != INVALID_DECOR {
-            let Some(sh) = items.get_mut(index as usize) else {
-                break;
-            };
-            if sh.next == INVALID_DECOR {
-                sh.next = h.pending_sign();
-                h.set_pending_sign(sign_index);
-                break;
-            }
-            index = sh.next;
-        }
-    } else {
-        // SAFETY: `ext` owns `virtual_text` and `sign_index` on the main editor thread.
-        unsafe { free_inner(h, virtual_text, sign_index) };
-    }
-}
 fn decor_check_to_be_deleted() {
     debug_assert!(!with_decor_state(|state| state.running_provider));
-    let pending_virt = crate::decoration_retired::take_pending_virt();
-    let pending_sign = crate::decoration_retired::take_pending_sign();
-    // SAFETY: Deferred decoration chains were detached for cleanup on the main editor thread.
-    unsafe { free_inner(&Decorations, pending_virt, pending_sign) };
-    with_decor_state(|state| state.window = ptr::null_mut());
+    with_decor_state(|state| state.window = None);
 }
 pub extern "C" fn reovim_decor_check_to_be_deleted() {
     decor_check_to_be_deleted();
-}
-/// Pure Safe Rust stepper over virtual-text chunks, accumulating highlight attributes.
-fn next_virt_text_chunk_slice(
-    chunks: &[VirtChunk],
-    position: &mut usize,
-    attr: &mut i32,
-    combine: impl Fn(i32, i32) -> i32,
-) -> Option<*mut u8> {
-    while *position < chunks.len() {
-        let chunk = chunks[*position];
-        if chunk.highlight >= 0 {
-            *attr = (*attr).max(0);
-            if chunk.highlight > 0 {
-                *attr = combine(*attr, chunk.highlight);
-            }
-        }
-        *position += 1;
-        if !chunk.text.is_null() {
-            return Some(chunk.text);
-        }
-    }
-    None
 }
 
 /// Pure Safe Rust sign glyph width derived from `SignHighlight::flags`.
@@ -951,45 +678,32 @@ fn sign_glyph_width(flags: u16) -> usize {
 
 /// Pure Safe Rust sanitization of high/multi-codepoint sign glyphs.
 fn sanitize_sign_glyphs(
-    items: &mut [SignHighlight],
+    item: &mut SignHighlight,
     is_high: impl Fn(u32) -> bool,
     flatten: impl Fn(u32) -> u32,
 ) {
-    for item in items {
-        let width = sign_glyph_width(item.flags);
-        for glyph in &mut item.text[..width] {
-            if is_high(*glyph) {
-                *glyph = flatten(*glyph);
-            }
+    let width = sign_glyph_width(item.flags);
+    for glyph in &mut item.text[..width] {
+        if is_high(*glyph) {
+            *glyph = flatten(*glyph);
         }
     }
 }
 
 pub extern "C" fn reovim_decor_check_invalid_glyphs() {
-    let items = decor_items_slice_mut();
-    sanitize_sign_glyphs(
-        items,
-        |g| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(g),
-        |g| {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
-                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(g),
-            )
-        },
-    );
+    for_each_decor_item(|item| {
+        sanitize_sign_glyphs(
+            item,
+            |g| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(g),
+            |g| {
+                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(g),
+                )
+            },
+        );
+    });
 }
 
-/// Pure Safe Rust accumulation of decoration type flags across a sign chain.
-fn sign_chain_type_flags(items: &[SignHighlight], mut index: u32) -> u16 {
-    let mut flags = 0u16;
-    while index != INVALID_DECOR {
-        let Some(sh) = items.get(index as usize) else {
-            break;
-        };
-        flags |= if sh.flags & 1 != 0 { 2 } else { 32 };
-        index = sh.next;
-    }
-    flags
-}
 #[inline]
 fn decor_type_flags_inline(highlight: &InlineHighlight) -> u16 {
     if highlight.flags & 1 != 0 { 2 } else { 32 }
@@ -999,66 +713,72 @@ fn decor_type_flags_inline(highlight: &InlineHighlight) -> u16 {
 pub fn decor_type_flags(decor: InlineDecoration) -> u16 {
     match decor {
         InlineDecoration::Highlight(hl) => decor_type_flags_inline(&hl),
-        InlineDecoration::Ext {
-            sign_index,
-            virtual_text,
-        } => {
-            let vt_flags = virt_text_iter(virtual_text)
-                .fold(1u16, |acc, vt| acc | if vt.flags & 1 != 0 { 16 } else { 8 });
-            vt_flags | sign_chain_type_flags(decor_items_slice(), sign_index)
-        }
+        InlineDecoration::Ext(id) => with_ext_decor(id, |ext| {
+            let texts = if ext.text.is_some() { 8 } else { 0 };
+            let lines = if ext.lines.is_some() { 16 } else { 0 };
+            ext.items.iter().fold(1 | texts | lines, |flags, item| {
+                flags | if item.flags & 1 != 0 { 2 } else { 32 }
+            })
+        })
+        .unwrap_or(1),
     }
 }
-fn inline_sign(item: InlineHighlight) -> SignHighlight {
-    debug_assert_eq!(item.flags & 1, 0);
-    SignHighlight {
-        flags: item.flags,
-        priority: item.priority,
-        highlight: item.highlight,
-        text: [item.conceal_char, 0],
-        sign_name: ptr::null_mut(),
-        sign_add_id: 0,
-        number_highlight: 0,
-        line_highlight: 0,
-        cursorline_highlight: 0,
-        next: INVALID_DECOR,
-        url: ptr::null(),
-    }
+
+/// What a mark needs redrawn: its own lines, the line of the UI's marks, or the whole window.
+#[derive(Clone, Copy, Default)]
+struct RowRedraw {
+    rows: bool,
+    window: bool,
+    watched: bool,
 }
-pub(crate) fn redraw_sign(
-    _h: &Decorations,
-    buffer: LiveBuffer<'_>,
-    row1: i32,
-    row2: i32,
-    sh: SignHighlight,
-) {
-    // SAFETY: `buffer` is a live `buf_T` and window/screen redraw hooks run on the main thread.
-    unsafe {
-        if (sh.highlight != 0 || !sh.url.is_null() || sh.flags & (1 | 16 | 32 | 64) != 0)
-            && row2 >= row1
-        {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
-                buffer.as_ptr(),
-                row1 + 1,
-                row2 + 1,
-            );
+
+impl RowRedraw {
+    #[inline]
+    fn add(&mut self, flags: u16, highlight: i32, url: bool) {
+        self.rows |= highlight != 0 || url || flags & (1 | 16 | 32 | 64) != 0;
+        self.window |= flags & 128 != 0;
+        self.watched |= flags & 4 != 0;
+    }
+
+    fn redraw(self, buffer: LiveBuffer<'_>, row1: i32, row2: i32) {
+        if self.rows && row2 >= row1 {
+            redraw_rows_later(buffer, row1, row2);
         }
-        if sh.flags & 128 != 0 {
+        if self.window {
             for win in reovim_base::live_state::windows() {
-                if win.buffer().is_some_and(|b| b.raw() == buffer.raw()) {
+                if win.buffer() == Some(buffer) {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
                 }
             }
         }
-        if sh.flags & 4 != 0 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
-                buffer.as_ptr(),
-                row1 + 1,
-                false,
-            );
+        if self.watched {
+            redraw_line_later(buffer, row1 + 1, false);
         }
     }
 }
+
+fn redraw_rows_later(buffer: LiveBuffer<'_>, row1: i32, row2: i32) {
+    // SAFETY: `buffer` is live.
+    unsafe {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
+            buffer.as_ptr(),
+            row1 + 1,
+            row2 + 1,
+        );
+    }
+}
+
+fn redraw_line_later(buffer: LiveBuffer<'_>, line: i32, force: bool) {
+    // SAFETY: `buffer` is live.
+    unsafe {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
+            buffer.as_ptr(),
+            line,
+            force,
+        );
+    }
+}
+
 #[inline]
 fn redraw_virt_target_line(row1: i32, flags: u8) -> (bool, i32) {
     let lines = flags & 1 != 0;
@@ -1066,63 +786,6 @@ fn redraw_virt_target_line(row1: i32, flags: u8) -> (bool, i32) {
     (lines, row1 + 1 + i32::from(below))
 }
 
-fn redraw(
-    h: &Decorations,
-    buffer: LiveBuffer<'_>,
-    row1: i32,
-    row2: i32,
-    col1: i32,
-    decor: InlineDecoration,
-) {
-    // SAFETY: `buffer` is a live `buf_T` and `decor` references live decoration nodes.
-    unsafe {
-        match decor {
-            InlineDecoration::Ext {
-                sign_index,
-                virtual_text,
-            } => {
-                for vt in virt_text_iter(virtual_text) {
-                    let (lines, lnum) = redraw_virt_target_line(row1, vt.flags);
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
-                        buffer.as_ptr(),
-                        lnum,
-                        true,
-                    );
-                    if lines || vt.position == 2 {
-                        crate::storage::change::views::invalidate_buffer(
-                            buffer,
-                            lnum,
-                            if lines { 0 } else { col1 },
-                            lnum + 1,
-                            0,
-                        );
-                    }
-                }
-                let items = decor_items_slice();
-                let mut index = sign_index;
-                while index != INVALID_DECOR {
-                    let Some(&sh) = items.get(index as usize) else {
-                        break;
-                    };
-                    redraw_sign(h, buffer, row1, row2, sh);
-                    index = sh.next;
-                }
-            }
-            InlineDecoration::Highlight(hl) if hl.flags == 0 => {
-                if hl.highlight != 0 && row2 >= row1 {
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
-                        buffer.as_ptr(),
-                        row1 + 1,
-                        row2 + 1,
-                    );
-                }
-            }
-            InlineDecoration::Highlight(hl) => {
-                redraw_sign(h, buffer, row1, row2, inline_sign(hl));
-            }
-        }
-    }
-}
 /// Marks what `decor` can be seen in for a redraw.
 pub(crate) fn decor_redraw(
     buffer: LiveBuffer<'_>,
@@ -1131,9 +794,37 @@ pub(crate) fn decor_redraw(
     col1: i32,
     decor: InlineDecoration,
 ) {
-    redraw(&Decorations, buffer, row1, row2, col1, decor);
+    let id = match decor {
+        InlineDecoration::Ext(id) => id,
+        InlineDecoration::Highlight(hl) => {
+            let mut rows = RowRedraw::default();
+            rows.add(hl.flags, hl.highlight, false);
+            return rows.redraw(buffer, row1, row2);
+        }
+    };
+    let seen = with_ext_decor(id, |ext| {
+        let mut rows = RowRedraw::default();
+        for item in &ext.items {
+            rows.add(item.flags, item.highlight, item.url.is_some());
+        }
+        let lines = ext.lines.as_ref().map(|vt| vt.flags);
+        let text = ext.text.as_ref().map(|vt| (vt.flags, vt.position == 2));
+        (rows, lines, text)
+    });
+    let Some((rows, lines, text)) = seen else {
+        return;
+    };
+    for (flags, inline) in lines.map(|flags| (flags, false)).into_iter().chain(text) {
+        let (lines, lnum) = redraw_virt_target_line(row1, flags);
+        redraw_line_later(buffer, lnum, true);
+        if lines || inline {
+            let column = if lines { 0 } else { col1 };
+            crate::storage::change::views::invalidate_buffer(buffer, lnum, column, lnum + 1, 0);
+        }
+    }
+    rows.redraw(buffer, row1, row2);
 }
-fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: bool) {
+fn recompute_number_width(buffer: LiveBuffer<'_>, unplace: bool) {
     buffer.for_each_window(|win| {
         if win.read(win::MIN_SIGN_WIDTH) == -2
             && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
@@ -1143,21 +834,6 @@ fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: boo
         }
     });
 }
-pub(crate) fn put_sign(
-    h: &Decorations,
-    buffer: &mut LiveBufferMut<'_>,
-    sh: &mut SignHighlight,
-    row1: i32,
-    row2: i32,
-) {
-    if sh.flags & 1 != 0 {
-        sh.sign_add_id = crate::decoration_retired::next_sign_add_id();
-        if sh.text[0] != 0 {
-            buf_signcols_count_range(buffer, row1, row2, SignRecount::Added(1));
-            recompute_number_width(h, buffer.as_ref(), false);
-        }
-    }
-}
 /// Counts the signs of a new decoration `decor` on the rows `row1` to `row2`.
 pub(crate) fn buf_put_decor(
     buf: &mut LiveBufferMut<'_>,
@@ -1166,36 +842,30 @@ pub(crate) fn buf_put_decor(
     row2: i32,
 ) {
     let lines = buf.as_ref().line_count();
-    if let InlineDecoration::Ext { sign_index, .. } = decor
-        && row1 < lines
-    {
-        let items = decor_items_slice_mut();
-        let mut index = sign_index;
+    let InlineDecoration::Ext(id) = decor else {
+        return;
+    };
+    if row1 >= lines {
+        return;
+    }
+    let shows_text = crate::decoration_table::with_ext_decor_mut(id, |ext| {
+        let sign = ext.items.iter_mut().find(|item| item.flags & 1 != 0)?;
+        sign.sign_add_id = crate::decoration_retired::next_sign_add_id();
+        Some(sign.text[0] != 0)
+    });
+    if shows_text.flatten() == Some(true) {
         let end = (lines - 1).min(row2);
-        while index != INVALID_DECOR {
-            let Some(sh) = items.get_mut(index as usize) else {
-                break;
-            };
-            put_sign(&Decorations, buf, sh, row1, end);
-            index = sh.next;
-        }
+        buf_signcols_count_range(buf, row1, end, SignRecount::Added(1));
+        recompute_number_width(buf.as_ref(), false);
     }
 }
-pub(crate) fn remove_sign(
-    h: &Decorations,
-    buffer: &mut LiveBufferMut<'_>,
-    row1: i32,
-    row2: i32,
-    sh: &SignHighlight,
-) {
-    if sh.flags & 1 != 0 && sh.text[0] != 0 {
-        if crate::decoration_retired::sign_meta(buffer.as_ref()) != 0 {
-            buf_signcols_count_range(buffer, row1, row2, SignRecount::Added(-1));
-        } else {
-            recompute_number_width(h, buffer.as_ref(), true);
-            buffer.write(BUF_SIGN_COUNT_0, 0);
-            buffer.write(BUF_SIGN_MAX, 0);
-        }
+fn remove_sign(buffer: &mut LiveBufferMut<'_>, row1: i32, row2: i32) {
+    if crate::decoration_retired::sign_meta(buffer.as_ref()) != 0 {
+        buf_signcols_count_range(buffer, row1, row2, SignRecount::Added(-1));
+    } else {
+        recompute_number_width(buffer.as_ref(), true);
+        buffer.write(BUF_SIGN_COUNT_0, 0);
+        buffer.write(BUF_SIGN_MAX, 0);
     }
 }
 /// Redraws what `decor` was seen in, takes its signs out of the counts and frees it if `free` is set.
@@ -1207,44 +877,38 @@ pub(crate) fn buf_decor_remove(
     decor: InlineDecoration,
     free: bool,
 ) {
-    let h = &Decorations;
-    redraw(h, buf.as_ref(), row1, row2, col1, decor);
+    decor_redraw(buf.as_ref(), row1, row2, col1, decor);
     let lines = buf.as_ref().line_count();
-    if let InlineDecoration::Ext { sign_index, .. } = decor
+    if let InlineDecoration::Ext(id) = decor
         && row1 < lines
+        && with_ext_decor(id, |ext| ext.sign().is_some_and(|sign| sign.text[0] != 0)) == Some(true)
     {
-        let items = decor_items_slice();
-        let mut index = sign_index;
-        let end = (lines - 1).min(row2);
-        while index != INVALID_DECOR {
-            let Some(sh) = items.get(index as usize) else {
-                break;
-            };
-            remove_sign(h, buf, row1, end, sh);
-            index = sh.next;
-        }
+        remove_sign(buf, row1, (lines - 1).min(row2));
     }
     if free {
         decor_free(decor);
     }
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Watched {
     pub namespace: u32,
     pub mark: u32,
     pub position: i32,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union RangeData {
-    pub sign: SignHighlight,
-    pub virtual_text: *mut VirtText,
-    pub watched: Watched,
+/// What a range shows.
+pub enum RangeKind {
+    Highlight {
+        flags: u16,
+        conceal_char: u32,
+        url: Option<Rc<CStr>>,
+    },
+    VirtText(Rc<VirtText>),
+    /// Only its place counts: the lines are drawn by [`decor_virt_lines`].
+    VirtLines,
+    /// A mark that the UI draws.
+    Watched(Watched),
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct DecorRange {
     pub start_row: i32,
     pub start_col: i32,
@@ -1252,14 +916,11 @@ pub struct DecorRange {
     pub end_col: i32,
     pub ordering: i32,
     pub priority: u32,
-    pub owned: bool,
-    pub kind: u8,
-    pub data: RangeData,
     pub attr: i32,
     pub draw_col: i32,
+    pub kind: RangeKind,
 }
 /// One slot of `DecorState::slots`: a range named by `indices`, or a free-list link.
-#[derive(Clone, Copy)]
 pub enum RangeSlot {
     Range(DecorRange),
     Free(i32),
@@ -1280,18 +941,18 @@ impl RangeSlot {
         }
     }
 }
-#[repr(C)]
 pub struct DecorState {
     pub iterator: Iter,
     /// The row of the mark at `iterator`, -1 at the end.
     pub next_row: i32,
-    pub slots: NativeVec<RangeSlot>,
-    pub indices: NativeVec<i32>,
+    pub slots: Vec<RangeSlot>,
+    pub indices: Vec<i32>,
     pub current_end: i32,
     pub future_begin: i32,
     pub free_slot: i32,
     pub new_ordering: i32,
-    pub window: *mut c_void,
+    /// The window that is drawn, `None` between redraws.
+    pub window: Option<WindowId>,
     pub top_row: i32,
     pub row: i32,
     pub col_last: i32,
@@ -1313,21 +974,13 @@ impl DecorState {
     const EMPTY: Self = Self {
         iterator: Iter::END,
         next_row: -1,
-        slots: NativeVec {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        },
-        indices: NativeVec {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        },
+        slots: Vec::new(),
+        indices: Vec::new(),
         current_end: 0,
         future_begin: 0,
         free_slot: 0,
         new_ordering: 0,
-        window: ptr::null_mut(),
+        window: None,
         top_row: 0,
         row: 0,
         col_last: 0,
@@ -1341,71 +994,39 @@ impl DecorState {
         iterator_valid: false,
     };
 
-    #[inline]
-    fn indices_mut(&mut self) -> &mut [i32] {
-        native_vec_slice_mut(&mut self.indices)
-    }
-
     /// Number of active ranges (`indices[..current_end]`).
     pub fn active_len(&self) -> usize {
-        (self.current_end.max(0) as usize).min(self.indices.size)
+        (self.current_end.max(0) as usize).min(self.indices.len())
     }
 
     /// The `i`-th active range (`i < active_len()`).
     pub fn active_range(&self, i: usize) -> &DecorRange {
-        let idx = native_vec_slice(&self.indices)[i];
-        native_vec_slice(&self.slots)[idx as usize].range()
+        self.slots[self.indices[i] as usize].range()
     }
 
     /// The `i`-th active range (`i < active_len()`), writable.
     pub fn active_range_mut(&mut self, i: usize) -> &mut DecorRange {
-        let idx = native_vec_slice(&self.indices)[i];
-        native_vec_slice_mut(&mut self.slots)[idx as usize].range_mut()
+        self.slots[self.indices[i] as usize].range_mut()
     }
 
     #[inline]
     fn active_parts_mut(&mut self) -> (&mut [RangeSlot], &mut [i32], &mut i32) {
-        (
-            native_vec_slice_mut(&mut self.slots),
-            native_vec_slice_mut(&mut self.indices),
-            &mut self.free_slot,
-        )
+        (&mut self.slots, &mut self.indices, &mut self.free_slot)
     }
 }
 
 const MARK_INVALID: u16 = 1 << 6;
 const MARK_END: u16 = 1 << 1;
-const MARK_EXT: u16 = 1 << 7;
 const MARK_DECOR: u16 = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12);
-enum DecodedRange<'a> {
-    Sign(SignHighlight),
-    VirtText(Option<&'a VirtText>),
-    VirtLines,
-    Watched(Watched),
-}
-
-#[inline]
-fn decode_range(range: &DecorRange) -> DecodedRange<'_> {
-    // SAFETY: `range.kind` tags `range.data` (`0`=sign, `2`=virtual_text, `3`=virt_lines, `4`=watched).
-    unsafe {
-        match range.kind {
-            0 => DecodedRange::Sign(range.data.sign),
-            2 => DecodedRange::VirtText(range.data.virtual_text.as_ref()),
-            3 => DecodedRange::VirtLines,
-            4 => DecodedRange::Watched(range.data.watched),
-            _ => DecodedRange::VirtLines,
-        }
-    }
-}
 
 #[inline]
 fn virtual_position(range: &DecorRange) -> bool {
-    range.kind == 2 || range.kind == 4
+    matches!(range.kind, RangeKind::VirtText(_) | RangeKind::Watched(_))
 }
 pub fn position_kind(range: &DecorRange) -> i32 {
-    match decode_range(range) {
-        DecodedRange::VirtText(Some(vt)) => vt.position,
-        DecodedRange::Watched(w) => w.position,
+    match &range.kind {
+        RangeKind::VirtText(vt) => vt.position,
+        RangeKind::Watched(w) => w.position,
         _ => 0,
     }
 }
@@ -1435,23 +1056,6 @@ fn insert_active_range_index(
     indices[begin] = index;
 }
 
-/// Pure Safe Rust lookup of the first sign entry (`flags & 1 != 0`) in a sign chain.
-fn find_sign_index(items: &[SignHighlight], mut index: u32) -> Option<usize> {
-    while index != INVALID_DECOR {
-        let idx = index as usize;
-        let sh = items.get(idx)?;
-        if sh.flags & 1 != 0 {
-            return Some(idx);
-        }
-        index = sh.next;
-    }
-    None
-}
-
-#[inline]
-fn sign_needs_range(sh: &SignHighlight) -> bool {
-    sh.highlight != 0 || !sh.url.is_null() || sh.flags & (64 | 16 | 32) != 0
-}
 fn find_range_insert_pos(
     indices: &[i32],
     future_begin: usize,
@@ -1480,231 +1084,146 @@ fn find_range_insert_pos(
     begin
 }
 
-fn insert_range(_h: &Decorations, state: &mut DecorState, range: &mut DecorRange) {
+fn insert_range(state: &mut DecorState, mut range: DecorRange) {
     range.ordering = state.new_ordering;
     state.new_ordering += 1;
+    let (row, col) = (range.start_row, range.start_col);
     let index;
     if state.free_slot >= 0 {
         index = state.free_slot;
-        let slots = native_vec_slice_mut(&mut state.slots);
-        let slot = &mut slots[index as usize];
+        let slot = &mut state.slots[index as usize];
         let RangeSlot::Free(next_free) = *slot else {
             unreachable!("decoration free list names a live range");
         };
         state.free_slot = next_free;
-        *slot = RangeSlot::Range(*range);
+        *slot = RangeSlot::Range(range);
     } else {
-        index = state.slots.size as i32;
-        crate::decoration_retired::push_range_slot(state, *range);
+        index = state.slots.len() as i32;
+        state.slots.push(RangeSlot::Range(range));
     }
-    let row = range.start_row;
-    let col = range.start_col;
-    let count = state.indices.size;
     let future_begin = state.future_begin.max(0) as usize;
-    let begin = {
-        let (slots, indices, _) = state.active_parts_mut();
-        find_range_insert_pos(indices, future_begin, row, col, |slot_idx| {
-            let other = slots[slot_idx as usize].range();
-            (other.start_row, other.start_col)
-        })
-    };
-    crate::decoration_retired::push_range_index(state);
-    let indices = state.indices_mut();
-    indices.copy_within(begin..count, begin + 1);
-    indices[begin] = index;
+    let slots = &state.slots;
+    let begin = find_range_insert_pos(&state.indices, future_begin, row, col, |slot_idx| {
+        let other = slots[slot_idx as usize].range();
+        (other.start_row, other.start_col)
+    });
+    state.indices.insert(begin, index);
 }
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_virtual_ptr(
-    h: &Decorations,
+/// Adds a range that shows `vt`.
+pub(crate) fn add_virtual_text(
     state: &mut DecorState,
     start: MarkPos,
     end: MarkPos,
-    vt: *mut VirtText,
-    priority: u16,
-    flags: u8,
-    owned: bool,
+    vt: Rc<VirtText>,
 ) {
-    let mut range = DecorRange {
+    let range = DecorRange {
         start_row: start.row,
         start_col: start.col,
         end_row: end.row,
         end_col: end.col,
         ordering: 0,
-        priority: (priority as u32) << 16,
-        owned,
-        kind: if flags & 1 != 0 { 3 } else { 2 },
-        data: RangeData { virtual_text: vt },
+        priority: u32::from(vt.priority) << 16,
         attr: 0,
         draw_col: -10,
+        kind: if vt.flags & 1 != 0 {
+            RangeKind::VirtLines
+        } else {
+            RangeKind::VirtText(vt)
+        },
     };
-    insert_range(h, state, &mut range);
+    insert_range(state, range);
 }
-/// Adds `vt` to the editor's redraw state as a range that owns it: the text moves to the
-/// decoration heap and is freed with the range.
-pub fn decor_range_add_owned_virt(start: MarkPos, end: MarkPos, vt: VirtText) {
-    let text = crate::decoration_lifecycle::put_vt(vt, ptr::null_mut());
-    with_decor_state(|state| {
-        add_virtual_ptr(
-            &Decorations,
-            state,
-            start,
-            end,
-            text,
-            vt.priority,
-            vt.flags,
-            true,
-        );
-    });
+/// Adds `vt` to the editor's redraw state as a range.
+pub fn decor_range_add_virt(start: MarkPos, end: MarkPos, vt: Rc<VirtText>) {
+    with_decor_state(|state| add_virtual_text(state, start, end, vt));
 }
 
-/// Adds a range to the editor's redraw state that shows `vt` without owning it.
-pub fn decor_range_add_static_virt(start: MarkPos, end: MarkPos, vt: &'static VirtText) {
-    with_decor_state(|state| {
-        add_virtual_ptr(
-            &Decorations,
-            state,
-            start,
-            end,
-            ptr::from_ref(vt).cast_mut(),
-            vt.priority,
-            vt.flags,
-            false,
-        );
-    });
-}
-
-/// Adds `sh` to the editor's redraw state as a range that owns its `url`.
-pub fn decor_range_add_owned_sh(
+/// Adds `sh`, which is no sign, to the editor's redraw state as a range.
+pub fn decor_range_add_sh(
     start: MarkPos,
     end: MarkPos,
-    sh: SignHighlight,
+    sh: &SignHighlight,
     namespace: u32,
     mark: u32,
     subpriority: u16,
 ) {
     with_decor_state(|state| {
-        add_sign(
-            &Decorations,
-            state,
-            start,
-            end,
-            &sh,
-            true,
-            namespace,
-            mark,
-            subpriority,
-        );
+        add_highlight(state, start, end, sh, (namespace, mark), subpriority);
     });
 }
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_sign(
-    h: &Decorations,
+/// Adds the ranges of the highlight `sh` of the mark `(namespace, id)`.
+#[inline]
+fn add_highlight(
     state: &mut DecorState,
     start: MarkPos,
     end: MarkPos,
     sh: &SignHighlight,
-    owned: bool,
-    namespace: u32,
-    mark: u32,
+    (namespace, mark): (u32, u32),
     subpriority: u16,
 ) {
     if sh.flags & 1 != 0 {
         return;
     }
-    let mut range = DecorRange {
+    let priority = (u32::from(sh.priority) << 16) + u32::from(subpriority);
+    let range = |attr, kind| DecorRange {
         start_row: start.row,
         start_col: start.col,
         end_row: end.row,
         end_col: end.col,
         ordering: 0,
-        priority: ((sh.priority as u32) << 16) + subpriority as u32,
-        owned,
-        kind: 0,
-        data: RangeData { sign: *sh },
-        attr: 0,
+        priority,
+        attr,
         draw_col: -10,
+        kind,
     };
-    if sign_needs_range(sh) {
+    let mut attr = 0;
+    if sh.highlight != 0 || sh.url.is_some() || sh.flags & (64 | 16 | 32) != 0 {
         if sh.highlight != 0 {
-            range.attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(sh.highlight);
+            attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(sh.highlight);
         }
-        insert_range(h, state, &mut range);
+        let kind = RangeKind::Highlight {
+            flags: sh.flags,
+            conceal_char: sh.text[0],
+            url: sh.url.clone(),
+        };
+        insert_range(state, range(attr, kind));
     }
     if sh.flags & 4 != 0 {
-        range.kind = 4;
-        range.data = RangeData {
-            watched: Watched {
-                namespace,
-                mark,
-                position: if sh.flags & 8 != 0 { 3 } else { 0 },
-            },
-        };
-        insert_range(h, state, &mut range);
+        let kind = RangeKind::Watched(Watched {
+            namespace,
+            mark,
+            position: if sh.flags & 8 != 0 { 3 } else { 0 },
+        });
+        insert_range(state, range(attr, kind));
     }
 }
-#[allow(clippy::too_many_arguments)]
-fn add_inline(
-    h: &Decorations,
-    state: &mut DecorState,
-    start: MarkPos,
-    end: MarkPos,
-    decor: InlineDecoration,
-    owned: bool,
-    namespace: u32,
-    mark: u32,
-) {
-    match decor {
-        InlineDecoration::Ext {
-            sign_index,
-            virtual_text,
-        } => {
-            for vt in virt_text_iter(virtual_text) {
-                add_virtual_ptr(
-                    h,
-                    state,
-                    start,
-                    end,
-                    ptr::from_ref(vt).cast_mut(),
-                    vt.priority,
-                    vt.flags,
-                    owned,
-                );
-            }
-            let items = decor_items_slice();
-            let mut index = sign_index;
-            while index != INVALID_DECOR {
-                let Some(sh) = items.get(index as usize) else {
-                    break;
-                };
-                add_sign(h, state, start, end, sh, owned, namespace, mark, 0);
-                index = sh.next;
-            }
+/// Adds the ranges of the mark `mark`, which ends at `end`.
+fn add_mark(state: &mut DecorState, mark: &Key, end: MarkPos) {
+    let start = mark.pos;
+    let name = (mark.namespace, mark.id);
+    match mark.decor {
+        InlineDecoration::Ext(id) => {
+            with_ext_decor(id, |ext| {
+                for vt in [&ext.lines, &ext.text].into_iter().flatten() {
+                    add_virtual_text(state, start, end, vt.clone());
+                }
+                for sh in &ext.items {
+                    add_highlight(state, start, end, sh, name, 0);
+                }
+            });
         }
         InlineDecoration::Highlight(hl) => {
-            let sh = inline_sign(hl);
-            add_sign(h, state, start, end, &sh, owned, namespace, mark, 0);
+            add_highlight(state, start, end, &hl.into(), name, 0);
         }
     }
 }
-/// `decor_redraw_reset`: frees the owned ranges of the last redraw and points `state` at
+/// `decor_redraw_reset`: drops the ranges of the last redraw and points `state` at
 /// `window`. Returns whether the window's buffer has any extmarks.
 pub(crate) fn redraw_reset_in(window: LiveWindow<'_>, state: &mut DecorState) -> bool {
     state.row = -1;
-    state.window = window.as_ptr();
-    let active_end = state.current_end.max(0) as usize;
-    let future_begin = state.future_begin.max(0) as usize;
-    let (slots, indices, _) = state.active_parts_mut();
-    for (start, end) in [(0usize, active_end), (future_begin, indices.len())] {
-        if let Some(slice) = indices.get(start..end) {
-            for &idx in slice {
-                if let Some(slot) = slots.get_mut(idx as usize) {
-                    free_owned_range(slot.range_mut());
-                }
-            }
-        }
-    }
-    state.slots.size = 0;
-    state.indices.size = 0;
+    state.window = window.id();
+    state.slots.clear();
+    state.indices.clear();
     state.free_slot = -1;
     state.current_end = 0;
     state.future_begin = 0;
@@ -1738,16 +1257,11 @@ fn pack_range_indices(
 fn pack_state_inner(state: &mut DecorState) {
     let current = state.current_end as usize;
     let future = state.future_begin as usize;
-    let (new_count, new_future) = pack_range_indices(state.indices_mut(), current, future);
-    state.indices.size = new_count;
+    let (new_count, new_future) = pack_range_indices(&mut state.indices, current, future);
+    state.indices.truncate(new_count);
     state.future_begin = new_future as i32;
 }
-pub(crate) fn redraw_start(
-    h: &Decorations,
-    window: LiveWindow<'_>,
-    top: i32,
-    state: &mut DecorState,
-) -> bool {
+pub(crate) fn redraw_start(window: LiveWindow<'_>, top: i32, state: &mut DecorState) -> bool {
     let buffer = window.buffer().expect("non-null window buffer");
     state.top_row = top;
     state.iterator_valid = true;
@@ -1763,10 +1277,7 @@ pub(crate) fn redraw_start(
             if mark.flags & MARK_INVALID != 0 || mark.flags & MARK_DECOR == 0 {
                 continue;
             }
-            let (namespace, id) = (mark.namespace, mark.id);
-            add_inline(
-                h, state, mark.pos, pair.end, mark.decor, false, namespace, id,
-            );
+            add_mark(state, mark, pair.end);
         }
         state.next_row = next_row(tree, &state.iterator);
         true
@@ -1777,10 +1288,9 @@ fn next_row(tree: &Tree, iterator: &Iter) -> i32 {
 }
 /// `decor_redraw_line`: moves `state` to `row`, (re)starting the mark iterator when needed.
 pub(crate) fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut DecorState) {
-    let h = &Decorations;
     pack_state_inner(state);
     if state.row == -1 {
-        redraw_start(h, window, row, state);
+        redraw_start(window, row, state);
     } else if !state.iterator_valid {
         let buffer = window.buffer().expect("non-null window buffer");
         buffer.with_extmarks(|marks| {
@@ -1801,7 +1311,7 @@ pub fn decor_redraw_line(window: LiveWindow<'_>, row: i32) {
 
 /// `decor_has_more_decorations`: whether ranges are active or marks remain at or before `row`.
 pub(crate) fn has_more_decorations_in(state: &DecorState, row: i32) -> bool {
-    if state.current_end != 0 || state.future_begin != state.indices.size as i32 {
+    if state.current_end != 0 || state.future_begin != state.indices.len() as i32 {
         return true;
     }
     state.next_row >= 0 && state.next_row <= row
@@ -1824,8 +1334,7 @@ fn compute_draw_col(win_col: i32, pos: i32, vt_hide: bool, hidden: bool) -> i32 
 }
 
 pub(crate) fn init_range_draw_col(win_col: i32, hidden: bool, range: &mut DecorRange) {
-    let vt_hide =
-        matches!(decode_range(range), DecodedRange::VirtText(Some(vt)) if vt.flags & 2 != 0);
+    let vt_hide = matches!(&range.kind, RangeKind::VirtText(vt) if vt.flags & 2 != 0);
     let pos = position_kind(range);
     range.draw_col = compute_draw_col(win_col, pos, vt_hide, hidden);
 }
@@ -1848,45 +1357,38 @@ pub fn recheck_draw_col(win_col: i32, hidden: bool) {
 }
 
 thread_local! {
-    static DECOR_STATE: RefCell<DecorState> = const { RefCell::new(DecorState::EMPTY) };
+    // The process ends with it, and without a destructor an access is not checked for one.
+    static DECOR_STATE: ManuallyDrop<RefCell<DecorState>> =
+        const { ManuallyDrop::new(RefCell::new(DecorState::EMPTY)) };
 }
 
 /// Runs `f` on the editor's decoration redraw state. `f` must not reach code that takes the
 /// state again (Lua callbacks, redraw entry points), which would panic: keep borrows short and
 /// call out between them.
 pub fn with_decor_state<R>(f: impl FnOnce(&mut DecorState) -> R) -> R {
-    DECOR_STATE.with_borrow_mut(f)
+    DECOR_STATE.with(|state| f(&mut state.borrow_mut()))
 }
 
 /// Inline (`virt_text_pos = "inline"`) text of `range` when it starts on `row` and has width.
-fn inline_virt_text(range: &DecorRange, row: i32) -> Option<&VirtText> {
+fn inline_virt_text(range: &DecorRange, row: i32) -> Option<&Rc<VirtText>> {
     if range.start_row != row {
         return None;
     }
-    match decode_range(range) {
-        DecodedRange::VirtText(Some(vt)) if vt.position == 2 && vt.width != 0 => Some(vt),
+    range_virt_text(range).filter(|vt| vt.position == 2 && vt.width != 0)
+}
+
+/// The virtual text that `range` shows.
+pub fn range_virt_text(range: &DecorRange) -> Option<&Rc<VirtText>> {
+    match &range.kind {
+        RangeKind::VirtText(vt) => Some(vt),
         _ => None,
     }
 }
 
-/// Chunks of a virtual text range's text (`kind == 2` ranges never carry virtual lines).
-fn virt_text_chunks(vt: &VirtText) -> NativeVec<VirtChunk> {
-    // SAFETY: The `VirtText` of a `kind == 2` range stores chunks in `data.text`.
-    unsafe { vt.data.text }
-}
-
-/// Virtual text of a `kind == 2` range with its chunks.
-pub fn range_virt_text(range: &DecorRange) -> Option<(VirtText, NativeVec<VirtChunk>)> {
-    match decode_range(range) {
-        DecodedRange::VirtText(Some(vt)) => Some((*vt, virt_text_chunks(vt))),
-        _ => None,
-    }
-}
-
-/// Watched extmark of a `kind == 4` range.
+/// The mark of `range` that the UI draws.
 pub fn range_watched(range: &DecorRange) -> Option<Watched> {
-    match decode_range(range) {
-        DecodedRange::Watched(watched) => Some(watched),
+    match range.kind {
+        RangeKind::Watched(watched) => Some(watched),
         _ => None,
     }
 }
@@ -1898,8 +1400,7 @@ pub fn inline_virt_pending(column: isize) -> bool {
         let row = state.row;
         let current_end = state.current_end.max(0) as usize;
         let future_begin = state.future_begin.max(0) as usize;
-        let slots = native_vec_slice(&state.slots);
-        let indices = native_vec_slice(&state.indices);
+        let (slots, indices) = (&state.slots, &state.indices);
         let active = &indices[..current_end.min(indices.len())];
         let future = &indices[future_begin.min(indices.len())..];
         active.iter().chain(future).any(|&idx| {
@@ -1912,12 +1413,8 @@ pub fn inline_virt_pending(column: isize) -> bool {
 }
 
 /// Claims the first active inline virtual text of the current row anchored at `column`
-/// (initialising pending draw columns on the way) and returns its chunks and `hl_mode`.
-pub fn take_inline_virt(
-    win_col: i32,
-    hidden: bool,
-    column: isize,
-) -> Option<(NativeVec<VirtChunk>, u8)> {
+/// (initialising pending draw columns on the way) and returns it.
+pub fn take_inline_virt(win_col: i32, hidden: bool, column: isize) -> Option<Rc<VirtText>> {
     with_decor_state(|state| {
         let row = state.row;
         let current_end = state.current_end.max(0) as usize;
@@ -1931,7 +1428,7 @@ pub fn take_inline_virt(
                 continue;
             };
             if range.draw_col >= -1 && range.start_col as isize == column {
-                let found = (virt_text_chunks(vt), vt.hl_mode);
+                let found = vt.clone();
                 range.draw_col = i32::MIN;
                 return Some(found);
             }
@@ -1940,42 +1437,68 @@ pub fn take_inline_virt(
     })
 }
 
-/// Next non-empty-pointer chunk of `text` from `*position`, folding its highlight into `*attr`.
+/// The next text of `chunks` from `*position` on, folding the highlights up to it into `*attr`.
 pub fn next_virt_chunk<'a>(
-    text: &'a NativeVec<VirtChunk>,
+    chunks: &'a [VirtChunk],
     position: &mut usize,
     attr: &mut i32,
-) -> Option<&'a core::ffi::CStr> {
-    let chunk = next_virt_text_chunk_slice(native_vec_slice(text), position, attr, |cur, hl| {
-        let hl_attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(hl);
-        crate::highlight_core::hl_combine_attr_safe(cur, hl_attr)
-    })?;
-    // SAFETY: Non-null virtual text chunk texts are NUL-terminated strings owned by `text`.
-    Some(unsafe { core::ffi::CStr::from_ptr(chunk.cast()) })
+) -> Option<&'a CStr> {
+    while let Some(chunk) = chunks.get(*position) {
+        *position += 1;
+        if chunk.highlight >= 0 {
+            *attr = (*attr).max(0);
+            if chunk.highlight > 0 {
+                let hl_attr =
+                    crate::highlight_group::boundary::reovim_group_syn_id2attr(chunk.highlight);
+                *attr = crate::highlight_core::hl_combine_attr_safe(*attr, hl_attr);
+            }
+        }
+        if chunk.text.is_some() {
+            return chunk.text.as_deref();
+        }
+    }
+    None
 }
-/// The virtual text of the first mark of `namespace` (0: of any) in line `row` that has one.
-pub fn decor_find_virttext(buffer: LiveBuffer<'_>, row: i32, namespace: u64) -> *mut VirtText {
-    buffer.with_extmarks(|marks| {
+/// Gives the first mark of `namespace` (0: of any) in line `row` that has virtual text `chunks`
+/// instead, `width` cells wide; false when there is none.
+pub fn decor_replace_virttext(
+    buffer: LiveBuffer<'_>,
+    row: i32,
+    namespace: u64,
+    chunks: &mut Vec<VirtChunk>,
+    width: i32,
+) -> bool {
+    let found = buffer.with_extmarks(|marks| {
         let mut iterator = Iter::default();
         itr_get(&marks.tree, row, 0, &mut iterator);
         loop {
             let mark = itr_current(&marks.tree, &iterator);
             if mark.pos.row < 0 || mark.pos.row > row {
-                return ptr::null_mut();
+                return None;
             }
             if mark.flags & MARK_INVALID == 0
                 && (namespace == 0 || namespace == u64::from(mark.namespace))
-                && let InlineDecoration::Ext { virtual_text, .. } = mark.decor
-                && let Some(vt) = virt_text_iter(virtual_text).find(|vt| vt.flags & 1 == 0)
+                && let InlineDecoration::Ext(id) = mark.decor
+                && with_ext_decor(id, |ext| ext.text.is_some()) == Some(true)
             {
-                return ptr::from_ref(vt).cast_mut();
+                return Some(id);
             }
             itr_next(&marks.tree, &mut iterator);
         }
-    })
+    });
+    found
+        .and_then(|id| {
+            crate::decoration_table::with_ext_decor_mut(id, |ext| {
+                let text = Rc::make_mut(ext.text.as_mut()?);
+                text.chunks = core::mem::take(chunks);
+                text.width = width;
+                Some(())
+            })
+        })
+        .flatten()
+        .is_some()
 }
 pub(crate) fn redraw_col(
-    h: &Decorations,
     window: LiveWindow<'_>,
     col: i32,
     win_col: i32,
@@ -2010,121 +1533,120 @@ pub(crate) fn redraw_col(
                 && crate::decoration_retired::is_namespace_visible(mark.namespace, window)
             {
                 let end = marktree_get_altpos(tree, &mark, None);
-                let (namespace, id) = (mark.namespace, mark.id);
-                add_inline(h, state, pos, end, mark.decor, false, namespace, id);
+                add_mark(state, &mark, end);
             }
             itr_next(tree, &mut state.iterator);
         }
         state.next_row = next_row(tree, &state.iterator);
     });
-    // SAFETY: `window` and `state` hold live range slots on the main thread.
-    unsafe {
-        let mut count = state.indices.size as i32;
-        let mut current = state.current_end;
-        let mut future = state.future_begin;
-        let (slots, indices, free_slot) = state.active_parts_mut();
-        while future < count {
-            let index = indices[future as usize];
-            let range = slots[index as usize].range();
-            if range.start_row > row || (range.start_row == row && range.start_col > col) {
-                break;
-            }
-            let key = (range.priority, range.ordering);
-            let cur_usize = current as usize;
-            insert_active_range_index(
-                &mut indices[..=cur_usize],
-                cur_usize,
-                index,
-                key,
-                |slot_idx| {
-                    let other = slots[slot_idx as usize].range();
-                    (other.priority, other.ordering)
-                },
-            );
-            current += 1;
-            future += 1;
+    let mut count = state.indices.len() as i32;
+    let mut current = state.current_end;
+    let mut future = state.future_begin;
+    let (slots, indices, free_slot) = state.active_parts_mut();
+    while future < count {
+        let index = indices[future as usize];
+        let range = slots[index as usize].range();
+        if range.start_row > row || (range.start_row == row && range.start_col > col) {
+            break;
         }
-        if future < count {
-            let idx = indices[future as usize];
-            let range = slots[idx as usize].range();
-            if range.start_row == row {
-                col_last = col_last.min(range.start_col - 1);
-            }
-        }
-        let mut new_current = 0;
-        let mut attr = 0;
-        let mut conceal = 0;
-        let mut conceal_char = 0;
-        let mut conceal_attr = 0;
-        let mut spell = -1;
-        for i in 0..current {
-            let index = indices[i as usize];
-            let slot = &mut slots[index as usize];
-            let range = slot.range_mut();
-            let keep;
-            if range.end_row < row || (range.end_row == row && range.end_col <= col) {
-                keep = range.start_row >= row && virtual_position(range);
-            } else {
-                keep = true;
-                if range.end_row == row && range.end_col > col {
-                    col_last = col_last.min(range.end_col - 1);
-                }
-                if range.attr > 0 {
-                    attr = crate::highlight_core::hl_combine_attr_safe(attr, range.attr);
-                }
-                if let DecodedRange::Sign(sh) = decode_range(range) {
-                    if sh.flags & 64 != 0 {
-                        conceal = 1;
-                        if range.start_row == row && range.start_col == col {
-                            conceal = 2;
-                            conceal_char = sh.text[0];
-                            col_last = col_last.min(range.start_col);
-                            conceal_attr = range.attr;
-                        }
-                    }
-                    if sh.flags & 16 != 0 {
-                        spell = 1;
-                    } else if sh.flags & 32 != 0 {
-                        spell = 0;
-                    }
-                    if !sh.url.is_null() {
-                        let url = core::ffi::CStr::from_ptr(sh.url.cast()).to_bytes();
-                        attr = crate::highlight_core::hl_add_url_bytes(attr, url);
-                    }
-                }
-            }
-            if range.start_row == row
-                && range.start_col <= col
-                && virtual_position(range)
-                && range.draw_col == -10
-            {
-                init_range_draw_col(win_col, hidden, range);
-            }
-            if keep {
-                indices[new_current as usize] = index;
-                new_current += 1;
-            } else {
-                free_owned_range(range);
-                *slot = RangeSlot::Free(*free_slot);
-                *free_slot = index;
-            }
-        }
-        current = new_current;
-        if future == count {
-            future = current;
-            count = current;
-        }
-        state.indices.size = count as usize;
-        state.future_begin = future;
-        state.current_end = current;
-        state.col_last = col_last;
-        state.current = attr;
-        state.conceal = conceal;
-        state.conceal_char = conceal_char;
-        state.conceal_attr = conceal_attr;
-        state.spell = spell;
-        attr
+        let key = (range.priority, range.ordering);
+        let cur_usize = current as usize;
+        insert_active_range_index(
+            &mut indices[..=cur_usize],
+            cur_usize,
+            index,
+            key,
+            |slot_idx| {
+                let other = slots[slot_idx as usize].range();
+                (other.priority, other.ordering)
+            },
+        );
+        current += 1;
+        future += 1;
     }
+    if future < count {
+        let idx = indices[future as usize];
+        let range = slots[idx as usize].range();
+        if range.start_row == row {
+            col_last = col_last.min(range.start_col - 1);
+        }
+    }
+    let mut new_current = 0;
+    let mut attr = 0;
+    let mut conceal = 0;
+    let mut conceal_char = 0;
+    let mut conceal_attr = 0;
+    let mut spell = -1;
+    for i in 0..current {
+        let index = indices[i as usize];
+        let slot = &mut slots[index as usize];
+        let range = slot.range_mut();
+        let keep;
+        if range.end_row < row || (range.end_row == row && range.end_col <= col) {
+            keep = range.start_row >= row && virtual_position(range);
+        } else {
+            keep = true;
+            if range.end_row == row && range.end_col > col {
+                col_last = col_last.min(range.end_col - 1);
+            }
+            if range.attr > 0 {
+                attr = crate::highlight_core::hl_combine_attr_safe(attr, range.attr);
+            }
+            if let RangeKind::Highlight {
+                flags,
+                conceal_char: char,
+                url,
+            } = &range.kind
+            {
+                if flags & 64 != 0 {
+                    conceal = 1;
+                    if range.start_row == row && range.start_col == col {
+                        conceal = 2;
+                        conceal_char = *char;
+                        col_last = col_last.min(range.start_col);
+                        conceal_attr = range.attr;
+                    }
+                }
+                if flags & 16 != 0 {
+                    spell = 1;
+                } else if flags & 32 != 0 {
+                    spell = 0;
+                }
+                if let Some(url) = url {
+                    attr = crate::highlight_core::hl_add_url_bytes(attr, url.to_bytes());
+                }
+            }
+        }
+        if range.start_row == row
+            && range.start_col <= col
+            && virtual_position(range)
+            && range.draw_col == -10
+        {
+            init_range_draw_col(win_col, hidden, range);
+        }
+        if keep {
+            indices[new_current as usize] = index;
+            new_current += 1;
+        } else {
+            *slot = RangeSlot::Free(*free_slot);
+            *free_slot = index;
+        }
+    }
+    current = new_current;
+    if future == count {
+        future = current;
+        count = current;
+    }
+    state.indices.truncate(count as usize);
+    state.future_begin = future;
+    state.current_end = current;
+    state.col_last = col_last;
+    state.current = attr;
+    state.conceal = conceal;
+    state.conceal_char = conceal_char;
+    state.conceal_attr = conceal_attr;
+    state.spell = spell;
+    attr
 }
 /// `decor_redraw_col` (inline in `decoration.h`): the state from the last
 /// recompute holds up to `col_last`, so only later columns walk the marks.
@@ -2140,15 +1662,7 @@ pub(crate) fn redraw_col_in(
     if col <= state.col_last {
         return state.current;
     }
-    redraw_col(
-        &Decorations,
-        window,
-        col,
-        win_col,
-        hidden,
-        state,
-        max_col_last,
-    )
+    redraw_col(window, col, win_col, hidden, state, max_col_last)
 }
 
 /// [`redraw_col_in`] on the editor's decoration redraw state.
@@ -2172,15 +1686,7 @@ pub(crate) fn redraw_eol_in(
     col: i32,
 ) -> bool {
     if i32::MAX > state.col_last {
-        redraw_col(
-            &Decorations,
-            window,
-            i32::MAX,
-            i32::MAX,
-            false,
-            state,
-            i32::MAX,
-        );
+        redraw_col(window, i32::MAX, i32::MAX, false, state, i32::MAX);
     }
     state.eol_col = col;
     let mut virtual_pos = false;
@@ -2190,7 +1696,7 @@ pub(crate) fn redraw_eol_in(
     for &idx in &indices[..active_end.min(indices.len())] {
         let range = slots[idx as usize].range();
         virtual_pos |= range.start_row == row && virtual_position(range);
-        if matches!(decode_range(range), DecodedRange::Sign(sh) if sh.flags & 2 != 0) {
+        if matches!(range.kind, RangeKind::Highlight { flags, .. } if flags & 2 != 0) {
             *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
         }
     }
@@ -2259,12 +1765,6 @@ pub fn reovim_decor_conceal_line(window: LiveWindow<'_>, row: i32, check_cursor:
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SignItem {
-    pub sign: *mut SignHighlight,
-    pub id: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SignTextAttrs {
     pub text: [u32; 2],
     pub highlight: i32,
@@ -2281,44 +1781,50 @@ fn sign_sort_order(
     (b_priority, b_id, b_add_id).cmp(&(a_priority, a_id, a_add_id))
 }
 
-pub(crate) fn compare_sign_keys(
-    a_priority: u16,
-    a_id: u32,
-    a_add_id: i32,
-    b_priority: u16,
-    b_id: u32,
-    b_add_id: i32,
-) -> i32 {
-    match sign_sort_order(a_priority, a_id, a_add_id, b_priority, b_id, b_add_id) {
-        core::cmp::Ordering::Less => -1,
-        core::cmp::Ordering::Equal => 0,
-        core::cmp::Ordering::Greater => 1,
-    }
-}
-
-/// Runs `f` over the live sign items of the decoration table.
-pub fn with_decor_items_mut<R>(f: impl FnOnce(&mut [SignHighlight]) -> R) -> R {
-    f(decor_items_slice_mut())
-}
-
-/// The sign item `decor` points at, copied out of the decoration table; `None` when `decor`
-/// carries no sign.
+/// The sign of `decor`; `None` when it carries none.
 pub fn decor_sign(decor: InlineDecoration) -> Option<SignHighlight> {
-    let InlineDecoration::Ext { sign_index, .. } = decor else {
+    let InlineDecoration::Ext(id) = decor else {
         return None;
     };
-    let items = decor_items_slice();
-    find_sign_index(items, sign_index).map(|idx| items[idx])
+    with_ext_decor(id, |ext| ext.sign().cloned()).flatten()
+}
+
+/// What the sign column shows of the sign of a mark.
+#[derive(Clone, Copy)]
+struct RowSign {
+    priority: u16,
+    mark: u32,
+    add_id: i32,
+    text: [u32; 2],
+    highlight: i32,
+    number: i32,
+    line: i32,
+    cursor_line: i32,
+}
+
+impl RowSign {
+    fn new(sign: &SignHighlight, mark: u32) -> Self {
+        Self {
+            priority: sign.priority,
+            mark,
+            add_id: sign.sign_add_id,
+            text: sign.text,
+            highlight: sign.highlight,
+            number: sign.number_highlight,
+            line: sign.line_highlight,
+            cursor_line: sign.cursorline_highlight,
+        }
+    }
 }
 fn apply_row_signs(
-    signs: &[(SignHighlight, u32)],
+    signs: &[RowSign],
     attrs: &mut [SignTextAttrs],
     mut line: Option<&mut i32>,
     mut cursor_line: Option<&mut i32>,
     mut number: Option<&mut i32>,
 ) {
     let mut index = 0usize;
-    for &(sh, _) in signs {
+    for sh in signs {
         if index < attrs.len() && sh.text[0] != 0 {
             attrs[index].text = sh.text;
             attrs[index].highlight = sh.highlight;
@@ -2327,17 +1833,17 @@ fn apply_row_signs(
         if let Some(num) = number.as_deref_mut()
             && *num <= 0
         {
-            *num = sh.number_highlight;
+            *num = sh.number;
         }
         if let Some(ln) = line.as_deref_mut()
             && *ln <= 0
         {
-            *ln = sh.line_highlight;
+            *ln = sh.line;
         }
         if let Some(cl) = cursor_line.as_deref_mut()
             && *cl <= 0
         {
-            *cl = sh.cursorline_highlight;
+            *cl = sh.cursor_line;
         }
     }
 }
@@ -2350,22 +1856,7 @@ fn is_visible_row_sign_mark(mark: &Key, win: LiveWindow<'_>, skip_end: bool) -> 
     };
     mark.flags & invalid_mask == 0
         && mark.flags & ((1 << 9) | (1 << 10)) != 0
-        && mark.flags & MARK_EXT != 0
         && crate::decoration_retired::is_namespace_visible(mark.namespace, win)
-}
-
-fn collect_row_sign(
-    mark_id: u32,
-    sign_index: u32,
-    items: &[SignHighlight],
-    signs: &mut Vec<(SignHighlight, u32)>,
-    num_text: &mut i32,
-) {
-    if let Some(idx) = find_sign_index(items, sign_index) {
-        let sh = items[idx];
-        *num_text += i32::from(sh.text[0] != 0);
-        signs.push((sh, mark_id));
-    }
 }
 
 /// # Safety
@@ -2387,15 +1878,17 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
         if meta[2].wrapping_add(meta[3]) == 0 {
             return;
         }
-        let items = decor_items_slice();
-        let mut signs = Vec::<(SignHighlight, u32)>::new();
+        let mut signs = Vec::<RowSign>::new();
         let mut num_text = 0;
         buf.with_extmarks(|marks| {
             let mut take = |mark: &Key, skip_end: bool| {
                 if is_visible_row_sign_mark(mark, win, skip_end)
-                    && let InlineDecoration::Ext { sign_index, .. } = mark.decor
+                    && let InlineDecoration::Ext(id) = mark.decor
+                    && let Some(Some(sign)) =
+                        with_ext_decor(id, |ext| ext.sign().map(|sign| RowSign::new(sign, mark.id)))
                 {
-                    collect_row_sign(mark.id, sign_index, items, &mut signs, &mut num_text);
+                    num_text += i32::from(sign.text[0] != 0);
+                    signs.push(sign);
                 }
             };
             let tree = &marks.tree;
@@ -2423,14 +1916,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             };
             let length = width.min(num_text).max(0) as usize;
             signs.sort_unstable_by(|a, b| {
-                sign_sort_order(
-                    a.0.priority,
-                    a.1,
-                    a.0.sign_add_id,
-                    b.0.priority,
-                    b.1,
-                    b.0.sign_add_id,
-                )
+                sign_sort_order(a.priority, a.mark, a.add_id, b.priority, b.mark, b.add_id)
             });
             let attrs_slice = if attrs.is_null() || length == 0 {
                 &mut []
@@ -2530,6 +2016,18 @@ pub fn buf_signcols_count_range(
     buffer.write(BUF_SIGN_COUNT, histogram);
     buffer.write(BUF_SIGN_MAX, maximum);
 }
+/// One of the lines of a virtual text.
+pub struct ShownLine {
+    text: Rc<VirtText>,
+    index: usize,
+}
+
+impl ShownLine {
+    pub fn line(&self) -> &VirtLine {
+        &self.text.lines[self.index]
+    }
+}
+
 /// How many virtual lines `win` shows at the rows `start..end`. `below` grows by those under their
 /// row, and `lines` takes the lines themselves.
 #[inline]
@@ -2538,7 +2036,7 @@ pub fn decor_virt_lines(
     start: i32,
     end: i32,
     below: Option<&mut i32>,
-    lines: Option<&mut NativeVec<VirtLine>>,
+    lines: Option<&mut Vec<ShownLine>>,
     apply_folds: bool,
 ) -> i32 {
     let buffer = win.buffer().expect("non-null window buffer");
@@ -2555,7 +2053,7 @@ fn virt_lines_of_marks(
     start: i32,
     end: i32,
     mut below: Option<&mut i32>,
-    mut lines: Option<&mut NativeVec<VirtLine>>,
+    mut lines: Option<&mut Vec<ShownLine>>,
     apply_folds: bool,
 ) -> i32 {
     let mut iterator = Iter::default();
@@ -2570,27 +2068,28 @@ fn virt_lines_of_marks(
     while let Some(mark) = next {
         if mark.flags & MARK_INVALID == 0
             && crate::decoration_retired::is_namespace_visible(mark.namespace, win)
-            && let InlineDecoration::Ext { virtual_text, .. } = mark.decor
+            && let InlineDecoration::Ext(id) = mark.decor
+            && let Some(Some(vt)) = with_ext_decor(id, |ext| ext.lines.clone())
         {
-            for vt in virt_text_iter(virtual_text).filter(|vt| vt.flags & 1 != 0) {
-                let above = vt.flags & 4 != 0;
-                let row = mark.pos.row;
-                let draw_row = row + i32::from(!above);
-                // SAFETY: flag 1 tags the lines of `VirtData`.
-                let virt_lines = unsafe { vt.data.lines };
-                if draw_row >= start
-                    && draw_row < end
-                    && (!apply_folds
-                        || !(crate::decoration_retired::has_folding(win, row + 1)
-                            || conceal_line(win, row, false)))
-                {
-                    count += virt_lines.size as i32;
-                    if let Some(lines) = lines.as_deref_mut() {
-                        crate::decoration_retired::splice_lines(lines, virt_lines);
-                    }
-                    if !above && let Some(below) = below.as_deref_mut() {
-                        *below += virt_lines.size as i32;
-                    }
+            let above = vt.flags & 4 != 0;
+            let row = mark.pos.row;
+            let draw_row = row + i32::from(!above);
+            if draw_row >= start
+                && draw_row < end
+                && (!apply_folds
+                    || !(crate::decoration_retired::has_folding(win, row + 1)
+                        || conceal_line(win, row, false)))
+            {
+                let shown = vt.lines.len();
+                count += shown as i32;
+                if !above && let Some(below) = below.as_deref_mut() {
+                    *below += shown as i32;
+                }
+                if let Some(lines) = lines.as_deref_mut() {
+                    lines.extend((0..shown).map(|index| ShownLine {
+                        text: vt.clone(),
+                        index,
+                    }));
                 }
             }
         }
@@ -2633,7 +2132,7 @@ fn array_object(value: ApiArray) -> ApiObject {
         data: ApiData { array: value },
     }
 }
-fn put(_h: &Decorations, dict: &mut ApiDict, key: &'static core::ffi::CStr, value: ApiObject) {
+fn put(dict: &mut ApiDict, key: &'static core::ffi::CStr, value: ApiObject) {
     crate::decoration_retired::put_dict(dict, key, value);
 }
 
@@ -2705,47 +2204,25 @@ pub fn decor_to_dict_legacy(
     highlight_name: bool,
     mut arena: Option<&mut reovim_base::allocation::Arena>,
 ) {
-    let h = &Decorations;
-    let default_sign = inline_sign(InlineHighlight {
-        flags: 0,
-        priority: 0x1000,
-        highlight: 0,
-        conceal_char: 0,
-    });
-    let mut hl = default_sign;
-    let mut sign = default_sign;
-    let mut text: Option<&VirtText> = None;
-    let mut lines: Option<&VirtText> = None;
+    let mut hl = SignHighlight::NONE;
+    let mut sign = SignHighlight::NONE;
+    let mut text = None;
+    let mut lines = None;
     let mut priority = -1;
     match decor {
-        InlineDecoration::Ext {
-            sign_index,
-            virtual_text,
-        } => {
-            for vt in virt_text_iter(virtual_text) {
-                if vt.flags & 1 != 0 {
-                    lines = Some(vt);
-                } else {
-                    text = Some(vt);
+        InlineDecoration::Ext(id) => {
+            with_ext_decor(id, |ext| {
+                (text, lines) = (ext.text.clone(), ext.lines.clone());
+                for item in &ext.items {
+                    *(if item.flags & 1 != 0 {
+                        &mut sign
+                    } else {
+                        &mut hl
+                    }) = item.clone();
                 }
-            }
-            let items = decor_items_slice();
-            let mut index = sign_index;
-            while index != INVALID_DECOR {
-                let Some(&sh) = items.get(index as usize) else {
-                    break;
-                };
-                if sh.flags & 1 != 0 {
-                    sign = sh;
-                } else {
-                    hl = sh;
-                }
-                index = sh.next;
-            }
+            });
         }
-        InlineDecoration::Highlight(inline_hl) => {
-            hl = inline_sign(inline_hl);
-        }
+        InlineDecoration::Highlight(inline) => hl = inline.into(),
     }
     // The C form of a loan of the arena.
     let lend =
@@ -2754,19 +2231,17 @@ pub fn decor_to_dict_legacy(
     unsafe {
         if hl.highlight != 0 {
             put(
-                h,
                 dict,
                 c"hl_group",
                 crate::decoration_lifecycle::hl_group_name(hl.highlight, highlight_name),
             );
-            put(h, dict, c"hl_eol", boolean(hl.flags & 2 != 0));
+            put(dict, c"hl_eol", boolean(hl.flags & 2 != 0));
             priority = hl.priority as i32;
         }
         if hl.flags & 64 != 0 {
             let mut buf = [0u8; 32];
             crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buf.as_mut_ptr(), hl.text[0]);
             put(
-                h,
                 dict,
                 c"conceal",
                 crate::decoration_retired::arena_text(
@@ -2776,59 +2251,52 @@ pub fn decor_to_dict_legacy(
             );
         }
         if hl.flags & 128 != 0 {
-            put(h, dict, c"conceal_lines", string_object_cstr(c""));
+            put(dict, c"conceal_lines", string_object_cstr(c""));
         }
         if hl.flags & 16 != 0 {
-            put(h, dict, c"spell", boolean(true));
+            put(dict, c"spell", boolean(true));
         } else if hl.flags & 32 != 0 {
-            put(h, dict, c"spell", boolean(false));
+            put(dict, c"spell", boolean(false));
         }
         if hl.flags & 4 != 0 {
-            put(h, dict, c"ui_watched", boolean(true));
+            put(dict, c"ui_watched", boolean(true));
         }
-        if !hl.url.is_null() {
-            put(
-                h,
-                dict,
-                c"url",
-                string_object_cstr(core::ffi::CStr::from_ptr(hl.url.cast())),
-            );
+        if let Some(url) = &hl.url {
+            put(dict, c"url", string_object_cstr(url));
         }
         if let Some(text) = text {
             if text.hl_mode != 0
                 && let Some(mode_cstr) = HL_MODE_CSTRS.get(text.hl_mode as usize)
             {
-                put(h, dict, c"hl_mode", string_object_cstr(mode_cstr));
+                put(dict, c"hl_mode", string_object_cstr(mode_cstr));
             }
             put(
-                h,
                 dict,
                 c"virt_text",
                 array_object(
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
-                        text.data.text,
+                        &text.chunks,
                         highlight_name,
-                        lend(arena.as_deref_mut()).cast(),
+                        arena.as_deref_mut(),
                     ),
                 ),
             );
-            put(h, dict, c"virt_text_hide", boolean(text.flags & 2 != 0));
+            put(dict, c"virt_text_hide", boolean(text.flags & 2 != 0));
             put(
-                h,
                 dict,
                 c"virt_text_repeat_linebreak",
                 boolean(text.flags & 8 != 0),
             );
             if text.position == 5 {
-                put(h, dict, c"virt_text_win_col", integer(2, text.col as i64));
+                put(dict, c"virt_text_win_col", integer(2, text.col as i64));
             }
             if let Some(pos_cstr) = VIRT_TEXT_POS_CSTRS.get(text.position as usize) {
-                put(h, dict, c"virt_text_pos", string_object_cstr(pos_cstr));
+                put(dict, c"virt_text_pos", string_object_cstr(pos_cstr));
             }
             priority = text.priority as i32;
         }
         if let Some(lines) = lines {
-            let virt_lines = native_vec_slice(&lines.data.lines);
+            let virt_lines = &lines.lines;
             let mut chunks =
                 crate::script::api_build::Slots::objects(arena.as_deref_mut(), virt_lines.len());
             let mut flags = 0;
@@ -2836,17 +2304,16 @@ pub fn decor_to_dict_legacy(
                 flags = line.flags;
                 let value =
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
-                        line.line,
+                        &line.line,
                         highlight_name,
-                        lend(arena.as_deref_mut()).cast(),
+                        arena.as_deref_mut(),
                     );
                 chunks.push(array_object(value));
             }
-            put(h, dict, c"virt_lines", array_object(chunks.into_array()));
-            put(h, dict, c"virt_lines_above", boolean(lines.flags & 4 != 0));
-            put(h, dict, c"virt_lines_leftcol", boolean(flags & 1 != 0));
+            put(dict, c"virt_lines", array_object(chunks.into_array()));
+            put(dict, c"virt_lines_above", boolean(lines.flags & 4 != 0));
+            put(dict, c"virt_lines_leftcol", boolean(flags & 1 != 0));
             put(
-                h,
                 dict,
                 c"virt_lines_overflow",
                 string_object_cstr(if flags & 2 != 0 { c"scroll" } else { c"trunc" }),
@@ -2861,19 +2328,13 @@ pub fn decor_to_dict_legacy(
                     sign.text.as_mut_ptr(),
                 );
                 put(
-                    h,
                     dict,
                     c"sign_text",
                     crate::decoration_retired::arena_text(lend(arena).cast(), buf.as_ptr()),
                 );
             }
-            if !sign.sign_name.is_null() {
-                put(
-                    h,
-                    dict,
-                    c"sign_name",
-                    string_object_cstr(core::ffi::CStr::from_ptr(sign.sign_name.cast())),
-                );
+            if let Some(name) = &sign.sign_name {
+                put(dict, c"sign_name", string_object_cstr(name));
             }
             for (name, value) in [
                 (c"sign_hl_group", sign.highlight),
@@ -2883,7 +2344,6 @@ pub fn decor_to_dict_legacy(
             ] {
                 if value != 0 {
                     put(
-                        h,
                         dict,
                         name,
                         crate::decoration_lifecycle::hl_group_name(value, highlight_name),
@@ -2893,7 +2353,7 @@ pub fn decor_to_dict_legacy(
             priority = sign.priority as i32;
         }
         if priority != -1 {
-            put(h, dict, c"priority", integer(2, priority as i64));
+            put(dict, c"priority", integer(2, priority as i64));
         }
     }
 }
@@ -2911,36 +2371,6 @@ fn copy_layout(out: &mut [usize], values: &[usize]) -> usize {
 }
 
 #[cfg(test)]
-fn layout_decorstate(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<DecorState>(),
-            core::mem::align_of::<DecorState>(),
-            core::mem::offset_of!(DecorState, iterator),
-            core::mem::offset_of!(DecorState, slots),
-            core::mem::offset_of!(DecorState, indices),
-            core::mem::offset_of!(DecorState, current_end),
-            core::mem::offset_of!(DecorState, future_begin),
-            core::mem::offset_of!(DecorState, free_slot),
-            core::mem::offset_of!(DecorState, new_ordering),
-            core::mem::offset_of!(DecorState, window),
-            core::mem::offset_of!(DecorState, top_row),
-            core::mem::offset_of!(DecorState, row),
-            core::mem::offset_of!(DecorState, col_last),
-            core::mem::offset_of!(DecorState, current),
-            core::mem::offset_of!(DecorState, eol_col),
-            core::mem::offset_of!(DecorState, conceal),
-            core::mem::offset_of!(DecorState, conceal_char),
-            core::mem::offset_of!(DecorState, conceal_attr),
-            core::mem::offset_of!(DecorState, spell),
-            core::mem::offset_of!(DecorState, running_provider),
-            core::mem::offset_of!(DecorState, iterator_valid),
-        ],
-    )
-}
-
-#[cfg(test)]
 fn layout_markpos(out: &mut [usize]) -> usize {
     copy_layout(
         out,
@@ -2949,69 +2379,6 @@ fn layout_markpos(out: &mut [usize]) -> usize {
             core::mem::align_of::<MarkPos>(),
             core::mem::offset_of!(MarkPos, row),
             core::mem::offset_of!(MarkPos, col),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_decorrange(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<DecorRange>(),
-            core::mem::align_of::<DecorRange>(),
-            core::mem::offset_of!(DecorRange, start_row),
-            core::mem::offset_of!(DecorRange, start_col),
-            core::mem::offset_of!(DecorRange, end_row),
-            core::mem::offset_of!(DecorRange, end_col),
-            core::mem::offset_of!(DecorRange, ordering),
-            core::mem::offset_of!(DecorRange, priority),
-            core::mem::offset_of!(DecorRange, owned),
-            core::mem::offset_of!(DecorRange, kind),
-            core::mem::offset_of!(DecorRange, data),
-            core::mem::offset_of!(DecorRange, attr),
-            core::mem::offset_of!(DecorRange, draw_col),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_virttext(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<VirtText>(),
-            core::mem::align_of::<VirtText>(),
-            core::mem::offset_of!(VirtText, flags),
-            core::mem::offset_of!(VirtText, hl_mode),
-            core::mem::offset_of!(VirtText, priority),
-            core::mem::offset_of!(VirtText, width),
-            core::mem::offset_of!(VirtText, col),
-            core::mem::offset_of!(VirtText, position),
-            core::mem::offset_of!(VirtText, data),
-            core::mem::offset_of!(VirtText, next),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_signhighlight(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<SignHighlight>(),
-            core::mem::align_of::<SignHighlight>(),
-            core::mem::offset_of!(SignHighlight, flags),
-            core::mem::offset_of!(SignHighlight, priority),
-            core::mem::offset_of!(SignHighlight, highlight),
-            core::mem::offset_of!(SignHighlight, text),
-            core::mem::offset_of!(SignHighlight, sign_name),
-            core::mem::offset_of!(SignHighlight, sign_add_id),
-            core::mem::offset_of!(SignHighlight, number_highlight),
-            core::mem::offset_of!(SignHighlight, line_highlight),
-            core::mem::offset_of!(SignHighlight, cursorline_highlight),
-            core::mem::offset_of!(SignHighlight, next),
-            core::mem::offset_of!(SignHighlight, url),
         ],
     )
 }
@@ -3051,23 +2418,20 @@ mod layout_tests {
     #[test]
     fn decoration_struct_invariants() {
         let mut buf = [0usize; 32];
-        assert!(layout_decorstate(&mut buf) >= 2);
         assert!(layout_markpos(&mut buf) >= 2);
-        assert!(layout_decorrange(&mut buf) >= 2);
-        assert!(layout_virttext(&mut buf) >= 2);
-        assert!(layout_signhighlight(&mut buf) >= 2);
         assert!(layout_provider(&mut buf) >= 2);
     }
 
     #[test]
-    fn compare_sign_keys_orders_descending_by_priority_id_then_add_id() {
-        assert_eq!(compare_sign_keys(10, 1, 1, 20, 1, 1), 1);
-        assert_eq!(compare_sign_keys(20, 1, 1, 10, 1, 1), -1);
-        assert_eq!(compare_sign_keys(10, 2, 1, 10, 5, 1), 1);
-        assert_eq!(compare_sign_keys(10, 5, 1, 10, 2, 1), -1);
-        assert_eq!(compare_sign_keys(10, 5, 3, 10, 5, 9), 1);
-        assert_eq!(compare_sign_keys(10, 5, 9, 10, 5, 3), -1);
-        assert_eq!(compare_sign_keys(10, 5, 3, 10, 5, 3), 0);
+    fn signs_sort_descending_by_priority_id_then_add_id() {
+        use core::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(sign_sort_order(10, 1, 1, 20, 1, 1), Greater);
+        assert_eq!(sign_sort_order(20, 1, 1, 10, 1, 1), Less);
+        assert_eq!(sign_sort_order(10, 2, 1, 10, 5, 1), Greater);
+        assert_eq!(sign_sort_order(10, 5, 1, 10, 2, 1), Less);
+        assert_eq!(sign_sort_order(10, 5, 3, 10, 5, 9), Greater);
+        assert_eq!(sign_sort_order(10, 5, 9, 10, 5, 3), Less);
+        assert_eq!(sign_sort_order(10, 5, 3, 10, 5, 3), Equal);
     }
 
     #[test]
@@ -3171,28 +2535,13 @@ mod layout_tests {
         assert_eq!(sign_glyph_width(0), 0);
         assert_eq!(sign_glyph_width(64), 1);
         assert_eq!(sign_glyph_width(1), 2);
-        let mut items = [SignHighlight {
+        let mut item = SignHighlight {
             flags: 1,
-            priority: 10,
-            highlight: 0,
-            number_highlight: 0,
-            line_highlight: 0,
-            cursorline_highlight: 0,
-            next: INVALID_DECOR,
             text: [0x100, 0x200],
-            sign_name: ptr::null_mut(),
-            sign_add_id: 0,
-            url: ptr::null_mut(),
-        }];
-        sanitize_sign_glyphs(&mut items, |g| g >= 0x100, |g| g & 0xff);
-        assert_eq!(items[0].text, [0, 0]);
-        assert_eq!(sign_chain_type_flags(&items, 0), 2);
-        assert_eq!(sign_chain_type_flags(&items, INVALID_DECOR), 0);
-        assert_eq!(find_sign_index(&items, 0), Some(0));
-        assert_eq!(find_sign_index(&items, INVALID_DECOR), None);
-        assert!(!sign_needs_range(&items[0]));
-        items[0].highlight = 5;
-        assert!(sign_needs_range(&items[0]));
+            ..SignHighlight::NONE
+        };
+        sanitize_sign_glyphs(&mut item, |g| g >= 0x100, |g| g & 0xff);
+        assert_eq!(item.text, [0, 0]);
     }
 
     #[test]
@@ -3250,8 +2599,8 @@ mod layout_tests {
             (state.row, state.spell, state.running_provider),
             (0, 0, false)
         );
-        assert!(state.slots.items.is_null() && state.indices.items.is_null());
-        assert!(state.window.is_null() && !state.iterator_valid);
+        assert!(state.slots.is_empty() && state.indices.is_empty());
+        assert!(state.window.is_none() && !state.iterator_valid);
     }
 
     #[test]
@@ -3296,24 +2645,21 @@ mod layout_tests {
 
     #[test]
     fn apply_row_signs_populates_text_and_first_positive_line_highlights() {
-        let mut sh1 = inline_sign(InlineHighlight {
-            flags: 1,
-            priority: 10,
+        let sh1 = SignHighlight {
             highlight: 101,
-            conceal_char: 0,
-        });
-        sh1.text = [b'E' as u32, 0];
-        sh1.number_highlight = 11;
-        sh1.line_highlight = 0;
-
-        let mut sh2 = sh1;
-        sh2.text = [b'W' as u32, 0];
-        sh2.highlight = 202;
-        sh2.number_highlight = 22;
-        sh2.line_highlight = 33;
-        sh2.cursorline_highlight = 44;
-
-        let signs = [(sh1, 1), (sh2, 2)];
+            text: [b'E' as u32, 0],
+            number_highlight: 11,
+            ..SignHighlight::NONE
+        };
+        let sh2 = SignHighlight {
+            highlight: 202,
+            text: [b'W' as u32, 0],
+            number_highlight: 22,
+            line_highlight: 33,
+            cursorline_highlight: 44,
+            ..SignHighlight::NONE
+        };
+        let signs = [RowSign::new(&sh1, 1), RowSign::new(&sh2, 2)];
         let mut attrs = [
             SignTextAttrs {
                 text: [0, 0],
@@ -3343,20 +2689,14 @@ mod layout_tests {
 
     #[test]
     fn pack_state_inner_updates_size_and_future_begin() {
-        let mut idx = [10, 20, 30, 40, 50];
         let mut state = DecorState {
-            indices: NativeVec {
-                size: 5,
-                capacity: 5,
-                items: idx.as_mut_ptr(),
-            },
+            indices: vec![10, 20, 30, 40, 50],
             current_end: 1,
             future_begin: 3,
             ..DecorState::default()
         };
         pack_state_inner(&mut state);
-        assert_eq!(state.indices.size, 3);
+        assert_eq!(state.indices, [10, 40, 50]);
         assert_eq!(state.future_begin, 1);
-        assert_eq!(&idx[..3], &[10, 40, 50]);
     }
 }

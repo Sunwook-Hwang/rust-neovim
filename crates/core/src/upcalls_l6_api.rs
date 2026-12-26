@@ -14,7 +14,6 @@ use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
 use crate::value::Value;
-use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
@@ -41,6 +40,15 @@ unsafe extern "Rust" {
         arena: Option<&mut Arena>,
         reuse: bool,
     ) -> Object;
+    pub safe fn reovim_upcall_l6a_reovim_api_parse_virt_text(
+        chunks: Array,
+        err: &mut Error,
+    ) -> Vec<VirtChunk>;
+    pub safe fn reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
+        vt: &[VirtChunk],
+        hl_name: bool,
+        arena: Option<&mut Arena>,
+    ) -> Array;
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -65,16 +73,6 @@ unsafe extern "C-unwind" {
         ns: i32,
         unknown: *const u8,
     ) -> *const u8;
-    pub fn reovim_upcall_l6a_reovim_api_parse_virt_text(
-        chunks: Array,
-        err: E,
-        width: *mut i32,
-    ) -> NativeVec<VirtChunk>;
-    pub fn reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
-        vt: NativeVec<VirtChunk>,
-        hl_name: bool,
-        arena: A,
-    ) -> Array;
     pub fn reovim_upcall_l6a_hl_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
@@ -244,6 +242,20 @@ mod rust_test_stubs {
     ) -> Object {
         crate::script::api_build::nil()
     }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_parse_virt_text(_: Array, _: &mut Error) -> Vec<VirtChunk> {
+        Vec::new()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
+        _: &[VirtChunk],
+        _: bool,
+        _: Option<&mut Arena>,
+    ) -> Array {
+        crate::script::api_build::empty_array()
+    }
 }
 
 #[cfg(test)]
@@ -290,7 +302,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(E, bool);
         reovim_upcall_l6a_reovim_api_object_to_vim_native(Object, T, E);
         reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(*mut Object, T, bool, E);
-        reovim_upcall_l6a_reovim_api_parse_virt_text(Array, E, *mut i32) -> NativeVec<VirtChunk>;
                 reovim_upcall_l6a_reovim_api_win_config_winborder(*mut u8, E) -> bool;
     }
 }

@@ -1,54 +1,22 @@
 //! Decoration storage lifecycle and virtual-position entry points.
-use crate::allocation;
-use crate::decoration::{self, ApiObject, DecorRange, DecorState, VirtText};
-use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{LiveWindow, win};
-/// Allocates a `VirtText` node in native editor storage and links `next` as its successor.
-pub fn put_vt(mut text: VirtText, next: *mut VirtText) -> *mut VirtText {
-    // SAFETY: `reovim_xmalloc` allocates writable storage sized for `VirtText`.
-    unsafe {
-        let data = allocation::reovim_xmalloc(core::mem::size_of::<VirtText>()).cast::<VirtText>();
-        text.next = next;
-        data.write(text);
-        data
-    }
-}
+use crate::decoration::{self, ApiObject, DecorState};
+use reovim_base::{
+    arena::WindowId,
+    typed_refs::{LiveBuffer, LiveWindow, win},
+};
 /// Clears the active redraw window on `state`.
 pub(crate) fn redraw_end(state: &mut DecorState) {
-    state.window = ptr::null_mut();
+    state.window = None;
 }
-/// # Safety
-/// State vectors exclusively own their Native allocations.
-pub unsafe fn reovim_decor_state_free(state: &mut DecorState) {
-    // SAFETY: Caller guarantees `state.slots.items` and `state.indices.items` are `xmalloc`-owned.
-    unsafe {
-        allocation::reovim_xfree(state.slots.items.cast());
-        allocation::reovim_xfree(state.indices.items.cast());
-    }
-    state.slots.size = 0;
-    state.slots.capacity = 0;
-    state.slots.items = ptr::null_mut();
-    state.indices.size = 0;
-    state.indices.capacity = 0;
-    state.indices.items = ptr::null_mut();
-}
-pub extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
+/// The marks of `buffer` changed: a redraw of it looks its place in them up again.
+pub fn decor_state_invalidate(buffer: LiveBuffer<'_>) {
     decoration::with_decor_state(|state| {
-        // SAFETY: the window of the decoration state is null or live.
-        if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(state.window)
-            && unsafe { win.read(reovim_state::typed_refs::win::BUFFER) } == buffer
+        if let Some(win) = state.window.and_then(WindowId::live)
+            && win.buffer() == Some(buffer)
         {
             state.iterator_valid = false;
         }
     });
-}
-/// Whether `range` has a virtual-text or UI-watched position.
-pub(crate) fn virt_pos(range: &DecorRange) -> bool {
-    range.kind == 2 || range.kind == 4
-}
-/// Virtual-text position kind of `range`.
-pub(crate) fn virt_pos_kind(range: &DecorRange) -> i32 {
-    decoration::position_kind(range)
 }
 /// Returns the highlight group name (when `name` is true) or numeric ID as an `ApiObject`.
 pub fn hl_group_name(id: i32, name: bool) -> ApiObject {

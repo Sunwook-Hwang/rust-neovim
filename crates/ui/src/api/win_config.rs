@@ -94,7 +94,7 @@ fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { helpers::bytes(p) }
 }
 
-fn borrowed_cstrn(bytes: &[u8]) -> String {
+pub(super) fn borrowed_cstrn(bytes: &[u8]) -> String {
     let size = helpers::truncate_at_nul(bytes).len();
     String {
         data: bytes.as_ptr().cast_mut(),

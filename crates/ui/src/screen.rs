@@ -502,8 +502,7 @@ fn decimal_digit_count(mut line: i32) -> i32 {
 }
 
 fn buf_meta_total(buf: LiveBuffer<'_>, kind: i32) -> u32 {
-    // SAFETY: `buf` is a live `buf_T` and decoration globals are initialized on the main thread.
-    unsafe { crate::decoration::Decorations.meta_total(buf.as_ptr(), kind) }
+    buf.extmark_meta()[kind as usize]
 }
 
 fn number_width_live(live_win: &mut LiveWindowMut<'_>) -> i32 {
@@ -3331,7 +3330,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         if !terminal.is_null() && retired::terminal_suspended(terminal) {
             let last = buf_ref.line_count() - 1;
             let at = crate::decoration::MarkPos { row: last, col: 0 };
-            crate::decoration::decor_range_add_static_virt(at, at, retired::suspended_text());
+            crate::decoration::decor_range_add_virt(at, at, retired::suspended_text().into());
         }
         let mut window_cur = host::firstwin_live_mut();
         while let Some(mut other) = window_cur {

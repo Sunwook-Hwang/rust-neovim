@@ -529,7 +529,7 @@ pub(super) fn reovim_winline_finish_row(
     draw_text: bool,
     win_offset: i32,
     bg: i32,
-    virt: crate::decoration::NativeVec<crate::decoration::VirtLine>,
+    virt: &[crate::decoration::ShownLine],
     status: &mut crate::statusline::StatusColumn,
     state: &mut RowState,
 ) -> bool {
@@ -568,14 +568,9 @@ pub(super) fn reovim_winline_finish_row(
         let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             live_win.read(win_fields::BUFFER),
         );
-        let virt_slice = if !virt.items.is_null() && virt.size > 0 {
-            core::slice::from_raw_parts(virt.items, virt.size)
-        } else {
-            &[]
-        };
         if let Some(vitem) = usize::try_from(state.virtual_index)
             .ok()
-            .and_then(|idx| virt_slice.get(idx))
+            .and_then(|idx| virt.get(idx))
         {
             super::reovim_draw_virt_text_item(
                 buf_ref,
@@ -584,7 +579,7 @@ pub(super) fn reovim_winline_finish_row(
                 } else {
                     win_offset
                 },
-                vitem.line,
+                &vitem.line().line,
                 REPLACE_MODE,
                 view_width,
                 0,
@@ -852,7 +847,7 @@ pub(super) fn reovim_winline_highlights(
     win: WindowRef,
     line: &mut LineVars,
     wrapped: bool,
-    virtual_lines: &mut crate::decoration::NativeVec<crate::decoration::VirtLine>,
+    virtual_lines: &mut Vec<crate::decoration::ShownLine>,
     status: &mut crate::statusline::StatusColumn,
     out: &mut Highlights,
 ) {
@@ -997,7 +992,7 @@ pub(super) fn reovim_winline_margins(
     decoration_attribute: i32,
     has_decor: bool,
     provider_end: i32,
-    virtual_lines: crate::decoration::NativeVec<crate::decoration::VirtLine>,
+    virtual_lines: &[crate::decoration::ShownLine],
     status: &mut crate::statusline::StatusColumn,
     out: &mut Margins,
 ) -> i32 {
@@ -1019,21 +1014,16 @@ pub(super) fn reovim_winline_margins(
                 attribute(win, ATTENTION_HIGHLIGHT),
             );
         }
-        let virtual_slice = if !virtual_lines.items.is_null() && virtual_lines.size > 0 {
-            core::slice::from_raw_parts(virtual_lines.items, virtual_lines.size)
-        } else {
-            &[]
-        };
         if let Some(vidx) = resolve_virtual_line_index(
             line.filler_todo,
             line.filler_lines,
             line.virtual_line_count,
-            virtual_lines.size,
+            virtual_lines.len(),
         ) {
             out.virtual_index = vidx;
             debug_assert!(out.virtual_index >= 0);
-            if let Some(vline) = virtual_slice.get(out.virtual_index as usize) {
-                out.virtual_flags = vline.flags;
+            if let Some(vline) = virtual_lines.get(out.virtual_index as usize) {
+                out.virtual_flags = vline.line().flags;
             }
         }
         if out.virtual_index >= 0 && out.virtual_flags & LEFTCOL_FLAG != 0 {

@@ -12,7 +12,6 @@ use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
 use crate::value::Dict as VimDict;
 use crate::value::Value;
-use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
@@ -70,8 +69,16 @@ upcall_export!(
 upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, safe, () -> i32, super::extmark::create_anonymous_namespace());
 upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, (name: String) -> i64, super::extmark::create_namespace(name));
 upcall_export!(reovim_upcall_l6a_reovim_api_describe_ns_native, (ns: i32, unknown: *const u8) -> *const u8, super::extmark::describe(ns, unknown));
-upcall_export!(reovim_upcall_l6a_reovim_api_parse_virt_text, (chunks: Array, err: *mut Error, width: *mut i32) -> NativeVec<VirtChunk>, super::extmark::parse_text(chunks, &mut *err, width.as_mut()));
-upcall_export!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array, super::extmark::virtual_to_array(vt, hl_name, arena.as_mut()));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_parse_virt_text,
+    rust(chunks: Array, err: &mut Error) -> Vec<VirtChunk>,
+    super::extmark::parse_text(chunks, err, None)
+);
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_virt_text_to_array_native,
+    rust(vt: &[VirtChunk], hl_name: bool, arena: Option<&mut Arena>) -> Array,
+    super::extmark::virtual_to_array(vt, hl_name, arena)
+);
 upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, safe, () -> String, super::helpers::entry_api_metadata_raw());

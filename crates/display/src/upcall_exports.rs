@@ -175,7 +175,6 @@ e!(reovim_upcall_l3_decor_state_push, () -> V, {
 e!(reovim_upcall_l3_decor_state_pop, (saved: V), {
     let saved = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
     crate::decoration::with_decor_state(|state| {
-        crate::decoration_lifecycle::reovim_decor_state_free(state);
         *state = *saved;
     });
 });
@@ -186,8 +185,6 @@ e!(
     (),
     crate::decoration_provider::decor_free_all_mem()
 );
-e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::next_virt_chunk(&text, &mut *position, &mut *attr).map_or(core::ptr::null_mut(), |chunk| chunk.as_ptr().cast_mut().cast()));
-e!(reovim_upcall_l4d_decor_clear_virttext, (text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>), crate::decoration::reovim_clear_virttext(text));
 e!(safe reovim_upcall_l4d_decor_conceal_line, (w: reovim_base::typed_refs::LiveWindow<'_>, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
 
 // L4 display (`os_shell`) upcall exports.

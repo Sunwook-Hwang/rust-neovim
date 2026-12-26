@@ -58,14 +58,6 @@ unsafe extern "C-unwind" {
         undo: B,
     );
     pub fn reovim_upcall_l4d_decor_free_all_mem();
-    pub fn reovim_upcall_l4d_decor_next_virt_text_chunk(
-        text: crate::decoration::NativeVec<crate::decoration::VirtChunk>,
-        position: *mut usize,
-        attr: *mut N,
-    ) -> *mut u8;
-    pub fn reovim_upcall_l4d_decor_clear_virttext(
-        text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>,
-    );
     pub safe fn reovim_upcall_l4d_decor_conceal_line(
         w: reovim_base::typed_refs::LiveWindow<'_>,
         row: N,
@@ -180,8 +172,6 @@ mod link_test_stubs {
         reovim_upcall_l3_decor_state_push() -> V;
         reovim_upcall_l3_decor_state_pop(V);
         reovim_upcall_l4d_decor_free_all_mem();
-        reovim_upcall_l4d_decor_next_virt_text_chunk(crate::decoration::NativeVec<crate::decoration::VirtChunk>, *mut usize, *mut N) -> *mut u8;
-        reovim_upcall_l4d_decor_clear_virttext(*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>);
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
         reovim_upcall_l4d_os_call_shell(*mut u8, N, *mut u8) -> N;

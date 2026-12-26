@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_arguments)] // Original Native entry-point contracts.
 use crate::{
     decoration::{self, InlineDecoration, SignRecount},
-    decoration_lifecycle::reovim_decor_state_invalidate as decor_state_invalidate,
+    decoration_lifecycle::decor_state_invalidate,
     marktree::{
         self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, invalid_key, iterator::*,
         mutation::*,
@@ -25,15 +25,15 @@ const DECOR_MASK: u16 = 0x1f80;
 const EXTERNAL_MASK: u16 = DECOR_MASK | NO_UNDO | INVALIDATE | INVALID | (1 << 13);
 #[inline]
 fn buf_sign_max_offset() -> FieldOffset<BufferTag, i32> {
-    FieldOffset::new(decoration::Decorations.buf_sign_max())
+    FieldOffset::new(12432)
 }
 #[inline]
 fn buf_sign_count_offset() -> FieldOffset<BufferTag, [i32; SIGN_COUNT_LEN]> {
-    FieldOffset::new(decoration::Decorations.buf_sign_count())
+    FieldOffset::new(12440)
 }
 #[inline]
 fn buf_sign_auto_offset() -> FieldOffset<BufferTag, bool> {
-    FieldOffset::new(decoration::Decorations.buf_sign_auto())
+    FieldOffset::new(12476)
 }
 /// Runs `access` on the mark tree of `buf`; it must not call anything that looks at the marks.
 #[inline]
@@ -154,7 +154,7 @@ pub fn extmark_set(buf: &mut LiveBufferMut<'_>, ns_id: u32, mut id: u32, mark: &
         with_tree(buf, |tree| {
             marktree_put(tree, key, end_row, end_col, mark.end_right);
         });
-        decor_state_invalidate(buf.as_ptr());
+        decor_state_invalidate(buf.as_ref());
     }
     if mark.decor_flags != 0 || d.is_ext() {
         let end = mark.end.map_or(row, |(end_row, _)| end_row);
@@ -244,7 +244,7 @@ fn extmark_del(buf: &mut LiveBufferMut<'_>, itr: &mut Iter, mut key: Key, restor
             decoration::buf_decor_remove(buf, row, otherkey.pos.row, col, key.decor, true);
         }
     }
-    decor_state_invalidate(buf.as_ptr());
+    decor_state_invalidate(buf.as_ref());
 }
 fn pos_past_upper(row: i32, col: i32, urow: i32, ucol: i32) -> bool {
     row > urow || (row == urow && col > ucol)
@@ -317,7 +317,7 @@ pub fn extmark_clear(
         });
         if let Some(saw_any) = saw_any {
             if saw_any {
-                decor_state_invalidate(buf.as_ptr());
+                decor_state_invalidate(buf.as_ref());
             }
             return saw_any;
         }
@@ -357,7 +357,7 @@ pub fn extmark_clear(
         });
     }
     if any {
-        decor_state_invalidate(buf.as_ptr());
+        decor_state_invalidate(buf.as_ref());
     }
     any
 }

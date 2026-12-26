@@ -1,11 +1,12 @@
 //! Line rendering borrows native scratch buffers and decoration storage.
-use crate::decoration::{NativeVec, SignTextAttrs, VirtChunk, VirtText};
+use crate::decoration::{SignTextAttrs, VirtChunk, VirtText};
 use crate::screen::{FoldInfo, Screen};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, buf, win,
 };
+use std::rc::Rc;
 
 #[repr(C)]
 pub struct LineDeps {}
@@ -48,7 +49,8 @@ pub struct LineVars {
     pub filler_todo: i32,
     pub sign_attributes: [SignTextAttrs; 9],
     pub need_linebreak: bool,
-    pub inline_text: NativeVec<VirtChunk>,
+    /// The inline virtual text that is drawn; `extra_pointer` can point into it.
+    pub inline_text: Option<Rc<VirtText>>,
     pub inline_index: usize,
     pub inline_highlight_mode: i32,
     pub reset_extra_attribute: bool,
@@ -99,11 +101,7 @@ impl Default for LineVars {
                 highlight: 0,
             }),
             need_linebreak: false,
-            inline_text: NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
+            inline_text: None,
             inline_index: 0,
             inline_highlight_mode: 0,
             reset_extra_attribute: false,
@@ -1163,8 +1161,15 @@ pub(crate) fn reovim_handle_showbreak_and_filler(
     }
 }
 
+impl LineVars {
+    #[inline]
+    fn inline_chunks(&self) -> &[VirtChunk] {
+        self.inline_text.as_ref().map_or(&[], |text| &text.chunks)
+    }
+}
+
 pub(crate) fn reovim_has_more_inline_virt(line: &LineVars, column: isize) -> bool {
-    line.inline_index < line.inline_text.size || crate::decoration::inline_virt_pending(column)
+    line.inline_index < line.inline_chunks().len() || crate::decoration::inline_virt_pending(column)
 }
 fn skip_inline_virt_cells_with(
     bytes: &[u8],
@@ -1206,27 +1211,20 @@ pub(crate) fn reovim_handle_inline_virtual_text(
     selected: bool,
 ) {
     while line.extra_count == 0 {
-        if line.inline_index >= line.inline_text.size {
+        if line.inline_index >= line.inline_chunks().len() {
             line.inline_index = 0;
-            let Some((text, hl_mode)) =
-                crate::decoration::take_inline_virt(line.offset, selected, column)
-            else {
-                line.inline_text = NativeVec {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+            line.inline_text = crate::decoration::take_inline_virt(line.offset, selected, column);
+            let Some(text) = &line.inline_text else {
                 break;
             };
-            line.inline_text = text;
-            line.inline_highlight_mode = i32::from(hl_mode);
-            if text.size == 0 {
+            line.inline_highlight_mode = i32::from(text.hl_mode);
+            if text.chunks.is_empty() {
                 break;
             }
         } else {
             let mut attr = 0;
             let Some(text) = crate::decoration::next_virt_chunk(
-                &line.inline_text,
+                line.inline_text.as_ref().map_or(&[], |text| &text.chunks),
                 &mut line.inline_index,
                 &mut attr,
             ) else {
@@ -1300,7 +1298,7 @@ fn write_virt_text_cell(
 pub(crate) fn reovim_draw_virt_text_item(
     buffer: BufferRef,
     mut column: i32,
-    text: NativeVec<VirtChunk>,
+    text: &[VirtChunk],
     mode: i32,
     maximum: i32,
     mut virtual_column: i32,
@@ -1316,15 +1314,13 @@ pub(crate) fn reovim_draw_virt_text_item(
             crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
                 while column < maximum {
                     if skip_cells >= 0 && src_bytes.is_empty() {
-                        if position >= text.size {
+                        if position >= text.len() {
                             break;
                         }
                         attribute = 0;
-                        let Some(source) = crate::decoration::next_virt_chunk(
-                            &text,
-                            &mut position,
-                            &mut attribute,
-                        ) else {
+                        let Some(source) =
+                            crate::decoration::next_virt_chunk(text, &mut position, &mut attribute)
+                        else {
                             break;
                         };
                         src_bytes = source.to_bytes();
@@ -1388,7 +1384,7 @@ pub(crate) fn reovim_draw_virt_text_item(
 /// One active range placed on the row being drawn.
 struct PlacedVirt {
     draw_col: i32,
-    text: Option<(VirtText, NativeVec<VirtChunk>)>,
+    text: Option<Rc<VirtText>>,
     watched: Option<crate::decoration::Watched>,
 }
 
@@ -1400,31 +1396,42 @@ fn place_virt_text(
     count: usize,
     placement: &mut VirtPlacement,
 ) -> Option<PlacedVirt> {
-    use crate::decoration::{position_kind, range_virt_text, range_watched};
-    let range = *state.active_range(i);
-    if range.start_row != state.row || !matches!(range.kind, 2 | 4) {
+    use crate::decoration::{RangeKind, position_kind, range_virt_text, range_watched};
+    let range = state.active_range(i);
+    if range.start_row != state.row
+        || !matches!(range.kind, RangeKind::VirtText(_) | RangeKind::Watched(_))
+    {
         return None;
     }
-    let text = range_virt_text(&range);
-    debug_assert!(range.kind != 2 || text.is_some());
+    let watched = range_watched(range);
     let mut draw_col = range.draw_col;
-    if draw_col == -1 {
+    if draw_col != -1 {
+        // Drawn already, or hidden.
+        let text = if draw_col < 0 {
+            None
+        } else {
+            range_virt_text(range).cloned()
+        };
+        return Some(PlacedVirt {
+            draw_col,
+            text,
+            watched,
+        });
+    }
+    let text = range_virt_text(range).cloned();
+    {
         let mut updated = true;
-        let position = position_kind(&range);
+        let position = position_kind(range);
         if placement.do_eol && position == 1 {
             let mut eol_offset = 0;
             if placement.total_eol_width == 0 {
                 for j in i..count {
                     let lookahead = state.active_range(j);
-                    if lookahead.start_row != state.row
-                        || !matches!(lookahead.kind, 2 | 4)
-                        || lookahead.draw_col != -1
-                    {
+                    if lookahead.start_row != state.row || lookahead.draw_col != -1 {
                         continue;
                     }
-                    if lookahead.kind == 2
-                        && position_kind(lookahead) == 1
-                        && let Some((vt, _)) = range_virt_text(lookahead)
+                    if let Some(vt) = range_virt_text(lookahead)
+                        && vt.position == 1
                     {
                         placement.total_eol_width += vt.width + 1;
                     }
@@ -1435,12 +1442,12 @@ fn place_virt_text(
                 }
             }
             draw_col = state.eol_col + eol_offset;
-        } else if let (4, Some((vt, _))) = (position, &text) {
+        } else if let (4, Some(vt)) = (position, &text) {
             placement.right -= vt.width;
             draw_col = placement.right;
         } else if position == 0 && placement.do_eol {
             draw_col = state.eol_col;
-        } else if let (5, Some((vt, _))) = (position, &text) {
+        } else if let (5, Some(vt)) = (position, &text) {
             draw_col = (placement.offset + vt.col).max(0);
         } else {
             updated = false;
@@ -1453,7 +1460,7 @@ fn place_virt_text(
     Some(PlacedVirt {
         draw_col,
         text,
-        watched: range_watched(&range),
+        watched,
     })
 }
 
@@ -1503,11 +1510,11 @@ pub(crate) fn reovim_draw_virt_text(
                 draw_col,
             );
         }
-        if let Some((vt, chunks)) = text {
+        if let Some(vt) = &text {
             let column = reovim_draw_virt_text_item(
                 buffer,
                 draw_col,
-                chunks,
+                &vt.chunks,
                 i32::from(vt.hl_mode),
                 maximum,
                 draw_col - offset,
@@ -1520,7 +1527,7 @@ pub(crate) fn reovim_draw_virt_text(
             // nothing, and the row does not get longer.
             *end_column = (*end_column).max(column.min(maximum));
         }
-        if text.is_none_or(|(vt, _)| vt.flags & 8 == 0) {
+        if text.is_none_or(|vt| vt.flags & 8 == 0) {
             with_decor_state(|state| state.active_range_mut(i).draw_col = i32::MIN);
         }
     }
@@ -1972,7 +1979,7 @@ mod tests {
         assert_eq!(vars.showbreak_column, -1);
         assert_eq!(vars.previous_number_attribute, -1);
         assert!(vars.extra_pointer.is_null());
-        assert!(vars.inline_text.items.is_null());
+        assert!(vars.inline_text.is_none());
         assert!(vars.color_columns.is_empty());
 
         let area = super::winline::AreaState::default();

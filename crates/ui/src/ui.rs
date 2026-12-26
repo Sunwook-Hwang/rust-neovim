@@ -1874,9 +1874,5 @@ mod tests {
         let cnt1 = retired::ui_count_ptr();
         let cnt2 = retired::ui_count_ptr();
         assert!(!cnt1.is_null() && cnt1 == cnt2);
-
-        let susp1 = crate::screen::retired::suspended_text();
-        let susp2 = crate::screen::retired::suspended_text();
-        assert!(core::ptr::eq(susp1, susp2));
     }
 }

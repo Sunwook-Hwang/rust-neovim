@@ -4,7 +4,7 @@ use super::{
     INCREASING_VCOL, attribute, combine, diff_attribute, field, screen_search,
 };
 use crate::{
-    decoration::{NativeVec, VirtChunk},
+    decoration::VirtChunk,
     drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, screen_host},
     matches::DrawnMatches,
     value::mbyte::Position,
@@ -92,7 +92,7 @@ pub(super) fn reovim_winline_eol_finish(
     eol_pending: bool,
     eol_offset: i32,
     terminal_attrs: &[i32],
-    fold_text: NativeVec<VirtChunk>,
+    fold_text: &[VirtChunk],
     in_current: bool,
     has_fold: bool,
 ) {
@@ -184,7 +184,7 @@ pub(super) fn reovim_winline_eol_finish(
                 }
             });
         }
-        if fold_text.size > 0 {
+        if !fold_text.is_empty() {
             crate::drawline::reovim_draw_virt_text_item(
                 buffer,
                 col_offset,

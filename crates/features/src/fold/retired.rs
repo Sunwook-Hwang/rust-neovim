@@ -4,11 +4,7 @@
 //! initializer on the build target (checked by `tests/deco_retired_fold_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::{text::TextState, *};
-use crate::{
-    decoration::{NativeVec, VirtChunk},
-    startup::globals_retired,
-    value::Value,
-};
+use crate::{decoration::VirtChunk, startup::globals_retired, value::Value};
 use core::{cell::Cell, ffi::c_char};
 
 use crate::message::emsg_cstr;
@@ -302,8 +298,6 @@ safe_entry!("deleteFoldRecurse",entry_deleteFoldRecurse,(buffer:*mut c_void,arra
 safe_entry!("foldMarkAdjust",entry_foldMarkAdjust,(w:Window,line1:i32,line2:i32,amount:i32,after:i32)->(),
     fold_adjust_internal(w,line1,line2,amount,after));
 safe_entry!("getDeepestNesting",entry_getDeepestNesting,(w:Window)->i32,fold_deepest_window_internal(w));
-safe_entry!("get_foldtext",entry_get_foldtext,(w:Window,line:i32,last:i32,info:FoldInfo,buf:*mut u8,vt:*mut NativeVec<VirtChunk>)->*mut u8,
-    text::get_text(w,line,last,info,buf,vt));
 safe_entry!("foldMoveRange",entry_foldMoveRange,(w:Window,array:*mut GArray,line1:i32,line2:i32,dest:i32)->(),
     reovim_fold_move_range(w,array,line1,line2,dest));
 safe_entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w));

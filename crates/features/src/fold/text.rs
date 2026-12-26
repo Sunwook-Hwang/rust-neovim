@@ -2,9 +2,10 @@
 use super::{retired, *};
 use crate::value::TypedPayload;
 use crate::{
-    decoration::{ApiData, ApiError, ApiObject, NativeVec, VirtChunk},
+    decoration::{ApiData, ApiError, ApiObject, VirtChunk},
     value::Value,
 };
+use reovim_base::typed_refs::LiveWindow;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct TextState {
@@ -238,15 +239,18 @@ fn cleanup(buf: &mut [u8]) {
         reovim_base::diff_text::cluster_slice(slice, arabic)
     });
 }
-pub(super) fn get_text(
-    w: *mut c_void,
+/// The text of the closed fold `first..=last` of `window`: `buf`, or memory that the caller frees.
+/// The text is empty when 'foldtext' gave the chunks `vt`.
+pub fn get_text(
+    window: LiveWindow<'_>,
     first: i32,
     last: i32,
     info: FoldInfo,
-    buf: *mut u8,
-    vt: *mut NativeVec<VirtChunk>,
+    buf: &mut [u8; 51],
+    vt: &mut Vec<VirtChunk>,
 ) -> *mut u8 {
-    // SAFETY: Caller guarantees `w`, `buf`, `vt`, and global foldtext state are valid.
+    let w = window.as_ptr();
+    // SAFETY: `window` is live, and the foldtext state is that of the main thread.
     unsafe {
         let mut result = ptr::null_mut();
         let mut state = retired::text_state();
@@ -307,11 +311,10 @@ pub(super) fn get_text(
                     *vt = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_parse_virt_text(
                         object.data.array,
                         &mut error,
-                        ptr::null_mut(),
                     );
                     if error.kind == -1 {
-                        *buf = 0;
-                        result = buf;
+                        buf[0] = 0;
+                        result = buf.as_mut_ptr();
                     }
                     crate::script::api_own::clear_error(&mut error);
                 } else if object.kind == 4 {
@@ -370,8 +373,8 @@ pub(super) fn get_text(
         }
         if result.is_null() {
             let count = last - first + 1;
-            format_default_fold_text(core::slice::from_raw_parts_mut(buf, 51), count);
-            result = buf;
+            format_default_fold_text(buf, count);
+            result = buf.as_mut_ptr();
         }
         result
     }
@@ -426,17 +429,13 @@ pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
         let info = reovim_fold_info(window(), n);
         if info.lines > 0 {
             let mut buf = [0u8; 51];
-            let mut vt = NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
+            let mut vt = Vec::new();
             let mut text = get_text(
-                window(),
+                LiveWindow::from_raw(window()).expect("a current window"),
                 n,
                 n + info.lines - 1,
                 info,
-                buf.as_mut_ptr(),
+                &mut buf,
                 &mut vt,
             );
             if text == buf.as_mut_ptr() {
@@ -445,24 +444,15 @@ pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
                 ptr::copy_nonoverlapping(text, allocated, size);
                 text = allocated;
             }
-            if vt.size > 0 {
+            if !vt.is_empty() {
                 debug_assert_eq!(*text, 0);
-                let mut i = 0;
-                while i < vt.size {
-                    let mut attr = 0;
-                    let chunk =
-                        crate::upcalls_l4_display::reovim_upcall_l4d_decor_next_virt_text_chunk(
-                            vt, &mut i, &mut attr,
-                        );
-                    if chunk.is_null() {
-                        break;
-                    }
-                    let concatenated = reovim_base::text::concat_str_cstr(text, chunk);
+                for chunk in vt.iter().filter_map(|chunk| chunk.text.as_ref()) {
+                    let concatenated =
+                        reovim_base::text::concat_str_cstr(text, chunk.as_ptr().cast());
                     reovim_base::array_host::free(text.cast());
                     text = concatenated;
                 }
             }
-            crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext(&mut vt);
             (*result).set_owned_string(text);
         }
     }

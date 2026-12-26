@@ -296,11 +296,7 @@ pub(crate) fn group_get_ns(group: Option<&CStr>) -> i64 {
 /// Name shown for a placed sign (`[Deleted]` once its definition is gone); `None`
 /// for a sign placed without a name.
 pub(crate) fn sign_display_name(sign: &SignHighlight) -> Option<&[u8]> {
-    if sign.sign_name.is_null() {
-        return None;
-    }
-    // SAFETY: A non-null `sign_name` is the NUL-terminated name owned by `sign`.
-    let name = unsafe { CStr::from_ptr(sign.sign_name.cast()).to_bytes() };
+    let name = sign.sign_name.as_deref()?.to_bytes();
     Some(if is_defined(name) { name } else { b"[Deleted]" })
 }
 
@@ -562,20 +558,18 @@ fn highlight_group_id(name: &[u8]) -> i32 {
 /// Copies the text and highlights of redefined sign `def` into every placed sign item named
 /// `name`; true when any item changed.
 fn refresh_placed_signs(name: &[u8], def: &Definition) -> bool {
-    crate::decoration::with_decor_items_mut(|items| {
-        let mut changed = false;
-        for sh in items {
-            if sign_display_name(sh) == Some(name) {
-                sh.text = def.text;
-                sh.highlight = def.highlight;
-                sh.line_highlight = def.line;
-                sh.number_highlight = def.number;
-                sh.cursorline_highlight = def.cursorline;
-                changed = true;
-            }
+    let mut changed = false;
+    crate::decoration::for_each_decor_item(|sh| {
+        if sign_display_name(sh) == Some(name) {
+            sh.text = def.text;
+            sh.highlight = def.highlight;
+            sh.line_highlight = def.line;
+            sh.number_highlight = def.number;
+            sh.cursorline_highlight = def.cursorline;
+            changed = true;
         }
-        changed
-    })
+    });
+    changed
 }
 
 pub(crate) fn sign_undefine_by_bytes(name: &[u8]) -> i32 {
@@ -775,19 +769,17 @@ pub(crate) fn buf_set_sign(
             priority: priority as u16,
             highlight: sp.highlight,
             text: sp.text,
-            sign_name: allocation::reovim_xstrdup(sp.name),
+            sign_name: Some(CStr::from_ptr(sp.name.cast()).into()),
             sign_add_id: 0,
             number_highlight: sp.number,
             line_highlight: sp.line,
             cursorline_highlight: sp.cursorline,
-            next: u32::MAX,
-            url: ptr::null(),
+            url: None,
         };
-        let index = crate::decoration::reovim_decor_put_sh(sign);
-        let decor = crate::decoration::InlineDecoration::Ext {
-            sign_index: index,
-            virtual_text: ptr::null_mut(),
-        };
+        let decor = crate::decoration::decor_put(crate::decoration::ExtDecor {
+            items: Box::new([sign]),
+            ..crate::decoration::ExtDecor::default()
+        });
         let flags = if sp.text[0] != 0 { 1 << 9 } else { 0 }
             | if sp.line != 0 || sp.number != 0 || sp.cursorline != 0 {
                 1 << 10
@@ -1591,15 +1583,8 @@ mod signs_safe_tests {
         let make_sh = |priority: u16, add_id: i32| crate::decoration::SignHighlight {
             flags: 1,
             priority,
-            highlight: 0,
-            text: [0, 0],
-            sign_name: core::ptr::null_mut(),
             sign_add_id: add_id,
-            number_highlight: 0,
-            line_highlight: 0,
-            cursorline_highlight: 0,
-            next: u32::MAX,
-            url: core::ptr::null(),
+            ..crate::decoration::SignHighlight::NONE
         };
         let high_prio = make_sh(20, 1);
         let low_prio = make_sh(10, 5);

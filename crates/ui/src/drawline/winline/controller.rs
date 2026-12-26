@@ -1,9 +1,6 @@
 //! Whole win-line controller. Native entry supplies only ABI and size-context storage.
 use super::*;
-use crate::{
-    decoration::{NativeVec, VirtChunk, VirtLine},
-    screen::{FoldInfo, SharedByLines},
-};
+use crate::screen::{FoldInfo, SharedByLines};
 use core::{cell::RefCell, mem, ptr};
 
 static ZERO_TERMINAL_ATTRS: [i32; 1024] = [0; 1024];
@@ -160,11 +157,7 @@ pub(crate) fn reovim_win_line(
         };
         reovim_winline_diff_prepare(win_ref, &mut *line, changes, &mut diff);
         visual.area = diff.area;
-        let mut virtual_lines: NativeVec<VirtLine> = NativeVec {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
+        let mut virtual_lines = Vec::new();
         let mut status = crate::statusline::StatusColumn::default();
         let mut highlights = Highlights {
             area: visual.area,
@@ -370,11 +363,7 @@ pub(crate) fn reovim_win_line(
         let mut last_column = false;
         let mut eol_pending = true;
         let mut fold_scratch = [0u8; 51];
-        let mut fold_virtual: NativeVec<VirtChunk> = NativeVec {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
+        let mut fold_virtual = Vec::new();
         let mut fold_owned = ptr::null_mut();
         loop {
             let mut match_conceal = 0;
@@ -415,7 +404,7 @@ pub(crate) fn reovim_win_line(
                     decoration_saved,
                     has_decor,
                     if has_decor { provider_end } else { 0 },
-                    virtual_lines,
+                    &virtual_lines,
                     &mut status,
                     &mut margins,
                 );
@@ -930,7 +919,7 @@ pub(crate) fn reovim_win_line(
                         eol_pending,
                         eol_offset,
                         terminal_attrs_slice,
-                        fold_virtual,
+                        &fold_virtual,
                         current,
                         folded,
                     );
@@ -1013,7 +1002,7 @@ pub(crate) fn reovim_win_line(
                     draw_text,
                     column_offset,
                     background,
-                    virtual_lines,
+                    &virtual_lines,
                     &mut status,
                     &mut row,
                 );
@@ -1026,8 +1015,6 @@ pub(crate) fn reovim_win_line(
                 }
             }
         }
-        crate::decoration::reovim_clear_virttext(&mut fold_virtual);
-        crate::allocation::reovim_xfree(virtual_lines.items.cast());
         crate::allocation::reovim_xfree(fold_owned.cast());
         (*line).row
     }

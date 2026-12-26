@@ -1,10 +1,6 @@
 //! Fold-text evaluation boundary and filler transitions.
 use super::{LIST_FOLD, field};
-use crate::{
-    decoration::{NativeVec, VirtChunk},
-    drawline::LineVars,
-    screen::FoldInfo,
-};
+use crate::{decoration::VirtChunk, drawline::LineVars, screen::FoldInfo};
 use reovim_state::typed_refs::WindowRef;
 
 #[repr(C)]
@@ -25,7 +21,7 @@ pub(super) fn reovim_winline_fold(
     width: i32,
     info: FoldInfo,
     scratch: &mut [u8; 51],
-    virtual_text: &mut NativeVec<VirtChunk>,
+    virtual_text: &mut Vec<VirtChunk>,
     eol_pending: bool,
     eol: u32,
     out: &mut State,
@@ -35,8 +31,8 @@ pub(super) fn reovim_winline_fold(
         if draw_folded && has_foldtext && line.extra_count == 0 && line.column == column_offset {
             let offset = out.position.offset_from(out.text) as i32;
             scratch.fill(b' ');
-            line.extra_pointer = crate::fold::retired::entry_get_foldtext(
-                w.as_ptr(),
+            line.extra_pointer = crate::fold::text::get_text(
+                w.as_live(),
                 line.line,
                 line.line + info.lines - 1,
                 crate::fold::FoldInfo {
@@ -45,7 +41,7 @@ pub(super) fn reovim_winline_fold(
                     low_level: info.low_level,
                     lines: info.lines,
                 },
-                scratch.as_mut_ptr(),
+                scratch,
                 virtual_text,
             );
             line.extra_count = core::ffi::CStr::from_ptr(line.extra_pointer.cast())

@@ -3,10 +3,13 @@ pub use crate::script::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString,
 };
 pub use crate::value::abi_types::{NativeVec, VirtChunk};
+use core::ffi::CStr;
 pub use reovim_base::marktree::Pos as MarkPos;
 pub use reovim_base::marktree::decor::{
-    InlineDecoration, InlineHighlight, VirtData, VirtLine, VirtText,
+    DecorId, InlineDecoration, InlineHighlight, VirtLine, VirtText,
 };
+use std::rc::Rc;
+
 pub const NO_REF: i32 = -2;
 
 pub unsafe fn clear_api_error(error: *mut ApiError) {
@@ -19,20 +22,50 @@ pub unsafe fn clear_api_error(error: *mut ApiError) {
         (*error).kind = -1;
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// A sign (flag 1) or a highlight of a mark.
+#[derive(Clone, Debug)]
 pub struct SignHighlight {
     pub flags: u16,
     pub priority: u16,
     pub highlight: i32,
+    /// The cells of the sign, or the character that a concealed text shows as.
     pub text: [u32; 2],
-    pub sign_name: *mut u8,
+    pub sign_name: Option<Rc<CStr>>,
     pub sign_add_id: i32,
     pub number_highlight: i32,
     pub line_highlight: i32,
     pub cursorline_highlight: i32,
-    pub next: u32,
-    pub url: *const u8,
+    pub url: Option<Rc<CStr>>,
+}
+
+impl SignHighlight {
+    /// Shows nothing, at the priority that marks have by default.
+    pub const NONE: Self = Self {
+        flags: 0,
+        priority: InlineHighlight::DEFAULT_PRIORITY,
+        highlight: 0,
+        text: [0; 2],
+        sign_name: None,
+        sign_add_id: 0,
+        number_highlight: 0,
+        line_highlight: 0,
+        cursorline_highlight: 0,
+        url: None,
+    };
+}
+
+impl From<InlineHighlight> for SignHighlight {
+    #[inline]
+    fn from(item: InlineHighlight) -> Self {
+        debug_assert_eq!(item.flags & 1, 0);
+        Self {
+            flags: item.flags,
+            priority: item.priority,
+            highlight: item.highlight,
+            text: [item.conceal_char, 0],
+            ..Self::NONE
+        }
+    }
 }
 
 /// The marks with inline virtual text of a line, from the next one on.

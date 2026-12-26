@@ -11,7 +11,6 @@ use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
 use crate::upcalls_l6_api as decls;
 use crate::value::Value;
-use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
@@ -65,8 +64,14 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, rust (&[u8], &mu
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_describe_ns_native, (i32, *const u8) -> *const u8);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_parse_virt_text, (Array, E, *mut i32) -> NativeVec<VirtChunk>);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (NativeVec<VirtChunk>, bool, A) -> Array);
+check_upcall_l6a!(
+    reovim_upcall_l6a_reovim_api_parse_virt_text,
+    rust(Array, &mut Error) -> Vec<VirtChunk>
+);
+check_upcall_l6a!(
+    reovim_upcall_l6a_reovim_api_virt_text_to_array_native,
+    rust(&[VirtChunk], bool, Option<&mut Arena>) -> Array
+);
 check_upcall_l6a!(reovim_upcall_l6a_hl_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String);

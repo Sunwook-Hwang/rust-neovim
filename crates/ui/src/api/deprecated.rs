@@ -10,7 +10,7 @@ use crate::{
     allocation::{self, Arena},
     decoration::{
         self, ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiString as String, NativeVec, VirtText,
+        ApiString as String, VirtText,
     },
     highlight_group, options, upcalls as executor,
 };
@@ -20,6 +20,7 @@ use core::{
     mem, ptr,
 };
 use reovim_state::script::{api_object::ApiArena, keyset::KeyDict_empty as EmptyOptions};
+use std::rc::Rc;
 const NIL: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
@@ -178,27 +179,23 @@ fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error
     }
     let ns = src2ns(&mut source);
     let mut width = 0;
-    let text = extmark::parse_text(chunks, e, Some(&mut width));
+    let mut chunks = extmark::parse_text(chunks, e, Some(&mut width));
     if e.kind != -1 {
         return 0;
     }
-    // SAFETY: `buf` is a live `buf_T`, virt-text allocation and `extmark_set` run on the main thread.
+    if decoration::decor_replace_virttext(buf, line as i32, ns as u64, &mut chunks, width) {
+        return source;
+    }
+    let decor = decoration::decor_put(decoration::ExtDecor {
+        text: Some(Rc::new(VirtText {
+            chunks,
+            width,
+            ..VirtText::default()
+        })),
+        ..decoration::ExtDecor::default()
+    });
+    // SAFETY: `buf` is a live `buf_T`, and `extmark_set` runs on the main thread.
     unsafe {
-        let buf_ptr = buf.as_ptr();
-        let existing = decoration::decor_find_virttext(buf, line as i32, ns as u64);
-        if !existing.is_null() {
-            decoration::reovim_clear_virttext(ptr::addr_of_mut!((*existing).data.text));
-            (*existing).data.text = text;
-            (*existing).width = width;
-            return source;
-        }
-        let vt = allocation::reovim_xcalloc(1, mem::size_of::<VirtText>()).cast::<VirtText>();
-        (*vt).data.text = text;
-        (*vt).width = width;
-        let decor = decoration::InlineDecoration::Ext {
-            sign_index: u32::MAX,
-            virtual_text: vt,
-        };
         let mark = crate::extmark::NewMark {
             start: (line as i32, 0),
             end: None,
@@ -210,7 +207,8 @@ fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error
             invalidate: false,
         };
         crate::extmark::extmark_set(
-            &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr).expect("a live buffer"),
+            &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf.as_ptr())
+                .expect("a live buffer"),
             ns,
             0,
             &mark,
