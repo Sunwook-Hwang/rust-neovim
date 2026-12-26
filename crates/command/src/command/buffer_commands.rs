@@ -954,23 +954,11 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                         live_mut.write(buf::FLAGS, flags & !id(12));
                     }
                     if Some(live_b.raw()) == host::curbuf_live().map(LiveBuffer::raw) {
-                        crate::autocmd::dispatch::reovim_autocmd_apply(
-                            id(22),
-                            live_b.read(buf::SYNTAX_OPTION),
-                            live_b.read(buf::FNAME),
-                            true,
-                            b_ptr,
-                        );
+                        fire_syntax(live_b);
                     } else {
                         let mut aco = crate::value::abi_types::AutoCommandSave::default();
                         crate::autocmd::context::reovim_autocmd_prepare(&raw mut aco, b_ptr);
-                        crate::autocmd::dispatch::reovim_autocmd_apply(
-                            id(22),
-                            live_b.read(buf::SYNTAX_OPTION),
-                            live_b.read(buf::FNAME),
-                            true,
-                            b_ptr,
-                        );
+                        fire_syntax(live_b);
                         crate::autocmd::context::reovim_autocmd_restore(&raw mut aco);
                     }
                     following = host::firstbuf_live();
@@ -982,6 +970,19 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
 }
 fn is_quickfix(cmdidx: i32) -> bool {
     [8, 9, 10, 11].iter().any(|&i| cmdidx == id(i))
+}
+
+/// Runs the Syntax autocommands of `buffer` for its 'syntax'.
+fn fire_syntax(buffer: LiveBuffer<'_>) {
+    let syntax = buffer
+        .read_cstr(buf::SYNTAX_OPTION)
+        .map(core::ffi::CStr::to_owned);
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(id(22), BufferNumber::of(buffer))
+            .named(syntax.as_deref())
+            .file(crate::autocmd::AutoText::BufferName)
+            .forced(),
+    );
 }
 
 #[cfg(test)]

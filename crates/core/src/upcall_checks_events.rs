@@ -2,6 +2,7 @@
 //! against `reovim_events` exports.
 
 use core::ffi::c_void;
+use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_state::allocation::{Arena, Block};
 use reovim_state::script::api_object::{
@@ -9,7 +10,7 @@ use reovim_state::script::api_object::{
 };
 use reovim_state::value::{
     Callback, Dict,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
+    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
 };
 
 macro_rules! check_upcall_ev {
@@ -18,6 +19,14 @@ macro_rules! check_upcall_ev {
             reovim_state::upcalls_events::$name;
     };
 }
+
+const _: fn(AutoEvent<'_>) -> bool = reovim_state::upcalls_events::reovim_autocmd_fire;
+const _: fn(AutoEvent<'_>, Option<&Exarg>) -> bool =
+    reovim_state::upcalls_events::reovim_autocmd_fire_command;
+const _: fn(AutoEvent<'_>, &mut i32) -> bool =
+    reovim_state::upcalls_events::reovim_autocmd_fire_status;
+const _: fn(AutoEvent<'_>, i32, Option<&ApiObject>) -> bool =
+    reovim_state::upcalls_events::reovim_autocmd_fire_group;
 
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_init, ());
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_free_all_mem, ());
@@ -65,10 +74,6 @@ check_upcall_ev!(
         *mut ApiObject
     )
 );
-check_upcall_ev!(reovim_upcall_ev_ac_apply_autocmds, (i32, *mut u8, *mut u8, bool, *mut c_void) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_apply_autocmds_exarg, (i32, *mut u8, *mut u8, bool, *mut c_void, *mut c_void) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_apply_autocmds_retval, (i32, *mut u8, *mut u8, bool, *mut c_void, *mut i32) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_apply_autocmds_group, (i32, *mut u8, *mut u8, bool, i32, *mut c_void, *mut c_void, *mut ApiObject) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_has_event, (i32) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_trigger_cursorhold, () -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_block_autocmds, ());

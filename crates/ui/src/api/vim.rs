@@ -1996,25 +1996,18 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
             }
             crate::value::window::eval_retired::reovim_window_block(false);
             let id = BufferNumber::of(bref.as_ref());
-            let autocmd = channel::retired::reovim_channel_autocmd;
-            if autocmd(
+            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                 vim_hf::new_buffer_events()[0],
-                ptr::null(),
-                ptr::null(),
-                false,
-                buf,
-            ) && !id.is_live()
+                id,
+            )) && !id.is_live()
             {
                 break 'create;
             }
             if listed
-                && autocmd(
+                && crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                     vim_hf::new_buffer_events()[1],
-                    ptr::null(),
-                    ptr::null(),
-                    false,
-                    buf,
-                )
+                    id,
+                ))
                 && !id.is_live()
             {
                 break 'create;

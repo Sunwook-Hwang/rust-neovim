@@ -2,7 +2,6 @@
 use super::command_line::{self, CommandLine};
 use super::ex_getln_retired;
 use super::*;
-use crate::autocmd::retired::apply_autocmds;
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_cmdline_block_hide as ui_call_cmdline_block_hide,
     reovim_upcall_l6u_c_cmdline_hide as ui_call_cmdline_hide,
@@ -110,7 +109,15 @@ safe_internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(), {
     field::<Position>(state,*offsets.add(7)).write(Position{line:0,col:0,extra:0});
     save_view(window,field::<c_void>(state,*offsets.add(8)));save_view(window,field::<c_void>(state,*offsets.add(3)));
 });
-safe_internal_boundary!(reovim_trigger_cmd_autocmd,(character:i32,event:i32)->(), {let mut name=[character as u8,0];apply_autocmds(event,name.as_mut_ptr(),name.as_mut_ptr(),false,*crate::value::window::host::current_buf());});
+pub(super) fn reovim_trigger_cmd_autocmd(character: i32, event: i32) {
+    let name = [character as u8, 0];
+    let name = core::ffi::CStr::from_bytes_until_nul(&name).ok();
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::current(event)
+            .named(name)
+            .file(name),
+    );
+}
 pub(crate) fn reovim_ui_ext_cmdline_hide(abort: bool) {
     if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) {
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);

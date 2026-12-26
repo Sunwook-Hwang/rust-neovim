@@ -497,14 +497,6 @@ pub(crate) fn reovim_buffer_file_pattern(pattern: &[u8]) -> *mut u8 {
     // SAFETY: `range.start..range.end` is a valid byte slice range.
     unsafe { file_pat_to_reg_pat(range.start, range.end, ptr::null_mut(), 0) }
 }
-pub unsafe extern "C" fn reovim_buffer_apply_event(
-    event: i32,
-    name: *mut u8,
-    buffer: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes a valid (or NULL) `name` C string and `buf_T*`.
-    unsafe { apply_autocmds(event, name, name, false, buffer) }
-}
 pub(crate) use aubuflocal_remove as reovim_buffer_remove_local_autocommands;
 pub(crate) fn reovim_buffer_fix_filename_case(name: &mut [u8]) {
     if CASE_INSENSITIVE_FILENAME && name.last() == Some(&0) {
@@ -634,7 +626,7 @@ fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
 }
 pub use crate::allocation::{xfree, xrealloc};
 pub use crate::autocmd::retired::{
-    apply_autocmds, aubuflocal_remove, block_autocmds, event_ignored, unblock_autocmds,
+    aubuflocal_remove, block_autocmds, event_ignored, unblock_autocmds,
 };
 #[cfg(windows)]
 use crate::filesystem::windows_links::os_resolve_shortcut;

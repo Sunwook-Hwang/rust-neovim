@@ -9,7 +9,7 @@ const LOCAL_GREP: usize = 10808;
 const BUF_LOCAL_GREP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(LOCAL_GREP);
 const LOCAL_GREPFORMAT: usize = 10800;
 use crate::options::field;
-fn name(cmd: i32) -> *mut u8 {
+fn name(cmd: i32) -> Option<&'static CStr> {
     let names = [
         c"make",
         c"lmake",
@@ -18,9 +18,7 @@ fn name(cmd: i32) -> *mut u8 {
         c"grepadd",
         c"lgrepadd",
     ];
-    IDS.iter()
-        .position(|&i| cmd == i)
-        .map_or(ptr::null_mut(), |i| names[i].as_ptr().cast_mut().cast())
+    IDS.iter().position(|&i| cmd == i).map(|i| names[i])
 }
 fn format_quoted_command(dst: &mut [u8], shq: &[u8], command: &[u8]) -> usize {
     if dst.is_empty() {
@@ -146,18 +144,14 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
         }
         let au = name(e.cmdidx);
         let event = |post: bool| {
-            let b = *crate::value::window::host::current_buf();
-            dispatch::reovim_autocmd_apply(
-                intake::EVENTS[usize::from(post)],
-                au,
-                BufferRef::from_raw_unchecked(b).read(buf::FNAME),
-                true,
-                b,
+            crate::autocmd::fire(
+                crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
+                    .named(au)
+                    .file(crate::autocmd::AutoText::BufferName)
+                    .forced(),
             )
         };
-        if !au.is_null()
-            && event(false)
-            && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
+        if au.is_some() && event(false) && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
         {
             return;
         }
@@ -206,7 +200,7 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
                 (*l).bump_changed();
             }
             let id = (*l).contents.id;
-            if !au.is_null() {
+            if au.is_some() {
                 event(true);
             }
             if result > 0 && e.forceit == 0 && window_state::reovim_qf_valid_id(win, id) {

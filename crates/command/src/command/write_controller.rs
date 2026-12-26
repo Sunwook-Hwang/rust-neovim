@@ -334,21 +334,12 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 let mut names_changed = false;
                 if e.cmdidx == id(6) && alternate.is_live() {
                     let original = super::ranges::cur_buffer();
-                    crate::autocmd::apply_autocmds(
-                        id(8),
-                        ptr::null(),
-                        ptr::null(),
-                        false,
-                        super::ranges::cur_buffer(),
-                    );
+                    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(8)));
                     if let Some(other_buffer) = alternate.get() {
-                        crate::autocmd::apply_autocmds(
+                        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                             id(8),
-                            ptr::null(),
-                            ptr::null(),
-                            false,
-                            other_buffer.as_ptr(),
-                        );
+                            BufferNumber::of(other_buffer),
+                        ));
                     }
                     if super::ranges::cur_buffer() != original || crate::ex_eval::aborting() {
                         break 'write;
@@ -378,34 +369,22 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                     {
                         break 'write;
                     }
-                    crate::autocmd::apply_autocmds(
-                        id(9),
-                        ptr::null(),
-                        ptr::null(),
-                        false,
-                        super::ranges::cur_buffer(),
-                    );
+                    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(9)));
                     if let Some(alt) = alternate.get() {
-                        crate::autocmd::apply_autocmds(
+                        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                             id(9),
-                            ptr::null(),
-                            ptr::null(),
-                            false,
-                            alt.as_ptr(),
-                        );
+                            BufferNumber::of(alt),
+                        ));
                     }
                     // Without the buffer with the old name there is only the file left to write.
                     if let Some(alt_ref) = alternate.get().map(LiveBuffer::raw)
                         && alt_ref.read(reovim_state::typed_refs::buf::LISTED) == 0
                     {
                         alt_ref.write(reovim_state::typed_refs::buf::LISTED, 1);
-                        crate::autocmd::apply_autocmds(
+                        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                             id(10),
-                            ptr::null(),
-                            ptr::null(),
-                            false,
-                            alt_ref.as_ptr(),
-                        );
+                            BufferNumber::of(alt_ref.as_live()),
+                        ));
                     }
                     if super::ranges::cur_buffer() != original || crate::ex_eval::aborting() {
                         break 'write;

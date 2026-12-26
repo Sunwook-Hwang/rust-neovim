@@ -1,7 +1,6 @@
 //! Quit preconditions and suspend/sleep controllers compose Native services.
 use super::{buffer_commands::reovim_cmd_autowrite_all, ranges::Exarg};
 use crate::{
-    autocmd::apply_autocmds,
     autocmd::retired::may_trigger_vim_suspend_resume,
     message::{FormatArg, semsg_fmt},
     upcalls_ui::{
@@ -116,16 +115,13 @@ pub(crate) fn quit_is_vetoed(win: LiveWindow<'_>, all: bool, force: bool) -> boo
         if *super::ex_docmd_retired::get_vim_var_str(id(1)) == 0 {
             set_vim_var_string(id(1), c"quit".as_ptr().cast(), 4);
         }
-        apply_autocmds(
+        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
             id(2),
-            ptr::null(),
-            ptr::null(),
-            false,
-            win.read(win::BUFFER),
-        );
+            reovim_base::buffer_store::BufferNumber::of_opt(win.buffer()),
+        ));
         let mut vetoed = quit_became_impossible(win.raw(), || win.buffer());
         if !vetoed && (all || (reovim_cmd_check_more(false, force) == 1 && only_one_window())) {
-            apply_autocmds(id(3), ptr::null(), ptr::null(), false, buffer());
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
             vetoed = quit_became_impossible(win.raw(), crate::value::window::host::curbuf_live);
         }
         if vetoed {

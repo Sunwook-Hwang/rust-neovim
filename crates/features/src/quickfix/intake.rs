@@ -72,7 +72,7 @@ fn intake_error(code: i32) {
     crate::message::emsg_cstr(msg);
 }
 use crate::options::field;
-fn name(cmd: i32, group: usize) -> *mut u8 {
+fn name(cmd: i32, group: usize) -> Option<&'static core::ffi::CStr> {
     const NAMES: [[&core::ffi::CStr; 6]; 3] = [
         [
             c"cfile",
@@ -102,30 +102,18 @@ fn name(cmd: i32, group: usize) -> *mut u8 {
     IDS[group * 6..group * 6 + 6]
         .iter()
         .position(|&i| i == cmd)
-        .map_or(ptr::null_mut(), |i| {
-            NAMES[group][i].as_ptr().cast_mut().cast()
-        })
+        .map(|i| NAMES[group][i])
 }
 fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
-    // SAFETY: Main-thread autocmd dispatch for quickfix events.
-    unsafe {
-        let n = name(cmd, group);
-        if n.is_null() {
-            return false;
-        }
-        let b = *crate::value::window::host::current_buf();
-        dispatch::reovim_autocmd_apply(
-            EVENTS[usize::from(post)],
-            n,
-            if file {
-                BufferRef::from_raw_unchecked(b).read(buf::FNAME)
-            } else {
-                ptr::null_mut()
-            },
-            file,
-            b,
-        )
-    }
+    let Some(name) = name(cmd, group) else {
+        return false;
+    };
+    let event = crate::autocmd::AutoEvent::current(EVENTS[usize::from(post)]).named(Some(name));
+    crate::autocmd::fire(if file {
+        event.file(crate::autocmd::AutoText::BufferName).forced()
+    } else {
+        event
+    })
 }
 fn pre(cmd: i32, group: usize, file: bool) -> bool {
     !(apply(cmd, group, false, file) && crate::upcalls_features::reovim_upcall_feat_ex_aborting())
@@ -291,7 +279,7 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
         }
         let id = (*s).current_slot().map_or(0, |l| l.id);
         let previous = *crate::value::window::host::current_buf();
-        if !name(e.cmdidx, 1).is_null() {
+        if name(e.cmdidx, 1).is_some() {
             apply(e.cmdidx, 1, true, true);
             if *crate::value::window::host::current_buf() != previous {
                 result = 0;

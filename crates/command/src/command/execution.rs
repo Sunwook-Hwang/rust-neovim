@@ -284,11 +284,12 @@ fn define_command(e: &mut ExCommand<'_>) -> Option<usize> {
         .take_while(|byte| byte.is_ascii_alphanumeric())
         .count();
     let name = CString::new(&text[..length]).unwrap_or_default();
-    let pattern = name.as_ptr().cast_mut().cast();
-    // SAFETY: The name lives for the call, and the event takes no buffer.
-    let applied =
-        unsafe { crate::autocmd::apply_autocmds(id(15), pattern, pattern, true, ptr::null_mut()) };
-    if !applied || reovim_aborting() {
+    let undefined =
+        crate::autocmd::AutoEvent::new(id(15), reovim_base::buffer_store::BufferNumber::NONE)
+            .named(Some(name.as_c_str()))
+            .file(Some(name.as_c_str()))
+            .forced();
+    if !crate::autocmd::fire(undefined) || reovim_aborting() {
         return Some(0);
     }
     reovim_cmd_find_ex_command(e.cmd()).store(e)

@@ -50,12 +50,9 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
         let name = *(&raw const retired::menu_mode_chars)
             .cast::<*const u8>()
             .add(mode_idx);
-        let _ = retired::apply_autocmds(
-            retired::EVENT_MENUPOPUP,
-            name.cast_mut(),
-            core::ptr::null_mut(),
-            false,
-            crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr()),
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::current(retired::EVENT_MENUPOPUP)
+                .named(Some(core::ffi::CStr::from_ptr(name.cast()))),
         );
         let popup = super::ownership::with_root_menus(|mut menus| {
             menus

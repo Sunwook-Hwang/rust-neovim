@@ -5,10 +5,7 @@ use crate::ffi::libc_ext::_close as close;
 use crate::ffi::libc_ext::close;
 use crate::{
     allocation::{reovim_xfree, reovim_xmemdupz},
-    autocmd::{
-        dispatch::{reovim_autocmd_apply, reovim_autocmd_do},
-        groups::reovim_autocmd_group_exists,
-    },
+    autocmd::{dispatch::reovim_autocmd_do, groups::reovim_autocmd_group_exists},
     filesystem::{operations::os_remove, reovim_os_open},
     storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
@@ -71,13 +68,7 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
     unsafe {
         let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
         let apply = |event| {
-            reovim_autocmd_apply(
-                event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                *crate::value::window::host::current_buf(),
-            );
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
         };
         if renamed.get().is_some_and(|b| b.read(buf::LISTED) != 0) {
             apply(events()[0]);

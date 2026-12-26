@@ -1638,13 +1638,15 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                         fp = find_func(resolved);
                     }
                     if fp.is_null()
-                        && crate::autocmd::retired::apply_autocmds(
-                            retired::EVENT_FUNCUNDEFINED,
-                            resolved.cast_mut(),
-                            resolved.cast_mut(),
-                            true,
-                            ptr::null_mut(),
-                        )
+                        && {
+                            let name = Some(CStr::from_ptr(resolved.cast()));
+                            crate::autocmd::fire(
+                                crate::autocmd::AutoEvent::new(retired::EVENT_FUNCUNDEFINED, reovim_base::buffer_store::BufferNumber::NONE)
+                                    .named(name)
+                                    .file(name)
+                                    .forced(),
+                            )
+                        }
                         && !safe_tv::is_aborting()
                     {
                         fp = find_func(resolved);

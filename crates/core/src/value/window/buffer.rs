@@ -2005,38 +2005,26 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         buf_mut.write(buf::LOCKED, locked + 1);
         let split_lock = buf_mut.read(buf::SPLIT_LOCK);
         buf_mut.write(buf::SPLIT_LOCK, split_lock + 1);
-        let reference = BufferNumber::of(buf_mut.as_ref());
+        let reference = reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref());
         if !buf_mut.read(buf::TERMINAL).is_null() {
             buf_close_terminal_live(buf_mut);
         }
         super::host::notify_buffer_unload(buf_mut.as_ref());
         if !buf_mut.read(buf::MEMFILE).is_null()
-            && crate::value::window::eval_retired::reovim_buffer_apply_event(
-                super::EVENT_BUFUNLOAD,
-                buf_mut.read(buf::FNAME),
-                buffer,
-            )
+            && crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFUNLOAD, reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName))
             && !reference.is_live()
         {
             return;
         }
         if flags & 1 != 0
             && buf_mut.read(buf::LISTED) != 0
-            && crate::value::window::eval_retired::reovim_buffer_apply_event(
-                super::EVENT_BUFDELETE,
-                buf_mut.read(buf::FNAME),
-                buffer,
-            )
+            && crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFDELETE, reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName))
             && !reference.is_live()
         {
             return;
         }
         if flags & 2 != 0
-            && crate::value::window::eval_retired::reovim_buffer_apply_event(
-                super::EVENT_BUFWIPEOUT,
-                buf_mut.read(buf::FNAME),
-                buffer,
-            )
+            && crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFWIPEOUT, reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName))
             && !reference.is_live()
         {
             return;
@@ -2110,7 +2098,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
             reovim_tv_dict_add(dictionary, copy);
         }
         drop((*dictionary).leave_scope());
-        eval_retired::reovim_buffer_remove_local_autocommands(BufferNumber::of(live_buf.as_ref()));
+        eval_retired::reovim_buffer_remove_local_autocommands(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
         crate::allocation::xfree(live_buf.read(B_ADDITIONAL_PTR));
         crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());
         crate::allocation::xfree(live_buf.read(buf::INFOS_ITEMS));
@@ -2142,7 +2130,7 @@ fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
         super::host::empty_buffer_error();
         return 0;
     }
-    let reference = BufferNumber::of(cur_buf);
+    let reference = reovim_base::buffer_store::BufferNumber::of(cur_buf);
     if close_others {
         let keep_current = !super::host::curwin_live().is_some_and(LiveWindow::is_floating)
             || super::host::windows_live_iter()
@@ -2212,7 +2200,7 @@ fn setfname(
     };
     let mut full: *mut u8 = full_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let mut short: *mut u8 = short_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    let renamed = BufferNumber::of(live_buf.as_ref());
+    let renamed = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
     // SAFETY: `live_buf` is a live writable `buf_T` and `full`/`short` are null or NUL-terminated on the main thread.
     unsafe {
         let mut id = BufferFileId::default();
@@ -2442,13 +2430,9 @@ fn set_curbuf(
     let previous_windows = prev_live.read(buf::WINDOWS);
     // SAFETY: `target_live` is a live `buf_T` on the editor main thread.
     unsafe {
-        let previous_ref = BufferNumber::of(prev_live);
-        let new_ref = BufferNumber::of(target_live);
-        if !crate::value::window::eval_retired::reovim_buffer_apply_event(
-            super::EVENT_BUFLEAVE,
-            ptr::null_mut(),
-            previous,
-        ) || (previous_ref.is_live()
+        let previous_ref = reovim_base::buffer_store::BufferNumber::of(prev_live);
+        let new_ref = reovim_base::buffer_store::BufferNumber::of(target_live);
+        if !crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFLEAVE, previous_ref)) || (previous_ref.is_live()
             && new_ref.is_live()
             && !super::host::script_aborting())
         {
@@ -2592,7 +2576,7 @@ pub fn reovim_goto_buffer(
     let skip_help = eval_retired::SKIP_HELP_COMMANDS.contains(&command);
     let cur_buf = super::host::curbuf_live();
     let split = eap.command_text().to_bytes().first() == Some(&b's');
-    let reference = BufferNumber::of_opt(cur_buf);
+    let reference = reovim_base::buffer_store::BufferNumber::of_opt(cur_buf);
     if reovim_base::editor_globals::swap_exists_action() == super::SWAP_NONE {
         reovim_base::editor_globals::set_swap_exists_action(super::SWAP_DIALOG);
     }
@@ -2853,7 +2837,7 @@ fn open_buffer(
         {
             file.set_dirty(Dirty::NoSync);
         }
-        let reference = BufferNumber::of(super::host::curbuf_live().expect("live curbuf"));
+        let reference = reovim_base::buffer_store::BufferNumber::of(super::host::curbuf_live().expect("live curbuf"));
         if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
             cur_buf.write(buf::MODIFIED_WAS_SET, false);
         }
@@ -3038,13 +3022,9 @@ fn buflist_new_live<'a>(
             }
             if flags & super::LISTED_BUFFER_CREATION_FLAG != 0 && existing.read(buf::LISTED) == 0 {
                 existing.write(buf::LISTED, 1);
-                let reference = BufferNumber::of(existing.as_ref());
+                let reference = reovim_base::buffer_store::BufferNumber::of(existing.as_ref());
                 if flags & crate::value::window::DUMMY_BUFFER_CREATION_FLAG == 0
-                    && crate::value::window::eval_retired::reovim_buffer_apply_event(
-                        super::EVENT_BUFADD,
-                        ptr::null_mut(),
-                        existing.as_ptr(),
-                    )
+                    && crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFADD, reovim_base::buffer_store::BufferNumber::of(existing.as_ref())))
                     && !reference.is_live()
                 {
                     return None;
@@ -3056,7 +3036,7 @@ fn buflist_new_live<'a>(
         if flags & super::CURRENT_BUFFER_CREATION_FLAG != 0 && curbuf_reusable() {
             let mut cur_buf = super::host::curbuf_live_mut().expect("reusable curbuf");
             buffer = cur_buf.as_ptr();
-            let reference = BufferNumber::of(cur_buf.as_ref());
+            let reference = reovim_base::buffer_store::BufferNumber::of(cur_buf.as_ref());
             if let Some(mut cw) = super::host::curwin_live_mut() {
                 trigger_undo_ftplugin_live(&mut cur_buf, &mut cw);
             }
@@ -3166,21 +3146,13 @@ fn buflist_new_live<'a>(
             live_buf.write(cap_f, 0);
         }
         if flags & crate::value::window::DUMMY_BUFFER_CREATION_FLAG == 0 {
-            let reference = BufferNumber::of(live_buf.as_ref());
-            if crate::value::window::eval_retired::reovim_buffer_apply_event(
-                super::EVENT_BUFNEW,
-                ptr::null_mut(),
-                live_buf.as_ptr(),
-            ) && !reference.is_live()
+            let reference = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
+            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFNEW, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()))) && !reference.is_live()
             {
                 return None;
             }
             if flags & super::LISTED_BUFFER_CREATION_FLAG != 0
-                && crate::value::window::eval_retired::reovim_buffer_apply_event(
-                    super::EVENT_BUFADD,
-                    ptr::null_mut(),
-                    live_buf.as_ptr(),
-                )
+                && crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFADD, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())))
                 && !reference.is_live()
             {
                 return None;
@@ -3309,15 +3281,11 @@ fn close_buffer(
                 true,
             );
         }
-        let reference = BufferNumber::of(live_buf.as_ref());
+        let reference = reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref());
         if live_buf.read(buf::WINDOWS) == 1 {
             live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) + 1);
             live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) + 1);
-            if crate::value::window::eval_retired::reovim_buffer_apply_event(
-                super::EVENT_BUFWINLEAVE,
-                live_buf.read(buf::FNAME),
-                live_buf.as_ptr(),
-            ) && !reference.is_live()
+            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFWINLEAVE, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName)) && !reference.is_live()
             {
                 super::host::buffer_autocommand_abort();
                 return false;
@@ -3331,11 +3299,7 @@ fn close_buffer(
             if !unload {
                 live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) + 1);
                 live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) + 1);
-                if crate::value::window::eval_retired::reovim_buffer_apply_event(
-                    super::EVENT_BUFHIDDEN,
-                    live_buf.read(buf::FNAME),
-                    live_buf.as_ptr(),
-                ) && !reference.is_live()
+                if crate::autocmd::fire(crate::autocmd::AutoEvent::new(super::EVENT_BUFHIDDEN, reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())).named(crate::autocmd::AutoText::BufferName).file(crate::autocmd::AutoText::BufferName)) && !reference.is_live()
                 {
                     super::host::buffer_autocommand_abort();
                     return false;
@@ -3694,7 +3658,7 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
                 found_win
             };
             if window.is_null() && split_status == 1 {
-                let reference = BufferNumber::of(live_buf);
+                let reference = reovim_base::buffer_store::BufferNumber::of(live_buf);
                 let saved_equal = reovim_base::option_values::EQUALALWAYS.get();
                 reovim_base::option_values::EQUALALWAYS.set(true);
                 split_status = win_split(0, super::SPLIT_ROOM | super::SPLIT_BELOW_FLAG);
@@ -3725,7 +3689,7 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
                     reovim_base::editor_globals::set_swap_exists_did_quit(true);
                     super::host::cleanup_leave(cleanup.as_mut_ptr().cast());
                 } else {
-                    handle_swap_exists(BufferNumber::NONE);
+                    handle_swap_exists(reovim_base::buffer_store::BufferNumber::NONE);
                 }
             }
             super::host::buffer_poll();
@@ -4284,7 +4248,7 @@ pub(super) fn do_buffer_ext(
             if !can_unload_buffer(Some(target_buf)) {
                 return 0;
             }
-            let reference = BufferNumber::of(target_buf);
+            let reference = reovim_base::buffer_store::BufferNumber::of(target_buf);
             if action != super::WIPE_ACTION
                 && target_buf.read(buf::MEMFILE).is_null()
                 && target_buf.read(buf::LISTED) == 0
@@ -4512,7 +4476,7 @@ pub(super) fn do_buffer_ext(
             if (reovim_base::option_values::CONFIRM.get() || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
                 && reovim_base::option_values::WRITE.get()
             {
-                let reference = BufferNumber::of(chosen_buf);
+                let reference = reovim_base::buffer_store::BufferNumber::of(chosen_buf);
                 if let Some(cb) = super::host::curbuf_live() {
                     super::host::dialog_changed(cb);
                 }

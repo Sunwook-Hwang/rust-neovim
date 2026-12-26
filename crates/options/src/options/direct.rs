@@ -236,7 +236,6 @@ pub(super) mod host_fns {
     host_forward!(cmdpreview_clear_marks(buf: *mut c_void, ns: u32, lr: i32, lc: i32, ur: i32, uc: i32) -> bool => crate::upcalls_l2::reovim_upcall_l2_extmark_clear);
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
-    host_forward!(call autocommands(event: i32, fname: *mut u8, io: *mut u8, force: bool, buf: *mut c_void) -> bool => crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf));
     pub use crate::autocmd::dispatch::reovim_autocmd_has_event as command_has_event;
     #[inline]
     pub fn cmdpreview_block_events() {

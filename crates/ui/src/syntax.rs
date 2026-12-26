@@ -4769,14 +4769,11 @@ pub fn ex_ownsyntax(command: &crate::value::abi_types::Exarg) {
         if !old.is_null() {
             old = syn_hf::duplicate(old);
         }
-        let curbuf_live = crate::value::window::host::curbuf_live().expect("live curbuf");
-        let fname = curbuf_live.read(buf::FNAME);
-        crate::autocmd::dispatch::reovim_autocmd_apply(
-            110,
-            command.argument().as_ptr().cast_mut().cast(),
-            fname,
-            true,
-            curbuf_live.as_ptr(),
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::current(110)
+                .named(Some(command.argument()))
+                .file(crate::autocmd::AutoText::BufferName)
+                .forced(),
         );
         let new = syn_hf::get_var(c"b:current_syntax".as_ptr().cast());
         if !new.is_null() {

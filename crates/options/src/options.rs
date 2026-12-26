@@ -1145,13 +1145,20 @@ pub extern "C" fn reovim_did_set_binary(args: &mut OptionSet<'_>) -> *const u8 {
     lifecycle::reovim_redraw_titles();
     ptr::null()
 }
-option_cb!(reovim_did_set_buflisted, (args:&mut OptionSet<'_>) -> *const u8, {
-    let listed=args.buffer.read(buf::LISTED);
-    if args.old.boolean()!=listed {
-        crate::autocmd::dispatch::reovim_autocmd_apply(if listed!=0 { 0 } else { 2 }, ptr::null_mut(), ptr::null_mut(), true, args.buffer.as_ptr());
+pub extern "C" fn reovim_did_set_buflisted(args: &mut OptionSet<'_>) -> *const u8 {
+    let listed = args.buffer.read(buf::LISTED);
+    if args.old.boolean() != listed {
+        let event = if listed != 0 { 0 } else { 2 };
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::new(
+                event,
+                reovim_base::buffer_store::BufferNumber::of(args.buffer.as_ref()),
+            )
+            .forced(),
+        );
     }
     ptr::null()
-});
+}
 pub extern "C" fn reovim_did_set_diff(args: &mut OptionSet<'_>) -> *const u8 {
     // The diff can be computed again here, and the function in 'diffexpr' must leave the window.
     let _kept = reovim_base::live_state::DrawnExpression::enter(Some(args.window.as_ref()));
@@ -3185,8 +3192,12 @@ export!(reovim_do_syntax_autocmd, (buffer:*mut c_void, changed:bool) -> (), {
     *SYNTAX_RECURSION += 1;
     *BufferRef::from_raw_unchecked(buffer).field(buf::FLAGS) |= SYN_SET_FLAG;
     let name = BufferRef::from_raw_unchecked(buffer).read(buf::SYNTAX_OPTION);
-    let filename = BufferRef::from_raw_unchecked(buffer).read(buf::FNAME);
-    crate::options::host::autocommands(SYNTAX_EVENT,name,filename,changed || *SYNTAX_RECURSION == 1,buffer);
+    {
+        let name = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned());
+        let mut event = crate::autocmd::AutoEvent::new(SYNTAX_EVENT, reovim_base::buffer_store::BufferNumber::of(BufferRef::from_raw_unchecked(buffer).as_live())).named(name.as_deref()).file(crate::autocmd::AutoText::BufferName);
+        event.force = changed || *SYNTAX_RECURSION == 1;
+        crate::autocmd::fire(event);
+    }
     *SYNTAX_RECURSION -= 1;
 });
 fn format_spelllang_runtime_glob(name: &[u8]) -> Option<[u8; 200]> {
@@ -3244,7 +3255,7 @@ export!(reovim_apply_optionset_autocmd, (index:i32, flags:i32, old:OptionValue, 
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(OPTION_COMMAND_VAR,c"modeline".as_ptr().cast(),8);
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&mut old_tv);
     }
-    crate::options::host::autocommands(OPTIONSET_EVENT,lifecycle::reovim_get_option(index).name.as_ptr().cast_mut().cast(),ptr::null_mut(),false,ptr::null_mut());
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(OPTIONSET_EVENT, reovim_base::buffer_store::BufferNumber::NONE).named(Some(CStr::from_ptr(lifecycle::reovim_get_option(index).name.as_ptr().cast()))));
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_reset_options();
 });
 export!(reovim_validate_option_value, (index:i32, new:*mut OptionValue, flags:i32, error:*mut u8, capacity:usize) -> *const u8, {

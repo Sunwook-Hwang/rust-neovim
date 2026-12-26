@@ -115,7 +115,6 @@ thread_local! {
 const MULTILINE_CAPACITY: usize = 8192;
 
 use crate::autocmd::dispatch::direct::has_event;
-use crate::autocmd::retired::apply_autocmds_group;
 use crate::event::loop_state::entry_loop_schedule_deferred;
 use crate::event::multiqueue::Event;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
@@ -196,23 +195,12 @@ pub(super) fn reovim_message_has_progress() -> bool {
     has_event(EVENT_PROGRESS)
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_message_progress_event(
-    source: *const u8,
-    data: *mut ApiObject,
-) {
-    // SAFETY: Caller passes valid (or NULL) `source` C string and `ApiObject*` event payload.
-    unsafe {
-        let _ = apply_autocmds_group(
-            EVENT_PROGRESS,
-            source.cast_mut(),
-            ptr::null_mut(),
-            true,
-            AUGROUP_ALL,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            data,
-        );
-    }
+pub(super) fn reovim_message_progress_event(source: Option<&CStr>, data: &ApiObject) {
+    let event = crate::autocmd::AutoEvent::new(
+        EVENT_PROGRESS,
+        reovim_base::buffer_store::BufferNumber::NONE,
+    );
+    crate::autocmd::fire_group(event.named(source).forced(), AUGROUP_ALL, Some(data));
 }
 
 pub(super) fn reovim_message_error_log(silent: bool, text: &CStr, name: Option<&[u8]>, line: i32) {

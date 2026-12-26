@@ -7,10 +7,26 @@ use crate::script::api_object::{
 };
 use crate::value::{
     Callback, Dict,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
+    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands, Exarg},
 };
 use core::ffi::c_void;
+use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
+
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    pub safe fn reovim_autocmd_fire(request: AutoEvent<'_>) -> bool;
+    pub safe fn reovim_autocmd_fire_command(
+        request: AutoEvent<'_>,
+        command: Option<&Exarg>,
+    ) -> bool;
+    pub safe fn reovim_autocmd_fire_status(request: AutoEvent<'_>, status: &mut i32) -> bool;
+    pub safe fn reovim_autocmd_fire_group(
+        request: AutoEvent<'_>,
+        group: i32,
+        data: Option<&ApiObject>,
+    ) -> bool;
+}
 
 #[cfg(not(test))]
 unsafe extern "C-unwind" {
@@ -78,39 +94,6 @@ unsafe extern "C-unwind" {
         eap: *mut c_void,
         data: *mut ApiObject,
     );
-    pub fn reovim_upcall_ev_ac_apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-    pub fn reovim_upcall_ev_ac_apply_autocmds_exarg(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-        eap: *mut c_void,
-    ) -> bool;
-    pub fn reovim_upcall_ev_ac_apply_autocmds_retval(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-        retval: *mut i32,
-    ) -> bool;
-    pub fn reovim_upcall_ev_ac_apply_autocmds_group(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        group: i32,
-        buf: *mut c_void,
-        eap: *mut c_void,
-        data: *mut ApiObject,
-    ) -> bool;
     pub safe fn reovim_upcall_ev_ac_has_event(event: i32) -> bool;
     pub safe fn reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
     pub safe fn reovim_upcall_ev_ac_block_autocmds();
@@ -262,6 +245,26 @@ mod test_stubs {
     use core::ptr;
 
     #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire(_: AutoEvent<'_>) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire_command(_: AutoEvent<'_>, _: Option<&Exarg>) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire_status(_: AutoEvent<'_>, _: &mut i32) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire_group(_: AutoEvent<'_>, _: i32, _: Option<&ApiObject>) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_do_augroup(_: &core::ffi::CStr, _: bool) {}
 
     #[unsafe(no_mangle)]
@@ -331,10 +334,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_aucmd_prepbuf(*mut AutoCommandSave, *mut c_void);
         reovim_upcall_ev_ac_aucmd_restbuf(*mut AutoCommandSave);
         reovim_upcall_ev_ac_aucmd_defer(i32, *mut u8, *mut u8, i32, *mut c_void, *mut c_void, *mut ApiObject);
-        reovim_upcall_ev_ac_apply_autocmds(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool;
-        reovim_upcall_ev_ac_apply_autocmds_exarg(i32, *mut u8, *mut u8, bool, *mut c_void, *mut c_void) -> bool;
-        reovim_upcall_ev_ac_apply_autocmds_retval(i32, *mut u8, *mut u8, bool, *mut c_void, *mut i32) -> bool;
-        reovim_upcall_ev_ac_apply_autocmds_group(i32, *mut u8, *mut u8, bool, i32, *mut c_void, *mut c_void, *mut ApiObject) -> bool;
         reovim_upcall_ev_ac_has_autocmd(i32, *mut u8, *mut c_void) -> bool;
         reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
         reovim_upcall_ev_ac_au_exists(*const u8) -> bool;

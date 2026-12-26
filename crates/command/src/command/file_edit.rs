@@ -243,13 +243,7 @@ pub unsafe fn reovim_do_ecmd(
                     let name = buffer_name(BufferRef::from_raw_unchecked(buffer).as_live());
                     let entering = BufferNumber::of_opt(LiveBuffer::from_raw(buffer));
                     let saved_new = buffer_store::set_entering(entering);
-                    crate::autocmd::apply_autocmds(
-                        id(4),
-                        ptr::null(),
-                        ptr::null(),
-                        false,
-                        super::ranges::cur_buffer(),
-                    );
+                    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(4)));
                     reovim_base::editor_globals::set_cmdwin_type(saved_type);
                     *native::command_window() = saved_win;
                     *native::command_window_old() = saved_old;
@@ -459,15 +453,13 @@ pub unsafe fn reovim_do_ecmd(
                     crate::value::window::frame::direct::handle_swap_exists(old);
                 } else {
                     crate::value::window::frame::direct::do_modelines(id(12));
-                    super::ex_cmds_retired::reovim_file_edit_autocmd_retval(
-                        id(13),
-                        super::ranges::cur_buffer(),
+                    crate::autocmd::fire_status(
+                        crate::autocmd::AutoEvent::current(id(13)),
                         &mut result,
                     );
                     if flags & 0x40 == 0 {
-                        super::ex_cmds_retired::reovim_file_edit_autocmd_retval(
-                            id(14),
-                            super::ranges::cur_buffer(),
+                        crate::autocmd::fire_status(
+                            crate::autocmd::AutoEvent::current(id(14)),
                             &mut result,
                         );
                     }

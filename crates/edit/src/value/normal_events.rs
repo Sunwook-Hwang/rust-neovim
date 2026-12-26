@@ -24,13 +24,7 @@ impl NormalEvents {
     }
 
     fn notify(&self, event: i32) {
-        let curbuf = crate::value::window::host::curbuf_live()
-            .expect("live curbuf")
-            .as_ptr();
-        // SAFETY: the event takes no name, and `curbuf` is the live current buffer.
-        unsafe {
-            dispatch::reovim_autocmd_apply(event, ptr::null_mut(), ptr::null_mut(), false, curbuf);
-        }
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
     }
 
     fn cursor_moved(&self) {

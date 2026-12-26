@@ -110,7 +110,7 @@ fn fire(term: &TermData, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, be
         ),
         pair(c"terminator", obj_string(bytes.to_bytes())),
     ];
-    let mut data = ApiObject {
+    let data = ApiObject {
         kind: 6,
         data: ApiData {
             dict: ApiDict {
@@ -121,20 +121,8 @@ fn fire(term: &TermData, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, be
         },
     };
     let _retain = TermRetainGuard::new(term);
-    // SAFETY: `term` is retained by `_retain`, `buf` is a proof-carrying live main-thread handle,
-    // and `items`/`cursor` outlive the synchronous `apply_autocmds_group` call.
-    unsafe {
-        crate::autocmd::apply_autocmds_group(
-            EVENT_TERMREQUEST,
-            ptr::null(),
-            ptr::null(),
-            true,
-            AUGROUP_ALL,
-            buf.as_ptr(),
-            ptr::null_mut(),
-            &raw mut data,
-        );
-    }
+    let event = crate::autocmd::AutoEvent::new(EVENT_TERMREQUEST, BufferNumber::of(buf));
+    crate::autocmd::fire_group(event.forced(), AUGROUP_ALL, Some(&data));
 }
 fn emit_termrequest(request: TermRequest) {
     let Some(buffer) = BufferNumber::from(request.buf_handle).get() else {

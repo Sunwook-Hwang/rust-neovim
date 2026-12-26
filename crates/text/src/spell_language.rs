@@ -10,8 +10,7 @@ use crate::{
     spell_output::case_equal,
     spell_window::SpellBlock,
     upcalls::{
-        reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
-        reovim_upcall_l3_expand_env as expand_env,
+        reovim_autocmd_fire, reovim_upcall_l3_expand_env as expand_env,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
@@ -166,20 +165,11 @@ unsafe extern "C" fn load_found_files(
 
 /// Runs the SpellFileMissing autocommands for `name`; false when there are none.
 fn ask_for_spell_file(name: &CStr) -> bool {
-    let Some(buffer) = live_state::current_buffer() else {
-        return false;
-    };
-    let name = name.as_ptr().cast_mut().cast();
-    // SAFETY: `name` and the name of the live current buffer are NUL-terminated.
-    unsafe {
-        apply_autocmds(
-            EVENT_SPELLFILEMISSING,
-            name,
-            buffer.read(buf::FNAME),
-            false,
-            buffer.as_ptr(),
-        )
-    }
+    reovim_autocmd_fire(
+        reovim_base::autocmd_event::AutoEvent::current(EVENT_SPELLFILEMISSING)
+            .named(Some(name))
+            .file(reovim_base::autocmd_event::AutoText::BufferName),
+    )
 }
 
 /// Keeps autocommands from deleting the current buffer.

@@ -1,11 +1,9 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
 use super::{groups, parse_event, white};
-use crate::script::api_object::ApiString;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-    sync::atomic::Ordering,
-};
+use crate::script::api_object::{ApiObject, ApiString};
+use crate::value::abi_types::Exarg;
+use core::{ffi::CStr, ptr, sync::atomic::Ordering};
+use reovim_base::autocmd_event::AutoEvent;
 
 /// Selects `EVENT_CURSORHOLD` in `MODE_NORMAL_BUSY`, otherwise `EVENT_CURSORHOLDI`.
 #[inline]
@@ -51,29 +49,31 @@ pub(super) fn has_event(event: i32) -> bool {
     crate::autocmd::registry::has_commands(event)
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-    eap: *mut c_void,
-) -> bool {
-    apply_group(event, fname, io, force, -3, buf, eap, ptr::null_mut())
+/// Fires an event for the handlers of every group.
+pub fn fire(request: AutoEvent<'_>) -> bool {
+    fire_group(request, ALL_GROUPS, None)
 }
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_group(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut c_void,
-) -> bool {
-    super::engine::apply(event, fname, io, force, group, buf, eap, data.cast())
+/// [`fire`] for the handlers of `group`; `data` is what a Lua handler finds in `ev.data`.
+pub fn fire_group(request: AutoEvent<'_>, group: i32, data: Option<&ApiObject>) -> bool {
+    super::engine::apply(request, group, None, data)
 }
+/// [`fire`] on behalf of a command, for `v:cmdarg` and `v:cmdbang`.
+pub fn fire_command(request: AutoEvent<'_>, command: Option<&Exarg>) -> bool {
+    super::engine::apply(request, ALL_GROUPS, command, None)
+}
+/// [`fire`] unless `status` asks to stop; it becomes 0 when a handler aborted.
+pub fn fire_status(request: AutoEvent<'_>, status: &mut i32) -> bool {
+    if super::retired::should_abort(*status) {
+        return false;
+    }
+    let did = fire(request);
+    if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
+        *status = 0;
+    }
+    did
+}
+/// `AUGROUP_ALL`.
+const ALL_GROUPS: i32 = -3;
 fn cursorhold() -> bool {
     let real_state = super::retired::get_real_state();
     has_event(cursorhold_event_for_state(real_state))
@@ -103,28 +103,6 @@ pub fn reovim_autocmd_trigger_cursorhold() -> bool {
         false
     }
 }
-pub fn reovim_autocmd_apply(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    apply(event, fname, io, force, buf, ptr::null_mut())
-}
-pub fn reovim_autocmd_apply_exarg(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-    eap: *mut c_void,
-) -> bool {
-    apply(event, fname, io, force, buf, eap)
-}
-export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
- if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting(){*retval=0;}did
-});
 pub fn reovim_autocmd_is_blocked() -> bool {
     super::retired::autocmd_blocked.load(Ordering::Relaxed) != 0
 }
@@ -187,12 +165,14 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let fname_ptr = arg.add(event_end);
  let fname_bytes = &arg_cstr.to_bytes()[event_end..];
  let fname_skip=fname_bytes.iter().position(|&b|!white(b)).unwrap_or(fname_bytes.len());
- let fname=fname_ptr.add(fname_skip);
+ // The handlers can change the line this comes from.
+ let fname_text=CStr::from_ptr(fname_ptr.add(fname_skip).cast()).to_bytes_with_nul().to_vec();
  let mut rest = arg_cstr.to_bytes();
  while let Some(&b)=rest.first()&&!reovim_base::text::ends_excmd_byte(b as i8 as i32)&&!white(b){
   let (event,next)=parse_event(rest);
   rest=&rest[next..];
-  if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
+  let request=AutoEvent::current(event).named(CStr::from_bytes_with_nul(&fname_text).ok()).forced();
+  if fire_group(request,group,None){nothing=false;}
  }
  if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,groups::opt_cstr(start));}
  if !did.is_null(){*did = !nothing;}

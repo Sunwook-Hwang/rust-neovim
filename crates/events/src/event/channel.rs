@@ -544,10 +544,6 @@ pub mod channel_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn curbuf() -> *mut *mut c_void {
-        globals_retired::curbuf.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn err_invchan() -> *const u8 {
         reovim_base::errors::E_INVCHAN.as_ptr().cast()
     }
@@ -1394,12 +1390,8 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
             v_event.add_dict(b"info", info);
         }
         v_event.set_keys_readonly();
-        crate::autocmd::retired::apply_autocmds(
-            event,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            true,
-            *channel_hf::curbuf(),
+        crate::autocmd::dispatch::fire(
+            reovim_base::autocmd_event::AutoEvent::current(event).forced(),
         );
         drop(v_event);
         reovim_arena_mem_free(reovim_arena_finish(&mut arena));

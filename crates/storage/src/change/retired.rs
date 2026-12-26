@@ -3,8 +3,7 @@
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::upcalls::{
-    reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
-    reovim_upcall_feat_fold_has_any_folding as has_folding,
+    reovim_autocmd_fire, reovim_upcall_feat_fold_has_any_folding as has_folding,
     reovim_upcall_feat_fold_has_folding_win as fold, reovim_upcall_feat_fold_update as foldUpdate,
     reovim_upcall_l2_chg_buffer_increment_tick as buffer_increment_tick,
     reovim_upcall_l2_chg_mb_adjust_cursor as mb_adjust_cursor,

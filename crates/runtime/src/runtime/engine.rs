@@ -86,16 +86,11 @@ impl Drop for Cookie {
 }
 
 fn autocmd(event: i32, name: &CStr) -> bool {
-    // SAFETY: `name` is a valid `CStr` and `curbuf` is valid on the main editor thread.
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            event,
-            name.as_ptr().cast_mut().cast(),
-            name.as_ptr().cast_mut().cast(),
-            false,
-            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr()),
-        )
-    }
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::current(event)
+            .named(Some(name))
+            .file(Some(name)),
+    )
 }
 fn verbose(kind: i32, name: Option<&CStr>) {
     if retired::verbose_level() > 1 {

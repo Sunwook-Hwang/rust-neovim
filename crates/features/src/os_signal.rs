@@ -235,52 +235,49 @@ fn deadly_signal(signum: i32) -> ! {
 }
 
 unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c_void) {
-    unsafe {
-        debug_assert!(signum >= 0);
-        match kind(signum) {
-            Some(PWR) => {
-                #[cfg(any(target_os = "linux", target_os = "android"))]
-                crate::storage::memline::native::ml_sync_all(0, 0, true);
+    debug_assert!(signum >= 0);
+    match kind(signum) {
+        Some(PWR) => {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            crate::storage::memline::native::ml_sync_all(0, 0, true);
+        }
+        Some(PIPE) => {}
+        Some(TSTP) => {
+            if reovim_base::option_values::AUTOWRITEALL.get() {
+                reovim_upcall_l4e_cmd_autowrite_all();
             }
-            Some(PIPE) => {}
-            Some(TSTP) => {
-                if reovim_base::option_values::AUTOWRITEALL.get() {
-                    reovim_upcall_l4e_cmd_autowrite_all();
-                }
+        }
+        Some(k @ (HUP | INT | TERM | QUIT)) => {
+            #[cfg(windows)]
+            if k == HUP {
+                os_clear_hwnd();
             }
-            Some(k @ (HUP | INT | TERM | QUIT)) => {
-                #[cfg(windows)]
-                if k == HUP {
-                    os_clear_hwnd();
-                }
-                let _ = k;
-                if !REJECT_DEADLY.load(Ordering::Relaxed) {
-                    deadly_signal(signum);
-                }
+            let _ = k;
+            if !REJECT_DEADLY.load(Ordering::Relaxed) {
+                deadly_signal(signum);
             }
-            Some(k @ (USR1 | WINCH)) => {
-                if let Some(curbuf) = crate::value::window::host::curbuf_live() {
-                    let fname = curbuf
-                        .read(reovim_state::typed_refs::buf::FNAME)
-                        .cast_const();
-                    crate::autocmd::apply_autocmds(
+        }
+        Some(k @ (USR1 | WINCH)) => {
+            if let Some(curbuf) = crate::value::window::host::curbuf_live() {
+                crate::autocmd::fire(
+                    crate::autocmd::AutoEvent::new(
                         EVENT_SIGNAL,
-                        NAMES[k].as_ptr().cast(),
-                        fname,
-                        true,
-                        curbuf.as_ptr(),
-                    );
-                }
-            }
-            _ => {
-                crate::logging::log_line(
-                    4,
-                    c"on_signal",
-                    line!(),
-                    true,
-                    format_args!("invalid signal: {signum}"),
+                        reovim_base::buffer_store::BufferNumber::of(curbuf),
+                    )
+                    .named(Some(NAMES[k]))
+                    .file(crate::autocmd::AutoText::BufferName)
+                    .forced(),
                 );
             }
+        }
+        _ => {
+            crate::logging::log_line(
+                4,
+                c"on_signal",
+                line!(),
+                true,
+                format_args!("invalid signal: {signum}"),
+            );
         }
     }
 }

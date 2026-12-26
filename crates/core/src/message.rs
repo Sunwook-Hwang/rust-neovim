@@ -5199,14 +5199,15 @@ pub fn progress_autocmd(
         items: message_objs.as_mut_ptr(),
     };
     let (mut pairs, size, source) = build_progress_pairs(id, messages, data);
-    let mut event = dict_object(crate::script::api_object::ApiDict {
+    let event = dict_object(crate::script::api_object::ApiDict {
         size,
         capacity: pairs.len(),
         items: pairs.as_mut_ptr(),
     });
     // SAFETY: `source` and `event` borrow live stack/slice data for the synchronous autocmd call.
     unsafe {
-        retired::reovim_message_progress_event(source, &mut event);
+        let source = (!source.is_null()).then(|| core::ffi::CStr::from_ptr(source.cast()));
+        retired::reovim_message_progress_event(source, &event);
     }
 }
 /// Pure Safe Rust formatter for `"E354: Invalid register name: '<name>'\0"`.

@@ -13,6 +13,8 @@ use core::{
     ops::ControlFlow,
     ptr,
 };
+use reovim_base::autocmd_event::AutoEvent;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::{
     editor_globals::SharedCStr,
     line_source::{LineSource, SourceKind, SourceLine},
@@ -671,7 +673,7 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
             data: ApiData { string: sequence },
         },
     };
-    let mut data = ApiObject {
+    let data = ApiObject {
         kind: 6,
         data: ApiData {
             dict: ApiDict {
@@ -681,16 +683,8 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
             },
         },
     };
-    super::dispatch::apply_group(
-        RESPONSE_EVENT,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        true,
-        -3,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        ptr::addr_of_mut!(data).cast(),
-    );
+    let request = AutoEvent::new(RESPONSE_EVENT, BufferNumber::NONE);
+    super::dispatch::fire_group(request.forced(), -3, Some(&data));
     super::retired::termresponse_changed.store(true, core::sync::atomic::Ordering::Relaxed);
 }
 

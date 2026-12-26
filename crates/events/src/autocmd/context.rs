@@ -1,15 +1,20 @@
 //! Temporary window and deferred-event controllers preserve handle and borrowed-buffer lifetimes.
-use super::{dispatch, engine, execution, field};
+use super::{dispatch, engine, execution, field, groups};
 use crate::{
     event::multiqueue::{self, Event},
     script::api_object::{ApiError, ApiObject},
-    value::{Dict, TypedPayload, Value, abi_types::AutoCommandSave, event::EventScope},
+    value::{
+        Dict, TypedPayload, Value,
+        abi_types::{AutoCommandSave, Exarg},
+        event::EventScope,
+    },
 };
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
     ptr,
 };
+use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::live_state;
 use reovim_base::{
@@ -441,16 +446,16 @@ fn deferred(argv: *mut *mut c_void) {
             }
             event.set_keys_readonly();
             let mut save = AutoCommandSave::default();
+            let target = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
             prepare(&mut save, buf);
+            let request = AutoEvent::new((*ev).event, target)
+                .named(groups::opt_cstr((*ev).filename))
+                .file(groups::opt_cstr((*ev).io));
             engine::apply(
-                (*ev).event,
-                (*ev).filename,
-                (*ev).io,
-                false,
+                request,
                 (*ev).group,
-                buf,
-                (*ev).command,
-                (*ev).data,
+                (*ev).command.cast::<Exarg>().as_ref(),
+                (*ev).data.as_ref(),
             );
             restore(&mut save);
         }

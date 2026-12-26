@@ -77,13 +77,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             super::ex_cmds_retired::printing_native::rows() - 1,
         );
         reovim_base::editor_globals::set_msg_col(0);
-        crate::autocmd::apply_autocmds(
-            id(0),
-            ptr::null(),
-            ptr::null(),
-            false,
-            super::ranges::cur_buffer(),
-        );
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(0)));
     }
 }
 /// Expand `!` (previous bang command) and unescape `\!` in `:!` / filter arguments.
@@ -223,13 +217,7 @@ pub(crate) fn reovim_do_bang(
         } else {
             let cmd_cstr = CStr::from_bytes_until_nul(&cmd_buf).unwrap_or(c"");
             reovim_do_filter(first, last, e, cmd_cstr, input, output);
-            crate::autocmd::apply_autocmds(
-                id(1),
-                ptr::null(),
-                ptr::null(),
-                false,
-                super::ranges::cur_buffer(),
-            );
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(1)));
         }
     }
 }

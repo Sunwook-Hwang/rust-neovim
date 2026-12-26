@@ -214,8 +214,8 @@ pub(super) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: Option<En
                 *crate::value::window::host::current_buf(),
             )
             .field(reovim_state::typed_refs::buf::KEEP_FILETYPE) = true;
-            retired::reovim_qf_buffer_autocmd(0, *crate::value::window::host::current_buf());
-            retired::reovim_qf_buffer_autocmd(1, *crate::value::window::host::current_buf());
+            retired::reovim_qf_buffer_autocmd(0);
+            retired::reovim_qf_buffer_autocmd(1);
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
             )

@@ -3,10 +3,13 @@ use super::{dispatch, field, retired};
 use crate::event::multiqueue::{self, Event};
 use crate::value::event::EventScope;
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
+use reovim_base::autocmd_event::{AutoEvent, AutoText};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 /// Safe RAII guard for boolean reentrancy flags (`UI_RECURSIVE`, `FOCUS_RECURSIVE`).
 /// Resets the flag on drop even if a callback unwinds.
@@ -73,21 +76,8 @@ fn next_suspend_action(pending: &AtomicI32, suspend: bool) -> SuspendAction {
     }
 }
 
-fn apply(event: i32, buf: *mut c_void) {
-    dispatch::apply(
-        event,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        false,
-        buf,
-        ptr::null_mut(),
-    );
-}
-fn current() -> *mut c_void {
-    reovim_base::live_state::current_buffer_ptr()
-}
 pub fn reovim_autocmd_resume(_argv: *mut *mut c_void, _h: *const core::ffi::c_void) {
-    apply(EVENTS[0], ptr::null_mut());
+    dispatch::fire(AutoEvent::new(EVENTS[0], BufferNumber::NONE));
     retired::pending_vimresume.store(0, Ordering::Relaxed);
 }
 macro_rules! export {
@@ -103,7 +93,7 @@ macro_rules! export {
 export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
     match next_suspend_action(&retired::pending_vimresume, suspend) {
         SuspendAction::RunSuspend => {
-            apply(EVENTS[1], ptr::null_mut());
+            dispatch::fire(AutoEvent::new(EVENTS[1], BufferNumber::NONE));
             retired::pending_vimresume.store(1, Ordering::Relaxed);
         }
         SuspendAction::EnqueueResume => {
@@ -131,36 +121,37 @@ pub fn reovim_autocmd_ui(chanid: u64, attached: bool) {
 
     event.add_number(b"chan", chanid as i64);
     event.set_keys_readonly();
-    apply(EVENTS[if attached { 2 } else { 3 }], current());
+    dispatch::fire(AutoEvent::current(EVENTS[if attached { 2 } else { 3 }]));
 }
 export!(reovim_autocmd_focus,(gained:bool)->(),{
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_focus_recursive)
     else {
         return;
     };
-    apply(EVENTS[if gained { 4 } else { 5 }], current());
+    dispatch::fire(AutoEvent::current(EVENTS[if gained { 4 } else { 5 }]));
     let last_time = retired::reovim_autocmd_focus_last_time.load(Ordering::Relaxed);
     if gained && last_time.wrapping_add(2000) < super::retired::os_now() {
         super::retired::check_timestamps(1);
         retired::reovim_autocmd_focus_last_time.store(super::retired::os_now(), Ordering::Relaxed);
     }
 });
-export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
+export!(reovim_autocmd_filetype,(buffer:*mut c_void,force:bool)->bool,{
     if retired::reovim_autocmd_filetype_recursive.load(Ordering::Relaxed) > 0 && !force {
         return false;
     }
     let saved = reovim_base::editor_globals::secure();
     reovim_base::editor_globals::set_secure(0);
     let guard = DepthGuard::enter(&retired::reovim_autocmd_filetype_recursive);
-    *field::<bool>(buf, crate::autocmd::engine::BUFFER[1]) = true;
-    let ret = dispatch::apply(
-        EVENTS[6],
-        *field::<*mut u8>(buf, crate::autocmd::engine::BUFFER[8]),
-        *field::<*mut u8>(buf, FILENAME),
-        force || guard.depth() == 1,
-        buf,
-        ptr::null_mut(),
-    );
+    *field::<bool>(buffer, crate::autocmd::engine::BUFFER[1]) = true;
+    let target = LiveBuffer::from_raw(buffer);
+    let filetype = target
+        .and_then(|b| b.read_cstr(buf::FILETYPE))
+        .map(CStr::to_owned);
+    let mut request = AutoEvent::new(EVENTS[6], BufferNumber::of_opt(target))
+        .named(filetype.as_deref())
+        .file(AutoText::BufferName);
+    request.force = force || guard.depth() == 1;
+    let ret = dispatch::fire(request);
     drop(guard);
     reovim_base::editor_globals::set_secure(saved);
     ret
@@ -172,8 +163,6 @@ export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
 pub(crate) const EVENTS: [i32; 7] = [136, 137, 129, 130, 66, 67, 58];
 /// `NO_SCREEN`
 pub(crate) const NO_SCREEN: i32 = 2;
-/// `offsetof(buf_T, b_fname)`
-pub(crate) const FILENAME: usize = 176;
 
 #[cfg(test)]
 mod tests {

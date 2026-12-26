@@ -171,7 +171,6 @@ pub mod native {
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;
 
-    pub(crate) use crate::autocmd::apply_autocmds;
     pub(crate) use crate::event::multiqueue::entry_multiqueue_free as multiqueue_free;
     pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
     pub(crate) use crate::storage::memline::native::ml_get_buf_len;

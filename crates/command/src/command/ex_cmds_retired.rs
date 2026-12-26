@@ -118,7 +118,6 @@ pub(super) use crate::ffi::libc_ext::strtod;
 
 pub(super) use crate::arglist::retired::do_argfile;
 pub(super) use crate::arglist::retired::set_arglist;
-use crate::autocmd::retired::apply_autocmds_retval;
 pub(super) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(super) use crate::spell::retired::entry_parse_spelllang as parse_spelllang;
@@ -229,24 +228,6 @@ pub(super) extern "C" fn reovim_file_edit_case(text: *mut u8) {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = text;
-}
-
-pub(super) extern "C-unwind" fn reovim_file_edit_autocmd_retval(
-    event: i32,
-    buffer: *mut c_void,
-    result: *mut i32,
-) {
-    // SAFETY: Caller passes a valid `buf_T*` and writable `result` pointer on the editor thread.
-    unsafe {
-        apply_autocmds_retval(
-            event,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            false,
-            buffer,
-            result,
-        );
-    }
 }
 
 pub(super) use crate::fileio::retired::c_buf_check_timestamp as reovim_buffer_check_timestamp;

@@ -51,6 +51,7 @@ pub mod frame_store;
 pub mod garray;
 pub mod garray_retired;
 
+pub mod autocmd_event;
 pub mod buffer_marks;
 pub mod buffer_store;
 pub mod change_list;

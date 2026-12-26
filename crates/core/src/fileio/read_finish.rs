@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     allocation::reovim_xfree,
-    autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
     filesystem::operations::os_remove,
     options::{OptionData, OptionString, OptionValue, reovim_set_option_direct},
@@ -245,18 +244,22 @@ impl Reader {
                         None,
                         crate::value::window::host::curbuf_live(),
                     );
-                    let b = *crate::value::window::host::current_buf();
-                    if let Some(lb) = LiveBuffer::from_raw(b) {
-                        let ft = lb.read(buf::FILETYPE);
-                        if !lb.read(buf::AU_DID_FILETYPE) && *ft != 0 {
-                            reovim_autocmd_apply(
-                                super::retired::FileReadEvent::FileType.event_id(),
-                                ft,
-                                lb.read(buf::FNAME),
-                                true,
-                                b,
-                            );
-                        }
+                    if let Some(lb) = crate::value::window::host::curbuf_live()
+                        && !lb.read(buf::AU_DID_FILETYPE)
+                        && let Some(filetype) = lb.read_cstr(buf::FILETYPE)
+                        && !filetype.is_empty()
+                    {
+                        let filetype = filetype.to_owned();
+                        let id = super::retired::FileReadEvent::FileType.event_id();
+                        crate::autocmd::fire(
+                            crate::autocmd::AutoEvent::new(
+                                id,
+                                reovim_base::buffer_store::BufferNumber::of(lb),
+                            )
+                            .named(Some(filetype.as_c_str()))
+                            .file(crate::autocmd::AutoText::BufferName)
+                            .forced(),
+                        );
                     }
                 } else {
                     self.event(

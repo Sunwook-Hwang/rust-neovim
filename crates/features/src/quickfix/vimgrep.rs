@@ -656,12 +656,15 @@ fn files(
                     }
                     let mut saved = AutoCommandSave::default();
                     context::reovim_autocmd_prepare(&raw mut saved, buf_mut.as_ptr());
-                    dispatch::reovim_autocmd_apply(
-                        EVENT_FILETYPE,
-                        buf_mut.read(buf::FILETYPE),
-                        buf_mut.read(buf::FNAME),
-                        true,
-                        buf_mut.as_ptr(),
+                    let filetype = buf_mut.read_cstr(buf::FILETYPE).map(CStr::to_owned);
+                    crate::autocmd::fire(
+                        crate::autocmd::AutoEvent::new(
+                            EVENT_FILETYPE,
+                            reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()),
+                        )
+                        .named(filetype.as_deref())
+                        .file(crate::autocmd::AutoText::BufferName)
+                        .forced(),
                     );
                     window::reovim_do_modelines(ML_ALL);
                     context::reovim_autocmd_restore(&raw mut saved);
@@ -679,21 +682,16 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
         if !window::reovim_check_can_set_curbuf_forceit(e.forceit) {
             return;
         }
-        let au_name = vimgrep_autocmd_name(e.cmdidx)
-            .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
+        let au_name = vimgrep_autocmd_name(e.cmdidx);
         let event = |post: bool| {
-            let Some(b) = window::host::curbuf_live() else {
-                return false;
-            };
-            dispatch::reovim_autocmd_apply(
-                intake::EVENTS[usize::from(post)],
-                au_name,
-                b.read(buf::FNAME),
-                true,
-                b.as_ptr(),
+            crate::autocmd::fire(
+                crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
+                    .named(au_name)
+                    .file(crate::autocmd::AutoText::BufferName)
+                    .forced(),
             )
         };
-        if !au_name.is_null()
+        if au_name.is_some()
             && event(false)
             && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
         {
@@ -725,7 +723,7 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                 }
                 buffer::reovim_qf_buffer_update(s, None);
                 let id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
-                if !au_name.is_null() {
+                if au_name.is_some() {
                     event(true);
                 }
                 let valid = window_state::reovim_qf_valid_id(win, id)

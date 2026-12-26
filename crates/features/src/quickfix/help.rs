@@ -150,24 +150,22 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
-        let name: *mut u8 = if e.cmdidx == IDS[0] {
-            c"helpgrep".as_ptr().cast_mut().cast()
+        let name = if e.cmdidx == IDS[0] {
+            Some(c"helpgrep")
         } else if e.cmdidx == IDS[1] {
-            c"lhelpgrep".as_ptr().cast_mut().cast()
+            Some(c"lhelpgrep")
         } else {
-            ptr::null_mut()
+            None
         };
         let event = |post: bool| {
-            let b = *crate::value::window::host::current_buf();
-            dispatch::reovim_autocmd_apply(
-                intake::EVENTS[usize::from(post)],
-                name,
-                BufferRef::from_raw_unchecked(b).read(buf::FNAME),
-                true,
-                b,
+            crate::autocmd::fire(
+                crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
+                    .named(name)
+                    .file(crate::autocmd::AutoText::BufferName)
+                    .forced(),
             )
         };
-        if !name.is_null()
+        if name.is_some()
             && event(false)
             && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
         {
@@ -202,7 +200,7 @@ pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
         if updated {
             buffer::reovim_qf_buffer_update(s, None);
         }
-        if !name.is_null() {
+        if name.is_some() {
             event(true);
             if !new && (*s).kind == 1 && properties::reovim_qf_find_file_window(s).is_null() {
                 super::reovim_qf_decrement_busy();

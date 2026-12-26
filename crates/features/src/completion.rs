@@ -3558,7 +3558,7 @@ safe_export!(reovim_command_line_left_right_mouse, (line:&CommandLine,state:*mut
 safe_export!(reovim_may_trigger_cursormovedc, (line:&CommandLine,state:*mut c_void) -> (), {
     if line.position.get() != state_load::<i32>(state,0) {
         let name = [state_load::<i32>(state,7) as u8,0];
-        crate::options::host::autocommands(crate::options::COMMAND_CURSOR_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr));
+        { let name = CStr::from_bytes_until_nul(&name).ok(); crate::autocmd::fire(crate::autocmd::AutoEvent::current(crate::options::COMMAND_CURSOR_EVENT).named(name).file(name)); }
         line.redraw_state.set(line.redraw_state.get().max(1));
     }
 });
@@ -3575,7 +3575,8 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
     event.set_keys_readonly();
     let mut try_state = [0usize; 16];
     crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
-    crate::options::host::autocommands(crate::options::COMMAND_CHANGED_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr));
+    let name = CStr::from_bytes_until_nul(&name).ok();
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(crate::options::COMMAND_CHANGED_EVENT).named(name).file(name));
     drop(event);
     crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(),&mut error);
     if error.kind != -1 {
@@ -5655,12 +5656,11 @@ fn command_prompt_event(
         }
         let mut try_state = [0usize; 16];
         crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
-        crate::options::host::autocommands(
-            event,
-            name.as_ptr().cast_mut(),
-            name.as_ptr().cast_mut(),
-            false,
-            curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),
+        let name = CStr::from_bytes_until_nul(name).ok();
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::current(event)
+                .named(name)
+                .file(name),
         );
         // An event that is not left is over here; `abort` is read before the other one is.
         let v_event = leaving.then_some(v_event);

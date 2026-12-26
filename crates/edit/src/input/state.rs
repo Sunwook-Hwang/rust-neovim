@@ -38,7 +38,6 @@ pub(crate) fn main_queue_get() -> Event {
         ))
     }
 }
-pub(crate) use crate::autocmd::dispatch::reovim_autocmd_apply as apply_event;
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
 pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
 #[inline]
@@ -376,23 +375,14 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize) {
     if current == previous {
         return;
     }
-    // SAFETY: Single-threaded editor runtime; `v:event` and `curbuf` are live; `previous_mode`
-    // is NUL-terminated.
-    unsafe {
-        let mut pattern = build_modechanged_pattern(previous, current);
-        let mut event = EventScope::enter();
-        event.add_bytes(b"new_mode", mode);
-        event.add_bytes(b"old_mode", &previous_mode);
-        event.set_keys_readonly();
-        apply_event(
-            MODE_CHANGED_EVENT,
-            pattern.as_mut_ptr(),
-            ptr::null_mut(),
-            false,
-            *state_hf::buffer(),
-        );
-        reovim_base::editor_globals::set_last_mode(current);
-    }
+    let pattern = build_modechanged_pattern(previous, current);
+    let mut event = EventScope::enter();
+    event.add_bytes(b"new_mode", mode);
+    event.add_bytes(b"old_mode", &previous_mode);
+    event.set_keys_readonly();
+    let pattern = core::ffi::CStr::from_bytes_until_nul(&pattern).ok();
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(MODE_CHANGED_EVENT).named(pattern));
+    reovim_base::editor_globals::set_last_mode(current);
 }
 
 pub fn reovim_may_trigger_modechanged() {
@@ -442,16 +432,7 @@ pub fn reovim_may_trigger_safestate(safe: bool) {
         crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe);
     }
     if is_safe {
-        // SAFETY: Single-threaded editor runtime; `curbuf` is the live current buffer.
-        unsafe {
-            apply_event(
-                SAFE_STATE_EVENT,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                *state_hf::buffer(),
-            );
-        }
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(SAFE_STATE_EVENT));
     }
     set_was_safe(is_safe);
 }

@@ -161,13 +161,7 @@ fn finish() {
             reovim_base::diff_state::set_diff_pending(false);
         } else {
             diff_redraw(false);
-            dispatch::reovim_autocmd_apply(
-                update.updated_event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                *crate::value::window::host::current_buf(),
-            );
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(update.updated_event));
         }
     }
 }

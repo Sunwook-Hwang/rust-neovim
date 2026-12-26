@@ -35,7 +35,6 @@ use core::{
 pub(super) use reovim_command::command::ex_docmd_retired::exec_normal_cmd;
 pub(super) use reovim_command::command::normal::{restore_current_state, save_current_state};
 
-pub(super) use crate::autocmd::retired::apply_autocmds;
 pub(super) use crate::message::reovim_msg_outnum as msg_outnum;
 pub(super) use crate::message::{emsg_cstr, msg_putchar};
 pub(super) use crate::ui::retired::ui_call_update_menu;

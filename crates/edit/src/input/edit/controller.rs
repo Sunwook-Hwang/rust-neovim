@@ -50,7 +50,6 @@ pub(crate) const CHANGED_TICK_OFFSET: usize = 224;
 pub(crate) const INPUT_MODE_OFFSET: usize = 7840;
 /// `K_EVENT`.
 pub(crate) const EVENT_KEY: i32 = -26365;
-pub(crate) use crate::autocmd::dispatch::reovim_autocmd_apply as autocommands;
 pub(crate) use crate::options::reovim_can_bs as backspace_allowed;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
@@ -110,13 +109,7 @@ pub fn reovim_ins_apply_autocmds(event: i32) -> i32 {
     // SAFETY: Single-threaded editor runtime; current buffer and autocommand dispatch are live.
     unsafe {
         let tick = *super::buffer().add(CHANGED_TICK_OFFSET).cast::<i64>();
-        let result = autocommands(
-            event,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-            false,
-            super::buffer().cast(),
-        );
+        let result = crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
         if event != LEAVE_EVENT && tick != *super::buffer().add(CHANGED_TICK_OFFSET).cast::<i64>() {
             let line = cursor().line;
             crate::storage::undo::reovim_undo_save_current(line, line + 1);

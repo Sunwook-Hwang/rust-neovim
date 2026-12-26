@@ -436,22 +436,13 @@ pub(super) fn reovim_qf_buffer_filetype() {
     unsafe { crate::options::reovim_set_option_value_give_err(K_OPT_FILETYPE, value, OPT_LOCAL) }
 }
 
-pub(super) fn reovim_qf_buffer_autocmd(event: i32, b: *mut c_void) {
+pub(super) fn reovim_qf_buffer_autocmd(event: i32) {
     let event_id = if event != 0 {
         EVENT_BUFWINENTER
     } else {
         EVENT_BUFREADPOST
     };
-    // SAFETY: `b` is a live quickfix `buf_T*` on the editor main thread.
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            event_id,
-            c"quickfix".as_ptr().cast(),
-            ptr::null(),
-            false,
-            b,
-        );
-    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(event_id).named(Some(c"quickfix")));
 }
 
 #[allow(clippy::too_many_arguments)]

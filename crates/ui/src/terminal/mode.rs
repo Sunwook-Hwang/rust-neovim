@@ -185,10 +185,7 @@ fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
     }
 }
 fn autocmd(event: i32) {
-    // SAFETY: `CURBUF` is a live main-thread buffer pointer.
-    unsafe {
-        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, *CURBUF);
-    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
 }
 /// `curbuf->b_last_changedtick_i != buf_get_changedtick(curbuf)`
 fn curbuf_changed_since_last_check() -> bool {

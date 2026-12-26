@@ -11,8 +11,8 @@ use super::{
 };
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 use crate::{
-    allocation::xfree, autocmd::dispatch::reovim_autocmd_apply,
-    filesystem::tempdir::tempname as vim_tempname, options::load, value::window::reovim_buf_valid,
+    allocation::xfree, filesystem::tempdir::tempname as vim_tempname, options::load,
+    value::window::reovim_buf_valid,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -181,15 +181,7 @@ pub fn reovim_ex_diffupdate(force: bool) {
         }
         if had_diffs || current_diff(|diff| !diff.blocks.is_empty()) {
             diff_redraw(true);
-            let cur_buf = crate::value::window::host::curbuf_live()
-                .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-            reovim_autocmd_apply(
-                h.updated_event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                cur_buf,
-            );
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(h.updated_event));
         }
     }
 }

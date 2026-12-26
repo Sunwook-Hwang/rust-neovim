@@ -2,7 +2,6 @@
 use super::{reload, reovim_fileio_time_differs, retired, store_buffer_metadata};
 use crate::{
     allocation::reovim_xfree,
-    autocmd::dispatch::reovim_autocmd_apply,
     environment::reovim_home_replace_save,
     filesystem::{fileinfo, os_isdir, os_path_exists},
     message,
@@ -285,13 +284,10 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     reovim_base::editor_globals::set_allbuf_lock(
                         reovim_base::editor_globals::allbuf_lock() + 1,
                     );
-                    let event_name = live_b.read(buf::FNAME);
-                    let mut handled = reovim_autocmd_apply(
-                        retired::EVENT_FILECHANGEDSHELL,
-                        event_name,
-                        event_name,
-                        false,
-                        b,
+                    let mut handled = crate::autocmd::fire(
+                        crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELL, saved)
+                            .named(crate::autocmd::AutoText::BufferName)
+                            .file(crate::autocmd::AutoText::BufferName),
                     );
                     reovim_base::editor_globals::set_allbuf_lock(
                         reovim_base::editor_globals::allbuf_lock() - 1,
@@ -369,8 +365,11 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             }
         }
         if saved.is_live() && result != 0 {
-            let name = live_b.read(buf::FNAME);
-            reovim_autocmd_apply(retired::EVENT_FILECHANGEDSHELLPOST, name, name, false, b);
+            crate::autocmd::fire(
+                crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELLPOST, saved)
+                    .named(crate::autocmd::AutoText::BufferName)
+                    .file(crate::autocmd::AutoText::BufferName),
+            );
         }
         result
     }

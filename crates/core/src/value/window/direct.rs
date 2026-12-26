@@ -632,12 +632,14 @@ pub mod host_fns {
         name: Option<&CStr>,
         b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     ) {
-        let name_ptr = name.map_or(ptr::null(), |n| n.as_ptr().cast());
-        let buf_ptr = b.map_or(ptr::null_mut(), |buf| buf.as_ptr());
-        // SAFETY: `name_ptr` is null or NUL-terminated and `buf_ptr` is null or a live `buf_T` on the main thread.
-        unsafe {
-            crate::autocmd::apply_autocmds(event, name_ptr, name_ptr, false, buf_ptr);
-        }
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::new(
+                event,
+                reovim_base::buffer_store::BufferNumber::of_opt(b),
+            )
+            .named(name)
+            .file(name),
+        );
     }
     #[inline]
     fn apply_autocmd_retval(
@@ -645,18 +647,13 @@ pub mod host_fns {
         buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
         status: &mut i32,
     ) {
-        let buf_ptr = buffer.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
-        // SAFETY: `buf_ptr` is null or a live `buf_T` and `status` is a writable `i32` on the main thread.
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply_retval(
+        crate::autocmd::fire_status(
+            crate::autocmd::AutoEvent::new(
                 event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                buf_ptr,
-                status,
-            );
-        }
+                reovim_base::buffer_store::BufferNumber::of_opt(buffer),
+            ),
+            status,
+        );
     }
     #[inline]
     pub(crate) fn stdin_post(status: &mut i32) {
@@ -678,18 +675,15 @@ pub mod host_fns {
         buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
         args: Option<&crate::value::abi_types::Exarg>,
     ) -> bool {
-        let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
-        let io_ptr = io.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
-        let buf_ptr = buffer.map_or(ptr::null_mut(), |b| b.as_ptr());
-        let args_ptr = args.map_or(ptr::null_mut(), |args| {
-            ptr::from_ref(args).cast_mut().cast()
-        });
-        // SAFETY: All pointer arguments are either null or validated live refs/CStr on the editor main thread.
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply_exarg(
-                event, name_ptr, io_ptr, false, buf_ptr, args_ptr,
+        crate::autocmd::fire_command(
+            crate::autocmd::AutoEvent::new(
+                event,
+                reovim_base::buffer_store::BufferNumber::of_opt(buffer),
             )
-        }
+            .named(name)
+            .file(io),
+            args,
+        )
     }
 
     // --- UI / Screen / Compositor / Grid ---

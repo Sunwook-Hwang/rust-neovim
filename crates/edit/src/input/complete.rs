@@ -1464,17 +1464,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) fn completion_event(changed: bool) {
         if changed {
-            let buf = curbuf().as_ptr();
-            // SAFETY: Single-threaded editor runtime; `buf` is the live current buffer.
-            unsafe {
-                crate::input::edit::controller::autocommands(
-                    completion_events()[0],
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    false,
-                    buf,
-                );
-            }
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(completion_events()[0]));
         } else {
             crate::input::edit::controller::reovim_ins_apply_autocmds(completion_events()[1]);
         }

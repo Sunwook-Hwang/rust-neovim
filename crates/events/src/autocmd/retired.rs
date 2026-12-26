@@ -685,27 +685,6 @@ entry_fn!(
     context::reovim_autocmd_defer(event, fname, fname_io, group, buf, eap, data)
 );
 entry_fn!(
-    apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool,
-    dispatch::reovim_autocmd_apply(event, fname, fname_io, force, buf)
-);
-entry_fn!(
-    apply_autocmds_exarg(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-        eap: *mut c_void,
-    ) -> bool,
-    dispatch::reovim_autocmd_apply_exarg(event, fname, fname_io, force, buf, eap)
-);
-entry_fn!(
     has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool,
     execution::reovim_autocmd_has_match(event, sfname, buf, NO_HOST)
 );
@@ -747,8 +726,6 @@ entries! {
         dispatch::reovim_autocmd_do[];
     aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[];
     aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[];
-    apply_autocmds_retval(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
-                          retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
@@ -756,24 +733,6 @@ entries! {
     may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
     do_autocmd_focusgained(gained: bool) -> () = triggers::reovim_autocmd_focus[NO_HOST];
     do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[NO_HOST];
-}
-
-/// `bool apply_autocmds_group(...)`: the kernels call it directly; `C-unwind` as before.
-///
-/// # Safety
-/// Retains the C entry point contract of the retired `autocmd.c`.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn apply_autocmds_group(
-    event: i32,
-    fname: *mut u8,
-    fname_io: *mut u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
-) -> bool {
-    dispatch::apply_group(event, fname, fname_io, force, group, buf, eap, data.cast())
 }
 
 /// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it

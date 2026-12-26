@@ -7,7 +7,7 @@
 use super::{ColorName, Group};
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict;
 use crate::{
-    autocmd::apply_autocmds, decoration::ApiString, startup::globals_retired,
+    decoration::ApiString, startup::globals_retired,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
     value::abi_types::ScriptContext, value::abi_types::exestack,
@@ -3298,21 +3298,16 @@ pub(crate) fn reovim_highlight_sourcing_named() -> bool {
 
 /// Triggers `ColorSchemePre` when `before`, `ColorScheme` otherwise, for the scheme `name`.
 pub(crate) fn reovim_highlight_colors_autocmd(before: bool, name: &CStr) -> bool {
-    let buffer = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-    // SAFETY: Both names are NUL-terminated or null, and the current buffer is live.
-    unsafe {
-        apply_autocmds(
-            if before {
-                EVENT_COLORSCHEMEPRE
-            } else {
-                EVENT_COLORSCHEME
-            },
-            name.as_ptr().cast(),
-            buffer.read(reovim_state::typed_refs::buf::FNAME),
-            false,
-            buffer.as_ptr(),
-        )
-    }
+    let event = if before {
+        EVENT_COLORSCHEMEPRE
+    } else {
+        EVENT_COLORSCHEME
+    };
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::current(event)
+            .named(Some(name))
+            .file(crate::autocmd::AutoText::BufferName),
+    )
 }
 
 pub(crate) fn reovim_highlight_source_colors(pattern: &CStr) -> i32 {

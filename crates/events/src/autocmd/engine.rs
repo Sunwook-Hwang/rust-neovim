@@ -10,9 +10,10 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
+use reovim_base::autocmd_event::{AutoEvent, AutoText};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::editor_globals::SharedCStr;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::typed_refs::{LiveBuffer, buf, win};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
 /// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
@@ -32,26 +33,37 @@ fn end(c: u8) -> bool {
     reovim_base::text::ends_excmd_byte(c as i8 as i32)
 }
 #[allow(clippy::too_many_arguments)]
+/// The text itself, or the name `buffer` has now.
+fn text_of<'a>(text: AutoText<'a>, buffer: Option<LiveBuffer<'a>>) -> Option<&'a CStr> {
+    match text {
+        AutoText::None => None,
+        AutoText::BufferName => buffer.and_then(|b| b.read_cstr(buf::FNAME)),
+        AutoText::Text(text) => Some(text),
+    }
+}
+
 pub(super) fn apply(
-    event: i32,
-    mut fname: *mut u8,
-    io: *mut u8,
-    force: bool,
+    request: AutoEvent<'_>,
     group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
+    command: Option<&crate::value::abi_types::Exarg>,
+    data: Option<&ApiObject>,
 ) -> bool {
-    // SAFETY: Runs on the main editor thread with valid Neovim autocmd globals and inputs.
+    let AutoEvent {
+        event,
+        name,
+        file,
+        force,
+        buffer: target,
+    } = request;
+    // `COUNT` names no event, and neither does a number outside the table.
+    let flags = usize::try_from(event)
+        .ok()
+        .and_then(|event| super::retired::ENGINE_FLAGS.get(event).copied())
+        .unwrap_or(0);
+    // SAFETY: Runs on the main editor thread with the autocommand globals of the editor.
     unsafe {
         let mut result = false;
-        let target = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
         let key = reovim_base::editor_globals::key_typed();
-        let flags = if event == super::COUNT {
-            0
-        } else {
-            *FLAGS.add(event as usize)
-        };
         'run: {
             if event == super::COUNT
                 || !registry::has_commands(event)
@@ -77,21 +89,18 @@ pub(super) fn apply(
             ) {
                 break 'run;
             }
+            // Nothing below runs user code before the names are copied.
+            let buffer = target.get();
             let mut win_ignore = false;
             if super::retired::EVENT_NAMES[event as usize].event <= 0 {
-                if buf == *super::CURRENT_BUFFER {
+                if target.names(reovim_base::live_state::current_buffer()) {
                     let eiw = *field::<*mut u8>(*crate::autocmd::registration::WINDOW, WINDOW[1]);
                     win_ignore = super::groups::opt_cstr(eiw)
                         .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false));
-                } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
-                    // Ignored when every window that shows the buffer ignores the event.
-                    win_ignore = !LiveBuffer::from_raw(buf).is_some_and(|buffer| {
-                        buffer.windows().any(|win| {
-                            let eiw = *field::<*mut u8>(win.as_ptr(), WINDOW[1]);
-                            !super::groups::opt_cstr(eiw).is_some_and(|s| {
-                                super::is_event_ignored(event, s.to_bytes(), false)
-                            })
-                        })
+                } else if let Some(buffer) = buffer.filter(|b| b.read(buf::WINDOWS) > 0) {
+                    win_ignore = !buffer.windows().any(|win| {
+                        !win.read_cstr(win::P_EIW)
+                            .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false))
                     });
                 }
             }
@@ -137,60 +146,59 @@ pub(super) fn apply(
             let saved_nested = super::retired::nested();
             let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0;
             let old_buffer = *super::CURRENT_BUFFER;
-            let original_src = if !io.is_null() {
-                io
+            let (name, file_text) = (text_of(name, buffer), text_of(file, buffer));
+            let original_src = if file_text.is_some() {
+                file_text
             } else if flags & AFILE_NULL != 0 {
-                ptr::null_mut()
-            } else if !fname.is_null() && !end(*fname) {
-                fname
-            } else if !buf.is_null() {
-                *field::<*mut u8>(buf, BUFFER[5])
+                None
+            } else if name.is_some_and(|n| !n.to_bytes().first().is_none_or(|&c| end(c))) {
+                name
             } else {
-                ptr::null_mut()
+                buffer.and_then(|b| b.read_cstr(buf::FULL_NAME))
             };
-            let mut short_src = ptr::null_mut();
-            let mut full = ptr::null_mut();
+            let mut short_src = None;
+            let mut full = None;
             reovim_base::editor_globals::set_autocmd_fname_full(0);
             reovim_base::editor_globals::set_autocmd_bufnr(i32::from(target));
-            if fname.is_null() || *fname == 0 {
-                fname = if buf.is_null() {
-                    ptr::null_mut()
-                } else if flags & SYNTAX != 0 {
-                    *field::<*mut u8>(buf, BUFFER[7])
-                } else if flags & FILETYPE != 0 {
-                    *field::<*mut u8>(buf, BUFFER[8])
-                } else {
-                    if !(*field::<*mut u8>(buf, BUFFER[6])).is_null() {
-                        short_src = *field::<*mut u8>(buf, BUFFER[6]);
-                    }
-                    *field::<*mut u8>(buf, BUFFER[5])
-                };
-                if fname.is_null() {
-                    fname = c"".as_ptr().cast_mut().cast();
-                }
+            let match_src = if name.is_none_or(CStr::is_empty) {
+                buffer
+                    .and_then(|b| {
+                        if flags & SYNTAX != 0 {
+                            b.read_cstr(buf::SYNTAX_OPTION)
+                        } else if flags & FILETYPE != 0 {
+                            b.read_cstr(buf::FILETYPE)
+                        } else {
+                            short_src = b.read_cstr(buf::SFNAME);
+                            b.read_cstr(buf::FULL_NAME)
+                        }
+                    })
+                    .or(Some(c""))
             } else {
-                short_src = fname;
+                let text = name.unwrap_or_default();
+                short_src = name;
                 if flags & NO_EXPAND != 0 {
                     reovim_base::editor_globals::set_autocmd_fname_full(1);
+                    name
                 } else {
-                    full = super::retired::FullName_save(fname, false);
+                    full = Some(crate::paths::native::full_name_text(text, false));
                     FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                    if full.is_null() {
-                        break 'run;
-                    }
-                    fname = full;
+                    full.as_deref()
                 }
-            }
+            };
             // One shared allocation holds the names of this fire; `<afile>` and
             // `<amatch>` share it, and expanding `<afile>` replaces only the global.
-            let bytes = |name: *mut u8| super::groups::opt_cstr(name).map(CStr::to_bytes);
             // `<afile>` is the original name cut to MAX_PATH bytes, like `xstrnsave()`.
-            let original_bytes = bytes(original_src);
+            let original_bytes = original_src.map(CStr::to_bytes);
             let cut_bytes = original_bytes
                 .filter(|n| n.len() > MAX_PATH)
                 .map(|n| &n[..MAX_PATH]);
             let [original_name, cut_name, short_name, match_name] = SharedCStr::pack(
-                [original_bytes, cut_bytes, bytes(short_src), bytes(fname)],
+                [
+                    original_bytes,
+                    cut_bytes,
+                    short_src.map(CStr::to_bytes),
+                    match_src.map(CStr::to_bytes),
+                ],
                 // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
                 |i, name| {
                     if cfg!(windows) && i > 1 {
@@ -206,7 +214,7 @@ pub(super) fn apply(
             };
             let original = name_ptr(&original_name);
             let short = name_ptr(&short_name);
-            fname = name_ptr(&match_name);
+            let fname = name_ptr(&match_name);
             reovim_base::editor_globals::AUTOCMD_FNAME
                 .replace(cut_name.or_else(|| original_name.clone()));
             reovim_base::editor_globals::AUTOCMD_MATCH.replace(match_name.clone());
@@ -262,16 +270,15 @@ pub(super) fn apply(
                 let active = crate::autocmd::registration::ACTIVE.cast_mut();
                 apc.next = *active;
                 *active = &mut apc;
-                apc.data = data;
+                apc.data = data.map_or(ptr::null_mut(), |data| ptr::from_ref(data).cast_mut());
                 let saved_bang = super::retired::reovim_autocmd_get_bang();
-                let saved_cmdarg =
-                    if let Some(command) = eap.cast::<crate::value::abi_types::Exarg>().as_ref() {
-                        let s = super::retired::set_cmdarg(command);
-                        super::retired::reovim_autocmd_set_bang(i64::from(command.forceit));
-                        Some(s)
-                    } else {
-                        None
-                    };
+                let saved_cmdarg = if let Some(command) = command {
+                    let s = super::retired::set_cmdarg(command);
+                    super::retired::reovim_autocmd_set_bang(i64::from(command.forceit));
+                    Some(s)
+                } else {
+                    None
+                };
                 result = true;
                 if super::retired::nesting() == 1 {
                     super::retired::check_lnums(true);
@@ -312,7 +319,7 @@ pub(super) fn apply(
                 super::retired::prof_child_exit(&mut wait);
             }
             reovim_base::editor_globals::set_key_typed(key);
-            reovim_base::array_host::free(full.cast());
+            drop(full);
             super::retired::dec_nesting();
             if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::restore_search_patterns();
@@ -342,8 +349,6 @@ pub(super) fn apply(
 }
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&ENGINE_FLAGS`
-pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw)}`
 pub(crate) const WINDOW: [usize; 2] = [reovim_base::typed_refs::win::BUFFER.offset(), 840];
 /// Frees the buffers and windows that went away while autocommands could still read them.

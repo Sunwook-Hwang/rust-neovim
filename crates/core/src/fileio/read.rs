@@ -11,7 +11,6 @@ pub(super) use crate::ffi::libc_ext::_close as close;
 #[cfg(not(windows))]
 pub(super) use crate::ffi::libc_ext::close;
 use crate::{
-    autocmd::dispatch::reovim_autocmd_apply_exarg,
     filesystem::{Stat, file_is_writable, fileinfo, os_getperm, reovim_os_open},
     message::{emsg_cstr, reovim_msg_end},
     storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
@@ -59,19 +58,20 @@ impl Reader {
         name: Option<&CStr>,
         buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     ) -> bool {
-        let name_ptr = name.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
-        let buf_ptr = buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
-        // SAFETY: Runs on the editor main thread with valid `self.i.cmd`, optional CStr `name`, and live `buf`.
-        unsafe {
-            reovim_autocmd_apply_exarg(
-                ev.event_id(),
-                name_ptr,
-                self.short,
-                false,
-                buf_ptr,
-                self.i.cmd.cast(),
+        // SAFETY: `self.short` is null or the NUL-terminated short name, `self.i.cmd` null or the
+        // command that reads the file; both outlive the read.
+        let (short, command) = unsafe {
+            (
+                (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                self.i.cmd.cast::<crate::value::abi_types::Exarg>().as_ref(),
             )
-        }
+        };
+        crate::autocmd::fire_command(
+            crate::autocmd::AutoEvent::new(ev.event_id(), BufferNumber::of_opt(buf))
+                .named(name)
+                .file(short),
+            command,
+        )
     }
     pub(super) fn message(&self, name: Option<&CStr>, msg: FileInputMsg) {
         file_messages::message(

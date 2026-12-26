@@ -207,7 +207,10 @@ pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
     // SAFETY: `name` is only read, and the names taken from the buffer are freed once.
     unsafe {
         let original = curbuf_live().as_ptr();
-        crate::autocmd::apply_autocmds(id(2), ptr::null(), ptr::null(), false, original);
+        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+            id(2),
+            BufferNumber::of(curbuf_live()),
+        ));
         if original != curbuf_live().as_ptr() || crate::ex_eval::aborting() {
             return 0;
         }
@@ -260,13 +263,7 @@ pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
         }
         reovim_xfree(full.cast());
         reovim_xfree(short.cast());
-        crate::autocmd::apply_autocmds(
-            id(3),
-            ptr::null(),
-            ptr::null(),
-            false,
-            curbuf_live().as_ptr(),
-        );
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
         crate::value::window::frame::direct::do_autochdir();
         1
     }

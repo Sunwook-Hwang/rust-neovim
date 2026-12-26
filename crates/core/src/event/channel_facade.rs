@@ -69,23 +69,4 @@ pub mod retired {
         reovim_upcall_l6g_terminal_buf as terminal_buf,
         reovim_upcall_l6g_terminal_destroy as terminal_destroy,
     };
-
-    pub unsafe extern "C" fn reovim_channel_autocmd(
-        event: i32,
-        pattern: *const u8,
-        fname: *const u8,
-        force: bool,
-        buf: *mut core::ffi::c_void,
-    ) -> bool {
-        // SAFETY: Caller obeys Neovim `apply_autocmds` C ABI.
-        unsafe {
-            crate::autocmd::retired::apply_autocmds(
-                event,
-                pattern.cast_mut(),
-                fname.cast_mut(),
-                force,
-                buf,
-            )
-        }
-    }
 }

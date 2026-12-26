@@ -439,16 +439,7 @@ pub(crate) mod os_hf {
     pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_stop as stream_stop;
     #[inline(always)]
     pub(crate) fn apply_event(event: i32) {
-        // SAFETY: Single-threaded editor runtime; `curbuf` and autocommand dispatch are live.
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply(
-                event,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                false,
-                reovim_base::live_state::current_buffer_ptr(),
-            );
-        }
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
     }
     pub(crate) use crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold as trigger_hold;
     pub(crate) use crate::runtime_rs::uv::os::hrtime_ns as clock;

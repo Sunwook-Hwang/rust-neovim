@@ -578,11 +578,7 @@ fn with_vim_var_cstr<R>(idx: c_int, f: impl FnOnce(Option<&CStr>) -> R) -> R {
     f(cstr)
 }
 fn apply_curbuf_autocmd(event: c_int) {
-    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: `curbuf` is an initialized `buf_T*` (or NULL) on the main thread.
-    unsafe {
-        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, curbuf);
-    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
 }
 fn set_vim_var_string(idx: c_int, val: Option<&[u8]>) {
     let (ptr, len) = match val {
@@ -750,17 +746,11 @@ pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {
 
 pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {
     let id = reovim_base::buffer_store::BufferNumber::of(buf_ref);
-    let fname = buf_ref.read(buf::FNAME);
-    // SAFETY: The name of a live buffer; the autocommand code copies it before it runs anything.
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            exit_buffer_event_id(unload),
-            fname,
-            fname,
-            false,
-            buf_ref.as_ptr(),
-        );
-    }
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(exit_buffer_event_id(unload), id)
+            .named(crate::autocmd::AutoText::BufferName)
+            .file(crate::autocmd::AutoText::BufferName),
+    );
     id.is_live()
 }
 

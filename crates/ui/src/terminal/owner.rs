@@ -144,8 +144,7 @@ pub(super) fn open(term: &TermData) {
             },
         );
     }
-    // SAFETY: `raw` is the current buffer since `aucmd_prepbuf`.
-    unsafe { crate::autocmd::apply_autocmds(EVENT_TERMOPEN, ptr::null(), ptr::null(), false, raw) };
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(EVENT_TERMOPEN, number));
     // SAFETY: `aucmd_prepbuf` filled `aco`.
     unsafe { aucmd_restbuf(&mut aco) };
     if record::find(term.handle()).is_none() || term.buf_handle.get() == 0 {
@@ -232,7 +231,7 @@ fn report_close(buffer: LiveBuffer<'_>, status: i32, pos: i32) {
     event.add_number(b"status", i64::from(status));
     event.set_keys_readonly();
     let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
-    let mut data = ApiObject {
+    let data = ApiObject {
         kind: 6,
         data: ApiData {
             dict: ApiDict {
@@ -242,17 +241,7 @@ fn report_close(buffer: LiveBuffer<'_>, status: i32, pos: i32) {
             },
         },
     };
-    // SAFETY: `buffer` is live, and `data` and `pair` live until the autocommands are done.
-    unsafe {
-        crate::autocmd::apply_autocmds_group(
-            EVENT_TERMCLOSE,
-            ptr::null(),
-            ptr::null(),
-            status >= 0,
-            AUGROUP_ALL,
-            buffer.as_ptr(),
-            ptr::null_mut(),
-            &raw mut data,
-        );
-    }
+    let mut event = crate::autocmd::AutoEvent::new(EVENT_TERMCLOSE, BufferNumber::of(buffer));
+    event.force = status >= 0;
+    crate::autocmd::fire_group(event, AUGROUP_ALL, Some(&data));
 }

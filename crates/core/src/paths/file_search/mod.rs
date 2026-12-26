@@ -20,7 +20,6 @@ const PLATFORM_FLAGS: u32 = 1;
 #[cfg(windows)]
 const PLATFORM_FLAGS: u32 = 2 | 4;
 
-use crate::autocmd::apply_autocmds;
 use crate::paths::retired::{
     entry_path_fnamecmp as path_fnamecmp, entry_simplify_filename as simplify_filename,
 };
@@ -135,18 +134,11 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
 }
 
 pub(super) fn fs_apply_cd(event: i32, pattern: &core::ffi::CStr, directory: &core::ffi::CStr) {
-    let cur_buf =
-        crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: Called on the main thread with valid NUL-terminated `pattern` and `directory`.
-    unsafe {
-        apply_autocmds(
-            event,
-            pattern.as_ptr().cast(),
-            directory.as_ptr().cast(),
-            false,
-            cur_buf,
-        );
-    }
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::current(event)
+            .named(Some(pattern))
+            .file(Some(directory)),
+    );
 }
 
 extern "C" fn fs_local_path() -> *mut u8 {

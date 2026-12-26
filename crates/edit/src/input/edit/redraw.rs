@@ -82,13 +82,7 @@ pub fn reovim_ins_redraw(ready: bool) {
             };
             if saved_tick != changed_tick {
                 with_autocmd_save(buf_ref, || {
-                    crate::input::edit::controller::autocommands(
-                        EVENTS[index + 1],
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        false,
-                        live_state::current_buffer_ptr(),
-                    );
+                    crate::autocmd::fire(crate::autocmd::AutoEvent::current(EVENTS[index + 1]));
                 });
                 let new_tick = {
                     let mut b = live_state::current_buffer_mut().expect("live curbuf");
@@ -112,13 +106,7 @@ pub fn reovim_ins_redraw(ready: bool) {
                 .expect("live curbuf")
                 .read(buf::CHANGED_INVALID)
         {
-            crate::input::edit::controller::autocommands(
-                EVENTS[3],
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                live_state::current_buffer_ptr(),
-            );
+            crate::autocmd::fire(crate::autocmd::AutoEvent::current(EVENTS[3]));
             live_state::current_buffer_mut()
                 .expect("live curbuf")
                 .write(buf::CHANGED_INVALID, false);

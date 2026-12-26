@@ -15,6 +15,7 @@ mod upcall_exports {
         abi_types::{AutoCommandSave, Commands},
     };
     use core::ffi::c_void;
+    use reovim_base::autocmd_event::AutoEvent;
     use reovim_base::buffer_store::BufferNumber;
 
     macro_rules! ac_export {
@@ -80,10 +81,29 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_aucmd_prepbuf, ar::aucmd_prepbuf, (aco: *mut AutoCommandSave, buf: *mut c_void));
     ac_export!(reovim_upcall_ev_ac_aucmd_restbuf, ar::aucmd_restbuf, (aco: *mut AutoCommandSave));
     ac_export!(reovim_upcall_ev_ac_aucmd_defer, ar::aucmd_defer, (event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject));
-    ac_export!(reovim_upcall_ev_ac_apply_autocmds, ar::apply_autocmds, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void) -> bool);
-    ac_export!(reovim_upcall_ev_ac_apply_autocmds_exarg, ar::apply_autocmds_exarg, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void, eap: *mut c_void) -> bool);
-    ac_export!(reovim_upcall_ev_ac_apply_autocmds_retval, ar::apply_autocmds_retval, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void, retval: *mut i32) -> bool);
-    ac_export!(reovim_upcall_ev_ac_apply_autocmds_group, ar::apply_autocmds_group, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject) -> bool);
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire(request: AutoEvent<'_>) -> bool {
+        crate::autocmd::dispatch::fire(request)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire_command(
+        request: AutoEvent<'_>,
+        command: Option<&crate::value::abi_types::Exarg>,
+    ) -> bool {
+        crate::autocmd::dispatch::fire_command(request, command)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire_status(request: AutoEvent<'_>, status: &mut i32) -> bool {
+        crate::autocmd::dispatch::fire_status(request, status)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_autocmd_fire_group(
+        request: AutoEvent<'_>,
+        group: i32,
+        data: Option<&ApiObject>,
+    ) -> bool {
+        crate::autocmd::dispatch::fire_group(request, group, data)
+    }
     #[unsafe(export_name = "reovim_upcall_ev_ac_has_event")]
     pub extern "C-unwind" fn reovim_upcall_ev_ac_has_event(event: i32) -> bool {
         crate::autocmd::dispatch::reovim_autocmd_has_event(event)

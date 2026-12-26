@@ -1387,13 +1387,7 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
                 if retries > 3 {
                     break;
                 }
-                crate::autocmd::dispatch::reovim_autocmd_apply(
-                    135,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    false,
-                    host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),
-                );
+                crate::autocmd::fire(crate::autocmd::AutoEvent::current(135));
             }
         }
         reovim_redraw_all_later(50);

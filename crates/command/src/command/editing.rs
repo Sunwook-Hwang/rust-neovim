@@ -525,10 +525,7 @@ fn open_in_tab(e: &mut ExCommand<'_>, old: *mut c_void) {
         return;
     }
     edit_command(e, old);
-    // SAFETY: The current buffer is live.
-    unsafe {
-        crate::autocmd::apply_autocmds(id(32), ptr::null(), ptr::null(), false, cur_buffer());
-    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(32)));
     set_alternate_file(old);
 }
 

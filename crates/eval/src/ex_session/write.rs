@@ -198,13 +198,9 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
             }
         }
         drop(owned);
-        let _ = super::retired::apply_autocmds(
+        let _ = crate::autocmd::fire(crate::autocmd::AutoEvent::current(
             super::retired::EVENT_SESSIONWRITEPOST,
-            ptr::null(),
-            ptr::null(),
-            false,
-            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),
-        );
+        ));
     }
 }
 

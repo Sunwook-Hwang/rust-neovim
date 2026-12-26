@@ -17,13 +17,10 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             && buf_ref.read(buf::READONLY) != 0
         {
             *buf_ref.field_ptr(buf::READ_LOCK) += 1;
-            retired::apply_autocmds(
+            retired::reovim_autocmd_fire(reovim_base::autocmd_event::AutoEvent::new(
                 51,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                false,
-                buffer,
-            );
+                reovim_base::buffer_store::BufferNumber::of(buf_ref),
+            ));
             *buf_ref.field_ptr(buf::READ_LOCK) -= 1;
             if buf_ref.read(buf::READONLY) == 0 {
                 return;

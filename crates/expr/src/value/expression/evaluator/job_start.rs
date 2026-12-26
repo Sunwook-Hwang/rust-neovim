@@ -280,7 +280,10 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         }
         funcs_retired::native::reovim_channel_incref_native(channel);
         funcs_retired::native::reovim_channel_terminal_alloc_native(buf_mut.as_ptr(), channel);
-        job_start_funcs_retired::reovim_job_autocmd(EVENTS[0], buf_mut.as_ptr().cast());
+        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+            EVENTS[0],
+            reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()),
+        ));
         'terminal: {
             if !live_terminal(channel.cast()) {
                 break 'terminal;
@@ -295,7 +298,10 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             let name_slice = core::slice::from_raw_parts_mut(NAME_BUFFER, HOST_NAME_SIZE);
             format_terminal_bufname(name_slice, cwd_slice, pid, cmd_slice);
             funcs_retired::native::setfname(buf_mut.as_ptr(), NAME_BUFFER, ptr::null_mut(), true);
-            job_start_funcs_retired::reovim_job_autocmd(EVENTS[1], buf_mut.as_ptr().cast());
+            crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+                EVENTS[1],
+                reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()),
+            ));
             if !live_terminal(channel.cast()) {
                 break 'terminal;
             }

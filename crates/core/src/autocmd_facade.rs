@@ -1,58 +1,14 @@
 //! Thin facade for `crate::autocmd::*` forwarding to parallel sibling crate `reovim-events`
 //! via `crate::upcalls_events`. All 12 `autocmd` implementation files live in `crates/events/`.
-#![allow(
-    clippy::missing_safety_doc,
-    clippy::too_many_arguments,
-    non_upper_case_globals
-)]
+#![allow(clippy::missing_safety_doc, non_upper_case_globals)]
 
-use crate::script::api_object::ApiObject;
 use crate::upcalls_events as ue;
-use core::ffi::c_void;
 
-pub unsafe fn apply_autocmds(
-    event: i32,
-    fname: *const u8,
-    fname_io: *const u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    // SAFETY: Caller obeys Neovim `apply_autocmds` C ABI.
-    unsafe {
-        ue::reovim_upcall_ev_ac_apply_autocmds(
-            event,
-            fname.cast_mut(),
-            fname_io.cast_mut(),
-            force,
-            buf,
-        )
-    }
-}
-
-pub unsafe fn apply_autocmds_group(
-    event: i32,
-    fname: *const u8,
-    fname_io: *const u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
-) -> bool {
-    // SAFETY: Caller obeys Neovim `apply_autocmds_group` C ABI.
-    unsafe {
-        ue::reovim_upcall_ev_ac_apply_autocmds_group(
-            event,
-            fname.cast_mut(),
-            fname_io.cast_mut(),
-            force,
-            group,
-            buf,
-            eap,
-            data,
-        )
-    }
-}
+pub use reovim_base::autocmd_event::{AutoEvent, AutoText};
+pub use ue::{
+    reovim_autocmd_fire as fire, reovim_autocmd_fire_command as fire_command,
+    reovim_autocmd_fire_group as fire_group, reovim_autocmd_fire_status as fire_status,
+};
 
 pub use ue::reovim_upcall_ev_ac_block_autocmds as block_autocmds;
 
@@ -70,12 +26,6 @@ pub mod dispatch {
     pub use ue::reovim_upcall_ev_ac_is_autocmd_blocked as is_blocked;
 
     pub use is_blocked as is_autocmd_blocked;
-
-    pub use ue::reovim_upcall_ev_ac_apply_autocmds as reovim_autocmd_apply;
-
-    pub use ue::reovim_upcall_ev_ac_apply_autocmds_exarg as reovim_autocmd_apply_exarg;
-
-    pub use ue::reovim_upcall_ev_ac_apply_autocmds_retval as reovim_autocmd_apply_retval;
 
     pub use ue::reovim_upcall_ev_ac_do_doautocmd as reovim_autocmd_do;
 
@@ -162,10 +112,6 @@ pub mod retired {
     #[cfg(windows)]
     pub use crate::startup::globals_retired::p_ssl;
     pub use crate::upcalls_events::{
-        reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
-        reovim_upcall_ev_ac_apply_autocmds_exarg as apply_autocmds_exarg,
-        reovim_upcall_ev_ac_apply_autocmds_group as apply_autocmds_group,
-        reovim_upcall_ev_ac_apply_autocmds_retval as apply_autocmds_retval,
         reovim_upcall_ev_ac_au_event_disable as au_event_disable,
         reovim_upcall_ev_ac_au_event_restore as au_event_restore,
         reovim_upcall_ev_ac_au_exists as au_exists,

@@ -4571,16 +4571,10 @@ fn walk_position(pos: &mut crate::value::mbyte::Position, forward: bool) -> i32 
 }
 #[inline]
 fn wrapped_autocmd() {
-    // SAFETY: Fires `EVENT_SEARCHWRAPPED` (96) with null optional pointers on the main thread.
-    unsafe {
-        crate::autocmd::dispatch::reovim_autocmd_apply(
-            96,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            false,
-            ptr::null_mut(),
-        );
-    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+        96,
+        reovim_base::buffer_store::BufferNumber::NONE,
+    ));
 }
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as previous_mark;
 

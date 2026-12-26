@@ -118,7 +118,6 @@ impl StorageError<'_> {
 
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
-use crate::autocmd::apply_autocmds;
 use crate::environment::expand::reovim_expand_env as expand_env;
 use crate::environment::home::home_replace_save_c as home_replace_save;
 pub(crate) use crate::environment::users::current_username;
@@ -372,14 +371,14 @@ fn apply_storage_autocmd(
     fname: Option<&core::ffi::CStr>,
     buffer: Option<LiveBuffer<'_>>,
 ) {
-    let fname_ptr = fname.map_or(ptr::null(), |s| s.as_ptr().cast());
-    let (fname_io_ptr, buf_ptr) = match buffer {
-        Some(buf_ref) => (buf_ref.read(buf::FNAME).cast_const(), buf_ref.as_ptr()),
-        None => (ptr::null(), ptr::null_mut()),
-    };
-    // SAFETY: `fname_ptr` is null or a valid CStr; `buf_ptr` and `fname_io_ptr` are null or
-    // come from a live `buf_T` (`LiveBuffer`) on the main thread.
-    unsafe { apply_autocmds(event_id, fname_ptr, fname_io_ptr, false, buf_ptr) };
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(
+            event_id,
+            reovim_base::buffer_store::BufferNumber::of_opt(buffer),
+        )
+        .named(fname)
+        .file(crate::autocmd::AutoText::BufferName),
+    );
 }
 
 #[inline]

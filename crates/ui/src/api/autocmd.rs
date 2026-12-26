@@ -745,30 +745,14 @@ fn clear(o: &ClearOptions, a: Option<&mut Arena>, e: &mut Error) {
 
 fn apply_autocmds_group_safe(
     event: i32,
-    fname: *mut u8,
+    name: Option<&CStr>,
     group: i32,
     buf: Option<reovim_state::typed_refs::LiveBuffer<'_>>,
-    data: Option<&mut Object>,
+    data: Option<&Object>,
 ) -> bool {
-    let buf_ptr = buf.map_or(
-        ptr::null_mut(),
-        reovim_state::typed_refs::LiveBuffer::as_ptr,
-    );
-    let data_ptr = data.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: Caller passes a valid event id, optional NUL-terminated `fname`, live `buf`,
-    // and optional `Object` `data` on the main editor thread.
-    unsafe {
-        apply_autocmds_group_direct(
-            event,
-            fname,
-            ptr::null_mut(),
-            true,
-            group,
-            buf_ptr,
-            ptr::null_mut(),
-            data_ptr,
-        )
-    }
+    let event =
+        crate::autocmd::AutoEvent::new(event, reovim_base::buffer_store::BufferNumber::of_opt(buf));
+    crate::autocmd::fire_group(event.named(name).forced(), group, data)
 }
 
 fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error) {
@@ -802,7 +786,7 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
     }
     let has_data = o.has(exec_autocmds::BIT_DATA);
     let modeline = !o.has(exec_autocmds::BIT_MODELINE) || o.modeline;
-    let mut data = has_data.then_some(&mut o.data);
+    let data = has_data.then_some(&o.data);
     let mut did = false;
     for ev_s in events {
         let ev_nr = event(ev_s, e);
@@ -810,12 +794,12 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
             return;
         }
         for &pat in &pats {
-            let fname = if buf_opt.is_some() {
-                ptr::null_mut()
-            } else {
-                pat.data
-            };
-            did |= apply_autocmds_group_safe(ev_nr, fname, group, b, data.as_deref_mut());
+            // A pattern ends at its first NUL, as everywhere in autocommands.
+            let name = buf_opt.is_none().then(|| {
+                let bytes = helpers::string_bytes(&pat).split(|&c| c == 0).next();
+                std::ffi::CString::new(bytes.unwrap_or_default()).expect("cut at the first NUL")
+            });
+            did |= apply_autocmds_group_safe(ev_nr, name.as_deref(), group, b, data);
         }
     }
     if did && modeline {
@@ -1072,11 +1056,10 @@ fn get(o: &GetOptions, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
 // and API entry points live here.
 static NEXT_AUTOCMD_ID: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(1);
 use crate::autocmd::retired::{
-    apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group, augroup_add,
-    augroup_del, augroup_exists, augroup_find, augroup_name, autocmd_delete_id, autocmd_register,
+    au_get_autocmds_for_event, aucmd_del_for_event_and_group, augroup_add, augroup_del,
+    augroup_exists, augroup_find, augroup_name, autocmd_delete_id, autocmd_register,
     do_autocmd_event, event_name2nr_str, event_nr2name,
 };
-use apply_autocmds_group as apply_autocmds_group_direct;
 macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr)=>{
  /// # Safety
  /// Retains Neovim's `api/autocmd.c` C entry point contract.
@@ -1130,7 +1113,7 @@ pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
         helpers::clear_error_ref(&mut err);
         return false;
     };
-    let _ = apply_autocmds_group_safe(diag_ev, ptr::null_mut(), AUGROUP_ALL, Some(b), None);
+    let _ = apply_autocmds_group_safe(diag_ev, None, AUGROUP_ALL, Some(b), None);
     true
 }
 

@@ -1220,12 +1220,15 @@ fn execute(
             {
                 let text =
                     helpers::arena_bytes(a.as_deref_mut(), helpers::string_bytes(&cmd.cmd)).data;
-                let did = crate::autocmd::retired::apply_autocmds(
-                    29i32,
-                    text,
-                    text,
-                    true,
-                    ptr::null_mut(),
+                let text = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
+                let did = crate::autocmd::fire(
+                    crate::autocmd::AutoEvent::new(
+                        29,
+                        reovim_base::buffer_store::BufferNumber::NONE,
+                    )
+                    .named(text)
+                    .file(text)
+                    .forced(),
                 );
                 found = if did && !crate::ex_eval::reovim_aborting() {
                     lookup::reovim_cmd_find_ex_command(cmd_bytes)

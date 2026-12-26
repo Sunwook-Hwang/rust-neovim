@@ -9,13 +9,6 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(super) const NAME_SIZE: usize = 4096;
 pub(super) const IO_SIZE: usize = 1025;
 
-/// `apply_autocmds(event, NULL.cast(), NULL.cast(), false, buf.cast())`.
-pub(super) unsafe fn reovim_job_autocmd(event: i32, buf: *mut u8) {
-    // SAFETY: `buf` is a valid `buf_T*` and `event` is a valid autocmd event id.
-    unsafe {
-        apply_autocmds(event, ptr::null_mut(), ptr::null_mut(), false, buf.cast());
-    }
-}
 /// `home_replace(NULL.cast(), name, dest, size, true)`.
 pub(super) fn reovim_job_home(name: &core::ffi::CStr, dest: &mut [u8]) -> usize {
     // SAFETY: `name` is a valid C string and `dest` is writable for `dest.len()` bytes.

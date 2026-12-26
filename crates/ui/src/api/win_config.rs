@@ -1173,13 +1173,10 @@ fn open_window_inner(
             let mut switched = window::SwitchWin::default();
             let result = window::switch_win_noblock(&mut switched, Some(wref.raw()), tab, true);
             debug_assert_eq!(result, 1);
-            let curbuf = crate::value::window::host::curbuf_live()
-                .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-            if crate::value::window::eval_retired::reovim_buffer_apply_event(
+            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(
                 crate::value::window::EVENT_WINNEW,
-                ptr::null_mut(),
-                curbuf,
-            ) {
+                BufferNumber::of_opt(reovim_base::live_state::current_buffer()),
+            )) {
                 tab = window::win_find_tabpage(wref.raw());
             }
             window::restore_win_noblock(&mut switched, true);

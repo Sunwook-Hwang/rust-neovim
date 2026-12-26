@@ -4,6 +4,7 @@ use core::ffi::c_void;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_autocmd_fire(request: reovim_base::autocmd_event::AutoEvent<'_>) -> bool;
     /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
     pub safe fn reovim_upcall_l4e_alist_exp(
         text: &core::ffi::CStr,
@@ -94,13 +95,6 @@ unsafe extern "C-unwind" {
         cb: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
         cookie: *mut c_void,
     ) -> i32;
-    pub fn reovim_upcall_ev_ac_apply_autocmds(
-        event: i32,
-        lang: *mut u8,
-        fname: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
     pub safe fn reovim_upcall_l6s_redraw_later(
         w: reovim_base::typed_refs::LiveWindow<'_>,
         kind: i32,
