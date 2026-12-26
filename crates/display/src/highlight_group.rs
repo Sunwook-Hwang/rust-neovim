@@ -879,13 +879,13 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         let mut g = host::get_group(index);
         g.cleared = false;
         let old_link = g.link;
+        update_script(&mut g.script_context);
         if link > 0 {
             g.link = link;
-            update_script(&mut g.script_context);
             g.set |= 8;
             if default {
                 g.default_link = link;
-                update_script(&mut g.default_context);
+                g.default_context = g.script_context;
             }
         } else {
             g.link = 0;
@@ -897,7 +897,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         g.rgb_fg = attrs.rgb_fg_color;
         g.rgb_bg = attrs.rgb_bg_color;
         g.rgb_sp = attrs.rgb_sp_color;
-        let linked = if old_link > 0 {
+        let linked = if update && old_link > 0 {
             Some(host::get_group(old_link - 1))
         } else {
             None
@@ -943,7 +943,6 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         } else if !update {
             g.blend = -1;
         }
-        update_script(&mut g.script_context);
         g.attr = crate::highlight::core::hl_get_syn_attr(0, id, attrs);
         host::set_group(index, g);
         if core::ffi::CStr::from_ptr(g.uppercase_name.cast()).to_bytes() == b"NORMAL" {

@@ -54,6 +54,33 @@ impl Hasher for FastU64Hasher {
 
 type FastU64Map<V> = HashMap<u64, V, BuildHasherDefault<FastU64Hasher>>;
 
+/// Hashes the integer fields of an `AttrEntryKey`: they need spreading, but no protection against
+/// chosen keys.
+#[derive(Default)]
+struct FieldHasher(u64);
+
+impl Hasher for FieldHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_i32(i32::from(byte));
+        }
+    }
+    #[inline]
+    fn write_i16(&mut self, field: i16) {
+        self.write_i32(i32::from(field));
+    }
+    #[inline]
+    fn write_i32(&mut self, field: i32) {
+        self.0 =
+            (self.0.rotate_left(5) ^ u64::from(field as u32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
 /// Value-equality key for deduplicating highlight `Entry` records without padding-byte UB.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct AttrEntryKey {
@@ -104,7 +131,7 @@ enum InsertOutcome {
 /// `Set(HlEntry)` and `Map(uint64_t, int)` tables.
 struct AttrTable {
     entries: Vec<Entry>,
-    index: HashMap<AttrEntryKey, i32>,
+    index: HashMap<AttrEntryKey, i32, BuildHasherDefault<FieldHasher>>,
     combine_cache: FastU64Map<i32>,
     blend_cache: FastU64Map<i32>,
     blendthrough_cache: FastU64Map<i32>,
@@ -114,7 +141,7 @@ impl AttrTable {
     fn new() -> Self {
         Self {
             entries: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
             combine_cache: FastU64Map::default(),
             blend_cache: FastU64Map::default(),
             blendthrough_cache: FastU64Map::default(),
