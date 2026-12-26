@@ -155,14 +155,24 @@ pub fn reovim_upcall_l4e_parse_address(
 ) -> Result<(), Option<&'static core::ffi::CStr>> {
     cp::reovim_parse_address(command, silent)
 }
-e!(reovim_upcall_l4e_parse_cmdline, (a: *mut *mut u8, b: V, c: V, d: *mut U) -> B, cp::reovim_parse_cmdline(a, b.cast(), c.cast(), d));
+/// # Safety
+/// `parsed` is an empty `ParseInfo` that nobody else uses.
+#[unsafe(no_mangle)]
+pub unsafe fn reovim_upcall_l4e_parse_cmdline(
+    command: &mut reovim_features::ex_command::ExCommand<'_>,
+    parsed: V,
+) -> B {
+    // SAFETY: the caller keeps the contract above.
+    let info = unsafe { &mut *parsed.cast::<cp::ParseInfo>() };
+    cp::reovim_parse_cmdline(command, info).is_ok()
+}
 e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(core::ffi::CStr::from_ptr(a.cast())));
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N {
     clk::reovim_cmd_get_cmdidx(name, length)
 }
-e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
+e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(&mut reovim_features::ex_command::ExCommand::new(&mut *a.cast::<Exarg>()), b.cast::<cm::dispatch::NativeModifiers>().read(), c));
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_expand_argopt(
@@ -180,7 +190,7 @@ pub fn reovim_upcall_l4e_expand_findfunc(
     edr::expand_findfunc(pattern)
 }
 e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
-e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(a.cast()));
+e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(&mut *a.cast()));
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
 e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));

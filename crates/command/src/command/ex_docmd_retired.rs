@@ -184,11 +184,6 @@ std::thread_local! {
 }
 
 #[inline]
-pub(super) fn quitmore_ptr() -> *mut i32 {
-    EX_DOCMD_STATE.with(|s| s.quitmore.as_ptr())
-}
-
-#[inline]
 pub(super) fn quitmore() -> i32 {
     EX_DOCMD_STATE.with(|s| s.quitmore.get())
 }
@@ -678,57 +673,9 @@ fn has_ui_capability(cap: UiCapability) -> bool {
     ui_has(cap as i32)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RangeErrorKind {
-    InvalidRange,
-    NoErrors,
-    NoRange,
-    ZeroCount,
-    InternalInvalidDflAll,
-}
-
-impl RangeErrorKind {
-    const fn from_raw(kind: i32) -> Self {
-        match kind {
-            0 => Self::InvalidRange,
-            1 => Self::NoErrors,
-            2 => Self::NoRange,
-            3 => Self::ZeroCount,
-            _ => Self::InternalInvalidDflAll,
-        }
-    }
-}
-
 pub(crate) fn reovim_ex_lookup_fatal() {
     crate::message::iemsg_cstr(c"E943: Command table needs to be updated, run 'make'");
     crate::command::lifecycle::exit_editor(1);
-}
-
-pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
-    match RangeErrorKind::from_raw(kind) {
-        RangeErrorKind::InvalidRange => reovim_base::errors::E_INVRANGE
-            .as_ptr()
-            .cast::<u8>()
-            .cast_mut(),
-        RangeErrorKind::NoErrors => reovim_base::errors::E_NO_ERRORS
-            .as_ptr()
-            .cast::<u8>()
-            .cast_mut(),
-        RangeErrorKind::NoRange => reovim_base::errors::E_NORANGE
-            .as_ptr()
-            .cast::<u8>()
-            .cast_mut(),
-        RangeErrorKind::ZeroCount => reovim_base::errors::E_ZEROCOUNT
-            .as_ptr()
-            .cast::<u8>()
-            .cast_mut(),
-        RangeErrorKind::InternalInvalidDflAll => {
-            crate::message::iemsg_cstr(
-                c"INTERNAL: Cannot use EX_DFLALL with ADDR_NONE, ADDR_UNSIGNED or ADDR_QUICKFIX",
-            );
-            ptr::null_mut()
-        }
-    }
 }
 
 pub(super) fn reovim_ex_setting_filetype(arg: &CStr) {
@@ -953,11 +900,11 @@ pub(crate) fn reovim_dispatch_eventignore(value: Option<&CStr>) {
     );
 }
 
-pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
+pub(crate) fn reovim_dispatch_locked_message() -> &'static CStr {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
-        reovim_base::errors::E_CMDWIN.as_ptr().cast::<u8>()
+        reovim_base::errors::E_CMDWIN
     } else {
-        reovim_base::errors::E_TEXTLOCK.as_ptr().cast::<u8>()
+        reovim_base::errors::E_TEXTLOCK
     }
 }
 
@@ -1716,15 +1663,6 @@ mod tests {
 
     #[test]
     fn domain_enums_map_raw_discriminants_consistently() {
-        assert_eq!(RangeErrorKind::from_raw(0), RangeErrorKind::InvalidRange);
-        assert_eq!(RangeErrorKind::from_raw(1), RangeErrorKind::NoErrors);
-        assert_eq!(RangeErrorKind::from_raw(2), RangeErrorKind::NoRange);
-        assert_eq!(RangeErrorKind::from_raw(3), RangeErrorKind::ZeroCount);
-        assert_eq!(
-            RangeErrorKind::from_raw(99),
-            RangeErrorKind::InternalInvalidDflAll
-        );
-
         assert_eq!(
             EditingErrorKind::from_raw(0),
             EditingErrorKind::EnteringExMode

@@ -62,7 +62,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_set_no_hlsearch(a: B);
     pub safe fn reovim_upcall_l4e_cmd_sleep(a: i64, b: B);
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
-    pub fn reovim_upcall_l4e_parse_cmdline(a: *mut *mut u8, b: V, c: V, d: *mut U) -> B;
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_free_findfunc_opt();
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
@@ -321,6 +320,11 @@ unsafe extern "Rust" {
     ) -> N;
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
+    /// Reads the command line of `command`; `parsed` is the parse information of the command crate.
+    pub fn reovim_upcall_l4e_parse_cmdline(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+        parsed: V,
+    ) -> B;
     /// What `exists(':name')` gives.
     pub safe fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N;
     /// What `fullcommand()` gives for `text`.
@@ -534,6 +538,13 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    unsafe fn reovim_upcall_l4e_parse_cmdline(
+        _: &mut crate::value::ex_command::ExCommand<'_>,
+        _: V,
+    ) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_cmd_exists(_: &[u8]) -> N {
         0
     }
@@ -679,7 +690,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
-        reovim_upcall_l4e_parse_cmdline(*mut *mut u8, V, V, *mut U) -> B;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
         reovim_upcall_l4e_skip_cmd_arg(*mut u8, B) -> *mut u8;
         reovim_upcall_l4e_sub_set_replacement(Replacement);

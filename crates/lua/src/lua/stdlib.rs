@@ -667,7 +667,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     );
     ptr::write_bytes(command_modifiers().cast::<u8>(), 0, COMMAND_SIZE);
     *command_modifiers().byte_add(FLAGS_OFFSET).cast::<i32>() = flags;
-    crate::command::ex_docmd_retired::apply_cmdmod(command_modifiers().cast());
+    crate::command::ex_docmd_retired::apply_cmdmod(&mut *command_modifiers().cast());
     let mut error = ApiError {
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
@@ -700,7 +700,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         }
     }
     (try_leave())(tried.0.as_mut_ptr().cast(), &mut error);
-    crate::command::ex_docmd_retired::undo_cmdmod(command_modifiers().cast());
+    crate::command::ex_docmd_retired::undo_cmdmod(&mut *command_modifiers().cast());
     ptr::copy_nonoverlapping(
         saved.0.as_ptr().cast::<u8>(),
         command_modifiers().cast(),

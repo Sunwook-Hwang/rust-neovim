@@ -1,6 +1,7 @@
 //! The Ex command a handler runs for: `exarg_T` behind a borrow, with its text as slices.
 use super::abi_types::{Exarg, Text};
 use core::{ffi::CStr, marker::PhantomData, ops::Deref, ptr};
+use std::borrow::Cow;
 
 /// One Ex command being executed.
 ///
@@ -127,7 +128,7 @@ impl<'a> ExCommand<'a> {
             .contains(&text)
             .then(|| end.addr() - text.addr());
         // SAFETY: Both constructors require `arg`, `cmd`, `nextcmd` and `do_ecmd_cmd` to be
-        // NUL-terminated for `'a`, and every method that changes them stays at or before that NUL. `line_end` is the
+        // NUL-terminated for `'a`, a handler leaves such an `errmsg`, and every method that changes them stays at or before that NUL. `line_end` is the
         // NUL of the text that starts at `cmd`.
         unsafe {
             let len = known.unwrap_or_else(|| CStr::from_ptr(text.cast()).count_bytes());
@@ -245,6 +246,87 @@ impl<'a> ExCommand<'a> {
             FileOption::Encoding(back) => self.raw.force_enc = (self.arg_at() - back) as i32,
             FileOption::Bad(kind) => self.raw.bad_char = kind,
         }
+    }
+
+    /// The argument starts `at` bytes into the command line.
+    ///
+    /// # Panics
+    /// When the command line is shorter than `at`.
+    pub fn set_arg_in_cmd(&mut self, at: usize) {
+        assert!(at <= self.cmd().len());
+        self.raw.arg = self.raw.cmd.wrapping_add(at);
+    }
+
+    /// Ends the argument before byte `at`, a separator; the command after it is next. Returns the
+    /// NUL that ends the line, or null when it is not known.
+    ///
+    /// # Panics
+    /// When the argument has no byte `at`.
+    pub fn end_arg_before_next(&mut self, at: usize) -> *mut u8 {
+        let line_end = self.raw.line_end;
+        self.put(Text::Arg, at, 0);
+        self.raw.nextcmd = self.raw.arg.wrapping_add(at + 1);
+        line_end
+    }
+
+    /// Takes byte `at` out of the argument.
+    ///
+    /// # Panics
+    /// When the argument has no byte `at`.
+    pub fn drop_arg_byte(&mut self, at: usize) {
+        self.text_mut(Text::Arg).copy_within(at + 1.., at);
+        if !self.raw.line_end.is_null() {
+            self.raw.line_end = self.raw.line_end.wrapping_sub(1);
+        }
+    }
+
+    /// Drops as many bytes in front of the next command, if there is one, as `blanks` counts.
+    pub fn skip_before_next(&mut self, blanks: impl FnOnce(&[u8]) -> usize) {
+        if !self.raw.nextcmd.is_null() {
+            let next = self.text(Text::Next, 0);
+            let count = blanks(next).min(next.len());
+            self.raw.nextcmd = self.raw.nextcmd.wrapping_add(count);
+        }
+    }
+
+    pub fn set_lines(&mut self, (line1, line2): (i32, i32)) {
+        self.raw.line1 = line1;
+        self.raw.line2 = line2;
+    }
+
+    /// Puts the command in the command loop of `stack` and gives the stack it had.
+    pub fn replace_stack(&mut self, stack: *mut core::ffi::c_void) -> *mut core::ffi::c_void {
+        core::mem::replace(&mut self.raw.cstack, stack)
+    }
+
+    pub fn set_append(&mut self) {
+        self.raw.append = 1;
+    }
+
+    pub fn set_usefilter(&mut self) {
+        self.raw.usefilter = 1;
+    }
+
+    /// How many `>` or `<` the command has.
+    pub fn set_amount(&mut self, amount: i32) {
+        self.raw.amount = amount;
+    }
+
+    /// Whether the next command is an empty one.
+    pub fn at_end_of_line(&self) -> bool {
+        !self.raw.nextcmd.is_null() && self.text(Text::Next, 0).is_empty()
+    }
+
+    /// Where the line of the command starts.
+    pub fn line_start(&self) -> *const u8 {
+        self.raw.start(Text::Line)
+    }
+
+    /// Takes the text of the error that the handler left.
+    pub fn take_error(&mut self) -> Option<Cow<'static, CStr>> {
+        let text = (!self.raw.errmsg.is_null()).then(|| self.cstr(Text::Error, 0).to_owned());
+        self.raw.errmsg = ptr::null_mut();
+        text.map(Cow::Owned)
     }
 
     /// Drops the first `count` bytes of the argument and the words that end in them.

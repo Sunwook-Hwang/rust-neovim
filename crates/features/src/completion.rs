@@ -4378,9 +4378,9 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     let mut parsed_storage=[0usize; 128];
     let parsed=parsed_storage.as_mut_ptr().cast::<c_void>();
     let mut text=copy_text(line.text_ptr());
-    let mut message=ptr::null();
+    command.cmd=text;command.cmdlinep=&raw mut text;
     reovim_base::editor_globals::add_emsg_off(1);
-    let valid=crate::options::host::cmdpreview_parse(&mut text,(&raw mut command).cast(),parsed,&mut message);
+    let valid=crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline(&mut crate::ex_command::ExCommand::new(&mut command),parsed);
     reovim_base::editor_globals::add_emsg_off(-(1));
     if !valid { crate::allocation::xfree(text.cast());return false; }
     let flags=command.argt;

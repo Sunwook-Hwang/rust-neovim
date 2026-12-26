@@ -2,13 +2,12 @@
 use super::ex_docmd_retired::parser_native as native;
 use super::{
     arguments::{
-        checkforcmd_match, reovim_cmd_check_nextcmd, reovim_cmd_has_expr_args,
-        reovim_cmd_parse_register, should_parse_bang, skipwhite_offset,
+        checkforcmd_match, reovim_cmd_has_expr_args, reovim_cmd_parse_register, should_parse_bang,
+        skipwhite_offset,
     },
     dispatch::{NativeModifiers, reovim_undo_cmdmod},
-    filename::{reovim_append_command, reovim_separate_nextcmd},
+    filename::{append_command_into, reovim_separate_nextcmd},
     lookup::reovim_cmd_after_range,
-    operations::cursor,
     ranges::{
         AddrDomain, Exarg, current_tab_nr, current_tab_number, current_window_number,
         curwin_arglist_len, last_loaded_buffer, lines, reovim_cmd_addr_error,
@@ -19,17 +18,19 @@ use super::{
 };
 use crate::{
     allocation::reovim_xmemdupz,
-    garray::string_len,
     regex::{Match, Prog},
-    text::reovim_text_skipwhite,
     value::{ex_command::AddressRequest, mbyte::Position, window::host},
 };
 use core::{ffi::CStr, mem::MaybeUninit, ptr};
 use reovim_base::{
-    errors::E_INVRANGE, ex_scan::skip_ex_range, line_source::SourceKind, window_cursor,
+    errors::E_INVRANGE,
+    ex_scan::{skip_colon_white, skip_ex_range},
+    line_source::SourceKind,
+    window_cursor,
 };
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::win;
+use std::{borrow::Cow, ffi::CString};
 /// Whether `e` was typed at the `:` prompt of Ex mode.
 #[cold]
 fn reads_from_ex_prompt(e: &Exarg) -> bool {
@@ -46,16 +47,8 @@ pub struct ParseInfo {
 const E_LINE_NUMBER_OUT_OF_RANGE: &CStr = c"E1247: Line number out of range";
 /// The command that an empty line in Ex mode runs; only its place tells it from a typed `+`.
 pub(super) static EXMODE_PLUS: &CStr = c"+";
-fn parser_error_text(kind: i32) -> *const u8 {
-    match kind {
-        1 => c"E464: Ambiguous use of user-defined command"
-            .as_ptr()
-            .cast(),
-        2 => c"E492: Not an editor command".as_ptr().cast(),
-        3 => c"E477: No ! allowed".as_ptr().cast(),
-        _ => c"E481: No range allowed".as_ptr().cast(),
-    }
-}
+pub(super) const E_AMBIGUOUS: &CStr = c"E464: Ambiguous use of user-defined command";
+pub(super) const E_NOT_A_COMMAND: &CStr = c"E492: Not an editor command";
 fn id(i: usize) -> i32 {
     native::id(i)
 }
@@ -613,147 +606,148 @@ fn whole_range(
         Some(AddrDomain::None) | None => return Ok(None),
     }))
 }
-/// # Safety
-/// Writable command storage, output structs and host globals obey the Native parse_cmdline contract.
-pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
-    cmdline: *mut *mut u8,
-    e: *mut Exarg,
-    info: *mut ParseInfo,
-    error: *mut *const u8,
-) -> bool {
-    // SAFETY: Caller passes valid `cmdline`, `e`, `info`, and `error` pointers on the editor thread.
-    unsafe {
-        let saved_return = super::ex_docmd_retired::ex_pressedreturn();
-        let saved_cursor = *cursor();
-        super::ex_docmd_retired::save_last_search_pattern();
-        ptr::write_bytes(info, 0, 1);
-        *e = Exarg::new();
-        (*e).line1 = 1;
-        (*e).line2 = 1;
-        (*e).cmd = *cmdline;
-        (*e).cmdlinep = cmdline;
-        let original = (*e).cmd;
-        let result = 'parse: {
-            let mut mods = None;
-            let parsed = reovim_parse_modifiers(&mut ExCommand::new(&mut *e), &mut mods, false);
-            if let Some(mods) = mods {
-                mods.store(&mut (*info).modifiers);
-            }
-            if let Err(Some(text)) = parsed {
-                *error = text.as_ptr().cast();
-            }
-            let after = (*e).cmd;
-            if parsed != Ok(true) && after == original {
-                break 'parse false;
-            }
-            let Some(after_name) = reovim_cmd_after_range(&mut ExCommand::new(&mut *e)) else {
-                *error = parser_error_text(1);
-                break 'parse false;
-            };
-            let mut p = after.add(after_name);
-            let after_name = || Some(&(*e).command_text().to_bytes()[after_name..]);
-            if let Some(domain) = reovim_cmd_address_domain((*e).cmdidx, after_name) {
-                (*e).addr_type = domain;
-            }
-            if let Err(text) = reovim_parse_address(&mut ExCommand::new(&mut *e), true) {
-                if let Some(text) = text {
-                    *error = text.as_ptr().cast();
-                }
-                break 'parse false;
-            }
-            (*e).cmd = super::colon_white((*e).cmd, true);
-            if *(*e).cmd == b'"' || (*(*e).cmd == 0 && (*e).addr_count == 0 && after == *cmdline) {
-                break 'parse false;
-            }
-            if *(*e).cmd == 0 && (*e).cmdidx == id(21) {
-                (*e).arg = (*e).cmd;
-                if (*e).addr_count > 0 {
-                    (*e).argt = id(22) as u32;
-                } else {
-                    (*e).argt = 0;
-                    (*e).addr_type = 11;
-                }
-                break 'parse true;
-            }
-            if (*e).cmdidx == id(21) {
-                let message = parser_error_text(2);
-                let len = string_len(message)
-                    .min(crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1);
-                ptr::copy_nonoverlapping(
-                    message,
-                    crate::command::ex_docmd_retired::filename_native::io(),
-                    len,
-                );
-                *crate::command::ex_docmd_retired::filename_native::io().add(len) = 0;
-                reovim_append_command(if after.is_null() { *cmdline } else { after });
-                *error = crate::command::ex_docmd_retired::filename_native::io();
-                break 'parse false;
-            }
-            let bang = should_parse_bang((*e).cmdidx, *p);
-            (*e).forceit = i32::from(bang);
-            if bang {
-                p = p.add(1);
-            }
-            if (*e).cmdidx >= 0 {
-                (*e).argt = super::lookup::commands()[(*e).cmdidx as usize].flags;
-            }
-            (*e).arg = if (*e).cmdidx == id(23) {
-                p
-            } else {
-                reovim_text_skipwhite(p)
-            };
-            if (*e).cmdidx == id(24) && (*e).forceit != 0 {
-                (*e).forceit = 0;
-            }
-            if (*e).argt & id(25) as u32 != 0 {
-                reovim_separate_nextcmd(&mut ExCommand::new(&mut *e));
-            } else if reovim_cmd_has_expr_args((*e).cmdidx) {
-                let mut p = (*e).arg;
-                while !matches!(*p, 0 | b'|' | b'\n') {
-                    let before = p;
-                    reovim_base::editor_globals::add_emsg_skip(1);
-                    super::ex_docmd_retired::skip_expr((&raw mut p).cast(), ptr::null_mut());
-                    reovim_base::editor_globals::add_emsg_skip(-1);
-                    if p == before {
-                        p = p.add(1);
-                    }
-                }
-                if matches!(*p, b'|' | b'\n') {
-                    (*e).nextcmd = reovim_cmd_check_nextcmd(p);
-                    *p = 0;
-                }
-            }
-            if (*e).argt & id(26) as u32 == 0 && (*e).forceit != 0 {
-                *error = parser_error_text(3);
-                break 'parse false;
-            }
-            if (*e).argt & id(22) as u32 == 0 && (*e).addr_count > 0 {
-                *error = parser_error_text(4);
-                break 'parse false;
-            }
-            if (*e).argt & id(27) as u32 != 0 && (*e).addr_count == 0 {
-                reovim_cmd_all_range(&mut *e);
-            }
-            reovim_cmd_parse_register(&mut ExCommand::new(&mut *e));
-            if let Err(text) = reovim_cmd_parse_count(&mut ExCommand::new(&mut *e), false) {
-                *error = text;
-                break 'parse false;
-            }
-            if !(*e).nextcmd.is_null() {
-                (*e).nextcmd = super::colon_white((*e).nextcmd, true);
-            }
-            (*info).file = (*e).argt & id(28) as u32 != 0;
-            (*info).bar = (*e).argt & id(25) as u32 != 0;
-            true
-        };
-        if !result {
-            reovim_undo_cmdmod(&raw mut (*info).modifiers);
-        }
-        super::ex_docmd_retired::set_ex_pressedreturn(saved_return);
-        *cursor() = saved_cursor;
-        super::ex_docmd_retired::restore_last_search_pattern();
-        result
+/// What the user is told when a command does not run.
+pub type CommandError = Cow<'static, CStr>;
+
+/// `message` with the command line it is about behind it, cut like any other message.
+pub(super) fn error_with_command(message: &CStr, command: &[u8]) -> CommandError {
+    let mut text = vec![0; super::ex_docmd_retired::filename_native::IO_SIZE];
+    let message = message.to_bytes();
+    let length = message.len().min(text.len() - 1);
+    text[..length].copy_from_slice(&message[..length]);
+    append_command_into(&mut text, command);
+    let end = text.iter().position(|&byte| byte == 0);
+    text.truncate(end.unwrap_or(text.len()));
+    Cow::Owned(CString::new(text).unwrap_or_default())
+}
+
+/// Reads the first command of the text of `e`, a new record, without running it (nvim's
+/// `parse_cmdline()`). On failure gives the text of the error if there is one.
+pub fn reovim_parse_cmdline(
+    e: &mut ExCommand<'_>,
+    info: &mut ParseInfo,
+) -> Result<(), Option<CommandError>> {
+    let saved_return = super::ex_docmd_retired::ex_pressedreturn();
+    let saved_cursor = window_cursor::cursor();
+    super::ex_docmd_retired::save_last_search_pattern();
+    e.set_line1(1);
+    e.set_line2(1);
+    let start = e.cmd;
+    let mut mods = None;
+    let parsed = reovim_parse_modifiers(e, &mut mods, false);
+    if let Some(mods) = mods {
+        mods.store(&mut info.modifiers);
     }
+    let no_modifiers = e.cmd == start;
+    let result = if parsed != Ok(true) && no_modifiers {
+        Err(None)
+    } else {
+        parse_after_modifiers(e, no_modifiers)
+    };
+    let result = result.map_err(|text| text.or(parsed.err().flatten().map(Cow::Borrowed)));
+    if result.is_ok() {
+        info.file = e.argt & id(28) as u32 != 0;
+        info.bar = e.argt & id(25) as u32 != 0;
+    } else {
+        reovim_undo_cmdmod(&mut info.modifiers);
+    }
+    super::ex_docmd_retired::set_ex_pressedreturn(saved_return);
+    window_cursor::set_cursor(saved_cursor);
+    super::ex_docmd_retired::restore_last_search_pattern();
+    result
+}
+
+fn parse_after_modifiers(
+    e: &mut ExCommand<'_>,
+    no_modifiers: bool,
+) -> Result<(), Option<CommandError>> {
+    let after_name = reovim_cmd_after_range(e).ok_or(Some(E_AMBIGUOUS.into()))?;
+    e.set_arg_in_cmd(after_name);
+    let unknown = (e.cmdidx == id(21)).then(|| e.cmd().to_vec());
+    if let Some(domain) = reovim_cmd_address_domain(e.cmdidx, || Some(e.arg())) {
+        e.set_addr_type(domain);
+    }
+    reovim_parse_address(e, true).map_err(|text| text.map(Cow::Borrowed))?;
+    e.advance_cmd(skip_colon_white(e.cmd(), true), None);
+    match e.cmd().first() {
+        Some(b'"') => return Err(None),
+        None if e.addr_count == 0 && no_modifiers => return Err(None),
+        None if e.cmdidx == id(21) => {
+            e.set_arg_in_cmd(0);
+            if e.addr_count > 0 {
+                e.set_argt(id(22) as u32);
+            } else {
+                e.set_argt(0);
+                e.set_addr_type(11);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+    if let Some(command) = unknown {
+        return Err(Some(error_with_command(E_NOT_A_COMMAND, &command)));
+    }
+    take_bang(e);
+    if e.cmdidx == id(24) {
+        e.set_forceit(0);
+    }
+    if e.argt & id(25) as u32 != 0 {
+        reovim_separate_nextcmd(e);
+    } else if reovim_cmd_has_expr_args(e.cmdidx) {
+        end_after_expressions(e);
+    }
+    if e.argt & id(26) as u32 == 0 && e.forceit != 0 {
+        return Err(Some(c"E477: No ! allowed".into()));
+    }
+    if e.argt & id(22) as u32 == 0 && e.addr_count > 0 {
+        return Err(Some(c"E481: No range allowed".into()));
+    }
+    if e.argt & id(27) as u32 != 0 && e.addr_count == 0 {
+        e.set_lines(reovim_cmd_all_range(e));
+    }
+    reovim_cmd_parse_register(e);
+    reovim_cmd_parse_count(e, false).map_err(|text| Some(text.into()))?;
+    e.skip_before_next(|text| skip_colon_white(text, true));
+    Ok(())
+}
+
+/// Takes the `!` behind the command name and moves the argument to its first letter. The flags of
+/// a builtin command are known from here on.
+pub(super) fn take_bang(e: &mut ExCommand<'_>) {
+    let bang = should_parse_bang(e.cmdidx, e.arg().first().copied().unwrap_or(0));
+    e.set_forceit(i32::from(bang));
+    if bang {
+        e.advance_arg(1);
+    }
+    if e.cmdidx >= 0 {
+        e.set_argt(super::lookup::commands()[e.cmdidx as usize].flags);
+    }
+    if e.cmdidx != id(23) {
+        e.advance_arg(skipwhite_offset(e.arg()));
+    }
+}
+
+/// Ends the argument of a command that takes expressions before the next command.
+fn end_after_expressions(e: &mut ExCommand<'_>) {
+    let mut at = 0;
+    while !matches!(e.arg().get(at), None | Some(b'|' | b'\n')) {
+        reovim_base::editor_globals::add_emsg_skip(1);
+        let length = expression_length(&e.arg_cstr()[at..]);
+        reovim_base::editor_globals::add_emsg_skip(-1);
+        at += length.max(1);
+    }
+    if at < e.arg().len() {
+        e.end_arg_before_next(at);
+    }
+}
+
+/// How many bytes of `text` the expression at its start has.
+fn expression_length(text: &CStr) -> usize {
+    let start = text.as_ptr().cast_mut().cast::<u8>();
+    let mut end = start;
+    // SAFETY: `text` ends in a NUL, and the evaluator only reads it and moves `end` along it.
+    unsafe { super::ex_docmd_retired::skip_expr((&raw mut end).cast(), ptr::null_mut()) };
+    end.addr() - start.addr()
 }
 
 /// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` (nvim's `get_address()`). Only the

@@ -16,7 +16,7 @@ use core::{
 };
 use native::id;
 use reovim_base::line_source::{LineSource, SourceKind};
-use reovim_features::ex_command::ExCommand;
+use reovim_features::ex_command::{ExCommand, InCommandLoop};
 use reovim_state::typed_refs::{buf, win};
 
 /// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
@@ -545,18 +545,14 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
     }
 }
 /// Counts the command `ex` in the profile of the script or function that runs.
-pub(super) fn reovim_ex_profile_command(
-    ex: &Exarg,
-    cstack: &crate::ex_eval::conditionals::ConditionalStack,
-    source: Option<&dyn LineSource>,
-) {
+pub(super) fn reovim_ex_profile_command(e: &mut ExCommand<'_>, source: Option<&dyn LineSource>) {
     if reovim_base::editor_globals::do_profiling() != id(9) {
         return;
     }
     let exc_aborting = reovim_base::editor_globals::did_emsg() != 0
         || reovim_base::editor_globals::got_int()
         || reovim_base::editor_globals::did_throw();
-    if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
+    if should_profile_command(e.cmdidx, e.skip != 0, e.conditionals(), exc_aborting) {
         match source.map(LineSource::kind) {
             Some(SourceKind::Function) => {
                 let call = source.map_or(ptr::null_mut(), |s| s.cookie().of(SourceKind::Function));

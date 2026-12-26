@@ -105,23 +105,6 @@ impl AddrDomain {
     }
 }
 
-/// Ex range validation error kind matching `reovim_ex_range_error`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum RangeError {
-    InvalidRange = 0,
-    NoErrors = 1,
-    NoRange = 2,
-    ZeroCount = 3,
-    InternalInvalidDflAll = 4,
-}
-
-impl RangeError {
-    const fn as_raw(self) -> i32 {
-        self as i32
-    }
-}
-
 pub(super) fn lines() -> i32 {
     crate::value::window::host::curbuf_live()
         .expect("curbuf is non-null")
@@ -375,10 +358,11 @@ pub fn reovim_cmd_default_range(e: &Exarg) -> i32 {
 }
 
 /// Makes the range of `ex` everything there is in its address domain.
-pub fn reovim_cmd_all_range(ex: &mut Exarg) {
-    ex.line1 = 1;
+/// The range that stands for all that the addresses of `ex` count.
+pub fn reovim_cmd_all_range(ex: &Exarg) -> (i32, i32) {
+    let (mut line1, mut line2) = (1, ex.line2);
     match AddrDomain::from_raw(ex.addr_type) {
-        Some(AddrDomain::Lines | AddrDomain::Other) => ex.line2 = lines(),
+        Some(AddrDomain::Lines | AddrDomain::Other) => line2 = lines(),
         Some(AddrDomain::Loaded) => {
             let first = first_loaded_buffer()
                 .or_else(crate::value::window::host::lastbuf_live)
@@ -386,42 +370,43 @@ pub fn reovim_cmd_all_range(ex: &mut Exarg) {
             let last = last_loaded_buffer()
                 .or_else(crate::value::window::host::firstbuf_live)
                 .expect("firstbuf is non-null");
-            ex.line1 = first.number();
-            ex.line2 = last.number();
+            line1 = first.number();
+            line2 = last.number();
         }
         Some(AddrDomain::Buffers) => {
-            ex.line1 = crate::value::window::host::firstbuf_live()
+            line1 = crate::value::window::host::firstbuf_live()
                 .expect("firstbuf non-null")
                 .number();
-            ex.line2 = crate::value::window::host::lastbuf_live()
+            line2 = crate::value::window::host::lastbuf_live()
                 .expect("lastbuf non-null")
                 .number();
         }
-        Some(AddrDomain::Windows) => ex.line2 = window_count(),
-        Some(AddrDomain::Tabs) => ex.line2 = tab_count(),
-        Some(AddrDomain::Relative) => ex.line2 = 1,
+        Some(AddrDomain::Windows) => line2 = window_count(),
+        Some(AddrDomain::Tabs) => line2 = tab_count(),
+        Some(AddrDomain::Relative) => line2 = 1,
         Some(AddrDomain::Arguments) => {
             let count = curwin_arglist_len();
             if count == 0 {
-                ex.line1 = 0;
-                ex.line2 = 0;
+                line1 = 0;
+                line2 = 0;
             } else {
-                ex.line2 = count;
+                line2 = count;
             }
         }
         Some(AddrDomain::Valid) => {
-            ex.line2 = match super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx) as i32 {
+            line2 = match super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx) as i32 {
                 0 => 1,
                 size => size,
             };
         }
         Some(AddrDomain::None | AddrDomain::Unsigned | AddrDomain::Quickfix) => {
-            super::ex_docmd_retired::reovim_ex_range_error(
-                RangeError::InternalInvalidDflAll.as_raw(),
+            crate::message::iemsg_cstr(
+                c"INTERNAL: Cannot use EX_DFLALL with ADDR_NONE, ADDR_UNSIGNED or ADDR_QUICKFIX",
             );
         }
         None => {}
     }
+    (line1, line2)
 }
 
 /// The first line, last line and number of addresses that `count` gives `e` in its address domain;
@@ -455,7 +440,7 @@ pub fn reovim_cmd_set_count(e: &mut Exarg, count: i32, validate: bool) {
 pub(crate) fn reovim_cmd_parse_count(
     e: &mut ExCommand<'_>,
     validate: bool,
-) -> Result<(), *const u8> {
+) -> Result<(), &'static CStr> {
     if e.argt & EX_COUNT == 0 {
         return Ok(());
     }
@@ -471,9 +456,7 @@ pub(crate) fn reovim_cmd_parse_count(
         .count();
     e.advance_arg_words(length + white);
     if should_reject_zero_count(e.argt, count) {
-        return Err(super::ex_docmd_retired::reovim_ex_range_error(
-            RangeError::ZeroCount.as_raw(),
-        ));
+        return Err(reovim_base::errors::E_ZEROCOUNT);
     }
     let (line1, line2, addr_count) = counted_range(e, count, validate);
     e.set_line1(line1);
@@ -483,13 +466,16 @@ pub(crate) fn reovim_cmd_parse_count(
 }
 
 /// Moves a range that starts at line zero to line one, unless the command takes line zero.
-pub fn reovim_cmd_correct_range(ex: &mut Exarg) {
-    correct_zero_range(ex.argt, &mut ex.line1, &mut ex.line2);
+pub fn reovim_cmd_correct_range(e: &mut ExCommand<'_>) {
+    let (mut line1, mut line2) = (e.line1, e.line2);
+    correct_zero_range(e.argt, &mut line1, &mut line2);
+    e.set_lines((line1, line2));
 }
 
-fn check_invalid_range(ex: &Exarg) -> Option<RangeError> {
+/// What is wrong with the range of `ex` when it does not fit what its addresses count.
+pub fn reovim_cmd_invalid_range(ex: &Exarg) -> Option<&'static CStr> {
     if ex.line1 < 0 || ex.line2 < 0 || ex.line1 > ex.line2 {
-        return Some(RangeError::InvalidRange);
+        return Some(reovim_base::errors::E_INVRANGE);
     }
     if ex.argt & EX_RANGE == 0 {
         return None;
@@ -497,44 +483,38 @@ fn check_invalid_range(ex: &Exarg) -> Option<RangeError> {
     match AddrDomain::from_raw(ex.addr_type) {
         Some(AddrDomain::Lines) => {
             let extra = i32::from(ex.cmdidx == ids()[3] || ex.cmdidx == ids()[4]);
-            (ex.line2 > lines().wrapping_add(extra)).then_some(RangeError::InvalidRange)
+            (ex.line2 > lines().wrapping_add(extra)).then_some(reovim_base::errors::E_INVRANGE)
         }
         Some(AddrDomain::Arguments) => {
             let count = curwin_arglist_len();
-            (ex.line2 > count + i32::from(count == 0)).then_some(RangeError::InvalidRange)
+            (ex.line2 > count + i32::from(count == 0)).then_some(reovim_base::errors::E_INVRANGE)
         }
         Some(AddrDomain::Buffers) => (ex.line1 < 1
             || ex.line2 > super::ex_docmd_retired::get_highest_fnum())
-        .then_some(RangeError::InvalidRange),
+        .then_some(reovim_base::errors::E_INVRANGE),
         Some(AddrDomain::Loaded) => {
             let (Some(first), Some(last)) = (first_loaded_buffer(), last_loaded_buffer()) else {
-                return Some(RangeError::InvalidRange);
+                return Some(reovim_base::errors::E_INVRANGE);
             };
             (ex.line1 < first.number() || ex.line2 > last.number())
-                .then_some(RangeError::InvalidRange)
+                .then_some(reovim_base::errors::E_INVRANGE)
         }
         Some(AddrDomain::Windows) => {
-            (ex.line2 > window_count()).then_some(RangeError::InvalidRange)
+            (ex.line2 > window_count()).then_some(reovim_base::errors::E_INVRANGE)
         }
-        Some(AddrDomain::Tabs) => (ex.line2 > tab_count()).then_some(RangeError::InvalidRange),
+        Some(AddrDomain::Tabs) => {
+            (ex.line2 > tab_count()).then_some(reovim_base::errors::E_INVRANGE)
+        }
         Some(AddrDomain::Quickfix) => (ex.line2 <= 0).then_some(if ex.addr_count == 0 {
-            RangeError::NoErrors
+            reovim_base::errors::E_NO_ERRORS
         } else {
-            RangeError::InvalidRange
+            reovim_base::errors::E_INVRANGE
         }),
         Some(AddrDomain::Valid) => ((ex.line2 != 1
             && ex.line2 as usize > super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx))
             || ex.line2 < 0)
-            .then_some(RangeError::InvalidRange),
+            .then_some(reovim_base::errors::E_INVRANGE),
         _ => None,
-    }
-}
-
-/// The error text when the range of `ex` does not fit its address domain, or null.
-pub fn reovim_cmd_invalid_range(ex: &Exarg) -> *mut u8 {
-    match check_invalid_range(ex) {
-        Some(err) => super::ex_docmd_retired::reovim_ex_range_error(err.as_raw()),
-        None => ptr::null_mut(),
     }
 }
 

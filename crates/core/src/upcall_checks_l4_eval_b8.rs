@@ -83,7 +83,7 @@ r!(
     (&mut crate::value::ex_command::ExCommand<'_>, bool)
         -> Result<(), Option<&'static core::ffi::CStr>>
 );
-c!(reovim_upcall_l4e_parse_cmdline, (*mut *mut u8, V, V, *mut U) -> B);
+c!("Rust" reovim_upcall_l4e_parse_cmdline, (&mut crate::value::ex_command::ExCommand<'_>, V) -> B);
 c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
 c!(reovim_upcall_l4e_free_findfunc_opt, ());
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);

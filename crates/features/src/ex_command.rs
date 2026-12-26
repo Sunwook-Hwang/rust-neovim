@@ -12,6 +12,9 @@ pub trait InCommandLoop {
     /// # Panics
     /// When no command loop runs it.
     fn conditionals(&mut self) -> &mut ConditionalStack;
+
+    /// Calls `run` with this command in a command loop of its own.
+    fn in_own_loop<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R;
 }
 
 impl InCommandLoop for ExCommand<'_> {
@@ -20,5 +23,13 @@ impl InCommandLoop for ExCommand<'_> {
         // command loop, and the borrow of the command keeps a second one from being lent.
         unsafe { self.cstack.cast::<ConditionalStack>().as_mut() }
             .expect("a command loop runs the command")
+    }
+
+    fn in_own_loop<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+        let mut stack = ConditionalStack::default();
+        let outer = self.replace_stack((&raw mut stack).cast());
+        let result = run(self);
+        self.replace_stack(outer);
+        result
     }
 }

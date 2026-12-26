@@ -109,6 +109,13 @@ pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) ->
     };
     format_error_buffer(fmt_bytes, arg_bytes)
 }
+/// `format` with `arg` in it, cut like any other error message.
+pub(super) fn error_with_arg(format: &[u8], arg: &[u8]) -> super::parser::CommandError {
+    let mut text = vec![0; error_capacity()];
+    let length = format_single_string_into(&mut text, format, Some(arg));
+    text.truncate(length);
+    std::ffi::CString::new(text).unwrap_or_default().into()
+}
 /// Reports `before`, `arg` and `after` as one error message, cut like a formatted one.
 pub(crate) fn emsg_with_arg(before: &[u8], arg: &[u8], after: &[u8]) {
     crate::message::emsg_bytes(&[before, arg, after].concat());

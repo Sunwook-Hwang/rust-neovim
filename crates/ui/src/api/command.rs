@@ -761,18 +761,20 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
         let mut out = CommandOptions::default();
         let mut ea = Exarg::new();
         let mut info = empty_parse_info();
-        let mut cmdline = allocation::reovim_arena_memdupz(
+        let line = allocation::reovim_arena_memdupz(
             helpers::arena_ptr(a.as_deref_mut()),
             input.as_ptr().cast(),
             input.len(),
         )
         .cast::<u8>();
-        let mut error = ptr::null();
-        if !parser::reovim_parse_cmdline(&mut cmdline, &mut ea, &mut info, &mut error) {
+        let line = slice::from_raw_parts_mut(line, input.len() + 1);
+        let mut command =
+            ExCommand::with_line(&mut ea, line, 0).expect("the copy of the line ends in a NUL");
+        if let Err(error) = parser::reovim_parse_cmdline(&mut command, &mut info) {
             let mut text = b"Parsing command-line".to_vec();
-            if !error.is_null() {
+            if let Some(error) = error {
                 text.extend_from_slice(b": ");
-                text.extend_from_slice(bytes(error));
+                text.extend_from_slice(error.to_bytes());
             }
             fail(e, 0, &text);
             return out;
@@ -1053,9 +1055,8 @@ fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
         e.arg = storage.add(first);
         let words = (!built.words.is_empty()).then_some(built.words);
         e.set_words(slice::from_raw_parts(storage, len), words);
-        let p = crate::command::filename::reovim_replace_makeprg(e, e.arg, line);
-        if p != e.arg {
-            e.arg = p;
+        crate::command::filename::reovim_replace_makeprg(&mut ExCommand::new(e));
+        if *line != storage {
             e.set_words(&[], None);
         }
     }
@@ -1398,14 +1399,14 @@ fn execute(
                     ea.line1 = first;
                     ea.line2 = last;
                 }
-                if !ranges::reovim_cmd_invalid_range(&ea).is_null() {
+                if ranges::reovim_cmd_invalid_range(&ea).is_some() {
                     helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
                     break 'command;
                 }
             }
             if ea.addr_count == 0 {
                 if ea.argt & masks[8] != 0 {
-                    ranges::reovim_cmd_all_range(&mut ea);
+                    (ea.line1, ea.line2) = ranges::reovim_cmd_all_range(&ea);
                 } else {
                     let n = ranges::reovim_cmd_default_range(&ea);
                     ea.line1 = n;
@@ -1563,7 +1564,7 @@ fn execute(
                 reovim_base::editor_globals::set_msg_col(0);
             }
             let context = helpers::sctx(id);
-            dispatch::reovim_execute_cmd(&mut ea, (&mut info as *mut ParseInfo).cast(), false);
+            dispatch::reovim_execute_cmd(&mut ExCommand::new(&mut ea), info.modifiers, false);
             *crate::api::helpers::helpers_hf::script() = context;
             if opts.output {
                 *crate::message::host::capture().cast_mut() = old_capture;

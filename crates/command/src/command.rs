@@ -1,20 +1,5 @@
 //! Ex range scanning keeps the parser's byte rules.
 
-use reovim_base::ex_scan::skip_colon_white;
-
-#[inline(always)]
-pub unsafe extern "C" fn colon_white(p: *const u8, leading: bool) -> *mut u8 {
-    // SAFETY: Caller guarantees `p` is NUL-terminated; `offset <= bytes.len()`.
-    unsafe {
-        let bytes = arguments::leading(p, |b| matches!(b, b' ' | b'\t' | b':'));
-        let offset = skip_colon_white(bytes, leading);
-        p.add(offset).cast_mut()
-    }
-}
-/// # Safety
-/// p is readable through NUL.
-pub use self::colon_white as reovim_ex_colon_white;
-/// Returns a typed pointer to field `i` of `p` using an ABI offset table.
 pub mod arguments;
 
 pub mod lookup;

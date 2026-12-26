@@ -251,6 +251,8 @@ pub(super) enum Text {
     Cmd,
     Next,
     PlusCmd,
+    /// What the handler reports.
+    Error,
     /// The whole line that holds the command.
     Line,
 }
@@ -405,6 +407,7 @@ impl Exarg {
             Text::Cmd => self.cmd,
             Text::Next => self.nextcmd,
             Text::PlusCmd => self.do_ecmd_cmd,
+            Text::Error => self.errmsg,
             // SAFETY: `cmdlinep` is null or points to the start of the line that holds the command.
             Text::Line => {
                 unsafe { self.cmdlinep.as_ref() }.map_or(core::ptr::null_mut(), |line| *line)

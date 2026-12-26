@@ -239,7 +239,7 @@ fn utf8_char_len(bytes: &[u8]) -> usize {
     }
 }
 
-fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
+pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
     let cap = io_buf.len();
     if cap == 0 {
         return;
@@ -281,16 +281,6 @@ fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
     io_buf[len] = 0;
 }
 
-/// # Safety
-/// Shared message buffer has Native IOSIZE capacity; character helpers preserve grapheme boundaries.
-pub unsafe extern "C" fn reovim_append_command(cmd: *const u8) {
-    // SAFETY: `native::io()` has `native::IO_SIZE` writable bytes and `cmd` is NUL-terminated.
-    unsafe {
-        let io_buf = core::slice::from_raw_parts_mut(native::io(), native::IO_SIZE);
-        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
-        append_command_into(io_buf, cmd_bytes);
-    }
-}
 /// # Safety
 /// src and all Exarg pointers refer to cmdline's allocation; replacement may be separately owned or borrowed.
 pub unsafe extern "C" fn reovim_replace_cmdline(
@@ -382,49 +372,45 @@ pub fn may_run_program(cmdidx: i32) -> bool {
     is_grep(cmdidx) || cmdidx == id(4) || cmdidx == id(5)
 }
 
-/// # Safety
-/// Program options are read before message callbacks; new cmdline owns its terminated command.
-pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
-    e: *mut Exarg,
-    mut arg: *mut u8,
-    cmdline: *mut *mut u8,
-) -> *mut u8 {
-    // SAFETY: `e`, `arg`, and `*cmdline` are valid NUL-terminated command pointers on the main thread.
+/// Puts 'makeprg' or 'grepprg' with the argument in place of the line of `:make` or `:grep`; that is
+/// the argument then.
+pub fn reovim_replace_makeprg(e: &mut ExCommand<'_>) {
+    let cmdidx = e.cmdidx;
+    let grep = is_grep(cmdidx);
+    if !may_run_program(cmdidx) || native::grep_internal(cmdidx) != 0 {
+        return;
+    }
+    let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+    let local = cur.read_cstr_bytes(FieldOffset::new(if grep {
+        crate::value::window::CLEANUP_B_P_GP
+    } else {
+        crate::value::window::CLEANUP_B_P_MP
+    }));
+    let global = if grep {
+        &reovim_base::option_values::GREPPRG
+    } else {
+        &reovim_base::option_values::MAKEPRG
+    }
+    .read();
+    let program = if local.is_empty() {
+        global.to_bytes()
+    } else {
+        local
+    };
+    e.advance_arg(super::arguments::skipwhite_offset(e.arg()));
+    let line = format_makeprg_command(program, e.arg());
+    crate::message::msg_make_cstr(e.arg_cstr());
+    let line = crate::value::duplicate_text(&line);
+    let e = e.as_mut_ptr();
+    // SAFETY: `cmdlinep` is the line of the command. `do_cmdline` frees the line it runs from when
+    // the command is done; any other one ends here, and `arg` leaves it.
     unsafe {
-        let cmdidx = (*e).cmdidx;
-        let grep = is_grep(cmdidx);
-        if may_run_program(cmdidx) && native::grep_internal(cmdidx) == 0 {
-            let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-            let local = cur.read_cstr_bytes(FieldOffset::new(if grep {
-                crate::value::window::CLEANUP_B_P_GP
-            } else {
-                crate::value::window::CLEANUP_B_P_MP
-            }));
-            let global = if grep {
-                &reovim_base::option_values::GREPPRG
-            } else {
-                &reovim_base::option_values::MAKEPRG
-            }
-            .read();
-            let program = if local.is_empty() {
-                global.to_bytes()
-            } else {
-                local
-            };
-            arg = crate::text::reovim_text_skipwhite(arg);
-            let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-            let formatted = format_makeprg_command(program, arg_bytes);
-            let new = reovim_xmemdupz(formatted.as_ptr().cast(), formatted.len()).cast::<u8>();
-            crate::message::msg_make_cstr(core::ffi::CStr::from_ptr(arg.cast()));
-            // `do_cmdline` frees the line it runs from when the command is done.
-            if *cmdline != (*e).line_kept {
-                reovim_xfree((*cmdline).cast());
-            }
-            (*e).line_end = ptr::null_mut();
-            *cmdline = new;
-            arg = new;
+        let old = core::mem::replace(&mut *(*e).cmdlinep, line);
+        if old != (*e).line_kept {
+            reovim_xfree(old.cast());
         }
-        arg
+        (*e).line_end = ptr::null_mut();
+        (*e).arg = line;
     }
 }
 

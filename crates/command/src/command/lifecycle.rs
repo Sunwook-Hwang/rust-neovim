@@ -18,10 +18,6 @@ pub(crate) fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_lifecycle_ids.as_ptr()
 }
 #[inline(always)]
-pub(crate) fn quit_more() -> *mut i32 {
-    super::ex_docmd_retired::quitmore_ptr()
-}
-#[inline(always)]
 pub(crate) fn loop_() -> *mut c_void {
     (crate::startup::globals_retired::main_loop
         .get()
