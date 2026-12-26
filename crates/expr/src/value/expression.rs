@@ -18,10 +18,9 @@ use core::ops::ControlFlow;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
-    SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val, clear_val,
-    copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
-    is_null_container, list_index_err_fmt, list_insert_at, list_lock_val, list_values,
-    list_values_from, values_equal, with_blob_mut,
+    SavedKeyValScope, clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr,
+    for_each_dict, is_null_container, list_index_err_fmt, list_insert_at, list_lock_val,
+    list_values, list_values_from, values_equal, with_blob_mut,
 };
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
@@ -569,18 +568,9 @@ expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: boo
 });
 /// Blob `a + b`: replaces `a` with a freshly allocated concatenation of both blobs.
 pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
-    let dest = Blob::alloc_new();
-    let s1 = blob_bytes(a);
-    let s2 = blob_bytes(b);
-    let n = s1.len() + s2.len();
-    // SAFETY: `dest.array` is the byte `garray_T` of the blob allocated above.
-    unsafe { garray::grow(ptr::addr_of_mut!(dest.array), n) };
-    dest.array.len = crate::allocation::int_length(n);
-    let dst = blob_bytes_mut(dest);
-    dst[..s1.len()].copy_from_slice(s1);
-    dst[s1.len()..].copy_from_slice(s2);
+    let both = [a.blob_bytes(), b.blob_bytes()].concat();
     clear_val(a);
-    a.set_blob(Some(dest));
+    a.set_blob_bytes(both);
 }
 /// List `a + b`: replaces `a` with a new list holding the items of both (`b` is cleared on failure).
 pub(crate) fn eval_addlist(a: &mut Value, b: &mut Value) -> i32 {
@@ -1264,7 +1254,7 @@ fn tv_list2items(list_val: &Value, ret: &mut Value) {
     }
 }
 fn tv_blob2items(blob_val: &Value, ret: &mut Value) {
-    let bytes = blob_bytes(blob_val);
+    let bytes = blob_val.blob_bytes();
     let mut out = crate::value::ValueMut::from_value(ret);
     let Some(mut list) = out.alloc_list(bytes.len() as isize) else {
         return;
@@ -1347,7 +1337,7 @@ pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
             }
             _ => 0,
         };
-        let bytes = blob_bytes(&args[0]);
+        let bytes = args[0].blob_bytes();
         let start = resolve_blob_start_index(bytes.len() as i32, start_raw) as usize;
         if start >= bytes.len() {
             return;
@@ -1436,36 +1426,32 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             }
         }
         BLOB => {
-            let src = blob_bytes(&args[0]);
+            let src = args[0].blob_bytes();
             let dest = ret.alloc_blob();
             let Some(len) = repeat_blob_byte_len(src.len(), n) else {
                 return;
             };
-            // SAFETY: `args[0].kind == BLOB`; `dest` is freshly allocated and populated within `len`.
-            unsafe {
-                garray::grow(ptr::addr_of_mut!(dest.array), len as usize);
-                dest.array.len = len;
-                if src.iter().all(|&b| b == 0) {
-                    return;
-                }
-                let count = n as usize;
-                if src.len().checked_mul(count) == Some(len as usize) {
-                    fill_repeated_bytes(src, count, blob_bytes_mut(dest));
-                } else {
-                    let slen = src.len() as i32;
-                    for i in 0..n {
-                        blob_set_range(
-                            dest,
-                            i64::from((i as i32).wrapping_mul(slen)),
-                            i64::from(
-                                (i as i32)
-                                    .wrapping_add(1)
-                                    .wrapping_mul(slen)
-                                    .wrapping_sub(1),
-                            ),
-                            &args[0],
-                        );
-                    }
+            dest.bytes = vec![0; len as usize];
+            if src.iter().all(|&b| b == 0) {
+                return;
+            }
+            let count = n as usize;
+            if src.len().checked_mul(count) == Some(len as usize) {
+                fill_repeated_bytes(src, count, &mut dest.bytes);
+            } else {
+                let slen = src.len() as i32;
+                for i in 0..n {
+                    crate::value::blob::blob_set_range(
+                        dest,
+                        i64::from((i as i32).wrapping_mul(slen)),
+                        i64::from(
+                            (i as i32)
+                                .wrapping_add(1)
+                                .wrapping_mul(slen)
+                                .wrapping_sub(1),
+                        ),
+                        &args[0],
+                    );
                 }
             }
         }
@@ -1645,7 +1631,7 @@ pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
                 if !refuse_locked(b.lock, message.to_bytes()) {
                     let (n, error) = safe_tv::get_number_checked(&args[1]);
                     if !error {
-                        blob_insert_byte_at(b, b.array.len.max(0) as usize, n as u8);
+                        b.bytes.push(n as u8);
                         appended = true;
                     }
                 }
@@ -1665,7 +1651,7 @@ pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
             if refuse_locked(b.lock, message.to_bytes()) {
                 return;
             }
-            let len = b.array.len;
+            let len = b.len();
             let before = match args.get(2) {
                 Some(arg2) if arg2.kind != UNKNOWN => {
                     let (pos, error) = safe_tv::get_number_checked(arg2);
@@ -1689,7 +1675,7 @@ pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
                 emit_invalid_arg_val(&args[1]);
                 return;
             }
-            blob_insert_byte_at(b, before as usize, n as u8);
+            b.bytes.insert(before as usize, n as u8);
             inserted = true;
         });
         if inserted {
@@ -1724,7 +1710,7 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
     }
     match args[0].kind {
         BLOB => {
-            with_blob_mut(&args[0], |b| blob_bytes_mut(b).reverse());
+            with_blob_mut(&args[0], |b| b.bytes.reverse());
             copy_temporary(&args[0], ret);
         }
         STRING => {
@@ -2059,7 +2045,7 @@ pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
     let message = c"remove() argument";
     match args[0].kind {
         DICT => tv_dict_remove_impl(args, ret, message),
-        BLOB => blob_remove_val(args, ret, message),
+        BLOB => crate::value::blob::blob_remove(args, ret, message),
         LIST => tv_list_remove_impl(args, ret, message),
         _ => safe_tv::emit_string_error(
             c"E896: Argument of %s must be a List, Dictionary or Blob",
@@ -2403,7 +2389,7 @@ fn filter_map_blob_mode<const MODE: i32>(
     };
     let (mut i, mut index) = (0i32, 0i32);
     while i < safe_tv::value_len(blob_val).unwrap_or(0) as i32 {
-        let val = i64::from(blob_bytes(blob_val)[i as usize]);
+        let val = i64::from(blob_val.blob_bytes()[i as usize]);
         let tv = Value::from_scalar(crate::value::ScalarSnapshot::Number(val), 0);
         e.set_var_number(0, i64::from(index));
         let mut newtv = empty_value();
@@ -2422,13 +2408,11 @@ fn filter_map_blob_mode<const MODE: i32>(
             };
             if MODE != 0 {
                 if n != val {
-                    with_blob_mut(dest, |d| blob_bytes_mut(d)[i as usize] = n as u8);
+                    with_blob_mut(dest, |d| d.bytes[i as usize] = n as u8);
                 }
             } else if remove {
                 with_blob_mut(blob_val, |b| {
-                    let cur_len = b.array.len as usize;
-                    blob_bytes_mut(b).copy_within(i as usize + 1..cur_len, i as usize);
-                    b.array.len -= 1;
+                    b.bytes.remove(i as usize);
                 });
                 i -= 1;
             }
@@ -2543,7 +2527,7 @@ fn indexof_blob(e: &ExpressionFrame, blob_val: &Value, start: i64, expr: &mut Va
     let before = reovim_base::editor_globals::called_emsg();
     while idx < safe_tv::value_len(blob_val).unwrap_or(0) {
         e.set_var_number(0, idx);
-        e.set_var_number(1, i64::from(blob_bytes(blob_val)[idx as usize]));
+        e.set_var_number(1, i64::from(blob_val.blob_bytes()[idx as usize]));
         if indexof_eval_expr(e, expr) != 0 {
             return idx;
         }
@@ -2615,7 +2599,7 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
     let before = reovim_base::editor_globals::called_emsg();
     let mut index = 0;
     if args.get(2).is_none_or(|v| v.kind == UNKNOWN) {
-        let bytes = blob_bytes(&args[0]);
+        let bytes = args[0].blob_bytes();
         if bytes.is_empty() {
             safe_tv::emit_string_error(
                 c"E998: Reduce of an empty %s with no initial value",
@@ -2636,7 +2620,7 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
     let (container, rest) = args.split_at_mut(1);
     let expr = &mut rest[0];
     while index < safe_tv::value_len(&container[0]).unwrap_or(0) as usize {
-        let byte = blob_bytes(&container[0])[index];
+        let byte = container[0].blob_bytes()[index];
         let mut argv = [
             *ret,
             Value::from_scalar(crate::value::ScalarSnapshot::Number(i64::from(byte)), 0),

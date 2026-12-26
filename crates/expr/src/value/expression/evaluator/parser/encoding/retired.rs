@@ -53,7 +53,6 @@ struct ConversionStack {
     items: *const ConversionValue,
 }
 pub use super::super::{
-    reovim_encode_blob_write as retired_encode_blob_write,
     reovim_encode_check_json_key as retired_encode_check_json_key,
     reovim_encode_list_write as retired_encode_list_write,
     reovim_encode_tv2echo as retired_encode_tv2echo,

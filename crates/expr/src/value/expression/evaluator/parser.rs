@@ -1090,8 +1090,11 @@ fn eval_index_inner(
         }
         NUMBER | STRING => slice_string_or_number_inclusive(ret, range, n1, n2),
         BLOB => {
-            // SAFETY: a `BLOB` value holds a live blob or NULL.
-            unsafe { blob_slice_index(ret.blob_ptr(), range, n1, n2, exclusive, ret) };
+            if range {
+                ret.slice_blob(n1, n2, exclusive);
+            } else {
+                ret.index_blob(n1);
+            }
         }
         LIST => {
             let list = TypvalRef::from_ref(ret).as_list_ptr();
@@ -1317,7 +1320,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     result = 0;
                 }
             }
-            BLOB => blob_copy((*source).blob_ptr(), target),
+            BLOB => (*target).copy_blob_from((*source).as_blob()),
             DICT => {
                 let dict = TypvalRef::from_ref(&*source).as_dict_ptr();
                 let out = match dict {
@@ -3180,24 +3183,6 @@ pub fn reovim_f_slice(args: &[Value], ret: &mut Value) {
     }
     safe_tv::copy_temporary(&args[0], ret);
     eval_index_inner(ret, true, args.get(1), args.get(2), true, None, false);
-}
-
-/// # Safety
-/// Native blob and input slice remain live for this append operation.
-pub unsafe extern "C" fn reovim_encode_blob_write(
-    data: *mut c_void,
-    buffer: *const u8,
-    length: usize,
-) -> i32 {
-    // SAFETY: `data` is a live `Blob*` and `buffer` is readable for `length` bytes.
-    unsafe {
-        crate::garray::reovim_ga_concat_len(
-            ptr::addr_of_mut!((*data.cast::<Blob>()).array),
-            buffer,
-            length,
-        );
-        length as i32
-    }
 }
 
 pub mod encoding;

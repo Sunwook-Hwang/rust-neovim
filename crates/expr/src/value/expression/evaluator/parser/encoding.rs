@@ -325,11 +325,9 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 self.text(6, value_ptr, slice)
             }
             BLOB => {
-                let bytes = safe_tv::blob_bytes(value);
-                let container = safe_tv::with_blob_mut(value, |b| core::ptr::from_ref(b).cast())
-                    .unwrap_or(ptr::null());
+                let bytes = value.blob_bytes();
                 let mut event = Event::new(9, value_ptr);
-                event.container = container;
+                event.bytes = bytes.as_ptr();
                 event.length = bytes.len();
                 self.event(event)
             }
@@ -855,15 +853,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         self.pack_raw_slice(ext_slice);
                     }
                     9 => {
-                        let blob = event.container.cast::<Blob>();
-                        let slice = if blob.is_null()
-                            || (*blob).array.data.is_null()
-                            || event.length == 0
-                        {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts((*blob).array.data, event.length)
-                        };
+                        let slice = core::slice::from_raw_parts(event.bytes, event.length);
                         self.pack_string_slice(slice, false);
                     }
                     10 => {
@@ -959,13 +949,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     }
                 }
                 9 => {
-                    let blob = event.container.cast::<Blob>();
-                    let slice =
-                        if blob.is_null() || (*blob).array.data.is_null() || event.length == 0 {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts((*blob).array.data, event.length)
-                        };
+                    let slice = core::slice::from_raw_parts(event.bytes, event.length);
                     format_blob_text(slice, format == 2, |chunk| self.write(chunk));
                 }
                 10 => {

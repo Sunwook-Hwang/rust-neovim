@@ -579,9 +579,6 @@ filesystem!(reovim_fs_write_data,(h,file:*mut c_void,data:*const u8,size:usize)-
     }
     true
 });
-filesystem!(reovim_fs_write_blob,(h,file:*mut c_void,blob:*const Blob)->bool,{
-    reovim_fs_write_data(file, (*blob).array.data, (*blob).array.len as usize)
-});
 filesystem!(reovim_fs_write_string,(h,file:*mut c_void,data:*const u8)->bool,{
     reovim_fs_write_data(file, data, garray::string_len(data))
 });
@@ -796,8 +793,10 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     }
     let success = match kind {
         BLOB => {
-            let blob = (*args).blob_ptr();
-            blob.is_null() || reovim_fs_write_blob(file, blob)
+            match (*args).as_blob() {
+                None => true,
+                Some(blob) => reovim_fs_write_data(file, blob.bytes.as_ptr(), blob.bytes.len()),
+            }
         }
         STRING => reovim_fs_write_string(file, (*args).text_ptr()),
         _ => reovim_fs_write_list(file, (*args).list_ptr(), binary),
@@ -941,14 +940,9 @@ fn read_chunk_eintr(file: &mut std::fs::File, buf: &mut [u8]) -> usize {
     }
 }
 
-/// Reads what `readblob(file, offset, size)` asks for into the bytes that `grow` gives for a length.
+/// Reads what `readblob(file, offset, size)` asks for.
 /// `Err` when there is less to read.
-fn read_blob<'a>(
-    file: &mut std::fs::File,
-    offset: i64,
-    size: i64,
-    grow: impl FnOnce(i32) -> &'a mut [u8],
-) -> Result<(), ()> {
+fn read_blob(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Vec<u8>, ()> {
     let Ok(meta) = file.metadata() else {
         return Err(());
     };
@@ -962,7 +956,7 @@ fn read_blob<'a>(
     let Some((seek_offset, read_len, whence)) =
         resolve_blob_read_range(offset, size, meta.len() as i64, is_char_device)
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if seek_offset != 0 {
         let pos = if whence == SEEK_SET {
@@ -972,7 +966,7 @@ fn read_blob<'a>(
         };
         // A device can take a place before its start, which stdio refuses.
         if !std::io::Seek::seek(file, pos).is_ok_and(|at| i64::try_from(at).is_ok()) {
-            return Ok(());
+            return Ok(Vec::new());
         }
     }
     // The length of a blob is an `int`, so Neovim cuts the size: 3 GB are no length and an error,
@@ -981,7 +975,9 @@ fn read_blob<'a>(
     if len < 0 {
         return Err(());
     }
-    std::io::Read::read_exact(file, grow(len)).map_err(|_| ())
+    let mut bytes = vec![0; len as usize];
+    std::io::Read::read_exact(file, &mut bytes).map_err(|_| ())?;
+    Ok(bytes)
 }
 
 filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,always_blob:bool)->(),{
@@ -1015,7 +1011,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         }
     }
     if blob {
-        blob_alloc_ret(result);
+        (*result).alloc_blob();
     } else {
         (*result).alloc_list(-1);
     }
@@ -1031,18 +1027,12 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         );
     } else if let Ok(mut file) = open_readable_file(name_bytes) {
         if blob {
-            let blob_ptr = (*result).blob_ptr();
-            let read = read_blob(&mut file, offset, size, |len| {
-                if len == 0 {
-                    return &mut [];
+            match read_blob(&mut file, offset, size) {
+                Ok(bytes) => (*result).set_blob_bytes(bytes),
+                Err(()) => {
+                    (*result).clear();
+                    (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
                 }
-                garray::reovim_ga_grow(ptr::addr_of_mut!((*blob_ptr).array), len as usize);
-                (*blob_ptr).array.len = len;
-                core::slice::from_raw_parts_mut((*blob_ptr).array.data, len as usize)
-            });
-            if read.is_err() {
-                (*result).clear();
-                (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
             }
         } else {
             let list = (*result).list_ptr();

@@ -112,15 +112,8 @@ fn event_bytes(event: &encoding::Event) -> &[u8] {
     if event.length == 0 {
         return &[];
     }
-    // SAFETY: a string event names `length` readable bytes, a blob event the live blob of that length.
-    unsafe {
-        let data = if event.kind == 9 {
-            (*event.container.cast::<value::Blob>()).array.data
-        } else {
-            event.bytes
-        };
-        core::slice::from_raw_parts(data, event.length)
-    }
+    // SAFETY: a string or blob event names `length` readable bytes.
+    unsafe { core::slice::from_raw_parts(event.bytes, event.length) }
 }
 /// A new reference to the Lua or script function that a funcref event names; nil for any other.
 fn funcref_object(event: &encoding::Event) -> Object {
@@ -210,24 +203,9 @@ fn leaf_object(tv: &Value, arena: Option<&mut Arena>, reuse: bool) -> Object {
     if let Some(o) = primitive_object(tv) {
         return o;
     }
-    // SAFETY: a leaf that is not a scalar is a string (`kind == 2`) or a blob (`kind == 10`): each
-    // is null or live, and it outlives this borrow of `tv`.
-    let bytes = unsafe {
-        if tv.kind == 2 {
-            let text = tv.data.string.cast_const();
-            if text.is_null() {
-                &[]
-            } else {
-                helpers::bytes(text)
-            }
-        } else {
-            match tv.data.blob.as_ref() {
-                Some(blob) if !blob.is_empty() => {
-                    core::slice::from_raw_parts(blob.array.data.cast_const(), blob.len() as usize)
-                }
-                _ => &[],
-            }
-        }
+    let bytes = match tv.as_text() {
+        Some(text) => text.to_bytes(),
+        None => tv.blob_bytes(),
     };
     bytes_to_object(arena, reuse, bytes)
 }

@@ -21,12 +21,9 @@ fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
         return done;
     }
     // Snapshot source bytes first in case `a` and `b` alias the same underlying `Blob`.
-    let src_bytes = safe_tv::blob_bytes(b).to_vec();
+    let src_bytes = b.blob_bytes().to_vec();
     safe_tv::with_blob_mut(a, |dest| {
-        for byte in src_bytes {
-            let len = dest.array.len.max(0) as usize;
-            safe_tv::blob_insert_byte_at(dest, len, byte);
-        }
+        dest.bytes.extend_from_slice(&src_bytes);
     });
     1
 }

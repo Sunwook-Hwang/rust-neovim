@@ -14,7 +14,7 @@ pub struct ForInfo {
     walk: Option<ListWalk>,
     blob_index: i32,
     /// The copy of a Blob that the loop walks.
-    blob: OwnedValue,
+    blob: Vec<u8>,
     string: Option<Vec<u8>>,
     byte_index: usize,
 }
@@ -25,7 +25,7 @@ impl ForInfo {
             targets: TargetCount::default(),
             walk: None,
             blob_index: 0,
-            blob: OwnedValue::empty(),
+            blob: Vec::new(),
             string: None,
             byte_index: 0,
         }
@@ -80,12 +80,7 @@ pub(crate) fn reovim_iteration_eval(
             fi.walk = ListWalk::new(OwnedValue::take(&mut tv_val).as_ref());
         }
         TypvalKind::Blob => {
-            // SAFETY: both are live values of this function, one the Blob, one empty.
-            unsafe {
-                if !tv_val.blob_ptr().is_null() {
-                    crate::value::reovim_tv_blob_copy(tv_val.blob_ptr(), fi.blob.as_mut());
-                }
-            }
+            fi.blob = tv_val.blob_bytes().to_vec();
             safe_tv::clear_val(&mut tv_val);
         }
         TypvalKind::String => {
@@ -123,10 +118,7 @@ impl LoopItems for ForInfo {
                 *value.as_mut() = Value::new(TypedPayload::Text(string));
             } else {
                 let index = self.blob_index as usize;
-                let byte = safe_tv::with_blob_mut(self.blob.as_ref(), |blob| {
-                    safe_tv::blob_bytes_mut(blob).get(index).copied()
-                });
-                let Some(byte) = byte.flatten() else {
+                let Some(&byte) = self.blob.get(index) else {
                     return false;
                 };
                 self.blob_index += 1;

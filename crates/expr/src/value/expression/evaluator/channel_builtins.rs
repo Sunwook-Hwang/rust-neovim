@@ -149,7 +149,7 @@ pub fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let id = id_num as u64;
-    let blob_slice = (arg1.kind == BLOB).then(|| safe_tv::blob_bytes(arg1));
+    let blob_slice = (arg1.kind == BLOB).then(|| arg1.blob_bytes());
     if matches!(blob_slice, Some(b) if b.is_empty()) {
         return;
     }

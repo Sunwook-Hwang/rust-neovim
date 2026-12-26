@@ -72,14 +72,7 @@ fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
 pub fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
     let mut result = Value::unknown();
     if should_decode_as_blob(bytes, force_blob) {
-        let b = result.alloc_blob();
-        if let Some(slice) = bytes
-            && !slice.is_empty()
-        {
-            b.array.data = duplicate_bytes(slice);
-            b.array.len = crate::allocation::int_length(slice.len());
-            b.array.maxlen = b.array.len;
-        }
+        result.set_blob_bytes(bytes.unwrap_or_default().to_vec());
     } else {
         match bytes {
             Some(slice) => result.set_bytes(slice),
@@ -87,48 +80,6 @@ pub fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
         }
     }
     result
-}
-
-pub(crate) fn decode_allocated_bytes(
-    text: *mut u8,
-    bytes: Option<&[u8]>,
-    force_blob: bool,
-) -> Value {
-    let mut result = Value::unknown();
-    if should_decode_as_blob(bytes, force_blob) {
-        let b = result.alloc_blob();
-        if let Some(slice) = bytes {
-            b.array.data = text;
-            b.array.len = crate::allocation::int_length(slice.len());
-            b.array.maxlen = b.array.len;
-        }
-    } else {
-        result.set_owned_string(text);
-    }
-    result
-}
-
-/// # Safety
-/// Source is readable for length bytes; ownership is transferred when allocated.
-pub unsafe extern "C" fn reovim_decode_string(
-    text: *const u8,
-    length: usize,
-    force_blob: bool,
-    allocated: bool,
-) -> Value {
-    let bytes = if text.is_null() {
-        None
-    } else if length == 0 {
-        Some(&[][..])
-    } else {
-        // SAFETY: Caller guarantees `text` is readable for `length` bytes.
-        Some(unsafe { core::slice::from_raw_parts(text, length) })
-    };
-    if allocated {
-        decode_allocated_bytes(text.cast_mut(), bytes, force_blob)
-    } else {
-        decode_bytes(bytes, force_blob)
-    }
 }
 
 #[path = "decode/json.rs"]

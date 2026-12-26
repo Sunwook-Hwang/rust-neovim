@@ -194,13 +194,6 @@ unsafe extern "C" fn reovim_value_convert(
     unsafe { crate::value::mbyte::retired::string_convert(conv.cast(), s.cast_mut(), len) }
 }
 
-extern "C" fn reovim_value_invalid_blob(n: i32) {
-    crate::message::semsg_fmt(
-        c"E1239: Invalid value for blob: 0x%llX",
-        &[crate::message::FormatArg::Signed(i64::from(n))],
-    );
-}
-
 pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
     // SAFETY: Caller guarantees `table` is a valid `HashTable` and `key` is a valid hash key entry.
     unsafe { hash_add(table, key.cast_mut()) }
@@ -247,10 +240,6 @@ pub mod host_fns {
         &raw const hash_removed
     }
     #[inline(always)]
-    pub(crate) fn blob_index_error() -> *const u8 {
-        c"E979: Blob index out of range: %lld".as_ptr().cast()
-    }
-    #[inline(always)]
     pub(crate) fn compare_string() -> unsafe extern "C" fn(bool, *const u8, *const u8) -> i32 {
         reovim_value_compare_string
     }
@@ -266,10 +255,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn equal_limit() -> &'static AtomicI32 {
         &tv_equal_recurse_limit
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_blob() -> unsafe extern "C" fn(i32) {
-        reovim_value_invalid_blob
     }
     #[inline(always)]
     pub(crate) fn no_free_count() -> i32 {
@@ -358,21 +343,6 @@ pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: D
     unsafe { super::control::reovim_value_uniq(argvars, rettv) }
 }
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
-val_entry!("tv_blob_equal", entry_tv_blob_equal, reovim_tv_blob_equal, (b1: *const Blob, b2: *const Blob) -> bool);
-val_entry!("tv_blob_check_index", entry_tv_blob_check_index, reovim_tv_blob_check_index, (len: i32, n1: i64, quiet: bool) -> i32);
-val_entry!("tv_blob_check_range", entry_tv_blob_check_range, reovim_tv_blob_check_range, (len: i32, n1: i64, n2: i64, quiet: bool) -> i32);
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_blob2list(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
-    unsafe { super::reovim_f_blob2list(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn f_list2blob(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
-    unsafe { super::reovim_f_list2blob(argvars, rettv) }
-}
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_keys(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {

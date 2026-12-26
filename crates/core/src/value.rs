@@ -53,7 +53,8 @@ pub union Payload {
     pub string: *mut u8,
     pub list: ListHandle,
     pub dict: *mut Dict,
-    pub blob: *mut Blob,
+    /// A [`Blob`]; opaque as a [`ListHandle`] is.
+    pub blob: *mut c_void,
     pub pointer: *mut c_void,
 }
 #[repr(C)]
@@ -128,7 +129,7 @@ impl TypedPayload {
                 },
             ),
             Self::Dict(dict) => (DICT, Payload { dict }),
-            Self::Blob(blob) => (BLOB, Payload { blob }),
+            Self::Blob(blob) => (BLOB, Payload { blob: blob.cast() }),
             Self::Partial(partial) => {
                 let pointer = partial.cast();
                 (PARTIAL, Payload { pointer })
@@ -231,7 +232,7 @@ impl Value {
                 FUNC => TypedPayload::Func(self.data.string),
                 LIST => TypedPayload::List(self.data.list.ptr()),
                 DICT => TypedPayload::Dict(self.data.dict),
-                BLOB => TypedPayload::Blob(self.data.blob),
+                BLOB => TypedPayload::Blob(self.data.blob.cast()),
                 PARTIAL => TypedPayload::Partial(self.data.pointer.cast()),
                 _ => TypedPayload::Unknown,
             }
@@ -412,23 +413,6 @@ impl Value {
         self.set_payload(TypedPayload::Text(duplicate_bytes(bytes)));
     }
 
-    /// Sets this `Value` to a Vimscript `Blob`, incrementing its refcount when `Some` (leaving `lock` unchanged).
-    #[inline]
-    pub fn set_blob(&mut self, blob: Option<&mut Blob>) {
-        self.set_payload(TypedPayload::Blob(match blob {
-            Some(blob) => OwnedBlob::share(blob).into_raw(),
-            None => ptr::null_mut(),
-        }));
-    }
-
-    /// Allocates a Vimscript `Blob` into this `Value` slot (preserving `lock`) and returns a mutable reference.
-    #[inline]
-    pub fn alloc_blob(&mut self) -> &'static mut Blob {
-        let b = Blob::alloc_new();
-        self.set_blob(Some(b));
-        b
-    }
-
     /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
     #[inline]
     pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
@@ -536,27 +520,6 @@ impl Value {
         let mut copy = Self::unknown();
         self.clone_into(&mut copy);
         copy
-    }
-
-    /// Slices the blob stored in `self` over normalized `[n1_arg..=n2_arg]` (or exclusive) and replaces `self`.
-    fn slice_blob(&mut self, len: i32, n1_arg: i64, n2_arg: i64, exclusive: bool) -> i32 {
-        if let Some((start, count)) = resolve_blob_slice_range(len, n1_arg, n2_arg, exclusive) {
-            let new_blob = Blob::alloc_new();
-            // SAFETY: the source is read from the blob of `self`, which is not null for this range; copy completes before `self.clear()`.
-            unsafe {
-                garray::grow(ptr::addr_of_mut!(new_blob.array), count);
-                new_blob.array.len = count as i32; // a part of the blob
-                let src = core::slice::from_raw_parts((*self.blob_ptr()).array.data, len as usize);
-                let dst = core::slice::from_raw_parts_mut(new_blob.array.data, count);
-                dst.copy_from_slice(&src[start..start + count]);
-            }
-            self.clear();
-            self.set_blob(Some(new_blob));
-        } else {
-            self.clear();
-            self.set_blob(None);
-        }
-        1
     }
 }
 
@@ -1181,13 +1144,6 @@ impl ScopeItem {
         key: 0,
     };
 }
-#[repr(C)]
-pub struct Blob {
-    pub array: GArray,
-    pub refs: i32,
-    pub lock: i32,
-}
-
 impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
     #[inline]
@@ -1365,53 +1321,6 @@ impl List {
             l.append_clone(value);
         }
         l
-    }
-}
-
-impl Blob {
-    /// Returns the byte length of this blob.
-    #[inline]
-    pub const fn len(&self) -> i32 {
-        self.array.len
-    }
-
-    /// Returns `true` if this blob contains zero bytes.
-    #[inline]
-    pub const fn is_empty(&self) -> bool {
-        self.array.len == 0
-    }
-
-    /// Allocates a new empty Vimscript `Blob` on the editor main thread.
-    #[inline]
-    pub fn alloc_new() -> &'static mut Self {
-        // SAFETY: zeroed host allocation, byte-sized growarray initialized before return.
-        unsafe {
-            let b = crate::allocation::xcalloc(1, size_of::<Self>()).cast::<Self>();
-            garray::reovim_ga_init(ptr::addr_of_mut!((*b).array), 1, 100);
-            &mut *b
-        }
-    }
-}
-
-impl Counted for Blob {
-    #[inline]
-    fn count(&mut self) -> &Cell<i32> {
-        Cell::from_mut(&mut self.refs)
-    }
-
-    fn dispose(&'static mut self) {
-        // SAFETY: the blob and its bytes are on the C heap, and nothing refers to it any more.
-        unsafe {
-            garray::clear(&raw mut self.array);
-            crate::allocation::xfree(ptr::from_mut(self).cast());
-        }
-    }
-}
-
-impl Container for Blob {
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::Blob(container)
     }
 }
 
@@ -1662,9 +1571,6 @@ impl Dict {
     }
 }
 
-/// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
-pub const TV_CSTRING: usize = (-2isize) as usize;
-pub const TV_TRANSLATE: usize = (-1isize) as usize;
 /// Host services operate on C allocations; kernels retain no Rust references across callbacks.
 pub mod host {
     pub use super::typval_retired::host_fns::*;
@@ -1699,20 +1605,6 @@ macro_rules! kernel {
         #[allow(clippy::too_many_arguments, unused_variables)]
         pub unsafe fn $name($($arg: $ty),*) -> $ret $body
         pub use $name as $export;
-    };
-}
-macro_rules! kernel_abi {
-    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
-        // Preserve the existing C operation's argument contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// Arguments follow the pinned C contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $export($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this exported value kernel.
-            unsafe { $name($($arg),*) }
-        }
     };
 }
 
@@ -2336,291 +2228,6 @@ kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32
     }
 });
 
-#[inline(always)]
-pub unsafe fn blob_len(b: *const Blob) -> i32 {
-    // SAFETY: nullable live blob, matching the host accessor.
-    unsafe { b.as_ref().map_or(0, Blob::len) }
-}
-kernel_abi!(blob_equal, reovim_tv_blob_equal, (b1: *const Blob, b2: *const Blob) -> bool, {// SAFETY: empty/null equality is checked before either data pointer is dereferenced.
-    unsafe {
-        let len1 = blob_len(b1); let len2 = blob_len(b2);
-        if (len1 == 0 && len2 == 0) || b1 == b2 { return true; }
-        if len1 != len2 { return false; }
-        let a = core::slice::from_raw_parts((*b1).array.data, len1 as usize);
-        let b = core::slice::from_raw_parts((*b2).array.data, len2 as usize);
-        a == b
-    }
-});
-kernel!(blob_alloc_ret, reovim_tv_blob_alloc_ret, (tv: *mut Value) -> *mut Blob, {
-    // SAFETY: fresh allocation acquires its return-value reference.
-    unsafe { (*tv).alloc_blob() }
-});
-kernel!(blob_copy, reovim_tv_blob_copy, (from: *const Blob, tv: *mut Value) -> (), {
-    // SAFETY: destination is a fresh return value, with exact C buffer capacity metadata.
-    unsafe {
-        (*tv).lock = 0;
-        if from.is_null() { (*tv).set_blob(None); }
-        else {
-            let b = (*tv).alloc_blob(); let len = (*from).array.len;
-            if len > 0 {
-                let count = len as usize;
-                let dst = crate::allocation::xmalloc(count).cast::<u8>();
-                b.array.data = dst;
-                let src = core::slice::from_raw_parts((*from).array.data, count);
-                core::slice::from_raw_parts_mut(dst, count).copy_from_slice(src);
-            }
-            b.array.len = len; b.array.maxlen = len;
-        }
-    }
-});
-/// Pure Safe Rust normalization of a Vimscript blob slice `[n1..=n2]` (or `[n1..n2)` when
-/// `exclusive` is true). Returns `Some((start, count))` for non-empty slices, or `None` when empty.
-#[inline]
-pub fn resolve_blob_slice_range(
-    len: i32,
-    n1_arg: i64,
-    n2_arg: i64,
-    exclusive: bool,
-) -> Option<(usize, usize)> {
-    let len = i64::from(len);
-    let mut n1 = n1_arg;
-    let mut n2 = n2_arg;
-    if n1 < 0 {
-        n1 = len.wrapping_add(n1);
-        if n1 < 0 {
-            n1 = 0;
-        }
-    }
-    if n2 < 0 {
-        n2 = len.wrapping_add(n2);
-    } else if n2 >= len {
-        n2 = len - i64::from(!exclusive);
-    }
-    if exclusive {
-        n2 = n2.wrapping_sub(1);
-    }
-    if n1 >= len || n2 < 0 || n1 > n2 {
-        None
-    } else {
-        Some((n1 as usize, (n2 - n1 + 1) as usize))
-    }
-}
-
-/// Pure Safe Rust normalization of a Vimscript blob index.
-/// Returns `Ok(index)` when in bounds, or `Err(normalized_index)` for error reporting.
-#[inline]
-pub fn resolve_blob_index(len: i32, idx_arg: i64) -> Result<usize, i64> {
-    let mut idx = idx_arg;
-    if idx < 0 {
-        idx = i64::from(len).wrapping_add(idx);
-    }
-    if idx >= 0 && idx < i64::from(len) {
-        Ok(idx as usize)
-    } else {
-        Err(idx)
-    }
-}
-
-/// Pure Safe Rust bounds check for `tv_blob_check_index` (`0 <= idx <= len`).
-#[inline]
-pub fn validate_blob_index(len: i32, idx: i64) -> bool {
-    idx >= 0 && idx <= i64::from(len)
-}
-
-/// Pure Safe Rust upper-range check for `tv_blob_check_range` (`0 <= n2 < len && n2 >= n1`).
-#[inline]
-pub fn validate_blob_range(len: i32, n1: i64, n2: i64) -> bool {
-    n2 >= 0 && n2 < i64::from(len) && n2 >= n1
-}
-
-/// Normalizes the inclusive end of `remove(blob, idx, end)` once `idx` (already
-/// resolved) is in range: `Err(bad_end)` when it is out of range or before `idx`.
-#[inline]
-pub fn resolve_blob_remove_end(len: i32, idx: usize, end_arg: i64) -> Result<usize, i64> {
-    let end = if end_arg < 0 {
-        i64::from(len).wrapping_add(end_arg)
-    } else {
-        end_arg
-    };
-    if end >= i64::from(len) || (idx as i64) > end {
-        Err(end)
-    } else {
-        Ok(end as usize)
-    }
-}
-
-#[inline]
-fn report_blob_index_error(idx: i64) {
-    // SAFETY: diagnostics borrow the original translated host error string.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), idx);
-    }
-}
-
-kernel!(blob_index, reovim_tv_blob_index, (blob: *const Blob, len: i32, idx_arg: i64, tv: *mut Value) -> i32, {
-    let _ = blob;
-    // SAFETY: normalized index is checked before reading the old blob and clearing its reference.
-    unsafe {
-        match resolve_blob_index(len, idx_arg) {
-            Ok(idx) => {
-                let src = core::slice::from_raw_parts((*(*tv).blob_ptr()).array.data, len as usize);
-                let value = src[idx];
-                (*tv).clear();
-                (*tv).set_number(i64::from(value));
-                1
-            }
-            Err(idx) => {
-                report_blob_index_error(idx);
-                0
-            }
-        }
-    }
-});
-kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (blob: *const Blob, range: bool, n1: i64, n2: i64, exclusive: bool, tv: *mut Value) -> i32, {
-    // SAFETY: length comes from rettv as in C; the explicit blob argument is passed through unchanged.
-    unsafe {
-        let len = blob_len((*tv).blob_ptr());
-        if range {
-            (*tv).slice_blob(len, n1, n2, exclusive)
-        } else {
-            blob_index(blob, len, n1, tv)
-        }
-    }
-});
-kernel!(blob_check_index, reovim_tv_blob_check_index, (len: i32, n1: i64, quiet: bool) -> i32, {
-    if !validate_blob_index(len, n1) {
-        if !quiet {
-            report_blob_index_error(n1);
-        }
-        0
-    } else {
-        1
-    }
-});
-kernel!(blob_check_range, reovim_tv_blob_check_range, (len: i32, n1: i64, n2: i64, quiet: bool) -> i32, {
-    if !validate_blob_range(len, n1, n2) {
-        if !quiet {
-            report_blob_index_error(n2);
-        }
-        0
-    } else {
-        1
-    }
-});
-kernel!(blob_set_range, reovim_tv_blob_set_range, (dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32, {
-    // SAFETY: valid destination range; self-assignment covers the entire Blob and leaves every byte unchanged.
-    unsafe {
-        let source = (*src).blob_ptr();
-        if n2.wrapping_sub(n1).wrapping_add(1) != i64::from(blob_len(source)) {
-            (crate::value::typval_retired::reovim_value_message)(c"E972: Blob value does not have the right number of bytes".as_ptr().cast()); return 0;
-        }
-        let count = blob_len(source) as usize;
-        if count != 0 && !ptr::eq(dest, source) {
-            let start = n1 as usize;
-            let dest_len = blob_len(dest) as usize;
-            let dst = core::slice::from_raw_parts_mut((*dest).array.data, dest_len);
-            let src_bytes = core::slice::from_raw_parts((*source).array.data, count);
-            dst[start..start + count].copy_from_slice(src_bytes);
-        }
-        1
-    }
-});
-kernel!(blob_set_append, reovim_tv_blob_set_append, (b: *mut Blob, idx: i32, byte: u8) -> (), {
-    // SAFETY: caller supplies nonnegative index; exactly-at-end reserves one new byte.
-    unsafe {
-        let gap = ptr::addr_of_mut!((*b).array);
-        if idx >= 0 && idx <= (*gap).len {
-            if idx == (*gap).len { garray::grow(gap, 1); (*gap).len += 1; }
-            let bytes = core::slice::from_raw_parts_mut((*gap).data, (*gap).len as usize);
-            bytes[idx as usize] = byte;
-        }
-    }
-});
-kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, arg_error: *const u8) -> (), {
-    // SAFETY: argument validation precedes byte access; copied removed range owns an independent buffer.
-    unsafe {
-        let eval_args = EvalArgs::from_raw(args);
-        let Some(first) = eval_args.get(0) else { return; };
-        let b = first.0.blob_ptr();
-        if !b.is_null() && refusal::refuse_locked((*b).lock, core::ffi::CStr::from_ptr(arg_error.cast()).to_bytes()) { return; }
-        let Some(idx_arg) = eval_args.get(1).and_then(ValueRef::number_checked) else { return; };
-        let len = blob_len(b);
-        let idx = match resolve_blob_index(len, idx_arg) {
-            Ok(idx) => idx,
-            Err(bad) => {
-                report_blob_index_error(bad);
-                return;
-            }
-        };
-        // Like C, the end index is evaluated only once the start index is in range.
-        let end_opt = match eval_args.get(2) {
-            None => None,
-            Some(end_val) => {
-                let Some(end_arg) = end_val.number_checked() else { return; };
-                match resolve_blob_remove_end(len, idx, end_arg) {
-                    Ok(end) => Some(end),
-                    Err(bad) => {
-                        report_blob_index_error(bad);
-                        return;
-                    }
-                }
-            }
-        };
-        let bytes = core::slice::from_raw_parts_mut((*b).array.data, len as usize);
-        match end_opt {
-            None => {
-                (*tv).set_number(i64::from(bytes[idx]));
-                bytes.copy_within((idx + 1).., idx);
-                (*b).array.len -= 1;
-            }
-            Some(end) => {
-                let count = end - idx + 1;
-                let copy = Blob::alloc_new();
-                garray::grow(ptr::addr_of_mut!(copy.array), count);
-                copy.array.len = count as i32; // a part of the blob
-                core::slice::from_raw_parts_mut(copy.array.data, count)
-                    .copy_from_slice(&bytes[idx..=end]);
-                (*tv).set_blob(Some(copy));
-                if end + 1 < bytes.len() {
-                    bytes.copy_within((end + 1).., idx);
-                }
-                (*b).array.len -= count as i32;
-            }
-        }
-    }
-});
-kernel!(blob_to_list, reovim_f_blob2list, (args: *mut Value, tv: *mut Value) -> (), {
-    // SAFETY: allocates the return list before validation, matching C's error-result behavior.
-    unsafe {
-        let Some(mut list) = (*tv).alloc_list(-3) else { return; };
-        if !arg_check::ArgType::Blob.check(&*args, 0) { return; }
-        let b = (*args).blob_ptr();
-        let len = blob_len(b) as usize;
-        if len > 0 {
-            let bytes = core::slice::from_raw_parts((*b).array.data, len);
-            for &byte in bytes {
-                list.append_number(i64::from(byte));
-            }
-        }
-    }
-});
-kernel!(list_to_blob, reovim_f_list2blob, (args: *mut Value, tv: *mut Value) -> (), {
-    // SAFETY: each input value is checked before appending; failures clear the allocated byte buffer.
-    unsafe {
-        let b = (*tv).alloc_blob();
-        if !arg_check::ArgType::List.check(&*args, 0) { return; }
-        let Some(l) = (*args).as_list() else { return; };
-        for value in l.iter() {
-            let mut error = false; let n = value.get_number(Some(&mut error));
-            if error || !(0..=255).contains(&n) {
-                if !error { (host::invalid_blob())(n as i32); }
-                garray::clear(ptr::addr_of_mut!(b.array)); return;
-            }
-            garray::reovim_ga_append(ptr::addr_of_mut!(b.array), n as u8);
-        }
-    }
-});
-
 /// A function name held by a [`Callback`]. Copies share the name and its one reference on a numbered
 /// function; `release` of the last copy gives both back. Dropping a copy releases nothing.
 /// The pointer is one count of an `Rc<CString>`, kept raw because a callback is a field of structs
@@ -2819,7 +2426,7 @@ kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: boo
                 let _guard = EqualDepthGuard::enter();
                 host::func_equal(tv1, tv2, ic)
             }
-            (TypedPayload::Blob(b1), TypedPayload::Blob(b2)) => blob_equal(b1, b2),
+            (TypedPayload::Blob(b1), TypedPayload::Blob(b2)) => blob_equal(b1.as_ref(), b2.as_ref()),
             (TypedPayload::Number(n1), TypedPayload::Number(n2)) => n1 == n2,
             (TypedPayload::Float(f1), TypedPayload::Float(f2)) => f1 == f2,
             (TypedPayload::Text(s1), TypedPayload::Text(s2)) => {
@@ -2852,7 +2459,7 @@ kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: acti
             TypedPayload::Dict(dict) => !dict.is_null() && (*dict).table.used > 0,
             TypedPayload::Bool(small) => small == 1,
             TypedPayload::Special(small) => small != 0,
-            TypedPayload::Blob(blob) => !blob.is_null() && (*blob).array.len > 0,
+            TypedPayload::Blob(blob) => blob.as_ref().is_some_and(|blob| !blob.is_empty()),
             TypedPayload::Unknown => false,
         }
     }
@@ -2861,6 +2468,11 @@ kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: acti
 pub mod abi_types;
 
 pub mod arg_check;
+pub mod blob;
+pub use blob::{
+    Blob, blob_equal, resolve_blob_index, resolve_blob_remove_end, validate_blob_index,
+    validate_blob_range,
+};
 
 pub mod ex_command;
 
@@ -2901,7 +2513,6 @@ mod layout_tests {
         assert!(offset_of!(Value, data) >= size_of::<i32>());
         assert!(size_of::<Value>() >= size_of::<Payload>());
         assert_eq!(offset_of!(DictItem, value), 0);
-        assert_eq!(offset_of!(Blob, array), 0);
     }
 
     #[test]
@@ -2985,30 +2596,6 @@ mod layout_tests {
         assert_eq!(format_i64_into(&mut tiny, -12345), 3);
         assert_eq!(&tiny, b"-12\0");
         assert_eq!(format_i64_into(&mut [], 7), 0);
-    }
-
-    #[test]
-    fn blob_index_and_slice_range_helpers_match_vim_semantics() {
-        assert_eq!(resolve_blob_slice_range(5, 1, 3, false), Some((1, 3)));
-        assert_eq!(resolve_blob_slice_range(5, 1, 3, true), Some((1, 2)));
-        assert_eq!(resolve_blob_slice_range(5, -2, -1, false), Some((3, 2)));
-        assert_eq!(resolve_blob_slice_range(5, -10, 10, false), Some((0, 5)));
-        assert_eq!(resolve_blob_slice_range(5, 4, 2, false), None);
-        assert_eq!(resolve_blob_slice_range(0, 0, 0, false), None);
-
-        assert_eq!(resolve_blob_index(5, 0), Ok(0));
-        assert_eq!(resolve_blob_index(5, -1), Ok(4));
-        assert_eq!(resolve_blob_index(5, 5), Err(5));
-        assert_eq!(resolve_blob_index(5, -6), Err(-1));
-
-        assert!(validate_blob_index(5, 0));
-        assert!(validate_blob_index(5, 5));
-        assert!(!validate_blob_index(5, -1));
-        assert!(!validate_blob_index(5, 6));
-
-        assert!(validate_blob_range(5, 1, 4));
-        assert!(!validate_blob_range(5, 3, 2));
-        assert!(!validate_blob_range(5, 0, 5));
     }
 
     #[test]

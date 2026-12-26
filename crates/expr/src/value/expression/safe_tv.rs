@@ -282,7 +282,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
             PARTIAL => false,
             LIST => list_ref(v).is_none_or(List::is_empty),
             DICT => dict_ref(v).is_none_or(|d| d.table.used == 0),
-            BLOB => blob_bytes(v).is_empty(),
+            BLOB => v.blob_bytes().is_empty(),
             _ => unreachable!(),
         },
     }
@@ -298,7 +298,7 @@ pub(crate) fn value_len(v: &Value) -> Option<i64> {
             Some(s.to_bytes().len() as i64)
         }
         LIST => Some(list_ref(v).map_or(0, |l| i64::from(l.len()))),
-        BLOB => Some(blob_bytes(v).len() as i64),
+        BLOB => Some(v.blob_bytes().len() as i64),
         DICT => Some(dict_ref(v).map_or(0, |d| d.table.used as i64)),
         _ => None,
     }
@@ -599,24 +599,6 @@ impl Drop for SavedKeyValScope<'_> {
     }
 }
 
-/// Reads the bytes of a `BLOB` `Value`, returning `&[]` when null or empty.
-#[inline]
-pub(crate) fn blob_bytes(v: &Value) -> &[u8] {
-    if is_null_container(v, BLOB) {
-        return &[];
-    }
-    // SAFETY: `v` holds a Blob that is not null; `array.data` is valid for `len` bytes.
-    unsafe {
-        let b = v.blob_ptr();
-        let len = blob_len(b);
-        if len <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*b).array.data, len as usize)
-        }
-    }
-}
-
 /// Runs `f` with a mutable borrow of the `Blob` payload inside `v` when non-null.
 #[inline]
 pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Option<R> {
@@ -625,44 +607,6 @@ pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Opt
     }
     // SAFETY: `v` holds a Blob that is not null on the single-threaded editor runtime.
     Some(f(unsafe { &mut *v.blob_ptr() }))
-}
-
-/// Returns a mutable byte slice over a borrowed `Blob`'s active storage.
-#[inline]
-pub(crate) fn blob_bytes_mut(b: &mut Blob) -> &mut [u8] {
-    if b.array.len <= 0 || b.array.data.is_null() {
-        &mut []
-    } else {
-        // SAFETY: `b.array.data` is valid for `b.array.len` bytes.
-        unsafe { core::slice::from_raw_parts_mut(b.array.data, b.array.len as usize) }
-    }
-}
-
-/// Inserts `byte` at byte index `before` in `b`, growing its backing `GArray`.
-#[inline]
-pub(crate) fn blob_insert_byte_at(b: &mut Blob, before: usize, byte: u8) {
-    let len = b.array.len.max(0) as usize;
-    // SAFETY: grows `b.array` by 1 byte and shifts `before..len` right by 1 slot.
-    unsafe {
-        garray::grow(ptr::addr_of_mut!(b.array), 1);
-        let slice = core::slice::from_raw_parts_mut(b.array.data, len + 1);
-        slice.copy_within(before..len, before + 1);
-        slice[before] = byte;
-        b.array.len += 1;
-    }
-}
-
-/// Removes a byte or byte range from a `BLOB` argument slice using Neovim's `blob_remove`.
-#[inline]
-pub(crate) fn blob_remove_val(args: &[Value], ret: &mut Value, msg: &CStr) {
-    let mut raw_args = [
-        args[0],
-        args[1],
-        args.get(2).copied().unwrap_or_else(empty_value),
-        empty_value(),
-    ];
-    // SAFETY: `raw_args` is `UNKNOWN`-terminated and `ret`/`msg` are valid on the main thread.
-    unsafe { blob_remove(raw_args.as_mut_ptr(), ret, msg.as_ptr().cast()) };
 }
 
 /// Inserts `item` into `list_val` before `before` (or at the end when `None`).

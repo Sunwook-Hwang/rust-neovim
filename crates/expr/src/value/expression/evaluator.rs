@@ -1382,7 +1382,7 @@ fn eval_number(
                 return false;
             };
             if evaluate {
-                parser::append_garray(&mut ret.alloc_blob().array, &decoded);
+                ret.set_blob_bytes(decoded);
             }
             cursor.advance(2 + consumed);
         }
@@ -2026,7 +2026,7 @@ fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool)
             // SAFETY: both are live values that hold containers of this kind.
             n = unsafe {
                 match container {
-                    ContainerKind::Blob => blob_equal(a_ref.blob_ptr(), b_ref.blob_ptr()),
+                    ContainerKind::Blob => blob_equal(a_ref.as_blob(), b_ref.as_blob()),
                     ContainerKind::List => list_equal(a_ref.list_ptr(), b_ref.list_ptr(), ic),
                     ContainerKind::Dict => dict_equal(a_ref.dict_ptr(), b_ref.dict_ptr(), ic),
                 }
@@ -3772,11 +3772,8 @@ pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
             .and_then(|v| safe_tv::get_string_buf(v, &mut namebuf))
             .is_some_and(|s| s.to_bytes() == b"B");
         if blob {
-            let b = ret.alloc_blob();
-            b.array.data = data;
-            b.array.len = crate::allocation::int_length(len);
-            b.array.maxlen =
-                crate::allocation::int_length(packer.end.offset_from(packer.start) as usize);
+            ret.set_blob_bytes(core::slice::from_raw_parts(data, len).to_vec());
+            crate::allocation::xfree(data.cast());
         } else if let Some(mut list) = ValueMut::from_value(ret).alloc_list(-3) {
             crate::value::expression::evaluator::retired::hosts::encode_list_write(
                 list.as_ptr().cast(),
@@ -3926,7 +3923,7 @@ fn emsg_mpack_error(status: i32) {
     safe_tv::emit_string_error(c"E475: Invalid argument: %s", detail);
 }
 fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
-    let bytes = safe_tv::blob_bytes(blob_val);
+    let bytes = blob_val.blob_bytes();
     if bytes.is_empty() {
         return;
     }
@@ -4063,7 +4060,7 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
         BLOB => {
             let (idx_i64, error) = safe_tv::get_number_checked(&args[1]);
             if !error {
-                match get_blob_byte(safe_tv::blob_bytes(&args[0]), idx_i64) {
+                match get_blob_byte(args[0].blob_bytes(), idx_i64) {
                     Some(byte) => {
                         ValueMut::from_value(ret).set_number(i64::from(byte));
                         found = true;

@@ -1064,10 +1064,7 @@ fn assign_blob(
     if let Some(last) = last
         && result.kind == BLOB
     {
-        // SAFETY: a live Blob and value; the kernel checks the range and the length.
-        unsafe {
-            crate::value::reovim_tv_blob_set_range(blob, first.into(), last.into(), result);
-        }
+        crate::value::blob::blob_set_range(blob, first.into(), last.into(), result);
         return;
     }
     let (number, failed) = safe_tv::get_number_checked(result);
@@ -1075,8 +1072,7 @@ fn assign_blob(
         return;
     }
     match blob_byte_from_number(number) {
-        // SAFETY: a live Blob, whose length `get_lval` checked `first` against.
-        Some(byte) => unsafe { crate::value::reovim_tv_blob_set_append(blob, first, byte) },
+        Some(byte) => blob.set_or_append(first as usize, byte),
         None => {
             safe_tv::emit_number_error(reovim_base::errors::E_INVALID_VALUE_FOR_BLOB_NR, number);
         }

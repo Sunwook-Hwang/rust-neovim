@@ -1170,7 +1170,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         let (text, length) = (bytes.as_ptr(), bytes.len());
                         if current.special {
                             let pair = value::List::alloc_new(2);
-                            let key = decode::reovim_decode_string(text, length, true, false);
+                            let key = decode::decode_bytes(Some(bytes), true);
                             pair.append_owned(key);
                             let slot =
                                 ptr::from_mut(pair.append_owned(Value::new(TypedPayload::Unknown)));
@@ -1210,8 +1210,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                 match lua_type {
                     STRING => {
                         let bytes = lua.bytes_at(-1);
-                        *current.value =
-                            decode::reovim_decode_string(bytes.as_ptr(), bytes.len(), false, false);
+                        *current.value = decode::decode_bytes(Some(bytes), false);
                     }
                     TABLE => {
                         let mut reference = crate::value::typval_retired::LUA_NOREF;

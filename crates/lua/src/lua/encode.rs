@@ -337,17 +337,7 @@ unsafe fn encode_one(
                 }
             }
             10 => {
-                let blob = tv.data.blob;
-                let bytes =
-                    if blob.is_null() || (*blob).array.data.is_null() || (*blob).array.len == 0 {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(
-                            (*blob).array.data.cast_const(),
-                            (*blob).array.len as usize,
-                        )
-                    };
-                lua.push_bytes(bytes);
+                lua.push_bytes(tv.blob_bytes());
             }
             _ => {
                 super::converter_retired::internal_error(c"_typval_encode_lua_convert_one_value()");
