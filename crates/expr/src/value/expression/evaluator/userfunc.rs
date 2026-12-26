@@ -2761,6 +2761,13 @@ unsafe fn get_function_body(
         let mut heredoc = false;
         let mut concatenate = true;
         let mut result = false;
+        // How much of `input` is left. Its lines are not measured one by one: that would take the
+        // square of its length.
+        let mut left = if input.is_null() {
+            0
+        } else {
+            garray::string_len(input)
+        };
         'body: loop {
             if reovim_base::editor_globals::key_typed() {
                 reovim_base::editor_globals::set_msg_scroll(1);
@@ -2770,13 +2777,15 @@ unsafe fn get_function_body(
             let line;
             if !input.is_null() {
                 line = input;
-                let input_bytes = CStr::from_ptr(input.cast()).to_bytes();
+                let input_bytes = core::slice::from_raw_parts(input, left);
                 if let Some(nl_off) = find_byte_offset(input_bytes, b'\n') {
                     let end = input.add(nl_off);
                     *end = 0;
                     input = end.add(1);
+                    left -= nl_off + 1;
                 } else {
-                    input = input.add(input_bytes.len());
+                    input = input.add(left);
+                    left = 0;
                 }
             } else {
                 crate::allocation::xfree((*to_free).cast());
@@ -2828,25 +2837,24 @@ unsafe fn get_function_body(
                     heredoc = false;
                 }
             } else {
-                let mut p = line.add(skip_cmd_prefix_len(line_bytes));
-                let p_initial_bytes = CStr::from_ptr(p.cast()).to_bytes();
-                if let Some(off) = match_ex_cmd_bytes(p_initial_bytes, b"endfunction", 4) {
-                    p = p.add(off);
+                let mut at = skip_cmd_prefix_len(line_bytes);
+                if let Some(off) = match_ex_cmd_bytes(&line_bytes[at..], b"endfunction", 4) {
+                    at += off;
                     let outer = nesting == 0;
                     nesting -= 1;
                     if outer {
                         let (after_bang, is_pipe, has_extra) =
-                            parse_endfunction_tail(CStr::from_ptr(p.cast()).to_bytes());
-                        p = p.add(after_bang);
+                            parse_endfunction_tail(&line_bytes[at..]);
+                        at += after_bang;
                         let next = if is_pipe {
-                            p.add(1)
+                            line.add(at + 1)
                         } else if !input.is_null() && *body_white(input) != 0 {
                             input
                         } else {
                             ptr::null_mut()
                         };
                         if next.is_null() && has_extra && host_verbose() > 0 {
-                            end_warning((!p.is_null()).then(|| CStr::from_ptr(p.cast())));
+                            end_warning(Some(CStr::from_ptr(line.add(at).cast())));
                         }
                         if !next.is_null() {
                             command.nextcmd = next;
@@ -2864,17 +2872,15 @@ unsafe fn get_function_body(
                         break 'body;
                     }
                 }
-                let p_bytes = CStr::from_ptr(p.cast()).to_bytes();
-                indent = adjust_body_indent(indent, p_bytes);
-                if let Some(off) = match_ex_cmd_bytes(p_bytes, b"function", 2) {
-                    p = p.add(off);
-                    if *p == b'!' {
-                        p = body_white(p.add(1));
+                indent = adjust_body_indent(indent, &line_bytes[at..]);
+                if let Some(off) = match_ex_cmd_bytes(&line_bytes[at..], b"function", 2) {
+                    at += off;
+                    if line_bytes.get(at) == Some(&b'!') {
+                        at += 1;
+                        at += skip_ascii_ws(&line_bytes[at..]);
                     }
-                    p = p.add(
-                        parser::eval_fname_script_bytes(CStr::from_ptr(p.cast()).to_bytes())
-                            as usize,
-                    );
+                    at += parser::eval_fname_script_bytes(&line_bytes[at..]) as usize;
+                    let mut p = line.add(at);
                     let _ignored = OwnedXString::from_raw(trans_function_name(
                         &mut p,
                         true,
@@ -2883,7 +2889,8 @@ unsafe fn get_function_body(
                         ptr::null_mut(),
                         None,
                     ));
-                    if *body_white(p) == b'(' {
+                    at = p.offset_from_unsigned(line);
+                    if line_bytes.get(at + skip_ascii_ws(&line_bytes[at..])) == Some(&b'(') {
                         if nesting == 49 {
                             safe_tv::emit_error(c"E1058: Function nesting too deep");
                         } else {
@@ -2892,49 +2899,38 @@ unsafe fn get_function_body(
                         }
                     }
                 }
-                p = p.add(
-                    reovim_base::ex_scan::skip_ex_range(CStr::from_ptr(p.cast()).to_bytes()).0,
-                );
-                if let Some(off) = match_body_text_cmd_bytes(CStr::from_ptr(p.cast()).to_bytes()) {
-                    p = p.add(off);
+                at += reovim_base::ex_scan::skip_ex_range(&line_bytes[at..]).0;
+                if let Some(off) = match_body_text_cmd_bytes(&line_bytes[at..]) {
+                    at += off;
                     marker = Some(b".".to_vec());
                 }
-                let p_cmd_bytes = CStr::from_ptr(p.cast()).to_bytes();
-                if let Some(spec) = parse_lang_heredoc_bytes(p_cmd_bytes, line_bytes) {
+                let command_bytes = &line_bytes[at..];
+                if let Some(spec) = parse_lang_heredoc_bytes(command_bytes, line_bytes) {
                     marker = Some(spec.marker);
                     trimmed = spec.trimmed;
                     concatenate = false;
                     heredoc = true;
                 }
-                if !heredoc {
-                    let mut arg = p;
-                    let matched_let_or_const =
-                        if let Some(off) = match_ex_cmd_bytes(p_cmd_bytes, b"let", 2) {
-                            arg = arg.add(off);
-                            true
-                        } else if let Some(off) = match_ex_cmd_bytes(p_cmd_bytes, b"const", 5) {
-                            p = p.add(off);
-                            true
-                        } else {
-                            false
-                        };
-                    if matched_let_or_const {
-                        let targets = skip_targets(CStr::from_ptr(arg.cast()), true);
-                        if let Some((_, end)) = targets {
-                            arg = body_white(arg.add(end));
-                        }
-                        if targets.is_some()
-                            && CStr::from_ptr(arg.cast()).to_bytes().starts_with(b"=<<")
-                        {
-                            let spec = parse_assign_heredoc_bytes(
-                                CStr::from_ptr(arg.add(3).cast()).to_bytes(),
-                                line_bytes,
-                            );
-                            marker = Some(spec.marker);
-                            trimmed = spec.trimmed;
-                            concatenate = false;
-                            heredoc = true;
-                        }
+                // After `:const` nvim looks for the targets at the command itself.
+                let targets_at = if heredoc {
+                    None
+                } else if let Some(off) = match_ex_cmd_bytes(command_bytes, b"let", 2) {
+                    Some(at + off)
+                } else {
+                    match_ex_cmd_bytes(command_bytes, b"const", 5).map(|_| at)
+                };
+                if let Some(targets) = targets_at
+                    && let Some((_, end)) =
+                        skip_targets(CStr::from_ptr(line.add(targets).cast()), true)
+                {
+                    let value = &line_bytes[targets + end..];
+                    let value = &value[skip_ascii_ws(value)..];
+                    if let Some(after) = value.strip_prefix(b"=<<") {
+                        let spec = parse_assign_heredoc_bytes(after, line_bytes);
+                        marker = Some(spec.marker);
+                        trimmed = spec.trimmed;
+                        concatenate = false;
+                        heredoc = true;
                     }
                 }
             }
