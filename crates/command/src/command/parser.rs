@@ -16,6 +16,7 @@ use super::{
     },
     substitution::{find_vimgrep_pattern, skip_pattern},
 };
+use crate::ex_eval::is_no_modifier;
 use crate::{
     allocation::reovim_xmemdupz,
     regex::{Match, Prog},
@@ -122,33 +123,6 @@ pub(super) fn reovim_parse_modifiers(
     parse_some_modifiers(e, mods.insert(Modifiers::default()), skip_only)
 }
 
-/// Whether `text` starts with a command name that is no modifier, as most lines do. The other
-/// answer only means that it takes a closer look.
-#[inline(always)]
-const fn is_no_modifier(text: &[u8]) -> bool {
-    match text {
-        [b'b' | b't', b'o', ..]
-        | [b'a', b'b', b'o', ..]
-        | [b'b', b'e', b'l', ..]
-        | [b'b', b'r', b'o', ..]
-        | [b'c', b'o', b'n', ..]
-        | [b'f', b'i', b'l', ..]
-        | [b'h', b'i', b'd', ..]
-        | [b'h', b'o', b'r', ..]
-        | [b'k', b'e', b'e', ..]
-        | [b'l', b'e', b'f', ..]
-        | [b'l', b'o', b'c', ..]
-        | [b'n', b'o', b'a' | b's', ..]
-        | [b'r', b'i', b'g', ..]
-        | [b's', b'a', b'n', ..]
-        | [b's', b'i', b'l', ..]
-        | [b't', b'a', b'b', ..]
-        | [b'u', b'n', b's', ..]
-        | [b'v', b'e', b'r', ..] => false,
-        [first, ..] => first.is_ascii_alphabetic(),
-        [] => false,
-    }
-}
 const _: () = {
     let mut i = 0;
     while i < MODIFIERS.len() {

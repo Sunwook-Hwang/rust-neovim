@@ -237,7 +237,10 @@ fn find_command(
         e.set_addr_type(domain);
     }
     reovim_parse_address(e, false).map_err(|text| text.map(Cow::Borrowed))?;
-    e.skip_in_cmd(|byte| matches!(byte, b' ' | b'\t' | b':'));
+    // A name starts with a letter, behind all of these: nothing else is asked for most commands.
+    if e.first_of_cmd() <= b':' {
+        e.skip_in_cmd(|byte| matches!(byte, b' ' | b'\t' | b':'));
+    }
     let first = e.first_of_cmd();
     if matches!(first, 0 | b'"' | b'|' | b'\n') {
         if matches!(first, b'|' | b'\n') {

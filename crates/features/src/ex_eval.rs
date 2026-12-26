@@ -150,8 +150,39 @@ pub fn set_current_exception(exception: *mut lifecycle::Exception) {
     CURRENT.store(exception, Ordering::Relaxed);
 }
 
+/// Whether `text` starts with a command name that is no modifier, as most lines do. The other
+/// answer only means that it takes a closer look.
+#[inline(always)]
+pub const fn is_no_modifier(text: &[u8]) -> bool {
+    match text {
+        [b'b' | b't', b'o', ..]
+        | [b'a', b'b', b'o', ..]
+        | [b'b', b'e', b'l', ..]
+        | [b'b', b'r', b'o', ..]
+        | [b'c', b'o', b'n', ..]
+        | [b'f', b'i', b'l', ..]
+        | [b'h', b'i', b'd', ..]
+        | [b'h', b'o', b'r', ..]
+        | [b'k', b'e', b'e', ..]
+        | [b'l', b'e', b'f', ..]
+        | [b'l', b'o', b'c', ..]
+        | [b'n', b'o', b'a' | b's', ..]
+        | [b'r', b'i', b'g', ..]
+        | [b's', b'a', b'n', ..]
+        | [b's', b'i', b'l', ..]
+        | [b't', b'a', b'b', ..]
+        | [b'u', b'n', b's', ..]
+        | [b'v', b'e', b'r', ..] => false,
+        [first, ..] => first.is_ascii_alphabetic(),
+        [] => false,
+    }
+}
+
 /// Pure Safe Rust check for whether an Ex command line begins with `:while` or `:for`
 /// after optional whitespace, leading colons, and command modifiers.
+///
+/// Only lines outside of a loop are asked. Kept apart, it takes no register of the command loop.
+#[inline(never)]
 pub fn has_loop_cmd(mut text: &[u8]) -> bool {
     loop {
         while let Some(&b) = text.first() {
@@ -160,6 +191,9 @@ pub fn has_loop_cmd(mut text: &[u8]) -> bool {
             } else {
                 break;
             }
+        }
+        if is_no_modifier(text) {
+            break;
         }
         let length = modifier_len(text);
         if length == 0 {
