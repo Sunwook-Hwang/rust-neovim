@@ -2163,36 +2163,11 @@ pub unsafe extern "C" fn reovim_try_getdigits(cursor: *mut *mut u8, number: *mut
 
 /// # Safety
 /// `cursor` must satisfy `reovim_try_getdigits` invariants.
-pub unsafe extern "C" fn reovim_getdigits(cursor: *mut *mut u8, strict: bool, default: i64) -> i64 {
+pub unsafe extern "C" fn reovim_getdigits(cursor: *mut *mut u8, default: i64) -> i64 {
     let mut n = 0;
     // SAFETY: `cursor` obeys `reovim_try_getdigits` invariants and `n` is writable.
     let valid = unsafe { reovim_try_getdigits(cursor, &mut n) };
-    if strict && !valid {
-        std::process::abort();
-    }
     if valid { n } else { default }
-}
-
-#[inline]
-fn clamp_digits_i32(number: i64, strict: bool, default: i32) -> i32 {
-    if strict {
-        debug_assert!(i32::try_from(number).is_ok());
-    } else if i32::try_from(number).is_err() {
-        return default;
-    }
-    number as i32
-}
-
-/// # Safety
-/// `cursor` must satisfy `reovim_getdigits` invariants.
-pub unsafe extern "C" fn reovim_getdigits_int32(
-    cursor: *mut *mut u8,
-    strict: bool,
-    default: i32,
-) -> i32 {
-    // SAFETY: `cursor` obeys `reovim_getdigits` invariants.
-    let n = unsafe { reovim_getdigits(cursor, strict, i64::from(default)) };
-    clamp_digits_i32(n, strict, default)
 }
 
 /// Pure Safe Rust backslash-removal predicate (`rem_backslash`).

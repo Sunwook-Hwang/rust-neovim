@@ -380,63 +380,8 @@ struct BreakindentOptions {
     vcol: i32,
 }
 
-fn parse_briopt_decimal(bytes: &[u8], strict: bool) -> (i64, usize) {
-    let mut i = 0;
-    while bytes
-        .get(i)
-        .is_some_and(|b| b.is_ascii_whitespace() || *b == 0x0b)
-    {
-        i += 1;
-    }
-    let mut neg = false;
-    if let Some(&sign) = bytes.get(i) {
-        if sign == b'-' {
-            neg = true;
-            i += 1;
-        } else if sign == b'+' {
-            i += 1;
-        }
-    }
-    let digit_start = i;
-    let cutoff = if neg {
-        (i64::MAX as u64) + 1
-    } else {
-        i64::MAX as u64
-    };
-    let mut acc: u64 = 0;
-    let mut overflow = false;
-    while let Some(&b) = bytes.get(i) {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        let d = u64::from(b - b'0');
-        if acc > cutoff / 10 || (acc == cutoff / 10 && d > cutoff % 10) {
-            overflow = true;
-        } else {
-            acc = acc * 10 + d;
-        }
-        i += 1;
-    }
-    if i == digit_start {
-        if strict {
-            std::process::abort();
-        }
-        return (0, 0);
-    }
-    if overflow {
-        if strict {
-            std::process::abort();
-        }
-        return (0, i);
-    }
-    let val = if neg {
-        (acc as i64).wrapping_neg()
-    } else {
-        acc as i64
-    };
-    (val, i)
-}
-
+/// A number keeps its low 32 bits, as in a release build of nvim, where the assertion that `shift:` and
+/// `min:` fit is compiled out.
 fn parse_briopt_bytes(mut bytes: &[u8]) -> Option<BreakindentOptions> {
     let mut opts = BreakindentOptions {
         shift: 0,
@@ -450,26 +395,24 @@ fn parse_briopt_bytes(mut bytes: &[u8]) -> Option<BreakindentOptions> {
             && (rest.first() == Some(&b'-') && rest.get(1).is_some_and(u8::is_ascii_digit)
                 || rest.first().is_some_and(u8::is_ascii_digit))
         {
-            let (val, consumed) = parse_briopt_decimal(rest, true);
-            debug_assert!(i32::try_from(val).is_ok());
+            let (val, consumed) = reovim_base::text::getdigits_i64_bytes(rest, 0);
             opts.shift = val as i32;
             bytes = &rest[consumed..];
         } else if let Some(rest) = bytes.strip_prefix(b"min:")
             && rest.first().is_some_and(u8::is_ascii_digit)
         {
-            let (val, consumed) = parse_briopt_decimal(rest, true);
-            debug_assert!(i32::try_from(val).is_ok());
+            let (val, consumed) = reovim_base::text::getdigits_i64_bytes(rest, 0);
             opts.min = val as i32;
             bytes = &rest[consumed..];
         } else if let Some(rest) = bytes.strip_prefix(b"sbr") {
             opts.sbr = true;
             bytes = rest;
         } else if let Some(rest) = bytes.strip_prefix(b"list:") {
-            let (val, consumed) = parse_briopt_decimal(rest, false);
+            let (val, consumed) = reovim_base::text::getdigits_i64_bytes(rest, 0);
             opts.list = val as i32;
             bytes = &rest[consumed..];
         } else if let Some(rest) = bytes.strip_prefix(b"column:") {
-            let (val, consumed) = parse_briopt_decimal(rest, false);
+            let (val, consumed) = reovim_base::text::getdigits_i64_bytes(rest, 0);
             opts.vcol = val as i32;
             bytes = &rest[consumed..];
         }
@@ -732,35 +675,30 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
                 cache.list = 0;
                 column
             } else {
-                cache.indent
-                    + reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .read(reovim_state::typed_refs::win::BRIOPT_SHIFT)
+                cache
+                    .indent
+                    .wrapping_add(win.read(reovim_state::typed_refs::win::BRIOPT_SHIFT))
             };
             (indent, cache.list)
         });
-        let mut bri = indent + host::col_off2(win);
+        // The numbers of 'breakindentopt' can be any i32: like nvim, the sums wrap around.
+        let mut bri = indent.wrapping_add(host::col_off2(win));
         if listopt > 0 {
-            bri += list;
+            bri = bri.wrapping_add(list);
         }
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::BRIOPT_SBR)
         {
-            bri -= reovim_base::option_values::with_showbreak(
+            bri = bri.wrapping_sub(reovim_base::option_values::with_showbreak(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live(),
                 |text| retired::vim_strsize(text.as_ptr().cast()),
-            );
+            ));
         }
+        let widest = effective.wrapping_sub(win.read(reovim_state::typed_refs::win::BRIOPT_MIN));
         if bri < 0 {
             0
-        } else if bri
-            > effective
-                - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::BRIOPT_MIN)
-        {
-            (effective
-                - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::BRIOPT_MIN))
-            .max(0)
+        } else if bri > widest {
+            widest.max(0)
         } else {
             bri
         }

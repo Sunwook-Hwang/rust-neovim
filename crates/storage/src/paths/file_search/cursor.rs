@@ -240,7 +240,7 @@ fn parse_line_number_suffix(suffix: &[u8], localized: &[u8]) -> Option<i32> {
     rest = skip(rest);
     rest.first()
         .is_some_and(u8::is_ascii_digit)
-        .then(|| reovim_base::text::getdigits_i64_bytes(rest, false, 0).0 as i32)
+        .then(|| reovim_base::text::getdigits_i64_bytes(rest, 0).0 as i32)
 }
 
 pub unsafe fn reovim_file_search_at_cursor<S: Copy>(

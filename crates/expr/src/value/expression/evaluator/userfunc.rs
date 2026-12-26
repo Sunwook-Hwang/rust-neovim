@@ -3426,7 +3426,7 @@ function!(save_function_name,reovim_user_save_function_name,(cursor:*mut *mut u8
         let saved;
         if CStr::from_ptr(p.cast()).to_bytes().starts_with(b"<lambda>") {
             p = p.add(8);
-            crate::value::expression::text::reovim_getdigits(&mut p, false, 0);
+            crate::value::expression::text::reovim_getdigits(&mut p, 0);
             let len = p.offset_from(*cursor).max(0) as usize;
             saved = OwnedXString::from_bytes(core::slice::from_raw_parts(*cursor, len)).into_raw();
             if let Some(d) = dict.as_mut() {

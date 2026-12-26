@@ -32,7 +32,6 @@ use super::buffer::host::error;
 pub(crate) use crate::completion::reovim_putcmdline as put_command;
 pub(crate) use crate::message::reovim_msg_advance as advance_message;
 pub(crate) use crate::value::expression::text::reovim_char2cells as cells;
-pub(crate) use crate::value::expression::text::reovim_getdigits_int32 as digits;
 #[inline]
 fn composing(character: i32) -> bool {
     crate::grapheme::utf_iscomposing_first(character)
@@ -331,7 +330,7 @@ fn parse_next_digraph_entry(input: &[u8]) -> Option<DigraphParseStep> {
     if i >= input.len() || !input[i].is_ascii_digit() {
         return Some(DigraphParseStep::ExpectedNumber);
     }
-    let (code, digits) = reovim_base::text::getdigits_i64_bytes(&input[i..], false, 0);
+    let (code, digits) = reovim_base::text::getdigits_i64_bytes(&input[i..], 0);
     Some(DigraphParseStep::Entry {
         first,
         second,

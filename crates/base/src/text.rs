@@ -1475,21 +1475,20 @@ pub fn atoi(bytes: &[u8]) -> i32 {
     atol(bytes) as i32
 }
 
-/// Pure Safe Rust `getdigits` matching Neovim's signed `i64` digit parser.
-pub fn getdigits_i64_bytes(bytes: &[u8], strict: bool, default: i64) -> (i64, usize) {
+/// Pure Safe Rust `getdigits` matching Neovim's signed `i64` digit parser: `default` for a number that
+/// is no `i64`.
+pub fn getdigits_i64_bytes(bytes: &[u8], default: i64) -> (i64, usize) {
     let (val, consumed, valid) = try_getdigits_bytes(bytes);
-    if strict && !valid {
-        std::process::abort();
-    }
     (if valid { val } else { default }, consumed)
 }
 
-/// Pure Safe Rust `getdigits_int` / `getdigits_int32` matching Neovim's `i32` digit parser.
+/// Pure Safe Rust `getdigits_int` / `getdigits_int32` matching Neovim's `i32` digit parser. The number
+/// can come from the user in every caller. A `strict` one takes the low half of a number that is no
+/// `i32`, as a release build of nvim does, where the assertion on it is compiled out; the others take
+/// `default`. A number that is no `i64` is `default` for both: nvim calls `abort()` in the strict one.
 pub fn getdigits_i32_bytes(bytes: &[u8], strict: bool, default: i32) -> (i32, usize) {
-    let (n, consumed) = getdigits_i64_bytes(bytes, strict, i64::from(default));
-    if strict {
-        debug_assert!(i32::try_from(n).is_ok());
-    } else if i32::try_from(n).is_err() {
+    let (n, consumed) = getdigits_i64_bytes(bytes, i64::from(default));
+    if !strict && i32::try_from(n).is_err() {
         return (default, consumed);
     }
     (n as i32, consumed)
@@ -1569,7 +1568,7 @@ mod striequal_tests {
             getdigits_i32_bytes(b"99999999999999999999", false, 7),
             (7, 20)
         );
-        assert_eq!(getdigits_i64_bytes(b"+99!", false, 0), (99, 3));
+        assert_eq!(getdigits_i64_bytes(b"+99!", 0), (99, 3));
         assert_eq!(atol(b" \t\n\r\x0b\x0c-42abc"), -42);
         assert_eq!(atol(b"-"), 0);
         assert_eq!(atol(b"-9223372036854775809"), i64::MIN);

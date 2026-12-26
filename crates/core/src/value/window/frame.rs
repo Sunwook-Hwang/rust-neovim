@@ -2672,7 +2672,7 @@ fn parse_colorcolumns(input: &[u8], textwidth: i64, out: &mut [i32; 256]) -> Res
             return Err(());
         };
         if !skip {
-            out[count] = column - 1;
+            out[count] = column.wrapping_sub(1);
             count += 1;
         }
         if pos >= input.len() {

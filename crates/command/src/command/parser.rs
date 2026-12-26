@@ -882,7 +882,7 @@ pub(crate) fn reovim_get_address(
                 at += 1;
             }
             b'0'..=b'9' => {
-                let (number, len) = reovim_base::text::getdigits_i64_bytes(&bytes[at..], false, 0);
+                let (number, len) = reovim_base::text::getdigits_i64_bytes(&bytes[at..], 0);
                 line = number as i32;
                 at += len;
             }
