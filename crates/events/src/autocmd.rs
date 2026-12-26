@@ -281,11 +281,6 @@ crate::foundations::layout!(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
-/// `&curbuf`
-pub(crate) const CURRENT_BUFFER: *const *mut c_void = crate::startup::globals_retired::curbuf
-    .get()
-    .cast_const()
-    .cast();
 
 #[cfg(test)]
 mod tests {

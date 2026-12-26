@@ -6,7 +6,6 @@
 #![allow(non_upper_case_globals)]
 use super::{builtins, clear_matches};
 use crate::fold::has_folding;
-pub(super) use crate::startup::globals_retired::curwin;
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
 use reovim_base::typed_refs::LiveWindow;

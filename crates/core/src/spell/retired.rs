@@ -23,17 +23,6 @@ use core::{
 };
 use reovim_base::typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win};
 
-macro_rules! global_ptr {
-    (cell $fn_name:ident, $sym:ident, $ty:ty) => {
-        #[inline]
-        pub(crate) fn $fn_name() -> *mut $ty {
-            globals_retired::$sym.get().cast()
-        }
-    };
-}
-global_ptr!(cell curwin_ptr, curwin, *mut c_void);
-global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
-
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
 };

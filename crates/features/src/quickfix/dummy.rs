@@ -42,7 +42,7 @@ fn restore(start: *mut u8) {
             let mut e = Exarg::new();
             e.cmdidx = IDS[usize::from(
                 !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                 )
                 .field(reovim_state::typed_refs::win::LOCALDIR))
                 .is_null(),
@@ -74,7 +74,7 @@ pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
                 return;
             }
         }
-        if *crate::value::window::host::current_buf() != b && *field::<i32>(b, nw) == 0 {
+        if reovim_base::live_state::current_buffer_ptr() != b && *field::<i32>(b, nw) == 0 {
             let mut saved = retired::empty_ex_cleanup();
             crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup((&raw mut saved).cast());
             window::wipe_buffer(reovim_base::typed_refs::LiveBufferMut::from_raw(b), true);
@@ -123,7 +123,7 @@ pub(crate) fn load(name: &CStr, start: *mut u8, now: &mut [u8]) -> *mut c_void {
             );
             crate::storage::memline::native::check_need_swap(true);
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
             )
             .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
             let mut to_wipe = BufferNumber::NONE;
@@ -142,16 +142,16 @@ pub(crate) fn load(name: &CStr, start: *mut u8, now: &mut [u8]) -> *mut c_void {
             if read == 1
                 && !reovim_base::editor_globals::got_int()
                 && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
+                    reovim_base::live_state::current_buffer_ptr(),
                 )
                 .field(reovim_state::typed_refs::buf::FLAGS)
                     & FLAGS[1]
                     == 0
             {
                 failed = false;
-                if *crate::value::window::host::current_buf() != b {
+                if reovim_base::live_state::current_buffer_ptr() != b {
                     to_wipe = original;
-                    b = *crate::value::window::host::current_buf();
+                    b = reovim_base::live_state::current_buffer_ptr();
                 }
             }
             context::reovim_autocmd_restore(&mut saved);

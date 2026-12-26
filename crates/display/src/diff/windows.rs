@@ -125,10 +125,14 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         // Updating the folds can run the function in 'diffexpr'.
         let kept = DrawnExpression::enter(LiveWindow::from_raw(win));
-        let old = *crate::value::window::host::current_win();
-        *crate::value::window::host::current_win() = win;
+        let old = reovim_base::live_state::current_window_ptr();
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            win,
+        ));
         fold::reovim_fold_new_level();
-        *crate::value::window::host::current_win() = old;
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            old,
+        ));
 
         for (current, saved) in [
             (crate::value::window::WIN_SCROLLBIND, h.scroll),
@@ -204,7 +208,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
 pub fn reovim_ex_diffthis() {
     // SAFETY: Main-thread `:diffthis` on `curwin`.
     unsafe {
-        reovim_diff_win_options(*crate::value::window::host::current_win(), true);
+        reovim_diff_win_options(reovim_base::live_state::current_window_ptr(), true);
     }
 }
 
@@ -318,7 +322,7 @@ fn split_window() -> bool {
 pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
     // SAFETY: The current window is live on the main editor thread.
     unsafe {
-        let old = *crate::value::window::host::current_win();
+        let old = reovim_base::live_state::current_window_ptr();
         let old_window = host::curwin_live().and_then(LiveWindow::id);
         let old_buffer = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
@@ -330,14 +334,14 @@ pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
         }
         e.set_cmdidx(diff_window_host().split_command);
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
         )
         .field(reovim_state::typed_refs::win::DIFF) = 1;
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
-        if *crate::value::window::host::current_win() == old {
+        if reovim_base::live_state::current_window_ptr() == old {
             return;
         }
-        reovim_diff_win_options(*crate::value::window::host::current_win(), true);
+        reovim_diff_win_options(reovim_base::live_state::current_window_ptr(), true);
         if in_this_tab(old_window) {
             reovim_diff_win_options(old, true);
             if let Some(old_buffer) = old_buffer.get()
@@ -346,7 +350,7 @@ pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
                 let line = load::<i32>(old, crate::value::window::host::win_cursor());
                 let mapped = super::reovim_diff_get_corresponding_line(old_buffer.raw(), line);
                 *field::<i32>(
-                    *crate::value::window::host::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                     crate::value::window::host::win_cursor(),
                 ) = mapped;
             }
@@ -366,13 +370,13 @@ pub(super) fn open_patch(e: &mut ExCommand<'_>, old: *mut c_void, path: &CStr) -
         e.with_arg(&mut path.to_bytes_with_nul().to_vec(), |e| {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
         });
-        if *crate::value::window::host::current_win() == old
+        if reovim_base::live_state::current_window_ptr() == old
             || !window::control::reovim_win_valid(old)
         {
             return false;
         }
         let old_window = LiveWindow::from_raw(old).and_then(LiveWindow::id);
-        reovim_diff_win_options(*crate::value::window::host::current_win(), true);
+        reovim_diff_win_options(reovim_base::live_state::current_window_ptr(), true);
         if in_this_tab(old_window) {
             reovim_diff_win_options(old, true);
         }

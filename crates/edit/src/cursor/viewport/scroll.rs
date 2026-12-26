@@ -850,52 +850,48 @@ fn cursor_bind() {
     let want = win_read(old_window, win::CURSWANT);
     let set_want = win_read(old_window, win::SET_CURSWANT);
     let old_buffer = curbuf();
-    // SAFETY: Single-threaded editor runtime; window list, `curwin`, and visual globals are live.
-    unsafe {
-        let old_select = reovim_base::editor_globals::visual_select();
-        let old_active = reovim_base::editor_globals::visual_active();
-        reovim_base::editor_globals::set_visual_select(false);
-        reovim_base::editor_globals::set_visual_active(false);
-        let mut w_opt = crate::value::window::host::firstwin_live();
-        while let Some(win) = w_opt {
-            *crate::value::window::host::current_win() = win.as_ptr();
-            *crate::value::window::host::current_buf() = win_buf(win).as_ptr();
-            if win.raw() != old_window.raw() && win_read(win, win::CURSORBIND) != 0 {
-                let target_line = if win_read(win, win::DIFF) != 0 {
-                    super::retired::diff_get_corresponding_line(old_buffer.as_ptr(), p.line)
-                } else {
-                    p.line
-                };
-                with_cursor_mut(win, |pos| {
-                    pos.line = target_line;
-                    pos.col = p.col;
-                    pos.extra = p.extra;
-                });
-                win_write(win, win::CURSWANT, want);
-                win_write(win, win::SET_CURSWANT, set_want);
-                let restart = reovim_base::editor_globals::restart_edit();
-                reovim_base::editor_globals::set_restart_edit(1);
-                check_cursor(win);
-                if win_read(win, win::SCROLLBIND) == 0 {
-                    validate_cursor_win(win);
-                }
-                reovim_base::editor_globals::set_restart_edit(restart);
-                with_cursor_mut(win, |pos| {
-                    crate::value::marks::adjust_mb_pos(win_buf(win), pos);
-                });
-                win_redraw(win, 10);
-                if win_read(win, win::SCROLLBIND) == 0 {
-                    update_topline(win);
-                }
-                win_write(win, win::REDR_STATUS, true);
+    let old_select = reovim_base::editor_globals::visual_select();
+    let old_active = reovim_base::editor_globals::visual_active();
+    reovim_base::editor_globals::set_visual_select(false);
+    reovim_base::editor_globals::set_visual_active(false);
+    let mut w_opt = crate::value::window::host::firstwin_live();
+    while let Some(win) = w_opt {
+        reovim_base::live_state::show_window(win);
+        if win.raw() != old_window.raw() && win_read(win, win::CURSORBIND) != 0 {
+            let target_line = if win_read(win, win::DIFF) != 0 {
+                super::retired::diff_get_corresponding_line(old_buffer.as_ptr(), p.line)
+            } else {
+                p.line
+            };
+            with_cursor_mut(win, |pos| {
+                pos.line = target_line;
+                pos.col = p.col;
+                pos.extra = p.extra;
+            });
+            win_write(win, win::CURSWANT, want);
+            win_write(win, win::SET_CURSWANT, set_want);
+            let restart = reovim_base::editor_globals::restart_edit();
+            reovim_base::editor_globals::set_restart_edit(1);
+            check_cursor(win);
+            if win_read(win, win::SCROLLBIND) == 0 {
+                validate_cursor_win(win);
             }
-            w_opt = win.next();
+            reovim_base::editor_globals::set_restart_edit(restart);
+            with_cursor_mut(win, |pos| {
+                crate::value::marks::adjust_mb_pos(win_buf(win), pos);
+            });
+            win_redraw(win, 10);
+            if win_read(win, win::SCROLLBIND) == 0 {
+                update_topline(win);
+            }
+            win_write(win, win::REDR_STATUS, true);
         }
-        reovim_base::editor_globals::set_visual_select(old_select);
-        reovim_base::editor_globals::set_visual_active(old_active);
-        *crate::value::window::host::current_win() = old_window.as_ptr();
-        *crate::value::window::host::current_buf() = old_buffer.as_ptr();
+        w_opt = win.next();
     }
+    reovim_base::editor_globals::set_visual_select(old_select);
+    reovim_base::editor_globals::set_visual_active(old_active);
+    reovim_base::live_state::set_current_window(Some(old_window));
+    reovim_base::live_state::set_current_buffer(Some(old_buffer));
 }
 pub fn reovim_scrolldown_clamp() {
     down_clamp();

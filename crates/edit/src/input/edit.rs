@@ -296,8 +296,7 @@ fn current_buffer_has_type(kind: BufferTypeKind) -> bool {
 }
 
 fn buffer() -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.
-    unsafe { *crate::input::state::state_hf::buffer() as *mut u8 }
+    reovim_base::live_state::current_buffer_ptr() as *mut u8
 }
 
 /// Safe Rust replace-mode undo stack (`replace_stack`), replacing the raw

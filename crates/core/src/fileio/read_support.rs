@@ -86,13 +86,13 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
             false,
         ) != 0
             && let Some(mut cur) =
-                LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
         {
             let flags = cur.read(buf::FLAGS);
             cur.write(buf::FLAGS, flags | super::retired::BF_NOTEDITED);
         }
         apply(events()[2]);
-        if LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+        if LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
             .is_some_and(|b| b.read(buf::LISTED) != 0)
         {
             apply(events()[3]);
@@ -100,7 +100,7 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
         if reovim_upcall_feat_ex_aborting() {
             return false;
         }
-        if LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+        if LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
             .is_some_and(|b| *b.read(buf::FILETYPE) == 0)
         {
             if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
@@ -118,8 +118,10 @@ pub(super) fn move_lines(from: LiveBuffer<'_>, to: LiveBuffer<'_>) -> bool {
     let to_ptr = to.as_ptr();
     // SAFETY: `from` and `to` are live `buf_T*` references on the editor main thread.
     unsafe {
-        let saved = *crate::value::window::host::current_buf();
-        *crate::value::window::host::current_buf() = to_ptr;
+        let saved = reovim_base::live_state::current_buffer_ptr();
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+            to_ptr,
+        ));
         let mut n = 1;
         let mut ok = true;
         while n <= from.read(buf::LINES) {
@@ -134,7 +136,9 @@ pub(super) fn move_lines(from: LiveBuffer<'_>, to: LiveBuffer<'_>) -> bool {
             n += 1;
         }
         if ok {
-            *crate::value::window::host::current_buf() = from_ptr;
+            reovim_base::live_state::set_current_buffer(
+                reovim_base::typed_refs::LiveBuffer::from_raw(from_ptr),
+            );
             let mut n = from.read(buf::LINES);
             while n > 0 {
                 if reovim_ml_delete_current(n, 0) == 0 {
@@ -144,7 +148,9 @@ pub(super) fn move_lines(from: LiveBuffer<'_>, to: LiveBuffer<'_>) -> bool {
                 n -= 1;
             }
         }
-        *crate::value::window::host::current_buf() = saved;
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+            saved,
+        ));
         ok
     }
 }

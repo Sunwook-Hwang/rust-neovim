@@ -19,17 +19,6 @@ use core::{
 };
 use std::ffi::CString;
 
-macro_rules! global_ptr {
-    (cell $fn_name:ident, $sym:ident, $ty:ty) => {
-        #[inline]
-        pub(super) fn $fn_name() -> *mut $ty {
-            globals_retired::$sym.get().cast()
-        }
-    };
-}
-global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
-global_ptr!(cell curwin_ptr, curwin, *mut c_void);
-
 // File-scope statics previously owned by `tag.c`.
 
 pub(super) static MT_NAMES: [&CStr; 8] = [

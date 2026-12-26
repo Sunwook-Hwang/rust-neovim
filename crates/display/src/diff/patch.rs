@@ -127,7 +127,7 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
 pub fn reovim_ex_diffpatch(e: &mut ExCommand<'_>) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
-        let old = *crate::value::window::host::current_win();
+        let old = reovim_base::live_state::current_window_ptr();
         let (Some(orig), Some(new)) = (TempFile::new(), TempFile::new()) else {
             return;
         };
@@ -156,7 +156,7 @@ pub fn reovim_ex_diffpatch(e: &mut ExCommand<'_>) {
             return;
         }
         let fname = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
         )
         .read(reovim_state::typed_refs::buf::FNAME)
         .cast_const();

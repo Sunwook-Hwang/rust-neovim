@@ -551,12 +551,8 @@ pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdwin_buf;
 use crate::startup::globals_retired::cmdwin_old_curwin;
 use crate::startup::globals_retired::cmdwin_win;
-use crate::startup::globals_retired::curbuf;
-use crate::startup::globals_retired::curwin;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::firstbuf;
 pub(crate) use crate::startup::globals_retired::global_alist;
-pub(crate) use crate::startup::globals_retired::lastbuf;
 use crate::startup::main_retired::getout;
 fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
     let bytes = text.to_bytes();
@@ -654,14 +650,6 @@ pub mod host_fns {
         crate::value::window::WIN_CURSOR
     }
     #[inline(always)]
-    pub fn current_win() -> *mut *mut c_void {
-        super::curwin.get().cast()
-    }
-    #[inline(always)]
-    pub fn current_buf() -> *mut *mut c_void {
-        super::curbuf.get().cast()
-    }
-    #[inline(always)]
     pub fn command_win() -> *mut *mut c_void {
         super::cmdwin_win.get().cast()
     }
@@ -676,10 +664,6 @@ pub mod host_fns {
             .cast_const()
             .wrapping_byte_add(offset_of!(CmdModHeader, cmod_split))
             .cast()
-    }
-    #[inline(always)]
-    pub fn first_buffer() -> *mut *mut c_void {
-        super::firstbuf.get().cast()
     }
     #[inline(always)]
     pub fn cmdwin_old_win() -> *mut *mut c_void {

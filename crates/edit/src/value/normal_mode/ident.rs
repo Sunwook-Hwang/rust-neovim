@@ -165,7 +165,7 @@ pub unsafe fn reovim_find_ident_under_cursor(
         let mut col = 0;
         let current = cursor();
         let len = find_ident_at_pos(
-            *crate::value::normal_mode::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
             current.line,
             current.col,
             text,
@@ -278,8 +278,8 @@ pub unsafe fn reovim_find_decl(
         let found = loop {
             let mut at = cursor();
             let found = crate::search::patterns::reovim_searchit(
-                *crate::value::normal_mode::host::current_win(),
-                *crate::value::normal_mode::host::current_buf(),
+                reovim_base::live_state::current_window_ptr(),
+                reovim_base::live_state::current_buffer_ptr(),
                 &raw mut at,
                 ptr::null_mut(),
                 FORWARD,
@@ -549,7 +549,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             } else if keyword {
                 b"\\|\"\n*?["
             } else if CStr::from_ptr(load(
-                *crate::value::normal_mode::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
                 crate::value::window::BUFFER_FILETYPE,
             ))
             .to_bytes()

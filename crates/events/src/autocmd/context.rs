@@ -62,7 +62,7 @@ fn is_window(win: *mut c_void) -> bool {
 }
 /// First window in the current tab page that shows `buf`, or null (the `aucmd_prepbuf` search).
 fn window_showing(buf: *mut c_void) -> *mut c_void {
-    reovim_base::live_state::windows()
+    live_state::windows()
         .find(|win| win.buffer().is_some_and(|b| b.as_ptr() == buf))
         .map_or(ptr::null_mut(), |win| win.as_ptr())
 }
@@ -83,7 +83,7 @@ std::thread_local! {
 /// Takes the global directory and the one of the current tab page; returns the id restoring them.
 fn stash_directories() -> u64 {
     let global = editor_globals::GLOBALDIR.take();
-    let tab = reovim_base::live_state::current_tab().and_then(|tab| tab.replace_local_dir(None));
+    let tab = live_state::current_tab().and_then(|tab| tab.replace_local_dir(None));
     STASHED_DIRS.with_borrow_mut(|stash| {
         let id = stash.last().map_or(1, |last| last.id + 1);
         stash.push(StashedDirs { id, global, tab });
@@ -99,7 +99,7 @@ fn unstash_directories(id: u64) {
         Some(stash.remove(at))
     });
     if let Some(StashedDirs { global, tab, .. }) = stashed {
-        if let Some(current) = reovim_base::live_state::current_tab() {
+        if let Some(current) = live_state::current_tab() {
             current.replace_local_dir(tab);
         }
         editor_globals::GLOBALDIR.replace(global);
@@ -110,11 +110,13 @@ fn prepare(save: &mut AutoCommandSave, target: LiveBuffer<'_>) {
     let buf = target.as_ptr();
     // SAFETY: Main thread; `buf` is a live `buf_T`.
     unsafe {
-        let current = crate::autocmd::registration::WINDOW.cast_mut();
-        let current_buffer = super::CURRENT_BUFFER.cast_mut();
-        let same = buf == *current_buffer;
+        let same = buf == live_state::current_buffer_ptr();
         let mut append = true;
-        let mut win = if same { *current } else { ptr::null_mut() };
+        let mut win = if same {
+            live_state::current_window_ptr()
+        } else {
+            ptr::null_mut()
+        };
         if !same {
             win = window_showing(buf);
         }
@@ -152,7 +154,7 @@ fn prepare(save: &mut AutoCommandSave, target: LiveBuffer<'_>) {
             temporary = (*(*WINDOWS).items.add(index)).window;
             (*(*WINDOWS).items.add(index)).used = true;
         }
-        save.window_handle = *field::<i32>(*current, WINDOW[0]);
+        save.window_handle = *field::<i32>(live_state::current_window_ptr(), WINDOW[0]);
         save.previous_window = live_state::previous_window().map_or(0, LiveWindow::handle);
         if let Some(buffer) = live_state::current_buffer()
             && buffer.has_type(BufferTypeKind::Prompt)
@@ -161,7 +163,7 @@ fn prepare(save: &mut AutoCommandSave, target: LiveBuffer<'_>) {
         }
         if !win.is_null() {
             save.window_index = -1;
-            *current = win;
+            live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(win));
         } else {
             save.window_index = index as i32;
             if let Some(mut window) = LiveWindowMut::from_raw(temporary) {
@@ -196,10 +198,12 @@ fn prepare(save: &mut AutoCommandSave, target: LiveBuffer<'_>) {
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             reovim_base::option_values::AUTOCHDIR.set(acd);
             dispatch::reovim_autocmd_unblock();
-            *current = temporary;
+            live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+                temporary,
+            ));
         }
-        *current_buffer = buf;
-        save.new_window = *field::<i32>(*current, WINDOW[0]);
+        live_state::set_current_buffer(Some(target));
+        save.new_window = *field::<i32>(live_state::current_window_ptr(), WINDOW[0]);
         save.buffer = BufferNumber::of(target);
         save.visual = reovim_base::editor_globals::visual_active();
         if !same {
@@ -220,16 +224,14 @@ fn restore(save: &mut AutoCommandSave) {
     }
     // SAFETY: Main thread; `save` names no window, or the temporary one that is in use.
     unsafe {
-        let current = crate::autocmd::registration::WINDOW.cast_mut();
-        let buffer = super::CURRENT_BUFFER.cast_mut();
         if save.window_index >= 0 {
             let temporary = (*(*WINDOWS).items.add(save.window_index as usize)).window;
             dispatch::reovim_autocmd_block();
-            if *current != temporary {
+            if live_state::current_window_ptr() != temporary {
                 let owner =
                     TabpageId::all().find(|tab| tab.windows().any(|w| w.as_ptr() == temporary));
                 if let Some(tab) = owner {
-                    if Some(tab) != reovim_base::live_state::current_tab() {
+                    if Some(tab) != live_state::current_tab() {
                         super::retired::goto_tabpage_tp(Some(tab), true, true);
                     }
                     super::retired::win_goto(reovim_base::typed_refs::LiveWindow::from_raw(
@@ -239,15 +241,25 @@ fn restore(save: &mut AutoCommandSave) {
                 // It does not go there while the text is locked or an exception is pending. The
                 // window that is taken out below is the temporary one all the same: nvim takes the
                 // current one out then, a window of the user.
-                *current = temporary;
-                *buffer = *field::<*mut c_void>(temporary, crate::autocmd::engine::WINDOW[0]);
+                live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+                    temporary,
+                ));
+                live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+                    *field::<*mut c_void>(temporary, crate::autocmd::engine::WINDOW[0]),
+                ));
             }
-            *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
-            if let Some(id) = LiveWindow::from_raw(*current).and_then(LiveWindow::id) {
+            *field::<i32>(live_state::current_buffer_ptr(), engine::BUFFER[4]) -= 1;
+            if let Some(id) =
+                LiveWindow::from_raw(live_state::current_window_ptr()).and_then(LiveWindow::id)
+            {
                 super::retired::win_remove(id, None);
             }
-            reovim_base::window_store::unlist_handle(*field::<i32>(*current, WINDOW[0]));
-            if let Some(grid) = LiveWindow::from_raw(*current).map(LiveWindow::grid)
+            reovim_base::window_store::unlist_handle(*field::<i32>(
+                live_state::current_window_ptr(),
+                WINDOW[0],
+            ));
+            if let Some(grid) =
+                LiveWindow::from_raw(live_state::current_window_ptr()).map(LiveWindow::grid)
                 && grid.has_cells()
             {
                 super::retired::ui_comp_remove_grid(grid);
@@ -255,20 +267,27 @@ fn restore(save: &mut AutoCommandSave) {
                 grid.free_cells();
             }
             (*(*WINDOWS).items.add(save.window_index as usize)).used = false;
-            if let Some(tab) = reovim_base::live_state::current_tab()
+            if let Some(tab) = live_state::current_tab()
                 && !super::retired::valid_tabpage_win(tab)
             {
                 super::retired::close_tabpage(tab);
             }
             dispatch::reovim_autocmd_unblock();
             let saved = super::retired::win_find_by_handle(save.window_handle);
-            *current = if saved.is_null() {
-                live_state::first_window().map_or(ptr::null_mut(), LiveWindow::as_ptr)
-            } else {
-                saved
-            };
-            *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
-            super::retired::entering_window(LiveWindow::from_raw(*current));
+            live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+                if saved.is_null() {
+                    live_state::first_window().map_or(ptr::null_mut(), LiveWindow::as_ptr)
+                } else {
+                    saved
+                },
+            ));
+            live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+                *field::<*mut c_void>(
+                    live_state::current_window_ptr(),
+                    crate::autocmd::engine::WINDOW[0],
+                ),
+            ));
+            super::retired::entering_window(LiveWindow::from_raw(live_state::current_window_ptr()));
             if let Some(mut buffer) = live_state::current_buffer_mut()
                 && buffer.as_ref().has_type(BufferTypeKind::Prompt)
             {
@@ -286,32 +305,50 @@ fn restore(save: &mut AutoCommandSave) {
             unstash_directories(save.directories);
             reovim_base::editor_globals::set_visual_active(save.visual);
             super::retired::check_cursor(crate::value::window::host::curwin());
-            let lines = *field::<i32>(*buffer, BUFFER[3]);
-            if *field::<i32>(*current, WINDOW[4]) > lines {
-                *field::<i32>(*current, WINDOW[4]) = lines;
-                *field::<i32>(*current, WINDOW[5]) = 0;
+            let lines = *field::<i32>(live_state::current_buffer_ptr(), BUFFER[3]);
+            if *field::<i32>(live_state::current_window_ptr(), WINDOW[4]) > lines {
+                *field::<i32>(live_state::current_window_ptr(), WINDOW[4]) = lines;
+                *field::<i32>(live_state::current_window_ptr(), WINDOW[5]) = 0;
             }
         } else {
             let saved = super::retired::win_find_by_handle(save.window_handle);
             if !saved.is_null() {
-                if *field::<i32>(*current, WINDOW[0]) == save.new_window
-                    && !save.buffer.names(LiveBuffer::from_raw(*buffer))
+                if *field::<i32>(live_state::current_window_ptr(), WINDOW[0]) == save.new_window
+                    && !save
+                        .buffer
+                        .names(LiveBuffer::from_raw(live_state::current_buffer_ptr()))
                     && let Some(prepared) = save.buffer.get().filter(|b| b.is_loaded())
                 {
                     let prepared = prepared.as_ptr();
-                    let syntax = field::<*mut c_void>(*current, WINDOW[1]);
-                    if *syntax == (*buffer).cast::<u8>().add(BUFFER[1]).cast() {
+                    let syntax = field::<*mut c_void>(live_state::current_window_ptr(), WINDOW[1]);
+                    if *syntax
+                        == (live_state::current_buffer_ptr())
+                            .cast::<u8>()
+                            .add(BUFFER[1])
+                            .cast()
+                    {
                         *syntax = prepared.cast::<u8>().add(BUFFER[1]).cast();
                     }
-                    *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
-                    *buffer = prepared;
-                    if let Some(mut window) = LiveWindowMut::from_raw(*current) {
+                    *field::<i32>(live_state::current_buffer_ptr(), engine::BUFFER[4]) -= 1;
+                    live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+                        prepared,
+                    ));
+                    if let Some(mut window) =
+                        LiveWindowMut::from_raw(live_state::current_window_ptr())
+                    {
                         window.set_buffer(BufferRef::from_raw(prepared));
                     }
-                    *field::<i32>(*buffer, engine::BUFFER[4]) += 1;
+                    *field::<i32>(live_state::current_buffer_ptr(), engine::BUFFER[4]) += 1;
                 }
-                *current = saved;
-                *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
+                live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+                    saved,
+                ));
+                live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+                    *field::<*mut c_void>(
+                        live_state::current_window_ptr(),
+                        crate::autocmd::engine::WINDOW[0],
+                    ),
+                ));
                 live_state::set_previous_window(
                     LiveWindow::from_raw(super::retired::win_find_by_handle(save.previous_window))
                         .and_then(LiveWindow::id),
@@ -324,7 +361,7 @@ fn restore(save: &mut AutoCommandSave) {
         super::retired::check_cursor(crate::value::window::host::curwin());
         if reovim_base::editor_globals::visual_active() {
             let mut visual = reovim_base::editor_globals::VISUAL.get();
-            super::retired::check_pos(*buffer, &mut visual);
+            super::retired::check_pos(live_state::current_buffer_ptr(), &mut visual);
             reovim_base::editor_globals::VISUAL.set(visual);
         }
     }
@@ -344,22 +381,20 @@ fn all(command: &crate::value::abi_types::Exarg) {
             };
         let mut result = 1;
         let mut did = false;
-        let mut cur_buf = LiveBuffer::from_raw(*BUFFERS);
+        let mut cur_buf = LiveBuffer::from_raw(live_state::first_buffer_ptr());
         let mut save = AutoCommandSave::default();
         while let Some(live_buf) = cur_buf {
             let buf = live_buf.as_ptr();
-            if live_buf.is_loaded() && buf != *super::CURRENT_BUFFER {
+            if live_buf.is_loaded() && buf != live_state::current_buffer_ptr() {
                 prepare(&mut save, live_buf);
                 let id = BufferNumber::of(live_buf);
                 result = dispatch::reovim_autocmd_do(arg, false, &mut did);
                 if modelines && did {
-                    super::retired::do_modelines(
-                        if is_window(*crate::autocmd::registration::WINDOW) {
-                            MODELINE_NO_WINDOW
-                        } else {
-                            0
-                        },
-                    );
+                    super::retired::do_modelines(if is_window(live_state::current_window_ptr()) {
+                        MODELINE_NO_WINDOW
+                    } else {
+                        0
+                    });
                 }
                 restore(&mut save);
                 if result == 0 || !id.is_live() {
@@ -546,11 +581,6 @@ pub fn is_aucmd_win(win: *mut c_void) -> bool {
 /// `&aucmd_win_vec`
 pub(crate) const WINDOWS: *mut Windows =
     crate::startup::globals_retired::aucmd_win_vec.get().cast();
-/// `&firstbuf`
-pub(crate) const BUFFERS: *const *mut c_void = crate::startup::globals_retired::firstbuf
-    .get()
-    .cast_const()
-    .cast();
 /// `{offsetof(buf_T, b_prompt_insert), offsetof(buf_T, b_s), offsetof(buf_T, b_ml.ml_mfp), offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)}`
 pub(crate) const BUFFER: [usize; 5] = [
     reovim_base::typed_refs::buf::PROMPT_INSERT.offset(),

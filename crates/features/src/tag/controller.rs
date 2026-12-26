@@ -196,7 +196,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
         let (mut index, length) = window.with_tags(|tags| (tags.index() as i32, tags.len() as i32));
         let mut current = 0;
         let mut number = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
         )
         .field(reovim_state::typed_refs::buf::NUMBER);
         let old_index = index;
@@ -295,25 +295,25 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                                 break 'done;
                             }
                             (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                *crate::value::window::host::current_win(),
+                                reovim_base::live_state::current_window_ptr(),
                             )
                             .field(reovim_state::typed_refs::win::CURSOR))
                             .line = saved.position.line;
                         } else {
                             crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
                             (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                *crate::value::window::host::current_win(),
+                                reovim_base::live_state::current_window_ptr(),
                             )
                             .field(reovim_state::typed_refs::win::CURSOR))
                             .line = saved.position.line;
                         }
                         (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                            *crate::value::window::host::current_win(),
+                            reovim_base::live_state::current_window_ptr(),
                         )
                         .field(reovim_state::typed_refs::win::CURSOR))
                         .col = saved.position.col;
                         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                            *crate::value::window::host::current_win(),
+                            reovim_base::live_state::current_window_ptr(),
                         )
                         .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
                         if reovim_base::editor_globals::JOP_FLAGS.get() & VIEW_FLAG != 0 {
@@ -379,7 +379,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                             skip_message = true;
                             current = 0;
                             number = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                                *crate::value::window::host::current_buf(),
+                                reovim_base::live_state::current_buffer_ptr(),
                             )
                             .field(reovim_state::typed_refs::buf::NUMBER);
                         }
@@ -416,7 +416,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
             }
             if number
                 != *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
+                    reovim_base::live_state::current_buffer_ptr(),
                 )
                 .field(reovim_state::typed_refs::buf::NUMBER)
             {

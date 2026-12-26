@@ -41,7 +41,7 @@ fn select_other(e: &Exarg) -> Option<usize> {
                 let Some(buf) = buf else {
                     continue;
                 };
-                if buf.as_ptr() == *crate::value::window::host::current_buf() {
+                if buf.as_ptr() == reovim_base::live_state::current_buffer_ptr() {
                     continue;
                 }
                 if e.cmdidx == commands.put
@@ -83,7 +83,7 @@ fn select_other(e: &Exarg) -> Option<usize> {
             (commands.error)(102, bytes);
             return None;
         }
-        if buf == *crate::value::window::host::current_buf() {
+        if buf == reovim_base::live_state::current_buffer_ptr() {
             return None;
         }
         let other = BufferRef::from_raw(buf.cast()).and_then(current_slot);
@@ -188,12 +188,12 @@ pub fn reovim_ex_diffgetput(e: &mut ExCommand<'_>) {
             (current, other)
         };
         if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
         )
         .read(reovim_state::typed_refs::buf::CHANGED)
             == 0
         {
-            notify::reovim_change_warning(*crate::value::window::host::current_buf(), 0);
+            notify::reovim_change_warning(reovim_base::live_state::current_buffer_ptr(), 0);
             if current_buffer_slot() != Some(to) {
                 (commands.error)(787, b"");
                 finish();
@@ -230,7 +230,7 @@ pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
         let mut e = Exarg::new();
         e.cmdidx = if put { h.put } else { h.get };
         e.line1 = load(
-            *crate::value::window::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
             crate::value::window::host::win_cursor(),
         );
         e.line2 = e.line1;

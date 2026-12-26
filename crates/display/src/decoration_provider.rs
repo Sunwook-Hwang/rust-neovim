@@ -253,7 +253,6 @@ pub use crate::value::abi_types::SyncWrap;
 
 // `reovim_message_core_host` is defined in `message::retired`; this is the one
 // re-export the rest of the crate names it through.
-pub use crate::startup::globals_retired::curbuf;
 
 /// Heap-pinned `Provider` slot so `*mut Provider` handles returned by `get_decor_provider`
 /// stay at a stable address even if Lua callbacks reentrantly grow the outer `Vec`.

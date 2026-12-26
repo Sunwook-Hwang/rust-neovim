@@ -226,12 +226,14 @@ fn create_global(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, e: &mut
 
 /// RAII guard that temporarily switches `curbuf` and restores it on drop/unwind.
 struct CurbufGuard {
-    saved: Option<reovim_state::typed_refs::BufferRef>,
+    saved: reovim_base::buffer_store::BufferNumber,
 }
 
 impl CurbufGuard {
-    fn switch(buf: reovim_state::typed_refs::BufferRef) -> Self {
-        let saved = crate::value::window::host::curbuf_live().map(|b| b.raw());
+    fn switch(buf: reovim_state::typed_refs::LiveBuffer<'_>) -> Self {
+        let saved = reovim_base::buffer_store::BufferNumber::of_opt(
+            crate::value::window::host::curbuf_live(),
+        );
         crate::value::window::host::set_current_buffer(Some(buf));
         Self { saved }
     }
@@ -239,7 +241,7 @@ impl CurbufGuard {
 
 impl Drop for CurbufGuard {
     fn drop(&mut self) {
-        crate::value::window::host::set_current_buffer(self.saved);
+        crate::value::window::host::set_current_buffer(self.saved.get());
     }
 }
 
@@ -250,7 +252,7 @@ fn create_buffer(id: u64, bid: i32, name: &[u8], cmd: Object, o: &mut UserOption
     if e.kind != -1 {
         return;
     }
-    let _guard = CurbufGuard::switch(b.raw());
+    let _guard = CurbufGuard::switch(b);
     create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
 }
 

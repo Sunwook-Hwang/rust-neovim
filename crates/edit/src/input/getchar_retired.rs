@@ -201,13 +201,6 @@ pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
 pub mod buffer_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn current_window() -> *const *mut c_void {
-        (crate::startup::globals_retired::curwin
-            .get()
-            .cast::<*mut c_void>())
-        .cast_const()
-    }
-    #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 4] {
         [-13821, -22777, -22776, -25853]
     }

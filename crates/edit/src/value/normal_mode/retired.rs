@@ -1485,7 +1485,6 @@ static SHOWCMD_IGNORED: [i32; 23] = [
 /// `normal_events` of normal.c.
 static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
     crate::value::normal_events::NormalEvents {
-        last_window: globals::last_cursormoved_win.get().cast(),
         changedtick: 224,
         last_tick: 248,
         modified_pending: 212,
@@ -1689,20 +1688,12 @@ pub(crate) mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn current_buf() -> *mut *mut c_void {
-        globals::curbuf.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn keys() -> *const i32 {
         (&raw const KEYS).cast()
     }
     #[inline(always)]
     pub(crate) fn fdo_ids() -> *const i32 {
         (&raw const FDO_IDS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_win() -> *mut *mut c_void {
-        globals::curwin.get().cast()
     }
     #[inline(always)]
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {

@@ -379,7 +379,9 @@ pub fn ex_match(e: &mut ExCommand<'_>) {
     // `Exarg` on the main editor thread; nothing writes to the argument, and every offset
     // passed back as a pointer is at most its length.
     unsafe {
-        let mut curwin = WindowRef::from_raw_unchecked(*current_window()).as_live_mut();
+        let mut curwin =
+            WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr())
+                .as_live_mut();
         if e.skip == 0 {
             match_delete(&mut curwin, id, false);
         }

@@ -21,8 +21,6 @@ use std::borrow::Cow;
 type Terminal = *mut c_void;
 
 use crate::startup::globals_retired as globals;
-/// `&curbuf`
-const CURBUF: *mut *mut c_void = globals::curbuf.get().cast();
 /// `&main_loop`
 const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};

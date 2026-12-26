@@ -346,7 +346,9 @@ pub unsafe fn reovim_do_ecmd(
                             cur_win
                                 .as_live_mut()
                                 .set_buffer(BufferRef::from_raw(buffer));
-                            *super::ranges::buffer() = buffer;
+                            reovim_base::live_state::set_current_buffer(
+                                reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                            );
                             let buf_ref = BufferRef::from_raw_unchecked(buffer);
                             buf_ref.write(buf::WINDOWS, buf_ref.read(buf::WINDOWS) + 1);
                             if !old_buffer && let Some(command) = e.as_ref() {

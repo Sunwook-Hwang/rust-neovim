@@ -58,9 +58,7 @@ pub fn reovim_ins_redraw(ready: bool) {
             }
             cursor_want();
             super::controller::reovim_ins_apply_autocmds(EVENTS[0]);
-            *crate::startup::globals_retired::last_cursormoved_win
-                .get()
-                .cast::<*mut c_void>() = live_state::current_window_ptr();
+            live_state::note_cursormoved_window(live_state::current_window());
             reovim_base::editor_globals::LAST_CURSORMOVED.set(cursor());
         }
         for (index, &tick_field) in TICK_FIELDS.iter().enumerate() {

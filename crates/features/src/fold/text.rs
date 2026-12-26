@@ -277,16 +277,18 @@ pub fn get_text(
             );
             retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
             if !state.error {
-                let current = super::host::current().cast_mut();
-                let saved_window = *current;
+                let saved_window = reovim_base::live_state::current_window_ptr();
                 let saved_context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
-                *current = w;
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast::<*mut c_void>() =
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::BUFFER)
-                        .cast();
+                reovim_base::live_state::set_current_window(
+                    reovim_base::typed_refs::LiveWindow::from_raw(w),
+                );
+                reovim_base::live_state::set_current_buffer(
+                    reovim_base::typed_refs::LiveBuffer::from_raw(
+                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                            .field(reovim_state::typed_refs::win::BUFFER)
+                            .cast(),
+                    ),
+                );
                 reovim_base::editor_globals::CURRENT_SCRIPT
                     .set(*field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT));
                 reovim_base::editor_globals::add_emsg_off(1);
@@ -324,13 +326,16 @@ pub fn get_text(
                 if result.is_null() || reovim_base::editor_globals::did_emsg() != 0 {
                     retired::update_text_state(|s| s.error = true);
                 }
-                *current = saved_window;
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast::<*mut c_void>() =
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
-                        .field(reovim_state::typed_refs::win::BUFFER)
-                        .cast();
+                reovim_base::live_state::set_current_window(
+                    reovim_base::typed_refs::LiveWindow::from_raw(saved_window),
+                );
+                reovim_base::live_state::set_current_buffer(
+                    reovim_base::typed_refs::LiveBuffer::from_raw(
+                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(saved_window)
+                            .field(reovim_state::typed_refs::win::BUFFER)
+                            .cast(),
+                    ),
+                );
                 reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_context);
             }
             retired::update_text_state(|s| {

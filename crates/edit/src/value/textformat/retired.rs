@@ -66,14 +66,6 @@ pub(super) use crate::options::option_retired::c_was_set_insecurely as was_set_i
 pub(super) use crate::value::textobject_retired::startPS;
 
 #[inline]
-pub(super) fn curbuf() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-#[inline]
-pub(super) fn curwin() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin.get().cast()
-}
-#[inline]
 pub(super) fn cmdwin_buf() -> *mut *mut c_void {
     crate::startup::globals_retired::cmdwin_buf.get().cast()
 }

@@ -319,9 +319,9 @@ pub(super) fn reovim_qf_display_jump(
             return;
         }
         let scroll = reovim_base::editor_globals::msg_scroll();
-        if (*crate::value::window::host::current_buf()).cast_const() == old
+        if (reovim_base::live_state::current_buffer_ptr()).cast_const() == old
             && (*field::<crate::value::mbyte::Position>(
-                *crate::value::window::host::current_win(),
+                reovim_base::live_state::current_window_ptr(),
                 crate::value::window::host::win_cursor(),
             ))
             .line

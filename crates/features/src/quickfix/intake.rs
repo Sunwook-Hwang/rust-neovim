@@ -148,7 +148,7 @@ pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
             );
         }
         let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
         )
         .field(reovim_state::typed_refs::buf::MAKEENCODING);
         let makeencoding = reovim_base::option_values::MAKEENCODING.read();
@@ -192,7 +192,7 @@ fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::Buffer
     // SAFETY: Caller guarantees `e` and `e.arg` are valid on the editor main thread.
     unsafe {
         let b = match parse_buffer_arg(e.arg()) {
-            BufferArgTarget::Current => *crate::value::window::host::current_buf(),
+            BufferArgTarget::Current => reovim_base::live_state::current_buffer_ptr(),
             BufferArgTarget::Number(nr) => window::reovim_buflist_findnr(nr),
             BufferArgTarget::Invalid => ptr::null_mut(),
         };
@@ -267,10 +267,10 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
             s.with_current(|l| l.bump_changed());
         }
         let id = s.current_id();
-        let previous = *crate::value::window::host::current_buf();
+        let previous = reovim_base::live_state::current_buffer_ptr();
         if name(e.cmdidx, 1).is_some() {
             apply(e.cmdidx, 1, true, true);
-            if *crate::value::window::host::current_buf() != previous {
+            if reovim_base::live_state::current_buffer_ptr() != previous {
                 result = 0;
             }
         }

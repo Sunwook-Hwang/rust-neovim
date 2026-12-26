@@ -5,7 +5,8 @@
 use crate::SyncCell;
 use crate::arglist::ArgList;
 use core::cell::Cell;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64};
 
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
@@ -100,21 +101,21 @@ pub static cmdwin_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
-pub static curbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
+pub static curbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 #[unsafe(no_mangle)]
-pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
+pub static curwin: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static display_tick: AtomicU64 = AtomicU64::new(0);
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
+pub static firstbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static global_alist: SyncCell<ArgList> = SyncCell::new(ArgList::new(0, 0));
 pub static highlight_attr: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static highlight_attr_last: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static hl_attr_active: SyncCell<MutPtr> = SyncCell::new(MutPtr(highlight_attr.get().cast()));
-pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
+pub static last_cursormoved_win: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+pub static lastbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
 pub static msg_list: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

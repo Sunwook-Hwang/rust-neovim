@@ -768,7 +768,8 @@ pub(super) unsafe fn reovim_winline_viewport(
             line.virtual_column = column;
             out.position = text.add(next);
             let current_win =
-                WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live();
+                WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr())
+                    .as_live();
             let visual_active = reovim_base::editor_globals::visual_active();
             if column < start
                 && (live_win.read(win_fields::CURSORCOLUMN) != 0
@@ -875,7 +876,7 @@ pub(super) fn reovim_winline_highlights(
         if live_win.read(win_fields::CURSORLINE) != 0
             && flags != CURSORLINE_NUMBER_FLAG
             && n == live_win.read(win_fields::CURSORLINE_ROW)
-            && !(w == *crate::value::window::host::current_win() && visual_active)
+            && !(w == reovim_base::live_state::current_window_ptr() && visual_active)
         {
             out.cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
             if !out.cursorline_screen {
@@ -1621,7 +1622,7 @@ pub(super) fn kernel_conceal(
         // Most characters ask for no concealing: that is known without a look at the window.
         if (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
             && level > 0
-            && (w != *crate::value::window::host::current_win()
+            && (w != reovim_base::live_state::current_window_ptr()
                 || line.line != live_win.read(win_fields::CURSOR).line
                 || crate::screen::conceal_cursor_line(live_win))
             && !(in_visual_area

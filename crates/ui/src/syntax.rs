@@ -115,31 +115,18 @@ pub(crate) mod syn_hf {
         crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
     }
     /// RAII guard that temporarily switches `curwin` and `curbuf` and restores both on drop.
-    pub(crate) struct TempCurwinGuard {
-        saved_win: *mut c_void,
-        saved_buf: *mut c_void,
-    }
+    pub(crate) struct TempCurwinGuard(reovim_base::live_state::SavedView);
     impl TempCurwinGuard {
-        fn set_pair(win: *mut c_void, buf: *mut c_void) {
-            // SAFETY: `curwin` and `curbuf` are main-thread `SyncCell<Align8<8>>` slots holding
-            // live window/buffer pointers.
-            unsafe {
-                *globals_retired::curwin.get().cast::<*mut c_void>() = win;
-                *globals_retired::curbuf.get().cast::<*mut c_void>() = buf;
-            }
-        }
-        pub(crate) fn enter(win: *mut c_void, buf: *mut c_void) -> Self {
-            let guard = Self {
-                saved_win: curwin(),
-                saved_buf: curbuf(),
-            };
-            Self::set_pair(win, buf);
+        pub(crate) fn enter(win: LiveWindow<'_>, buf: LiveBuffer<'_>) -> Self {
+            let guard = Self(reovim_base::live_state::SavedView::current());
+            reovim_base::live_state::set_current_window(Some(win));
+            reovim_base::live_state::set_current_buffer(Some(buf));
             guard
         }
     }
     impl Drop for TempCurwinGuard {
         fn drop(&mut self) {
-            Self::set_pair(self.saved_win, self.saved_buf);
+            self.0.restore();
         }
     }
     #[inline(always)]
@@ -2538,7 +2525,6 @@ fn compute_sync_start_line(start_line: i32, sync_minlines: i32, sync_maxlines: i
     }
 }
 fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum: Option<i32>) {
-    let win_ptr = window.as_ptr();
     let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.buffer()));
     let key = block_key(syn_block);
     let (sync_minlines, sync_maxlines, sync_flags, sync_id) =
@@ -2551,7 +2537,7 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
     start_line = compute_sync_start_line(start_line, sync_minlines, sync_maxlines);
     with_rt_mut(|rt| rt.current_lnum = start_line);
     if sync_flags & 1 != 0 {
-        let _curwin_guard = syn_hf::TempCurwinGuard::enter(win_ptr, syn_buf.as_ptr());
+        let _curwin_guard = syn_hf::TempCurwinGuard::enter(window.as_ref(), syn_buf);
         while start_line > 1 {
             let curbuf = crate::value::window::host::curbuf_live().expect("live curbuf");
             if !with_buf_line(curbuf, start_line - 1, |line| line.ends_with(b"\\")) {

@@ -257,14 +257,6 @@ c_entry!("get_global_marks", entry_get_global_marks, (l: *mut List) -> (), super
 pub mod host_retired {
     use super::*;
     #[inline(always)]
-    pub fn current_buf() -> *mut *mut c_void {
-        globals::curbuf.get().cast()
-    }
-    #[inline(always)]
-    pub fn current_win() -> *mut *mut c_void {
-        globals::curwin.get().cast()
-    }
-    #[inline(always)]
     pub fn global_marks() -> *mut ExtendedMark {
         globals::namedfm.get().cast()
     }

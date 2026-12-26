@@ -126,7 +126,7 @@ builtin!(termopen, (args, ret, _data), {
 });
 builtin!(last_buffer_nr, (_args, ret, _data), {
     let mut number = 0;
-    let mut buffer = *retired::first_buffer();
+    let mut buffer = reovim_base::live_state::first_buffer_ptr();
     while !buffer.is_null() {
         number = number.max(*buffer.byte_add(retired::B_FNUM).cast::<i32>());
         buffer = *buffer.byte_add(retired::B_NEXT).cast::<*mut c_void>();

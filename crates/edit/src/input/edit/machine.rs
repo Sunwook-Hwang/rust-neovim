@@ -240,7 +240,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             return 0;
         }
         if !reovim_base::editor_globals::arrow_used() {
-            *(*crate::input::buffer::buffer_hf::current_window())
+            *(reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::SET_WANT_OFFSET)
                 .cast::<bool>() = true;
@@ -263,23 +263,23 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             (*s).pending_command = 0;
         }
         if *super::buffer().add(MODIFIED_OFFSET).cast::<bool>()
-            && *(*crate::input::buffer::buffer_hf::current_window())
+            && *(reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(WRAP_OFFSET)
                 .cast::<i32>()
                 != 0
-            && *(*crate::input::buffer::buffer_hf::current_window())
+            && *(reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(SMOOTH_OFFSET)
                 .cast::<i32>()
                 == 0
             && !(*s).did_backspace
-            && *(*crate::input::buffer::buffer_hf::current_window())
+            && *(reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::TOP_LINE_OFFSET)
                 .cast::<i32>()
                 == (*s).old_top_line
-            && *(*crate::input::buffer::buffer_hf::current_window())
+            && *(reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                 .cast::<i32>()
@@ -308,30 +308,30 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                     crate::cursor::curwin(),
                     reovim_state::typed_refs::win::WROW,
                 )) == i64::from(
-                    *(*crate::input::buffer::buffer_hf::current_window())
+                    *(reovim_base::live_state::current_window_ptr())
                         .cast::<u8>()
                         .add(HEIGHT_OFFSET)
                         .cast::<i32>()
                         - 1,
                 ) - crate::cursor::curwin().scrolloff()
                 && (cursor().line
-                    != *(*crate::input::buffer::buffer_hf::current_window())
+                    != *(reovim_base::live_state::current_window_ptr())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_LINE_OFFSET)
                         .cast::<i32>()
-                    || *(*crate::input::buffer::buffer_hf::current_window())
+                    || *(reovim_base::live_state::current_window_ptr())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                         .cast::<i32>()
                         > 0)
             {
-                if *(*crate::input::buffer::buffer_hf::current_window())
+                if *(reovim_base::live_state::current_window_ptr())
                     .cast::<u8>()
                     .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                     .cast::<i32>()
                     > 0
                 {
-                    *(*crate::input::buffer::buffer_hf::current_window())
+                    *(reovim_base::live_state::current_window_ptr())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                         .cast::<i32>() -= 1;
@@ -359,7 +359,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
         }
         super::redraw::reovim_ins_redraw(true);
-        if *(*crate::input::buffer::buffer_hf::current_window())
+        if *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(SCROLLBIND_OFFSET)
             .cast::<i32>()
@@ -367,7 +367,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
         {
             scrollbind(true);
         }
-        if *(*crate::input::buffer::buffer_hf::current_window())
+        if *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(CURSORBIND_OFFSET)
             .cast::<i32>()
@@ -378,11 +378,11 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
         if (*s).count <= 1 {
             crate::input::edit::redraw::cursor_want();
         }
-        (*s).old_top_line = *(*crate::input::buffer::buffer_hf::current_window())
+        (*s).old_top_line = *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(crate::input::edit::movement::TOP_LINE_OFFSET)
             .cast::<i32>();
-        (*s).old_top_fill = *(*crate::input::buffer::buffer_hf::current_window())
+        (*s).old_top_fill = *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(crate::input::edit::movement::TOP_FILL_OFFSET)
             .cast::<i32>();

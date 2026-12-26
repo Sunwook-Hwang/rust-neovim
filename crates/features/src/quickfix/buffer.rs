@@ -36,21 +36,24 @@ pub(super) fn reovim_qf_buffer_title(list: Option<&ListHandle>) {
 pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
     // SAFETY: Caller passes a valid `win_T*` and restores `curwin`/`curbuf` before returning.
     unsafe {
-        let old = *crate::value::window::host::current_win();
-        *crate::value::window::host::current_win() = w;
-        *crate::value::window::host::current_buf() =
+        let old = reovim_base::live_state::current_window_ptr();
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            w,
+        ));
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::BUFFER)
-                .cast();
+                .cast(),
+        ));
         let pos = field::<Position>(
-            *crate::value::window::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
             crate::value::window::host::win_cursor(),
         );
         (*pos).line = n;
         (*pos).col = 0;
         (*pos).extra = 0;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
         )
         .field(reovim_state::typed_refs::win::CURSWANT) = 0;
         crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
@@ -61,16 +64,19 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
             10,
         );
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
         )
         .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
-        *crate::value::window::host::current_win() = old;
-        *crate::value::window::host::current_buf() =
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            old,
+        ));
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
+                reovim_base::live_state::current_window_ptr(),
             )
             .field(reovim_state::typed_refs::win::BUFFER)
-            .cast();
+            .cast(),
+        ));
     }
 }
 /// Shows the current entry of `s` in its window; false without a window.
@@ -90,7 +96,7 @@ pub(crate) fn reovim_qf_buffer_position(s: &Stack, old: i32) -> bool {
 }
 /// Gives each window that shows `s` the title of its current list.
 pub(crate) fn reovim_qf_buffer_titles(s: &Stack) {
-    use crate::value::window::host;
+    use reovim_base::live_state;
     let list = s.current_place();
     let shown: Vec<WindowId> = retired::all_tab_windows()
         .filter(|&w| properties::reovim_qf_is_window(w, s))
@@ -100,17 +106,17 @@ pub(crate) fn reovim_qf_buffer_titles(s: &Stack) {
         let Some(w) = window.live() else {
             continue;
         };
-        let saved = host::curwin_id();
-        host::set_current_win(w.as_ptr());
+        let saved = live_state::current_window().and_then(LiveWindow::id);
+        live_state::set_current_window(Some(w));
         reovim_qf_buffer_title(list.as_ref());
-        if host::curwin_id() != Some(window) {
+        if live_state::current_window().and_then(LiveWindow::id) != Some(window) {
             continue;
         }
         if let Some(saved) = saved.and_then(WindowId::live) {
-            host::set_current_win(saved.as_ptr());
+            live_state::set_current_window(Some(saved));
         } else {
             let buffer = window.live().and_then(LiveWindow::buffer);
-            host::set_current_buffer(buffer.map(LiveBuffer::raw));
+            live_state::set_current_buffer(buffer);
         }
     }
 }
@@ -125,14 +131,14 @@ pub(super) fn reovim_qf_buffer_fill(
     unsafe {
         let key = reovim_base::editor_globals::key_typed();
         if old.is_none() {
-            if b != *crate::value::window::host::current_buf() {
+            if b != reovim_base::live_state::current_buffer_ptr() {
                 retired::internal_error(c"qf_fill_buffer()");
                 return;
             }
-            if !(*lines(*crate::value::window::host::current_buf())).has_no_lines() {
-                let total = (*lines(*crate::value::window::host::current_buf())).count();
+            if !(*lines(reovim_base::live_state::current_buffer_ptr())).has_no_lines() {
+                let total = (*lines(reovim_base::live_state::current_buffer_ptr())).count();
                 if crate::storage::memline::reovim_ml_delete_range(
-                    *crate::value::window::host::current_buf(),
+                    reovim_base::live_state::current_buffer_ptr(),
                     1,
                     total,
                     0,
@@ -144,7 +150,7 @@ pub(super) fn reovim_qf_buffer_fill(
             }
             for w in retired::all_tab_windows() {
                 if w.buffer().map(|b| b.as_ptr())
-                    == Some(*crate::value::window::host::current_buf())
+                    == Some(reovim_base::live_state::current_buffer_ptr())
                 {
                     *w.raw().field(reovim_state::typed_refs::win::SKIPCOL) = 0;
                 }
@@ -212,26 +218,26 @@ pub(super) fn reovim_qf_buffer_fill(
         retired::check_lnums(true);
         if old.is_none() {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
             )
             .field(reovim_state::typed_refs::buf::READ_LOCK) += 1;
             retired::reovim_qf_buffer_filetype();
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
             )
             .field(reovim_state::typed_refs::buf::MODIFIABLE) = 0;
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
             )
             .field(reovim_state::typed_refs::buf::KEEP_FILETYPE) = true;
             retired::reovim_qf_buffer_autocmd(0);
             retired::reovim_qf_buffer_autocmd(1);
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
             )
             .field(reovim_state::typed_refs::buf::KEEP_FILETYPE) = false;
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
             )
             .field(reovim_state::typed_refs::buf::READ_LOCK) -= 1;
             retired::redraw_curbuf_later(40);

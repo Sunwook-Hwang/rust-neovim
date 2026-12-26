@@ -8,7 +8,7 @@ use crate::{
     value::{Callback, abi_types::ScriptContext, mbyte::Position},
 };
 use core::{
-    ffi::{CStr, c_void},
+    ffi::CStr,
     mem::size_of,
     num::NonZeroU32,
     ops::ControlFlow,
@@ -367,9 +367,13 @@ fn register_bytes(
                 if (event == EVENTS[1] && !registry::has_commands(EVENTS[1]))
                     || (event == EVENTS[2] && !registry::has_commands(EVENTS[2]))
                 {
-                    *LAST_WINDOW = *WINDOW;
-                    reovim_base::editor_globals::LAST_CURSORMOVED
-                        .set(*field::<Position>(*WINDOW, CURSOR));
+                    reovim_base::live_state::note_cursormoved_window(
+                        reovim_base::live_state::current_window(),
+                    );
+                    reovim_base::editor_globals::LAST_CURSORMOVED.set(*field::<Position>(
+                        reovim_base::live_state::current_window_ptr(),
+                        CURSOR,
+                    ));
                 }
                 if (event == EVENTS[3] || event == EVENTS[4])
                     && !registry::has_commands(EVENTS[3])
@@ -657,16 +661,6 @@ crate::foundations::layout!(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `{EVENT_MODECHANGED, EVENT_CURSORMOVED, EVENT_CURSORMOVEDI, EVENT_WINSCROLLED, EVENT_WINRESIZED}`
 pub(crate) const EVENTS: [i32; 5] = [84, 39, 41, 144, 143];
-/// `&curwin`
-pub(crate) const WINDOW: *const *mut c_void = crate::startup::globals_retired::curwin
-    .get()
-    .cast_const()
-    .cast();
-/// `&last_cursormoved_win`
-pub(crate) const LAST_WINDOW: *mut *mut c_void =
-    crate::startup::globals_retired::last_cursormoved_win
-        .get()
-        .cast();
 /// `offsetof(win_T, w_cursor)`
 pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 /// `&exestack`

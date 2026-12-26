@@ -448,7 +448,7 @@ pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
     // SAFETY: Caller passes a live window pointer; namespace attribute arrays are initialized.
     unsafe {
         let ns_fast = reovim_base::editor_globals::ns_hl_fast();
-        let is_current = window == *super::current_window();
+        let is_current = window == reovim_base::live_state::current_window_ptr();
         let local = if ns_fast < 0 {
             let offset = if is_current {
                 super::window_offsets()[5]

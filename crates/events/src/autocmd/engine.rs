@@ -94,7 +94,8 @@ pub(super) fn apply(
             let mut win_ignore = false;
             if super::retired::EVENT_NAMES[event as usize].event <= 0 {
                 if target.names(reovim_base::live_state::current_buffer()) {
-                    let eiw = *field::<*mut u8>(*crate::autocmd::registration::WINDOW, WINDOW[1]);
+                    let eiw =
+                        *field::<*mut u8>(reovim_base::live_state::current_window_ptr(), WINDOW[1]);
                     win_ignore = super::groups::opt_cstr(eiw)
                         .is_some_and(|s| super::is_event_ignored(event, s.to_bytes(), false));
                 } else if let Some(buffer) = buffer.filter(|b| b.read(buf::WINDOWS) > 0) {
@@ -127,12 +128,17 @@ pub(super) fn apply(
                 super::retired::set_shell_busy(false);
                 if reovim_base::editor_globals::autocmd_busy() != 0 {
                     if flags & FILETYPE != 0
-                        && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0
+                        && **field::<*mut u8>(
+                            reovim_base::live_state::current_buffer_ptr(),
+                            BUFFER[8],
+                        ) != 0
                     {
-                        *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = true;
+                        *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[1]) =
+                            true;
                     }
                 } else {
-                    *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
+                    *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[1]) =
+                        false;
                     free_wiped_out();
                 }
                 registry::cleanup();
@@ -144,8 +150,9 @@ pub(super) fn apply(
             let saved_match = reovim_base::editor_globals::AUTOCMD_MATCH.get();
             let saved_busy = reovim_base::editor_globals::autocmd_busy();
             let saved_nested = super::retired::nested();
-            let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0;
-            let old_buffer = *super::CURRENT_BUFFER;
+            let saved_changed =
+                *field::<i32>(reovim_base::live_state::current_buffer_ptr(), BUFFER[0]) != 0;
+            let old_buffer = reovim_base::live_state::current_buffer_ptr();
             let (name, file_text) = (text_of(name, buffer), text_of(file, buffer));
             let original_src = if file_text.is_some() {
                 file_text
@@ -235,15 +242,17 @@ pub(super) fn apply(
                 if !super::retired::ins_compl_active() {
                     redo = Some(reovim_base::key_input::save_redo());
                 }
-                *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) =
-                    *field::<bool>(*super::CURRENT_BUFFER, BUFFER[2]);
+                *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[1]) =
+                    *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[2]);
             }
             reovim_base::editor_globals::set_autocmd_busy(1);
             super::retired::set_shell_busy(flags & SHELL != 0);
             super::retired::inc_nesting();
             // FileType counts for did_filetype() / :setf only if 'filetype' is set (Neovim #41711).
-            if flags & FILETYPE != 0 && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0 {
-                *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = true;
+            if flags & FILETYPE != 0
+                && **field::<*mut u8>(reovim_base::live_state::current_buffer_ptr(), BUFFER[8]) != 0
+            {
+                *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[1]) = true;
             }
             let mut apc = ActiveCommand {
                 last_pattern: ptr::null_mut(),
@@ -326,14 +335,19 @@ pub(super) fn apply(
                 if let Some(redo) = redo {
                     reovim_base::key_input::restore_redo(redo);
                 }
-                *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
+                *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[1]) = false;
                 free_wiped_out();
             }
-            if *super::CURRENT_BUFFER == old_buffer && flags & RESTORE_CHANGED != 0 {
-                if (*field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0) != saved_changed {
+            if reovim_base::live_state::current_buffer_ptr() == old_buffer
+                && flags & RESTORE_CHANGED != 0
+            {
+                if (*field::<i32>(reovim_base::live_state::current_buffer_ptr(), BUFFER[0]) != 0)
+                    != saved_changed
+                {
                     reovim_base::editor_globals::set_need_maketitle(1);
                 }
-                *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) = i32::from(saved_changed);
+                *field::<i32>(reovim_base::live_state::current_buffer_ptr(), BUFFER[0]) =
+                    i32::from(saved_changed);
             }
             registry::cleanup();
         }
@@ -342,7 +356,7 @@ pub(super) fn apply(
             registration::reovim_autocmd_remove_buffer(target);
         }
         if result && flags & FILETYPE != 0 {
-            *field::<bool>(*super::CURRENT_BUFFER, BUFFER[3]) = true;
+            *field::<bool>(reovim_base::live_state::current_buffer_ptr(), BUFFER[3]) = true;
         }
         result
     }

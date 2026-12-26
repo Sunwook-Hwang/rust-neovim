@@ -199,11 +199,7 @@ fn scroll_other_window(term: &TermData, win: LiveWindow<'_>, c: i32, direction: 
 }
 /// Makes `win` the current window and its buffer the current one, without autocommands.
 fn select_window(win: LiveWindow<'_>) {
-    // SAFETY: the two globals are written on the main thread, with a window and the buffer it shows.
-    unsafe {
-        *globals::curwin.get().cast::<Terminal>() = win.as_ptr();
-        *CURBUF = win.read(win::BUFFER);
-    }
+    reovim_base::live_state::show_window(win);
 }
 pub(super) fn reovim_terminal_send_mouse_event(term: &TermData, mut c: i32) -> bool {
     let (mut grid, mut row, mut col) = (

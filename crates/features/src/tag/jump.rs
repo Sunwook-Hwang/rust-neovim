@@ -100,9 +100,9 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             let mut getfile = 8;
             if preview != 0 {
                 reovim_base::editor_globals::set_postponed_split(0);
-                saved_window = *crate::value::window::host::current_win();
+                saved_window = reovim_base::live_state::current_window_ptr();
                 if *slot::<i32>(
-                    *crate::value::window::host::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                     crate::value::window::WIN_PREVIEW,
                 ) == 0
                 {
@@ -157,11 +157,11 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     break 'work;
                 }
                 *slot::<i32>(
-                    *crate::value::window::host::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                     crate::value::window::WIN_SCROLLBIND,
                 ) = 0;
                 *slot::<i32>(
-                    *crate::value::window::host::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                     crate::value::window::WIN_CURSORBIND,
                 ) = 0;
             }
@@ -172,7 +172,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                         .is_some_and(|buffer| buffer.is_help())
                 } else {
                     *slot::<bool>(
-                        *crate::value::window::host::current_buf(),
+                        reovim_base::live_state::current_buffer_ptr(),
                         reovim_base::options_consts::BUFFER_HELP,
                     )
                 });
@@ -190,7 +190,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             reovim_base::editor_globals::set_keep_help_flag(false);
             if getfile <= 0 {
                 *slot::<i32>(
-                    *crate::value::window::host::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                     crate::value::window::WIN_SET_CURSWANT,
                 ) = 1;
                 reovim_base::editor_globals::set_postponed_split(0);
@@ -220,12 +220,12 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     reovim_base::option_values::IGNORECASE.set(false);
                     reovim_base::option_values::SMARTCASE.set(false);
                     let old_line = (*slot::<Position>(
-                        *crate::value::window::host::current_win(),
+                        reovim_base::live_state::current_window_ptr(),
                         super::function::WINDOW_CURSOR,
                     ))
                     .line;
                     (*slot::<Position>(
-                        *crate::value::window::host::current_win(),
+                        reovim_base::live_state::current_window_ptr(),
                         super::function::WINDOW_CURSOR,
                     ))
                     .line = if tag.line > 0 { tag.line - 1 } else { 0 };
@@ -261,7 +261,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                         if found == 0 {
                             crate::message::emsg_cstr(c"E434: Can't find tag pattern");
                             (*slot::<Position>(
-                                *crate::value::window::host::current_win(),
+                                reovim_base::live_state::current_window_ptr(),
                                 super::function::WINDOW_CURSOR,
                             ))
                             .line = old_line;
@@ -291,7 +291,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     reovim_base::editor_globals::set_secure(1);
                     reovim_base::editor_globals::adjust_sandbox(1);
                     let cursor = slot::<Position>(
-                        *crate::value::window::host::current_win(),
+                        reovim_base::live_state::current_window_ptr(),
                         super::function::WINDOW_CURSOR,
                     );
                     (*cursor).line = 1;
@@ -316,11 +316,11 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                 }
                 if ret == 1 {
                     if *slot::<bool>(
-                        *crate::value::window::host::current_buf(),
+                        reovim_base::live_state::current_buffer_ptr(),
                         reovim_base::options_consts::BUFFER_HELP,
                     ) {
                         let line = (*slot::<Position>(
-                            *crate::value::window::host::current_win(),
+                            reovim_base::live_state::current_window_ptr(),
                             super::function::WINDOW_CURSOR,
                         ))
                         .line;
@@ -334,14 +334,14 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     }
                 }
                 if preview != 0
-                    && *crate::value::window::host::current_win() != saved_window
+                    && reovim_base::live_state::current_window_ptr() != saved_window
                     && crate::value::window::control::reovim_win_valid(saved_window)
                 {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
                         crate::value::window::host::curwin(),
                     );
                     crate::value::window::eval_retired::reovim_window_redraw_level(
-                        *crate::value::window::host::current_win(),
+                        reovim_base::live_state::current_window_ptr(),
                         VALID_REDRAW,
                     );
                     crate::value::window::control::reovim_win_enter(saved_window, true);

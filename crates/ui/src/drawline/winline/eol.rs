@@ -38,7 +38,7 @@ pub(super) fn reovim_winline_eol_highlight(
                     || line.line == reovim_base::editor_globals::VISUAL.get().line
                     || line.line
                         == (*field::<Position>(
-                            *crate::value::window::host::current_win(),
+                            reovim_base::live_state::current_window_ptr(),
                             crate::value::window::host::win_cursor(),
                         ))
                         .line))
@@ -206,7 +206,7 @@ pub(super) fn reovim_winline_eol_finish(
         );
         line.row += 1;
         if in_current {
-            let current = *crate::value::window::host::current_win();
+            let current = reovim_base::live_state::current_window_ptr();
             *field::<i32>(current, CURRENT_LINE_OFFSETS[0]) = start_row;
             *field::<i32>(current, CURRENT_LINE_OFFSETS[1]) = line.row - start_row;
             *field::<bool>(current, CURRENT_LINE_OFFSETS[2]) = has_fold;

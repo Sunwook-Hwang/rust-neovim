@@ -205,7 +205,7 @@ fn wipe(b: BufferRef) {
         let id = BufferNumber::of(b.as_live());
         window::close_windows(Some(b.as_live()), false);
         if id.is_live()
-            && raw_b != *crate::value::window::host::current_buf()
+            && raw_b != reovim_base::live_state::current_buffer_ptr()
             && *b.field(buf_fields::WINDOWS) == 0
         {
             window::wipe_buffer(id.get_mut(), false);
@@ -296,12 +296,12 @@ fn info(name: String, o: &Options, a: Option<&mut Arena>, e: &mut Error) -> Dict
         let b = if v.scope == 2 {
             v.from
         } else {
-            *crate::value::window::host::current_buf()
+            reovim_base::live_state::current_buffer_ptr()
         };
         let win = if v.scope == 1 {
             v.from
         } else {
-            *crate::value::window::host::current_win()
+            reovim_base::live_state::current_window_ptr()
         };
         options::reovim_get_vimoption(
             OptionString {

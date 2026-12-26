@@ -1222,7 +1222,7 @@ pub fn buf_write(
         if live_buf_init.read(buf::FULL_NAME).is_null()
             && reset_changed
             && whole
-            && buffer == *super::host::current_buf()
+            && buffer == reovim_base::live_state::current_buffer_ptr()
             && !bt_nofilename_live(live_buf_init)
             && !filtering
             && (!append
@@ -1238,7 +1238,7 @@ pub fn buf_write(
             {
                 return 0;
             }
-            buffer = *super::host::current_buf();
+            buffer = reovim_base::live_state::current_buffer_ptr();
         }
         let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
             return 0;

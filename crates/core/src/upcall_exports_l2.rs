@@ -57,7 +57,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
     // SAFETY: reads `buf::LINES` and `buf::BINARY` from the active buffer.
     unsafe {
         if let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(
-            *crate::value::window::host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
         ) {
             *line_count = live_b.read(reovim_base::typed_refs::buf::LINES);
             *is_binary = live_b.read(reovim_base::typed_refs::buf::BINARY) != 0;

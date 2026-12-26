@@ -50,7 +50,7 @@ impl Scope<'_> {
     /// Stores the option `&option` in `ret`, or all local options for a bare `&`.
     fn copy_option(self, option: &CStr, ret: &mut Value) -> bool {
         let _current = match self {
-            Self::Buffer(b) => Some(CurrentBuffer::switch(b.raw())),
+            Self::Buffer(b) => Some(CurrentBuffer::switch(b)),
             Self::Window(_) | Self::Tab(_) => None,
         };
         if option.to_bytes() == b"&" {
@@ -82,7 +82,7 @@ impl Scope<'_> {
 struct CurrentBuffer(BufferNumber);
 
 impl CurrentBuffer {
-    fn switch(target: BufferRef) -> Self {
+    fn switch(target: LiveBuffer<'_>) -> Self {
         let previous = BufferNumber::of_opt(host::curbuf_live());
         host::set_current_buffer(Some(target));
         Self(previous)
@@ -92,7 +92,7 @@ impl CurrentBuffer {
 impl Drop for CurrentBuffer {
     fn drop(&mut self) {
         let shown = || host::curwin_live().and_then(LiveWindow::buffer);
-        host::set_current_buffer(self.0.get().or_else(shown).map(LiveBuffer::raw));
+        host::set_current_buffer(self.0.get().or_else(shown));
     }
 }
 
@@ -280,7 +280,7 @@ pub fn reovim_f_setbufvar(args: &mut [Value], _ret: &mut Value) {
         let _entered = AutocmdBuffer::enter(buffer);
         set_option_from_tv(option, value);
     } else {
-        let _current = CurrentBuffer::switch(buffer.raw());
+        let _current = CurrentBuffer::switch(buffer);
         set_scoped_variable(b'b', name, value);
     }
 }

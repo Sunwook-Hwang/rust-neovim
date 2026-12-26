@@ -7,7 +7,6 @@ use crate::value::mbyte::{self};
 use reovim_features::safe_facade::DictRef as FacadeDictRef;
 use reovim_state::typed_refs::{LiveBuffer, win};
 type Pos = mbyte::Position;
-const BUFFER: *mut *mut u8 = curbuf.get().cast();
 
 /// Pure Safe Rust parser for `getregion()`/`getregionpos()` `{type}` option (`"v"`, `"V"`, or `"\x16[width]"`).
 #[inline]
@@ -268,7 +267,9 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
                 return None;
             }
         }
-        *BUFFER = buffer;
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+            buffer.cast(),
+        ));
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
             cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(buffer.cast()));
         }
@@ -351,7 +352,7 @@ fn for_each_region_line(
 ) {
     // SAFETY: Saves/restores main-thread `curbuf`/`virtual_op` around region traversal.
     unsafe {
-        let saved = *BUFFER;
+        let saved = reovim_base::live_state::current_buffer_ptr();
         let virtual_saved = reovim_base::editor_globals::virtual_op();
         let Some(setup) = resolve_region_setup(args) else {
             return;
@@ -385,7 +386,9 @@ fn for_each_region_line(
                 visit(args, &setup, line_number, line, block.as_ref());
             });
         }
-        *BUFFER = saved;
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+            saved,
+        ));
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
             cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(saved.cast()));
         }

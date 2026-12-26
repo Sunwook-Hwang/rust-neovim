@@ -145,7 +145,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
             i32::from(crate::value::normal_mode::retired::buf_hide(
                 crate::value::window::host::curbuf_live(),
             )),
-            *crate::value::normal_mode::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
         );
         if result == 1 && cap.next == i32::from(b'F') && line >= 0 {
             set_cursor_line(line);

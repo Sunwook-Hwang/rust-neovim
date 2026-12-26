@@ -1,5 +1,5 @@
-//! Retired `state.c` (REOVIM_RUST_CORE): its C entry points, the `was_safe` flag and the
-//! `reovim_state_host` table now live here. Every scalar is the value of the original C
+//! Retired `state.c` (REOVIM_RUST_CORE): its C entry points and the `was_safe` flag now live
+//! here. Every scalar is the value of the original C
 //! initializer and every pointer names the same object or function (checked by
 //! `tests/core_retired_state_cmdhist_debugger_verify.py`).
 #![allow(non_upper_case_globals)]
@@ -10,25 +10,11 @@ use crate::input::state::{
 };
 use core::ffi::c_void;
 
-use crate::startup::globals_retired::{curbuf, main_loop};
-
-// offsetof(typebuf_T, tb_len) / offsetof(typebuf_T, tb_change_cnt)
-
 /// `reovim_state_log_safe_transition`: `DLOG(...)` compiles to nothing without
 /// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
 pub extern "C" fn reovim_state_native_log_safe_transition(_safe: bool) {}
 /// `reovim_state_log_safe_reset`: `DLOG(...)`, empty without NVIM_LOG_DEBUG.
 pub extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
-
-/// `reovim_state_host` of the retired `state.c`.
-#[allow(unused_unsafe, dead_code)]
-pub(crate) mod state_hf {
-    use super::*;
-    #[inline(always)]
-    pub(crate) fn buffer() -> *const *mut c_void {
-        curbuf.get().cast_const().cast()
-    }
-}
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {

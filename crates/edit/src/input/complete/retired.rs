@@ -47,13 +47,6 @@ pub mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub fn current_buffer() -> *const *mut c_void {
-        crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
     pub fn search_options() -> i32 {
         1032
     }

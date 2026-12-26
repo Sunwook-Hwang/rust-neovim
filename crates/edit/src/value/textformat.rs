@@ -1087,7 +1087,7 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
     // `sandbox`, and `v:` eval variables are live for the duration of `'formatexpr'`.
     unsafe {
         let use_sandbox = retired::was_set_insecurely(
-            *retired::curwin(),
+            reovim_base::live_state::current_window_ptr(),
             retired::OPT_FORMATEXPR,
             retired::OPT_LOCAL,
         ) != 0;

@@ -43,7 +43,7 @@ mod encoding {
                 if let Some(e) = e.filter(|e| e.force_ff != 0) {
                     reovim_set_fileformat(
                         reovim_get_fileformat_force(
-                            *crate::value::window::host::current_buf(),
+                            reovim_base::live_state::current_buffer_ptr(),
                             core::ptr::from_ref(e).cast(),
                         ),
                         2,
@@ -55,7 +55,7 @@ mod encoding {
             if let Some(e) = e
                 && e.force_bin != 0
                 && let Some(mut cur) = reovim_base::typed_refs::LiveBufferMut::from_raw(
-                    *crate::value::window::host::current_buf(),
+                    reovim_base::live_state::current_buffer_ptr(),
                 )
             {
                 let old = cur.read(reovim_base::typed_refs::buf::BINARY);

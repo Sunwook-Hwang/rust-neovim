@@ -120,7 +120,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         if crate::input::edit::lifecycle::cursor_character() == 9
             || crate::input::edit::retired::reovim_insert_inline_text()
         {
-            *(*crate::input::buffer::buffer_hf::current_window())
+            *(reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(crate::input::edit::escape::WINDOW_VALID)
                 .cast::<i32>() &= !7;
@@ -149,7 +149,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             crate::input::edit::redraw::cursor_want();
             if (reovim_base::editor_globals::ins_at_eol()
                 && cursor().line == super::with_edit_state(|st| st.o_lnum))
-                || *(*crate::input::buffer::buffer_hf::current_window())
+                || *(reovim_base::live_state::current_window_ptr())
                     .cast::<u8>()
                     .add(crate::input::edit::movement::WANT_OFFSET)
                     .cast::<i32>()

@@ -18,7 +18,6 @@ pub(crate) const SAFE_STATE_EVENT: i32 = 95;
 pub(crate) const VIRTUAL_ALL: u32 = 4;
 pub(crate) const VIRTUAL_BLOCK: u32 = 5;
 pub(crate) const VIRTUAL_INSERT: u32 = 6;
-pub(crate) use crate::foundations::state_retired::state_hf;
 
 #[inline]
 pub(crate) fn main_queue_empty() -> bool {

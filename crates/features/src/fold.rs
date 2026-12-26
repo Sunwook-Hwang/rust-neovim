@@ -42,13 +42,6 @@ pub mod host {
     }
 
     #[inline(always)]
-    pub(crate) fn current() -> *const *mut c_void {
-        crate::startup::globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn current_window() -> *mut c_void {
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
     }

@@ -1,7 +1,7 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host, params::StartupParams};
+use super::{main_retired as host, params::StartupParams};
 use crate::{
     upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover,
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as do_ecmd,
@@ -33,7 +33,7 @@ fn rewind(tabs: bool) {
     if tabs {
         goto_tabpage(1);
     } else if let Some(first) = reovim_base::live_state::first_window() {
-        crate::value::window::host::set_current_win(first.as_ptr());
+        reovim_base::live_state::set_current_window(Some(first));
     }
 }
 fn interrupted() -> bool {
@@ -114,14 +114,14 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                 if next.is_null() {
                     break;
                 }
-                *globals_retired::curwin
-                    .get()
-                    .cast::<*mut core::ffi::c_void>() = next;
+                reovim_base::live_state::set_current_window(
+                    reovim_base::typed_refs::LiveWindow::from_raw(next),
+                );
             }
             let curbuf = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
-            *globals_retired::curbuf
-                .get()
-                .cast::<*mut core::ffi::c_void>() = curbuf;
+            reovim_base::live_state::set_current_buffer(
+                reovim_base::typed_refs::LiveBuffer::from_raw(curbuf),
+            );
             from_start = LiveBuffer::from_raw(curbuf).is_none_or(|b| b.read(bf::MEMFILE).is_null());
             if from_start {
                 let p_fdls = reovim_base::option_values::FOLDLEVELSTART.get();
@@ -150,9 +150,9 @@ pub(super) fn create_windows(p: &mut StartupParams) {
         }
         rewind(tabs);
         if let Some(live_w) = win_host::curwin_live() {
-            *globals_retired::curbuf
-                .get()
-                .cast::<*mut core::ffi::c_void>() = live_w.read(wf::BUFFER);
+            reovim_base::live_state::set_current_buffer(
+                reovim_base::typed_refs::LiveBuffer::from_raw(live_w.read(wf::BUFFER)),
+            );
         }
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
         reovim_base::editor_globals::add_autocmd_no_leave(-1);

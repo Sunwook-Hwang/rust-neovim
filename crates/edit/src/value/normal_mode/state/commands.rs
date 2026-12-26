@@ -207,7 +207,7 @@ fn normal_finish_command(s: &mut NormalState) {
         crate::value::marks::reovim_checkpcmark();
         crate::allocation::reovim_xfree(s.ca.search.cast());
         crate::value::mbyte::reovim_mb_check_adjust_col(
-            *crate::value::normal_mode::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
         );
         if s.toplevel
             && crate::cursor::curwin().read(reovim_state::typed_refs::win::SCROLLBIND) != 0

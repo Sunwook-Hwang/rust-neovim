@@ -34,14 +34,6 @@ pub(crate) use crate::value::mbyte::retired::{utf_class, utf_head_off};
 
 pub(crate) use crate::value::normal_mode::retired::entry_unadjust_for_sel as unadjust_for_sel;
 
-#[inline]
-pub(crate) fn curbuf() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-#[inline]
-pub(crate) fn curwin() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin.get().cast()
-}
 /// `MAXCOL` (pos_defs.h).
 pub(crate) const MAXCOL: i32 = 0x7fff_ffff;
 /// `UPD_INVERTED` (drawscreen.h).

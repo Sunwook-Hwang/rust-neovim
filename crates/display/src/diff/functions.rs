@@ -78,7 +78,7 @@ pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &High
         {
             let mut status = 0;
             reovim_diff_check_with_linestatus(
-                *crate::value::window::host::current_win(),
+                reovim_base::live_state::current_window_ptr(),
                 line,
                 &mut status,
             );

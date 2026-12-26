@@ -30,15 +30,6 @@ pub(super) use crate::value::indent::retired::{
 pub(super) use crate::value::mbyte::retired::{mb_prevptr, mb_strnicmp};
 pub(super) use native_get_c_indent as get_c_indent;
 
-#[inline]
-pub(super) fn curbuf() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-#[inline]
-pub(super) fn curwin() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin.get().cast()
-}
-
 /// `FM_BACKWARD` (search.h).
 pub(super) const FM_BACKWARD: i32 = 0x01;
 

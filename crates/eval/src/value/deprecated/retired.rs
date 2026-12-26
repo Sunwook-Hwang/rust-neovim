@@ -12,7 +12,6 @@ pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_se
 pub(super) use crate::event::channel::retired::{
     channel_close, channel_create_event, channel_job_start,
 };
-use crate::startup::globals_retired::firstbuf;
 pub(super) use crate::value::expression::evaluator::system::reovim_system_find_job as find_job;
 
 /// `kChannelStdinPipe` (channel_defs.h) and `kChannelPartRpc` (channel.h).
@@ -27,9 +26,6 @@ pub(super) const fn invalid_argument() -> *const u8 {
 }
 pub(super) const fn spawn_failed() -> *const u8 {
     reovim_base::errors::E_API_SPAWN_FAILED.as_ptr().cast()
-}
-pub(super) const fn first_buffer() -> *mut *mut c_void {
-    firstbuf.get().cast()
 }
 
 /// `CALLBACK_NONE` (typval_defs.h): only `type = kCallbackNone` (0) is set.

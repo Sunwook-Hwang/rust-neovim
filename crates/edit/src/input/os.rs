@@ -728,7 +728,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         i32,
     > = reovim_state::typed_refs::FieldOffset::new(BUFFER_MAPPED_OFFSET);
     let mapped = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-        *crate::input::complete::host::current_buffer(),
+        reovim_base::live_state::current_buffer_ptr(),
     )
     .read(BUF_MAPPED_CTRL_C);
     if (reovim_base::editor_globals::mapped_ctrl_c() | mapped) & super::state::reovim_get_real_state() != 0 {

@@ -113,9 +113,9 @@ pub(crate) fn reovim_win_line(
     unsafe {
         let width = *win_ref.field(reovim_state::typed_refs::win::VIEW_WIDTH);
         let height = *win_ref.field(reovim_state::typed_refs::win::VIEW_HEIGHT);
-        let current = w == *crate::value::window::host::current_win()
+        let current = w == reovim_base::live_state::current_window_ptr()
             && n == (*field::<Position>(
-                *crate::value::window::host::current_win(),
+                reovim_base::live_state::current_window_ptr(),
                 crate::value::window::host::win_cursor(),
             ))
             .line;

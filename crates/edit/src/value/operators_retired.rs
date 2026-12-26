@@ -769,18 +769,6 @@ pub(crate) use ml_get_buf_len as reovim_ops_buf_line_len;
 pub(crate) mod ops_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn current_buf() -> *mut *mut c_void {
-        crate::startup::globals_retired::curbuf
-            .get()
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn current_win() -> *mut *mut c_void {
-        crate::startup::globals_retired::curwin
-            .get()
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
     pub(crate) fn opchars_table() -> &'static [[u8; 3]] {
         &super::opchars
     }

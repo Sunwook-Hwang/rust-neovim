@@ -101,10 +101,10 @@ impl Drop for OtherBufferGuard {
             if prev_win.buffer().is_some() {
                 crate::value::window::host::set_current_win_and_buf(prev_win);
             } else {
-                crate::value::window::host::set_current_win(prev_win.as_ptr());
+                reovim_base::live_state::set_current_window(Some(prev_win));
             }
         } else {
-            crate::value::window::host::set_current_win(ptr::null_mut());
+            reovim_base::live_state::set_current_window(None);
         }
         reovim_base::editor_globals::set_visual_active(self.cob.visual != 0);
     }

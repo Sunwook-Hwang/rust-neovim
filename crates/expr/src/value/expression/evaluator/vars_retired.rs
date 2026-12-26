@@ -494,14 +494,6 @@ pub mod eval_host_fns {
         c"E928: String required".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn current_buffer() -> *mut *mut c_void {
-        globals_retired::curbuf.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_window() -> *mut *mut c_void {
-        globals_retired::curwin.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn list_argument() -> *const u8 {
         c"E686: Argument of %s must be a List".as_ptr().cast()
     }

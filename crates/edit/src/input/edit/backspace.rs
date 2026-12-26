@@ -172,7 +172,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             {
                 *inserted_space = 0;
                 let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::input::buffer::buffer_hf::current_window(),
+                    reovim_base::live_state::current_window_ptr(),
                 );
                 const WIN_TAB_CHAR: reovim_state::typed_refs::FieldOffset<
                     reovim_state::typed_refs::WindowTag,
@@ -342,7 +342,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
         {
             reovim_base::editor_globals::set_dollar_vcol(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::input::buffer::buffer_hf::current_window(),
+                    reovim_base::live_state::current_window_ptr(),
                 )
                 .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
             );

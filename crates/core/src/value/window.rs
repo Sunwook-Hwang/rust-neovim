@@ -1322,11 +1322,8 @@ pub fn use_tabpage(live_tp: Option<TabpageId>) {
         let layout = tp.layout();
         set_topframe(layout.frame);
         reovim_base::live_state::set_window_ends(layout.windows);
-        host::set_current_win(
-            layout
-                .current_win
-                .and_then(WindowId::live_in_place)
-                .map_or(ptr::null_mut(), LiveWindow::as_ptr),
+        reovim_base::live_state::set_current_window(
+            layout.current_win.and_then(WindowId::live_in_place),
         );
     }
 }
@@ -2273,6 +2270,11 @@ pub mod host {
     use super::*;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill as get_window_fill;
+    pub use reovim_base::live_state::{
+        current_buffer as curbuf_live, current_buffer_mut as curbuf_live_mut,
+        current_window as curwin_live, current_window_mut as curwin_live_mut,
+        first_buffer as firstbuf_live, last_buffer as lastbuf_live, set_current_buffer,
+    };
     #[inline]
     pub(crate) fn scroll_halfway(win: LiveWindow<'_>) {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_scroll_cursor_halfway(win, false, false);
@@ -2326,26 +2328,12 @@ pub mod host {
 
     #[inline]
     pub fn set_current_win_and_buf(win: LiveWindow<'_>) {
-        write_global(current_win(), win.as_ptr());
-        write_global(current_buf(), win.read(win::BUFFER));
+        reovim_base::live_state::show_window(win);
     }
 
     #[inline]
     pub(crate) fn set_current_tab(tab: Option<reovim_base::arena::TabpageId>) {
         reovim_base::tabpage_store::set_current(tab);
-    }
-
-    #[inline]
-    pub fn set_current_buffer(buffer: Option<reovim_base::typed_refs::BufferRef>) {
-        write_global(
-            current_buf(),
-            buffer.map_or(ptr::null_mut(), reovim_base::typed_refs::BufferRef::as_ptr),
-        );
-    }
-
-    #[inline]
-    pub fn set_current_win(ptr: *mut c_void) {
-        write_global(current_win(), ptr);
     }
 
     #[inline]
@@ -2385,22 +2373,9 @@ pub mod host {
     }
 
     #[inline]
-    fn live_global_mut<'a, Tag>(
-        slot: *const *mut c_void,
-    ) -> Option<reovim_base::typed_refs::LiveRefMut<'a, Tag>> {
-        // SAFETY: Editor global pointer slots always hold null or a live native struct on the main thread.
-        unsafe { reovim_base::typed_refs::LiveRefMut::from_raw(*slot) }
-    }
-
-    #[inline]
     fn read_global<T: Copy>(slot: *const T) -> T {
         // SAFETY: Editor scalar globals are always initialized and readable on the main thread.
         unsafe { *slot }
-    }
-
-    #[inline]
-    pub fn curwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-        live_global(current_win())
     }
 
     /// The current window; every caller runs after startup created one.
@@ -2412,21 +2387,6 @@ pub mod host {
     /// The current window, `None` before there is one.
     pub fn curwin_id() -> Option<reovim_base::arena::WindowId> {
         curwin_live()?.id()
-    }
-
-    #[inline]
-    pub fn curwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
-        live_global_mut(current_win())
-    }
-
-    #[inline]
-    pub fn curbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
-        live_global(current_buf())
-    }
-
-    #[inline]
-    pub fn curbuf_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
-        live_global_mut(current_buf())
     }
 
     #[inline]
@@ -2452,16 +2412,6 @@ pub mod host {
     #[inline]
     pub fn prevwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         reovim_base::live_state::previous_window()
-    }
-
-    #[inline]
-    pub fn firstbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
-        live_global(first_buffer())
-    }
-
-    #[inline]
-    pub fn lastbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
-        live_global(super::LAST_BUFFER)
     }
 
     /// The window of `q:`, `None` when it is not open.

@@ -4126,7 +4126,7 @@ fn match_col(pos: &mut crate::value::mbyte::Position) -> i32 {
     unsafe {
         let mut column = 0;
         crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol(
-            *crate::value::window::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
             pos,
             core::ptr::null_mut(),
             &mut column,

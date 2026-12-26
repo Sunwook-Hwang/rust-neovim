@@ -3675,8 +3675,7 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
                 w.write(win::LOCKED, false);
             }
             if !current.is_live() {
-                *super::host::current_buf() =
-                    super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+                reovim_base::live_state::set_current_buffer(super::host::firstbuf_live());
             }
         }
         result
@@ -4041,16 +4040,16 @@ fn new_frame_live(w: &mut LiveWindowMut<'_>) {
 fn win_alloc_firstwin(old: Option<LiveWindow<'_>>) -> i32 {
     use reovim_base::typed_refs::{LiveWindowMut, buf, win};
     let first_win_ptr = win_alloc(None, false);
-    super::host::set_current_win(first_win_ptr);
     // SAFETY: Main-thread initialization of the first window, buffer, and top frame.
     let top = unsafe {
+        reovim_base::live_state::set_current_window(LiveWindow::from_raw(first_win_ptr));
         let Some(mut cw) = LiveWindowMut::from_raw(first_win_ptr) else {
             return 0;
         };
         match old {
             None => {
                 let new_buffer = super::host::new_buffer();
-                super::host::set_current_buffer(new_buffer.as_ref().map(|b| b.raw()));
+                super::host::set_current_buffer(new_buffer.as_ref().map(|b| b.as_ref()));
                 let Some(mut cb) = new_buffer else {
                     return 0;
                 };
@@ -4146,7 +4145,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
             crate::allocation::xfree(live_win.read(dir_field).cast());
         }
         let win_style = live_win.as_ref().float_facts().style;
-        let mut buffer = LiveBufferMut::from_raw(*super::host::first_buffer());
+        let mut buffer = LiveBufferMut::from_raw(reovim_base::live_state::first_buffer_ptr());
         while let Some(mut live_buf) = buffer {
             let count = live_buf.read(buf::INFOS_SIZE);
             let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
@@ -5374,7 +5373,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
         }
         let mut close_current = false;
         if super::host::curwin_live().is_some_and(|cw| cw.raw() == win_ref) {
-            super::host::set_current_win(alternate);
+            reovim_base::live_state::set_current_window(LiveWindow::from_raw(alternate));
             if LiveWindow::from_raw(alternate).is_some_and(|aw| {
                 aw.read(win::PREVIEW) != 0
                     || aw
@@ -5386,7 +5385,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
                         .and_then(LiveWindow::next)
                         .or_else(super::host::firstwin_live)
                         .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                    if alternate == *super::host::current_win() {
+                    if alternate == reovim_base::live_state::current_window_ptr() {
                         break;
                     }
                     if let Some(aw) = LiveWindow::from_raw(alternate)
@@ -5396,13 +5395,18 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
                             .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
                         && !(aw.is_floating() && (aw.is_hidden() || !aw.is_focusable()))
                     {
-                        super::host::set_current_win(alternate);
+                        reovim_base::live_state::set_current_window(LiveWindow::from_raw(
+                            alternate,
+                        ));
                         break;
                     }
                 }
             }
-            *super::host::current_buf() =
-                super::host::curwin_live().map_or(ptr::null_mut(), |cw| cw.read(win::BUFFER));
+            reovim_base::live_state::set_current_buffer(
+                reovim_base::typed_refs::LiveBuffer::from_raw(
+                    super::host::curwin_live().map_or(ptr::null_mut(), |cw| cw.read(win::BUFFER)),
+                ),
+            );
             close_current = true;
             if let Some(cw) = super::host::curwin_live() {
                 super::host::check_cursor_live(cw);
@@ -5777,12 +5781,12 @@ pub fn win_split_ins(
         let old = if flags & super::SPLIT_TOP != 0 {
             super::host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
         } else if flags & super::SPLIT_BOTTOM != 0
-            || LiveWindow::from_raw(*super::host::current_win())
+            || LiveWindow::from_raw(reovim_base::live_state::current_window_ptr())
                 .is_some_and(|w| w.read(win::FLOATING_WIN))
         {
             super::lastwin_nofloating(None).map_or(ptr::null_mut(), LiveWindow::as_ptr)
         } else {
-            *super::host::current_win()
+            reovim_base::live_state::current_window_ptr()
         };
         let Some(mut live_old) = LiveWindowMut::from_raw(old) else {
             return ptr::null_mut();
@@ -6068,7 +6072,7 @@ pub fn win_split_ins(
         let old_fraction = live_old.read(win::FRACTION);
         live_win.write(win::FRACTION, old_fraction);
         if vertical {
-            let cur_scroll = LiveWindow::from_raw(*super::host::current_win())
+            let cur_scroll = LiveWindow::from_raw(reovim_base::live_state::current_window_ptr())
                 .map_or(0, |w| w.read(win::SCROLL));
             live_win.write(win::SCROLL, cur_scroll);
             if need_status != 0 {

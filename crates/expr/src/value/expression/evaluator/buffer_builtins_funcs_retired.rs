@@ -5,14 +5,6 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 #[inline(always)]
-pub(super) fn current() -> *const *mut c_void {
-    curbuf.get().cast_const().cast()
-}
-#[inline(always)]
-pub(super) fn last() -> *const *mut c_void {
-    lastbuf.get().cast_const().cast()
-}
-#[inline(always)]
 pub(super) fn empty() -> *mut u8 {
     empty_string_option.get().cast()
 }

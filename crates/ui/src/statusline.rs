@@ -728,7 +728,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
             if row < 0 { status_hf::set_render_busy(false); return; }
             fill = win_live.read(WIN_BAR_CHAR);
-            group = if win == *crate::value::window::host::current_win() { status_hf::groups()[1] } else { status_hf::groups()[2] };
+            group = if win == reovim_base::live_state::current_window_ptr() { status_hf::groups()[1] } else { status_hf::groups()[2] };
             attribute = crate::screen::retired::reovim_screen_window_highlight(win, group);
             width = win_live.read(win::VIEW_WIDTH);
             if let Some(window) = WindowId::from_ptr(win) {
@@ -849,7 +849,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             current_attribute = if rec.item == b'$' as i32 { crate::highlight::core::hl_combine_attr_safe(current_attribute, new) } else { new };
             current_group = -rec.user_highlight;
         } else {
-            let attributes = if let Some(wl) = win_opt && win != *crate::value::window::host::current_win() && wl.read(win::STATUS_HEIGHT) != 0 {
+            let attributes = if let Some(wl) = win_opt && win != reovim_base::live_state::current_window_ptr() && wl.read(win::STATUS_HEIGHT) != 0 {
                 &reovim_base::editor_globals::HIGHLIGHT_STLNC
             } else { &reovim_base::editor_globals::HIGHLIGHT_USER };
             let mut name = *b"User0";
@@ -2207,12 +2207,10 @@ fn stl_expression(
     // SAFETY: `win` is live; the expression is NUL-terminated inside `out_buf`, and the current window/buffer/Visual globals are restored
     // before returning. `value.text` receives an owned `xmalloc` string or null.
     unsafe {
-        let saved_buffer = *crate::value::window::host::current_buf();
-        let saved_window = *crate::value::window::host::current_win();
+        let saved = reovim_base::live_state::SavedView::current();
         let saved_visual = reovim_base::editor_globals::visual_active();
-        *crate::value::window::host::current_win() = win.as_ptr();
-        *crate::value::window::host::current_buf() = win.read(win::BUFFER);
-        if win.as_ptr() != saved_window {
+        reovim_base::live_state::show_window(win);
+        if win.id() != saved.window() {
             reovim_base::editor_globals::set_visual_active(false);
         }
         let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(win));
@@ -2221,8 +2219,7 @@ fn stl_expression(
             sandbox,
             false,
         );
-        *crate::value::window::host::current_win() = saved_window;
-        *crate::value::window::host::current_buf() = saved_buffer;
+        saved.restore();
         reovim_base::editor_globals::set_visual_active(saved_visual);
         *defer_unlet =
             !crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet();

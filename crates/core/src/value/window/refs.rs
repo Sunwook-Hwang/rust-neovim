@@ -34,9 +34,6 @@ pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired:
         cmod_flags
     ))
     .cast();
-/// `(void **)&lastbuf`
-pub(crate) const LAST_BUFFER: *mut *mut c_void =
-    crate::value::window::eval_retired::lastbuf.get().cast();
 /// `IObuff`
 pub(crate) const IO_BUFFER: *mut u8 = crate::value::window::eval_retired::IObuff.get().cast();
 /// `NameBuff`

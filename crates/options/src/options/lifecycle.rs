@@ -48,7 +48,7 @@ pub extern "C" fn reovim_is_option_hidden(index: i32) -> bool {
 }
 option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {reovim_base::editor_globals::BKC_FLAGS.get()}});
 option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{WindowRef::from_raw_unchecked(window).as_live().virtual_edit_flags()});
-option_cb!(reovim_check_redraw,(flags:u32)->(),{reovim_check_redraw_for(*crate::value::window::host::current_buf(),*crate::value::window::host::current_win(),flags)});
+option_cb!(reovim_check_redraw,(flags:u32)->(),{reovim_check_redraw_for(reovim_base::live_state::current_buffer_ptr(),reovim_base::live_state::current_window_ptr(),flags)});
 pub extern "C" fn reovim_redraw_titles() {
     reovim_base::editor_globals::set_need_maketitle(1);
     reovim_base::editor_globals::set_redraw_tabline(true);

@@ -129,7 +129,7 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
     // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a live stack.
     unsafe {
         let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
         )
         .field(reovim_state::typed_refs::buf::MAKEENCODING);
         let makeencoding = reovim_base::option_values::MAKEENCODING.read();
@@ -171,8 +171,10 @@ pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
         let format = if IDS[..2].contains(&e.cmdidx) {
             errorformat.as_ptr().cast_mut().cast()
         } else {
-            let local =
-                *field::<*mut u8>(*crate::value::window::host::current_buf(), LOCAL_GREPFORMAT);
+            let local = *field::<*mut u8>(
+                reovim_base::live_state::current_buffer_ptr(),
+                LOCAL_GREPFORMAT,
+            );
             if *local != 0 {
                 local
             } else {

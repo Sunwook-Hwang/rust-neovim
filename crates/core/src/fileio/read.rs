@@ -99,7 +99,7 @@ impl Reader {
         use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
         // SAFETY: Called on the editor main thread with initialized `Reader` and live `curbuf`.
         unsafe {
-            let b = *crate::value::window::host::current_buf();
+            let b = reovim_base::live_state::current_buffer_ptr();
             if let Some(mut lb) = LiveBufferMut::from_raw(b) {
                 lb.write(buf::AU_DID_FILETYPE, false);
                 lb.write(buf::NOEOL_LINE, 0);
@@ -116,7 +116,7 @@ impl Reader {
                     return Err(0);
                 }
             }
-            let b = *crate::value::window::host::current_buf();
+            let b = reovim_base::live_state::current_buffer_ptr();
             let current = LiveBuffer::from_raw(b);
             let (full, short) = current.map_or((ptr::null_mut(), ptr::null_mut()), |lb| {
                 (lb.read(buf::FULL_NAME), lb.read(buf::FNAME))
@@ -167,7 +167,7 @@ impl Reader {
                     if ok
                         && self.i.newfile()
                         && let Some(mut cur) =
-                            LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                            LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
                     {
                         let flags = cur.read(buf::FLAGS);
                         cur.write(buf::FLAGS, flags & !super::retired::BF_NOTEDITED);
@@ -175,7 +175,7 @@ impl Reader {
                     return Err(i32::from(ok));
                 }
                 if let Some(mut cur) =
-                    LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                    LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
                 {
                     cur.write(buf::OP_START, old);
                 }
@@ -186,7 +186,7 @@ impl Reader {
             reovim_base::editor_globals::set_msg_scroll(i32::from(
                 !((reovim_base::option_values::shortmess(b'o')
                     && retired::msg_listdo_overwrite() == 0
-                    || LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+                    || LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
                         .is_some_and(|lb| lb.read(buf::HELP)))
                     && reovim_base::option_values::VERBOSE.get() == 0),
             ));
@@ -240,7 +240,7 @@ impl Reader {
                 self.i.set_options,
                 self.i.cmd.cast::<Exarg>().as_ref(),
             );
-            let b = *crate::value::window::host::current_buf();
+            let b = reovim_base::live_state::current_buffer_ptr();
             let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
                 return Err(0);
             };
@@ -295,7 +295,7 @@ impl Reader {
                         },
                     );
                     if let Some(mut cur) =
-                        LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
                     {
                         cur.write(buf::READONLY, 1);
                     }
@@ -383,7 +383,7 @@ impl Reader {
                 return Err(0);
             }
             reovim_base::editor_globals::adjust_no_wait_return(1);
-            let old = set_start(*crate::value::window::host::current_buf());
+            let old = set_start(reovim_base::live_state::current_buffer_ptr());
             self.i.formats = self.read_formats();
             if !self.i.buffer() {
                 let saved = reovim_base::editor_globals::msg_scroll();
@@ -419,7 +419,7 @@ impl Reader {
                 }
                 self.i.formats = self.read_formats();
                 if let Some(mut cur) =
-                    LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                    LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
                 {
                     cur.write(buf::OP_START, old);
                 }
@@ -430,7 +430,7 @@ impl Reader {
                     reovim_base::editor_globals::adjust_no_wait_return(-1);
                     reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                     if let Some(mut cur) =
-                        LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
                     {
                         cur.write(buf::READONLY, 1);
                     }
@@ -453,7 +453,7 @@ impl Reader {
                             .as_cstr(),
                         );
                         if let Some(mut cur) =
-                            LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
+                            LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
                         {
                             cur.write(buf::READONLY, 1);
                         }
@@ -461,7 +461,7 @@ impl Reader {
                     }
                 }
             }
-            self.was_empty = LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+            self.was_empty = LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
                 .is_some_and(|lb| lb.has_no_lines());
             if !reovim_base::editor_globals::recoverymode()
                 && !self.i.filter()
@@ -478,8 +478,9 @@ impl Reader {
             reovim_base::editor_globals::set_msg_scroll(0);
             // The message runs Progress autocommands, which may go to another buffer: that one gets
             // the lines.
-            self.i.lines_before = LiveBuffer::from_raw(*crate::value::window::host::current_buf())
-                .map_or(0, |lb| lb.read(buf::LINES));
+            self.i.lines_before =
+                LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    .map_or(0, |lb| lb.read(buf::LINES));
             Ok(())
         }
     }

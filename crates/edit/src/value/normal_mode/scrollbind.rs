@@ -53,41 +53,31 @@ fn clamp_scrollbind_delta(bind_pos: i32, current: i32, max: i32) -> i32 {
 /// Unwind-safe RAII guard that temporarily disables Visual/Select flags and restores
 /// `curwin`, `curbuf`, `VIsual_active`, and `VIsual_select` when `check_scrollbind` exits.
 struct ScrollbindStateGuard {
-    original_win: *mut c_void,
-    original_buf: *mut c_void,
+    view: reovim_base::live_state::SavedView,
     visual_select: bool,
     visual_active: bool,
 }
 
 impl ScrollbindStateGuard {
     fn enter() -> Self {
-        // SAFETY: Single-threaded editor runtime; `curwin`, `curbuf`, and Visual globals are live.
-        unsafe {
-            let original_win = *crate::value::normal_mode::host::current_win();
-            let original_buf = *crate::value::normal_mode::host::current_buf();
-            let visual_select = reovim_base::editor_globals::visual_select();
-            reovim_base::editor_globals::set_visual_select(false);
-            let visual_active = reovim_base::editor_globals::visual_active();
-            reovim_base::editor_globals::set_visual_active(false);
-            Self {
-                original_win,
-                original_buf,
-                visual_select,
-                visual_active,
-            }
+        let view = reovim_base::live_state::SavedView::current();
+        let visual_select = reovim_base::editor_globals::visual_select();
+        reovim_base::editor_globals::set_visual_select(false);
+        let visual_active = reovim_base::editor_globals::visual_active();
+        reovim_base::editor_globals::set_visual_active(false);
+        Self {
+            view,
+            visual_select,
+            visual_active,
         }
     }
 }
 
 impl Drop for ScrollbindStateGuard {
     fn drop(&mut self) {
-        // SAFETY: Paired with `ScrollbindStateGuard::enter`; restores saved editor globals.
-        unsafe {
-            reovim_base::editor_globals::set_visual_select(self.visual_select);
-            reovim_base::editor_globals::set_visual_active(self.visual_active);
-            *crate::value::normal_mode::host::current_win() = self.original_win;
-            *crate::value::normal_mode::host::current_buf() = self.original_buf;
-        }
+        reovim_base::editor_globals::set_visual_select(self.visual_select);
+        reovim_base::editor_globals::set_visual_active(self.visual_active);
+        self.view.restore();
     }
 }
 
@@ -98,8 +88,8 @@ use reovim_get_vtopline as get_vtopline;
 
 pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
     let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
-    let guard = ScrollbindStateGuard::enter();
-    let original = guard.original_win;
+    let original = reovim_base::live_state::current_window_ptr();
+    let _guard = ScrollbindStateGuard::enter();
     // SAFETY: Single-threaded editor runtime; `original`, `firstwin`, and `'scrollopt'` are live.
     unsafe {
         let orig_ref = WindowRef::from_raw_unchecked(original);
@@ -111,8 +101,7 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
 
         for win_ref in reovim_base::live_state::windows() {
             let win_ptr = win_ref.as_ptr();
-            *crate::value::normal_mode::host::current_win() = win_ptr;
-            *crate::value::normal_mode::host::current_buf() = win_ref.read(win::BUFFER).cast();
+            reovim_base::live_state::show_window(win_ref);
             if win_ptr != original && win_ref.read(win::SCROLLBIND) != 0 {
                 if sync_v {
                     if diff && win_ref.read(win::DIFF) != 0 {
@@ -157,7 +146,7 @@ pub fn reovim_do_check_scrollbind(check: bool) {
     let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
     // SAFETY: Single-threaded editor runtime; `curwin` and `'scrollopt'` are live.
     unsafe {
-        let win_ptr = *crate::value::normal_mode::host::current_win();
+        let win_ptr = reovim_base::live_state::current_window_ptr();
         let win_ref = WindowRef::from_raw_unchecked(win_ptr).as_live();
         let top = get_vtopline(win_ref);
         if check && win_ref.read(win::SCROLLBIND) != 0 {
@@ -174,9 +163,9 @@ pub fn reovim_do_check_scrollbind(check: bool) {
             } else if reovim_base::option_values::SCROLLOPT.has_flag(b'j') {
                 check_scrollbind(top - load::<i32>(win_ptr, bind_pos), 0);
             }
-            *field::<i32>(*crate::value::normal_mode::host::current_win(), bind_pos) = top;
+            *field::<i32>(reovim_base::live_state::current_window_ptr(), bind_pos) = top;
         }
-        let win_ptr = *crate::value::normal_mode::host::current_win();
+        let win_ptr = reovim_base::live_state::current_window_ptr();
         let win_ref = WindowRef::from_raw_unchecked(win_ptr).as_live();
         let (window, buffer) = current_view_ids();
         PREVIOUS.with(|cell| {

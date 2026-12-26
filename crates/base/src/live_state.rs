@@ -5,11 +5,12 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
-use core::sync::atomic::AtomicI32;
 use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicI32, AtomicPtr};
 
 use crate::SyncCell;
 use crate::arena::{TabpageId, WindowId};
+use crate::buffer_store::BufferNumber;
 use crate::editor_globals;
 use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
@@ -19,7 +20,7 @@ use crate::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveWindow, LiveWindowMut,
 };
 
-type PointerCell = SyncCell<Align8<8>>;
+type PointerCell = AtomicPtr<c_void>;
 
 /// Reads the C scalar (`int`, `OptInt` or pointer) at the start of a global cell.
 fn read_scalar<T: Copy, const N: usize>(cell: &'static SyncCell<Align8<N>>) -> T {
@@ -35,8 +36,17 @@ fn replace_int<const N: usize>(cell: &'static SyncCell<Align8<N>>, value: i32) -
     unsafe { cell.get().cast::<i32>().replace(value) }
 }
 
+#[inline]
 fn object_slot(cell: &'static PointerCell) -> *mut c_void {
-    read_scalar(cell)
+    cell.load(Relaxed)
+}
+
+#[inline]
+fn set_slot<Tag>(cell: &'static PointerCell, object: Option<LiveRef<'_, Tag>>) {
+    cell.store(
+        object.map_or(core::ptr::null_mut(), LiveRef::as_ptr),
+        Relaxed,
+    );
 }
 
 fn live_slot<'a, Tag>(cell: &'static PointerCell) -> Option<LiveRef<'a, Tag>> {
@@ -73,6 +83,18 @@ pub fn current_buffer_mut<'a>() -> Option<LiveBufferMut<'a>> {
     live_slot_mut(&globals::curbuf)
 }
 
+/// The first buffer, or `None` before there is one.
+#[inline]
+pub fn first_buffer<'a>() -> Option<LiveBuffer<'a>> {
+    live_slot(&globals::firstbuf)
+}
+
+/// The last buffer, or `None` before there is one.
+#[inline]
+pub fn last_buffer<'a>() -> Option<LiveBuffer<'a>> {
+    live_slot(&globals::lastbuf)
+}
+
 /// `curwin` as the C handle that host upcalls take; null before the first window exists.
 #[inline]
 pub fn current_window_ptr() -> *mut c_void {
@@ -83,6 +105,76 @@ pub fn current_window_ptr() -> *mut c_void {
 #[inline]
 pub fn current_buffer_ptr() -> *mut c_void {
     object_slot(&globals::curbuf)
+}
+
+/// The first buffer as the C handle; null before there is one.
+#[inline]
+pub fn first_buffer_ptr() -> *mut c_void {
+    object_slot(&globals::firstbuf)
+}
+
+/// The last buffer as the C handle; null before there is one.
+#[inline]
+pub fn last_buffer_ptr() -> *mut c_void {
+    object_slot(&globals::lastbuf)
+}
+
+#[inline]
+pub fn set_current_window(window: Option<LiveWindow<'_>>) {
+    set_slot(&globals::curwin, window);
+}
+
+#[inline]
+pub fn set_current_buffer(buffer: Option<LiveBuffer<'_>>) {
+    set_slot(&globals::curbuf, buffer);
+}
+
+#[inline]
+pub fn set_first_buffer(buffer: Option<LiveBuffer<'_>>) {
+    set_slot(&globals::firstbuf, buffer);
+}
+
+#[inline]
+pub fn set_last_buffer(buffer: Option<LiveBuffer<'_>>) {
+    set_slot(&globals::lastbuf, buffer);
+}
+
+/// Makes `window` and the buffer it shows the current ones, without autocommands.
+#[inline]
+pub fn show_window(window: LiveWindow<'_>) {
+    set_current_window(Some(window));
+    set_current_buffer(window.buffer());
+}
+
+/// The current window and buffer, to be put back after a detour through another window.
+#[derive(Clone, Copy, Debug)]
+pub struct SavedView {
+    window: Option<WindowId>,
+    buffer: BufferNumber,
+}
+
+impl SavedView {
+    pub fn current() -> Self {
+        Self {
+            window: current_window().and_then(LiveWindow::id),
+            buffer: BufferNumber::of_opt(current_buffer()),
+        }
+    }
+
+    pub fn window(self) -> Option<WindowId> {
+        self.window
+    }
+
+    /// Makes them current again. One that was freed in the meantime is not: what is current now
+    /// stays.
+    pub fn restore(self) {
+        if let Some(window) = self.window.and_then(WindowId::live) {
+            set_current_window(Some(window));
+        }
+        if let Some(buffer) = self.buffer.get() {
+            set_current_buffer(Some(buffer));
+        }
+    }
 }
 
 /// First and last window of a tab page, floating windows included.
@@ -192,6 +284,12 @@ pub fn last_cursormoved_window_ptr() -> *mut c_void {
     object_slot(&globals::last_cursormoved_win)
 }
 
+/// Notes the window that `CursorMoved` is triggered for.
+#[inline]
+pub fn note_cursormoved_window(window: Option<LiveWindow<'_>>) {
+    set_slot(&globals::last_cursormoved_win, window);
+}
+
 /// Windows of the current tab page, first to last: see [`windows_from`].
 pub fn windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
     windows_from(first_window())
@@ -232,9 +330,7 @@ pub fn for_each_window_mut(mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
 
 /// All buffers, first to last.
 pub fn buffers<'a>() -> impl Iterator<Item = LiveBuffer<'a>> {
-    core::iter::successors(live_slot(&globals::firstbuf), |buf: &LiveBuffer<'a>| {
-        buf.next()
-    })
+    core::iter::successors(first_buffer(), |buf| buf.next())
 }
 
 /// `'verbose'`.

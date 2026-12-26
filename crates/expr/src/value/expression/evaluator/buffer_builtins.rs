@@ -32,15 +32,15 @@ pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<Live
         }
         let name = tv.text_ptr();
         if name.is_null() {
-            return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::current());
+            return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
         }
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         match classify_buffer_name(name_bytes) {
             BufferNameKind::Current => {
-                return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::current());
+                return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
             }
             BufferNameKind::Last => {
-                return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::last());
+                return LiveBuffer::from_raw(reovim_base::live_state::last_buffer_ptr());
             }
             BufferNameKind::Pattern => {}
         }

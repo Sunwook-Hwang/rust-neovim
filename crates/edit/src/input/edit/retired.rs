@@ -22,7 +22,7 @@ pub(super) extern "C" fn reovim_insert_exit_mark() {
     use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
     // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
     unsafe {
-        let win_ref = WindowRef::from_raw_unchecked(*crate::value::marks::host::current_win());
+        let win_ref = WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr());
         let cursor = *win_ref.field(win::CURSOR).cast::<Position>();
         let view = crate::value::marks::reovim_mark_view_make(win_ref, cursor);
         if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {

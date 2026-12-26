@@ -193,7 +193,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                 };
                 for _ in 0..count {
                     if navigation::reovim_spell_navigation_move(
-                        *crate::value::normal_mode::host::current_win(),
+                        reovim_base::live_state::current_window_ptr(),
                         direction,
                         kind,
                         false,
@@ -256,7 +256,7 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
             let old = cursor();
             reovim_base::editor_globals::add_emsg_off(1);
             len = navigation::reovim_spell_navigation_move(
-                *crate::value::normal_mode::host::current_win(),
+                reovim_base::live_state::current_window_ptr(),
                 FORWARD,
                 0,
                 true,

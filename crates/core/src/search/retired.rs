@@ -419,14 +419,6 @@ pub fn char_len() -> &'static AtomicI32 {
     &lastc_bytelen
 }
 #[inline(always)]
-pub fn current_buf() -> *const *mut c_void {
-    globals::curbuf.get().cast_const().cast()
-}
-#[inline(always)]
-pub fn current_win() -> *const *mut c_void {
-    globals::curwin.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn cmd_flags() -> *const i32 {
     globals::cmdmod.get().cast_const().cast()
 }

@@ -236,7 +236,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
     // initialized.
     unsafe {
         let fold_offset = crate::fold::host::enabled();
-        let saved_fold = load::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset);
+        let saved_fold = load::<i32>(reovim_base::live_state::current_window_ptr(), fold_offset);
         if cap.operator.operation != OP_NOP {
             if cap.operator.operation == OP_DELETE && cap.character == i32::from(b'p') {
                 clearop(&mut cap.operator);
@@ -292,7 +292,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 // What the deletion below writes does not change the register that is held.
                 saved = Some(registers::get(register::yank_register(name, 0)));
             }
-            *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 0;
+            *field::<i32>(reovim_base::live_state::current_window_ptr(), fold_offset) = 0;
             if !reovim_base::editor_globals::visual_active()
                 || reovim_base::editor_globals::visual_mode() == VISUAL_LINE
                 || name != i32::from(b'.')
@@ -343,9 +343,9 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
         );
         if visual {
             if saved_fold != 0 {
-                *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 1;
+                *field::<i32>(reovim_base::live_state::current_window_ptr(), fold_offset) = 1;
             }
-            let b = *crate::value::normal_mode::host::current_buf();
+            let b = reovim_base::live_state::current_buffer_ptr();
             const BUF_VISUAL_END: reovim_state::typed_refs::FieldOffset<
                 reovim_state::typed_refs::BufferTag,
                 Position,
@@ -371,7 +371,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
         if empty && *crate::storage::memline::reovim_ml_get(line_count()) == 0 {
             crate::storage::memline::reovim_ml_delete_current(line_count(), 1);
             crate::storage::change::reovim_change_deleted(
-                *crate::value::normal_mode::host::current_buf(),
+                reovim_base::live_state::current_buffer_ptr(),
                 line_count() + 1,
                 1,
             );

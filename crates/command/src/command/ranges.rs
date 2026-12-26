@@ -10,18 +10,6 @@ use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveBufferMut, LiveWindow, alist, win};
 
 #[inline(always)]
-pub(crate) fn first_buffer() -> *mut *mut c_void {
-    crate::startup::globals_retired::firstbuf
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
-pub(crate) fn buffer() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
 pub(crate) fn cur_buffer() -> *mut c_void {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
@@ -39,12 +27,6 @@ pub(crate) fn live_buffer_mut<'a>() -> LiveBufferMut<'a> {
 #[inline(always)]
 pub(crate) fn live_window<'a>() -> LiveWindow<'a> {
     crate::value::window::host::curwin_live().expect("curwin is non-null")
-}
-#[inline(always)]
-pub(crate) fn window() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin
-        .get()
-        .cast::<*mut c_void>()
 }
 #[inline(always)]
 pub(crate) fn cur_window() -> *mut c_void {

@@ -84,7 +84,7 @@ pub extern "C-unwind" fn check(focus: i32) -> i32 {
             || reovim_base::editor_globals::global_busy() != 0
             || crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed() == 0
             || (reovim_base::editor_globals::autocmd_busy() != 0)
-            || LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+            || LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
                 .is_some_and(|lb| lb.read(buf::READ_LOCK) > 0)
             || reovim_base::editor_globals::allbuf_lock() > 0
         {
@@ -95,14 +95,14 @@ pub extern "C-unwind" fn check(focus: i32) -> i32 {
         reovim_base::editor_globals::set_did_check_timestamps(true);
         ALREADY_WARNED.store(false, Ordering::Relaxed);
         let mut did = 0;
-        let mut b = *crate::value::window::host::first_buffer();
+        let mut b = reovim_base::live_state::first_buffer_ptr();
         while let Some(live_b) = LiveBuffer::from_raw(b) {
             if live_b.read(buf::WINDOWS) > 0 {
                 let saved = BufferNumber::of(live_b);
                 let result = buffer(b);
                 did = did.max(result);
                 if result > 0 && !saved.is_live() {
-                    b = *crate::value::window::host::first_buffer();
+                    b = reovim_base::live_state::first_buffer_ptr();
                 }
             }
             b = LiveBuffer::from_raw(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT));

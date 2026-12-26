@@ -232,11 +232,11 @@ pub fn reovim_nv_zet(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; fold/window/cursor globals are initialized.
     unsafe {
         let old_enabled = load::<i32>(
-            *crate::value::normal_mode::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
             crate::fold::host::enabled(),
         );
         let mut old_level = i64::from(load::<i64>(
-            *crate::value::normal_mode::host::current_win(),
+            reovim_base::live_state::current_window_ptr(),
             crate::fold::host::foldlevel(),
         ) as i32);
         let siso = curwin().side_scrolloff();
@@ -263,7 +263,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             set_cursor_line(cap.count.min(line_count()));
             crate::value::normal_mode::retired::callbacks::check_col();
         }
-        let win = || *crate::value::normal_mode::host::current_win();
+        let win = || reovim_base::live_state::current_window_ptr();
         let pos = || cursor();
         let enabled = || field::<i32>(win(), crate::fold::host::enabled());
         let level = || field::<i64>(win(), crate::fold::host::foldlevel());

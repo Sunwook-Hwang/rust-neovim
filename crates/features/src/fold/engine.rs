@@ -47,12 +47,13 @@ pub(super) fn expr_level(info: &mut FoldLine) {
         .map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: `info.window` and main-thread editor globals (`curwin`, `curbuf`) are live.
     unsafe {
-        let previous = *super::host::current();
-        let current = super::host::current().cast_mut();
-        *current = info.window;
-        *crate::startup::globals_retired::curbuf
-            .get()
-            .cast::<*mut c_void>() = win_buf;
+        let previous = reovim_base::live_state::current_window_ptr();
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            info.window,
+        ));
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+            win_buf,
+        ));
         retired::reovim_fold_native_set_number(retired::VV_LNUM, i64::from(line));
         info.start = 0;
         info.previous_end = info.end;
@@ -108,12 +109,10 @@ pub(super) fn expr_level(info: &mut FoldLine) {
                 info.next_level = 0;
             }
         }
-        *current = previous;
-        *crate::startup::globals_retired::curbuf
-            .get()
-            .cast::<*mut c_void>() = live_window(previous)
-            .buffer()
-            .map_or(ptr::null_mut(), |b| b.as_ptr());
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            previous,
+        ));
+        reovim_base::live_state::set_current_buffer(live_window(previous).buffer());
     }
 }
 pub(super) fn syntax_level(info: &mut FoldLine) {

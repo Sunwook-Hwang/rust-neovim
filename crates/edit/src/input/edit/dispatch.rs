@@ -440,7 +440,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                     (*s).character = 13;
                 }
                 if current_buffer_has_type(BufferTypeKind::Quickfix) && (*s).character == 13 {
-                    let command = if (*(*crate::input::buffer::buffer_hf::current_window())
+                    let command = if (*(reovim_base::live_state::current_window_ptr())
                         .cast::<u8>()
                         .add(LOCATION_LIST)
                         .cast::<*mut core::ffi::c_void>())

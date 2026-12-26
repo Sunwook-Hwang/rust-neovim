@@ -924,15 +924,21 @@ pub unsafe fn reovim_get_keymap_str(
         if buf_live.read(BUF_IMINSERT) != 1 {
             return 0;
         }
-        let old_buffer = *retired::curbuf_ptr();
-        let old_window = *retired::curwin_ptr();
-        *retired::curbuf_ptr() = buf_live.as_ptr();
-        *retired::curwin_ptr() = window;
+        let old_buffer = reovim_base::live_state::current_buffer_ptr();
+        let old_window = reovim_base::live_state::current_window_ptr();
+        reovim_base::live_state::set_current_buffer(Some(buf_live));
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            window,
+        ));
         reovim_base::editor_globals::add_emsg_skip(1);
         let evaluated = evaluate_string(c"b:keymap_name", false, false);
         reovim_base::editor_globals::add_emsg_skip(-1);
-        *retired::curbuf_ptr() = old_buffer;
-        *retired::curwin_ptr() = old_window;
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+            old_buffer,
+        ));
+        reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
+            old_window,
+        ));
         let name = evaluated
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| {

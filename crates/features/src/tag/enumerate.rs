@@ -120,7 +120,7 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
             return 1;
         }
         if first != 0 {
-            let local = *(*super::retired::curbuf_ptr())
+            let local = *(reovim_base::live_state::current_buffer_ptr())
                 .cast::<u8>()
                 .add(BUFFER_TAGS)
                 .cast::<*mut u8>();
@@ -174,7 +174,7 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
                 shift_right_one(&mut full[tail_off..]);
                 let filename = buf.add(tail_off + 1);
                 let relative = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *super::retired::curbuf_ptr(),
+                    reovim_base::live_state::current_buffer_ptr(),
                 )
                 .read(reovim_state::typed_refs::buf::FULL_NAME);
                 (*n).context = crate::paths::file_search::vim_findfile_init(

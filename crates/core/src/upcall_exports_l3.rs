@@ -327,7 +327,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
 ) -> bool {
     // SAFETY: accesses live `curwin` and `reovim_message_core_host`.
     unsafe {
-        let rl = *(*crate::spell::retired::curwin_ptr())
+        let rl = *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(crate::options::RIGHTLEFT_WINDOW)
             .cast::<i32>()
@@ -624,7 +624,7 @@ pub extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
         );
         crate::options::reovim_set_option_value_give_err(OPT_SPELLLANG, language, 2);
         crate::options::reovim_optval_free(language);
-        let buf = *crate::spell::retired::curbuf_ptr();
+        let buf = reovim_base::live_state::current_buffer_ptr();
         crate::storage::buffer::reovim_buffer_empty(buf)
     }
 }

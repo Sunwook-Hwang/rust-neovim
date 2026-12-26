@@ -19,14 +19,6 @@ pub(super) use crate::grapheme::utf8proc_grapheme_break;
 pub(super) fn e_number_exp_ptr() -> *const u8 {
     reovim_base::errors::E_NUMBER_EXP.as_ptr().cast()
 }
-#[inline]
-pub(super) fn curbuf_ptr() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-#[inline]
-pub(super) fn curwin_ptr() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin.get().cast()
-}
 
 /// `K_BS` (`TERMCAP2KEY('k', 'b')`).
 pub(super) const K_BS: i32 = -25195;

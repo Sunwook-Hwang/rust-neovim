@@ -34,7 +34,7 @@ pub fn reovim_ins_reg() {
             set_cursor(saved);
             crate::input::edit::text::check_cursor(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::input::buffer::buffer_hf::current_window(),
+                    reovim_base::live_state::current_window_ptr(),
                 )
                 .as_live(),
             );

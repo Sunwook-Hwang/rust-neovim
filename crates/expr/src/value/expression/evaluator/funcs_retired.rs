@@ -104,7 +104,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::NameBuff;
     pub(crate) use crate::startup::globals_retired::capture_ga;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
-    pub(crate) use crate::startup::globals_retired::lastbuf;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::on_print;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
@@ -243,8 +242,6 @@ pub mod native {
     pub(crate) use crate::os_pty::pty_proc_resize;
     #[cfg(windows)]
     pub(crate) use crate::os_win_pty::pty_proc_resize;
-    pub(crate) use crate::startup::globals_retired::curbuf;
-    pub(crate) use crate::startup::globals_retired::curwin;
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;

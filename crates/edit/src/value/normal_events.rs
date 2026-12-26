@@ -6,7 +6,6 @@ use reovim_state::typed_refs::{BufferTag, FieldOffset, win};
 
 #[repr(C)]
 pub struct NormalEvents {
-    pub(crate) last_window: *mut *mut c_void,
     pub(crate) changedtick: usize,
     pub(crate) last_tick: usize,
     pub(crate) modified_pending: usize,
@@ -14,9 +13,6 @@ pub struct NormalEvents {
     pub(crate) text_changed: i32,
     pub(crate) modified_set: i32,
 }
-
-// SAFETY: immutable; the pointers name process-lifetime objects.
-unsafe impl Sync for NormalEvents {}
 
 impl NormalEvents {
     fn watching(&self, event: i32) -> bool {
@@ -41,8 +37,7 @@ impl NormalEvents {
             self.notify(self.cursor_moved);
             // The handler can switch windows or move the cursor again.
             let win = crate::value::window::host::curwin_live().expect("live curwin");
-            // SAFETY: `NormalEvents.last_window` points to the live process-lifetime `last_cursormoved_win` slot.
-            unsafe { *self.last_window = win.as_ptr() };
+            reovim_base::live_state::note_cursormoved_window(Some(win));
             let pos = win.read(win::CURSOR);
             reovim_base::editor_globals::LAST_CURSORMOVED.set(Position {
                 line: pos.line,

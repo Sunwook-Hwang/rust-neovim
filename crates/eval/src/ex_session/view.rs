@@ -49,12 +49,6 @@ pub(super) fn put_view(
 ) -> bool {
     // SAFETY: Caller guarantees `window`, `tab`, `out`, and editor globals are live and valid.
     unsafe {
-        let current_window = crate::startup::globals_retired::curwin
-            .get()
-            .cast::<*mut c_void>();
-        let current_buffer = crate::startup::globals_retired::curbuf
-            .get()
-            .cast::<*mut c_void>();
         let autochdir = reovim_base::option_values::AUTOCHDIR.get();
         let mut did_next = false;
         let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
@@ -167,12 +161,10 @@ pub(super) fn put_view(
         {
             return false;
         }
-        let saved = *current_window;
+        let saved = reovim_base::live_state::current_window_ptr();
         let result = if options.bits() & (48 | 8192) != 0 {
-            *current_window = window.as_ptr();
-            *current_buffer = window
-                .buffer()
-                .map_or(core::ptr::null_mut(), LiveBuffer::as_ptr);
+            reovim_base::live_state::set_current_window(Some(window));
+            reovim_base::live_state::set_current_buffer(window.buffer());
             let result = if options.bits() & 48 != 0 {
                 crate::options::reovim_makeset(
                     out.as_ptr(),
@@ -182,16 +174,16 @@ pub(super) fn put_view(
             } else {
                 crate::options::reovim_makefoldset(out.as_ptr())
             };
-            *current_window = saved;
+            reovim_base::live_state::set_current_window(LiveWindow::from_raw(saved));
             result
         } else {
             // No service observes the temporary window in this branch.
             1
         };
         // Preserve the original curbuf normalization even without an option service.
-        *current_buffer = LiveWindow::from_raw(*current_window)
-            .and_then(LiveWindow::buffer)
-            .map_or(core::ptr::null_mut(), LiveBuffer::as_ptr);
+        reovim_base::live_state::set_current_buffer(
+            reovim_base::live_state::current_window().and_then(LiveWindow::buffer),
+        );
         if result == 0 {
             return false;
         }

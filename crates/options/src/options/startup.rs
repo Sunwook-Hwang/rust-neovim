@@ -23,12 +23,12 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
         lifecycle::change_option_default(indices[4],DefaultValue::Text(OptionText::from_raw(runtime)));
     }
     reovim_set_options_default(0);
-    let cur_buf = BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf());
+    let cur_buf = BufferRef::from_raw_unchecked(reovim_base::live_state::current_buffer_ptr());
     cur_buf.write(buf::INITIALIZED, true);
     for index in 0..3 {*cur_buf.raw_field::<i32>(*buffer_sentinels.add(index)) = -1;}
     cur_buf.write(buf::UNDOLEVELS, -123456);
-    reovim_check_buf_options(*crate::value::window::host::current_buf());
-    lifecycle::reovim_check_win_options(*crate::value::window::host::current_win());
+    reovim_check_buf_options(reovim_base::live_state::current_buffer_ptr());
+    lifecycle::reovim_check_win_options(reovim_base::live_state::current_window_ptr());
     reovim_check_options();
     crate::value::window::reovim_last_status(false);
     reovim_didset_options();
@@ -109,7 +109,7 @@ option_safe!(reovim_set_init_3, () -> (), {
         }
     }
     crate::allocation::xfree(shell.cast());
-    if crate::value::window::host::buffer_empty(*crate::value::window::host::current_buf())
+    if crate::value::window::host::buffer_empty(reovim_base::live_state::current_buffer_ptr())
         && lifecycle::reovim_option_was_set(super::FILEFORMATS_INDEX)
     {
         reovim_set_fileformat(reovim_default_fileformat(), 2);

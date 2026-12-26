@@ -518,10 +518,6 @@ pub(crate) fn constants() -> [i32; 6] {
     ]
 }
 #[inline(always)]
-pub(crate) fn current_window() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin.get().cast()
-}
-#[inline(always)]
 pub fn window_offsets() -> [usize; 8] {
     retired::WINDOW_OFFSETS
 }
@@ -1099,7 +1095,7 @@ pub extern "C" fn hl_invalidate_blends() {
     // SAFETY: Main-thread highlight invalidation and current-window update.
     unsafe {
         crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-        namespace::update_window_hl(*self::current_window(), true);
+        namespace::update_window_hl(reovim_base::live_state::current_window_ptr(), true);
     }
 }
 

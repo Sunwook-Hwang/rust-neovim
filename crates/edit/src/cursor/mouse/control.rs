@@ -2,7 +2,8 @@
 use super::*;
 use crate::input::buffer::OperatorArguments;
 pub use crate::value::abi_types::CommandArguments as Command;
-use reovim_base::click_table;
+use reovim_base::arena::WindowId;
+use reovim_base::{click_table, live_state};
 /// Pure Safe Rust mapping from `ins_mousescroll` direction code to mouse keycode.
 fn mousescroll_key(dir: i32) -> Option<i32> {
     match dir {
@@ -27,41 +28,31 @@ const fn tab_move_target(tab: i32, current_tab_idx: i32) -> i32 {
 
 /// Temporarily switches `curwin`/`curbuf` to the window under the mouse pointer.
 struct MouseWindowGuard {
-    old: *mut c_void,
+    old: Option<WindowId>,
 }
 
 impl MouseWindowGuard {
     fn try_select() -> Option<Self> {
-        // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
-        unsafe {
-            let old = *crate::value::window::host::current_win();
-            if reovim_base::editor_globals::mouse_row() >= 0
-                && reovim_base::editor_globals::mouse_col() >= 0
-            {
-                let (mut g, mut r, mut c) = (
-                    reovim_base::editor_globals::mouse_grid(),
-                    reovim_base::editor_globals::mouse_row(),
-                    reovim_base::editor_globals::mouse_col(),
-                );
-                let target = inner(&mut g, &mut r, &mut c)?;
-                *crate::value::window::host::current_win() = target.as_ptr();
-                *crate::value::window::host::current_buf() =
-                    target.read(reovim_state::typed_refs::win::BUFFER).cast();
-            }
-            Some(Self { old })
+        let old = live_state::current_window().and_then(LiveWindow::id);
+        if reovim_base::editor_globals::mouse_row() >= 0
+            && reovim_base::editor_globals::mouse_col() >= 0
+        {
+            let (mut g, mut r, mut c) = (
+                reovim_base::editor_globals::mouse_grid(),
+                reovim_base::editor_globals::mouse_row(),
+                reovim_base::editor_globals::mouse_col(),
+            );
+            live_state::show_window(inner(&mut g, &mut r, &mut c)?);
         }
+        Some(Self { old })
     }
 
     fn restore(self) {
-        // SAFETY: `self.old` was captured from `curwin` in `try_select` and remains live.
-        unsafe {
-            *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::REDR_STATUS) = true;
-            *crate::value::window::host::current_win() = self.old;
-            *crate::value::window::host::current_buf() =
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(self.old)
-                    .as_live()
-                    .read(reovim_state::typed_refs::win::BUFFER)
-                    .cast();
+        if let Some(mut scrolled) = live_state::current_window_mut() {
+            scrolled.write(win::REDR_STATUS, true);
+        }
+        if let Some(old) = self.old.and_then(WindowId::live) {
+            live_state::show_window(old);
         }
     }
 }
@@ -132,7 +123,7 @@ pub fn reovim_ins_mousescroll(dir: i32) {
         return;
     };
     let cur = crate::value::window::host::curwin_live().expect("live curwin");
-    if cur.as_ptr() == guard.old {
+    if cur.id() == guard.old {
         if crate::input::complete::host::popup_visible() {
             return;
         }

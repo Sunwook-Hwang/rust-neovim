@@ -207,10 +207,6 @@ fn redraw_range_later(win: LiveWindow<'_>, top: i32, bottom: i32) {
     crate::screen::reovim_redraw_win_range_later(win.raw(), top, bottom);
 }
 #[inline(always)]
-pub(crate) fn current_window() -> *mut *mut c_void {
-    retired::curwin.get().cast()
-}
-#[inline(always)]
 pub(crate) fn clock() -> extern "C" fn() -> u64 {
     crate::os_time::reovim_os_hrtime
 }

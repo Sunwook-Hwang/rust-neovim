@@ -137,7 +137,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
             flags_string[n] = b'r';
         }
         args[1].set_owned_string(flags_string.as_mut_ptr());
-        let saved = *(*super::retired::curwin_ptr())
+        let saved = *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>();
@@ -146,7 +146,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
         let called =
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&held, &mut args, &mut *ret);
         drop(held);
-        *(*super::retired::curwin_ptr())
+        *(reovim_base::live_state::current_window_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>() = saved;

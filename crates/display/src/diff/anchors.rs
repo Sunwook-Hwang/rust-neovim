@@ -33,8 +33,8 @@ pub(super) fn reovim_parse_diffanchors(
             text = *h.global;
         }
         let mut text = CStr::from_ptr(text.cast());
-        let saved_win = *crate::value::window::host::current_win();
-        let saved_buf = *crate::value::window::host::current_buf();
+        let saved_win = reovim_base::live_state::current_window_ptr();
+        let saved_buf = reovim_base::live_state::current_buffer_ptr();
         let mut win = saved_win;
         if !check_only {
             win = crate::value::window::host::windows_live_iter()
@@ -51,8 +51,12 @@ pub(super) fn reovim_parse_diffanchors(
             if text.to_bytes()[0] == b',' {
                 return None;
             }
-            *crate::value::window::host::current_buf() = buf;
-            *crate::value::window::host::current_win() = win;
+            reovim_base::live_state::set_current_buffer(
+                reovim_base::typed_refs::LiveBuffer::from_raw(buf),
+            );
+            reovim_base::live_state::set_current_window(
+                reovim_base::typed_refs::LiveWindow::from_raw(win),
+            );
             let request = AddressRequest {
                 command: None,
                 domain: 0,
@@ -62,8 +66,12 @@ pub(super) fn reovim_parse_diffanchors(
                 count: 1,
             };
             let address = reovim_get_address(text, &request);
-            *crate::value::window::host::current_buf() = saved_buf;
-            *crate::value::window::host::current_win() = saved_win;
+            reovim_base::live_state::set_current_buffer(
+                reovim_base::typed_refs::LiveBuffer::from_raw(saved_buf),
+            );
+            reovim_base::live_state::set_current_window(
+                reovim_base::typed_refs::LiveWindow::from_raw(saved_win),
+            );
             let (line, len) = match address {
                 Ok(address) => address,
                 Err(error) => {

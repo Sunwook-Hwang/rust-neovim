@@ -53,7 +53,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             && reovim_base::editor_globals::autocmd_busy() == 0
             && reovim_base::editor_globals::msg_silent() == 0
         {
-            let mut buffer = *super::ranges::first_buffer();
+            let mut buffer = reovim_base::live_state::first_buffer_ptr();
             while !buffer.is_null() {
                 if super::ex_cmds_retired::bufIsChanged(buffer) {
                     crate::message::msg_puts_bytes(b"[No write since last change]\n");

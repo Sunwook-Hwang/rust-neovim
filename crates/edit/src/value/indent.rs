@@ -4,14 +4,6 @@ use crate::value::mbyte::Position;
 mod host {
     use super::*;
     #[inline(always)]
-    pub(super) fn current_buf() -> *mut *mut c_void {
-        crate::startup::globals_retired::curbuf.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn current_win() -> *mut *mut c_void {
-        crate::startup::globals_retired::curwin.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn cmd_flags() -> *const i32 {
         crate::startup::globals_retired::cmdmod
             .get()
@@ -330,7 +322,10 @@ fn get_number_indent(line: i32) -> i32 {
         };
         let lead =
             if reovim_base::live_state::mode_state() & 0x10 != 0 || retired::native_edit_format() {
-                retired::native_edit_leader(retired::native_edit_line(*host::current_buf(), line))
+                retired::native_edit_leader(retired::native_edit_line(
+                    reovim_base::live_state::current_buffer_ptr(),
+                    line,
+                ))
             } else {
                 0
             };
@@ -340,18 +335,22 @@ fn get_number_indent(line: i32) -> i32 {
             let mut reg = crate::input::empty_regex_match(prog);
             if retired::vim_regexec(
                 &mut reg,
-                retired::native_edit_line(*host::current_buf(), line).add(lead as usize),
+                retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), line)
+                    .add(lead as usize),
                 0,
             ) {
                 pos.line = line;
-                pos.col = reg.end[0]
-                    .offset_from(retired::native_edit_line(*host::current_buf(), line))
-                    as i32;
+                pos.col = reg.end[0].offset_from(retired::native_edit_line(
+                    reovim_base::live_state::current_buffer_ptr(),
+                    line,
+                )) as i32;
             }
             retired::vim_regfree(reg.prog);
         }
         if pos.line == 0
-            || *retired::native_edit_line(*host::current_buf(), pos.line).add(pos.col as usize) == 0
+            || *retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), pos.line)
+                .add(pos.col as usize)
+                == 0
         {
             -1
         } else {
@@ -775,7 +774,7 @@ fn get_expr_indent() -> i32 {
         }
         let lock = reovim_base::live_state::TextLock::enter();
         reovim_base::editor_globals::CURRENT_SCRIPT.set(load(
-            *host::current_buf(),
+            reovim_base::live_state::current_buffer_ptr(),
             retired::B_P_SCRIPT_CTX_INDENTEXPR,
         ));
         let expr = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::INDENTEXPR);
@@ -1424,15 +1423,20 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         }
         let ts_len = parse_retab_ts_len(after_indentonly);
         let mut ts_string: Option<Vec<u8>> = if new_vts.is_null() {
-            new_vts = load(*host::current_buf(), retired::B_P_VTS_ARRAY);
+            new_vts = load(
+                reovim_base::live_state::current_buffer_ptr(),
+                retired::B_P_VTS_ARRAY,
+            );
             None
         } else {
             Some(build_nul_prefix(after_indentonly, ts_len))
         };
         let mut line = ex.line1;
         while !reovim_base::editor_globals::got_int() && line <= ex.line2 {
-            let mut p = retired::native_edit_line(*host::current_buf(), line);
-            let mut old_len = retired::native_edit_len(*host::current_buf(), line);
+            let mut p =
+                retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), line);
+            let mut old_len =
+                retired::native_edit_len(reovim_base::live_state::current_buffer_ptr(), line);
             let mut col = 0;
             let mut vcol = 0i64;
             let mut undo = false;
@@ -1497,7 +1501,10 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
                             if crate::storage::memline::native::ml_replace(line, new_line, false)
                                 == 1
                             {
-                                new_line = load(*host::current_buf(), retired::B_ML_LINE_PTR);
+                                new_line = load(
+                                    reovim_base::live_state::current_buffer_ptr(),
+                                    retired::B_ML_LINE_PTR,
+                                );
                                 retired::native_edit_splice(line - 1, 0, old_len, new_len - 1);
                             }
                             if first == 0 {
@@ -1536,7 +1543,10 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         if reovim_base::editor_globals::got_int() {
             retired::native_edit_interrupted();
         }
-        let old_vts: *mut i32 = load(*host::current_buf(), retired::B_P_VTS_ARRAY);
+        let old_vts: *mut i32 = load(
+            reovim_base::live_state::current_buffer_ptr(),
+            retired::B_P_VTS_ARRAY,
+        );
         let old_count = retired::entry_tabstop_count(old_vts);
         let new_count = retired::entry_tabstop_count(new_vts);
         if !(old_count == 0
@@ -1552,7 +1562,10 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         }
         *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::LIST) = list;
         if let Some(ref mut ts_buf) = ts_string {
-            let old_vts: *mut i32 = load(*host::current_buf(), retired::B_P_VTS_ARRAY);
+            let old_vts: *mut i32 = load(
+                reovim_base::live_state::current_buffer_ptr(),
+                retired::B_P_VTS_ARRAY,
+            );
             if retired::entry_tabstop_count(old_vts) > 0 || new_count > 1 {
                 retired::native_edit_vartabs(ts_buf.as_mut_ptr());
                 *crate::cursor::curbuf().field_ptr(reovim_state::typed_refs::buf::TABSTOPS) =
@@ -1569,7 +1582,7 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
             curwin,
             curwin.read(reovim_state::typed_refs::win::CURSWANT),
         );
-        retired::native_edit_undo_clear(*host::current_buf());
+        retired::native_edit_undo_clear(reovim_base::live_state::current_buffer_ptr());
     }
 }
 
