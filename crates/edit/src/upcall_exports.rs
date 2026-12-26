@@ -56,8 +56,9 @@ e!(safe
 e!(
     rust
     reovim_upcall_l5i_h_add,
-    (kind: N, text: &[u8], in_mapping: B, separator: u8),
-    crate::input::history::add(kind, text, in_mapping, separator)
+    (kind: N, text: &[u8],
+    length: usize, in_mapping: B, separator: u8),
+    crate::input::history::add(kind, text, length, in_mapping, separator)
 );
 e!(
     rust

@@ -458,14 +458,15 @@ pub fn kind_of_character(character: i32) -> i32 {
     history_type(character)
 }
 
-/// Adds the line `text` to history `kind`, or makes it the newest one when it is there.
-pub fn add(kind: i32, text: &[u8], in_mapping: bool, separator: u8) {
+/// Makes the line `text` the newest one of history `kind`, or adds its first `length` bytes when the
+/// history does not have it. A search in a range (`1;//`) gives the last pattern with length zero.
+pub fn add(kind: i32, text: &[u8], length: usize, in_mapping: bool, separator: u8) {
     debug_assert_ne!(kind, -2);
     let Some(kind) = HistoryKind::from_i32(kind) else {
         return;
     };
     let searches = kind.is_search();
-    if length() == 0
+    if self::length() == 0
         || searches && crate::value::window::host::command_flags_val() & KEEP_PATTERNS != 0
     {
         return;
@@ -488,7 +489,9 @@ pub fn add(kind: i32, text: &[u8], in_mapping: bool, separator: u8) {
             return;
         }
         ring.append(
-            CString::new(text).unwrap_or_default().into(),
+            CString::new(&text[..length.min(text.len())])
+                .unwrap_or_default()
+                .into(),
             separator,
             searches,
         );
@@ -646,7 +649,7 @@ pub fn histadd(args: &mut [Value], ret: &mut Value) {
         return;
     }
     init();
-    add(kind.as_i32(), text, false, 0);
+    add(kind.as_i32(), text, text.len(), false, 0);
     ret.set_number(1);
 }
 

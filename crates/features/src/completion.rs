@@ -5733,7 +5733,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
         if line.is_active() {
             let history=state_load::<i32>(state,15);let length=line.length.get();
             if history!=constants[0] && length!=0 && first!=0 && (state_load::<bool>(state,4) || history==constants[1]) {
-                crate::options::host::cmdline_history_add(history,&line.text()[..length as usize],true,if history==constants[1] { first as u8 } else { 0 });
+                crate::options::host::cmdline_history_add(history,&line.text(),length as usize,true,if history==constants[1] { first as u8 } else { 0 });
                 if first==b':' as i32 { let text=line.text()[..length as usize].split(|&byte| byte==0).next().and_then(|text| CString::new(text).ok());reovim_base::editor_globals::NEW_LAST_CMDLINE.replace(text); }
             }
             if state_load::<bool>(state,18) { reovim_abandon_cmdline(&line); }

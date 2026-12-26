@@ -226,7 +226,13 @@ unsafe extern "Rust" {
         matches: &mut reovim_base::found_names::NameMatches<'_>,
     ) -> Option<reovim_base::found_names::FoundNames>;
     /// Adds a line to history `kind`: `in_mapping`, `separator`.
-    pub safe fn reovim_upcall_l5i_h_add(kind: N, text: &[u8], in_mapping: B, separator: u8);
+    pub safe fn reovim_upcall_l5i_h_add(
+        kind: N,
+        text: &[u8],
+        length: usize,
+        in_mapping: B,
+        separator: u8,
+    );
     /// The line at an index of a history and the character that started the search.
     pub safe fn reovim_upcall_l5i_h_line(
         kind: N,
@@ -251,7 +257,7 @@ mod link_test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l5i_h_add(_: N, _: &[u8], _: B, _: u8) {}
+    pub fn reovim_upcall_l5i_h_add(_: N, _: &[u8], _: usize, _: B, _: u8) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_h_line(_: N, _: N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)> {
