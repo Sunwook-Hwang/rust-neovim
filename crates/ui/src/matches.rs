@@ -1229,8 +1229,7 @@ pub(crate) fn match_add(
         }
         window.keep_match_ids_clear_of(id);
     }
-    // SAFETY: `name` is a readable group name of the given length.
-    let group = unsafe { highlight_group::reovim_syn_check_group(name.as_ptr(), name.len()) };
+    let group = highlight_group::check_group(name);
     if group == 0 {
         return -1;
     }

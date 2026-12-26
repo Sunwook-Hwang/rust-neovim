@@ -197,12 +197,11 @@ pub unsafe extern "C" fn object_to_color(
                 if is_none_color_name(text_bytes) {
                     return -1;
                 }
+                // Like the C string, the name ends at its first NUL.
+                let name = text_bytes.split(|&b| b == 0).next().unwrap_or_default();
                 let color = if rgb {
-                    let mut dummy = 0;
-                    crate::highlight_group::retired::name_to_color(text.data, &mut dummy)
+                    crate::highlight_group::color_by_name(name).0
                 } else {
-                    // Like the C string, the name ends at its first NUL.
-                    let name = text_bytes.split(|&b| b == 0).next().unwrap_or_default();
                     crate::highlight_group::retired::name_to_ctermcolor_bytes(name)
                 };
                 if color < 0 {

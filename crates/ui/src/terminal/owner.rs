@@ -12,8 +12,10 @@ use super::{
     *,
 };
 use crate::{
-    allocation::xfree,
-    api::{converter::vim_to_object, helpers::api_free_object},
+    api::{
+        converter::vim_to_object,
+        helpers::{api_free_object, text_bytes},
+    },
     autocmd::{
         context::{aucmd_prepbuf, aucmd_restbuf},
         dispatch::is_autocmd_blocked,
@@ -21,7 +23,7 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject},
     event::channel::TerminalOptions as Job,
     event_args::ApiValue,
-    highlight_group::name_to_color,
+    highlight_group::color_by_name,
     options::{OptionData, OptionString, OptionValue, ids::K_OPT_BUFTYPE, set_option_value},
     value::{
         Dict, abi_types::AutoCommandSave, event::EventScope,
@@ -63,29 +65,26 @@ pub(super) fn alloc(mut buffer: LiveBufferMut<'_>, job: Job) -> Terminal {
 /// The colour that the variable `key` of the buffer names, or the global one without it.
 fn config_color(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Color> {
     let name = config_string(buffer, key)?;
-    let mut index = 0;
-    // SAFETY: `name` is the text of an API string, which ends with a NUL and is freed here.
-    let rgb = unsafe {
-        let rgb = name_to_color(name, &raw mut index);
-        xfree(name.cast());
-        rgb
-    };
+    let rgb = color_by_name(&name).0;
     (rgb != -1).then(|| Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
 }
-fn config_string(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<*mut u8> {
+fn config_string(buffer: LiveBuffer<'_>, key: &[u8]) -> Option<Vec<u8>> {
     for dict in [buffer.read(buf::VARS).cast::<Dict>(), get_globvar_dict()] {
         // SAFETY: the variables of a live buffer and the global ones, on the main thread.
         let Some(found) = unsafe { dict.as_mut() }.and_then(|dict| dict.find_value_mut(key)) else {
             continue;
         };
-        // Copy strings so nested values and the selected name have independent ownership.
         let value = vim_to_object(found, None, false);
-        if let Some(ApiValue::String(text)) = ApiValue::decode(&value) {
-            return (!text.data.is_null()).then_some(text.data);
-        }
+        let name = match ApiValue::decode(&value) {
+            Some(ApiValue::String(text)) => Some(text_bytes(text).to_vec()),
+            _ => None,
+        };
         let kind = value.kind;
         // SAFETY: `value` is a copy of its own, used no more.
         unsafe { api_free_object(value) };
+        if name.is_some() {
+            return name;
+        }
         if kind != 0 {
             break;
         }

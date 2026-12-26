@@ -89,7 +89,7 @@ pub unsafe extern "C" fn reovim_group_syn_name2id(name: *const u8) -> i32 {
     // SAFETY: Caller supplies valid NUL-terminated `name` text.
     let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
     if bytes.first() == Some(&b'@') {
-        check_group_bytes(bytes)
+        check_group(bytes)
     } else {
         lookup_slice(bytes)
     }

@@ -582,11 +582,9 @@ fn stats(arena: *mut Arena) -> Dict {
     }
 }
 fn color(name: String) -> i64 {
-    // SAFETY: `name.data` is NUL-terminated per `ApiString` contract.
-    unsafe {
-        let mut index = 0;
-        highlight_group::reovim_name_to_color(name.data, &mut index) as i64
-    }
+    highlight_group::color_by_name(helpers::text_bytes(&name))
+        .0
+        .into()
 }
 fn color_map(arena: Option<&mut Arena>) -> Dict {
     let pairs: Vec<Pair> = highlight_group::colors()
@@ -691,8 +689,7 @@ fn proc_info(pid: i64, arena: *mut Arena, err: &mut Error) -> Object {
 }
 
 fn get_highlight_id(name: String) -> i64 {
-    // SAFETY: `name.data` is valid for `name.size` bytes on the main thread.
-    unsafe { highlight_group::reovim_syn_check_group(name.data, name.size) as i64 }
+    highlight_group::check_group(helpers::string_bytes(&name)).into()
 }
 fn get_highlight(ns: i64, opts: *const u8, arena: *mut Arena, err: &mut Error) -> Dict {
     // SAFETY: Highlight lookup runs on the main thread with valid `opts`/`arena`.
@@ -709,19 +706,19 @@ fn set_highlight(
         validation(err, b"Invalid key: 'url'");
         return;
     }
-    // SAFETY: Highlight definition runs on the main thread with valid `name` and `opts`.
+    let hl = highlight_group::check_group(helpers::string_bytes(&name));
+    if hl == 0 {
+        helpers::invalid_cstr(
+            err,
+            c"highlight name",
+            helpers::text_or_null(&name),
+            0,
+            true,
+        );
+        return;
+    }
+    // SAFETY: `opts` is a live keyset; highlight definition runs on the main thread.
     unsafe {
-        let hl = highlight_group::reovim_syn_check_group(name.data, name.size);
-        if hl == 0 {
-            helpers::invalid_cstr(
-                err,
-                c"highlight name",
-                helpers::text_or_null(&name),
-                0,
-                true,
-            );
-            return;
-        }
         let mut link = -1;
         let mut base_attrs = highlight::core::empty_attrs();
         let base = if opts.present & vim_hf::hl_update_bit() != 0

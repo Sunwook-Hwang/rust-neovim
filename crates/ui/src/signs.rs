@@ -550,8 +550,7 @@ fn highlight_group_id(name: &[u8]) -> i32 {
     if name.is_empty() {
         return 0;
     }
-    // SAFETY: `name` is a readable slice and the highlight tables are live on the main thread.
-    unsafe { highlight_group::reovim_syn_check_group(name.as_ptr(), name.len()) }
+    highlight_group::check_group(name)
 }
 
 /// Copies the text and highlights of redefined sign `def` into every placed sign item named

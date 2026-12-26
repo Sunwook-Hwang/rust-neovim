@@ -310,12 +310,12 @@ pub extern "C" fn update_ns_hl(ns: i32) {
         );
         for (index, name) in super::HLF_NAMES.iter().enumerate() {
             let Some(name) = name else { continue };
-            let id = crate::highlight_group::check_group_bytes(name.to_bytes());
+            let id = crate::highlight_group::check_group(name.to_bytes());
             let idx_i32 = index as i32;
             let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];
             attrs[index] = hl_get_ui_attr(ns, idx_i32, id, optional);
         }
-        let id = crate::highlight_group::check_group_bytes(b"Normal");
+        let id = crate::highlight_group::check_group(b"Normal");
         attrs[0] = hl_get_ui_attr(ns, -1, id, true);
         (*provider(ns)).hl_cached = true;
     }

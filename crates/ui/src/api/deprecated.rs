@@ -129,9 +129,9 @@ fn highlight(
     if name.size == 0 {
         return ns;
     }
-    // SAFETY: `buf` is a live `buf_T`, `name` is a valid `ApiString`, and `extmark_set` runs on the main thread.
+    let group = highlight_group::check_group(super::helpers::string_bytes(&name));
+    // SAFETY: `buf` is a live `buf_T` and `extmark_set` runs on the main thread.
     unsafe {
-        let group = highlight_group::reovim_syn_check_group(name.data, name.size);
         let mut end_line = line as i32;
         if end == crate::api::helpers::helpers_hf::max_column() {
             end = 0;

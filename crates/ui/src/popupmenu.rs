@@ -2685,14 +2685,8 @@ fn redraw() {
                 let border = Rc::make_mut(config.border.get_or_insert_default());
                 if reovim_base::option_values::PUMBORDER.read().to_bytes() == b"shadow" {
                     look.shadow = true;
-                    let blend = crate::highlight_group::reovim_syn_check_group(
-                        c"PmenuShadow".as_ptr().cast(),
-                        11,
-                    );
-                    let through = crate::highlight_group::reovim_syn_check_group(
-                        c"PmenuShadowThrough".as_ptr().cast(),
-                        18,
-                    );
+                    let blend = crate::highlight_group::check_group(b"PmenuShadow");
+                    let through = crate::highlight_group::check_group(b"PmenuShadowThrough");
                     apply_shadow_border_hl_ids(&mut border.hl_ids, through, blend);
                 }
                 let base_border_attr = (*crate::highlight::core::active_attributes())

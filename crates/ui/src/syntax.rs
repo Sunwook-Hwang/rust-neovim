@@ -2771,11 +2771,6 @@ fn with_window_block<R>(f: impl FnOnce(&mut SynBlock) -> R) -> R {
     let block = unsafe { block.as_mut() };
     f(block.expect("the current window has a SynBlock"))
 }
-/// Highlight group id for `name`, adding the group when it does not exist yet (0 on error).
-fn check_group_id(name: &[u8]) -> i32 {
-    // SAFETY: `name` is a live slice of `name.len()` bytes; highlight tables are main-thread.
-    unsafe { reovim_syntax_check_group(name.as_ptr(), name.len()) }
-}
 /// Offset in `line` of the `delim` that ends the pattern starting at `from`, or of the NUL
 /// when there is none (Vim's `skip_regexp()` with 'magic').
 fn skip_pattern(line: &core::ffi::CStr, from: usize, delim: u8) -> usize {
@@ -3493,7 +3488,7 @@ unsafe extern "C" fn reovim_syntax_source_cb(
         true
     }
 }
-use crate::highlight_group::reovim_syn_check_group as reovim_syntax_check_group;
+use crate::highlight_group::check_group;
 /// Pure Safe Rust formatter for `"E890: Trailing char after ']': <kw>]<tail>\0"`.
 /// Preserves arbitrary raw bytes without lossy UTF-8 conversion.
 fn format_keyword_trailing_error_into(out: &mut [u8], kw: &[u8], tail: &[u8]) -> usize {
@@ -5407,7 +5402,7 @@ fn get_id_list(
                     };
                 }
                 IdListToken::Group(group_name) => {
-                    id = check_group_id(group_name);
+                    id = check_group(group_name);
                 }
                 IdListToken::Pattern(pattern) => {
                     pattern_buf.clear();
@@ -5726,7 +5721,7 @@ fn syn_cmd_keyword(cmd: CmdArg<'_>) {
         let id = if cmd.skip {
             -1
         } else {
-            check_group_id(&text[..end_off])
+            check_group(&text[..end_off])
         };
         if id != 0 {
             let mut buffer = Vec::with_capacity(text.len() - start + 1);
@@ -5858,7 +5853,7 @@ fn syn_cmd_match(cmd: CmdArg<'_>, syncing: i32) {
         if !ends_command(cmd.byte(off)) || cmd.skip {
             rest = None;
         } else {
-            let id = check_group_id(&cmd.text()[..end_off]);
+            let id = check_group(&cmd.text()[..end_off]);
             if id != 0 {
                 with_window_block(|block| {
                     syn_incl_toplevel(block, id, &mut opt.flags);
@@ -6047,7 +6042,7 @@ fn syn_cmd_region(cmd: CmdArg<'_>, syncing: i32) {
             group = if is_none || skipped {
                 0
             } else {
-                check_group_id(&text[value_off..value_off + name_len])
+                check_group(&text[value_off..value_off + name_len])
             };
             if group == 0 && !skipped && !is_none {
                 illegal = true;
@@ -6068,7 +6063,7 @@ fn syn_cmd_region(cmd: CmdArg<'_>, syncing: i32) {
         if !ends_command(cmd.byte(off)) || cmd.skip {
             rest = None;
         } else {
-            let id = check_group_id(&text[..end_off]);
+            let id = check_group(&text[..end_off]);
             if id != 0 {
                 with_window_block(|block| {
                     syn_incl_toplevel(block, id, &mut opt.flags);
@@ -6131,7 +6126,7 @@ fn syn_cmd_sync(line: CmdArg<'_>) {
                 if !ends_command(line.byte(next)) {
                     let group_end = next + skiptowhite_offset(&text[next..]);
                     if !skipped {
-                        let id = check_group_id(&text[next..group_end]);
+                        let id = check_group(&text[next..group_end]);
                         with_window_block(|block| block.sync_id = id as i16);
                     }
                     next = group_end + skipwhite_offset(&text[group_end..]);

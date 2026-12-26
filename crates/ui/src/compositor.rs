@@ -1076,21 +1076,13 @@ pub fn reovim_ui_comp_should_draw() -> bool {
 }
 /// Initializes compositor redraw-debug highlight group IDs.
 pub fn reovim_ui_comp_syn_init() {
-    // SAFETY: Highlight group storage is initialized on the main thread.
-    let ids = unsafe {
-        [
-            c"RedrawDebugNormal",
-            c"RedrawDebugClear",
-            c"RedrawDebugComposed",
-            c"RedrawDebugRecompose",
-        ]
-        .map(|name| {
-            crate::highlight_group::reovim_syn_check_group(
-                name.as_ptr().cast(),
-                name.to_bytes().len(),
-            )
-        })
-    };
+    let ids = [
+        &b"RedrawDebugNormal"[..],
+        b"RedrawDebugClear",
+        b"RedrawDebugComposed",
+        b"RedrawDebugRecompose",
+    ]
+    .map(crate::highlight_group::check_group);
     with_comp_state(|s| {
         s.dbghl_normal = ids[0];
         s.dbghl_clear = ids[1];

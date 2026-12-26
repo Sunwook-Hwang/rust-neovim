@@ -260,7 +260,7 @@ fn add_group_bytes(bytes: &[u8]) -> i32 {
         && bytes[0] == b'@'
         && let Some(i) = bytes.iter().rposition(|&b| b == b'.')
     {
-        parent = check_group_bytes(&bytes[..i]);
+        parent = check_group(&bytes[..i]);
     }
     if host::groups_len() >= 20000 {
         group_error(2);
@@ -285,33 +285,16 @@ fn add_group_bytes(bytes: &[u8]) -> i32 {
     id
 }
 
-/// The number of the group `bytes`, which is added when it is new. 0 when the name is too long or not
+/// The number of the group `name`, which is added when it is new. 0 when the name is too long or not
 /// valid.
-pub(crate) fn check_group_bytes(bytes: &[u8]) -> i32 {
-    if bytes.len() > 200 {
+pub fn check_group(name: &[u8]) -> i32 {
+    if name.len() > 200 {
         group_error(3);
         return 0;
     }
-    let id = lookup_slice(bytes);
-    if id == 0 { add_group_bytes(bytes) } else { id }
+    let id = lookup_slice(name);
+    if id == 0 { add_group_bytes(name) } else { id }
 }
-
-pub unsafe extern "C" fn check_group(name: *const u8, len: usize) -> i32 {
-    if len > 200 {
-        group_error(3);
-        return 0;
-    }
-    let bytes = if len == 0 {
-        &[]
-    } else {
-        // SAFETY: Caller provides `name[..len]` readable bytes.
-        unsafe { core::slice::from_raw_parts(name, len) }
-    };
-    check_group_bytes(bytes)
-}
-/// # Safety
-/// Name has len readable bytes and host points to native highlight storage.
-pub use self::check_group as reovim_syn_check_group;
 
 fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
     let mut current = *id;
@@ -449,7 +432,8 @@ fn resolve_special_or_hex_color(name: &[u8], normal_fg: i32, normal_bg: i32) -> 
     None
 }
 
-fn name_to_color_bytes(name_bytes: &[u8]) -> (i32, i32) {
+/// The RGB value of the colour `name_bytes` and its index in the table of names; -1 without one.
+pub fn color_by_name(name_bytes: &[u8]) -> (i32, i32) {
     if let Some(pair) = resolve_special_or_hex_color(
         name_bytes,
         reovim_base::editor_globals::normal_fg(),
@@ -465,17 +449,6 @@ fn name_to_color_bytes(name_bytes: &[u8]) -> (i32, i32) {
     }
 }
 
-/// # Safety
-/// Name is NUL-terminated, index is writable and host references native colors.
-pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated name and writable `index`.
-    unsafe {
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let (color, color_idx) = name_to_color_bytes(name_bytes);
-        *index = color_idx;
-        color
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ColorIndexTarget {
     TableIndex(usize),
@@ -633,7 +606,7 @@ pub fn reovim_set_gui_color(
     let old_color = *color;
     let old_index = *color_index;
     if arg != b"NONE" {
-        (*color, *color_index) = name_to_color_bytes(arg);
+        (*color, *color_index) = color_by_name(arg);
     } else {
         *color = -1;
         *color_index = -1;
@@ -917,7 +890,10 @@ pub unsafe extern "C" fn reovim_set_hl_group(
                 if value < 0 {
                     *destination = -1;
                 } else if name.kind == 4 && name.data.string.size != 0 {
-                    reovim_name_to_color(name.data.string.data, destination);
+                    *destination = color_by_name(
+                        core::ffi::CStr::from_ptr(name.data.string.data.cast()).to_bytes(),
+                    )
+                    .1;
                 } else {
                     *destination = -2;
                 }
@@ -988,11 +964,11 @@ pub use self::load_colors as reovim_load_colors;
 fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
     let from_bytes = entry.from.to_bytes();
     let to_bytes = entry.to.to_bytes();
-    let from_id = check_group_bytes(from_bytes);
+    let from_id = check_group(from_bytes);
     let to_id = if to_bytes.is_empty() {
         0
     } else {
-        check_group_bytes(to_bytes)
+        check_group(to_bytes)
     };
     if from_id <= 0 {
         return;
@@ -1174,7 +1150,7 @@ fn apply_init_rgb_channels(
 
 fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
     let name_bytes = entry.name.to_bytes();
-    let id = check_group_bytes(name_bytes);
+    let id = check_group(name_bytes);
     if id == 0 {
         return;
     }
@@ -1335,7 +1311,7 @@ pub extern "C" fn reovim_highlight_changed() {
             let Some(name) = crate::highlight_core::HLF_NAMES[builtin as usize] else {
                 continue;
             };
-            let id = check_group_bytes(name.to_bytes());
+            let id = check_group(name.to_bytes());
             if id == 0 {
                 std::process::abort();
             }
@@ -2067,7 +2043,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
                 .add(host::get_fields()[2])
                 .cast::<crate::decoration::ApiString>();
             id = if create {
-                check_group(name.data, name.size)
+                check_group(core::slice::from_raw_parts(name.data, name.size))
             } else {
                 lookup(name.data, name.size)
             };
@@ -2174,11 +2150,12 @@ pub fn highlight_command(line: &CStr, force: bool, init: bool) {
                     to_len,
                     to_is_none,
                 } => {
-                    let from_id = check_group(line.add(from_start), from_len);
+                    let from_id =
+                        check_group(core::slice::from_raw_parts(line.add(from_start), from_len));
                     let to_id = if to_is_none {
                         0
                     } else {
-                        check_group(line.add(to_start), to_len)
+                        check_group(core::slice::from_raw_parts(line.add(to_start), to_len))
                     };
                     if from_id > 0 {
                         let mut g = host::get_group(from_id - 1);
@@ -2242,7 +2219,7 @@ pub fn highlight_command(line: &CStr, force: bool, init: bool) {
                     line.add(rest_start),
                 ),
             };
-        let id = check_group(name_ptr, name_len);
+        let id = check_group(core::slice::from_raw_parts(name_ptr, name_len));
         if id == 0 {
             return;
         }
@@ -2560,7 +2537,6 @@ pub use restore_terminal_colors as reovim_restore_cterm_colors;
 
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_mode_uses_syn_id as cursor_uses_group;
 pub use reovim_init_highlight as init_highlight;
-pub use reovim_name_to_color as name_to_color;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CtermColorArg {

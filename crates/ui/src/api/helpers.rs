@@ -1160,8 +1160,7 @@ pub(crate) fn hl_id(o: &Object, what: &[u8], err: &mut Error) -> i32 {
             if s.size == 0 {
                 0
             } else {
-                // SAFETY: `s.data` is valid for `s.size` bytes.
-                unsafe { crate::highlight_group::reovim_syn_check_group(s.data, s.size) }
+                crate::highlight_group::check_group(string_bytes(s))
             }
         }
         Some(ApiValue::Integer(n)) => {
