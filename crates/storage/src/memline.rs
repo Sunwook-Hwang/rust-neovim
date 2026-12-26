@@ -839,6 +839,18 @@ impl Lines {
         }
     }
 
+    /// The text to use for line `n` after it was read: when there is no such line, the text that nvim
+    /// has for it.
+    fn line_after_read(&self, n: i32) -> &[u8] {
+        if self.file.is_none() {
+            b"\0"
+        } else if n > self.count() {
+            b"???\0"
+        } else {
+            self.cached_line()
+        }
+    }
+
     /// [`Self::cached_line`] without its NUL.
     fn cached_text(&self) -> &[u8] {
         let line = self.cached_line();
@@ -1406,14 +1418,7 @@ pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [
     if lines_mut(buf).number != n {
         ml_get_impl_live(buf, n, false);
     }
-    let l = lines_mut(buf);
-    if l.file.is_none() {
-        return b"\0";
-    }
-    if n > l.count() {
-        return b"???\0";
-    }
-    l.cached_line()
+    lines_mut(buf).line_after_read(n)
 }
 
 /// The number of bytes from the start of the character around byte `at` to that byte. `line` ends
@@ -1457,17 +1462,41 @@ fn cache_of(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
     unsafe { buf.raw().as_live_mut() }
 }
 
+/// The line cache of `buf`, to look for a line in it.
+#[inline(always)]
+fn cached_lines_of<'a>(buf: LiveBuffer<'a>) -> &'a Lines {
+    // SAFETY: `buf` is live for `'a` and `b_ml` is at this offset. Only the readers below use this;
+    // they lend the text for one closure and keep no reference to the cache over a change of it.
+    unsafe { &*buf.field_ptr(BUF_LINES_STRUCT) }
+}
+
 /// Line `n` with the NUL that ends it. This is one call for every reader, so that only the closure of
-/// the reader is inlined in the loop around it.
+/// the reader is inlined in the loop around it. A line in the cache needs no write access.
 #[inline(never)]
-fn read_line<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
-    if !read_cache_hit(lines_mut(buf), n) {
-        ml_get_impl_slow(buf, n, false);
-        if !read_cache_hit(lines_mut(buf), n) {
-            return ml_line_again(buf, n);
-        }
+fn read_line<'a>(buf: LiveBuffer<'a>, n: i32) -> &'a [u8] {
+    let lines = cached_lines_of(buf);
+    if read_cache_hit(lines, n) && lines.text_length > 0 {
+        return lines.cached_line();
     }
-    lines_mut(buf).cached_line()
+    read_uncached_line(buf, n)
+}
+
+/// [`read_line`] for a line that is not in the cache. It is a function of its own so that the one
+/// for a cached line needs no stack frame.
+#[inline(never)]
+fn read_uncached_line<'a>(buf: LiveBuffer<'a>, n: i32) -> &'a [u8] {
+    fetch_line(buf, n);
+    let lines = cached_lines_of(buf);
+    if !read_cache_hit(lines, n) && lines.number != n {
+        fetch_line(buf, n);
+    }
+    cached_lines_of(buf).line_after_read(n)
+}
+
+/// Puts line `n`, which is not in the cache, there. The address is that of its text, or of the text
+/// for a line that does not exist.
+fn fetch_line(buf: LiveBuffer<'_>, n: i32) -> *mut u8 {
+    ml_get_impl_slow(&mut cache_of(buf), n, false)
 }
 
 /// Lends line `n` of `buf` to `f`, without the NUL that ends it. The line is valid until the next
@@ -1480,7 +1509,7 @@ pub fn with_buf_line<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R)
 /// [`with_buf_line`] with the NUL that ends the line.
 #[inline]
 pub fn with_buf_line_cstr<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    f(read_line(&mut cache_of(buf), n))
+    f(read_line(buf, n))
 }
 
 /// The number of bytes of line `n`, without its NUL.
@@ -1494,7 +1523,11 @@ pub fn buf_line_len(buf: LiveBuffer<'_>, n: i32) -> i32 {
 /// inlined: the drawing loops that call it once per line would keep their locals farther away.
 #[inline(never)]
 pub fn buf_line_ptr(buf: LiveBuffer<'_>, n: i32) -> *mut u8 {
-    ml_get_impl_live(&mut cache_of(buf), n, false)
+    let lines = cached_lines_of(buf);
+    if read_cache_hit(lines, n) {
+        return lines.text;
+    }
+    fetch_line(buf, n)
 }
 
 /// Whether line `n` is in the cache, so that a read returns it as is.
