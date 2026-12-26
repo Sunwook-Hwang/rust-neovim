@@ -72,8 +72,9 @@ pub(super) fn expand(filename: &[u8], tag_file: &[u8], wild: bool) -> CString {
     path.truncate(MAX_PATH - 1);
     path.push(0);
     // SAFETY: the path ends with a NUL, and making it simpler never makes it longer.
-    let len = unsafe { super::retired::simplify_filename(path.as_mut_ptr()) };
-    path.truncate(len);
+    unsafe { super::retired::simplify_filename(path.as_mut_ptr()) };
+    // The length it returns can be the one of a longer path: the NUL counts.
+    path.truncate(memchr::memchr(0, &path).unwrap_or(path.len()));
     c_string(path)
 }
 /// Whether the tag of `filename` is in `buffer_file`.
