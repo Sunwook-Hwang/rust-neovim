@@ -185,7 +185,7 @@ std::thread_local! {
 }
 
 pub(super) fn nfa_regmatch(
-    prog: *mut NfaProg,
+    prog: &NfaProgram,
     start: *mut State,
     submatch: *mut Subs,
     m: *mut Subs,
@@ -197,7 +197,7 @@ pub(super) fn nfa_regmatch(
             return 0;
         }
         matched_set(0);
-        let len = (*prog).states + 1;
+        let len = prog.states.len() as i32 + 1;
         let (threads0, threads1, mut ids, mut copies) = NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
             let mut copies = pool.copies.pop().unwrap_or_default();
@@ -210,7 +210,7 @@ pub(super) fn nfa_regmatch(
             )
         });
         let known_at = |input: *const u8| {
-            if (*prog).independent {
+            if prog.independent {
                 ascii_or_unknown(*input)
             } else {
                 -1
@@ -239,7 +239,7 @@ pub(super) fn nfa_regmatch(
         let copy = copies.add(ptr::null_mut());
         let top = (*start).c == NFA_MOPEN;
         let first_bytes =
-            Some(&(*prog).first_bytes).filter(|set| top && set.known() && !(*rex()).icombine);
+            Some(&prog.first_bytes).filter(|set| top && set.known() && !(*rex()).icombine);
         let mut flag = 0;
         let mut next_line = false;
         'execute: {
@@ -272,7 +272,7 @@ pub(super) fn nfa_regmatch(
                 next.has_pim = 0;
                 next.left_out = false;
                 (*rex()).listid += 1;
-                if (*prog).engine_number == 0 && (*rex()).listid - (*prog).used_lists >= 100000 {
+                if prog.automatic && (*rex()).listid - prog.used_lists.get() >= 100000 {
                     matched_set(-1);
                     break 'execute;
                 }
@@ -913,10 +913,10 @@ pub(super) fn nfa_regmatch(
                     {
                         if top {
                             let mut add = true;
-                            if (*prog).first != 0 && clen != 0 {
+                            if prog.first != 0 && clen != 0 {
                                 if next.threads.is_empty() {
                                     let mut col = col + clen;
-                                    if skip_to_start((*prog).first, &mut col) == 0 {
+                                    if skip_to_start(prog.first, &mut col) == 0 {
                                         break;
                                     }
                                     (*rex()).input = (*rex()).line.offset((col - clen) as isize);
@@ -924,9 +924,9 @@ pub(super) fn nfa_regmatch(
                                     let c = utf8::reovim_utf_ptr2char(
                                         (*rex()).input.offset(clen as isize),
                                     );
-                                    if c != (*prog).first
+                                    if c != prog.first
                                         && (!(*rex()).ic
-                                            || literal_fold(c) != literal_fold((*prog).first))
+                                            || literal_fold(c) != literal_fold(prog.first))
                                     {
                                         add = false;
                                     }
@@ -939,7 +939,7 @@ pub(super) fn nfa_regmatch(
                                         break;
                                     };
                                     (*rex()).input = (*rex()).line.offset((start - clen) as isize);
-                                } else if (*prog).independent {
+                                } else if prog.independent {
                                     let byte = *(*rex()).input.offset(clen as isize);
                                     add = set.contains(byte, (*rex()).ic);
                                 }

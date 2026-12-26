@@ -1547,7 +1547,7 @@ pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::paths::file_search::find_file_in_path;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
-pub(super) use crate::regex::entry_vim_regcomp as vim_regcomp;
+pub(super) use crate::regex::reovim_vim_regcomp as vim_regcomp;
 pub(super) use crate::storage::change::retired::deleted_lines_mark;
 pub(super) use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 pub(super) use crate::storage::undo::retired::entry_u_compute_hash as u_compute_hash;

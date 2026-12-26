@@ -308,26 +308,12 @@ fn reg(paren: i32, flagp: &mut i32) -> Option<usize> {
     }
     Some(ret)
 }
-#[repr(C)]
-pub(super) struct BtProg {
-    engine: *mut c_void,
-    flags: u32,
-    engine_number: u32,
-    re_flags: u32,
-    in_use: bool,
-    start: i32,
-    anchored: u8,
-    must: *mut u8,
-    length: i32,
-    zgroups: u8,
-    program: [u8; 0],
-}
-pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
+pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
     // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
     unsafe {
         if expr.is_null() {
             let _ = error(8, false, 0);
-            return ptr::null_mut();
+            return None;
         }
         let expr_bytes = core::ffi::CStr::from_ptr(expr.cast()).to_bytes();
         regcomp_start_bytes(expr_bytes, flags);
@@ -337,11 +323,11 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             if super::reg_toolong_get() != 0 {
                 super::emsg_cstr(c"E339: Pattern too long");
             }
-            return ptr::null_mut();
+            return None;
         }
-        let (code_len, start, anchored, longest_off, longest_len) = super::bt_code_with(|code| {
+        let (start, anchored, longest_off, longest_len) = super::bt_code_with(|code| {
             let mut start = 0i32;
-            let mut anchored = 0u8;
+            let mut anchored = false;
             let mut longest_off = None;
             let mut longest_len = 0usize;
             let mut scan = 1usize;
@@ -350,7 +336,7 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             {
                 scan += 3;
                 if matches!(code[scan], 1 | 201) {
-                    anchored += 1;
+                    anchored = true;
                     if let Some(n) = super::bt_code_next(code, scan) {
                         scan = n;
                     }
@@ -380,43 +366,35 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
                     }
                 }
             }
-            (code.len(), start, anchored, longest_off, longest_len)
+            (start, anchored, longest_off, longest_len)
         });
-        let prog = super::alloc(super::bt_program_offset() + code_len).cast::<BtProg>();
-        (*prog).in_use = false;
-        let prog_code = prog.cast::<u8>().add(super::bt_program_offset());
-        super::bt_code_with(|code| {
-            ptr::copy_nonoverlapping(code.as_ptr(), prog_code, code.len());
-        });
-        (*prog).start = start;
-        (*prog).anchored = anchored;
-        (*prog).must = longest_off.map_or(ptr::null_mut(), |off| prog_code.add(off));
-        (*prog).length = longest_len as i32;
-        (*prog).flags = super::regflags_get();
+        let mut prog_flags = super::regflags_get();
         if compiled & HASNL != 0 {
-            (*prog).flags |= 4;
+            prog_flags |= 4;
         }
         if compiled & HASLOOKBH != 0 {
-            (*prog).flags |= 16;
+            prog_flags |= 16;
         }
-        (*prog).zgroups = super::re_has_z_get() as u8;
-        (*prog).engine = super::bt_engine().cast_mut();
-        prog.cast()
+        let program = BtProgram {
+            code: super::bt_code_with(|code| Box::from(code)),
+            start,
+            anchored,
+            must: longest_off,
+            must_length: Cell::new(longest_len as i32),
+            zgroups: super::re_has_z_get() == 1,
+        };
+        Some((prog_flags, Code::Bt(program)))
     }
 }
 
-fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
+fn regtry(prog: &BtProgram, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
     // SAFETY: `prog` is a live `BtProg` and `rex()` holds active match state for `col`.
     unsafe {
         let r = super::rex();
         (*r).input = (*r).line.offset(col as isize);
         (*r).clear = 1;
-        (*r).clear_z = i32::from((*prog).zgroups == 1);
-        if !execution::regmatch(
-            prog.cast::<u8>().add(super::bt_program_offset() + 1),
-            tm,
-            timed_out,
-        ) {
+        (*r).clear_z = i32::from(prog.zgroups);
+        if !execution::regmatch(prog.code.as_ptr().add(1).cast_mut(), tm, timed_out) {
             return 0;
         }
         cleanup_subexpr();
@@ -441,7 +419,7 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
             }
         }
         super::set_ext_out(None);
-        if (*prog).zgroups == 1 {
+        if prog.zgroups {
             cleanup_zsubexpr();
             let mut groups = super::ExtMatch::default();
             for i in 0..10 {
@@ -474,6 +452,8 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
 // C breakcheck services may update the interrupt flag through the host pointer.
 #[allow(clippy::while_immutable_condition)]
 pub(super) fn bt_regexec_both(
+    program: &Compiled,
+    prog: &BtProgram,
     mut text: *mut u8,
     mut col: i32,
     tm: *mut u64,
@@ -482,42 +462,41 @@ pub(super) fn bt_regexec_both(
     // SAFETY: `rex()` holds active single/multi match state and `text`/`tm`/`timed_out` follow the BT exec contract.
     unsafe {
         let r = super::rex();
-        let prog = if (*r).single.is_null() {
+        if (*r).single.is_null() {
             text = line(0);
             (*r).startpos = ptr::addr_of_mut!((*(*r).multi).start).cast();
             (*r).endpos = ptr::addr_of_mut!((*(*r).multi).end).cast();
-            (*(*r).multi).prog.cast::<BtProg>()
         } else {
             (*r).startp = ptr::addr_of_mut!((*(*r).single).start).cast();
             (*r).endp = ptr::addr_of_mut!((*(*r).single).end).cast();
-            (*(*r).single).prog.cast::<BtProg>()
-        };
+        }
         let mut result = 0;
         'execute: {
-            if prog.is_null() || text.is_null() {
+            if text.is_null() {
                 super::siemsg_str("E38: Null argument");
                 break 'execute;
             }
-            if prog_magic_wrong() != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
+            if (*r).maxcol > 0 && col >= (*r).maxcol {
                 break 'execute;
             }
-            if (*prog).flags & 1 != 0 {
+            if program.flags & 1 != 0 {
                 (*r).ic = true;
-            } else if (*prog).flags & 2 != 0 {
+            } else if program.flags & 2 != 0 {
                 (*r).ic = false;
             }
-            if (*prog).flags & 8 != 0 {
+            if program.flags & 8 != 0 {
                 (*r).icombine = true;
             }
-            if !(*prog).must.is_null() {
-                let c = utf8::reovim_utf_ptr2char((*prog).must);
+            if let Some(must) = prog.must {
+                let must = prog.code.as_ptr().add(must).cast_mut();
+                let c = utf8::reovim_utf_ptr2char(must);
                 let mut s = text.offset(col as isize);
                 loop {
                     s = cstrchr(s, c);
                     if s.is_null() {
                         break 'execute;
                     }
-                    if cstrncmp(s, (*prog).must, ptr::addr_of_mut!((*prog).length)) == 0 {
+                    if cstrncmp(s, must, prog.must_length.as_ptr()) == 0 {
                         break;
                     }
                     s = s.add(cluster(s));
@@ -526,9 +505,9 @@ pub(super) fn bt_regexec_both(
             (*r).line = text;
             (*r).line_number = 0;
             super::reg_toolong_set(0);
-            if (*prog).anchored != 0 {
+            if prog.anchored {
                 let c = utf8::reovim_utf_ptr2char(text.offset(col as isize));
-                let start = (*prog).start;
+                let start = prog.start;
                 if start == 0
                     || start == c
                     || ((*r).ic
@@ -542,8 +521,8 @@ pub(super) fn bt_regexec_both(
             } else {
                 let mut time_count = 0;
                 while !reovim_base::editor_globals::got_int() {
-                    if (*prog).start != 0 {
-                        let s = cstrchr((*r).line.offset(col as isize), (*prog).start);
+                    if prog.start != 0 {
+                        let s = cstrchr((*r).line.offset(col as isize), prog.start);
                         if s.is_null() {
                             result = 0;
                             break;
@@ -1487,18 +1466,6 @@ fn plain_percent_atom(flagp: &mut i32, mut c: i32, saved_start: i32) -> Option<u
 #[cfg(test)]
 mod layout_tests {
     use super::*;
-
-    #[test]
-    fn bt_prog_shares_prog_prefix() {
-        assert_eq!(offset_of!(BtProg, engine), offset_of!(Prog, engine));
-        assert_eq!(offset_of!(BtProg, flags), offset_of!(Prog, flags));
-        assert_eq!(
-            offset_of!(BtProg, engine_number),
-            offset_of!(Prog, engine_number)
-        );
-        assert_eq!(offset_of!(BtProg, re_flags), offset_of!(Prog, re_flags));
-        assert_eq!(offset_of!(BtProg, in_use), offset_of!(Prog, in_use));
-    }
 
     #[test]
     fn ascii_bitset_builds_and_queries_membership() {

@@ -314,9 +314,6 @@ fn append_evaluated(evaluate: impl FnOnce() -> *mut u8, escape: bool, out: &mut 
 
 /// Whether a replacement can be made in the engine state that is set up. Reports why not.
 fn may_substitute() -> bool {
-    if prog_magic_wrong() != 0 {
-        return false;
-    }
     if super::sub_nesting_get() == 4 {
         super::semsg_str("E1290: substitute nesting too deep");
         return false;

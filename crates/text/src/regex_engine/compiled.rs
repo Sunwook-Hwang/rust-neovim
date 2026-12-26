@@ -1,7 +1,7 @@
 //! A compiled Vim regexp owned by Rust code.
 use super::{
-    Match, Matched, Replacement, SubOptions, append_replacement, arabic_enabled, cache,
-    cluster_slice, recursive_error, vim_regcomp, vim_regexec_string,
+    Match, Matched, Replacement, SubOptions, append_replacement, arabic_enabled, cluster_slice,
+    recursive_error, vim_regcomp, vim_regexec_string,
 };
 use core::{cell::RefCell, ffi::CStr};
 use std::{ffi::CString, rc::Rc};
@@ -91,7 +91,8 @@ impl CompiledRegex {
 
 impl Drop for CompiledRegex {
     fn drop(&mut self) {
-        cache::release_or_free(self.m.prog);
+        // SAFETY: the match owns its program and is dropped here.
+        unsafe { super::boundaries::reovim_regex_free_program(self.m.prog) };
     }
 }
 

@@ -356,23 +356,9 @@ mod tests {
         // Each state is followed by the one after it; the last leads nowhere.
         let mut next = core::ptr::null_mut();
         for &c in states.iter().rev() {
-            next = &raw mut *Box::leak(Box::new(State {
-                c,
-                out: next,
-                out1: core::ptr::null_mut(),
-                id: 0,
-                last: [0; 2],
-                val: 0,
-            }));
+            next = &raw mut *Box::leak(Box::new(State::new(c, next, core::ptr::null_mut(), 0)));
         }
-        let holder = State {
-            c: NFA_EMPTY,
-            out: next,
-            out1: core::ptr::null_mut(),
-            id: 0,
-            last: [0; 2],
-            val: 0,
-        };
+        let holder = State::new(NFA_EMPTY, next, core::ptr::null_mut(), 0);
         FirstBytes::of(holder.next())
     }
 

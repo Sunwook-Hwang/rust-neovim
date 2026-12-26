@@ -22,8 +22,8 @@ pub(crate) use crate::input::edit::ui::reovim_get_nolist_virtcol as get_nolist_v
 pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::emsg_cstr;
 pub(super) use crate::regex::{
-    entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
-    entry_vim_regfree as vim_regfree,
+    entry_vim_regexec as vim_regexec, entry_vim_regfree as vim_regfree,
+    reovim_vim_regcomp as vim_regcomp,
 };
 use crate::startup::globals_retired::Align8;
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};

@@ -30,8 +30,6 @@ const HLF_LC: i32 = 9;
 /// `UPD_SOME_VALID` and `UPD_VALID` (drawscreen.h).
 const UPD_SOME_VALID: i32 = 35;
 const UPD_VALID: i32 = 10;
-/// `RF_HASNL` (regexp_defs.h): the pattern can match a line break.
-const RF_HASNL: u32 = 4;
 #[repr(C)]
 pub struct Search {
     pub regexp: MultiMatch,
@@ -72,7 +70,7 @@ impl Program {
     /// Whether the pattern can match across lines.
     fn is_multiline(&self) -> bool {
         // SAFETY: a program that is not null is live until `self` is dropped.
-        unsafe { self.0.get().as_ref() }.is_some_and(|program| program.flags & RF_HASNL != 0)
+        unsafe { regex::boundaries::reovim_regex_multiline(self.0.get()) != 0 }
     }
 }
 
@@ -746,9 +744,8 @@ pub(crate) fn prepare_search_hl(
         let is_global = target.is_global();
         let multiline = match &target {
             SearchTarget::Global(s) => {
-                // SAFETY: A non-null program is a live `regprog_T` on the main editor thread.
-                unsafe { s.regexp.prog.as_ref() }
-                    .is_some_and(|program| program.flags & RF_HASNL != 0)
+                // SAFETY: A program that is not null is live on the main editor thread.
+                unsafe { regex::boundaries::reovim_regex_multiline(s.regexp.prog) != 0 }
             }
             SearchTarget::Match(item) => item.is_multiline(),
         };

@@ -1,6 +1,7 @@
 //! Execution frontends share canonical regex state and allocation owners.
-use super::{Match, MultiMatch, Prog};
-use core::{ffi::c_void, ptr};
+use super::{Match, Prog, program::Compiled};
+use core::ptr;
+use std::rc::Rc;
 macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$r:ident,$body:block)=>{
  /// # Safety
@@ -8,19 +9,6 @@ macro_rules! export {
 #[allow(unused_unsafe)] pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
-export!(reovim_regex_bt_multi,(matched:*mut MultiMatch,win:*mut c_void,buf:*mut c_void,line:i32,col:i32,time:*mut u64,timeout:*mut i32)->i32,r,{
-    super::init_regexec_multi(matched,win,buf,line);
-    super::bt::bt_regexec_both(ptr::null_mut(),col,time,timeout)
-});
-export!(reovim_regex_bt_string,(matched:*mut Match,line:*mut u8,col:i32,newlines:bool)->i32,r,{
-    let state=super::rex();
-    (*state).single=matched;(*state).multi=ptr::null_mut();(*state).maxline=0;
-    (*state).linebreak=newlines;(*state).buf= reovim_base::live_state::current_buffer_ptr();(*state).win=ptr::null_mut();
-    (*state).ic=(*matched).ic;(*state).icombine=false;
-    (*state).nobreak=(*(*matched).prog).re_flags&16!=0;(*state).maxcol=0;
-    super::bt::bt_regexec_both(line,col,ptr::null_mut(),ptr::null_mut())
-});
-export!(reovim_regex_bt_free,(prog:*mut Prog)->(),r,{super::free(prog.cast());});
 pub fn reovim_regex_free_scratch() {
     super::cache::drain_unreferenced();
     super::regstack_clear();
@@ -31,7 +19,7 @@ pub fn reovim_regex_free_scratch() {
 pub fn reovim_regex_cpo_flags() {
     super::reg_cpo_lit_set(i32::from(super::cpo_literal()));
 }
-export!(reovim_regex_multiline,(prog:*const Prog)->i32,_r,{((*prog).flags&4)as i32});
+export!(reovim_regex_multiline,(prog:*const Prog)->i32,_r,{prog.cast::<Compiled>().as_ref().map_or(0,|prog|(prog.flags&4)as i32)});
 pub fn reovim_regex_word(character: i32) -> bool {
     super::reovim_regex_is_word_buf(character, super::rex_get().buf)
 }
@@ -44,5 +32,6 @@ export!(reovim_regex_exec_program,(prog:*mut *mut Prog,ignore_case:bool,line:*co
     *prog=matched.prog;result
 });
 export!(reovim_regex_free_program,(prog:*mut Prog)->(),_r,{
-    super::cache::release_or_free(prog);
+    // The handle is what `Rc::into_raw` gave in `Program::into_handle`.
+    if !prog.is_null() { drop(super::Program(Rc::from_raw(prog.cast::<Compiled>()))); }
 });

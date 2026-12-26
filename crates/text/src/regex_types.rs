@@ -1,15 +1,11 @@
 //! Shared regex ABI types (`Prog`) for L3 `reovim-text` (`R1a`).
 
-use core::ffi::c_void;
 pub use reovim_base::Position;
 
+/// A handle to an owner of a compiled pattern, from `vim_regcomp` to `vim_regfree`.
 #[repr(C)]
 pub struct Prog {
-    pub engine: *mut c_void,
-    pub flags: u32,
-    pub engine_number: u32,
-    pub re_flags: u32,
-    pub in_use: bool,
+    _opaque: [u8; 0],
 }
 
 #[repr(C)]

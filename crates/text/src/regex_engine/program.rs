@@ -1,0 +1,81 @@
+//! A compiled pattern: what both engines share and the code of the engine that compiled it.
+
+use super::{State, nfa::FirstBytes};
+use crate::regex_types::Prog;
+use core::cell::Cell;
+use std::{ffi::CString, rc::Rc};
+
+pub(crate) struct Compiled {
+    pub flags: u32,
+    /// The `'regexpengine'` the pattern was compiled with: 0 when the engine was chosen for it.
+    pub engine_number: i32,
+    pub re_flags: i32,
+    /// Set while the program is matched. It can not be used again before that ends (E956).
+    pub in_use: Cell<bool>,
+    pub code: Code,
+}
+
+pub(crate) enum Code {
+    Nfa(NfaProgram),
+    Bt(BtProgram),
+}
+
+pub(crate) struct NfaProgram {
+    /// The states point at each other, so the vector never grows.
+    pub states: Vec<State>,
+    pub start: *mut State,
+    pub anchored: bool,
+    /// The character a match starts with, 0 when there is not one such character.
+    pub first: i32,
+    /// What follows `first`, when the whole pattern is literal text.
+    pub text: Option<CString>,
+    pub zend: i32,
+    pub backref: i32,
+    pub zgroups: bool,
+    pub pattern: CString,
+    pub groups: i32,
+    /// Whether an execution that gets too expensive is given up for the other engine.
+    pub automatic: bool,
+    /// Every list id a state was marked with in earlier executions is at most this.
+    pub used_lists: Cell<i32>,
+    pub first_bytes: FirstBytes,
+    /// Whether what a thread does depends only on that thread, so that one that is certain to end
+    /// can be left out. Back-references and look-arounds look at which threads there are.
+    pub independent: bool,
+}
+
+pub(crate) struct BtProgram {
+    pub code: Box<[u8]>,
+    /// The character a match starts with, 0 when it is not known.
+    pub start: i32,
+    pub anchored: bool,
+    /// Where in `code` the longest literal text is that every match has.
+    pub must: Option<usize>,
+    /// The length of that text. A comparison that ignores case can shorten it, as in nvim.
+    pub must_length: Cell<i32>,
+    pub zgroups: bool,
+}
+
+/// One owner of a compiled pattern. The cache and every user of the pattern have their own.
+#[derive(Clone)]
+pub struct Program(pub(super) Rc<Compiled>);
+
+impl Program {
+    pub(crate) fn new(compiled: Compiled) -> Self {
+        Self(Rc::new(compiled))
+    }
+
+    pub(crate) fn compiled(&self) -> &Compiled {
+        &self.0
+    }
+
+    /// Whether this is the only owner.
+    pub(crate) fn is_last(&self) -> bool {
+        Rc::strong_count(&self.0) == 1
+    }
+
+    /// Gives this owner away as a handle, which `reovim_regex_free_program` takes back.
+    pub(crate) fn into_handle(self) -> *mut Prog {
+        Rc::into_raw(self.0).cast_mut().cast()
+    }
+}

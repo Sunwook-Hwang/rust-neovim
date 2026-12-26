@@ -36,7 +36,7 @@ pub(super) fn reovim_lua_std_regcomp(text: &core::ffi::CStr, error: &mut ApiErro
     // SAFETY: `TryStorage` satisfies `TryState` size/alignment; `text` is NUL-terminated and `error` is live.
     unsafe {
         reovim_api_indirect_reovim_std_try_enter(state.0.as_mut_ptr().cast());
-        let result = crate::regex::entry_vim_regcomp(text.as_ptr().cast(), REGCOMP_FLAGS).cast();
+        let result = crate::regex::reovim_vim_regcomp(text.as_ptr().cast(), REGCOMP_FLAGS).cast();
         reovim_api_indirect_reovim_std_try_leave(state.0.as_mut_ptr().cast(), error);
         result
     }

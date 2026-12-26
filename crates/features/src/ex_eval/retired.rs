@@ -205,7 +205,7 @@ impl CatchPattern {
             &long
         };
         // SAFETY: `terminated` is NUL-terminated; the result is null or a program for this owner.
-        let program = unsafe { crate::regex::entry_vim_regcomp(terminated.as_ptr().cast(), 3) };
+        let program = unsafe { crate::regex::reovim_vim_regcomp(terminated.as_ptr().cast(), 3) };
         (!program.is_null()).then(|| {
             Self(RegMatch {
                 program: program.cast(),
@@ -217,7 +217,11 @@ impl CatchPattern {
     pub(super) fn matches(&mut self, text: &core::ffi::CStr) -> bool {
         // SAFETY: The record holds a live program, which the matcher may replace by another one.
         unsafe {
-            crate::regex::entry_vim_regexec_nl((&raw mut self.0).cast(), text.as_ptr().cast(), 0)
+            crate::regex::boundaries::reovim_regex_exec_newlines(
+                (&raw mut self.0).cast(),
+                text.as_ptr().cast(),
+                0,
+            )
         }
     }
 }

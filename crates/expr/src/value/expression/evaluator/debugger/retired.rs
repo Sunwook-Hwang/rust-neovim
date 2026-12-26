@@ -348,7 +348,7 @@ pub(super) fn compile_file_pattern(name: &CStr) -> Option<OwnedRegProg> {
             0,
         ))?;
         OwnedRegProg::from_raw(
-            crate::regex::entry_vim_regcomp(pattern.as_ptr(), REGEX_FLAGS).cast(),
+            crate::regex::reovim_vim_regcomp(pattern.as_ptr(), REGEX_FLAGS).cast(),
         )
     }
 }

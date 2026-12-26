@@ -198,11 +198,11 @@ fn expand_state(
                 }
                 if off_arg != -1 && execution::ends_at(&*state, l.at, (*rex).ic) {
                     // Only the thread is missing, its marks are there.
-                    (*state).last[list_index] = l.id;
+                    (*state).last[list_index].set(l.id);
                     l.left_out = true;
                     return true;
                 }
-                if (*state).last[list_index] == l.id && c != NFA_SKIP {
+                if (*state).last[list_index].get() == l.id && c != NFA_SKIP {
                     if (*rex).backref == 0 && pim.is_none() && l.has_pim == 0 && c != NFA_MATCH {
                         let found = here
                             && l.threads
@@ -220,7 +220,7 @@ fn expand_state(
                 if l.threads.len() == l.len as usize && !grow_state_threads(l) {
                     return false;
                 }
-                (*state).last[list_index] = l.id;
+                (*state).last[list_index].set(l.id);
                 add_thread(l, state, subs, pim, (*rex).zgroups != 0);
             }
             match c {
@@ -455,7 +455,7 @@ fn match_zref(idx: i32, length: &mut i32) -> i32 {
     }
 }
 
-pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out: *mut i32) -> i32 {
+pub(super) fn nfa_regtry(prog: &NfaProgram, col: i32, time: *mut u64, timed_out: *mut i32) -> i32 {
     // SAFETY: `prog` is a live `NfaProg` and `rex()` holds active match state for `col`.
     unsafe {
         (*rex()).input = (*rex()).line.offset(col as isize);
@@ -472,7 +472,7 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
             clear_sub(&mut m.normal);
             clear_sub(&mut m.syntax);
         }
-        let result = execution::nfa_regmatch(prog, (*prog).start, &mut subs, &mut m);
+        let result = execution::nfa_regmatch(prog, prog.start, &mut subs, &mut m);
         if result == 0 || result == -1 {
             return result;
         }
@@ -517,7 +517,7 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
             }
         }
         set_ext_out(None);
-        if (*prog).zgroups == 1 {
+        if prog.zgroups {
             cleanup_zsubexpr();
             let mut groups = ExtMatch::default();
             for i in 1..subs.syntax.used as usize {
@@ -558,7 +558,7 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
 fn recursive_regmatch(
     state: *mut State,
     pim: *mut Pim,
-    prog: *mut NfaProg,
+    prog: &NfaProgram,
     submatch: *mut Subs,
     m: *mut Subs,
     ids: &mut Vec<i32>,
@@ -921,43 +921,35 @@ fn nfa_reg(paren: i32) -> i32 {
     }
     1
 }
-fn nfa_postprocess(prog: *mut NfaProg) {
-    // SAFETY: `prog` owns `prog.states` initialized trailing `State` nodes.
-    unsafe {
-        let states = (&raw mut (*prog).state).cast::<State>();
-        for i in 0..(*prog).states as usize {
-            let state = states.add(i);
-            let c = (*state).c;
-            if matches!(
-                c,
-                NFA_START_INVISIBLE
-                    | NFA_START_INVISIBLE_NEG
-                    | NFA_START_INVISIBLE_BEFORE
-                    | NFA_START_INVISIBLE_BEFORE_NEG
-            ) {
-                let next = (*(*state).out1).out;
-                let directly = if match_follows(next.as_ref(), 0) {
-                    true
-                } else {
-                    let invisible = failure_chance((*state).out.as_ref(), 0);
-                    let following = failure_chance(next.as_ref(), 0);
-                    if matches!(
-                        c,
-                        NFA_START_INVISIBLE_BEFORE | NFA_START_INVISIBLE_BEFORE_NEG
-                    ) {
-                        if (*state).val <= 0 && following > 0 {
-                            false
-                        } else {
-                            following * 10 < invisible
-                        }
-                    } else {
-                        following < invisible
-                    }
-                };
-                if directly {
-                    (*state).c += 1;
-                }
+/// Whether the look-around of `state` is better matched at once than after what follows it.
+fn matched_directly(state: &State) -> bool {
+    let c = state.c;
+    if !matches!(
+        c,
+        NFA_START_INVISIBLE
+            | NFA_START_INVISIBLE_NEG
+            | NFA_START_INVISIBLE_BEFORE
+            | NFA_START_INVISIBLE_BEFORE_NEG
+    ) {
+        return false;
+    }
+    let next = state.other().and_then(State::next);
+    if match_follows(next, 0) {
+        true
+    } else {
+        let invisible = failure_chance(state.next(), 0);
+        let following = failure_chance(next, 0);
+        if matches!(
+            c,
+            NFA_START_INVISIBLE_BEFORE | NFA_START_INVISIBLE_BEFORE_NEG
+        ) {
+            if state.val <= 0 && following > 0 {
+                false
+            } else {
+                following * 10 < invisible
             }
+        } else {
+            following < invisible
         }
     }
 }
@@ -1209,61 +1201,65 @@ pub(super) fn re2post() -> bool {
     emit(NFA_MOPEN);
     true
 }
-pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
+pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
     // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
     unsafe {
         if expr.is_null() {
-            return ptr::null_mut();
+            return None;
         }
         nfa_flags_set(flags);
-        let expr_bytes = core::ffi::CStr::from_ptr(expr.cast()).to_bytes();
-        nfa_regcomp_start(expr_bytes, flags);
-        let mut prog = ptr::null_mut::<NfaProg>();
-        let mut postfix = Vec::new();
-        'compile: {
-            if !re2post() {
-                break 'compile;
-            }
-            postfix = super::postfix_take();
-            post2nfa(&postfix, 1);
-            let size = offset_of!(NfaProg, state) + size_of::<State>() * nstate_get() as usize;
-            prog = alloc(size).cast();
-            state_ptr_set(prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast());
-            (*prog).in_use = false;
-            (*prog).start = post2nfa(&postfix, 0);
-            if (*prog).start.is_null() {
-                free(prog.cast());
-                prog = ptr::null_mut();
-                break 'compile;
-            }
-            (*prog).flags = regflags_get();
-            (*prog).engine = nfa_engine().cast_mut();
-            (*prog).states = nstate_get();
-            (*prog).used_lists = 0;
-            (*prog).zend = (*rex()).zend;
-            (*prog).backref = (*rex()).backref;
-            (*prog).groups = regnpar_get();
-            nfa_postprocess(prog);
-            (*prog).anchored = nfa_get_reganch((*prog).start.as_ref(), 0);
-            (*prog).first = nfa_get_regstart((*prog).start.as_ref(), 0);
-            let states = &raw const (*prog).state;
-            (*prog).independent = (*prog).backref == 0
-                && !core::slice::from_raw_parts(states.cast::<State>(), nstate_get() as usize)
-                    .iter()
-                    .any(|state| (NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c));
-            (*prog).first_bytes = if (*prog).first == 0 {
-                FirstBytes::of((*prog).start.as_ref())
-            } else {
-                FirstBytes::default()
-            };
-            (*prog).text = nfa_get_match_text(&*(*prog).start);
-            (*prog).zgroups = re_has_z_get();
-            (*prog).pattern =
-                duplicate(core::slice::from_raw_parts(expr, garray::string_len(expr)));
+        let expr_bytes = core::ffi::CStr::from_ptr(expr.cast());
+        nfa_regcomp_start(expr_bytes.to_bytes(), flags);
+        if !re2post() {
+            super::postfix_return(Vec::new());
+            return None;
         }
+        let postfix = super::postfix_take();
+        post2nfa(&postfix, 1);
+        let count = nstate_get() as usize;
+        let mut states: Vec<State> = (0..count)
+            .map(|_| State::new(0, ptr::null_mut(), ptr::null_mut(), 0))
+            .collect();
+        let first_state = states.as_mut_ptr();
+        state_ptr_set(first_state);
+        let start = post2nfa(&postfix, 0);
         super::postfix_return(postfix);
         state_ptr_set(ptr::null_mut());
-        prog.cast()
+        if start.is_null() {
+            return None;
+        }
+        let (prog_flags, zend, backref) = (regflags_get(), (*rex()).zend, (*rex()).backref);
+        for index in 0..count {
+            let state = first_state.add(index);
+            if matched_directly(&*state) {
+                (*state).c += 1;
+            }
+        }
+        let first = nfa_get_regstart(start.as_ref(), 0);
+        let program = NfaProgram {
+            start,
+            anchored: nfa_get_reganch(start.as_ref(), 0) != 0,
+            first,
+            text: nfa_get_match_text(&*start),
+            zend,
+            backref,
+            zgroups: re_has_z_get() == 1,
+            pattern: expr_bytes.into(),
+            groups: regnpar_get(),
+            automatic: flags & 8 != 0,
+            used_lists: Cell::new(0),
+            first_bytes: if first == 0 {
+                FirstBytes::of(start.as_ref())
+            } else {
+                FirstBytes::default()
+            },
+            independent: backref == 0
+                && !states
+                    .iter()
+                    .any(|state| (NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c)),
+            states,
+        };
+        Some((prog_flags, Code::Nfa(program)))
     }
 }
 /// Pure Safe Rust size pass for `post2nfa`: counts the exact number of NFA states needed
