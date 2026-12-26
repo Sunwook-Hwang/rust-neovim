@@ -51,7 +51,7 @@ pub(super) const FOLDED_ATTRIBUTE: i32 = 28;
 
 #[inline]
 pub(super) fn screen_search() -> *mut crate::matches::Search {
-    globals::screen_search_hl.get().cast()
+    crate::matches::SCREEN_SEARCH.get()
 }
 #[inline]
 pub(super) fn spell_attributes() -> *const i32 {

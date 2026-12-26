@@ -19,6 +19,7 @@ use crate::{
         ApiString as String,
     },
     garray::GArray,
+    regex::Program,
     script::{
         self, ScriptEngine,
         api_object::{SCRIPT_REF, script_ref_parts},
@@ -569,7 +570,7 @@ const fn empty_parse_info() -> ParseInfo {
             split: 0,
             tab: 0,
             filter_pattern: ptr::null_mut(),
-            filter_match: mem::MaybeUninit::zeroed(),
+            filter_match: dispatch::FilterMatch::NONE,
             filter_force: false,
             verbose: 0,
             saved_eventignore: ptr::null_mut(),
@@ -1450,11 +1451,9 @@ fn execute(
                             .unwrap_or(0);
                         if pat_first != 0 || filter.force {
                             info.modifiers.filter_pattern = helpers::string_cstr(&filter.pattern);
-                            (*info.modifiers.filter_match.as_mut_ptr()).prog =
-                                crate::regex::reovim_vim_regcomp(
-                                    info.modifiers.filter_pattern,
-                                    1i32,
-                                );
+                            let pattern = CStr::from_ptr(info.modifiers.filter_pattern.cast());
+                            info.modifiers.filter_match =
+                                dispatch::FilterMatch::new(Program::compile(pattern, 1));
                         }
                     }
                 }

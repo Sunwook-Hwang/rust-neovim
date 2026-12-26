@@ -131,7 +131,6 @@ pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static screen_search_hl: SyncCell<Align8<232>> = SyncCell::new(Align8([0; 232]));
 pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
 pub static search_match_endcol: AtomicI32 = AtomicI32::new(0);

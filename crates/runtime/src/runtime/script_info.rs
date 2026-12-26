@@ -6,11 +6,7 @@ use crate::{
     allocation::xfree,
     message,
     options::{field, load},
-    regex::{
-        Match,
-        boundaries::{reovim_regex_exec, reovim_regex_free_program},
-        reovim_vim_regcomp,
-    },
+    regex::{Match, Program},
     upcalls_l4_eval::reovim_upcall_l4e_do_exedit as reovim_do_exedit,
     upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     value::ex_command::ExCommand,
@@ -97,10 +93,7 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
         }
         let mut id = -1i64;
         let mut pat = ptr::null_mut();
-        let mut matches = Match {
-            ic: retired::ignore_case_pattern(),
-            ..Match::default()
-        };
+        let mut matches = Match::new(None, retired::ignore_case_pattern());
         if let Some(dict) = args.as_dict() {
             let mut buffer = [0u8; 65];
             if let Some(val) = dict.find_value(b"sid") {
@@ -117,17 +110,17 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             } else {
                 pat = dict.text_copy(b"name");
                 if !pat.is_null() {
-                    matches.prog = reovim_vim_regcomp(pat, 3);
+                    matches.prog = Program::compile(CStr::from_ptr(pat.cast()), 3);
                 }
             }
         }
-        let filter = !matches.prog.is_null();
+        let filter = matches.prog.is_some();
         let mut i = id.max(1);
         while i <= i64::from((*script_items.get()).len) && (id <= 0 || i == id) {
             let n = i as i32;
             i += 1;
             let path = scripts::name(n);
-            if path.is_null() || (filter && !reovim_regex_exec(&mut matches, path, 0)) {
+            if path.is_null() || (filter && !matches.is_match(CStr::from_ptr(path.cast()))) {
                 continue;
             }
             let d = Dict::alloc_new(0);
@@ -146,7 +139,6 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             }
             list.append_dict(d.into());
         }
-        reovim_regex_free_program(matches.prog);
         xfree(pat.cast());
     }
 }

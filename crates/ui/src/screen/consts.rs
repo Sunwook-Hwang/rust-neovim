@@ -42,20 +42,6 @@ pub(crate) const NUMBER_HL: i32 = 12;
 pub(crate) const HIGHLIGHT_COUNT: i32 = 76;
 /// `schar_from_ascii(' ')`
 pub(crate) const SPACE: u32 = 32;
-/// `&screen_search_hl.rm.regprog`
-pub(crate) const SEARCH_PROGRAM: *mut *mut c_void =
-    crate::startup::globals_retired::screen_search_hl
-        .get()
-        .cast();
-/// `&screen_search_hl.rm`
-pub(crate) const SEARCH_MATCH: *mut c_void = crate::startup::globals_retired::screen_search_hl
-    .get()
-    .cast();
-/// `&screen_search_hl.tm`
-pub(crate) const SEARCH_TIMEOUT: *mut u64 = crate::startup::globals_retired::screen_search_hl
-    .get()
-    .wrapping_byte_add(224)
-    .cast();
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
 /// `offsetof(win_T, w_ns_hl_attr)`
@@ -72,11 +58,8 @@ pub(crate) const NAME_BUFFER: *mut u8 = crate::startup::globals_retired::NameBuf
 pub(crate) const NAME_BUFFER_SIZE: i32 = 4096;
 /// `MIN_COLUMNS`
 pub(crate) const MIN_COLUMNS: i32 = 12;
-/// `&screen_search_hl`
 pub(crate) const SEARCH_HIGHLIGHT: *mut crate::matches::Search =
-    crate::startup::globals_retired::screen_search_hl
-        .get()
-        .cast();
+    crate::matches::SCREEN_SEARCH.get();
 /// `offsetof(win_T, w_nrwidth_width)`
 pub(crate) const WIN_NRWIDTH_WIDTH: usize = reovim_base::typed_refs::win::NRWIDTH_WIDTH.offset();
 /// `offsetof(win_T, w_statuscol_line_count)`

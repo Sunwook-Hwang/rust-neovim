@@ -55,11 +55,11 @@ pub(crate) mod syn_hf {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn syn_tm() -> *mut u64 {
+    pub(crate) fn syn_tm() -> Option<u64> {
         SYN_TM.with(Cell::get)
     }
     #[inline(always)]
-    pub(crate) fn set_syn_tm(value: *mut u64) {
+    pub(crate) fn set_syn_tm(value: Option<u64>) {
         SYN_TM.with(|c| c.set(value));
     }
     #[inline(always)]
@@ -225,7 +225,6 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::message::msg_outnum_safe as outnum;
     pub(crate) use crate::message::msg_putchar_safe as putchar;
     pub(crate) use crate::options::reovim_clear_string_option as clear_option;
-    pub(crate) use crate::regex::boundaries::reovim_regex_free_program as regfree;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf as word;
     /// `:syntax` errors whose message embeds the offending argument (`%s`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,30 +389,6 @@ impl SynTime {
 }
 
 #[inline]
-fn empty_regex_match() -> crate::regex::Match {
-    crate::regex::Match {
-        prog: ptr::null_mut(),
-        start: [ptr::null_mut(); 10],
-        end: [ptr::null_mut(); 10],
-        col: 0,
-        ic: false,
-    }
-}
-
-#[inline]
-fn empty_multi_match() -> crate::regex::MultiMatch {
-    const ZERO_POS: Pos = Pos { line: 0, col: 0 };
-    crate::regex::MultiMatch {
-        prog: ptr::null_mut(),
-        start: [ZERO_POS; 10],
-        end: [ZERO_POS; 10],
-        col: 0,
-        ic: 0,
-        maxcol: 0,
-    }
-}
-
-#[inline]
 fn ascii_alpha_prefix(bytes: &[u8]) -> &[u8] {
     let end = bytes
         .iter()
@@ -470,41 +445,15 @@ impl<T: Clone> DerefMut for SharedList<T> {
     }
 }
 
-/// Owned compiled Vim regexp freed via `syn_hf::regfree` on drop.
-/// Uses `Cell` because `vim_regexec_multi` may swap the engine pointer in place.
-struct SynProg(Cell<*mut c_void>);
+/// A compiled pattern. A match takes it out while it runs, and may give back another program (the
+/// engine can change).
+struct SynProg(Cell<Option<crate::regex::Program>>);
 
 impl SynProg {
     /// Compiles a `:syntax` pattern with 'magic' and an empty 'cpoptions', as Vim does.
     fn compile(pattern: &core::ffi::CStr) -> Option<Self> {
-        // SAFETY: main editor thread; `pattern` is NUL-terminated.
-        let prog = unsafe {
-            let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-            crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1).cast::<c_void>()
-        };
-        (!prog.is_null()).then(|| Self(Cell::new(prog)))
-    }
-
-    #[inline]
-    fn as_ptr(&self) -> *mut c_void {
-        self.0.get()
-    }
-
-    #[inline]
-    fn set_ptr(&self, ptr: *mut c_void) {
-        self.0.set(ptr);
-    }
-}
-
-impl Drop for SynProg {
-    fn drop(&mut self) {
-        let ptr = self.0.get();
-        if !ptr.is_null() {
-            // SAFETY: `self` owns a valid compiled regexp allocation on the main thread.
-            unsafe {
-                syn_hf::regfree(ptr.cast());
-            }
-        }
+        let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+        crate::regex::Program::compile(pattern, 1).map(|prog| Self(Cell::new(Some(prog))))
     }
 }
 
@@ -910,10 +859,10 @@ const HL_EXTEND: i32 = 0x4000;
 const HL_MATCHCONT: i32 = 0x8000;
 const HL_TRANS_CONT: i32 = 0x10000;
 const HL_CONCEAL: i32 = 0x20000;
-fn syn_set_timeout(tm: *mut u64) {
-    syn_hf::set_syn_tm(tm);
+/// Until when matching may take, for all lines of a redraw.
+pub fn reovim_syn_set_timeout(deadline: Option<u64>) {
+    syn_hf::set_syn_tm(deadline);
 }
-export!(safe_entry_raw "syn_set_timeout", entry_syn_set_timeout, reovim_syn_set_timeout, syn_set_timeout,(tm:*mut u64)->());
 #[inline]
 fn syn_id_attr(id: i32) -> i32 {
     reovim_syntax_id_attr(id)
@@ -980,6 +929,12 @@ impl SynRuntime {
         // SAFETY: `syntax_start` installs the live window's buffer, which stays live for the whole
         // redraw on the main editor thread.
         unsafe { LiveBuffer::from_raw(self.syn_buf) }.expect("live syntax buffer")
+    }
+
+    /// The window that syntax was started for.
+    fn window<'a>(&self) -> Option<LiveWindow<'a>> {
+        // SAFETY: as for `buffer`.
+        unsafe { LiveWindow::from_raw(self.syn_win) }
     }
 
     pub const fn new() -> Self {
@@ -2226,50 +2181,43 @@ fn syn_regexec(
     column: i32,
     time: &mut SynTime,
 ) -> bool {
-    if m.prog.is_null() {
+    if m.prog.is_none() {
         return false;
     }
-    let (syn_win, syn_buf) = with_rt(|rt| (rt.syn_win, rt.syn_buf));
-    // SAFETY: `syn_win`, `syn_buf`, and `m.prog` are live on the main editor thread.
-    unsafe {
-        let mut timed_out = 0;
-        let enabled = syn_hf::syn_time_on();
-        let started = if enabled { syn_hf::clock() } else { 0 };
-        m.maxcol = active_synmaxcol() as i32;
-        let matched = crate::regex::reovim_vim_regexec_multi(
-            m,
-            syn_win,
-            syn_buf,
-            line,
-            column,
-            syn_hf::syn_tm(),
-            &mut timed_out,
-        );
-        if enabled {
-            let elapsed = syn_hf::clock().wrapping_sub(started);
-            time.total = time.total.wrapping_add(elapsed);
-            if (time.slowest.wrapping_sub(elapsed) as i64) < 0 {
-                time.slowest = elapsed;
-            }
-            time.count += 1;
-            if matched > 0 {
-                time.matched += 1;
-            }
+    let (syn_win, buf, deadline) = with_rt(|rt| (rt.window(), rt.buffer(), syn_hf::syn_tm()));
+    let enabled = syn_hf::syn_time_on();
+    let started = if enabled { syn_hf::clock() } else { 0 };
+    m.maxcol = active_synmaxcol() as i32;
+    let place = crate::regex::Place {
+        win: syn_win,
+        buf,
+        line,
+        col: column,
+    };
+    let found = m.find(place, deadline);
+    if enabled {
+        let elapsed = syn_hf::clock().wrapping_sub(started);
+        time.total = time.total.wrapping_add(elapsed);
+        if (time.slowest.wrapping_sub(elapsed) as i64) < 0 {
+            time.slowest = elapsed;
         }
-        let block = LiveWindow::from_raw(syn_win)
-            .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast::<SynBlock>());
-        if timed_out != 0 && !(*block).slow {
-            (*block).slow = true;
-            syn_translated_msg(c"'redrawtime' exceeded, syntax highlighting disabled");
-        }
-        if matched > 0 {
-            m.start[0].line += line;
-            m.end[0].line += line;
-            true
-        } else {
-            false
+        time.count += 1;
+        if found.lines > 0 {
+            time.matched += 1;
         }
     }
+    if found.timed_out {
+        let exceeded = with_active_block(|block| !core::mem::replace(&mut block.slow, true));
+        if exceeded {
+            syn_translated_msg(c"'redrawtime' exceeded, syntax highlighting disabled");
+        }
+    }
+    if found.lines <= 0 {
+        return false;
+    }
+    m.start[0].line += line;
+    m.end[0].line += line;
+    true
 }
 /// Matches one syntax pattern in line `line`, looking from `column` minus its `lc=` offset on.
 fn match_syn_pattern(
@@ -2282,10 +2230,10 @@ fn match_syn_pattern(
         return false;
     };
     m.ic = pat.ic;
-    m.prog = prog.as_ptr().cast();
+    m.prog = prog.0.take();
     let mut time = pat.time.get();
     let matched = syn_regexec(m, line, (column - pat.offsets[6]).max(0), &mut time);
-    prog.set_ptr(m.prog.cast());
+    prog.0.set(m.prog.take());
     pat.time.set(time);
     matched
 }
@@ -2295,12 +2243,12 @@ fn syn_match_linecont(line: i32) -> i32 {
     let Some(prog) = with_store(key, |store| store.linecont_prog.clone()).flatten() else {
         return 0;
     };
-    let mut m = empty_multi_match();
+    let mut m = crate::regex::MultiMatch::new(None, 0);
     let chartab_guard = ChartabGuard::install();
     m.ic = ic;
-    m.prog = prog.as_ptr().cast();
+    m.prog = prog.0.take();
     let result = syn_regexec(&mut m, line, 0, &mut time);
-    prog.set_ptr(m.prog.cast());
+    prog.0.set(m.prog.take());
     with_active_block(|block| {
         block.linecont_time = time;
     });
@@ -3355,7 +3303,7 @@ fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) 
 use crate::startup::globals_retired;
 
 thread_local! {
-    static SYN_TM: Cell<*mut u64> = const { Cell::new(ptr::null_mut()) };
+    static SYN_TM: Cell<Option<u64>> = const { Cell::new(None) };
     static CURRENT_SYN_INC_TAG: Cell<i32> = const { Cell::new(0) };
     static RUNNING_SYN_INC_TAG: Cell<i32> = const { Cell::new(0) };
     static SYN_TIME_ON: Cell<bool> = const { Cell::new(false) };
@@ -4254,8 +4202,8 @@ fn find_endpos(
     crate::regex::set_ext_in(start_ext.cloned());
     let mut column = start.col;
     let first_end = index;
-    let mut best = empty_multi_match();
-    let mut m = empty_multi_match();
+    let mut best = crate::regex::MultiMatch::new(None, 0);
+    let mut m = crate::regex::MultiMatch::new(None, 0);
     let chartab_guard = ChartabGuard::install();
     let mut had_match = false;
     loop {
@@ -6258,7 +6206,7 @@ fn syn_current_attr(
     let mut zero_next = false;
     let mut external: Option<Rc<ExtMatch>> = None;
     let mut first_iteration = true;
-    let mut m = empty_multi_match();
+    let mut m = crate::regex::MultiMatch::new(None, 0);
     loop {
         let use_initial_line = first_iteration;
         first_iteration = false;
@@ -7700,16 +7648,6 @@ mod tests {
             ..SynPattern::default()
         };
         assert_eq!(pat_with_str.pattern_bytes(), b"foo\\|bar");
-
-        let m = empty_regex_match();
-        assert!(m.prog.is_null());
-        assert!(!m.ic);
-        assert_eq!(m.col, 0);
-
-        let mm = empty_multi_match();
-        assert!(mm.prog.is_null());
-        assert_eq!(mm.ic, 0);
-        assert_eq!(mm.maxcol, 0);
 
         assert_eq!(ascii_alpha_prefix(b"keyword foo bar"), b"keyword");
         assert_eq!(ascii_alpha_prefix(b"clear"), b"clear");

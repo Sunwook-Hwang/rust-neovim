@@ -1006,14 +1006,8 @@ pub unsafe fn reovim_win_draw_end(
 }
 
 pub fn reovim_end_search_hl() {
-    // SAFETY: `SEARCH_PROGRAM` global is live on the main editor thread.
-    unsafe {
-        if (*SEARCH_PROGRAM).is_null() {
-            return;
-        }
-        crate::regex::boundaries::reovim_regex_free_program((*SEARCH_PROGRAM).cast());
-        *SEARCH_PROGRAM = ptr::null_mut();
-    }
+    // SAFETY: the search highlight is only used on the main thread, and nobody keeps a borrow of it.
+    unsafe { (*SEARCH_HIGHLIGHT).regexp.prog = None };
 }
 fn recording_mode(_h: &Screen, highlight: i32) {
     if reovim_base::option_values::shortmess(b'q') {
@@ -1049,15 +1043,16 @@ fn clear_mode(h: &Screen) {
     reovim_base::editor_globals::set_msg_row(row);
 }
 pub fn reovim_start_search_hl() {
-    // SAFETY: `HIGHLIGHT_SEARCH`, `SEARCH_MATCH`, `SEARCH_TIMEOUT`, and `REDRAW_TIME` globals are live.
+    // SAFETY: the search highlight is only used on the main thread, and nobody keeps a borrow of it.
     unsafe {
         if !reovim_base::option_values::HLSEARCH.get() || reovim_base::editor_globals::no_hlsearch()
         {
             return;
         }
         reovim_end_search_hl();
-        crate::search::patterns::reovim_last_pat_prog(SEARCH_MATCH.cast());
-        *SEARCH_TIMEOUT = crate::profile::reovim_profile_setlimit(
+        let search = &mut *SEARCH_HIGHLIGHT;
+        crate::search::patterns::last_pat_prog(&mut search.regexp);
+        search.deadline = crate::profile::reovim_profile_setlimit(
             reovim_base::option_values::REDRAWTIME.get(),
             crate::os_time::reovim_os_hrtime,
         );
@@ -1543,7 +1538,7 @@ pub fn reovim_update_screen() -> i32 {
             win_cur = w.into_next();
         }
         let mut did_one = false;
-        *SEARCH_PROGRAM = ptr::null_mut();
+        (*SEARCH_HIGHLIGHT).regexp.prog = None;
         win_cur = host::firstwin_live_mut();
         while let Some(mut w) = win_cur {
             let win_ptr = w.as_ptr();
@@ -2051,7 +2046,7 @@ pub(crate) fn reovim_win_update_modified_range(
     *modified_top = win.read(win::REDRAW_TOP);
     let bottom = win.read(win::REDRAW_BOT);
     *modified_bottom = if bottom != 0 { bottom + 1 } else { 0 };
-    // SAFETY: `win_ptr`, `SEARCH_PROGRAM`, decoration, and syntax globals are live on the main thread.
+    // SAFETY: `win_ptr`, `SEARCH_HIGHLIGHT`, decoration, and syntax globals are live on the main thread.
     unsafe {
         if buffer.read(buf::MOD_SET) {
             let top = buffer.read(buf::MOD_TOP);
@@ -2065,11 +2060,7 @@ pub(crate) fn reovim_win_update_modified_range(
             if *modified_bottom == 0 || *modified_bottom < bottom {
                 *modified_bottom = bottom;
             }
-            let program = *SEARCH_PROGRAM;
-            if (!program.is_null()
-                && crate::regex::boundaries::reovim_regex_multiline(program.cast()) != 0)
-                || rows.shared.matches.any_multiline()
-            {
+            if (*SEARCH_HIGHLIGHT).regexp.is_multiline() || rows.shared.matches.any_multiline() {
                 *top_to_modified = true;
             }
         }
@@ -3282,11 +3273,11 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         let buf_ref = buf_handle.as_live();
         let saved_interrupt = reovim_base::editor_globals::got_int();
         reovim_base::editor_globals::set_got_int(false);
-        let mut timeout = crate::profile::reovim_profile_setlimit(
+        let deadline = crate::profile::reovim_profile_setlimit(
             reovim_base::option_values::REDRAWTIME.get(),
             crate::os_time::reovim_os_hrtime,
         );
-        crate::syntax::reovim_syn_set_timeout(&mut timeout);
+        crate::syntax::reovim_syn_set_timeout(Some(deadline));
         clear_window_extmarks();
         crate::decoration::decor_redraw_reset(win.as_ref());
         crate::decoration::providers_invoke_win(win.as_ref());
@@ -3354,7 +3345,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
             draw_vsep_win(win.as_ref());
             draw_hsep_win(win.as_ref());
         }
-        crate::syntax::reovim_syn_set_timeout(ptr::null_mut());
+        crate::syntax::reovim_syn_set_timeout(None);
         win.write(win::REDRAW_TYPE, 0);
         win.write(win::OLD_TOPFILL, win.read(win::TOPFILL));
         win.write(win::OLD_BOTFILL, win.read(win::BOTFILL));

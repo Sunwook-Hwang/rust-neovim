@@ -54,32 +54,30 @@ pub struct Position {
 
 /// A compiled pattern. It is empty while a search runs with it: the search may give back another
 /// program (the engine can change), and a search started from inside finds nothing to match with.
-struct Program(Cell<*mut regex::Prog>);
+struct Program {
+    compiled: Cell<Option<regex::Program>>,
+    multiline: bool,
+}
 
 impl Program {
     fn compile(pattern: &CStr) -> Option<Self> {
-        // SAFETY: `pattern` is NUL-terminated; the program returned has no other owner.
-        let program = unsafe { regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1) };
-        (!program.is_null()).then(|| Self(Cell::new(program)))
+        let program = regex::Program::compile(pattern, 1)?;
+        Some(Self {
+            multiline: program.is_multiline(),
+            compiled: Cell::new(Some(program)),
+        })
     }
 
     fn is_ready(&self) -> bool {
-        !self.0.get().is_null()
+        let program = self.compiled.take();
+        let ready = program.is_some();
+        self.compiled.set(program);
+        ready
     }
 
     /// Whether the pattern can match across lines.
     fn is_multiline(&self) -> bool {
-        // SAFETY: a program that is not null is live until `self` is dropped.
-        unsafe { regex::boundaries::reovim_regex_multiline(self.0.get()) != 0 }
-    }
-}
-
-impl Drop for Program {
-    fn drop(&mut self) {
-        if self.is_ready() {
-            // SAFETY: the program was made by `vim_regcomp` and `self` is its only owner.
-            unsafe { crate::regex::entry_vim_regfree(self.0.get()) }
-        }
+        self.multiline && self.is_ready()
     }
 }
 
@@ -264,20 +262,9 @@ impl MatchError {
     }
 }
 
-const fn empty_multimatch() -> MultiMatch {
-    MultiMatch {
-        prog: ptr::null_mut(),
-        start: [regex::Pos { line: 0, col: 0 }; 10],
-        end: [regex::Pos { line: 0, col: 0 }; 10],
-        col: 0,
-        ic: 0,
-        maxcol: 0,
-    }
-}
-
 const fn empty_search() -> Search {
     Search {
-        regexp: empty_multimatch(),
+        regexp: MultiMatch::new(None, 0),
         buffer: ptr::null_mut(),
         line: 0,
         attr: 0,
@@ -290,6 +277,10 @@ const fn empty_search() -> Search {
         deadline: 0,
     }
 }
+
+/// The search highlight of the window that is drawn: the last search pattern with 'hlsearch'.
+pub(crate) static SCREEN_SEARCH: reovim_base::SyncCell<Search> =
+    reovim_base::SyncCell::new(empty_search());
 
 enum SearchTarget<'a> {
     Global(&'a mut Search),
@@ -332,7 +323,7 @@ impl<'a> SearchTarget<'a> {
     /// Whether there is a pattern to search with.
     fn has_program(&self) -> bool {
         match self {
-            Self::Global(s) => !s.regexp.prog.is_null(),
+            Self::Global(s) => s.regexp.prog.is_some(),
             Self::Match(item) => item.has_program(),
         }
     }
@@ -580,27 +571,22 @@ fn search_line(
     col: i32,
     errors_before: i32,
 ) -> Option<i32> {
-    let mut timeout = 0;
-    // SAFETY: `win` and the buffer in `s` are live, and `s` holds a program nothing else uses.
-    let matched = unsafe {
-        regex::reovim_vim_regexec_multi(
-            &raw mut s.regexp,
-            win.as_ptr(),
-            s.buffer,
-            n,
-            col,
-            &raw mut s.deadline,
-            &mut timeout,
-        )
+    let place = regex::Place {
+        win: Some(win),
+        buf: win.buffer().expect("live window buffer"),
+        line: n,
+        col,
     };
+    let deadline = (s.deadline != 0).then_some(s.deadline);
+    let found = s.regexp.find(place, deadline);
     if reovim_base::editor_globals::called_emsg() > errors_before
         || reovim_base::editor_globals::got_int()
-        || timeout != 0
+        || found.timed_out
     {
         reovim_base::editor_globals::set_got_int(false);
         return None;
     }
-    Some(matched)
+    Some(found.lines)
 }
 
 impl DrawnMatch {
@@ -611,10 +597,9 @@ impl DrawnMatch {
                 next_search_hl_pos(&mut self.search, n, list, &mut self.position, col)
             }
             Matched::Pattern { program, .. } if !self.stopped && program.is_ready() => {
-                self.search.regexp.prog = program.0.replace(ptr::null_mut());
+                self.search.regexp.prog = program.compiled.take();
                 let matched = search_line(win, &mut self.search, n, col, errors_before);
-                program.0.set(self.search.regexp.prog);
-                self.search.regexp.prog = ptr::null_mut();
+                program.compiled.set(self.search.regexp.prog.take());
                 self.stopped = matched.is_none();
                 matched.unwrap_or(0)
             }
@@ -644,7 +629,7 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
         }
         // No program and no position list ('hlsearch' with an empty pattern) never
         // matches: skip the per-row deadline clock read that starts the loop.
-        if is_global && s.regexp.prog.is_null() {
+        if is_global && s.regexp.prog.is_none() {
             s.line = 0;
             return;
         }
@@ -680,7 +665,7 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
             };
             s.line = n;
             let matched = if is_global
-                && !s.regexp.prog.is_null()
+                && s.regexp.prog.is_some()
                 && let Some(hit) =
                     crate::search::patterns::lookup_hl_match(s.buffer, n, col, s.regexp.ic)
             {
@@ -697,14 +682,10 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                 }
             } else {
                 match &mut target {
-                    SearchTarget::Global(s) if s.regexp.prog.is_null() => 0,
+                    SearchTarget::Global(s) if s.regexp.prog.is_none() => 0,
                     SearchTarget::Global(s) => {
                         let Some(matched) = search_line(win, s, n, col, before) else {
-                            // This search owns its program.
-                            if !s.regexp.prog.is_null() {
-                                crate::regex::entry_vim_regfree(s.regexp.prog);
-                                s.regexp.prog = ptr::null_mut();
-                            }
+                            s.regexp.prog = None;
                             crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(true);
                             s.line = 0;
                             break;
@@ -732,17 +713,14 @@ pub(crate) fn prepare_search_hl(
     matches: &mut DrawnMatches,
     n: i32,
 ) {
-    if matches.is_empty() && global.regexp.prog.is_null() {
+    if matches.is_empty() && global.regexp.prog.is_none() {
         return;
     }
     let topline = win.topline();
     let prepare_target = |mut target: SearchTarget<'_>| {
         let is_global = target.is_global();
         let multiline = match &target {
-            SearchTarget::Global(s) => {
-                // SAFETY: A program that is not null is live on the main editor thread.
-                unsafe { regex::boundaries::reovim_regex_multiline(s.regexp.prog) != 0 }
-            }
+            SearchTarget::Global(s) => s.regexp.is_multiline(),
             SearchTarget::Match(item) => item.is_multiline(),
         };
         let s = target.search_mut();
@@ -995,7 +973,7 @@ pub(crate) fn update_search_hl(
         for item in below {
             update_target(SearchTarget::Match(item));
         }
-        if !global.regexp.prog.is_null() {
+        if global.regexp.prog.is_some() {
             update_target(SearchTarget::Global(global));
         }
         for item in above {

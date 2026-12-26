@@ -1,19 +1,12 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
+use crate::regex::{Match, Program};
 use crate::value::TypedPayload;
 use crate::value::expression::evaluator::vars;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 #[path = "stdlib_retired.rs"]
 pub(crate) mod retired;
-#[repr(C)]
-pub struct Match {
-    program: *mut c_void,
-    starts: [*mut u8; 10],
-    ends: [*mut u8; 10],
-    column: i32,
-    ignore_case: bool,
-}
 /// `sizeof(cmdmod)`, `offsetof(cmdmod_T, cmod_flags)`.
 const COMMAND_SIZE: usize = 248;
 const FLAGS_OFFSET: usize = 0;
@@ -119,30 +112,21 @@ macro_rules! stdlib {
         }
     };
 }
-fn regex(lua: LuaStack) -> *mut *mut c_void {
+/// The program of a `vim.regex()` object. It is `None` when the object was collected, and when the
+/// other engine could not compile its pattern.
+fn regex(lua: LuaStack) -> *mut Option<Program> {
     lua.check_udata(1, c"nvim_regex").cast()
 }
-unsafe fn match_text(lua: LuaStack, program: *mut *mut c_void, text: *mut u8) -> i32 {
-    // SAFETY: `program` points to a live `nvim_regex` userdata slot and `text` is a NUL-terminated string.
-    unsafe {
-        let mut result = Match {
-            program: *program,
-            starts: [ptr::null_mut(); 10],
-            ends: [ptr::null_mut(); 10],
-            column: 0,
-            ignore_case: false,
-        };
-        let matched =
-            crate::regex::entry_vim_regexec((&raw mut result).cast(), text.cast_const(), 0);
-        *program = result.program;
-        if matched {
-            lua.push_integer(result.starts[0].offset_from(text));
-            lua.push_integer(result.ends[0].offset_from(text));
-            2
-        } else {
-            0
-        }
-    }
+fn match_text(lua: LuaStack, program: &mut Option<Program>, text: &core::ffi::CStr) -> i32 {
+    let mut matched = Match::new(program.take(), false);
+    let found = matched.is_match(text);
+    *program = matched.prog.take();
+    let Some((start, end)) = matched.range(0).filter(|_| found) else {
+        return 0;
+    };
+    lua.push_integer(start as isize);
+    lua.push_integer(end as isize);
+    2
 }
 /// Pushes the position of the caller, `prefix` and `text` as one string (`nlua_push_errstr`).
 /// A missing text reads "(null)", as in a Lua format.
@@ -330,9 +314,9 @@ stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
 stdlib!(reovim_lua_std_regex_str,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let program = regex(lua);
-    let text = lua.check_lstring(2).as_ptr();
-    let result = match_text(lua, program, text.cast_mut());
-    if (*program).is_null() {
+    let text = core::ffi::CStr::from_ptr(lua.check_lstring(2).as_ptr().cast());
+    let result = match_text(lua, &mut *program, text);
+    if (*program).is_none() {
         lua.raise_error("regex: internal error");
     }
     result
@@ -425,18 +409,22 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
         saved = *line.add(end_idx);
         *line.add(end_idx) = 0;
     }
-    let result = match_text(lua, program, line.add(range.start));
+    // A line has no NUL in it, and one stands behind the part that is searched.
+    let length = range.end.unwrap_or(len as usize) - range.start;
+    let text = core::slice::from_raw_parts(line.add(range.start), length + 1);
+    let text = core::ffi::CStr::from_bytes_with_nul_unchecked(text);
+    let result = match_text(lua, &mut *program, text);
     if let Some(end_idx) = range.end {
         *line.add(end_idx) = saved;
     }
-    if (*program).is_null() {
+    if (*program).is_none() {
         lua.raise_error("regex: internal error");
     }
     result
 });
 stdlib!(reovim_lua_std_regex_gc,(state:*mut State)->i32,{
     let program = regex(LuaStack::from_raw(state));
-    crate::regex::entry_vim_regfree((*program).cast());
+    *program = None;
     0
 });
 pub(crate) extern "C-unwind" fn reovim_lua_std_regex_tostring(lua: LuaStack) -> i32 {
@@ -458,11 +446,13 @@ stdlib!(reovim_lua_std_regex,(state:*mut State)->i32,{
         (clear_error())(&mut error);
         lua.rethrow_error();
     }
-    if program.is_null() {
+    if program.is_none() {
         push_errstr(lua, b"couldn't parse regex", Some(c""));
         lua.rethrow_error();
     }
-    lua.push_copy_userdata(program);
+    // The new object holds no program (null) until this one moves in.
+    let slot = lua.push_copy_userdata(0usize).cast::<Option<Program>>();
+    slot.write(program);
     lua.get_field(-10000, c"nvim_regex");
     lua.set_metatable(-2);
     1
