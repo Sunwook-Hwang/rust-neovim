@@ -3210,24 +3210,19 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
         addr_type: crate::completion::ex_getln_retired::ADDR_LINES,
         ..crate::value::abi_types::Exarg::new()
     };
-    let typed = line.text().to_vec();
-    let mut parsed = typed.clone();
-    parsed.push(0);
-    let command_at = {
-        let mut command = crate::ex_command::ExCommand::with_line(&mut ex, &mut parsed, 0)
-            .expect("the text ends in a NUL");
-        crate::upcalls_l4_eval::reovim_upcall_l4e_skip_modifiers(&mut command);
-        typed.len() - command.cmd().len()
-    };
-    if parsed[..typed.len()] != typed[..] {
-        // A range before the modifiers has moved behind them.
-        line.replace_range(0..typed.len() as i32, &parsed[..typed.len()]);
-    }
-    let command = line.text_ptr().add(command_at).cast_mut();
-    let command = command.add(reovim_base::ex_scan::skip_ex_range(bytes(command)).0);
-    let Some((cmd_kind, arg_offset)) = parse_incsearch_cmd(bytes(command)) else {
+    // This runs for every key: most lines have no pattern and are only read here.
+    let found = line.with_command(&mut ex, |command| {
+        let length = command.cmd().len();
+        // A range before the modifiers moves behind them, in the line itself.
+        crate::upcalls_l4_eval::reovim_upcall_l4e_skip_modifiers(command);
+        let text = command.cmd();
+        let range = reovim_base::ex_scan::skip_ex_range(text).0;
+        parse_incsearch_cmd(&text[range..]).map(|found| (length - text.len(), range, found))
+    });
+    let Some((range_at, range, (cmd_kind, arg_offset))) = found.flatten() else {
         return false;
     };
+    let command = line.text_ptr().add(range_at + range).cast_mut();
     let mut optional = false;
     match cmd_kind {
         IncsearchCmdKind::Substitute { magic_overruled } => {
@@ -3267,10 +3262,13 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
         win.write(win::CURSOR, *start);
         saved
     };
-    // A wrong range counts as far as it is right.
-    if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut ex, &mut parsed, 0) {
-        command.advance_cmd(command_at, None);
-        let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address(&mut command, true);
+    if range > 0 {
+        // A search in the range may draw the command line, so it reads a copy.
+        let mut typed = [&line.text()[range_at..], &[0]].concat();
+        if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut ex, &mut typed, 0) {
+            // A wrong range counts as far as it is right.
+            let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address(&mut command, true);
+        }
     }
     if ex.addr_count > 0 {
         reovim_base::editor_globals::set_search_first_line(ex.line1.min(ex.line2));

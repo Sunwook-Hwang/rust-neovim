@@ -4,7 +4,7 @@
 //! keeps the outer one as `previous`; leaving it makes the outer record current again. A record is
 //! shared and its fields are cells: callbacks that run while a line is drawn or coloured read and
 //! change the same line.
-use crate::value::Callback;
+use crate::value::{Callback, abi_types::Exarg, ex_command::ExCommand};
 use reovim_base::command_text::EnteredText;
 use reovim_base::expand::Expand;
 use std::{
@@ -132,6 +132,18 @@ impl CommandLine {
         let mut text = self.text.borrow_mut();
         let place = text.as_mut().and_then(|text| text.get_mut(index));
         place.map_or(0, |place| core::mem::replace(place, byte))
+    }
+
+    /// Lends the text to `read` as the command line of `ex`; `None` when there is none. `read` may
+    /// write over bytes of it. Nothing that reads the command line may run meanwhile.
+    pub(super) fn with_command<R>(
+        &self,
+        ex: &mut Exarg,
+        read: impl FnOnce(&mut ExCommand<'_>) -> R,
+    ) -> Option<R> {
+        let mut text = self.text.borrow_mut();
+        let mut command = ExCommand::with_line(ex, text.as_mut()?, 0)?;
+        Some(read(&mut command))
     }
 
     /// Puts `with` in place of the bytes in `range`, as far as the text has them.
