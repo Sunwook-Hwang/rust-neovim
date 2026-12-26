@@ -461,8 +461,8 @@ impl Reader {
                     }
                 }
             }
-            let cur_ro = LiveBuffer::from_raw(*crate::value::window::host::current_buf());
-            self.was_empty = cur_ro.is_some_and(|lb| lb.has_no_lines());
+            self.was_empty = LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+                .is_some_and(|lb| lb.has_no_lines());
             if !reovim_base::editor_globals::recoverymode()
                 && !self.i.filter()
                 && self.i.flags & 0x10 == 0
@@ -476,7 +476,10 @@ impl Reader {
                 );
             }
             reovim_base::editor_globals::set_msg_scroll(0);
-            self.i.lines_before = cur_ro.map_or(0, |lb| lb.read(buf::LINES));
+            // The message runs Progress autocommands, which may go to another buffer: that one gets
+            // the lines.
+            self.i.lines_before = LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+                .map_or(0, |lb| lb.read(buf::LINES));
             Ok(())
         }
     }
