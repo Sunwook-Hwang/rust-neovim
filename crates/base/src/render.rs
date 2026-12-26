@@ -1,4 +1,5 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
+use crate::libc_ext::strnlen;
 use crate::utf8::{decode, lead_length};
 type FirstCompose = unsafe extern "C" fn(i32) -> bool;
 type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
@@ -101,6 +102,9 @@ pub fn store_first_slice(bytes: &[u8], first: bool, mut store: impl FnMut(&[u8])
     }
 }
 
+/// The most bytes of a line that one screen character is made of.
+const CLUSTER_MAX: usize = 31;
+
 /// Safe slice core for [`ptr2schar`]: encodes the first screen cluster in `bytes`
 /// into `(schar, first_codepoint)`.
 pub fn ptr2schar_slice(
@@ -112,7 +116,7 @@ pub fn ptr2schar_slice(
     let decoded = decode_bounded_or_byte_slice(bytes);
     let code = decoded.1;
     let first = code >= 0x80 && first_compose(code);
-    let max_len = 31 - usize::from(first);
+    let max_len = CLUSTER_MAX - usize::from(first);
     let len = screen_cluster(&bytes[..bytes.len().min(max_len)], decoded, &mut compose);
     if len == 1 && bytes.first().is_some_and(|&b| b >= 0x80) {
         return (0, code);
@@ -151,7 +155,7 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, &mut i32) -> bool>(
 ) -> u32 {
     // SAFETY: caller provides NUL-terminated input, writable `firstc`, and valid callbacks.
     unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let bytes = core::slice::from_raw_parts(p, strnlen(p.cast(), CLUSTER_MAX));
         let (schar, code) = ptr2schar_slice(bytes, first_compose, compose, |s| {
             store(s.as_ptr(), s.len())
         });
@@ -160,7 +164,7 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, &mut i32) -> bool>(
     }
 }
 
-/// Safe slice core for [`decode_cluster`]: decodes the first grapheme cluster in `bytes`,
+/// Decodes the first grapheme cluster in `bytes`,
 /// returning `(schar, byte_len, first_codepoint)`.
 pub fn decode_cluster_slice(
     bytes: &[u8],
@@ -217,25 +221,37 @@ pub fn decode_cluster_slice(
     (schar, len as i32, firstc)
 }
 
-#[inline]
-pub unsafe fn decode_cluster<C: FnMut(i32, i32, &mut i32) -> bool>(
-    p: *const u8,
-    length: *mut i32,
-    firstc: *mut i32,
-    first_compose: impl Fn(i32) -> bool,
-    compose: C,
-    store: impl Fn(*const u8, usize) -> u32,
-) -> u32 {
-    // SAFETY: caller supplies NUL-terminated bytes, writable outputs and valid callbacks.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let (schar, len, code) = decode_cluster_slice(bytes, first_compose, compose, |s| {
-            store(s.as_ptr(), s.len())
-        });
-        *length = len;
-        *firstc = code;
-        schar
+/// Gives `decode`, which returns the length of the first cluster of its text in the middle, the bytes
+/// that it needs of a text of unknown length. `prefix` has at most as many as it is asked for.
+fn decode_near<'a>(
+    prefix: impl Fn(usize) -> &'a [u8],
+    decode: impl Fn(&[u8]) -> (u32, i32, i32),
+) -> (u32, i32, i32) {
+    const LONGEST_CHARACTER: usize = 6;
+    let mut limit = 2 * CLUSTER_MAX;
+    loop {
+        let bytes = prefix(limit);
+        let cluster = decode(bytes);
+        // The character that ended the cluster was read as a whole.
+        if bytes.len() < limit || cluster.1 as usize + LONGEST_CHARACTER <= limit {
+            return cluster;
+        }
+        limit *= 4;
     }
+}
+
+/// `decode` of the first cluster at `p`, as [`decode_cluster_slice`] returns it, without a look for
+/// the end of the text.
+///
+/// # Safety
+/// `p` is NUL-terminated.
+pub unsafe fn decode_cluster_at(
+    p: *const u8,
+    decode: impl Fn(&[u8]) -> (u32, i32, i32),
+) -> (u32, i32, i32) {
+    // SAFETY: the caller supplies NUL-terminated bytes.
+    let prefix = |limit| unsafe { core::slice::from_raw_parts(p, strnlen(p.cast(), limit)) };
+    decode_near(prefix, decode)
 }
 
 /// Safe slice encoder for up to `bytes.len()` bytes of a grapheme cluster
@@ -686,6 +702,51 @@ pub fn linesize_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_character_depends_on_no_byte_after_the_longest_cluster() {
+        let accents = "e\u{301}".to_owned() + &"\u{302}".repeat(20);
+        for (text, first) in [
+            ("가나다", false),
+            ("ab", false),
+            (&accents, false),
+            (&accents[1..], true),
+        ] {
+            let long = (text.to_owned() + &"가".repeat(20)).into_bytes();
+            for skip in 0..long.len().min(CLUSTER_MAX) {
+                let cell = |bytes: &[u8]| {
+                    let mut stored = Vec::new();
+                    let store = |glyph: &[u8]| {
+                        stored = glyph.to_vec();
+                        glyph.len() as u32
+                    };
+                    let accent = |_, next, _: &mut i32| (0x300..0x370).contains(&next);
+                    (ptr2schar_slice(bytes, |_| first, accent, store), stored)
+                };
+                let rest = &long[skip..];
+                assert_eq!(cell(rest), cell(&rest[..CLUSTER_MAX]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_cluster_of_any_length_is_found_from_the_bytes_near_its_start() {
+        for accents in (0..40).chain(120..140) {
+            for (before, after) in [("e", ""), ("가", "나다"), ("e", "x가"), ("😀", "\u{1f600}")]
+            {
+                let text = before.to_owned() + &"\u{301}".repeat(accents) + &after.repeat(30);
+                let mut bytes = text.into_bytes();
+                for _ in 0..4 {
+                    let accent = |_, next, _: &mut i32| (0x300..0x370).contains(&next);
+                    let store = |glyph: &[u8]| glyph.len() as u32;
+                    let decode = |text: &[u8]| decode_cluster_slice(text, |_| false, accent, store);
+                    let near = decode_near(|limit| &bytes[..bytes.len().min(limit)], decode);
+                    assert_eq!(near, decode(&bytes));
+                    bytes.pop();
+                }
+            }
+        }
+    }
 
     #[test]
     fn decode_bounded_slice_handles_valid_invalid_and_truncated() {

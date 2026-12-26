@@ -1153,32 +1153,22 @@ pub struct ExtraCharacter {
     pub saved_decoration: i32,
 }
 pub(super) use crate::highlight::core::hl_combine_attr_safe as combine;
+/// The cell of the first character of `text`, its length in bytes and its code. All are 0 at the end
+/// of the text, which is a NUL or the end of the slice.
 #[inline]
-unsafe fn cluster(p: *const u8, length: &mut i32, first: &mut i32) -> u32 {
-    // SAFETY: Caller guarantees `p` points to a NUL-terminated UTF-8 byte sequence.
-    unsafe {
-        let byte = *p;
-        if byte == 0 {
-            *length = 0;
-            *first = 0;
-            return 0;
-        }
-        // Only non-ASCII continuation can extend an ASCII grapheme.
-        if byte < 128 && *p.add(1) < 128 {
-            *length = 1;
-            *first = byte as i32;
-            return super::ascii_cell(byte);
-        }
-        let arabic = crate::value::mbyte::arabic_shaping();
-        crate::render::decode_cluster(
-            p,
-            length,
-            first,
-            crate::grapheme::utf_iscomposing_first,
-            |a, b, state| crate::grapheme::composes(a, b, state, arabic),
-            |p, len| crate::grid::controller::schar_from_buf(p, len),
-        )
+fn cluster(text: &[u8]) -> (u32, i32, i32) {
+    let byte = text.first().copied().unwrap_or(0);
+    // Only non-ASCII continuation can extend an ASCII grapheme.
+    if byte != 0 && byte < 128 && text.get(1).is_none_or(|&next| next < 128) {
+        return (super::ascii_cell(byte), 1, i32::from(byte));
     }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::render::decode_cluster_slice(
+        text,
+        crate::grapheme::utf_iscomposing_first,
+        |a, b, state| crate::grapheme::composes(a, b, state, arabic),
+        crate::grid::controller::schar_from_slice,
+    )
 }
 /// # Safety
 /// Extra text is NUL-terminated through the grapheme read boundary; line and outputs
@@ -1204,7 +1194,8 @@ pub(super) unsafe fn kernel_extra(
             line.extra_count -= 1;
         } else {
             debug_assert!(!line.extra_pointer.is_null());
-            out.cell = cluster(line.extra_pointer, &mut out.length, &mut out.code);
+            (out.cell, out.length, out.code) =
+                crate::render::decode_cluster_at(line.extra_pointer, cluster);
             if out.length > line.extra_count || out.length == 0 {
                 out.length = 1;
             }
@@ -1533,13 +1524,15 @@ pub struct BufferCharacter {
     pub decremented: bool,
 }
 /// # Safety
-/// Position references the Native terminated line; scratch text and outputs are writable.
+/// Position references the Native terminated line, whose bytes from there on, with the NUL, are
+/// `text`; scratch text and outputs are writable.
 /// The before-start sentinel for a right-edge wide character uses wrapping arithmetic
 /// until the original increment restores a valid position.
 #[inline(always)]
 pub(super) unsafe fn kernel_character(
     w: *mut c_void,
     line: &mut LineVars,
+    text: &[u8],
     width: i32,
     area: i32,
     search: i32,
@@ -1549,11 +1542,11 @@ pub(super) unsafe fn kernel_character(
     unsafe {
         let win = WindowRef::from_raw_unchecked(w);
         let live_win = win.as_live();
-        out.first_byte = *out.position as i32;
+        out.first_byte = text.first().copied().unwrap_or(0).into();
         if out.first_byte == 0 {
             line.skip_cells = 0;
         }
-        out.cell = cluster(out.position, &mut out.length, &mut out.code);
+        (out.cell, out.length, out.code) = cluster(text);
         if out.length > 1 && out.code < 128 {
             out.first_byte = out.code;
         }
@@ -1588,7 +1581,7 @@ pub(super) unsafe fn kernel_character(
             out.multi_attribute = attribute(win, ATTENTION_HIGHLIGHT);
             out.position = out.position.wrapping_sub(1);
             out.decremented = true;
-        } else if *out.position != 0 {
+        } else if text.first().is_some_and(|&byte| byte != 0) {
             out.position = out.position.add(out.length as usize - 1);
         }
         if line.skip_cells > 0 && out.length > 1 && line.extra_count == 0 {

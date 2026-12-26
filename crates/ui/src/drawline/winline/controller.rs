@@ -701,7 +701,19 @@ pub(crate) fn reovim_win_line(
                         saved_attribute: saved_second,
                         decremented,
                     };
-                    kernel_character(w, &mut *line, width, area.area, area.search, &mut character);
+                    // The line has its length as long as it is drawn; the text ends with its NUL.
+                    let rest =
+                        (viewport.text_len + 1).saturating_sub(position.offset_from(text) as usize);
+                    let rest = core::slice::from_raw_parts(position, rest);
+                    kernel_character(
+                        w,
+                        &mut *line,
+                        rest,
+                        width,
+                        area.area,
+                        area.search,
+                        &mut character,
+                    );
                     position = character.position;
                     code = character.code;
                     length = character.length;
