@@ -3,6 +3,7 @@ use super::{ApiOwned, OwnedObject};
 use crate::allocation::Arena;
 use crate::script::api_object::{ApiError, ApiObject};
 use crate::upcalls::{reovim_lua_call_ref, reovim_lua_exec};
+use crate::value::abi_types::ScriptContext;
 use core::ffi::CStr;
 use core::mem;
 
@@ -20,6 +21,35 @@ pub enum Keep {
     Reference,
     /// All values, as an array.
     All,
+}
+
+/// A user command whose function is a Lua one.
+pub struct LuaCommand<'a> {
+    pub reference: i32,
+    pub name: &'a CStr,
+    /// The `EX_` flags that it was made with.
+    pub flags: u32,
+    /// The count when none is given.
+    pub default: i64,
+}
+
+/// Makes `script` the running one again when it goes.
+pub struct RestoredScript(ScriptContext);
+
+impl RestoredScript {
+    pub const fn of(script: ScriptContext) -> Self {
+        Self(script)
+    }
+}
+
+impl Drop for RestoredScript {
+    fn drop(&mut self) {
+        let slot = &reovim_base::globals_retired::current_sctx;
+        slot.set_int(0, self.0.id);
+        slot.set_int(4, self.0.sequence);
+        slot.set_int(8, self.0.line);
+        slot.set_long(16, self.0.channel as i64);
+    }
 }
 
 /// How a Lua function or chunk is called.

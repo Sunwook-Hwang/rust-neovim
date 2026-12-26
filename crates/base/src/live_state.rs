@@ -412,6 +412,34 @@ impl Drop for TextLock {
     }
 }
 
+/// Gives `textlock` and `expr_map_lock` the values back that they had, when it goes.
+pub struct SavedLocks {
+    text: i32,
+    expression: i32,
+}
+
+impl SavedLocks {
+    /// `lift`: what runs next is not held by the locks of what it interrupts.
+    pub fn enter(lift: bool) -> Self {
+        let saved = Self {
+            text: read_scalar::<i32, 4>(&globals::textlock),
+            expression: editor_globals::expr_map_lock(),
+        };
+        if lift {
+            globals::textlock.set_int(0, 0);
+            editor_globals::set_expr_map_lock(0);
+        }
+        saved
+    }
+}
+
+impl Drop for SavedLocks {
+    fn drop(&mut self) {
+        globals::textlock.set_int(0, self.text);
+        editor_globals::set_expr_map_lock(self.expression);
+    }
+}
+
 thread_local! {
     /// The windows that the expressions which run have to leave open, the innermost last.
     static DRAWN_WINDOWS: RefCell<Vec<Option<WindowId>>> = const { RefCell::new(Vec::new()) };

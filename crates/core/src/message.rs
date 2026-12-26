@@ -3925,6 +3925,40 @@ pub unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
     }
 }
 
+/// Starts a message of highlighted chunks.
+fn begin_multihl(id: MessageId, kind: Option<PendingKind>) {
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    start();
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
+    }
+    if kind.is_some() {
+        set_kind(kind);
+    }
+    reovim_base::editor_globals::set_msg_ext_skip_flush(true);
+    host::set_message_id(id);
+}
+
+fn end_multihl() {
+    reovim_base::editor_globals::set_msg_ext_skip_flush(false);
+    host::multihl().store(0, core::sync::atomic::Ordering::Relaxed);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    end();
+}
+
+/// Shows a text of the Lua function `print()` and keeps it in the message history.
+pub fn show_lua_print(text: &[u8]) {
+    let next = host::next_id().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    begin_multihl(
+        MessageId::Object(integer(next)),
+        Some(reovim_base::message_kind::MessageKind::LuaPrint.into()),
+    );
+    host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    msg_multiline_bytes(text, 0, true, false, &mut false);
+    push_history_chunks(vec![HistoryChunk::from_bytes(text, 0)], false);
+    end_multihl();
+}
+
 #[allow(clippy::too_many_arguments)] // Preserve the connected Native message contract.
 /// Shows a highlighted message and returns its id.
 ///
@@ -3955,26 +3989,20 @@ pub unsafe fn reovim_msg_multihl(
             *clear = true;
             return id;
         }
-        reovim_base::editor_globals::adjust_no_wait_return(1);
-        start();
-        if reovim_base::editor_globals::msg_silent() == 0 {
-            clear_eos();
-        }
         let mut need_clear = false;
-        if kind.is_some() {
-            set_kind(kind.clone());
-        }
-        reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-        host::set_message_id(if id.kind == retired::K_OBJECT_TYPE_STRING {
-            let text = id.data.string;
-            MessageId::Text(if text.size == 0 {
-                std::rc::Rc::default()
+        begin_multihl(
+            if id.kind == retired::K_OBJECT_TYPE_STRING {
+                let text = id.data.string;
+                MessageId::Text(if text.size == 0 {
+                    std::rc::Rc::default()
+                } else {
+                    core::slice::from_raw_parts(text.data, text.size).into()
+                })
             } else {
-                core::slice::from_raw_parts(text.data, text.size).into()
-            })
-        } else {
-            MessageId::Object(id)
-        });
+                MessageId::Object(id)
+            },
+            kind.clone(),
+        );
 
         let mut progress_owned: Option<Vec<HistoryChunk>> = None;
         if progress && !data.is_null() {
@@ -4047,10 +4075,7 @@ pub unsafe fn reovim_msg_multihl(
                 }
             }
         }
-        reovim_base::editor_globals::set_msg_ext_skip_flush(false);
-        host::multihl().store(0, core::sync::atomic::Ordering::Relaxed);
-        reovim_base::editor_globals::adjust_no_wait_return(-1);
-        end();
+        end_multihl();
         if id.kind > retired::K_OBJECT_TYPE_STRING {
             // The list, dict or function of this id belongs to the caller.
             let next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);

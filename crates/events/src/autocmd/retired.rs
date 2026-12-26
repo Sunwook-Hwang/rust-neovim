@@ -28,7 +28,6 @@ pub use reovim_state::autocmd_facade::retired::{
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
 
-pub(super) use crate::upcalls::nlua_set_sctx;
 // `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
 use crate::message::{
     reovim_msg_advance as msg_advance, reovim_msg_clr_eos as msg_clr_eos,

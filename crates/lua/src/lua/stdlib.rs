@@ -727,8 +727,8 @@ fn add_internal_stack(lua: LuaStack) {
         lua.register_raw_fn(-2, name, func);
     }
 }
-stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
-    let lua = LuaStack::from_raw(state);
+/// Adds the functions of the editor to `vim`, the table at the top.
+pub(super) fn add_stdlib(lua: LuaStack, is_thread: bool) {
     if !is_thread {
         for (name, func) in raw_public_functions() {
             lua.register_raw_fn(-2, name, func);
@@ -760,7 +760,8 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua.push_value(-3);
     lua.set_field(-2, c"mpack");
     lua.pop(3);
-    (open_lpeg())(state);
+    // SAFETY: The opener of the C module gets a live state.
+    unsafe { (open_lpeg())(lua.as_ptr()) };
     crate::lua::lpeg_match::install(lua);
     lua.push_value(-1);
     lua.set_field(-3, c"lpeg");
@@ -773,12 +774,13 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua.set_field(-2, c"diff");
     super::json::lua_cjson_new_safe(lua);
     lua.set_field(-2, c"json");
-    if vendor_bit() {
+    if let Some(open) = open_bit().filter(|_| vendor_bit()) {
         let top = lua.get_top();
-        (open_bit().unwrap_unchecked())(state);
+        // SAFETY: The opener of the C module gets a live state.
+        unsafe { open(lua.as_ptr()) };
         lua.set_top(top);
     }
-});
+}
 stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     if lua.get_top() < 3 {

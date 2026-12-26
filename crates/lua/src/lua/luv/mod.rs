@@ -3,7 +3,7 @@
 //! The Lua interface and registry conventions follow luv 1.52.1-0, licensed
 //! under Apache-2.0 by the Luvit Authors.
 
-use crate::{ffi::luajit as lua, lua::converter::State};
+use crate::lua::converter::State;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -48,7 +48,7 @@ mod wtf8;
 mod f1_tests;
 
 pub(super) use exports::{
-    luaopen_luv, luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread, luv_set_thread_cb,
+    luaopen_luv, luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread, luv_set_thread_vm,
 };
 
 type SafeLuaFn = fn(LuvStack) -> i32;

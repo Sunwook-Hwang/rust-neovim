@@ -423,6 +423,25 @@ pub fn run_or_poll(ms: i64) {
     }
 }
 
+/// As [`run_or_poll`], with only the fast events of the main loop.
+pub fn run_fast_or_poll(ms: i64) {
+    if let Some(lp) = main_loop() {
+        // SAFETY: The queue lives as long as the loop.
+        unsafe {
+            if !q::reovim_multiqueue_empty(lp.fast_events()) {
+                q::reovim_multiqueue_process_events(lp.fast_events());
+                return;
+            }
+        }
+        poll_live(lp, ms);
+    }
+}
+
+/// True from the moment the main loop begins to close.
+pub fn main_loop_is_closing() -> bool {
+    main_loop().is_some_and(|lp| lp.raw().closing.get())
+}
+
 /// How many events other threads scheduled that the main loop did not take over yet.
 pub fn scheduled_events() -> usize {
     main_loop().map_or(0, size_live)

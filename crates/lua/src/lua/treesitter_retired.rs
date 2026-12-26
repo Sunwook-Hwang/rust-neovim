@@ -1,5 +1,5 @@
-//! Retired `lua/treesitter.c` (`REOVIM_RUST_CORE`): exports `nlua_treesitter_init` and
-//! `nlua_treesitter_free`, and owns the file-scope language map, Lua metatable/registration
+//! Retired `lua/treesitter.c` (`REOVIM_RUST_CORE`): exports `nlua_treesitter_init`,
+//! and owns the file-scope language map, Lua metatable/registration
 //! tables, static callbacks, and host descriptors previously defined in `lua/treesitter.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::deref_addrof)]
 
@@ -409,13 +409,5 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
         callback: tslua_get_minimum_language_version,
     },
 ];
-
-// Exported C entry points of the retired `lua/treesitter.c`.
-
-/// `void nlua_treesitter_free(void)`
-pub extern "C" fn nlua_treesitter_free() {
-    super::clear_meta_refs();
-    reaper_drain(true);
-}
 
 pub use super::runtime::reovim_ts_register as nlua_treesitter_init;

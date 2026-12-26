@@ -8,7 +8,7 @@ use crate::{
     filesystem::os_isdir,
     garray::{GArray, ga_clear_strings},
     options::{field, load, vimrc_found},
-    upcalls::{nlua_exec_file, nlua_exec_ga},
+    upcalls::{reovim_lua_exec_file, reovim_lua_exec_lines},
     value::{
         abi_types::Exarg,
         expr_types::SavedCall,
@@ -412,9 +412,15 @@ pub(crate) fn reovim_do_source_ext(
             && eap.is_some_and(retired::source_range_is_lua);
         let mut firstline = None;
         if fname.is_none() && (ex_lua || injected || buffer_is_lua()) {
-            nlua_exec_ga(&mut cookie.lines, name.as_mut_ptr());
+            let code =
+                crate::garray::reovim_ga_concat_strings(&cookie.lines, c"\n".as_ptr().cast());
+            reovim_lua_exec_lines(
+                CStr::from_ptr(code.cast()).to_bytes(),
+                CStr::from_ptr(name.as_ptr().cast()),
+            );
+            reovim_base::allocation::ops::free(code.cast());
         } else if !item.is_null() && load::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF) {
-            nlua_exec_file(name.as_mut_ptr());
+            reovim_lua_exec_file(CStr::from_ptr(name.as_ptr().cast()));
         } else {
             firstline = source_vim(&mut cookie);
         }

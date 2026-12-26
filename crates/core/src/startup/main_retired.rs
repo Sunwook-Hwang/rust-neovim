@@ -56,7 +56,6 @@ const UPD_NOT_VALID: c_int = 40;
 const K_NOP: c_int = -25085;
 const K_OPT_CB_FLAG_UNNAMED: u32 = 1;
 const K_OPT_CB_FLAG_UNNAMEDPLUS: u32 = 2;
-pub(super) const LUA_GLOBALSINDEX: c_int = -10002;
 
 const OPT_VAL_BOOLEAN: c_int = 0;
 const OPT_VAL_NUMBER: c_int = 1;
@@ -137,11 +136,6 @@ use crate::runtime_rs::uv::error::UvError;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-
-pub(super) fn get_global_lstate() -> *mut c_void {
-    // SAFETY: Main thread access to global Lua state.
-    unsafe { crate::upcalls::reovim_lua_get_global().cast() }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OptionArg<'a> {

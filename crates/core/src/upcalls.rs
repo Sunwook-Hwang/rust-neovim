@@ -6,20 +6,56 @@
 //! Exact function signatures are checked at compile time in `crate::upcall_checks`.
 
 use crate::allocation::Arena;
-use crate::ffi::luajit::State;
-use crate::garray::GArray;
-use crate::script::Call;
-use crate::script::api_object::{ApiError, ApiObject, ApiString};
+use crate::script::api_object::{ApiError, ApiObject};
+use crate::script::{Call, LuaCommand};
 use crate::value::Value;
 use crate::value::abi_types::Exarg;
 use crate::value::abi_types::ScriptContext;
-use core::ffi::c_void;
+use core::ffi::CStr;
 
 // Defined in `reovim_lua`; an owned text comes back, hence the Rust ABI.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    pub safe fn reovim_lua_free_ref(ref_: i32);
+    pub safe fn reovim_lua_copy_ref(original: i32) -> i32;
+    pub safe fn reovim_lua_ref_count() -> i32;
+    pub safe fn reovim_lua_ref_is_function(ref_: i32) -> bool;
+    /// Whether `value` was made from a Lua table.
+    pub safe fn reovim_lua_is_table(value: &Value) -> bool;
+    /// The name of a new function that calls the Lua table of `value`; null if it cannot be called.
+    pub safe fn reovim_lua_table_callable(value: &Value) -> *mut u8;
+    /// `luaeval()`; `result` keeps its value after an error.
+    pub safe fn reovim_lua_typval_eval(text: &[u8], arg: &mut Value, result: &mut Value);
+    /// Calls what `v:lua` names; `result` keeps its value after an error.
+    pub safe fn reovim_lua_typval_call(name: &[u8], args: &mut [Value], result: &mut Value);
+    /// Calls a Lua function; false after an error, which is shown.
+    pub safe fn reovim_lua_typval_callable(
+        reference: i32,
+        args: &mut [Value],
+        result: &mut Value,
+    ) -> bool;
+    /// Gives a key to `vim.on_key()`; true if a callback discards it.
+    pub safe fn reovim_lua_execute_on_key(key: i32, typed: &mut [u8]) -> bool;
+    /// Gives `context` the place of the Lua script that runs, if one does.
+    pub safe fn reovim_lua_set_sctx(context: &mut ScriptContext);
+    /// Whether `v:lua.{name}` is a function.
+    pub safe fn reovim_lua_func_exists(name: &CStr) -> bool;
+    /// Runs a file, `-` for stdin; false after an error, which is shown.
+    pub safe fn reovim_lua_exec_file(path: &CStr) -> bool;
+    /// Runs the lines of a script `name`.
+    pub safe fn reovim_lua_exec_lines(code: &[u8], name: &CStr);
+    /// Starts Lua; `args` is for `_G.arg`.
+    pub safe fn reovim_lua_init(args: &[&CStr]);
+    /// Sets the default mappings and autocommands.
+    pub safe fn reovim_lua_init_defaults();
+    /// Runs a module of the runtime at startup; an error goes to stderr.
+    pub safe fn reovim_lua_require(module: &CStr);
+    /// Runs the script `args[0]` without an editor.
+    pub safe fn reovim_lua_run_script(args: &[&CStr]) -> !;
     /// Runs the Lua function of a user command.
-    pub fn reovim_lua_do_ucmd(user: *mut c_void, command: &Exarg, preview: bool) -> i32;
+    pub safe fn reovim_lua_do_ucmd(user: &LuaCommand<'_>, command: &Exarg, preview: bool) -> i32;
+    /// The version of LuaJIT, or of Lua if there is no `jit`.
+    pub safe fn reovim_lua_version() -> std::ffi::CString;
     /// Calls the Lua function of a reference; without an `arena` the result belongs to the caller,
     /// without an `error` an error is shown.
     pub safe fn reovim_lua_call_ref(
@@ -47,48 +83,12 @@ unsafe extern "Rust" {
 #[cfg(not(test))]
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    // L7 reovim-lua (`lua/executor.rs` via `runtime!` macro + `lua/executor_retired.rs`)
-    pub fn reovim_lua_get_global() -> *mut State;
-    pub safe fn reovim_lua_free_ref(ref_: i32);
-    pub safe fn reovim_lua_copy_ref(original: i32) -> i32;
-    pub fn reovim_lua_is_table(value: *const Value) -> bool;
-    pub fn reovim_lua_table_callable(value: *const Value) -> *mut u8;
-    pub fn reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);
-    pub fn reovim_lua_typval_call(
-        text: *const u8,
-        length: usize,
-        args: *mut Value,
-        count: i32,
-        result: *mut Value,
-    );
-    pub fn reovim_lua_typval_callable(
-        ref_: i32,
-        count: i32,
-        args: *mut Value,
-        result: *mut Value,
-    ) -> i32;
-    pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
-    pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
-    pub fn reovim_lua_func_exists(name: *const u8) -> bool;
+    // L7 reovim-lua (`lua/executor.rs` and `lua/executor_retired.rs`)
     pub fn api_free_luaref(ref_: i32);
     pub safe fn nlua_is_deferred_safe() -> bool;
-    pub fn nlua_set_sctx(current: *mut ScriptContext);
-    pub fn reovim_lua_exec_file(path: *const u8) -> bool;
-    pub fn reovim_lua_exec_ga(array: *mut GArray, name: *const u8);
-    pub fn reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32);
-    pub fn reovim_lua_init_defaults();
-    pub fn reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32;
-    pub fn reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
-    pub fn reovim_lua_ref_count() -> i32;
-    pub fn reovim_lua_ref_is_function(ref_: i32) -> bool;
 }
 
-pub use self::{
-    reovim_lua_copy_ref as api_new_luaref, reovim_lua_exec_file as nlua_exec_file,
-    reovim_lua_exec_ga as nlua_exec_ga, reovim_lua_init as nlua_init,
-    reovim_lua_init_defaults as nlua_init_defaults, reovim_lua_pcall as nlua_pcall,
-    reovim_lua_run_script as nlua_run_script,
-};
+pub use self::reovim_lua_copy_ref as api_new_luaref;
 
 #[cfg(test)]
 pub use test_stubs::*;
@@ -112,6 +112,64 @@ mod test_stubs {
     pub fn reovim_lua_copy_ref(original: i32) -> i32 {
         unreachable!("reovim_lua_copy_ref is not linked in reovim-state --lib unit tests")
     }
+    pub fn reovim_lua_ref_count() -> i32 {
+        unreachable!("reovim_lua_ref_count is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_ref_is_function(_reference: i32) -> bool {
+        unreachable!("reovim_lua_ref_is_function is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_is_table(value: &Value) -> bool {
+        unreachable!("reovim_lua_is_table is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_table_callable(value: &Value) -> *mut u8 {
+        unreachable!("reovim_lua_table_callable is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_typval_eval(text: &[u8], arg: &mut Value, result: &mut Value) {
+        unreachable!("reovim_lua_typval_eval is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_typval_call(name: &[u8], args: &mut [Value], result: &mut Value) {
+        unreachable!("reovim_lua_typval_call is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_typval_callable(
+        reference: i32,
+        args: &mut [Value],
+        result: &mut Value,
+    ) -> bool {
+        unreachable!("reovim_lua_typval_callable is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_execute_on_key(key: i32, typed: &mut [u8]) -> bool {
+        unreachable!("reovim_lua_execute_on_key is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_set_sctx(context: &mut ScriptContext) {
+        unreachable!("reovim_lua_set_sctx is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_func_exists(name: &CStr) -> bool {
+        unreachable!("reovim_lua_func_exists is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_exec_file(path: &CStr) -> bool {
+        unreachable!("reovim_lua_exec_file is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_exec_lines(code: &[u8], name: &CStr) {
+        unreachable!("reovim_lua_exec_lines is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_init(args: &[&CStr]) {
+        unreachable!("reovim_lua_init is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_init_defaults() {
+        unreachable!("reovim_lua_init_defaults is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_require(module: &CStr) {
+        unreachable!("reovim_lua_require is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_run_script(args: &[&CStr]) -> ! {
+        unreachable!("reovim_lua_run_script is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_do_ucmd(user: &LuaCommand<'_>, command: &Exarg, preview: bool) -> i32 {
+        unreachable!("reovim_lua_do_ucmd is not linked in reovim-state --lib unit tests")
+    }
+    pub fn reovim_lua_version() -> std::ffi::CString {
+        unreachable!("reovim_lua_version is not linked in reovim-state --lib unit tests")
+    }
     pub fn reovim_lua_user_expand(xp: &reovim_base::expand::Expand, result: &mut Value) {
         unreachable!("reovim_lua_user_expand is not linked in reovim-state --lib unit tests")
     }
@@ -120,9 +178,6 @@ mod test_stubs {
     }
     pub fn reovim_lua_expand_get_matches() -> Option<reovim_base::found_names::FoundNames> {
         unreachable!("reovim_lua_expand_get_matches is not linked in reovim-state --lib unit tests")
-    }
-    pub unsafe fn reovim_lua_do_ucmd(_: *mut c_void, _: &Exarg, _: bool) -> i32 {
-        unreachable!("reovim_lua_do_ucmd is not linked in reovim-state --lib unit tests")
     }
     pub fn reovim_lua_call_ref(
         reference: i32,
@@ -144,25 +199,7 @@ mod test_stubs {
         unreachable!("reovim_lua_funcref_text is not linked in reovim-state --lib unit tests")
     }
     stub! {
-        reovim_lua_get_global() -> *mut State;
-        reovim_lua_is_table(value: *const Value) -> bool;
-        reovim_lua_table_callable(value: *const Value) -> *mut u8;
-        reovim_lua_typval_eval(text: ApiString, arg: *mut Value, result: *mut Value);
-        reovim_lua_typval_call(text: *const u8, length: usize, args: *mut Value, count: i32, result: *mut Value);
-        reovim_lua_typval_callable(ref_: i32, count: i32, args: *mut Value, result: *mut Value) -> i32;
-        reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
-        reovim_lua_set_sctx(current: *mut ScriptContext);
-        reovim_lua_func_exists(name: *const u8) -> bool;
         api_free_luaref(ref_: i32);
         nlua_is_deferred_safe() -> bool;
-        nlua_set_sctx(current: *mut ScriptContext);
-        reovim_lua_exec_file(path: *const u8) -> bool;
-        reovim_lua_exec_ga(array: *mut GArray, name: *const u8);
-        reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32);
-        reovim_lua_init_defaults();
-        reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32;
-        reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
-        reovim_lua_ref_count() -> i32;
-        reovim_lua_ref_is_function(ref_: i32) -> bool;
     }
 }

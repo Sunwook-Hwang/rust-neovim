@@ -75,13 +75,6 @@ pub(super) fn set_meta_ref(lua: LuaStack, index: usize, reference: i32) {
     }
 }
 
-pub(super) fn clear_meta_refs() {
-    TS_META_STATE.store(ptr::null_mut(), Ordering::Relaxed);
-    for slot in &TS_META_REFS {
-        slot.store(LUA_NOREF, Ordering::Relaxed);
-    }
-}
-
 #[inline(always)]
 pub(super) fn push_meta(lua: LuaStack, meta: TsMeta) {
     if TS_META_STATE.load(Ordering::Relaxed) == lua.as_ptr() {

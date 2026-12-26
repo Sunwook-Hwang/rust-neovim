@@ -855,7 +855,7 @@ fn push_commands_dict(lua: LuaStack, buffer: Option<reovim_base::typed_refs::Liv
             // preview
             if v.preview_ref != -2 {
                 lua.push_value(k_base + 7);
-                super::executor::retired::nlua_pushref(lua.as_ptr(), v.preview_ref);
+                lua.push_ref(v.preview_ref);
                 lua.raw_set(-3);
             }
 
@@ -870,7 +870,7 @@ fn push_commands_dict(lua: LuaStack, buffer: Option<reovim_base::typed_refs::Liv
                 api_luarefs_free_object(obj);
             } else if v.lua_ref != -2 {
                 lua.push_value(k_base + 8);
-                super::executor::retired::nlua_pushref(lua.as_ptr(), v.lua_ref);
+                lua.push_ref(v.lua_ref);
                 lua.raw_set(-3);
             }
 
@@ -888,7 +888,7 @@ fn push_commands_dict(lua: LuaStack, buffer: Option<reovim_base::typed_refs::Liv
             // complete
             if v.completion_ref != -2 {
                 lua.push_value(k_base + 10);
-                super::executor::retired::nlua_pushref(lua.as_ptr(), v.completion_ref);
+                lua.push_ref(v.completion_ref);
                 lua.raw_set(-3);
             } else if !v.complete_name.is_null() {
                 lua.push_value(k_base + 10);

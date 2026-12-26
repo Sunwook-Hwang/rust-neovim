@@ -417,7 +417,7 @@ fn register_bytes(
             let stack = &*STACK;
             let item = stack.data.add((stack.len - 1) as usize * STACK_ITEM);
             ac.script.line += *field::<i32>(item.cast(), STACK_LINE);
-            super::retired::nlua_set_sctx(ptr::addr_of_mut!(ac.script));
+            crate::upcalls::reovim_lua_set_sctx(&mut ac.script);
             ac.once = once;
             ac.nested = nested;
             ac.desc = desc.map_or(ptr::null_mut(), super::execution::duplicate_bytes);

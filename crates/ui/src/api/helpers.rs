@@ -808,6 +808,20 @@ pub fn free_keydict_refs(options: &dyn KeyDict) {
     });
 }
 
+/// Runs `call`; its messages and exceptions become `error`, also when it unwinds.
+pub fn with_errors_caught<R>(error: &mut Error, call: impl FnOnce() -> R) -> R {
+    struct Caught<'a>(&'a mut TryState, &'a mut Error);
+    impl Drop for Caught<'_> {
+        fn drop(&mut self) {
+            try_leave(self.0, self.1);
+        }
+    }
+    let mut state = TryState::default();
+    try_enter(&mut state);
+    let _caught = Caught(&mut state, error);
+    call()
+}
+
 pub(crate) fn try_enter(s: &mut TryState) {
     // SAFETY: Exception/message editor globals are live on the main thread; `s` outlives the try block.
     unsafe {

@@ -510,8 +510,7 @@ pub(crate) mod host {
     }
 
     pub(crate) fn lua_script(script: &mut ScriptContext) {
-        // SAFETY: `script` is a live record, which Lua fills in.
-        unsafe { crate::upcalls::reovim_lua_set_sctx(core::ptr::from_mut(script).cast()) }
+        crate::upcalls::reovim_lua_set_sctx(script)
     }
     /// The text that the Lua function of an `<expr>` mapping returns; `None` for another value or an
     /// error, which it reports.

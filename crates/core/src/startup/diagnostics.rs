@@ -3,16 +3,11 @@
 
 use super::main_retired as host;
 use crate::{
-    os_signal::signal_stop,
-    upcalls::{nlua_init, nlua_pcall},
-    upcalls_l4_eval::reovim_upcall_l4e_list_version as list_version,
+    os_signal::signal_stop, upcalls_l4_eval::reovim_upcall_l4e_list_version as list_version,
 };
 use core::ffi::CStr;
-use core::ptr;
 
 use std::io::Write;
-
-use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
 pub(super) fn print_mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) {
     let name_bytes =
@@ -38,32 +33,15 @@ pub(super) fn mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) -> 
 }
 
 pub(super) fn version() {
-    // SAFETY: Main-thread `--version` initialization and output before exiting.
-    unsafe {
-        nlua_init(ptr::null_mut(), 0, -1);
-        reovim_base::editor_globals::set_info_message(true);
-        list_version();
-        crate::message::msg_putchar(i32::from(b'\n'));
-        reovim_base::editor_globals::set_msg_didout(false);
-    }
+    crate::upcalls::reovim_lua_init(&[]);
+    reovim_base::editor_globals::set_info_message(true);
+    list_version();
+    crate::message::msg_putchar(i32::from(b'\n'));
+    reovim_base::editor_globals::set_msg_didout(false);
 }
 
 pub(super) fn do_exrc_initialization() {
-    // SAFETY: Main-thread Lua state is initialized before sourcing local exrc.
-    unsafe {
-        let state = host::get_global_lstate().cast::<crate::ffi::luajit::State>();
-        debug_assert!(!state.is_null());
-        lua_getfield(state, host::LUA_GLOBALSINDEX, c"require".as_ptr().cast());
-        lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());
-        if nlua_pcall(state, 1, 0) != 0 {
-            let err_ptr = lua_tolstring(state, -1, ptr::null_mut());
-            if !err_ptr.is_null() {
-                let mut out = std::io::stderr();
-                let _ = out.write_all(CStr::from_ptr(err_ptr.cast()).to_bytes());
-                let _ = out.write_all(b"\n");
-            }
-        }
-    }
+    crate::upcalls::reovim_lua_require(c"vim._core.exrc");
 }
 
 #[cfg(test)]

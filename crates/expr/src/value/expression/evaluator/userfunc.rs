@@ -1362,7 +1362,11 @@ unsafe fn call_user_func_check(
     // SAFETY: `args` satisfies the user-function ABI contract on the main editor thread.
     unsafe {
         if fp.flags.get() & FC_LUAREF != 0 {
-            return retired::typval_exec_lua_callable(fp.lua_ref.get(), count, args, result);
+            let args = value_slice(args, count);
+            let done =
+                crate::upcalls::reovim_lua_typval_callable(fp.lua_ref.get(), args, &mut *result);
+            // `FCERR_OTHER`: the error is shown.
+            return if done { FuncCallError::Ok.as_code() } else { 6 };
         }
         if let Some((engine, id)) = fp.script_ref() {
             crate::upcalls_l6_api::reovim_upcall_l6a_call_script_ref(
@@ -1444,6 +1448,42 @@ fn prepend_base_into(
     storage[0] = *base;
     (storage.as_mut_ptr(), (n + 1) as i32, 1)
 }
+/// # Safety
+/// `args` has `count` live values that nothing else uses; it may be null when there are none.
+unsafe fn value_slice<'a>(args: *mut Value, count: i32) -> &'a mut [Value] {
+    match usize::try_from(count) {
+        // SAFETY: The caller vouches for the values.
+        Ok(count @ 1..) if !args.is_null() => unsafe {
+            core::slice::from_raw_parts_mut(args, count)
+        },
+        _ => &mut [],
+    }
+}
+
+/// Calls the function `name` for a caller that has evaluated the first `count` values of `args`; the
+/// messages of an unknown function are shown.
+pub fn call_evaluated(name: &[u8], args: &mut [Value], count: i32, result: &mut Value) {
+    assert!(usize::try_from(count).is_ok_and(|count| count < args.len()));
+    let line = crate::value::window::host::curwin_live()
+        .expect("live curwin")
+        .read(reovim_base::typed_refs::win::CURSOR)
+        .line;
+    let mut execution = FuncExec::evaluated();
+    execution.firstline = line;
+    execution.lastline = line;
+    // SAFETY: Every pointer is from a reference that outlives the call.
+    unsafe {
+        reovim_user_call_func(
+            name.as_ptr(),
+            name.len() as i32,
+            result,
+            count,
+            args.as_mut_ptr(),
+            &mut execution,
+        );
+    }
+}
+
 function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut Value,input_count:i32,input:*mut Value,execution:*mut FuncExec)->i32,{
     // SAFETY: `key`, `result`, `input`, and `execution` satisfy the `call_func` ABI contract.
     unsafe {
@@ -1549,7 +1589,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                         if let Some(base) = execution.basetv.as_ref() {
                             (args, count, base_count) = prepend_base(base, args, count, &mut storage);
                         }
-                        retired::nlua_typval_call(key, length, args, count, result);
+                        crate::upcalls::reovim_lua_typval_call(core::slice::from_raw_parts(key, length), value_slice(args, count), &mut *result);
                     } else {
                         owned.clear();
                         diagnostic = c"v:lua".as_ptr().cast();
@@ -1638,8 +1678,7 @@ function!(call_simple_luafunc,reovim_user_call_simple_luafunc,(key:*const u8,len
     // SAFETY: `key` has `length` readable bytes and `result` is a valid `Value*`.
     unsafe {
         *result = number_value(0);
-        let mut arg = empty_value();
-        retired::nlua_typval_call(key,length,&mut arg,0,result);
+        crate::upcalls::reovim_lua_typval_call(core::slice::from_raw_parts(key, length), &mut [], &mut *result);
         1
     }
 });
@@ -3872,7 +3911,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
             function.varargs = parsed.varargs;
             function.flags.set(flags);
             function.script.line += top;
-            retired::reovim_userfunc_lua_context(&raw mut function.script);
+            crate::upcalls::reovim_lua_set_sctx(&mut function.script);
             let function = FunctionRef::from(function);
             functions::list(&function);
             if flags & FC_CLOSURE != 0 {

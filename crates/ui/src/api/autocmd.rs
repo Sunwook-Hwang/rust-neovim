@@ -455,8 +455,7 @@ fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> 
 }
 
 fn lua_ref_is_function(reference: i32) -> bool {
-    // SAFETY: Main-thread Lua registry check for `reference`.
-    unsafe { executor::reovim_lua_ref_is_function(reference) }
+    executor::reovim_lua_ref_is_function(reference)
 }
 
 struct OwnedCreateResources {

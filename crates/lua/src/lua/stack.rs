@@ -66,20 +66,17 @@ impl<T: Copy> Stack<T> {
 }
 
 use super::converter::State;
-use super::converter::executor::retired::{
-    nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref, nlua_ref_global,
-};
 use crate::ffi::luajit::{
     lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_dump, lua_error,
-    lua_getfenv, lua_getfield, lua_getmetatable, lua_gettable, lua_gettop, lua_insert,
-    lua_isnumber, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
-    lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil,
-    lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
-    lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
-    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_topointer, lua_touserdata,
-    lua_type, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber,
-    luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable,
-    luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
+    lua_getfenv, lua_getfield, lua_getinfo, lua_getmetatable, lua_getstack, lua_gettable,
+    lua_gettop, lua_insert, lua_isnumber, lua_newuserdata, lua_next, lua_objlen, lua_pcall,
+    lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring,
+    lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset,
+    lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable,
+    lua_settable, lua_settop, lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber,
+    lua_topointer, lua_touserdata, lua_type, luaL_argerror, luaL_checkinteger, luaL_checklstring,
+    luaL_checknumber, luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_loadbuffer,
+    luaL_newmetatable, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 
 /// `LJ_MAX_STR`: LuaJIT makes no string of this length or above.
@@ -124,6 +121,68 @@ pub(crate) struct LuaStack(*mut State);
 /// Safe Lua C callback signature; ABI-identical to `unsafe extern "C-unwind" fn(*mut State) -> i32`
 /// because `LuaStack` is `#[repr(transparent)]` over `*mut State`.
 pub(crate) type SafeLuaFn = extern "C-unwind" fn(LuaStack) -> i32;
+
+/// Where a Lua function is defined and which line of it runs.
+pub(crate) struct Place {
+    /// It is a function of the editor or of LuaJIT.
+    pub(crate) native: bool,
+    pub(crate) source: Vec<u8>,
+    pub(crate) line: i32,
+    pub(crate) defined: i32,
+}
+
+/// `lua_Debug`.
+#[repr(C)]
+struct DebugInfo {
+    event: i32,
+    name: *const core::ffi::c_char,
+    kind: *const core::ffi::c_char,
+    what: *const core::ffi::c_char,
+    source: *const core::ffi::c_char,
+    current_line: i32,
+    upvalues: i32,
+    defined: i32,
+    last_line: i32,
+    short_source: [u8; 60],
+    call: i32,
+}
+const _: () = assert!(size_of::<DebugInfo>() == 120);
+
+impl DebugInfo {
+    const EMPTY: Self = Self {
+        event: 0,
+        name: ptr::null(),
+        kind: ptr::null(),
+        what: ptr::null(),
+        source: ptr::null(),
+        current_line: -1,
+        upvalues: 0,
+        defined: -1,
+        last_line: -1,
+        short_source: [0; 60],
+        call: 0,
+    };
+
+    /// # Safety
+    /// `lua_getinfo` filled `self` with `S`, and Lua did not run since.
+    unsafe fn place(&self) -> Place {
+        // SAFETY: Both texts end with a NUL and live as long as the function.
+        let (what, source) = unsafe {
+            (
+                core::ffi::CStr::from_ptr(self.what),
+                core::ffi::CStr::from_ptr(self.source),
+            )
+        };
+        Place {
+            native: what.to_bytes().starts_with(b"C"),
+            source: source.to_bytes().to_vec(),
+            line: self.current_line,
+            defined: self.defined,
+        }
+    }
+}
+
+const REGISTRY: i32 = -10000;
 
 impl LuaStack {
     /// # Safety
@@ -376,15 +435,13 @@ impl LuaStack {
     /// Pushes the value that `reference` of the registry stands for.
     #[inline]
     pub(crate) fn push_ref(self, reference: i32) {
-        // SAFETY: `self.0` is a live `lua_State*`; it has nil for a reference that is not in use.
-        unsafe { nlua_pushref(self.0, reference) };
+        self.raw_geti(REGISTRY, reference);
     }
 
     /// A counted reference of the global state to the value on the top of the stack.
     #[inline]
     pub(crate) fn global_ref_of_top(self) -> i32 {
-        // SAFETY: `self.0` is a live `lua_State*`; an empty stack gives a reference to nil.
-        unsafe { nlua_ref_global(self.0, -1) }
+        super::converter::executor::hold(self, -1)
     }
 
     /// Pops the value on the top of the stack into a counted reference of the global state.
@@ -395,20 +452,16 @@ impl LuaStack {
         reference
     }
 
-    #[inline]
-    fn push_singleton_ref(self, getter: unsafe extern "C-unwind" fn(*mut State) -> i32) {
-        // SAFETY: `self.0` is a live `lua_State*`.
-        self.push_ref(unsafe { getter(self.0) });
-    }
-
+    /// Gives the table at the top the metatable of `vim.empty_dict()`.
     #[inline]
     pub(crate) fn push_empty_dict_ref(self) {
-        self.push_singleton_ref(nlua_get_empty_dict_ref);
+        self.get_field(REGISTRY, c"mpack.empty_dict");
     }
 
+    /// Pushes `vim.NIL`.
     #[inline]
     pub(crate) fn push_nil_ref(self) {
-        self.push_singleton_ref(nlua_get_nil_ref);
+        self.get_field(REGISTRY, c"mpack.NIL");
     }
 
     /// Raises `msg` with the place of the caller in front. Give an owned message by value: it is
@@ -483,6 +536,58 @@ impl LuaStack {
         unsafe {
             let raw: unsafe extern "C-unwind" fn(*mut State) -> i32 = core::mem::transmute(f);
             lua_pushcclosure(self.0, raw, n);
+        }
+    }
+
+    /// Puts `f` as `name` into the table at the top.
+    pub(crate) fn register_fn(self, name: &core::ffi::CStr, f: SafeLuaFn) {
+        self.push_cclosure(f, 0);
+        self.set_field(-2, name);
+    }
+
+    pub(crate) fn register_global(self, name: &core::ffi::CStr, f: SafeLuaFn) {
+        const GLOBALS: i32 = -10002;
+        self.push_cclosure(f, 0);
+        self.set_field(GLOBALS, name);
+    }
+
+    /// Whether the value at `idx` is the function `f` of the editor.
+    pub(crate) fn is_native(self, idx: i32, f: SafeLuaFn) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        let native = unsafe { crate::ffi::luajit::lua_tocfunction(self.0, idx) };
+        native.is_some_and(|native| native as usize == f as usize)
+    }
+
+    /// The String at `idx` up to its first NUL.
+    pub(crate) fn cstr_at(&self, idx: i32) -> &core::ffi::CStr {
+        assert_eq!(self.type_at(idx), 4, "a String");
+        // SAFETY: Lua ends every String with a NUL, and the value stays on the stack.
+        unsafe { core::ffi::CStr::from_ptr(self.bytes_at(idx).as_ptr().cast()) }
+    }
+
+    /// The function that runs `level` calls up, 0 for the one that asks.
+    pub(crate) fn running(self, level: i32) -> Option<Place> {
+        let mut info = DebugInfo::EMPTY;
+        // SAFETY: `info` has the layout of `lua_Debug`, and the call that Lua found is still running.
+        unsafe {
+            let raw = (&raw mut info).cast();
+            if lua_getstack(self.0, level, raw) != 1
+                || lua_getinfo(self.0, c"nSl".as_ptr().cast(), raw) == 0
+            {
+                return None;
+            }
+            Some(info.place())
+        }
+    }
+
+    /// Takes the function off the top and tells where it is defined.
+    pub(crate) fn pop_definition(self) -> Option<Place> {
+        assert_eq!(self.type_at(-1), 6, "a function");
+        let mut info = DebugInfo::EMPTY;
+        // SAFETY: `info` has the layout of `lua_Debug`; the text it gets is read before Lua runs again.
+        unsafe {
+            let raw = (&raw mut info).cast();
+            (lua_getinfo(self.0, c">S".as_ptr().cast(), raw) != 0).then(|| info.place())
         }
     }
 

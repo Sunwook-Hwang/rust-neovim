@@ -671,7 +671,7 @@ pub fn reset_decor_provider(namespace: i32, refs: &mut [i32; 9]) {
 pub extern "C" fn reovim_decor_free_all_mem() {
     for mut p in crate::decoration_provider::drain_all_providers() {
         p.as_mut()
-            .clear_lua_refs(|r| crate::upcalls::reovim_lua_free_ref(r));
+            .clear_lua_refs(crate::upcalls::reovim_lua_free_ref);
     }
 }
 

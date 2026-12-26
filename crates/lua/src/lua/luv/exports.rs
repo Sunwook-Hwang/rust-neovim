@@ -10,6 +10,6 @@ pub(in crate::lua) extern "C-unwind" fn luaopen_luv(lua: LuaStack) -> i32 {
 
 pub(in crate::lua) use super::hooks::{
     set_callback as luv_set_callback, set_cthread as luv_set_cthread, set_thread as luv_set_thread,
-    set_thread_hooks as luv_set_thread_cb,
+    set_thread_vm as luv_set_thread_vm,
 };
 pub(in crate::lua) use super::set_loop as luv_set_loop;

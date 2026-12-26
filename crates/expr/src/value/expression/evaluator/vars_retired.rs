@@ -362,7 +362,7 @@ pub(in super::super) fn current_script_dict() -> *mut Dict {
 
 pub(crate) fn reovim_evaluator_resolve_context() {
     // SAFETY: `current_sctx` is live on the editor main thread.
-    unsafe { crate::upcalls::reovim_lua_set_sctx(globals_retired::current_sctx.get().cast()) }
+    unsafe { crate::upcalls::reovim_lua_set_sctx(&mut *globals_retired::current_sctx.get().cast()) }
 }
 
 /// Gives the running script, which has none, an ID and an `s:` scope.
@@ -390,25 +390,6 @@ pub(crate) use crate::upcalls::reovim_lua_func_exists as reovim_evaluator_lua_ex
 pub(crate) use crate::upcalls::reovim_lua_is_table as reovim_evaluator_lua_table;
 pub(crate) use crate::upcalls::reovim_lua_table_callable as reovim_evaluator_lua_register_table;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exists as reovim_evaluator_command_exists;
-
-pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
-    text: *const u8,
-    len: usize,
-    argvars: *mut Value,
-    rettv: *mut Value,
-) {
-    // SAFETY: Caller supplies valid `(text, len)`, `argvars`, and `rettv` on the main thread.
-    unsafe {
-        crate::upcalls::reovim_lua_typval_eval(
-            ApiString {
-                data: text.cast_mut(),
-                size: len,
-            },
-            argvars,
-            rettv,
-        )
-    }
-}
 
 pub(crate) use crate::value::decode::json::reovim_json_decode as reovim_evaluator_json_decode;
 pub(crate) use crate::value::decode::msgpack::reovim_mpack_unpack as reovim_evaluator_unpack_value;

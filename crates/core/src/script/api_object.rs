@@ -342,6 +342,13 @@ pub fn empty_dict() -> ApiDict {
         items: ptr::null_mut(),
     }
 }
+/// `text` for a call that only reads it.
+pub const fn lent(text: &[u8]) -> ApiString {
+    ApiString {
+        data: text.as_ptr().cast_mut(),
+        size: text.len(),
+    }
+}
 pub unsafe fn borrowed(p: *const u8) -> ApiString {
     if p.is_null() {
         return empty_string();

@@ -8,7 +8,9 @@ use super::{
 use crate::{
     environment::stdpaths::appname_is_valid,
     event::server::server_init,
-    upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
+    upcalls::{
+        reovim_lua_exec_file, reovim_lua_init, reovim_lua_init_defaults, reovim_lua_run_script,
+    },
     upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options,
     upcalls_l4_display::reovim_upcall_l4d_hg_init as init_highlight,
     upcalls_l4_eval::{
@@ -173,6 +175,11 @@ unsafe fn prespawn_tui_server(params: &Params) -> bool {
 unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
     // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
     unsafe {
+        let arguments_from = |first: i32| -> Vec<&CStr> {
+            (first..argc)
+                .map(|index| CStr::from_ptr(*argv.add(index as usize)))
+                .collect()
+        };
         if !appname_is_valid() {
             host::entry_stderr_text(c"$NVIM_APPNAME must be a name or relative path.\n");
             std::process::exit(1);
@@ -187,7 +194,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
                 host::entry_missing_lua_arg((!arg1.is_null()).then(|| CStr::from_ptr(arg1)));
                 std::process::exit(1);
             }
-            nlua_run_script(argv.cast(), argc, 3);
+            reovim_lua_run_script(&arguments_from(2));
         }
         early::init_params(params, argc, argv);
         super::init_startuptime(params.argc, params.argv.cast());
@@ -208,7 +215,10 @@ unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
         scan::command_line_scan(params);
         early::set_argf_var();
         if !prespawned {
-            nlua_init(argv.cast(), argc, params.lua_arg0);
+            reovim_lua_init(&match params.lua_arg0 {
+                first @ 1.. => arguments_from(first - 1),
+                _ => Vec::new(),
+            });
             host::startup_time_msg(c"init lua interpreter");
         }
     }
@@ -322,7 +332,7 @@ unsafe fn configure(params: &mut Params, has_fname: bool) {
                 host::os_exit(2);
             }
         }
-        nlua_init_defaults();
+        reovim_lua_init_defaults();
         host::startup_time_msg(c"init default mappings & autocommands");
         let use_vimrc = (!params.use_vimrc.is_null()).then(|| CStr::from_ptr(params.use_vimrc));
         let none = use_vimrc == Some(c"NONE");
@@ -442,7 +452,7 @@ fn enter(luaf: Option<&CStr>, remote: bool) {
         }
         if let Some(luaf) = luaf {
             reovim_base::editor_globals::set_msg_scroll(1);
-            let ok = nlua_exec_file(luaf.as_ptr().cast());
+            let ok = reovim_lua_exec_file(luaf);
             host::startup_time_msg(c"executing Lua -l script");
             if reovim_base::editor_globals::msg_didout() {
                 crate::message::msg_putchar(i32::from(b'\n'));

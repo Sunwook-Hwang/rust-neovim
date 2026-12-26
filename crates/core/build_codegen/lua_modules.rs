@@ -257,23 +257,22 @@ pub fn write_lua_modules_rs(out_dir: &Path, entries: &[(String, Vec<u8>)]) {
     }
     writeln!(
         code,
-        "static BUILTIN_MODULES: Modules<{}> = Modules([",
+        "static BUILTIN_MODULES: [Module; {}] = [",
         entries.len()
     )
     .unwrap();
-    for (i, (name, bytes)) in entries.iter().enumerate() {
+    for (i, (name, _)) in entries.iter().enumerate() {
         assert!(
             name.bytes()
                 .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
         );
         writeln!(
             code,
-            "    Module {{ name: c\"{name}\".as_ptr().cast(), data: MODULE_{i}.as_ptr(), size: {} }},",
-            bytes.len()
+            "    Module {{ name: c\"{name}\", data: &MODULE_{i} }},"
         )
         .unwrap();
     }
-    code.push_str("]);\n");
+    code.push_str("];\n");
     fs::write(out_dir.join("lua_modules.rs"), code).expect("write lua_modules.rs");
 }
 

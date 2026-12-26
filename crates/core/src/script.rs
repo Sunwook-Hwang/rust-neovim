@@ -19,7 +19,7 @@ use core::fmt;
 
 #[cfg_attr(test, allow(unused_imports))]
 use crate::upcalls as lua;
-pub use api_own::lua_call::{Call, Keep, LUA_NOREF, LuaCallback};
+pub use api_own::lua_call::{Call, Keep, LUA_NOREF, LuaCallback, LuaCommand, RestoredScript};
 #[allow(unused_imports)]
 pub use native::{
     AutocmdEvent, BufUpdateEvent, NativeAttach, NativeEvent, NativeRef, NativeResult,

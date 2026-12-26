@@ -3024,11 +3024,7 @@ pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
                 let known = parser::eval_option(&mut cursor, None, true);
                 i32::from(known && cursor.peek_after_white() == 0)
             }
-            ExistsTarget::LuaFunc(name) => i32::from(
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_exists(
-                    name.as_ptr().cast(),
-                ),
-            ),
+            ExistsTarget::LuaFunc(name) => i32::from(crate::upcalls::reovim_lua_func_exists(name)),
             ExistsTarget::Func(name) => i32::from(userfunc::function_exists(name)),
             ExistsTarget::Command(cmd) => {
                 crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(
@@ -3198,15 +3194,7 @@ pub fn reovim_f_luaeval(args: &mut [Value], ret: &mut Value) {
     };
     let mut fallback = empty_value();
     let arg_val = rest_args.first_mut().unwrap_or(&mut fallback);
-    // SAFETY: `text` is a valid CStr with exact byte length; `arg_val` and `ret` are live mutable `Value`s.
-    unsafe {
-        crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_eval(
-            text.as_ptr().cast(),
-            text.to_bytes().len(),
-            arg_val,
-            ret,
-        );
-    }
+    crate::upcalls::reovim_lua_typval_eval(text.to_bytes(), arg_val, ret);
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

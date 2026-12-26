@@ -103,6 +103,12 @@ impl Loop {
         Self(raw)
     }
 
+    /// The loop of the editor, which is a static and was started before Lua.
+    pub(in crate::lua) fn main() -> Self {
+        let raw = crate::startup::globals_retired::main_loop.get().cast();
+        Self(NonNull::new(raw).expect("the main loop is a static"))
+    }
+
     pub(super) fn as_ptr(self) -> *mut c_void {
         self.0.as_ptr()
     }

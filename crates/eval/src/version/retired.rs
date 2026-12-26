@@ -61,54 +61,6 @@ static INTRO_LINES: [&CStr; 18] = [
     c"type  :help Kuwasha<Enter>  for information ",
 ];
 
-/// `LUA_GLOBALSINDEX` and `LUA_TTABLE`/`LUA_TSTRING` (lua.h).
-const LUA_GLOBALSINDEX: i32 = -10002;
-const LUA_TTABLE: i32 = 5;
-const LUA_TSTRING: i32 = 4;
-
-/// `(jit and jit.version) and jit.version or _VERSION`, read as fields of the editor's Lua
-/// state without running Lua code.
-fn lua_version() -> CString {
-    use crate::ffi::luajit::{
-        lua_gettop, lua_pushstring, lua_rawget, lua_settop, lua_tolstring, lua_type,
-    };
-    // SAFETY: the editor owns the global Lua state on this thread; every push is popped by
-    // `lua_settop(top)`, and the string is copied before that pop. Raw gets run no
-    // metamethods, so a user `__index` on `_G` or `jit` cannot raise through this frame.
-    unsafe {
-        let state = crate::upcalls::reovim_lua_get_global();
-        if state.is_null() {
-            return CString::default();
-        }
-        let top = lua_gettop(state);
-        lua_pushstring(state, c"jit".as_ptr().cast());
-        lua_rawget(state, LUA_GLOBALSINDEX);
-        let mut found = false;
-        if lua_type(state, -1) == LUA_TTABLE {
-            lua_pushstring(state, c"version".as_ptr().cast());
-            lua_rawget(state, -2);
-            found = lua_type(state, -1) == LUA_TSTRING;
-        }
-        if !found {
-            lua_pushstring(state, c"_VERSION".as_ptr().cast());
-            lua_rawget(state, LUA_GLOBALSINDEX);
-        }
-        let mut len = 0;
-        let text = if lua_type(state, -1) == LUA_TSTRING {
-            lua_tolstring(state, -1, &mut len)
-        } else {
-            core::ptr::null()
-        };
-        let version = if text.is_null() {
-            CString::default()
-        } else {
-            CString::new(core::slice::from_raw_parts(text, len)).unwrap_or_default()
-        };
-        lua_settop(state, top);
-        version
-    }
-}
-
 fn reovim_intro_grid_start(window_grid: bool, row: i32) {
     let first = crate::value::window::host::firstwin_live().filter(|_| window_grid);
     let view = first.map_or_else(reovim_base::screen_grid::default_view, |w| {
@@ -171,7 +123,7 @@ pub fn ex_version(command: &crate::value::abi_types::Exarg) {
 pub use display::list_in_columns;
 
 pub extern "C-unwind" fn list_lua_version() {
-    let version = lua_version();
+    let version = crate::upcalls::reovim_lua_version();
     crate::message::msg_puts_bytes(version.to_bytes());
 }
 

@@ -50,10 +50,8 @@ use core::{
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
 pub(in crate::completion) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use crate::upcalls as lua;
-pub(in crate::completion) use lua::reovim_lua_do_ucmd as nlua_do_ucmd;
 pub(in crate::completion) use lua::{
     reovim_lua_copy_ref as api_new_luaref, reovim_lua_free_ref as api_free_luaref,
-    reovim_lua_set_sctx as nlua_set_sctx,
 };
 
 pub(in crate::completion) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary as reovim_api_indirect_reovim_metadata_dictionary;

@@ -1,8 +1,7 @@
 //! Protected Lua calls and worker VM hooks for the native binding.
 
-use super::{CfCpcall, CfPcall, FUNCTION, LuvStack, NIL, STRING, State, lua, with_ctx_mut};
-use crate::lua::stack::LuaStack;
-use crate::lua::stack::SafeLuaFn;
+use super::{CfCpcall, CfPcall, FUNCTION, LuvStack, NIL, STRING, State, with_ctx_mut};
+use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
 use core::ffi::c_void;
 use std::sync::Mutex;
 
@@ -16,27 +15,18 @@ pub(super) const NO_EXIT: i32 = 1;
 const NO_TRACEBACK: i32 = 2;
 const NO_MESSAGE: i32 = 4;
 
-pub(super) type AcquireVm = unsafe extern "C-unwind" fn() -> *mut State;
-pub(super) type ReleaseVm = unsafe extern "C-unwind" fn(*mut State);
+/// Makes the state of a worker thread.
+pub(in crate::lua) type AcquireVm = fn() -> Option<OwnedLuaState>;
 
-static THREAD_HOOKS: Mutex<(Option<AcquireVm>, Option<ReleaseVm>)> = Mutex::new((None, None));
+static THREAD_VM: Mutex<AcquireVm> = Mutex::new(acquire_default_vm);
 
-pub(in crate::lua) fn set_thread_hooks(acquire: Option<AcquireVm>, release: Option<ReleaseVm>) {
-    *THREAD_HOOKS
+pub(in crate::lua) fn set_thread_vm(acquire: AcquireVm) {
+    *THREAD_VM
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = (acquire, release);
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = acquire;
 }
 
-pub(super) fn thread_hooks() -> (Option<AcquireVm>, Option<ReleaseVm>) {
-    *THREAD_HOOKS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-pub(super) struct WorkerVm {
-    stack: LuaStack,
-    release: ReleaseVm,
-}
+pub(super) struct WorkerVm(OwnedLuaState);
 
 // SAFETY: A worker state can move for ownership and final cleanup. Only its
 // creating worker uses the Lua state, and work requests root it until completion.
@@ -45,20 +35,10 @@ unsafe impl Send for WorkerVm {}
 impl WorkerVm {
     #[inline(never)]
     pub(super) fn acquire() -> Option<Self> {
-        let (acquire, release) = thread_hooks();
-        // SAFETY: The hook returns an independent VM for this thread; the
-        // default creates the same private Lua state and loads luv into it.
-        let stack = unsafe {
-            let state = acquire.unwrap_or(acquire_default_vm)();
-            if state.is_null() {
-                return None;
-            }
-            LuaStack::from_raw(state)
-        };
-        let vm = Self {
-            stack,
-            release: release.unwrap_or(lua::lua_close),
-        };
+        let acquire = *THREAD_VM
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let vm = Self(acquire()?);
         let lua = vm.stack();
         lua.push_bool(true);
         lua.set_field(GLOBALS, c"_THREAD");
@@ -66,26 +46,17 @@ impl WorkerVm {
     }
 
     pub(super) fn stack(&self) -> LuaStack {
-        self.stack
+        self.0.stack()
     }
 
     pub(super) fn state(&self) -> *mut State {
-        self.stack.as_ptr()
-    }
-}
-
-impl Drop for WorkerVm {
-    fn drop(&mut self) {
-        // SAFETY: The worker has finished using the VM and calls its release hook once.
-        unsafe { (self.release)(self.stack.as_ptr()) };
+        self.0.stack().as_ptr()
     }
 }
 
 #[inline(never)]
-extern "C-unwind" fn acquire_default_vm() -> *mut State {
-    let Some(vm) = crate::lua::stack::OwnedLuaState::try_new() else {
-        return core::ptr::null_mut();
-    };
+fn acquire_default_vm() -> Option<OwnedLuaState> {
+    let vm = OwnedLuaState::try_new()?;
     vm.open_libs();
     let s = super::LuvStack::from_lua(vm.stack());
     s.get_field(GLOBALS, c"package");
@@ -93,7 +64,7 @@ extern "C-unwind" fn acquire_default_vm() -> *mut State {
     super::module::open_common_stack(s);
     s.set_field(-2, c"luv");
     s.pop(2);
-    vm.into_raw()
+    Some(vm)
 }
 
 pub(in crate::lua) fn set_callback(lua: LuaStack, pcall: Option<CfPcall>) {

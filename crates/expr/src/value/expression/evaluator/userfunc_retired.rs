@@ -139,11 +139,8 @@ pub(super) use crate::runtime::reovim_estack_pop as estack_pop;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 
 pub(super) use crate::upcalls::reovim_lua_free_ref as api_free_luaref;
-pub(crate) use crate::upcalls::reovim_lua_set_sctx as reovim_userfunc_lua_context;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_aborted_in_try as aborted_in_try;
 
-pub(super) use crate::upcalls::reovim_lua_typval_call as nlua_typval_call;
-pub(super) use crate::upcalls::reovim_lua_typval_callable as typval_exec_lua_callable;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort as update_force_abort;
 
 /// `funcargs` (formerly reached through the removed `parser::UserHost`).

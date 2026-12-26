@@ -3,13 +3,14 @@
 //! Every `extern` symbol declared in `crate::upcalls` is paired with its defining
 //! function in the upper crate so any ABI or signature mismatch fails to compile.
 
+use core::ffi::CStr;
 use core::ffi::c_void;
 use reovim_lua::lua::converter::executor;
 use reovim_lua::upcall_targets as lua_retired;
 use reovim_state::allocation::Arena;
-use reovim_state::ffi::luajit::State;
 use reovim_state::garray::GArray;
-use reovim_state::script::api_object::{ApiError, ApiObject, ApiString};
+use reovim_state::script::LuaCommand;
+use reovim_state::script::api_object::{ApiError, ApiObject};
 use reovim_state::upcalls;
 use reovim_state::value::Value;
 use reovim_state::value::abi_types::Exarg;
@@ -25,44 +26,82 @@ macro_rules! check_upcall {
 }
 
 check_upcall!(
-    reovim_lua_get_global,
-    executor::reovim_lua_get_global,
-    unsafe extern "C-unwind" fn() -> *mut State
-);
-check_upcall!(
-    reovim_lua_free_ref,
-    executor::reovim_lua_free_ref,
-    unsafe extern "C-unwind" fn(i32)
-);
-check_upcall!(
-    reovim_lua_copy_ref,
-    executor::reovim_lua_copy_ref,
-    unsafe extern "C-unwind" fn(i32) -> i32
-);
-check_upcall!(
     reovim_lua_is_table,
     executor::reovim_lua_is_table,
-    unsafe extern "C-unwind" fn(*const Value) -> bool
+    fn(&Value) -> bool
 );
 check_upcall!(
     reovim_lua_table_callable,
     executor::reovim_lua_table_callable,
-    unsafe extern "C-unwind" fn(*const Value) -> *mut u8
+    fn(&Value) -> *mut u8
 );
 check_upcall!(
     reovim_lua_typval_eval,
     executor::reovim_lua_typval_eval,
-    unsafe extern "C-unwind" fn(ApiString, *mut Value, *mut Value)
+    fn(&[u8], &mut Value, &mut Value)
 );
 check_upcall!(
     reovim_lua_typval_call,
     executor::reovim_lua_typval_call,
-    unsafe extern "C-unwind" fn(*const u8, usize, *mut Value, i32, *mut Value)
+    fn(&[u8], &mut [Value], &mut Value)
 );
 check_upcall!(
     reovim_lua_typval_callable,
     executor::reovim_lua_typval_callable,
-    unsafe extern "C-unwind" fn(i32, i32, *mut Value, *mut Value) -> i32
+    fn(i32, &mut [Value], &mut Value) -> bool
+);
+check_upcall!(
+    reovim_lua_execute_on_key,
+    executor::reovim_lua_execute_on_key,
+    fn(i32, &mut [u8]) -> bool
+);
+check_upcall!(
+    reovim_lua_set_sctx,
+    executor::reovim_lua_set_sctx,
+    fn(&mut ScriptContext)
+);
+check_upcall!(
+    reovim_lua_func_exists,
+    executor::reovim_lua_func_exists,
+    fn(&CStr) -> bool
+);
+check_upcall!(
+    reovim_lua_exec_file,
+    executor::reovim_lua_exec_file,
+    fn(&CStr) -> bool
+);
+check_upcall!(
+    reovim_lua_exec_lines,
+    executor::reovim_lua_exec_lines,
+    fn(&[u8], &CStr)
+);
+check_upcall!(reovim_lua_init, executor::reovim_lua_init, fn(&[&CStr]));
+check_upcall!(
+    reovim_lua_init_defaults,
+    executor::reovim_lua_init_defaults,
+    fn()
+);
+check_upcall!(reovim_lua_require, executor::reovim_lua_require, fn(&CStr));
+check_upcall!(
+    reovim_lua_run_script,
+    executor::reovim_lua_run_script,
+    fn(&[&CStr]) -> !
+);
+check_upcall!(
+    reovim_lua_do_ucmd,
+    executor::reovim_lua_do_ucmd,
+    fn(&LuaCommand<'_>, &Exarg, bool) -> i32
+);
+check_upcall!(
+    reovim_lua_version,
+    executor::reovim_lua_version,
+    fn() -> std::ffi::CString
+);
+check_upcall!(reovim_lua_free_ref, executor::reovim_lua_free_ref, fn(i32));
+check_upcall!(
+    reovim_lua_copy_ref,
+    executor::reovim_lua_copy_ref,
+    fn(i32) -> i32
 );
 check_upcall!(
     reovim_lua_user_expand,
@@ -90,29 +129,9 @@ check_upcall!(
     fn() -> Option<reovim_base::found_names::FoundNames>
 );
 check_upcall!(
-    reovim_lua_execute_on_key,
-    executor::reovim_lua_execute_on_key,
-    unsafe extern "C-unwind" fn(i32, *mut u8) -> bool
-);
-check_upcall!(
-    reovim_lua_set_sctx,
-    executor::reovim_lua_set_sctx,
-    unsafe extern "C-unwind" fn(*mut ScriptContext)
-);
-check_upcall!(
-    reovim_lua_func_exists,
-    executor::reovim_lua_func_exists,
-    unsafe extern "C-unwind" fn(*const u8) -> bool
-);
-check_upcall!(
     reovim_lua_funcref_text,
     executor::reovim_lua_funcref_text,
     fn(i32) -> std::ffi::CString
-);
-check_upcall!(
-    reovim_lua_do_ucmd,
-    executor::reovim_lua_do_ucmd,
-    unsafe fn(*mut c_void, &Exarg, bool) -> i32
 );
 check_upcall!(
     api_free_luaref,
@@ -125,49 +144,14 @@ check_upcall!(
     unsafe extern "C-unwind" fn() -> bool
 );
 check_upcall!(
-    nlua_set_sctx,
-    lua_retired::nlua_set_sctx,
-    unsafe extern "C-unwind" fn(*mut ScriptContext)
-);
-check_upcall!(
-    reovim_lua_exec_file,
-    executor::reovim_lua_exec_file,
-    unsafe extern "C-unwind" fn(*const u8) -> bool
-);
-check_upcall!(
-    reovim_lua_exec_ga,
-    executor::reovim_lua_exec_ga,
-    unsafe extern "C-unwind" fn(*mut GArray, *const u8)
-);
-check_upcall!(
-    reovim_lua_init,
-    executor::reovim_lua_init,
-    unsafe extern "C-unwind" fn(*mut *mut u8, i32, i32)
-);
-check_upcall!(
-    reovim_lua_init_defaults,
-    executor::reovim_lua_init_defaults,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall!(
-    reovim_lua_pcall,
-    executor::reovim_lua_pcall,
-    unsafe extern "C-unwind" fn(*mut State, i32, i32) -> i32
-);
-check_upcall!(
-    reovim_lua_run_script,
-    executor::reovim_lua_run_script,
-    unsafe extern "C-unwind" fn(*mut *mut u8, i32, i32) -> !
-);
-check_upcall!(
     reovim_lua_ref_count,
     executor::reovim_lua_ref_count,
-    unsafe extern "C-unwind" fn() -> i32
+    fn() -> i32
 );
 check_upcall!(
     reovim_lua_ref_is_function,
     executor::reovim_lua_ref_is_function,
-    unsafe extern "C-unwind" fn(i32) -> bool
+    fn(i32) -> bool
 );
 
 // L0 `reovim-base` -> higher layers (allocator out-of-memory path).

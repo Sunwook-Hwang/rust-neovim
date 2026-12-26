@@ -33,7 +33,7 @@ fn log_failure(caller: &CStr, operation: &CStr, name: &CStr, status: i32, line: 
 }
 
 /// Safe Rust environment variable lookup returning owned bytes (without NUL) when set and non-empty.
-pub(crate) fn getenv_bytes(name: &CStr) -> Option<Vec<u8>> {
+pub fn getenv_bytes(name: &CStr) -> Option<Vec<u8>> {
     if name.to_bytes().is_empty() {
         return None;
     }

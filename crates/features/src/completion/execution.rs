@@ -80,7 +80,16 @@ pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
             .offset(record.useridx as isize);
         if preview {
             assert!((*cmd).preview_reference > 0);
-            return retired::nlua_do_ucmd(cmd.cast(), record, true);
+            return crate::upcalls::reovim_lua_do_ucmd(
+                &crate::script::LuaCommand {
+                    reference: (*cmd).preview_reference,
+                    name: core::ffi::CStr::from_ptr((*cmd).name.cast()),
+                    flags: (*cmd).flags,
+                    default: (*cmd).default,
+                },
+                record,
+                true,
+            );
         }
         if (*cmd).native_reference != 0 {
             let id = (*cmd).native_reference;
@@ -91,7 +100,16 @@ pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
             return 0;
         }
         if (*cmd).lua_reference > 0 {
-            retired::nlua_do_ucmd(cmd.cast(), record, false);
+            crate::upcalls::reovim_lua_do_ucmd(
+                &crate::script::LuaCommand {
+                    reference: (*cmd).lua_reference,
+                    name: core::ffi::CStr::from_ptr((*cmd).name.cast()),
+                    flags: (*cmd).flags,
+                    default: (*cmd).default,
+                },
+                record,
+                false,
+            );
             return 0;
         }
         let mut command = expand_replacement(bytes((*cmd).replacement), &state(record, &*cmd));

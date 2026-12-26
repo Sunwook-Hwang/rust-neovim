@@ -151,8 +151,7 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) fn on_key(character: i32, typed: &mut [u8]) -> bool {
-        // SAFETY: `typed` is a NUL-terminated buffer on the main editor thread.
-        unsafe { crate::upcalls::reovim_lua_execute_on_key(character, typed.as_mut_ptr()) }
+        crate::upcalls::reovim_lua_execute_on_key(character, typed)
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush_ui;
     #[inline]

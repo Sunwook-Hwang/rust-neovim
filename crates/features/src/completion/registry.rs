@@ -346,7 +346,7 @@ pub(crate) extern "C-unwind" fn reovim_uc_add_command(
         (*command).completion = completion;
         (*command).context = ptr::read(context);
         (*command).context.line += retired::reovim_usercmd_native_registry_sourcing();
-        retired::nlua_set_sctx(ptr::addr_of_mut!((*command).context));
+        crate::upcalls::reovim_lua_set_sctx(&mut (*command).context);
         (*command).completion_argument = completion_argument;
         (*command).completion_reference = completion_reference;
         (*command).preview_reference = preview_reference;
