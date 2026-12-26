@@ -316,15 +316,19 @@ impl Exarg {
     }
 
     fn text(&self, text: Text) -> &CStr {
+        self.text_from(text, 0)
+    }
+
+    /// `text` from byte `at` on, up to the NUL that comes next.
+    fn text_from(&self, text: Text, at: usize) -> &CStr {
         let start = self.start(text);
         if start.is_null() {
             return c"";
         }
         // SAFETY: A command's text is null or points into its NUL-terminated line, which lives as
-        // long as the record is used.
-        unsafe { CStr::from_ptr(start.cast()) }
+        // long as the record is used, and `at` is 0 or the place of a `++opt` value in that line.
+        unsafe { CStr::from_ptr(start.add(at).cast()) }
     }
-
     /// Where `text` starts, or null when the command has no such text.
     pub(super) fn start(&self, text: Text) -> *mut u8 {
         match text {
@@ -342,8 +346,9 @@ impl Exarg {
     /// The name that `++enc=` gives.
     #[must_use]
     pub fn forced_encoding(&self) -> Option<&CStr> {
+        // Each value of a `++opt` ends in a NUL, so it can stand after the end of the first one.
         let at = usize::try_from(self.force_enc).ok().filter(|&at| at != 0)?;
-        CStr::from_bytes_until_nul(self.command_text().to_bytes_with_nul().get(at..)?).ok()
+        Some(self.text_from(Text::Cmd, at))
     }
 }
 
