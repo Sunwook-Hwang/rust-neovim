@@ -61,7 +61,6 @@ unsafe extern "C" {
     fn f_foldtext(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foldtextresult(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foreground(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_fullcommand(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getchar(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getcharmod(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getcharstr(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -507,7 +506,7 @@ const fn body(function: Function) -> Body {
         F::Foldtextresult => Raw(f_foldtextresult),
         F::Foreach => Takes(|args, ret| expression::reovim_filter_map(args, ret, 3)),
         F::Foreground => Raw(f_foreground),
-        F::Fullcommand => Raw(f_fullcommand),
+        F::Fullcommand => Takes(builtin::reovim_builtin_fullcommand),
         F::Getcellwidths => Raw(mbyte_retired::f_getcellwidths),
         F::Getchar => Raw(f_getchar),
         F::Getcharmod => Raw(f_getcharmod),

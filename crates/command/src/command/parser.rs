@@ -11,9 +11,9 @@ use super::{
     operations::cursor,
     ranges::{
         AddrDomain, Exarg, current_tab_nr, current_tab_number, current_window_number,
-        curwin_arglist_len, last_loaded_buffer, lines, reovim_cmd_addr_error, reovim_cmd_all_range,
-        reovim_cmd_buffer_count, reovim_cmd_default_range, reovim_cmd_parse_count,
-        reovim_cmd_set_address, tab_count, window_count,
+        curwin_arglist_len, last_loaded_buffer, lines, reovim_cmd_addr_error,
+        reovim_cmd_address_domain, reovim_cmd_all_range, reovim_cmd_buffer_count,
+        reovim_cmd_default_range, reovim_cmd_parse_count, tab_count, window_count,
     },
     substitution::{find_vimgrep_pattern, skip_pattern},
 };
@@ -646,12 +646,15 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
             if parsed != Ok(true) && after == original {
                 break 'parse false;
             }
-            let mut p = reovim_cmd_after_range(e.cast());
-            if p.is_null() {
+            let Some(after_name) = reovim_cmd_after_range(&mut ExCommand::new(&mut *e)) else {
                 *error = parser_error_text(1);
                 break 'parse false;
+            };
+            let mut p = after.add(after_name);
+            let after_name = || Some(&(*e).command_text().to_bytes()[after_name..]);
+            if let Some(domain) = reovim_cmd_address_domain((*e).cmdidx, after_name) {
+                (*e).addr_type = domain;
             }
-            reovim_cmd_set_address(e, p);
             if let Err(text) = reovim_parse_address(&mut ExCommand::new(&mut *e), true) {
                 if let Some(text) = text {
                     *error = text.as_ptr().cast();
@@ -732,7 +735,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 reovim_cmd_all_range(&mut *e);
             }
             reovim_cmd_parse_register(&mut ExCommand::new(&mut *e));
-            if reovim_cmd_parse_count(e, error, false) == 0 {
+            if let Err(text) = reovim_cmd_parse_count(&mut ExCommand::new(&mut *e), false) {
+                *error = text;
                 break 'parse false;
             }
             if !(*e).nextcmd.is_null() {

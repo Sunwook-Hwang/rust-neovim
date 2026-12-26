@@ -25,7 +25,8 @@ r!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> 
 r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
 c!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (N) -> B);
-c!(reovim_upcall_l4e_cmd_exists, (U) -> N);
+r!(reovim_upcall_l4e_cmd_exists, (&[u8]) -> N);
+r!(reovim_upcall_l4e_full_command_name, (&[u8]) -> Option<Vec<u8>>);
 c!(reovim_upcall_l4e_cmd_find_cmdline_var, (U, *mut usize) -> isize);
 c!(reovim_upcall_l4e_cmd_changedir_func, (*mut u8, N) -> B);
 c!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (U, N) -> N);
@@ -83,7 +84,7 @@ c!(reovim_upcall_l4e_parse_cmdline, (*mut *mut u8, V, V, *mut U) -> B);
 c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
 c!(reovim_upcall_l4e_free_findfunc_opt, ());
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
-c!(reovim_upcall_l4e_excmd_get_cmdidx, (U, usize) -> N);
+r!(reovim_upcall_l4e_excmd_get_cmdidx, (&[u8], usize) -> N);
 c!(reovim_upcall_l4e_execute_cmd, (V, V, B) -> N);
 r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
 r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);

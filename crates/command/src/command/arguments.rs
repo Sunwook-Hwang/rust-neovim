@@ -191,13 +191,13 @@ fn after_separator(p: *const u8) -> *mut u8 {
         _ => ptr::null_mut(),
     }
 }
-/// The command index when the text at `p` starts with one of the one-letter commands.
-pub(crate) fn reovim_cmd_one_letter(p: *const u8) -> Option<i32> {
+/// The command index when `text` starts with one of the one-letter commands.
+pub(crate) fn reovim_cmd_one_letter(text: &[u8]) -> Option<i32> {
     // They start with one of two letters: do not look at the rest of any other command.
-    if !matches!(first_bytes(p, 1), [b'k' | b's']) {
+    if !matches!(text.first(), Some(b'k' | b's')) {
         return None;
     }
-    match_one_letter_cmd(first_bytes(p, 5)).map(|command| match command {
+    match_one_letter_cmd(&text[..text.len().min(5)]).map(|command| match command {
         OneLetterCmd::Mark => ids()[0],
         OneLetterCmd::Substitute => ids()[1],
     })

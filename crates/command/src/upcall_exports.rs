@@ -155,7 +155,10 @@ pub fn reovim_upcall_l4e_parse_address(
 e!(reovim_upcall_l4e_parse_cmdline, (a: *mut *mut u8, b: V, c: V, d: *mut U) -> B, cp::reovim_parse_cmdline(a, b.cast(), c.cast(), d));
 e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(core::ffi::CStr::from_ptr(a.cast())));
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
-e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N {
+    clk::reovim_cmd_get_cmdidx(name, length)
+}
 e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
 #[unsafe(no_mangle)]
@@ -214,7 +217,14 @@ e_safe!(
     cm::ex_docmd_retired::handle_did_throw()
 );
 e_safe!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
-e!(reovim_upcall_l4e_cmd_exists, (a: U) -> N, cm::ex_docmd_retired::cmd_exists(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N {
+    clk::reovim_cmd_exists(name)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_full_command_name(text: &[u8]) -> Option<Vec<u8>> {
+    clk::full_command_name(text)
+}
 e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));
 e!(reovim_upcall_l4e_cmd_changedir_func, (a: *mut u8, b: N) -> B, cm::ex_docmd_retired::changedir_func(a, b));
 e!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (a: U, b: N) -> N, cm::ex_docmd_retired::vim_mkdir_emsg(a, b));

@@ -3,14 +3,13 @@ pub use crate::value::abi_types::Exarg;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree},
     storage::buffer::{BufferTypeKind, buffer_type_live},
-    text::reovim_text_skipwhite,
-    value::expression::text::reovim_getdigits_int32,
 };
 use core::{
     ffi::{CStr, c_void},
     iter, mem, ptr, slice,
 };
-use reovim_base::arena::TabpageId;
+use reovim_base::{arena::TabpageId, text::getdigits_i32_bytes};
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, win};
 
 #[inline(always)]
@@ -326,36 +325,28 @@ fn first_nonwhite_byte(bytes: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
-fn set_address(ex: &mut Exarg, arg: Option<&[u8]>) {
-    if ex.cmdidx < 0 {
-        return;
+/// What the addresses of command `cmdidx` count, `after` giving the text that follows its name, which
+/// only `:wincmd` asks for. `None` for a user command, which has its own.
+#[inline]
+pub fn reovim_cmd_address_domain<'a>(
+    cmdidx: i32,
+    after: impl FnOnce() -> Option<&'a [u8]>,
+) -> Option<i32> {
+    let index = usize::try_from(cmdidx).ok()?;
+    if (cmdidx == ids()[1] || cmdidx == ids()[2]) && curbuf_is_quickfix() {
+        return Some(AddrDomain::Other.as_raw());
     }
-    ex.addr_type = if ex.cmdidx != super::lookup::count() {
-        super::ex_docmd_retired::CMDNAMES[ex.cmdidx as usize].address
-    } else {
-        AddrDomain::Lines.as_raw()
-    };
-    if ex.cmdidx == ids()[0]
-        && let Some(bytes) = arg
-        && let Some(domain) = classify_window_cmd_domain(first_nonwhite_byte(bytes))
+    if cmdidx == ids()[0]
+        && let Some(after) = after()
+        && let Some(domain) = classify_window_cmd_domain(first_nonwhite_byte(after))
     {
-        ex.addr_type = domain.as_raw();
+        return Some(domain.as_raw());
     }
-    if (ex.cmdidx == ids()[1] || ex.cmdidx == ids()[2]) && curbuf_is_quickfix() {
-        ex.addr_type = AddrDomain::Other.as_raw();
-    }
-}
-
-/// # Safety
-/// Exarg and command table are valid; callbacks retain Native reentry semantics.
-pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8) {
-    // SAFETY: `e` is a valid writable `Exarg`, and `p` is null or a NUL-terminated byte string.
-    let (ex, arg) = unsafe {
-        let arg = (!p.is_null())
-            .then(|| super::arguments::leading_and_next(p, |b| matches!(b, b' ' | b'\t')));
-        (&mut *e, arg)
-    };
-    set_address(ex, arg);
+    Some(if cmdidx == super::lookup::count() {
+        AddrDomain::Lines.as_raw()
+    } else {
+        super::ex_docmd_retired::CMDNAMES[index].address
+    })
 }
 
 /// The line that a command without a range works on, in the address domain of `e`.
@@ -433,22 +424,30 @@ pub fn reovim_cmd_all_range(ex: &mut Exarg) {
     }
 }
 
-/// Applies `count` to `e` according to its address domain, optionally clamping line ranges.
-pub extern "C" fn reovim_cmd_set_count(e: &mut Exarg, count: i32, validate: bool) {
+/// The first line, last line and number of addresses that `count` gives `e` in its address domain;
+/// `validate` keeps lines inside the buffer.
+fn counted_range(e: &Exarg, count: i32, validate: bool) -> (i32, i32, i32) {
     let max_lines = if validate && AddrDomain::from_raw(e.addr_type) == Some(AddrDomain::Lines) {
         lines()
     } else {
         0
     };
+    let (mut line1, mut line2, mut addr_count) = (e.line1, e.line2, e.addr_count);
     apply_cmd_count(
         e.addr_type,
-        &mut e.line1,
-        &mut e.line2,
-        &mut e.addr_count,
+        &mut line1,
+        &mut line2,
+        &mut addr_count,
         count,
         validate,
         max_lines,
     );
+    (line1, line2, addr_count)
+}
+
+/// Applies `count` to `e` according to its address domain, optionally clamping line ranges.
+pub fn reovim_cmd_set_count(e: &mut Exarg, count: i32, validate: bool) {
+    (e.line1, e.line2, e.addr_count) = counted_range(e, count, validate);
 }
 
 /// # Safety
@@ -485,45 +484,51 @@ pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg) {
     }
 }
 
-/// # Safety
-/// Writable exarg, Native argument arrays and optional error slot follow parser contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
-    e: *mut Exarg,
-    error: *mut *const u8,
+/// Takes the count at the start of the argument, for a command that has one. The error is what the
+/// user is told.
+pub(crate) fn reovim_cmd_parse_count(
+    e: &mut ExCommand<'_>,
     validate: bool,
-) -> i32 {
-    // SAFETY: `e` is a valid writable `Exarg` with NUL-terminated `(*e).arg`, and `error` is null or writable.
-    unsafe {
-        let argt = (*e).argt;
-        if argt & EX_COUNT == 0 {
-            return 1;
-        }
-        let arg_bytes = super::arguments::leading_and_next((*e).arg, |b| b.is_ascii_digit());
-        if !is_count_token_valid(argt, arg_bytes) {
-            return 1;
-        }
-        let n = reovim_getdigits_int32(&mut (*e).arg, false, i32::MAX);
-        (*e).arg = reovim_text_skipwhite((*e).arg);
-        if !(*e).args.is_null() {
-            assert!((*e).argc > 0 && (*e).arg >= *(*e).args);
-            let consumed = (*e).arg.offset_from(*(*e).args) as usize;
-            if consumed < *(*e).arglens {
-                *(*e).arglens -= consumed;
-                *(*e).args = (*e).arg;
-            } else {
-                reovim_cmd_shift_args(e);
-            }
-        }
-        if should_reject_zero_count(argt, n) {
-            if !error.is_null() {
-                *error =
-                    super::ex_docmd_retired::reovim_ex_range_error(RangeError::ZeroCount.as_raw());
-            }
-            return 0;
-        }
-        reovim_cmd_set_count(&mut *e, n, validate);
-        1
+) -> Result<(), *const u8> {
+    if e.argt & EX_COUNT == 0 {
+        return Ok(());
     }
+    let arg = e.arg();
+    let digits = arg.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if !is_count_token_valid(e.argt, &arg[..arg.len().min(digits + 1)]) {
+        return Ok(());
+    }
+    let (count, length) = getdigits_i32_bytes(arg, false, i32::MAX);
+    let white = arg[length..]
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    e.advance_arg(length + white);
+    if !e.args.is_null() {
+        // SAFETY: Whoever set `args` gave it `argc` pointers into the argument, and `arglens` as
+        // many lengths; the first is not after the argument.
+        unsafe {
+            let raw = &mut *e.as_mut_ptr();
+            assert!(raw.argc > 0 && raw.arg >= *raw.args);
+            let consumed = raw.arg.offset_from(*raw.args) as usize;
+            if consumed < *raw.arglens {
+                *raw.arglens -= consumed;
+                *raw.args = raw.arg;
+            } else {
+                reovim_cmd_shift_args(raw);
+            }
+        }
+    }
+    if should_reject_zero_count(e.argt, count) {
+        return Err(super::ex_docmd_retired::reovim_ex_range_error(
+            RangeError::ZeroCount.as_raw(),
+        ));
+    }
+    let (line1, line2, addr_count) = counted_range(e, count, validate);
+    e.set_line1(line1);
+    e.set_line2(line2);
+    e.set_addr_count(addr_count);
+    Ok(())
 }
 
 /// Moves a range that starts at line zero to line one, unless the command takes line zero.

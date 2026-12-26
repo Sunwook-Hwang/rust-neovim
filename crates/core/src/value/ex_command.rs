@@ -316,6 +316,16 @@ impl<'a> ExCommand<'a> {
     pub fn set_cmdidx(&mut self, cmdidx: i32) {
         self.raw.cmdidx = cmdidx;
     }
+
+    /// Which user command it is.
+    pub fn set_user_index(&mut self, index: i32) {
+        self.raw.useridx = index;
+    }
+
+    /// What the addresses in front of the command count.
+    pub fn set_addr_type(&mut self, domain: i32) {
+        self.raw.addr_type = domain;
+    }
 }
 
 /// How the command parser reads one address.

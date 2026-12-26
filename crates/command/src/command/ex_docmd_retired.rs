@@ -135,7 +135,7 @@ fn borrowed_cstr(text: &CStr) -> ApiString {
 #[inline(always)]
 const fn modifier(name: &'static CStr, minimum: i32, count: i32) -> Modifier {
     Modifier {
-        name: name.as_ptr().cast(),
+        name,
         minimum,
         count,
     }
@@ -1600,7 +1600,6 @@ use crate::command::normal::reovim_execute_normal_command;
 use crate::command::normal::reovim_handle_did_throw;
 use crate::command::redirection::reovim_cmd_mkdir;
 use crate::command::redirection::reovim_cmd_open_output;
-use crate::command::reovim_ex_range;
 use crate::command::services::reovim_ex_errmsg;
 use crate::command::settings::reovim_filetype_maybe_enable;
 use crate::command::settings::reovim_filetype_plugin_enable;
@@ -1609,13 +1608,9 @@ use crate::command::ui::reovim_ex_tabs;
 use crate::ex_eval::reovim_modifier_len;
 
 use crate::command::arguments::reovim_cmd_get_bad_opt;
-use crate::command::lookup::{
-    reovim_cmd_exists, reovim_cmd_find_ex_command, reovim_cmd_fullcommand,
-};
 use crate::command::parser::reovim_verify_command;
 use crate::command::ranges::{
-    reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range,
-    reovim_cmd_set_address, reovim_cmd_set_count,
+    reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range, reovim_cmd_set_count,
 };
 use crate::completion::user::reovim_ends_excmd;
 pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as multiqueue_process_events;
@@ -1715,19 +1710,6 @@ pub use crate::command::settings::{
 const _: () = assert!(core::mem::size_of::<Exarg>() == 200);
 const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
 
-pub extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {
-    let mut ea = Exarg::new();
-    reovim_cmd_exists(name, (&raw mut ea).cast())
-}
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn f_fullcommand(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: EvalFuncData,
-) {
-    let mut ea = Exarg::new();
-    reovim_cmd_fullcommand(argvars, rettv, (&raw mut ea).cast());
-}
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn did_set_findfunc(
     args: &mut reovim_base::options_consts::OptionSet<'_>,

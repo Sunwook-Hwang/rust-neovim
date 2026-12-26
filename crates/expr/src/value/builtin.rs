@@ -243,6 +243,15 @@ pub fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_string_bytes(ret, mode_bytes(&buffer, full));
 }
 
+/// `fullcommand()`
+pub fn reovim_builtin_fullcommand(args: &mut [Value], ret: &mut Value) {
+    let name = safe_tv::get_string(&args[0]).to_bytes();
+    let full = crate::upcalls_l4_eval::reovim_upcall_l4e_full_command_name(name);
+    match full {
+        Some(full) => safe_tv::set_string_bytes(ret, &full),
+        None => ret.set_payload(TypedPayload::Text(core::ptr::null_mut())),
+    }
+}
 pub fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 0);
     let pid = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;

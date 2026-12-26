@@ -7,6 +7,7 @@ use crate::command::{
     ranges::Exarg,
 };
 use crate::event_args::{ApiValue, Arg, take_lua_ref};
+use crate::value::ex_command::ExCommand;
 use crate::{
     allocation::{self, Arena},
     completion::{
@@ -1237,8 +1238,8 @@ fn execute(
             let name = helpers::arena_bytes(a.as_deref_mut(), helpers::string_bytes(&cmd.cmd)).data;
             ea.cmd = name;
             let mut found =
-                lookup::reovim_cmd_find_ex_command((&mut ea as *mut Exarg).cast(), ptr::null_mut());
-            if !found.is_null()
+                lookup::reovim_cmd_find_ex_command(cmd_bytes).store(&mut ExCommand::new(&mut ea));
+            if found.is_some()
                 && ea.cmdidx == usercmd_retired::CMD_SIZE
                 && cmd_bytes.first().is_some_and(u8::is_ascii_uppercase)
                 && crate::value::window::eval_retired::reovim_window_has_event(29i32)
@@ -1253,12 +1254,10 @@ fn execute(
                     ptr::null_mut(),
                 );
                 found = if did && !crate::ex_eval::reovim_aborting() {
-                    lookup::reovim_cmd_find_ex_command(
-                        (&mut ea as *mut Exarg).cast(),
-                        ptr::null_mut(),
-                    )
+                    lookup::reovim_cmd_find_ex_command(cmd_bytes)
+                        .store(&mut ExCommand::new(&mut ea))
                 } else {
-                    ea.cmd
+                    Some(0)
                 };
             }
             let range_only = ea.cmdidx == usercmd_retired::CMD_SIZE
@@ -1272,7 +1271,7 @@ fn execute(
             {
                 break 'command;
             }
-            if !((!found.is_null() && ea.cmdidx != usercmd_retired::CMD_SIZE) || range_only) {
+            if !((found.is_some() && ea.cmdidx != usercmd_retired::CMD_SIZE) || range_only) {
                 fail(
                     e,
                     1,
@@ -1392,10 +1391,12 @@ fn execute(
             if !range_only {
                 let first = helpers::array_items(&args).first();
                 let first_arg = match first.and_then(ApiValue::decode) {
-                    Some(ApiValue::String(text)) => text.data,
-                    _ => ptr::null_mut(),
+                    Some(ApiValue::String(text)) => Some(helpers::string_bytes(text)),
+                    _ => None,
                 };
-                ranges::reovim_cmd_set_address(&mut ea, first_arg);
+                if let Some(domain) = ranges::reovim_cmd_address_domain(ea.cmdidx, || first_arg) {
+                    ea.addr_type = domain;
+                }
             }
             if present(1) {
                 if reject_modifier(e, ea.argt & masks[7] != 0, b"range", cmd_bytes) {

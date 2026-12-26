@@ -66,7 +66,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_free_findfunc_opt();
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
-    pub fn reovim_upcall_l4e_excmd_get_cmdidx(a: U, b: usize) -> N;
     pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
@@ -234,7 +233,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
     pub safe fn reovim_upcall_l4e_cmd_set_ref_in_findfunc(a: N) -> B;
-    pub fn reovim_upcall_l4e_cmd_exists(a: U) -> N;
     pub fn reovim_upcall_l4e_cmd_find_cmdline_var(a: U, b: *mut usize) -> isize;
     pub fn reovim_upcall_l4e_cmd_changedir_func(a: *mut u8, b: N) -> B;
     pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(a: U, b: N) -> N;
@@ -346,6 +344,12 @@ unsafe extern "Rust" {
     ) -> N;
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
+    /// What `exists(':name')` gives.
+    pub safe fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N;
+    /// What `fullcommand()` gives for `text`.
+    pub safe fn reovim_upcall_l4e_full_command_name(text: &[u8]) -> Option<Vec<u8>>;
+    /// The command that the first `length` bytes of `name` abbreviate.
+    pub safe fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N;
     pub safe fn reovim_upcall_l4e_run_lines(
         line: Option<&core::ffi::CStr>,
         source: Option<&dyn LineSource>,
@@ -539,6 +543,18 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_cmd_exists(_: &[u8]) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_full_command_name(_: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_excmd_get_cmdidx(_: &[u8], _: usize) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_do_cmdline_cmd(_: &core::ffi::CStr) -> N {
         0
     }
@@ -657,14 +673,12 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_check_nextcmd(*mut u8) -> *mut u8;
         reovim_upcall_l4e_cmd_close_terminal(V) -> B;
         reovim_upcall_l4e_cmd_dialog_changed(V, B);
-        reovim_upcall_l4e_cmd_exists(U) -> N;
         reovim_upcall_l4e_cmd_find_cmdline_var(U, *mut usize) -> isize;
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_do_ecmd(N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
-        reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
         reovim_upcall_l4e_parse_cmdline(*mut *mut u8, V, V, *mut U) -> B;

@@ -2960,7 +2960,7 @@ safe_export!(command_name, (command:&CStr,xp:&Expand) -> Option<CommandName>, {
     } else {
         end = scan_ex_cmd_token_len(name);
         if end == 0 { xp.context.set(expand::UNSUCCESSFUL); return None; }
-        index = crate::options::retired::excmd_get_cmdidx(command.as_ptr().cast(), end);
+        index = crate::options::retired::excmd_get_cmdidx(name, end);
         if upper || (fuzzy && index != crate::options::BANG_COMMAND && end < name.len()) {
             end += name[end..]
                 .iter()

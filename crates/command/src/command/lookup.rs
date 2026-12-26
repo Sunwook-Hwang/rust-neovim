@@ -1,21 +1,16 @@
 //! Built-in and user-command lookup retains Native table ordering and abbreviations.
 use super::arguments::reovim_cmd_one_letter;
+use crate::completion::{
+    registry::{reovim_expand_user_command_name, reovim_get_user_command_name},
+    user_context::reovim_find_ucmd,
+};
 pub use crate::ex_cmds_table::Definition;
 use crate::ex_cmds_table::Handler;
-use crate::value::TypedPayload;
-use crate::{
-    allocation::reovim_xstrdup,
-    completion::{
-        registry::{reovim_expand_user_command_name, reovim_get_user_command_name},
-        user_context::reovim_find_ucmd,
-    },
-    text::reovim_text_skipwhite,
-    value::Value,
-};
-use core::{ffi::c_void, ptr};
-#[repr(C)]
+use core::ffi::CStr;
+use reovim_base::{ex_scan::skip_ex_range, expand::UserCommandMatch};
+use reovim_features::ex_command::ExCommand;
 pub struct Modifier {
-    pub name: *const u8,
+    pub name: &'static CStr,
     pub minimum: i32,
     pub count: i32,
 }
@@ -106,156 +101,155 @@ const IS_NAME_BYTE: [bool; 256] = {
     table
 };
 
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
-    e: *mut c_void,
-    full: *mut i32,
-) -> *mut u8 {
-    // SAFETY: `e` is a valid `Exarg*`, `full` is null or writable, and `(*eap).cmd` is NUL-terminated.
-    unsafe {
-        let eap = e.cast::<super::ranges::Exarg>();
-        let mut p = (*eap).cmd;
-        if let Some(index) = reovim_cmd_one_letter(p) {
-            (*eap).cmdidx = index;
-            p = p.add(1);
-            if !full.is_null() {
-                *full = 1;
+/// The command that a name stands for.
+pub struct FoundCommand {
+    /// Its index; [`count`] when there is no such command.
+    pub index: i32,
+    /// The print flag in `:dl` and `:dp`.
+    flags: i32,
+    user: Option<UserCommandMatch>,
+    /// The name is the full name of the command.
+    full: bool,
+    /// The bytes of the name; `None` when it abbreviates more than one user command.
+    length: Option<usize>,
+}
+
+impl FoundCommand {
+    /// Makes `e` run this command. Returns the length of its name.
+    #[inline]
+    pub fn store(self, e: &mut ExCommand<'_>) -> Option<usize> {
+        e.set_cmdidx(self.index);
+        e.add_flags(self.flags);
+        if let Some(user) = self.user {
+            e.set_argt(user.flags);
+            e.set_user_index(user.index);
+            e.set_addr_type(user.address);
+        }
+        self.length
+    }
+}
+
+/// Where the search for the command that `name` starts begins in the command table.
+fn first_candidate(name: &[u8], length: usize) -> i32 {
+    match name.first() {
+        Some(first @ b'a'..=b'z') => {
+            if self::generated_count() != self::count() {
+                super::ex_docmd_retired::reovim_ex_lookup_fatal();
             }
-        } else {
-            let cmd_bytes = super::arguments::leading_and_next(p, |b| IS_NAME_BYTE[usize::from(b)]);
-            let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
-            p = p.add(scanned_len);
-            (*eap).flags |= extra_flags;
-            let length = lookup_len as i32;
-            let first = *(*eap).cmd;
-            let index = if first.is_ascii_lowercase() {
-                let second = if length == 1 { 0 } else { *(*eap).cmd.add(1) };
-                if self::generated_count() != self::count() {
-                    super::ex_docmd_retired::reovim_ex_lookup_fatal();
+            let first = usize::from(first - b'a');
+            let index = i32::from(super::ex_docmd_retired::CMDIDXS1[first]);
+            match name.get(1) {
+                Some(second @ b'a'..=b'z') if length != 1 => {
+                    let second = usize::from(second - b'a');
+                    index + i32::from(super::ex_docmd_retired::CMDIDXS2[first][second])
                 }
-                let first_idx = usize::from(first - b'a');
-                let mut index = i32::from(super::ex_docmd_retired::CMDIDXS1[first_idx]);
-                if second.is_ascii_lowercase() {
-                    let second_idx = usize::from(second - b'a');
-                    index += i32::from(super::ex_docmd_retired::CMDIDXS2[first_idx][second_idx]);
-                }
-                index
-            } else if first.is_ascii_uppercase() {
-                self::ids()[0]
+                _ => index,
+            }
+        }
+        Some(b'A'..=b'Z') => self::ids()[0],
+        _ => self::ids()[1],
+    }
+}
+
+/// Finds the command whose name starts `text`.
+#[inline]
+pub fn reovim_cmd_find_ex_command(text: &[u8]) -> FoundCommand {
+    let mut found = FoundCommand {
+        index: self::count(),
+        flags: 0,
+        user: None,
+        full: false,
+        length: Some(1),
+    };
+    if let Some(index) = reovim_cmd_one_letter(text) {
+        found.index = index;
+        found.full = true;
+        return found;
+    }
+    let run = text
+        .iter()
+        .take_while(|&&byte| IS_NAME_BYTE[usize::from(byte)])
+        .count();
+    let name = &text[..text.len().min(run + 1)];
+    let (mut length, lookup_len, flags) = scan_ex_cmd_token(name);
+    found.flags = flags;
+    let start = first_candidate(name, lookup_len);
+    if !(lookup_len == 3 && name.starts_with(b"def")) && start < self::count() {
+        let start = usize::try_from(start).expect("a command index");
+        if let Some(index) = crate::ex_cmds_table::first_with_prefix(start, &name[..lookup_len]) {
+            found.index = index as i32;
+            found.full = commands()[index].name.count_bytes() == lookup_len;
+        }
+    }
+    if found.index == self::count() && text.first().is_some_and(u8::is_ascii_uppercase) {
+        length = run;
+        if let Some(user) = reovim_find_ucmd(&text[..run]) {
+            found.index = if user.buffer_local {
+                crate::completion::user_context::usercmd_retired::CMD_USER_BUF
             } else {
-                self::ids()[1]
+                crate::completion::user_context::usercmd_retired::CMD_USER
             };
-            (*eap).cmdidx = index;
-            assert!(index >= 0);
-            if length == 3 && cmd_bytes.starts_with(b"def") {
-                (*eap).cmdidx = self::count();
-            }
-            if (*eap).cmdidx < self::count() {
-                let found = crate::ex_cmds_table::first_with_prefix(
-                    (*eap).cmdidx as usize,
-                    &cmd_bytes[..lookup_len],
-                );
-                (*eap).cmdidx = found.map_or(self::count(), |index| index as i32);
-                if let Some(index) = found
-                    && !full.is_null()
-                    && commands()[index].name.count_bytes() == lookup_len
-                {
-                    *full = 1;
+            found.full = user.exact;
+            let name_length = user.name_length;
+            found.user = Some(user);
+            match name_length {
+                Some(name_length) => length = name_length,
+                None => {
+                    found.length = None;
+                    return found;
                 }
-            }
-            if (*eap).cmdidx == self::count() && (*(*eap).cmd).is_ascii_uppercase() {
-                while (*p).is_ascii_alphanumeric() {
-                    p = p.add(1);
-                }
-                let length = p.offset_from((*eap).cmd) as usize;
-                let name = core::slice::from_raw_parts((*eap).cmd, length);
-                if let Some(found) = reovim_find_ucmd(name) {
-                    (*eap).cmdidx = if found.buffer_local {
-                        crate::completion::user_context::usercmd_retired::CMD_USER_BUF
-                    } else {
-                        crate::completion::user_context::usercmd_retired::CMD_USER
-                    };
-                    (*eap).argt = found.flags;
-                    (*eap).useridx = found.index;
-                    (*eap).addr_type = found.address;
-                    if found.exact && !full.is_null() {
-                        *full = 1;
-                    }
-                    let Some(length) = found.name_length else {
-                        return ptr::null_mut();
-                    };
-                    p = (*eap).cmd.add(length);
-                }
-            }
-            if p == (*eap).cmd {
-                (*eap).cmdidx = self::count();
             }
         }
-        p
+    }
+    if length == 0 {
+        found.index = self::count();
+    }
+    found.length = Some(length);
+    found
+}
+
+/// What `exists(':name')` gives.
+pub(crate) fn reovim_cmd_exists(name: &[u8]) -> i32 {
+    if let Some(status) = self::modifiers()
+        .iter()
+        .find_map(|m| match_modifier_name(name, m.name.to_bytes(), m.minimum))
+    {
+        return status;
+    }
+    let text = without_digit(name);
+    let found = reovim_cmd_find_ex_command(text);
+    let Some(length) = found.length else {
+        return 3;
+    };
+    let other_digit = name.first().is_some_and(u8::is_ascii_digit) && found.index != self::ids()[2];
+    let has_more = text[length..]
+        .iter()
+        .any(|byte| !matches!(byte, b' ' | b'\t'));
+    if other_digit || has_more || found.index == self::count() {
+        0
+    } else {
+        1 + i32::from(found.full)
     }
 }
-pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_void) -> i32 {
-    // SAFETY: `name` is NUL-terminated and `e` is live `exarg_T` storage on the editor thread.
-    unsafe {
-        let eap = e.cast::<super::ranges::Exarg>();
-        let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        for m in self::modifiers() {
-            let mod_name = core::ffi::CStr::from_ptr(m.name.cast()).to_bytes();
-            if let Some(status) = match_modifier_name(input, mod_name, m.minimum) {
-                return status;
-            }
-        }
-        (*eap).cmd = if matches!(*name, b'2' | b'3') {
-            name.add(1)
-        } else {
-            name
-        }
-        .cast_mut();
-        (*eap).cmdidx = 0;
-        (*eap).flags = 0;
-        let mut full = 0;
-        let p = reovim_cmd_find_ex_command(e, &mut full);
-        if p.is_null() {
-            return 3;
-        }
-        if (*name).is_ascii_digit() && (*eap).cmdidx != self::ids()[2] {
-            return 0;
-        }
-        if *reovim_text_skipwhite(p) != 0 {
-            return 0;
-        }
-        if (*eap).cmdidx == self::count() {
-            0
-        } else if full != 0 {
-            2
-        } else {
-            1
-        }
-    }
+
+/// `name` without the digit of `:2match` and `:3match`.
+fn without_digit(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"2")
+        .or_else(|| name.strip_prefix(b"3"))
+        .unwrap_or(name)
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: usize) -> i32 {
-    // SAFETY: `cmd` is a NUL-terminated C string of at least `length` bytes (or shorter if NUL-terminated).
-    unsafe {
-        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
-        if length == 3 && cmd_bytes.starts_with(b"def") {
-            return self::count();
-        }
-        let one_letter = reovim_cmd_one_letter(cmd);
-        let mut index = one_letter.unwrap_or(0);
-        if one_letter.is_none() {
-            while index < self::count() {
-                let entry_name = commands()[index as usize].name.to_bytes();
-                if matches_c_prefix(entry_name, cmd_bytes, length) {
-                    break;
-                }
-                index += 1;
-            }
-        }
-        index
+
+/// The index of the command that the first `length` bytes of `name` abbreviate.
+pub fn reovim_cmd_get_cmdidx(name: &[u8], length: usize) -> i32 {
+    if length == 3 && name.starts_with(b"def") {
+        return self::count();
     }
+    reovim_cmd_one_letter(name).unwrap_or_else(|| {
+        commands()[..self::count() as usize]
+            .iter()
+            .position(|command| matches_c_prefix(command.name.to_bytes(), name, length))
+            .map_or(self::count(), |index| index as i32)
+    })
 }
 pub extern "C-unwind" fn reovim_cmd_get_argt(index: i32) -> u32 {
     super::ex_docmd_retired::CMDNAMES[index as usize].flags
@@ -280,54 +274,41 @@ fn handler(index: i32) -> Option<Handler> {
     let index = usize::try_from(index).ok()?;
     commands().get(index).map(|command| command.handler)
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_after_range(e: *mut c_void) -> *mut u8 {
-    // SAFETY: `e` is a valid `Exarg*` with a NUL-terminated `cmd` string.
-    unsafe {
-        let eap = e.cast::<super::ranges::Exarg>();
-        let saved = (*eap).cmd;
-        (*eap).cmd = super::reovim_ex_range(saved);
-        let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
-        (*eap).cmd = saved;
-        p
+/// Finds the command of `e`, which stands after its range. Returns the offset of what follows the name.
+#[inline]
+pub(crate) fn reovim_cmd_after_range(e: &mut ExCommand<'_>) -> Option<usize> {
+    let text = e.cmd();
+    let start = range_length(text);
+    let found = reovim_cmd_find_ex_command(&text[start..]);
+    found.store(e).map(|length| start + length)
+}
+
+/// The length of the range that `text` starts with.
+#[inline]
+fn range_length(text: &[u8]) -> usize {
+    // Most commands have none, and no range starts with a letter.
+    if text.first().is_some_and(u8::is_ascii_alphabetic) {
+        0
+    } else {
+        skip_ex_range(text).0
     }
 }
-pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
-    arguments: *mut Value,
-    result: *mut Value,
-    e: *mut c_void,
-) {
-    // SAFETY: `arguments`, `result`, and `e` are live editor-thread pointers.
-    unsafe {
-        let eap = e.cast::<super::ranges::Exarg>();
-        let mut name = crate::value::control::reovim_value_get_string(arguments.cast())
-            .cast::<u8>()
-            .cast_mut();
-        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-        while *name == b':' {
-            name = name.add(1);
-        }
-        name = super::reovim_ex_range(name);
-        (*eap).cmd = if matches!(*name, b'2' | b'3') {
-            name.add(1)
-        } else {
-            name
-        };
-        (*eap).cmdidx = 0;
-        (*eap).flags = 0;
-        let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
-        let index = (*eap).cmdidx;
-        if p.is_null() || index == self::count() {
-            return;
-        }
-        let name = if index < 0 {
-            reovim_get_user_command_name((*eap).useridx, index)
-        } else {
-            commands()[index as usize].name.as_ptr().cast()
-        };
-        (*result).set_owned_string(reovim_xstrdup(name));
-    }
+
+/// What `fullcommand()` gives for `text`, which may start with colons and a range.
+pub(crate) fn full_command_name(text: &[u8]) -> Option<Vec<u8>> {
+    let colons = text.iter().take_while(|&&byte| byte == b':').count();
+    let text = &text[colons..];
+    let found = reovim_cmd_find_ex_command(without_digit(&text[range_length(text)..]));
+    found.length?;
+    let Some(user) = found.user else {
+        let index = usize::try_from(found.index).ok()?;
+        return commands()
+            .get(index)
+            .map(|command| command.name.to_bytes().to_vec());
+    };
+    let name = reovim_get_user_command_name(user.index, found.index);
+    // SAFETY: The name of the user command that was just found.
+    (!name.is_null()).then(|| unsafe { CStr::from_ptr(name.cast()) }.to_bytes().to_vec())
 }
 /// Returns the command name for built-in or user command `index` during completion.
 pub fn reovim_cmd_get_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {

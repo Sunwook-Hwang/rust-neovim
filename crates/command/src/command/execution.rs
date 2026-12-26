@@ -136,7 +136,9 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 || reovim_base::editor_globals::did_throw()
                 || (*stack).top().is_some_and(|level| !level.is(flag::ACTIVE)))
                 as i32;
-            let mut tail = reovim_cmd_after_range((&raw mut e).cast());
+            let start = e.cmd;
+            let after_name = reovim_cmd_after_range(&mut ExCommand::new(&mut e));
+            let mut tail = after_name.map_or(ptr::null_mut(), |after| start.add(after));
             reovim_ex_profile_command(&e, &*stack, source);
             if !reovim_base::editor_globals::exiting() {
                 super::ex_docmd_retired::dbg_check_breakpoint(&*(&raw const e).cast());
@@ -145,7 +147,10 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 e.skip = 1;
                 reovim_do_intthrow(&mut *stack);
             }
-            reovim_cmd_set_address(&mut e, tail);
+            let after = || after_name.map(|at| &e.command_text().to_bytes()[at..]);
+            if let Some(domain) = reovim_cmd_address_domain(e.cmdidx, after) {
+                e.addr_type = domain;
+            }
             if let Err(text) = reovim_parse_address(&mut ExCommand::new(&mut e), false) {
                 if let Some(text) = text {
                     error = text.as_ptr().cast();
@@ -187,7 +192,10 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 ));
                 reovim_xfree(name.cast());
                 tail = if result != 0 && !reovim_aborting() {
-                    reovim_cmd_find_ex_command((&mut e as *mut Exarg).cast(), ptr::null_mut())
+                    let mut command = ExCommand::new(&mut e);
+                    reovim_cmd_find_ex_command(command.cmd())
+                        .store(&mut command)
+                        .map_or(ptr::null_mut(), |length| e.cmd.add(length))
                 } else {
                     e.cmd
                 };
@@ -389,7 +397,8 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 reovim_cmd_all_range(&mut e);
             }
             reovim_cmd_parse_register(&mut ExCommand::new(&mut e));
-            if reovim_cmd_parse_count(&mut e, &mut error, true) == 0 {
+            if let Err(text) = reovim_cmd_parse_count(&mut ExCommand::new(&mut e), true) {
+                error = text;
                 break 'command;
             }
             if e.argt & 0x200000 != 0 {

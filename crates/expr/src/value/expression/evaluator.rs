@@ -3175,7 +3175,7 @@ pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
             ExistsTarget::Func(name) => i32::from(userfunc::function_exists(name)),
             ExistsTarget::Command(cmd) => {
                 crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(
-                    cmd.as_ptr().cast(),
+                    cmd.to_bytes(),
                 )
             }
             ExistsTarget::AutocmdEvent(ev) => i32::from(

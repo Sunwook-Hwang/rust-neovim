@@ -322,7 +322,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                     Some(&mut (*e).line2),
                 );
             }
-            if reovim_cmd_parse_count(e, &mut error, true) == 0 {
+            if let Err(text) = reovim_cmd_parse_count(&mut ExCommand::new(&mut *e), true) {
+                error = text;
                 break 'execute;
             }
             (*e).cstack = (&raw mut stack).cast();
