@@ -42,13 +42,13 @@ fn parse_menu_flags_prefix(bytes: &[u8], remap: &mut i32, silent: &mut bool) -> 
     let mut pos = 0;
     loop {
         let rest = &bytes[pos..];
-        if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"<script>") {
+        if rest.starts_with(b"<script>") {
             *remap = -2;
             pos = skip_ascii_ws(bytes, pos + 8);
-        } else if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"<silent>") {
+        } else if rest.starts_with(b"<silent>") {
             *silent = true;
             pos = skip_ascii_ws(bytes, pos + 8);
-        } else if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case(b"<special>") {
+        } else if rest.starts_with(b"<special>") {
             pos = skip_ascii_ws(bytes, pos + 9);
         } else {
             break;
@@ -129,15 +129,9 @@ fn parse_menu_priorities(bytes: &[u8], address_count: i32, line2: i32) -> ([i32;
 /// Pure Safe Rust parser for `enable ` / `disable ` subcommands in `:menu`.
 /// Returns `(enable_flag, consumed_bytes)` where `enable_flag` is `1`, `0`, or `-1`.
 fn parse_menu_enable_flag(bytes: &[u8]) -> (i32, usize) {
-    if bytes.len() > 6
-        && bytes[..6].eq_ignore_ascii_case(b"enable")
-        && matches!(bytes[6], b' ' | b'\t')
-    {
+    if bytes.starts_with(b"enable ") || bytes.starts_with(b"enable\t") {
         (1, skip_ascii_ws(bytes, 6))
-    } else if bytes.len() > 7
-        && bytes[..7].eq_ignore_ascii_case(b"disable")
-        && matches!(bytes[7], b' ' | b'\t')
-    {
+    } else if bytes.starts_with(b"disable ") || bytes.starts_with(b"disable\t") {
         (0, skip_ascii_ws(bytes, 7))
     } else {
         (-1, 0)
@@ -458,14 +452,14 @@ mod tests {
         let mut remap = 0;
         let mut silent = false;
         let rest = parse_menu_flags_prefix(
-            b"<silent>  <SCRIPT>\t<special> File.Save :w",
+            b"<silent>  <script>\t<special> File.Save :w",
             &mut remap,
             &mut silent,
         );
         assert_eq!(remap, -2);
         assert!(silent);
         assert_eq!(
-            &b"<silent>  <SCRIPT>\t<special> File.Save :w"[rest..],
+            &b"<silent>  <script>\t<special> File.Save :w"[rest..],
             b"File.Save :w"
         );
 
@@ -485,7 +479,8 @@ mod tests {
         assert_eq!(a_off, 0);
 
         assert_eq!(parse_menu_enable_flag(b"enable  File"), (1, 8));
-        assert_eq!(parse_menu_enable_flag(b"DISABLE\tFile"), (0, 8));
+        assert_eq!(parse_menu_enable_flag(b"disable\tFile"), (0, 8));
+        assert_eq!(parse_menu_enable_flag(b"DISABLE\tFile"), (-1, 0));
         assert_eq!(parse_menu_enable_flag(b"enabled File"), (-1, 0));
     }
 }

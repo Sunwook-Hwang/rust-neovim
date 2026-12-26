@@ -1158,7 +1158,10 @@ fn parse_ex_history_target_with(
             kind_last: kind,
             consumed,
         }
-    } else if name.eq_ignore_ascii_case(b"all") {
+    } else if b"all"
+        .get(..name.len())
+        .is_some_and(|all| all.eq_ignore_ascii_case(name))
+    {
         ExHistoryTarget::Range {
             kind_first: 0,
             kind_last: 4,
@@ -1610,6 +1613,14 @@ mod input_history_safe_tests {
                 kind_first: 0,
                 kind_last: 4,
                 consumed: 3,
+            }
+        );
+        assert_eq!(
+            parse_ex_history_target_with(b"AL -1", || 0),
+            ExHistoryTarget::Range {
+                kind_first: 0,
+                kind_last: 4,
+                consumed: 2,
             }
         );
         assert_eq!(

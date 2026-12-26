@@ -382,7 +382,7 @@ fn finalize_sign_cells(output: &mut [u32; 2], cells: i32) {
 }
 
 /// Encodes an unescaped sign `text` into at most two screen cells. Returns false when the
-/// text is not one or two cells of printable characters.
+/// text is not one or two cells of printable characters; `out` then has the cells read so far.
 fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
     let arabic = crate::value::mbyte::arabic_shaping();
     crate::grid::controller::with_width_table(|table| {
@@ -400,7 +400,13 @@ fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
                 },
                 crate::grid::controller::schar_from_slice,
             );
-            if length <= 0 || !crate::unicode::isprint_with_chartab(code, table.chartab) {
+            if length <= 0 {
+                break;
+            }
+            if let Some(cell) = out.get_mut(cells as usize) {
+                *cell = sc;
+            }
+            if !crate::unicode::isprint_with_chartab(code, table.chartab) {
                 break;
             }
             let width = crate::grid::controller::slice_ptr2cells(rest, table);
@@ -408,7 +414,6 @@ fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
                 cells += width;
                 break;
             }
-            out[cells as usize] = sc;
             if width == 2 {
                 out[cells as usize + 1] = 0;
             }
@@ -499,6 +504,8 @@ pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, prior
         buf.extend_from_slice(bytes);
         buf.push(0);
         if !init_sign_text_in_place(&mut buf, true, &mut text_cells) {
+            SIGN_DEFINITIONS
+                .with(|reg| reg.borrow_mut().get_or_insert(name_bytes).0.def.text = text_cells);
             return 0;
         }
     }
