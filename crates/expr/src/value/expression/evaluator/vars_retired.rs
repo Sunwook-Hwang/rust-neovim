@@ -328,7 +328,7 @@ pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
 }
 
 /// The `s:` dictionary of the running script, null outside a script.
-pub(super) fn current_script_dict() -> *mut Dict {
+pub(in super::super) fn current_script_dict() -> *mut Dict {
     let id = var_runtime_host::script_context().get().id;
     if id > 0 && id <= reovim_gc_script_count() {
         reovim_evaluator_script_dict(id)
@@ -342,11 +342,15 @@ pub(crate) fn reovim_evaluator_resolve_context() {
     unsafe { crate::upcalls::reovim_lua_set_sctx(globals_retired::current_sctx.get().cast()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_new_script(sid: *mut i32) {
-    // SAFETY: Caller supplies a writable `sid` out-pointer on the editor main thread.
-    unsafe {
-        new_script_item(ptr::null_mut(), sid);
-    }
+/// Gives the running script, which has none, an ID and an `s:` scope.
+pub(in super::super) fn new_context_script() {
+    let mut id = 0;
+    // SAFETY: a script without a name; `id` is written during the call.
+    unsafe { new_script_item(ptr::null_mut(), &mut id) };
+    let context = var_runtime_host::script_context();
+    let mut running = context.get();
+    running.id = id;
+    context.set(running);
 }
 
 pub(crate) fn reovim_evaluator_redraw_some() {
@@ -441,10 +445,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub(crate) fn script_id() -> *mut i32 {
         globals_retired::current_sctx.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn script_count() -> *const i32 {
-        script_items.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn illvar() -> *const u8 {

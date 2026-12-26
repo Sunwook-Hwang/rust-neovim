@@ -142,6 +142,11 @@ impl Name<'_> {
     }
 
     #[inline]
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.as_cstr().to_bytes()[..self.len()]
+    }
+
+    #[inline]
     pub(super) fn is_expanded(&self) -> bool {
         matches!(self, Self::Expanded(_))
     }

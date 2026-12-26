@@ -24,11 +24,12 @@ unsafe extern "Rust" {
         command: &crate::value::abi_types::Exarg,
         ex_lua: bool,
     );
+    /// Sources the autoload script that `name` belongs to; false when that has no script to source.
+    pub safe fn reovim_upcall_rt_script_autoload(name: &[u8], reload: bool) -> bool;
 }
 
 #[cfg(not(test))]
 unsafe extern "C-unwind" {
-
     pub fn reovim_upcall_rt_do_source(
         fname: *mut u8,
         check_other: bool,
@@ -46,8 +47,6 @@ unsafe extern "C-unwind" {
         should_free: *mut bool,
     ) -> *mut u8;
     pub fn reovim_upcall_rt_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void;
-    pub fn reovim_upcall_rt_script_autoload(name: *const u8, name_len: usize, reload: bool)
-    -> bool;
     pub safe fn reovim_upcall_rt_script_is_lua(sid: i32) -> bool;
     pub fn reovim_upcall_rt_source_runtime(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
@@ -109,6 +108,11 @@ mod test_stubs {
     pub fn reovim_upcall_rt_do_finish(_: &mut crate::value::ex_command::ExCommand<'_>, _: bool) {}
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_script_autoload(_: &[u8], _: bool) -> bool {
+        false
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_rt_cmd_source_buffer(_: &crate::value::abi_types::Exarg, _: bool) {}
 
     #[unsafe(no_mangle)]
@@ -135,7 +139,6 @@ mod test_stubs {
         reovim_upcall_rt_get_lib_dir() -> *mut u8;
         reovim_upcall_rt_get_scriptname(ScriptContext, *mut bool) -> *mut u8;
         reovim_upcall_rt_new_script_item(*mut u8, *mut i32) -> *mut c_void;
-        reovim_upcall_rt_script_autoload(*const u8, usize, bool) -> bool;
         reovim_upcall_rt_script_is_lua(i32) -> bool;
         reovim_upcall_rt_source_runtime(*mut u8, i32) -> i32;
         reovim_upcall_rt_source_runtime_vim_lua(*mut u8, i32) -> i32;

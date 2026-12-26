@@ -1,6 +1,7 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
 use super::lvalue::{LValue, LvalueError};
 use super::option_value::OptionRef;
+use super::scope::{ScopeDict, VarScope, scope_of};
 use super::*;
 use crate::value::list_walk::ListWalk;
 use crate::value::owned::{OwnedDict, OwnedList};
@@ -45,52 +46,25 @@ const E_ILLVAR: &CStr = c"E461: Illegal variable name: %s";
 /// Item flag of a variable with storage of its own, the only one that a plain variable has.
 const DI_FLAGS_ALLOC: u8 = 16;
 
-/// Vimscript variable scope namespaces (`g:`, `b:`, `w:`, `t:`, `s:`, `l:`, `v:`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VarScope {
-    Global,
-    Buffer,
-    Window,
-    Tab,
-    Script,
-    Func,
-    Vim,
-}
+/// The scopes in the order in which `:let` shows their variables.
+const LISTED_SCOPES: [VarScope; 7] = [
+    VarScope::Global,
+    VarScope::Buffer,
+    VarScope::Window,
+    VarScope::Tab,
+    VarScope::Script,
+    VarScope::Local,
+    VarScope::Vim,
+];
 
-impl VarScope {
-    const ALL: [Self; 7] = [
-        Self::Global,
-        Self::Buffer,
-        Self::Window,
-        Self::Tab,
-        Self::Script,
-        Self::Func,
-        Self::Vim,
-    ];
-
-    /// Parses a two-byte scope prefix such as `b"g:"` or `b"v:"`.
-    #[inline]
-    fn from_scope_prefix(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            b"g:" => Some(Self::Global),
-            b"b:" => Some(Self::Buffer),
-            b"w:" => Some(Self::Window),
-            b"t:" => Some(Self::Tab),
-            b"s:" => Some(Self::Script),
-            b"l:" => Some(Self::Func),
-            b"v:" => Some(Self::Vim),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    fn completion_prefix(scope_index: usize) -> u8 {
-        match scope_index {
-            0 => b'g',
-            1 => b'b',
-            2 => b'w',
-            _ => b't',
-        }
+/// The letter of the scope that is completed at `scope_index`.
+#[inline]
+fn completion_prefix(scope_index: usize) -> u8 {
+    match scope_index {
+        0 => b'g',
+        1 => b'b',
+        2 => b'w',
+        _ => b't',
     }
 }
 
@@ -288,66 +262,28 @@ pub mod retired;
 
 /// The scope that a variable name leads to.
 struct VarPlace<'n> {
-    table: *mut HashTable,
-    /// The dictionary of `table`; null for the names that `v:` variables have without the `v:`.
-    dict: *mut Dict,
+    scope: ScopeDict,
     is_vim: bool,
     watched: bool,
     /// The name without its scope.
     key: &'n CStr,
 }
-/// A variable that `find_place` found or `add_variable` made. The functions here drop it before
-/// they run anything that can remove the variable.
-#[derive(Clone, Copy)]
-struct Variable(ptr::NonNull<DictItem>);
-impl Variable {
-    /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
-    #[inline]
-    fn with<R>(mut self, f: impl FnOnce(&mut DictItem) -> R) -> R {
-        // SAFETY: the item is live, see the type, and nothing else reaches it while `f` runs.
-        f(unsafe { self.0.as_mut() })
-    }
-}
 /// Finds the scope of `name` and the variable, if there is one. `None` when no variable can have
 /// this name.
 #[inline]
 fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
-    let (text, len) = (name.as_ptr().cast::<u8>(), name.count_bytes());
-    let (mut key, mut dict) = (ptr::null(), ptr::null_mut());
-    // SAFETY: `name` is NUL-terminated and `key` points into it when a table is found, which is that
-    // of a live scope.
-    unsafe {
-        let table = reovim_find_var_ht_dict(text, len, &mut key, &mut dict);
-        if table.is_null() || *key == 0 {
-            return None;
-        }
-        let key = &name[key.offset_from(text) as usize..];
-        let mut item = reovim_find_var_in_ht(table, 0, key.as_ptr().cast(), key.count_bytes(), 1);
-        if item.is_null() {
-            item = userfunc::reovim_user_find_var_in_scoped_ht(text, len, 1);
-        }
-        let place = VarPlace {
-            table,
-            dict,
-            is_vim: table == dict_table(super::eval_host::vim_dict()),
-            watched: dict.as_ref().is_some_and(dict_is_watched),
-            key,
-        };
-        Some((place, ptr::NonNull::new(item).map(Variable)))
-    }
-}
-/// Reports a variable that cannot get another value: it is read-only or locked.
-fn reports_fixed(item: Variable, name: &CStr) -> bool {
-    let (flags, lock) = item.with(|item| (i32::from(item.flags), item.value.lock));
-    let report = |message| variable_error(message, VarErrName::Bytes(name.to_bytes()));
-    if let Some(message) = read_only_error(flags) {
-        report(message);
-        return true;
-    }
-    if crate::value::refusal::refuse_locked(lock, name.to_bytes()) {
-        return true;
-    }
-    locked_error(flags).map(report).is_some()
+    let text = name.to_bytes();
+    let (scope, key) = scope_of(text).filter(|(_, key)| !key.is_empty())?;
+    let variable = scope
+        .find(key)
+        .or_else(|| userfunc::find_in_closures(text, false).map(|(_, variable)| variable));
+    let place = VarPlace {
+        scope,
+        is_vim: scope.is_vim(),
+        watched: scope.with(Dict::is_watched),
+        key: &name[text.len() - key.len()..],
+    };
+    Some((place, variable))
 }
 /// Adds a variable without a value to the scope; `None` when the scope has the name already.
 fn add_variable(place: &VarPlace<'_>, constant: bool) -> Option<Variable> {
@@ -358,13 +294,13 @@ fn add_variable(place: &VarPlace<'_>, constant: bool) -> Option<Variable> {
             crate::allocation::xmalloc(offset_of!(DictItem, key) + key.len()).cast();
         let destination = ptr::addr_of_mut!((*item).key).cast::<u8>();
         ptr::copy_nonoverlapping(key.as_ptr(), destination, key.len());
-        if crate::hashtab::reovim_hash_add(place.table, destination) == 0 {
+        if crate::hashtab::reovim_hash_add(dict_table(place.scope.as_ptr()), destination) == 0 {
             crate::allocation::xfree(item.cast());
             return None;
         }
         ptr::addr_of_mut!((*item).value).write(Value::unknown());
         (*item).flags = DI_FLAGS_ALLOC | if constant { 8 } else { 0 };
-        ptr::NonNull::new(item).map(Variable)
+        Some(Variable::of(&mut *item))
     }
 }
 /// What became of a value for a `v:` variable.
@@ -384,7 +320,7 @@ pub fn store_vim_variable(
     input: &mut Value,
     copy: bool,
 ) -> VimStore {
-    store_vim_item(Variable(ptr::NonNull::from(item)), name, input, copy)
+    store_vim_item(Variable::of(item), name, input, copy)
 }
 fn store_vim_item(item: Variable, name: &[u8], input: &mut Value, copy: bool) -> VimStore {
     let kind = item.with(|item| item.value.kind);
@@ -465,7 +401,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
         }
         item
     } else {
-        if place.is_vim || place.table == userfunc::reovim_user_get_funccal_args_ht() {
+        if place.is_vim || Some(place.scope) == VarScope::Args.dict() {
             return illegal();
         }
         if refuse_variable_name(place.key) {
@@ -486,22 +422,21 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
             }
         });
     }
-    if place.watched || constant {
-        let item = item.0.as_ptr();
-        // SAFETY: the variable is live, and a watcher gets the live dictionary, key and value.
-        unsafe {
-            let value = ptr::addr_of_mut!((*item).value);
-            if place.watched {
-                crate::value::expression::reovim_tv_dict_watcher_notify(
-                    place.dict,
-                    ptr::addr_of!((*item).key).cast(),
-                    value,
-                    old.as_mut_ptr(),
-                );
-            }
-            if constant {
-                crate::value::control::reovim_value_item_lock(value, 100, true, true);
-            }
+    if place.watched {
+        let change = item.with(|item| watcher_change(Some(&item.value), Some(old.as_ref())));
+        notify_watchers(&place.scope.share(), place.key, &change);
+    }
+    if constant {
+        // A watcher can have removed the variable.
+        let item = if place.watched {
+            place.scope.find(place.key.to_bytes())
+        } else {
+            Some(item)
+        };
+        if let Some(item) = item {
+            let value = item.with(|item| ptr::from_mut(&mut item.value));
+            // SAFETY: the variable is live; the lock runs no script code.
+            unsafe { crate::value::control::reovim_value_item_lock(value, 100, true, true) };
         }
     }
 }
@@ -519,7 +454,7 @@ pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
     let Some((place, item)) = find_place(name) else {
         return false;
     };
-    if place.dict.is_null() || place.is_vim || place.watched {
+    if place.is_vim || place.watched {
         return false;
     }
     item.is_some_and(|item| {
@@ -535,15 +470,15 @@ pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
 /// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
 /// to immediate per-item unlet for exact C parity.
 pub fn global_actual_cur_needs_immediate_unlet() -> bool {
-    with_scope_dict(VarScope::Global, |dict| {
+    let needs = |dict: &Dict| {
         dict.lock != 0
             || dict_is_watched(dict)
             || [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()]
                 .into_iter()
                 .filter_map(|name| dict.find_item(name))
                 .any(|item| item.value.lock != 0 || item.flags & !DI_FLAGS_ALLOC != 0)
-    })
-    .unwrap_or(true)
+    };
+    VarScope::Global.dict().is_none_or(|dict| dict.with(needs))
 }
 pub extern "C" fn reovim_vars_get_global_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::global_dict()
@@ -653,24 +588,6 @@ pub fn reset_option_variables() {
     }
 }
 
-/// Runs `f` on the dictionary of `scope`; `None` when it has none now. The locals of a function are
-/// not reached this way.
-fn with_scope_dict<R>(scope: VarScope, f: impl FnOnce(&Dict) -> R) -> Option<R> {
-    let host_dict = |name: u8| super::eval_host::scope_dict(i32::from(name));
-    let dict = match scope {
-        VarScope::Global => super::eval_host::global_dict(),
-        VarScope::Buffer => host_dict(b'b'),
-        VarScope::Window => host_dict(b'w'),
-        VarScope::Tab => host_dict(b't'),
-        VarScope::Script => retired::current_script_dict(),
-        VarScope::Vim => super::eval_host::vim_dict(),
-        VarScope::Func => return None,
-    };
-    // SAFETY: the dictionary of a scope is null or lives as long as the buffer, window, tab page,
-    // script or editor it belongs to, none of which goes away while `f` reads its variables.
-    unsafe { dict.as_ref() }.map(f)
-}
-
 fn list_scope_vars(scope: VarScope, first: &mut i32) {
     let (prefix, unset) = match scope {
         VarScope::Global => (c"", true),
@@ -679,9 +596,12 @@ fn list_scope_vars(scope: VarScope, first: &mut i32) {
         VarScope::Tab => (c"t:", true),
         VarScope::Script => (c"s:", false),
         VarScope::Vim => (c"v:", false),
-        VarScope::Func => return userfunc::list_func_vars(first),
+        VarScope::Local => return userfunc::list_func_vars(first),
+        VarScope::Args => return,
     };
-    with_scope_dict(scope, |dict| list_dict_vars(dict, prefix, unset, first));
+    if let Some(dict) = scope.dict() {
+        dict.with(|dict| list_dict_vars(dict, prefix, unset, first));
+    }
 }
 
 /// `get_vim_var_str()`: the text of a `v:` variable, up to the next text made from a number.
@@ -714,35 +634,26 @@ pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
 /// `get_var_value()`: the text of the variable `name`, valid until the next text made from a value;
 /// null when there is no such variable.
 pub fn variable_text(name: &CStr) -> *mut u8 {
-    let (text, len) = (name.as_ptr().cast(), name.count_bytes());
-    // SAFETY: `name` is NUL-terminated, and the variable that was found is live.
-    unsafe { reovim_find_var(text, len, ptr::null_mut(), 0).as_ref() }
-        .map_or(ptr::null_mut(), |item| {
-            safe_tv::get_string(&item.value).as_ptr().cast_mut().cast()
-        })
+    find_variable(name.to_bytes(), true).map_or(ptr::null_mut(), |variable| {
+        let text = |item: &mut DictItem| safe_tv::get_string(&item.value).as_ptr();
+        variable.with(text).cast_mut().cast()
+    })
 }
 /// Tells the lambda being parsed, if any, that its body names the variable or function in the first
 /// `length` bytes of `text`.
 pub(super) fn note_local_use(text: &CStr, length: usize) {
-    if length > text.count_bytes() {
+    let Some(name) = text.to_bytes().get(..length) else {
         return;
-    }
-    let name = text.as_ptr().cast::<u8>();
-    let (mut key, mut dict) = (ptr::null(), ptr::null_mut());
-    // SAFETY: `text` is NUL-terminated and has `length` bytes; the flag belongs to the lambda whose
-    // body is being parsed.
-    unsafe {
-        let used = *retired::var_runtime_host::locals_used();
-        if used.is_null() {
-            return;
-        }
-        let table = reovim_find_var_ht_dict(name, length, &mut key, &mut dict);
-        if (table == userfunc::reovim_user_get_funccal_local_ht()
-            || table == userfunc::reovim_user_get_funccal_args_ht())
-            && !reovim_find_var(name, length, ptr::null_mut(), 1).is_null()
-        {
-            *used = true;
-        }
+    };
+    // SAFETY: the flag is null or belongs to the lambda whose body is being parsed.
+    let Some(used) = (unsafe { (*retired::var_runtime_host::locals_used()).as_mut() }) else {
+        return;
+    };
+    let in_call = scope_of(name).is_some_and(|(scope, _)| {
+        Some(scope) == VarScope::Local.dict() || Some(scope) == VarScope::Args.dict()
+    });
+    if in_call && find_variable(name, false).is_some() {
+        *used = true;
     }
 }
 /// `get_spellword()`: the word, valid until the next text made from a value, and the score of one item
@@ -1163,9 +1074,7 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
             // SAFETY: the target was resolved just now.
             let done = unsafe {
                 match action {
-                    VarAction::Unlet { force } => {
-                        parser::unlet_lvalue(&EvaluatorFrame::new(), &target, force)
-                    }
+                    VarAction::Unlet { force } => parser::unlet_lvalue(&target, force),
                     VarAction::Lock { lock, deep } => lock_lvalue(&target, lock, deep),
                 }
             };
@@ -1250,7 +1159,7 @@ fn list_variables(text: &CStr, skip: bool) -> Option<usize> {
     } else if !super::eval_host::ends_command(i32::from(kind)) {
         end = list_arguments(text, skip, &mut first);
     } else if !skip {
-        for scope in VarScope::ALL {
+        for scope in LISTED_SCOPES {
             list_scope_vars(scope, &mut first);
         }
     }
@@ -1598,11 +1507,12 @@ fn list_argument(
     found: &Name<'_>,
     first: &mut i32,
 ) -> bool {
-    let (name, length) = (found.as_cstr(), found.len());
+    let name = found.as_cstr();
     let mut value = lvalue::OwnedValue::empty();
-    if !parser::variable_value(frame, (name, length), value.as_mut(), true, false) {
+    let Some(variable) = parser::variable_or_error(found.bytes()) else {
         return false;
-    }
+    };
+    variable.with(|item| safe_tv::copy_temporary(&item.value, value.as_mut()));
     let subscript = cursor.pos();
     let read = super::with_evaluate_context(|context| {
         parser::handle_subscript(frame, cursor, value.as_mut(), Some(context), true)
@@ -1611,8 +1521,8 @@ fn list_argument(
         return false;
     }
     let end = cursor.pos();
-    if end == subscript && length == 2 && name.to_bytes()[1] == b':' {
-        match VarScope::from_scope_prefix(&name.to_bytes()[..2]) {
+    if end == subscript && found.len() == 2 && name.to_bytes()[1] == b':' {
+        match VarScope::from_byte(name.to_bytes()[0]).filter(|&scope| scope != VarScope::Args) {
             Some(scope) => list_scope_vars(scope, first),
             None => safe_tv::emit_string_error(c"E738: Can't list variables for %s", name),
         }
@@ -1798,7 +1708,7 @@ pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> 
                 continue;
             };
             state.slot = at;
-            found = Some((VarScope::completion_prefix(scope), key));
+            found = Some((completion_prefix(scope), key));
             break;
         }
     }
@@ -1927,7 +1837,7 @@ pub use self::{
 mod vars_safe_tests {
     use super::{
         AssignOp, CmdArgOpts, DICT, FUNC, HeredocHeader, HeredocHeaderError, LIST, NUMBER, PARTIAL,
-        STRING, VarScope, common_prefix_len, format_cmdarg_bytes, format_filter_key,
+        STRING, common_prefix_len, completion_prefix, format_cmdarg_bytes, format_filter_key,
         is_restart_reason, leading_ws_len, next_offset, parse_heredoc_header_bytes,
         value_list_marker, vimvar_item_flags,
     };
@@ -1964,16 +1874,8 @@ mod vars_safe_tests {
         assert_eq!(AssignOp::Concat.op_cstr(), c".");
         assert_eq!(AssignOp::Heredoc.op_cstr(), c"=");
 
-        assert_eq!(VarScope::from_scope_prefix(b"g:"), Some(VarScope::Global));
-        assert_eq!(VarScope::from_scope_prefix(b"b:"), Some(VarScope::Buffer));
-        assert_eq!(VarScope::from_scope_prefix(b"w:"), Some(VarScope::Window));
-        assert_eq!(VarScope::from_scope_prefix(b"t:"), Some(VarScope::Tab));
-        assert_eq!(VarScope::from_scope_prefix(b"s:"), Some(VarScope::Script));
-        assert_eq!(VarScope::from_scope_prefix(b"l:"), Some(VarScope::Func));
-        assert_eq!(VarScope::from_scope_prefix(b"v:"), Some(VarScope::Vim));
-        assert_eq!(VarScope::from_scope_prefix(b"a:"), None);
-        assert_eq!(VarScope::completion_prefix(0), b'g');
-        assert_eq!(VarScope::completion_prefix(3), b't');
+        assert_eq!(completion_prefix(0), b'g');
+        assert_eq!(completion_prefix(3), b't');
     }
 
     #[test]

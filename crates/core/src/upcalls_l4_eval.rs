@@ -158,7 +158,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> *mut crate::value::Dict;
     pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
-    pub fn reovim_upcall_l4e_p_do_unlet(a: U, b: usize, c: B) -> N;
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_p_encode_list_write(a: V, b: U, c: usize);
@@ -359,6 +358,7 @@ unsafe extern "Rust" {
     ) -> N;
     /// The dictionary of `v:event`.
     pub safe fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict;
+    pub safe fn reovim_upcall_l4e_p_do_unlet(name: &core::ffi::CStr, force: B) -> B;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
     pub safe fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&Tv>) -> Vec<u8>;
@@ -570,6 +570,10 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_p_do_unlet(_: &core::ffi::CStr, _: B) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_refuses_function(_: &Dict, _: &core::ffi::CStr) -> B {
         false
     }
@@ -591,7 +595,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_tv_dict_watcher_free(V);
         reovim_upcall_l4e_e_tv_dict_watcher_notify(*mut crate::value::Dict, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
-        reovim_upcall_l4e_p_do_unlet(U, usize, B) -> N;
         reovim_upcall_l4e_p_encode_list_write(V, U, usize);
         reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;

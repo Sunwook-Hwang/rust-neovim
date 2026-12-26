@@ -474,7 +474,7 @@ stdlib!(reovim_lua_std_getvar,(state:*mut State)->i32,{
     let find = || dict.as_ref().and_then(|dict| dict.find_value(name));
     let mut found = find();
     if found.is_none() && dict == crate::value::expression::evaluator::vars::get_globvar_dict() {
-        if !crate::runtime::retired::c_script_autoload(name.as_ptr(), name.len(), false) || (aborting())() {
+        if !crate::runtime::retired::c_script_autoload(name, false) || (aborting())() {
             return 0;
         }
         found = find();

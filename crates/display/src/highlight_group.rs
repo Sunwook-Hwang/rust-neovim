@@ -2216,11 +2216,7 @@ pub fn highlight_command(line: &CStr, force: bool, init: bool) {
                     return;
                 }
                 HighlightCommandHead::ClearAll => {
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(
-                        c"g:colors_name".as_ptr().cast(),
-                        c"g:colors_name".to_bytes().len(),
-                        true,
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(c"g:colors_name", true);
                     restore_terminal_colors();
                     let mut i = 0;
                     while i < host::groups_len() {

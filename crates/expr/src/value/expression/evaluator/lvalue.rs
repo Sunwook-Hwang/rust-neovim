@@ -1,5 +1,6 @@
 //! What an assignment, `:unlet`, `:lockvar`, `:redir =>` or `:function` names: a variable, or a
 //! place inside its value.
+use super::scope::find_with_scope;
 use super::*;
 use core::cell::Cell;
 use core::ffi::CStr;
@@ -167,7 +168,7 @@ impl Place<'_> {
             return Ok(());
         };
         self.value = match within {
-            None => find_variable(name, ptr::null_mut(), 1, *quiet)?,
+            None => variable_place(name, false, *quiet)?.0,
             Some((Target::Item { dict, .. }, subscript)) => {
                 let mut buffer = [0u8; 65];
                 let (text, key) = subscript.key(&mut buffer);
@@ -601,33 +602,22 @@ fn list_target(
     Ok(Target::ListRange { list, first, last })
 }
 
-/// The value of the variable `name`; `table` and `no_autoload` are those of `find_var`.
-fn find_variable(
+/// The value of the variable `name`, and whether the name leads to `v:`.
+fn variable_place(
     name: &Name<'_>,
-    table: *mut *mut HashTable,
-    no_autoload: i32,
+    autoload: bool,
     quiet: bool,
-) -> Result<*mut Value, LvalueError> {
-    // SAFETY: the name is readable for its length, and `table` is null or writable.
-    let item = unsafe {
-        reovim_find_var(
-            name.as_cstr().as_ptr().cast(),
-            name.len(),
-            table,
-            no_autoload,
-        )
-        .as_mut()
-    };
-    let Some(item) = item else {
+) -> Result<(*mut Value, bool), LvalueError> {
+    let Some((scope, variable)) = find_with_scope(name.bytes(), autoload) else {
         return Err(invalid(quiet, || {
-            let name = &name.as_cstr().to_bytes()[..name.len()];
             safe_tv::emit_string_error(
                 c"E121: Undefined variable: %s",
-                &CString::new(name).unwrap_or_default(),
+                &CString::new(name.bytes()).unwrap_or_default(),
             );
         }));
     };
-    Ok(&raw mut item.value)
+    let value = variable.with(|item| ptr::from_mut(&mut item.value));
+    Ok((value, scope.is_vim()))
 }
 
 /// Follows the subscripts at the cursor from the value of the variable `name`. Also tells whether
@@ -640,13 +630,9 @@ fn resolve_subscripts(
     flags: i32,
 ) -> Result<(Target, bool), LvalueError> {
     let quiet = flags & GLV_QUIET != 0;
-    let mut table = ptr::null_mut();
-    let table_out = if flags & GLV_READ_ONLY != 0 {
-        ptr::null_mut()
-    } else {
-        &raw mut table
-    };
-    let mut value = find_variable(name, table_out, flags & GLV_NO_AUTOLOAD, quiet)?;
+    // A variable to change is not looked for in autoload scripts.
+    let autoload = flags & GLV_READ_ONLY != 0 && flags & GLV_NO_AUTOLOAD == 0;
+    let (mut value, in_vim) = variable_place(name, autoload, quiet)?;
     if parser::is_lua_callable(Place { value, way: None }.container()) {
         return Ok((Target::Lua(value), false));
     }
@@ -727,7 +713,8 @@ fn resolve_subscripts(
         Some((target, _)) => target,
         // Of the `v:` variables only a String keeps its type, on which the editor relies.
         None if matches!(purpose, Purpose::Assign(_))
-            && (table != vars::dict_table(super::eval_host::vim_dict())
+            && (!in_vim
+                || flags & GLV_READ_ONLY != 0
                 || Place { value, way: None }.container().kind == STRING) =>
         {
             Target::Variable(value)
@@ -1028,8 +1015,6 @@ fn assign_variable(
     constant: bool,
     compound: Option<&CStr>,
 ) {
-    let len = name.to_bytes().len();
-    let text = name.as_ptr().cast::<u8>();
     let Some(op) = compound else {
         return vars::set_variable(name, result, copy, constant);
     };
@@ -1040,27 +1025,23 @@ fn assign_variable(
     if vars::modify_variable(name, result, op) {
         return;
     }
-    let mut item = ptr::null_mut();
     let mut value = OwnedValue::empty();
-    // SAFETY: as above; `item` is null or the live variable.
-    unsafe {
-        if reovim_eval_variable(text, len as i32, value.as_mut_ptr(), &mut item, true, false) == 1
-            && item.as_ref().is_none_or(|item| {
-                !reovim_var_check_ro(i32::from(item.flags), text, crate::value::TV_CSTRING)
-                    && !crate::value::expression::reovim_tv_check_lock(
-                        &item.value,
-                        text,
-                        crate::value::TV_CSTRING,
-                    )
-            })
-            && (crate::value::expression::executor::entry_eexe_mod_op)(
-                value.as_mut_ptr(),
-                result,
-                op.as_ptr().cast(),
-            ) == 1
-        {
-            vars::set_variable(name, value.as_mut(), false, false);
-        }
+    let Some(item) = parser::variable_or_error(name.to_bytes()) else {
+        return;
+    };
+    item.with(|item| safe_tv::copy_temporary(&item.value, value.as_mut()));
+    let flags = item.with(|item| i32::from(item.flags));
+    if let Some(message) = read_only_error(flags) {
+        variable_error(message, VarErrName::CStr(name));
+        return;
+    }
+    // The copy has the containers of the variable, but not its own lock.
+    let lock = item.with(|item| item.value.lock);
+    if is_locked(lock, name) || is_locked(container_lock(value.as_ref()), name) {
+        return;
+    }
+    if executor::mod_op_value(value.as_mut(), result, op) == 1 {
+        vars::set_variable(name, value.as_mut(), false, false);
     }
 }
 
@@ -1168,12 +1149,10 @@ pub fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
     // SAFETY: the variable and items are live: nothing ran since they were found.
     let locked = unsafe {
         match &lv.target {
-            Target::Whole => {
-                let name = lv.name.as_cstr().as_ptr().cast();
-                reovim_find_var(name, lv.name.len(), ptr::null_mut(), 1)
-                    .as_ref()
-                    .map(|item| item.flags & DI_FLAGS_LOCK != 0 || is_value_locked(&item.value))
-            }
+            Target::Whole => find_variable(lv.name.bytes(), false).map(|variable| {
+                variable
+                    .with(|item| item.flags & DI_FLAGS_LOCK != 0 || is_value_locked(&item.value))
+            }),
             Target::Item { item, .. } => Some(is_value_locked(&(**item).value)),
             Target::ListItem { list, at } => {
                 list_place(list.as_ref(), *at).as_ref().map(is_value_locked)

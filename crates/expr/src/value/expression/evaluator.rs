@@ -13,6 +13,7 @@ use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_byte
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use scope::{Variable, find_variable};
 use source::{Cursor, Name, NameError, command_argument, command_text, with_cursor};
 use std::borrow::Cow;
 use std::ffi::CString;
@@ -50,6 +51,7 @@ pub mod registers;
 pub mod remaining_builtins;
 pub mod retired;
 pub mod rpc_builtins;
+mod scope;
 pub mod scoped_vars;
 pub mod screen_builtins;
 pub mod search_builtins;
@@ -2154,245 +2156,6 @@ fn lookup(table: &HashTable, key: &[u8]) -> *mut HashItem {
 fn is_empty_slot(item: &HashItem) -> bool {
     item.key.is_null() || item.key == crate::value::host::removed()
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VarScope {
-    Buffer,
-    Window,
-    Tab,
-    Args,
-    Local,
-    Global,
-    Vim,
-    Script,
-}
-
-impl VarScope {
-    #[inline]
-    const fn from_byte(b: u8) -> Option<Self> {
-        match b {
-            b'b' => Some(Self::Buffer),
-            b'w' => Some(Self::Window),
-            b't' => Some(Self::Tab),
-            b'a' => Some(Self::Args),
-            b'l' => Some(Self::Local),
-            b'g' => Some(Self::Global),
-            b'v' => Some(Self::Vim),
-            b's' => Some(Self::Script),
-            _ => None,
-        }
-    }
-}
-
-/// The one `v:` variable that scripts also reach without the `v:` (nvim's `VV_COMPAT`).
-const NAME_WITHOUT_SCOPE: &[u8] = b"version";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VarNameParse<'a> {
-    Bare(&'a [u8]),
-    Scoped {
-        scope: Option<VarScope>,
-        varname_offset: usize,
-        invalid_suffix: bool,
-    },
-}
-
-fn parse_var_name(bytes: &[u8]) -> Option<VarNameParse<'_>> {
-    let &first = bytes.first()?;
-    if bytes.len() == 1 || bytes[1] != b':' {
-        if matches!(first, b':' | b'#') {
-            return None;
-        }
-        Some(VarNameParse::Bare(bytes))
-    } else {
-        let scope = VarScope::from_byte(first);
-        let suffix = &bytes[2..];
-        let invalid_suffix =
-            scope != Some(VarScope::Global) && suffix.iter().any(|&c| matches!(c, b':' | b'#'));
-        Some(VarNameParse::Scoped {
-            scope,
-            varname_offset: 2,
-            invalid_suffix,
-        })
-    }
-}
-
-evaluation!(find_var_ht_dict, reovim_find_var_ht_dict, (e, name: *const u8, len: usize, varname: *mut *const u8, dict: *mut *mut Dict) -> *mut HashTable, {
-    // SAFETY: scope resolution borrows current C dictionaries; script setup may update the current SID.
-    unsafe {
-        *dict = ptr::null_mut();
-        if len == 0 {
-            return ptr::null_mut();
-        }
-        let bytes = core::slice::from_raw_parts(name, len);
-        match parse_var_name(bytes) {
-            None => return ptr::null_mut(),
-            Some(VarNameParse::Bare(bare)) => {
-                *varname = name;
-                if bare == NAME_WITHOUT_SCOPE {
-                    return ptr::addr_of_mut!((*eval_host::vim_dict()).table);
-                }
-                *dict = eval_host::scope_dict(i32::from(b'l'));
-                if (*dict).is_null() {
-                    *dict = eval_host::global_dict();
-                }
-            }
-            Some(VarNameParse::Scoped {
-                scope,
-                varname_offset,
-                invalid_suffix,
-            }) => {
-                *varname = name.add(varname_offset);
-                if invalid_suffix {
-                    return ptr::null_mut();
-                }
-                match scope {
-                    Some(VarScope::Global) => *dict = eval_host::global_dict(),
-                    Some(
-                        VarScope::Buffer
-                        | VarScope::Window
-                        | VarScope::Tab
-                        | VarScope::Args
-                        | VarScope::Local,
-                    ) => {
-                        *dict = eval_host::scope_dict(i32::from(*name));
-                    }
-                    Some(VarScope::Vim) => *dict = eval_host::vim_dict(),
-                    Some(VarScope::Script) => {
-                        let sid = *eval_host::script_id();
-                        if (sid > 0
-                            || sid == crate::value::expression::evaluator::vars::retired::SID_STR
-                            || sid == crate::value::expression::evaluator::vars::retired::SID_LUA)
-                            && sid <= *eval_host::script_count()
-                        {
-                            crate::value::expression::evaluator::vars::retired::reovim_evaluator_resolve_context();
-                            if *eval_host::script_id()
-                                == crate::value::expression::evaluator::vars::retired::SID_STR
-                                || *eval_host::script_id()
-                                    == crate::value::expression::evaluator::vars::retired::SID_LUA
-                            {
-                                crate::value::expression::evaluator::vars::retired::reovim_evaluator_new_script(eval_host::script_id());
-                            }
-                            *dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(*eval_host::script_id());
-                        }
-                    }
-                    None => {}
-                }
-            }
-        }
-        if (*dict).is_null() {
-            ptr::null_mut()
-        } else {
-            ptr::addr_of_mut!((**dict).table)
-        }
-    }
-});
-evaluation!(find_var_in_ht, reovim_find_var_in_ht, (e, table: *mut HashTable, scope: i32, name: *const u8, len: usize, no_autoload: i32) -> *mut DictItem, {
-    // SAFETY: autoload invalidates old hash slots, so lookup is repeated after success.
-    unsafe {
-        if len == 0 {
-            return match VarScope::from_byte(scope as u8) {
-                Some(VarScope::Buffer) => {
-                    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
-                        b.field_ptr(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
-                            .cast::<DictItem>()
-                    })
-                }
-                Some(VarScope::Window) => {
-                    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| {
-                        w.field_ptr(reovim_state::typed_refs::win::WINVAR)
-                            .cast::<DictItem>()
-                    })
-                }
-                Some(VarScope::Tab) => {
-                    crate::value::window::tab_scope::current_item()
-                }
-                Some(VarScope::Global) => vars::retired::var_runtime_host::global_scope(),
-                Some(VarScope::Vim) => vars::retired::var_runtime_host::vim_scope(),
-                Some(VarScope::Args) => userfunc::reovim_user_get_funccal_args_var(),
-                Some(VarScope::Local) => userfunc::reovim_user_get_funccal_local_var(),
-                Some(VarScope::Script) => {
-                    vars::retired::reovim_evaluator_script_dict(*eval_host::script_id())
-                        .byte_sub(offset_of!(vars::ScriptVars, dict))
-                        .byte_add(offset_of!(vars::ScriptVars, item))
-                        .cast::<DictItem>()
-                }
-                None => ptr::null_mut(),
-            };
-        }
-        let key_bytes = core::slice::from_raw_parts(name, len);
-        let mut item = lookup(&*table, key_bytes);
-        if is_empty_slot(&*item) {
-            if table == ptr::addr_of_mut!((*eval_host::global_dict()).table) && no_autoload == 0 {
-                if !crate::runtime::retired::c_script_autoload(name, len, false)
-                    || safe_tv::is_aborting()
-                {
-                    return ptr::null_mut();
-                }
-                item = lookup(&*table, key_bytes);
-            }
-            if is_empty_slot(&*item) {
-                return ptr::null_mut();
-            }
-        }
-        (*item).key.sub(offset_of!(DictItem, key)).cast_mut().cast()
-    }
-});
-evaluation!(find_var, reovim_find_var, (e, name: *const u8, len: usize, table_out: *mut *mut HashTable, no_autoload: i32) -> *mut DictItem, {
-    // SAFETY: parent scope lookup follows ordinary scope lookup only when no item was found.
-    unsafe {
-        let mut varname = ptr::null();
-        let mut dict = ptr::null_mut();
-        let table = find_var_ht_dict(e, name, len, &mut varname, &mut dict);
-        if !table_out.is_null() {
-            *table_out = table;
-        }
-        if table.is_null() {
-            return ptr::null_mut();
-        }
-        let blocked = i32::from(no_autoload != 0 || !table_out.is_null());
-        let item = find_var_in_ht(
-            e,
-            table,
-            i32::from(*name),
-            varname,
-            len - varname.offset_from(name) as usize,
-            blocked,
-        );
-        if !item.is_null() {
-            item
-        } else {
-            eval_host::scoped_var(name, len, blocked)
-        }
-    }
-});
-evaluation!(eval_variable, reovim_eval_variable, (e, name: *const u8, len: i32, ret: *mut Value, item_out: *mut *mut DictItem, verbose: bool, no_autoload: bool) -> i32, {
-    // SAFETY: optional destinations are touched only after resolution; diagnostics preserve explicit name length.
-    unsafe {
-        let item = find_var(
-            e,
-            name,
-            len as usize,
-            ptr::null_mut(),
-            i32::from(no_autoload),
-        );
-        if item.is_null() {
-            if !ret.is_null() && verbose {
-                crate::value::refusal::report(
-                    c"E121: Undefined variable: %.*s",
-                    core::slice::from_raw_parts(name, len as usize),
-                );
-            }
-            return 0;
-        }
-        if !item_out.is_null() {
-            *item_out = item;
-        }
-        if !ret.is_null() {
-            safe_tv::copy_temporary(&(*item).value, &mut *ret);
-        }
-        1
-    }
-});
 enum VarErrName<'a> {
     Bytes(&'a [u8]),
     CStr(&'a CStr),
@@ -2415,57 +2178,22 @@ fn variable_error(message: &CStr, name: VarErrName<'_>) {
     crate::value::refusal::report(message, name);
 }
 
-#[inline]
-unsafe fn variable_error_raw(message: *const u8, name: *const u8, len: usize) {
-    // SAFETY: caller guarantees `message` is a valid CStr and `name`/`len` follow `TV_TRANSLATE`/`TV_CSTRING` or byte-len contract.
-    unsafe {
-        let msg = CStr::from_ptr(message.cast());
-        let var_name = if len == crate::value::TV_TRANSLATE {
-            VarErrName::Translate(CStr::from_ptr(name.cast()))
-        } else if len == crate::value::TV_CSTRING {
-            VarErrName::CStr(CStr::from_ptr(name.cast()))
-        } else {
-            VarErrName::Bytes(if len == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(name, len)
-            })
-        };
-        variable_error(msg, var_name);
+/// Reports a variable that cannot get another value: it is read-only or locked.
+fn reports_fixed(item: Variable, name: &CStr) -> bool {
+    let (flags, lock) = item.with(|item| (i32::from(item.flags), item.value.lock));
+    let report = |message| variable_error(message, VarErrName::CStr(name));
+    if let Some(message) = read_only_error(flags) {
+        report(message);
+        return true;
     }
-}
-
-evaluation!(var_check_fixed, reovim_var_check_fixed, (e, flags: i32, name: *const u8, len: usize) -> bool, {
-    let Some(message) = fixed_error(flags) else {
-        return false;
-    };
-    // SAFETY: the caller's name, of `len` bytes or as `len` says.
-    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
-    true
-});
-/// Reports a variable that is locked or cannot change.
-///
-/// # Safety
-/// `name` is valid for `len` bytes, or a terminated text for one of the special lengths.
-unsafe fn var_check_lock(flags: i32, name: *const u8, len: usize) -> bool {
-    let Some(message) = locked_error(flags) else {
-        return false;
-    };
-    // SAFETY: the caller keeps the contract above.
-    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
-    true
+    if crate::value::refusal::refuse_locked(lock, name.to_bytes()) {
+        return true;
+    }
+    locked_error(flags).map(report).is_some()
 }
 fn locked_error(flags: i32) -> Option<&'static CStr> {
     (flags & 8 != 0).then_some(c"E1122: Variable is locked: %.*s")
 }
-evaluation!(var_check_ro, reovim_var_check_ro, (e, flags: i32, name: *const u8, len: usize) -> bool, {
-    let Some(message) = read_only_error(flags) else {
-        return false;
-    };
-    // SAFETY: the caller's name, of `len` bytes or as `len` says.
-    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
-    true
-});
 /// Reports a name that a variable with a function in it cannot have.
 fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
     if requires_capital_funcref_name(name.to_bytes()) {
@@ -3861,21 +3589,26 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 return false;
             }
             lvalue::Target::Whole | lvalue::Target::Variable(_) => {
-                let item = reovim_find_var(name.as_ptr().cast(), lv.name.len(), ptr::null_mut(), 1);
-                let Some(item) = item.as_mut() else {
+                let Some(variable) = find_variable(lv.name.bytes(), false) else {
                     return false;
                 };
-                if item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST) {
+                let fixed = |item: &mut DictItem| {
+                    item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST)
+                };
+                if variable.with(fixed) {
                     safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                     return false;
                 }
-                if lock {
-                    item.flags |= 8;
-                } else {
-                    item.flags &= !8;
-                }
+                let value = variable.with(|item| {
+                    if lock {
+                        item.flags |= 8;
+                    } else {
+                        item.flags &= !8;
+                    }
+                    ptr::from_mut(&mut item.value)
+                });
                 if deep != 0 {
-                    vars::retired::reovim_evaluator_item_lock(&mut item.value, deep, lock, false);
+                    vars::retired::reovim_evaluator_item_lock(value, deep, lock, false);
                 }
             }
             _ if deep == 0 && lv.is_place() => {}
@@ -5156,21 +4889,6 @@ pub mod eval_host {
     pub use super::vars::retired::eval_host_fns::*;
     use super::*;
 
-    pub(crate) fn scope_dict(a0: i32) -> *mut Dict {
-        match a0 as u8 {
-            b'b' => crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
-                b.read(reovim_state::typed_refs::buf::VARS).cast()
-            }),
-            b'w' => crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| {
-                w.read(reovim_state::typed_refs::win::VARS).cast()
-            }),
-            b't' => crate::value::window::tab_scope::current_dict(),
-            b'a' => userfunc::reovim_user_get_funccal_args_dict(),
-            b'l' => userfunc::reovim_user_get_funccal_local_dict(),
-            _ => std::process::abort(),
-        }
-    }
-    pub(crate) use userfunc::reovim_user_find_var_in_scoped_ht as scoped_var;
     pub(crate) fn variable_slot(a0: i32) -> *mut DictItem {
         // SAFETY: `a0` is a valid `v:` variable index into the static vimvars table.
         unsafe {
@@ -5800,9 +5518,8 @@ mod plain_name_tests {
     #[test]
     fn safe_escape_var_scope_vvar_and_optval_helpers() {
         use super::{
-            BOOL, NUMBER, SPECIAL, VVarSideEffect, VarNameParse, VarScope,
-            classify_vvar_side_effect, coerce_optval_bool, escape_bytes_with, optval_bool_to_value,
-            parse_var_name,
+            BOOL, NUMBER, SPECIAL, VVarSideEffect, classify_vvar_side_effect, coerce_optval_bool,
+            escape_bytes_with, optval_bool_to_value,
         };
 
         assert_eq!(escape_bytes_with(b"hello", b"", false), b"hello");
@@ -5819,28 +5536,6 @@ mod plain_name_tests {
             escape_bytes_with("\u{00e9}!".as_bytes(), "\u{00e9}".as_bytes(), false),
             "\u{00e9}!".as_bytes()
         );
-
-        assert_eq!(parse_var_name(b"foo"), Some(VarNameParse::Bare(b"foo")));
-        assert_eq!(parse_var_name(b":foo"), None);
-        assert_eq!(parse_var_name(b"#foo"), None);
-        assert_eq!(
-            parse_var_name(b"g:auto#fn"),
-            Some(VarNameParse::Scoped {
-                scope: Some(VarScope::Global),
-                varname_offset: 2,
-                invalid_suffix: false,
-            })
-        );
-        assert_eq!(
-            parse_var_name(b"b:auto#fn"),
-            Some(VarNameParse::Scoped {
-                scope: Some(VarScope::Buffer),
-                varname_offset: 2,
-                invalid_suffix: true,
-            })
-        );
-        assert_eq!(VarScope::from_byte(b's'), Some(VarScope::Script));
-        assert_eq!(VarScope::from_byte(b'x'), None);
 
         assert_eq!(
             classify_vvar_side_effect(b"searchforward", 1),

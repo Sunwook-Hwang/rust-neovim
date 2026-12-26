@@ -149,7 +149,7 @@ fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
     }
     1
 }
-fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
+pub(crate) fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
     let op_byte = op_cstr.to_bytes().first().copied().unwrap_or(0);
     if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
         safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);

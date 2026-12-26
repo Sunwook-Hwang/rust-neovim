@@ -1,6 +1,7 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
 use super::lvalue::{LValue, Target};
 use super::option_value::OptionRef;
+use super::scope::{ScopeDict, scope_of};
 use super::userfunc::{OwnedXString, empty_value};
 use super::vars::LetMode;
 use super::vars::retired::var_host_fns as var_host;
@@ -530,7 +531,11 @@ fn eval_name(
         return eval_func(e, cursor, context, (text, len), ret, None);
     }
     if evaluate {
-        return variable_value(e, (text, len), ret, true, false);
+        let Some(variable) = variable_or_error(name.bytes()) else {
+            return false;
+        };
+        variable.with(|item| safe_tv::copy_temporary(&item.value, ret));
+        return true;
     }
     note_local_use(text, len);
     if text.to_bytes().starts_with(b"v:lua.") {
@@ -538,27 +543,22 @@ fn eval_name(
     }
     true
 }
-/// Reads the variable named by the first `len` bytes of `text`.
-pub(super) fn variable_value(
-    e: &EvaluatorFrame,
-    (text, len): (&CStr, usize),
-    ret: &mut Value,
-    verbose: bool,
-    no_autoload: bool,
-) -> bool {
-    let name = text.as_ptr().cast();
-    // SAFETY: `text` is NUL-terminated and at least `len` bytes long.
-    unsafe {
-        eval_variable(
-            e,
-            name,
-            len as i32,
-            ret,
-            ptr::null_mut(),
-            verbose,
-            no_autoload,
-        ) != 0
+/// The variable `name`, or an error that there is none. The script that a name with a `#` belongs to
+/// is sourced.
+pub(super) fn variable_or_error(name: &[u8]) -> Option<Variable> {
+    let variable = find_variable(name, true);
+    if variable.is_none() {
+        crate::value::refusal::report(c"E121: Undefined variable: %.*s", name);
     }
+    variable
+}
+/// Copies the value of the variable `name` to `ret`; false when there is none.
+pub(super) fn read_variable(name: &[u8], ret: &mut Value, autoload: bool) -> bool {
+    let Some(variable) = find_variable(name, autoload) else {
+        return false;
+    };
+    variable.with(|item| safe_tv::copy_temporary(&item.value, ret));
+    true
 }
 /// Tells the lambda being parsed, if any, that its body names this variable or function.
 fn note_local_use(text: &CStr, len: usize) {
@@ -1819,9 +1819,8 @@ pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMod
 ///
 /// # Safety
 /// No script ran since `lv` was resolved.
-pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bool) -> bool {
-    let name = lv.name.as_cstr().as_ptr().cast();
-    let len = lv.name.len();
+pub(super) unsafe fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
+    let name = lv.name.bytes();
     // SAFETY: the caller vouches for the containers of the target.
     unsafe {
         match &lv.target {
@@ -1832,9 +1831,7 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 });
             }
             Target::Whole => {
-                return lv.with_terminated_name(|name| {
-                    do_unlet(e, name.as_ptr().cast(), len, force) != 0
-                });
+                return lv.with_terminated_name(|name| unlet_variable(name, force));
             }
             Target::BlobIndex { .. } | Target::BlobRange { .. } => {
                 if !force {
@@ -1848,7 +1845,7 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 let Some(list) = list.list_ptr() else {
                     return false;
                 };
-                if value_check_lock(&e.expression, (*list).lock, name, len) {
+                if refuse_locked((*list).lock, name) {
                     return false;
                 }
                 tv_list_unlet_range(&mut (*list).items, *first, *last);
@@ -1857,7 +1854,7 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 let Some(list) = list.list_ptr() else {
                     return false;
                 };
-                if value_check_lock(&e.expression, (*list).lock, name, len) {
+                if refuse_locked((*list).lock, name) {
                     return false;
                 }
                 if let Some(mut value) = (*list).items.remove(*at) {
@@ -1868,7 +1865,7 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 let (Some(dict), item) = (dict.dict_ptr(), *item) else {
                     return false;
                 };
-                if value_check_lock(&e.expression, (*dict).lock, name, len) {
+                if refuse_locked((*dict).lock, name) {
                     return false;
                 }
                 let name = (*item).name();
@@ -1876,14 +1873,8 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 let place = (*dict).place_of(name.to_bytes());
                 if let Some(mut old) = place.and_then(|at| (*dict).take_at(at)) {
                     if let Some(name) = watched_name {
-                        let name = name.as_ptr().cast();
-                        tv_dict_watcher_notify(
-                            &e.expression,
-                            dict,
-                            name,
-                            ptr::null_mut(),
-                            &mut old,
-                        );
+                        let change = watcher_change(None, Some(&old));
+                        notify_watchers(&OwnedDict::share(&mut *dict), &name, &change);
                     }
                     old.clear();
                 }
@@ -1894,79 +1885,41 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
     }
     true
 }
-parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
-    // SAFETY: `name` is a NUL-terminated variable name valid for `len` bytes.
-    unsafe {
-        let mut varname = ptr::null();
-        let mut dict = ptr::null_mut();
-        let mut table = find_var_ht_dict(e, name, len, &mut varname, &mut dict);
-        if !table.is_null() && *varname != 0 {
-            let mut d = userfunc::reovim_user_get_current_funccal_dict(table);
-            if d.is_null() {
-                d = if table == ptr::addr_of_mut!((*eval_host::global_dict()).table) {
-                    eval_host::global_dict()
-                } else if table == vars::dict_table(eval_host::vim_dict()) {
-                    eval_host::vim_dict()
-                } else {
-                    let item =
-                        find_var_in_ht(e, table, i32::from(*name as i8), c"".as_ptr().cast(), 0, 0);
-                    TypvalRef::from_ref(&(*item).value)
-                        .as_dict_ptr()
-                        .unwrap_or(ptr::null_mut())
-                };
-                if d.is_null() {
-                    safe_tv::emit_internal_error(c"do_unlet()");
-                    return 0;
-                }
-            }
-            let mut slot = crate::hashtab::reovim_hash_find(
-                (*table).array,
-                (*table).mask,
-                varname,
-                crate::value::host::removed(),
-            );
-            if !(*slot).is_live(crate::value::host::removed()) {
-                slot = userfunc::reovim_user_find_hi_in_scoped_ht(name, &mut table);
-            }
-            if !slot.is_null() && (*slot).is_live(crate::value::host::removed()) {
-                let item = dict_slot_item(slot);
-                if var_check_fixed(e, i32::from((*item).flags), name, usize::MAX)
-                    || var_check_ro(e, i32::from((*item).flags), name, usize::MAX)
-                    || value_check_lock(&e.expression, (*d).lock, name, usize::MAX)
-                {
-                    return 0;
-                }
-                let is_watched = watched(dict.as_ref());
-                let mut old = OwnedValue::empty();
-                if is_watched {
-                    safe_tv::copy_temporary(&(*item).value, old.as_mut());
-                }
-                crate::hashtab::reovim_hash_remove_full(table, slot);
-                (*item).value.clear();
-                crate::allocation::xfree(item.cast());
-                if is_watched {
-                    tv_dict_watcher_notify(
-                        &e.expression,
-                        dict,
-                        varname,
-                        ptr::null_mut(),
-                        old.as_mut_ptr(),
-                    );
-                }
-                return 1;
-            }
+/// `do_unlet()`: removes the variable `name`; `force` is the `!` of `:unlet!`. False when that failed.
+pub fn unlet_variable(name: &CStr, force: bool) -> bool {
+    let bytes = name.to_bytes();
+    let place = scope_of(bytes).filter(|(_, key)| !key.is_empty());
+    let found = place.and_then(|(scope, key)| {
+        let at = |dict: ScopeDict| Some((dict, dict.with(|dict| dict.place_of(key))?));
+        let (owner, at) = at(scope)
+            .or_else(|| userfunc::find_in_closures(bytes, false).and_then(|(dict, _)| at(dict)))?;
+        Some((scope, key, owner, at))
+    });
+    let Some((scope, key, owner, at)) = found else {
+        if !force {
+            safe_tv::emit_string_error(c"E108: No such variable: \"%s\"", name);
         }
-        if force {
-            1
-        } else {
-            safe_tv::emit_string_error(
-                c"E108: No such variable: \"%s\"",
-                core::ffi::CStr::from_ptr(name.cast()),
-            );
-            0
-        }
+        return force;
+    };
+    let flags = owner.with(|dict| dict.item_at(at).map_or(0, |item| i32::from(item.flags)));
+    if let Some(message) = fixed_error(flags).or_else(|| read_only_error(flags)) {
+        variable_error(message, VarErrName::CStr(name));
+        return false;
     }
-});
+    if refuse_locked(scope.with(|dict| dict.lock), bytes) {
+        return false;
+    }
+    let watched = scope.with(|dict| dict.is_watched());
+    let Some(mut old) = owner.with_mut(|dict| dict.take_at(at)) else {
+        return true;
+    };
+    if watched {
+        let change = watcher_change(None, Some(&old));
+        notify_watchers(&scope.share(), &name[bytes.len() - key.len()..], &change);
+    }
+    old.clear();
+    true
+}
 #[derive(Clone, Copy)]
 enum VimVarSlot {
     Register = 0,
@@ -2040,8 +1993,7 @@ pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
         return false;
     };
     let mut value = OwnedValue::empty();
-    let name = (name.as_cstr(), name.len());
-    variable_value(e, name, value.as_mut(), false, true)
+    read_variable(name.bytes(), value.as_mut(), false)
         && with_evaluate_context(|context| {
             handle_subscript(e, &mut cursor, value.as_mut(), Some(context), false)
         })
@@ -2216,20 +2168,14 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
         if !partial.is_null() {
             *partial = ptr::null_mut();
         }
-        let item = find_var(
-            e,
-            name,
-            *length as usize,
-            ptr::null_mut(),
-            i32::from(no_autoload),
-        );
-        if item.is_null() {
+        let bytes = core::slice::from_raw_parts(name, *length as usize);
+        let Some(item) = find_variable(bytes, !no_autoload) else {
             return name.cast_mut();
-        }
+        };
         if !found.is_null() {
             *found = true;
         }
-        let tv = ptr::addr_of!((*item).value);
+        let tv = item.with(|item| ptr::from_ref(&item.value));
         match (*tv).kind {
             FUNC => {
                 let name = (*tv).text_ptr();
@@ -3058,7 +3004,17 @@ parser_export!(set_selfdict, reovim_set_selfdict, (ret: *mut Value, dict: *mut D
 parser_export!(var_item_copy, reovim_var_item_copy, (conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32);
 parser_export!(eval_expr_ext, reovim_eval_expr_ext, (source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value);
 parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
-parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
+/// [`unlet_variable`] for the command crate.
+///
+/// # Safety
+/// `name` is a C string.
+pub unsafe fn reovim_do_unlet(name: *const u8, _len: usize, force: bool) -> i32 {
+    // SAFETY: the caller's contract.
+    i32::from(unlet_variable(
+        unsafe { CStr::from_ptr(name.cast()) },
+        force,
+    ))
+}
 pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
     set_reg_var(register);
 }

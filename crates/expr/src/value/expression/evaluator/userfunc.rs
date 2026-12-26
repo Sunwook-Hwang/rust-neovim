@@ -2,6 +2,7 @@
 //! Mutation remains on the main thread; no reference survives a host callback.
 use super::builtin_table::{call_function, call_method, check_count};
 use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
+use super::scope::{ScopeDict, find_in_scope, scope_of};
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::TypedPayload;
@@ -1235,17 +1236,6 @@ function!(safe get_funccal_local_var,reovim_user_get_funccal_local_var,()->*mut 
 function!(safe get_funccal_args_var,reovim_user_get_funccal_args_var,()->*mut DictItem,{
     with_active_funccal(|fc| (&raw mut fc.arg_scope).cast()).unwrap_or(ptr::null_mut())
 });
-function!(get_current_funccal_dict,reovim_user_get_current_funccal_dict,(table:*mut HashTable)->*mut Dict,{
-    with_current_call(|fc| {
-        if core::ptr::eq(&raw mut fc.locals.table, table) {
-            &raw mut fc.locals
-        } else {
-            ptr::null_mut()
-        }
-    })
-    .unwrap_or(ptr::null_mut())
-});
-
 /// Copies up to `dst.len()` values from `src` into `dst` via `tv_copy`, returning the count copied.
 fn copy_values_into(src: &[Value], dst: &mut [Value]) -> usize {
     let count = src.len().min(dst.len());
@@ -1307,12 +1297,11 @@ pub(super) fn make_partial(selfdict: &mut Dict, result: &mut Value) {
     *result = partial.into();
 }
 
-fn walk_scoped_tables<R>(
-    key: &[u8],
-    mut visit: impl FnMut(*mut HashTable, &[u8]) -> Option<R>,
-) -> Option<R> {
-    // SAFETY: `key` is a valid byte slice and closure frames in `current_call` are live on the main thread;
-    // `ScopedCallGuard` restores `current_call`.
+/// `find_var_in_scoped_ht()`: the variable `name` of a function around the running lambda, and the scope
+/// that it is in. `autoload` is as for `find_in_scope`.
+pub(super) fn find_in_closures(name: &[u8], autoload: bool) -> Option<(ScopeDict, Variable)> {
+    // SAFETY: closure frames in `current_call` are live on the main thread; `ScopedCallGuard` restores
+    // `current_call`.
     unsafe {
         let saved = fn_host::current_call();
         if saved.is_null() || (*(*saved).function).scoped.is_null() {
@@ -1321,16 +1310,10 @@ fn walk_scoped_tables<R>(
         let _guard = ScopedCallGuard::new(saved);
         fn_host::set_current_call((*(*saved).function).scoped);
         while !fn_host::current_call().is_null() {
-            let mut suffix = ptr::null();
-            let mut dict = ptr::null_mut();
-            let table = reovim_find_var_ht_dict(key.as_ptr(), key.len(), &mut suffix, &mut dict);
-            if !table.is_null() && *suffix != 0 {
-                let prefix_len = (suffix as usize).saturating_sub(key.as_ptr() as usize);
-                let suffix_len = key.len().saturating_sub(prefix_len);
-                let suffix_bytes = core::slice::from_raw_parts(suffix, suffix_len);
-                if let Some(found) = visit(table, suffix_bytes) {
-                    return Some(found);
-                }
+            if let Some(place) = scope_of(name).filter(|(_, key)| !key.is_empty())
+                && let Some(variable) = find_in_scope(name, place, autoload)
+            {
+                return Some((place.0, variable));
             }
             let cur = fn_host::current_call();
             let parent = (*(*cur).function).scoped;
@@ -1343,43 +1326,6 @@ fn walk_scoped_tables<R>(
     }
 }
 
-function!(find_hi_in_scoped_ht,reovim_user_find_hi_in_scoped_ht,(key:*const u8,out:*mut *mut HashTable)->*mut HashItem,{
-    // SAFETY: `key` is a valid NUL-terminated string; `out` is valid when a match is found.
-    unsafe {
-        let key_bytes = CStr::from_ptr(key.cast()).to_bytes();
-        let mut last = ptr::null_mut();
-        walk_scoped_tables(key_bytes, |table, suffix| {
-            let hash = reovim_base::hash::hash_bytes(suffix);
-            let item = crate::hashtab::reovim_hash_lookup_host(
-                (*table).array,
-                (*table).mask,
-                suffix.as_ptr(),
-                suffix.len(),
-                hash,
-            );
-            last = item;
-            if (*item).is_live(crate::hashtab::removed()) {
-                *out = table;
-                Some(item)
-            } else {
-                None
-            }
-        })
-        .unwrap_or(last)
-    }
-});
-function!(find_var_in_scoped_ht,reovim_user_find_var_in_scoped_ht,(key:*const u8,length:usize,no_autoload:i32)->*mut DictItem,{
-    // SAFETY: `key` has at least `length` readable bytes on the main thread.
-    unsafe {
-        let key_bytes = core::slice::from_raw_parts(key, length);
-        let first = key_bytes.first().copied().map_or(0, i32::from);
-        walk_scoped_tables(key_bytes, |table, suffix| {
-            let item = reovim_find_var_in_ht(table, first, suffix.as_ptr(), suffix.len(), no_autoload);
-            (!item.is_null()).then_some(item)
-        })
-        .unwrap_or(ptr::null_mut())
-    }
-});
 fn mark_frame_gc_containers(fc: &mut Call, mark: i32) -> bool {
     // SAFETY: `fc` is an exclusively borrowed `Call` frame on the main editor thread.
     unsafe {
@@ -1853,8 +1799,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                     }
                     if fp.is_null()
                         && crate::runtime::retired::c_script_autoload(
-                            resolved,
-                            garray::string_len(resolved),
+                            CStr::from_ptr(resolved.cast()).to_bytes(),
                             true,
                         )
                         && !safe_tv::is_aborting()
@@ -4161,17 +4106,10 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 }
             }
             if dictionary.dict.is_null() {
-                let mut table = ptr::null_mut();
-                let value = reovim_find_var(
-                    key.as_ptr(),
-                    garray::string_len(key.as_ptr()),
-                    &mut table,
-                    0,
-                );
-                if value.as_ref().is_some_and(|di| {
-                    reovim_features::safe_facade::TypvalRef::from_ref(&di.value).kind()
-                        == reovim_features::safe_facade::TypvalKind::Func
-                }) {
+                let name = CStr::from_ptr(key.as_ptr().cast()).to_bytes();
+                if find_variable(name, false)
+                    .is_some_and(|variable| variable.with(|item| item.value.kind == FUNC))
+                {
                     emit_funcname_error(
                         c"E707: Function name conflicts with variable: %s",
                         CStr::from_ptr(key.as_ptr().cast()),

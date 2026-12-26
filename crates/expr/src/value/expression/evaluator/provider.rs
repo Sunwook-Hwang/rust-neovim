@@ -93,16 +93,14 @@ fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
             return false;
         }
         let mut len = format_provider_name(&mut buffer, b"g:loaded_", norm_slice, b"_provider");
-        if reovim_eval_variable(buffer.as_ptr(), len, &mut tv, ptr::null_mut(), false, true) == 0 {
+        if !parser::read_variable(&buffer[..len as usize], &mut tv, false) {
             let native = false;
             if !native {
                 len = format_provider_name(&mut buffer, b"provider#", norm_slice, b"#bogus");
-                crate::runtime::retired::c_script_autoload(buffer.as_ptr(), len as usize, false);
+                crate::runtime::retired::c_script_autoload(&buffer[..len as usize], false);
             }
             len = format_provider_name(&mut buffer, b"g:loaded_", norm_slice, b"_provider");
-            if reovim_eval_variable(buffer.as_ptr(), len, &mut tv, ptr::null_mut(), false, true)
-                == 0
-            {
+            if !parser::read_variable(&buffer[..len as usize], &mut tv, false) {
                 format_provider_name(&mut buffer, b"provider#", norm_slice, b"#Call");
                 if !userfunc::reovim_user_find_func(buffer.as_ptr()).is_null()
                     && reovim_base::option_values::LOADPLUGINS.get()

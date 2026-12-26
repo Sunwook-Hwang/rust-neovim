@@ -237,7 +237,10 @@ mod c6b {
         }
         None => -1,
     });
-    e!(reovim_upcall_l4e_p_do_unlet, (a: U, b: usize, c: B) -> N, ep2::reovim_do_unlet(a, b, c));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_p_do_unlet(name: &core::ffi::CStr, force: B) -> B {
+        ep2::unlet_variable(name, force)
+    }
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
     e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
     e!(reovim_upcall_l4e_p_encode_list_write, (a: V, b: U, c: usize), ep2::reovim_encode_list_write(a, b, c));

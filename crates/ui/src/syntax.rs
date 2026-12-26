@@ -316,10 +316,7 @@ pub(crate) mod syn_hf {
     }
     /// `:unlet! {name}`.
     pub(crate) fn unlet_var(name: &core::ffi::CStr) {
-        // SAFETY: `name` is a live string of `name.count_bytes()` bytes; main editor thread.
-        unsafe {
-            unlet(name.as_ptr().cast(), name.count_bytes(), true);
-        }
+        unlet(name, true);
     }
     pub(crate) fn plain_error(msg: &core::ffi::CStr) {
         crate::message::emsg_cstr(msg);

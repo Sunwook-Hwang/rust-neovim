@@ -9,6 +9,7 @@ use crate::value::dict_walk::{self, DictWalk, ExtendAction};
 use crate::value::function::PartialFunction;
 use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
+use crate::value::owned::OwnedDict;
 use crate::value::refusal::{lock_error, refuse_locked};
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
@@ -285,33 +286,8 @@ pub(crate) fn check_str_or_nr_val(tv: &Value) -> bool {
         }
     }
 }
-expression!(value_check_lock, reovim_value_check_lock, (_e, lock: i32, name: *const u8, name_len: usize) -> bool, {
-    let Some(fmt) = lock_error(lock, !name.is_null()) else {
-        return false;
-    };
-    if name.is_null() {
-        safe_tv::emit_error(fmt);
-    } else {
-        // SAFETY: `name` is valid for `name_len` bytes (or NUL-terminated for `TV_TRANSLATE`/`TV_CSTRING`).
-        unsafe {
-            let mut name = name;
-            let mut len = name_len;
-            if len == crate::value::TV_TRANSLATE {
-                name = crate::value::typval_retired::reovim_value_translate(name);
-                len = garray::string_len(name);
-            } else if len == crate::value::TV_CSTRING {
-                len = garray::string_len(name);
-            }
-            crate::value::refusal::report(
-                fmt,
-                core::slice::from_raw_parts(name, len),
-            );
-        }
-    }
-    true
-});
 #[inline]
-fn container_lock(tv: &Value) -> i32 {
+pub(crate) fn container_lock(tv: &Value) -> i32 {
     match tv.kind {
         BLOB => with_blob_mut(tv, |b| b.lock).unwrap_or(0),
         LIST => safe_tv::list_ref(tv).map_or(0, |l| l.lock),
@@ -319,15 +295,6 @@ fn container_lock(tv: &Value) -> i32 {
         _ => 0,
     }
 }
-expression!(tv_check_lock, reovim_tv_check_lock, (e, tv: *const Value, name: *const u8, len: usize) -> bool, {
-    // SAFETY: `tv` is a live `Value` pointer; `name`/`len` satisfy `value_check_lock`.
-    unsafe {
-        let tv_ref = &*tv;
-        let lock = container_lock(tv_ref);
-        value_check_lock(e, tv_ref.lock, name, len)
-            || (lock != 0 && value_check_lock(e, lock, name, len))
-    }
-});
 /// `tv_get_lnum()`: the line number `tv` names, resolving `"."`, `"$"` and marks like `line()`.
 pub fn tv_get_lnum(tv: &Value) -> i32 {
     let before = reovim_base::editor_globals::did_emsg();
@@ -1978,27 +1945,25 @@ pub(crate) fn tv_dict_watcher_remove(dict: &mut Dict, pattern: &[u8], callback: 
     }
     false
 }
-expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut Dict, key: *const u8, new_value: *mut Value, old_value: *mut Value) -> (), {
-    // SAFETY: retains dictionary during callbacks; `key` is NUL-terminated; queue iteration saves `next` before callbacks.
+/// The `new` and `old` values that a watcher gets, without the entries that are `None`.
+pub(crate) fn watcher_change(new: Option<&Value>, old: Option<&Value>) -> OwnedDict {
+    let mut change = OwnedDict::new();
+    if let Some(new) = new {
+        change.add_copy(b"new", new);
+    }
+    if let Some(old) = old.filter(|old| old.kind != UNKNOWN) {
+        change.add_copy(b"old", old);
+    }
+    change
+}
+/// `tv_dict_watcher_notify()`: calls the watchers of `dict` for `key`, whose value changed.
+pub(crate) fn notify_watchers(dict: &OwnedDict, key_cstr: &CStr, change: &OwnedDict) {
+    let mut key_val = empty_value();
+    ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
+    let mut args = [dict.as_value(), key_val, change.as_value()];
+    // SAFETY: `dict` keeps the dictionary during the callbacks; the walk saves `next` before each one.
     unsafe {
-        let key_cstr = CStr::from_ptr(key.cast());
-        let mut data = crate::value::owned::OwnedDict::new();
-        if let Some(nv) = new_value.as_ref() {
-            data.add_copy(b"new", nv);
-        }
-        if let Some(ov) = old_value.as_ref()
-            && ov.kind != UNKNOWN
-        {
-            data.add_copy(b"old", ov);
-        }
-        let mut key_val = empty_value();
-        ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
-        let mut args = [
-            Value::new(TypedPayload::Dict(d)),
-            key_val,
-            data.as_value(),
-        ];
-        let held = crate::value::owned::OwnedDict::share(&mut *d);
+        let d = dict.as_ptr();
         let head = ptr::addr_of_mut!((*d).watchers);
         let mut node = (*head).next;
         let mut any_free = false;
@@ -2027,16 +1992,35 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
                 let w = watcher(node);
                 if (*w).needs_free {
                     unlink(node);
-                    tv_dict_watcher_free(e, w);
+                    reovim_tv_dict_watcher_free(w);
                 }
                 node = next;
             }
         }
-        drop(held);
-        clear_val(&mut args[1]);
-        drop(data);
     }
-});
+    clear_val(&mut args[1]);
+}
+/// [`notify_watchers`] for callers with raw values.
+///
+/// # Safety
+/// `d` is live, `key` a C string, and each value is null or live.
+pub unsafe extern "C-unwind" fn reovim_tv_dict_watcher_notify(
+    d: *mut Dict,
+    key: *const u8,
+    new_value: *mut Value,
+    old_value: *mut Value,
+) {
+    // SAFETY: the caller's contract.
+    let (dict, key, change) = unsafe {
+        let change = watcher_change(new_value.as_ref(), old_value.as_ref());
+        (
+            OwnedDict::share(&mut *d),
+            CStr::from_ptr(key.cast()),
+            change,
+        )
+    };
+    notify_watchers(&dict, key, &change);
+}
 fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
     if args.get(2).is_some_and(|v| v.kind != UNKNOWN) {
         safe_tv::emit_string_error(c"E118: Too many arguments for function: %s", c"remove()");

@@ -76,7 +76,6 @@ pub(crate) use crate::storage::buffer_retired::bt_prompt;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
 use crate::value::expression::evaluator::reovim_prepare_vimvar as prepare_vimvar;
 use crate::value::expression::evaluator::reovim_restore_vimvar as restore_vimvar;
-use crate::value::expression::evaluator::reovim_var_check_fixed as var_check_fixed;
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;

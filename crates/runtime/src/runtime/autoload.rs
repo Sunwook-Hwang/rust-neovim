@@ -40,13 +40,11 @@ pub(crate) fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
     }
 }
 
-pub(crate) fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) -> bool {
-    // SAFETY: `name` points to `len` valid bytes.
-    let name_bytes = unsafe { slice::from_raw_parts(name, len) };
-    if !has_valid_autoload_separator(name_bytes) {
+pub(crate) fn reovim_script_autoload(name: &[u8], reload: bool) -> bool {
+    if !has_valid_autoload_separator(name) {
         return false;
     }
-    let mut path = autoload_path(name_bytes);
+    let mut path = autoload_path(name);
     let previously_loaded = !LOADED
         .lock()
         .unwrap_or_else(|e| e.into_inner())

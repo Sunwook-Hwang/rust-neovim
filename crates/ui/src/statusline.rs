@@ -2240,16 +2240,8 @@ fn stl_expression(
         *defer_unlet =
             !crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet();
         if !*defer_unlet {
-            crate::value::expression::evaluator::parser::reovim_do_unlet(
-                c"g:actual_curbuf".as_ptr().cast(),
-                15,
-                true,
-            );
-            crate::value::expression::evaluator::parser::reovim_do_unlet(
-                c"g:actual_curwin".as_ptr().cast(),
-                15,
-                true,
-            );
+            crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curbuf", true);
+            crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curwin", true);
         }
         if !value.text.is_null()
             && let Some(number) =
@@ -2698,7 +2690,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(format.add(2), sandbox, false);
         drop(drawn);
         if used_format.is_null() { used_format = format; }
-        crate::value::expression::evaluator::parser::reovim_do_unlet(c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
+        crate::value::expression::evaluator::parser::unlet_variable(c"g:statusline_winid", true);
     }
     let fill = if fill == 0 { u32::from_ne_bytes([b' ', 0, 0, 0]) } else { fill };
     let arabic = reovim_base::live_state::arabic_shaping();
@@ -2885,14 +2877,8 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         if !ok { break; }
     }
     if actual_cur_dirty {
-        crate::value::expression::evaluator::parser::reovim_do_unlet(
-            c"g:actual_curbuf".as_ptr().cast(),
-            15,
-            true);
-        crate::value::expression::evaluator::parser::reovim_do_unlet(
-            c"g:actual_curwin".as_ptr().cast(),
-            15,
-            true);
+        crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curbuf", true);
+        crate::value::expression::evaluator::parser::unlet_variable(c"g:actual_curwin", true);
     }
     if !out_buf.is_empty() {
         out_buf[out_pos] = 0;

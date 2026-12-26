@@ -2344,7 +2344,7 @@ option_cb!(reovim_did_set_background, (args:&mut OptionSet<'_>) -> *const u8, {
     let dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
     crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     if dark != (reovim_base::option_values::BACKGROUND.first_byte() == b'd') && !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(c"g:colors_name".as_ptr().cast()).is_null() {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(c"g:colors_name".as_ptr().cast(),12,true);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(c"g:colors_name", true);
         reovim_base::option_values::BACKGROUND.set(if dark { b"dark" } else { b"light" });
         crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     }
